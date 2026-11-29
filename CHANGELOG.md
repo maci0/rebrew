@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.93.2] - 2026-11-29
+
 ### Added
 
 - `rebrew test` and `rebrew verify` accept `--compile-timeout SECONDS` to override the compiler timeout for one invocation.
