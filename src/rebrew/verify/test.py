@@ -22,6 +22,7 @@ Usage:
 
 import threading
 lazy import contextlib
+lazy import copy
 lazy import hashlib
 lazy import json
 lazy import logging
@@ -301,6 +302,13 @@ def main(
         "--toolchain",
         help="Compiler profile (e.g. msvc-5.0); overrides the project default. Excludes --all.",
     ),
+    compile_timeout: int | None = typer.Option(
+        None,
+        "--compile-timeout",
+        min=1,
+        help="Override the compile subprocess timeout in seconds for this invocation",
+        rich_help_panel="Compilation",
+    ),
     all_sources: bool = all_items_option("reversed .c file"),
     batch_dir: str | None = typer.Option(
         None,
@@ -390,6 +398,7 @@ def main(
         size: Optional byte count for the target function.
         cflags: Optional compiler flags string overriding annotation/config defaults.
         toolchain: Vendored compiler profile overriding the project default.
+        compile_timeout: Optional override for the compile subprocess timeout in seconds.
         all_sources: Batch mode over every .c file in ``reversed_dir``
             (verify's engine; rechecks every entry, ignoring saved verdicts).
         batch_dir: Optional subdirectory to restrict batch mode.
@@ -423,6 +432,7 @@ def main(
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)
     all_targets = option_default(all_targets, False)
     source_targets = option_default(source_targets, False)
+    compile_timeout = option_default(compile_timeout, None)
     if all_targets:
         # --va/--target-bin pin ONE target's address space and --watch blocks
         # the sweep; none survive a multi-target run.
@@ -493,6 +503,7 @@ def main(
             size=size,
             cflags=cflags,
             toolchain=toolchain,
+            compile_timeout=compile_timeout,
             all_sources=all_sources,
             batch_dir=batch_dir,
             origin=origin,
@@ -530,6 +541,9 @@ def main(
     ):
         return
     cfg = require_config(target=target, json_mode=json_output)
+    if compile_timeout is not None:
+        cfg = copy.copy(cfg)
+        cfg.compile_timeout = compile_timeout
 
     # The optional compile context: a file of types/prototypes compiled with
     # the source (typically `rebrew export context --output ctx.c`).  It is a compile
@@ -636,6 +650,7 @@ def main(
                 size=size,
                 cflags=cflags,
                 toolchain=toolchain,
+                compile_timeout=compile_timeout,
                 all_sources=False,
                 batch_dir=None,
                 origin=None,

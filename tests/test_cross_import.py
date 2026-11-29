@@ -1070,6 +1070,41 @@ class TestSizelessMatching:
         out = ci.matched_source_bytes(cfg)
         assert out[A_F1] == F1
 
+    def test_selected_addresses_scope_sizing_and_reads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = tmp_path / "a.exe"
+        binary.write_bytes(_pe_a())
+        cfg = self._cfg(tmp_path, "SRC", binary)
+        statuses = {A_F1: ("EXACT", "f1.c"), A_F2: ("RELOC", "f2.c")}
+        _patch_matching(monkeypatch, "annotations_by_va", lambda _cfg: statuses)
+        _patch_matching(
+            monkeypatch, "registry", lambda _cfg: {va: {"canonical_size": 0} for va in statuses}
+        )
+        sized: list[int] = []
+        reads: list[int] = []
+
+        def extent(_binary: Path, va: int, *, with_kind: bool) -> tuple[int, str]:
+            assert with_kind
+            sized.append(va)
+            return len(F1), "ret"
+
+        def extract(_binary: Path, va: int, size: int) -> bytes:
+            reads.append(va)
+            return F1[:size]
+
+        monkeypatch.setattr("rebrew.formats.binary_loader.function_extent_from_disasm", extent)
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", extract)
+        assert ci.matched_source_bytes(cfg, only_va=A_F1) == {A_F1: F1}
+        assert sized == reads == [A_F1]
+
+        statuses.update({A_F1: ("STUB", "f1.c"), A_F2: ("STUB", "f2.c")})
+        sized.clear()
+        assert ci.matched_source_bytes(cfg, only_va=A_F1) == {}
+        assert ci.sizeless_dest_vas(cfg, only_va=A_F2) == ({A_F2: len(F1)}, [])
+        assert sized == [A_F2]
+        assert reads == [A_F1]
+
 
 class TestCLI:
     def _project(self, tmp_path: Path) -> Path:
@@ -1093,7 +1128,9 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1, A_F2: F2})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1, A_F2: F2}
+        )
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -1164,7 +1201,9 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1, A_F2: F2})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1, A_F2: F2}
+        )
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -1211,7 +1250,9 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1, A_F2: F2})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1, A_F2: F2}
+        )
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -1260,7 +1301,7 @@ class TestCLI:
 
         self._project(tmp_path)
         monkeypatch.chdir(tmp_path)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1})
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1})
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -1279,7 +1320,7 @@ class TestCLI:
         _patch_matching(
             monkeypatch,
             "sizeless_dest_vas",
-            lambda cfg: ({B_F1: len(F1)}, [0x499999]),
+            lambda cfg, only_va=None: ({B_F1: len(F1)}, [0x499999]),
         )
         monkeypatch.setattr(
             "rebrew.cross_import.import_function",
@@ -1756,7 +1797,7 @@ class TestPromoteToShared:
             metadata_fields={"SRC.0x401000": {"kind": "FUNCTION", "size": 11}},
         )
         monkeypatch.chdir(tmp_path)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1})
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1})
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -2509,7 +2550,9 @@ class TestCandidatesOnly:
         return tmp_path
 
     def _patch(self, monkeypatch) -> None:
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1, A_F2: F2})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1, A_F2: F2}
+        )
         _patch_matching(
             monkeypatch,
             "unmatched_dest_bytes",
@@ -3407,10 +3450,14 @@ class TestSourceVA:
                 f"/* ADDRESS: SRC 0x{va:x} */\nint f(void) {{ return 0; }}\n",
                 metadata_fields={f"SRC.0x{va:x}": {"kind": "FUNCTION"}},
             )
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1, A_F2: F1})
+        _patch_matching(
+            monkeypatch,
+            "matched_source_bytes",
+            lambda cfg, only_va=None: {va: F1 for va in (A_F1, A_F2) if only_va in (None, va)},
+        )
         _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, only_va=None: {B_F1: F1})
         _patch_matching(monkeypatch, "registry", lambda cfg: {})
-        _patch_matching(monkeypatch, "sizeless_dest_vas", lambda cfg: ({}, []))
+        _patch_matching(monkeypatch, "sizeless_dest_vas", lambda cfg, only_va=None: ({}, []))
         monkeypatch.setattr(
             ci,
             "annotations_by_va",
@@ -3450,7 +3497,7 @@ class TestSourceVA:
         ambiguous = runner.invoke(umbrella, args)
         assert ambiguous.exit_code == 0, ambiguous.output
         assert cli_payload(ambiguous)["results"][0]["action"] == "skipped"
-        selected = runner.invoke(umbrella, [*args, "--source-va", hex(donor)])
+        selected = runner.invoke(umbrella, [*args, "--va", hex(B_F1), "--source-va", hex(donor)])
         assert selected.exit_code == 0, selected.output
         row = cli_payload(selected)["results"][0]
         assert row["src_va"] == f"0x{donor:08x}"
@@ -3534,7 +3581,7 @@ class TestSameVaPreview:
         from rebrew.app.main import app as umbrella
 
         self._project(tmp_path, monkeypatch)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: F1})
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1})
         result = CliRunner().invoke(
             umbrella,
             ["source", "import-related", "--from", "SRC", "--same-va-preview", "--json"],
@@ -3552,7 +3599,7 @@ class TestSameVaPreview:
         info = load_binary(tmp_path / "a.exe")
         raw = extract_bytes_at_va(info, A_F1, len(F1), trim_padding=False)
         assert raw is not None and len(raw) == len(F1)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: raw})
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: raw})
         result = CliRunner().invoke(
             umbrella,
             [
@@ -3573,7 +3620,9 @@ class TestSameVaPreview:
         assert payload["inputs_digest"]
 
         differ = bytes([raw[0] ^ 0xFF]) + raw[1:]
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {A_F1: differ})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: differ}
+        )
         result = CliRunner().invoke(
             umbrella,
             [
@@ -3624,7 +3673,9 @@ class TestSameVaPreview:
         assert raw is not None and len(raw) == size
         donor = bytearray(raw)
         donor[:width] = b"\xde\xad\xbe\xef"
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {site_va: bytes(donor)})
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {site_va: bytes(donor)}
+        )
         result = CliRunner().invoke(
             umbrella,
             [
@@ -3651,7 +3702,7 @@ class TestSameVaPreview:
         from rebrew.app.main import app as umbrella
 
         self._project(tmp_path, monkeypatch)
-        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg: {})
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {})
         result = CliRunner().invoke(
             umbrella,
             [

@@ -168,6 +168,46 @@ class TestTargetResolution:
 
 
 class TestRunForEachTarget:
+    @pytest.mark.parametrize(
+        ("module_name", "batch_function", "args"),
+        [
+            ("rebrew.verify.test", "emit_test_batch", ["--all"]),
+            ("rebrew.verify.cli", "run_batch", []),
+        ],
+    )
+    def test_compile_timeout_follows_all_targets(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        module_name: str,
+        batch_function: str,
+        args: list[str],
+    ) -> None:
+        root = _project(tmp_path)
+        monkeypatch.chdir(root)
+        configs = {name: load_config(root=root, target=name) for name in ("alpha", "beta")}
+        original = {name: cfg.compile_timeout for name, cfg in configs.items()}
+        seen: list[tuple[str, int]] = []
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(module, "require_config", lambda target, **_kwargs: configs[target])
+
+        def batch(cfg: Any, **_kwargs: Any) -> None:
+            seen.append((cfg.target_name, cfg.compile_timeout))
+
+        monkeypatch.setattr(module, batch_function, batch)
+        if module_name == "rebrew.verify.cli":
+            monkeypatch.setattr(module, "_save_report", lambda *_args, **_kwargs: None)
+
+        runner = CliRunner()
+        result = runner.invoke(module.app, [*args, "--all-targets", "--compile-timeout", "180"])
+        assert result.exit_code == 0, result.output
+        assert seen == [("alpha", 180), ("beta", 180)]
+        assert {name: cfg.compile_timeout for name, cfg in configs.items()} == original
+
+        result = runner.invoke(module.app, [*args, "--all-targets", "--compile-timeout", "0"])
+        assert result.exit_code == 2, result.output
+        assert seen == [("alpha", 180), ("beta", 180)]
+
     def test_sweeps_all_targets(self) -> None:
         seen: list[str] = []
 

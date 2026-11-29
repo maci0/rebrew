@@ -218,7 +218,9 @@ def disasm_sizes(cfg: ProjectConfig, vas: list[int]) -> tuple[dict[int, int], li
     return sizes, refused
 
 
-def sizeless_dest_vas(cfg: ProjectConfig) -> tuple[dict[int, int], list[int]]:
+def sizeless_dest_vas(
+    cfg: ProjectConfig, only_va: int | None = None
+) -> tuple[dict[int, int], list[int]]:
     """Sizeless registry entries (``canonical_size`` 0/missing), split into
     disassembly-sized matches and refusals (see :func:`disasm_sizes`).
 
@@ -230,18 +232,19 @@ def sizeless_dest_vas(cfg: ProjectConfig) -> tuple[dict[int, int], list[int]]:
     sizeless = [
         va
         for va, reg in entries.items()
-        if not int(reg.get("canonical_size") or 0) and eligible(va)
+        if (only_va is None or va == only_va)
+        and not int(reg.get("canonical_size") or 0)
+        and eligible(va)
     ]
     return disasm_sizes(cfg, sizeless)
 
 
-def matched_source_bytes(cfg_src: ProjectConfig) -> dict[int, bytes]:
+def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> dict[int, bytes]:
     """Source side: target bytes of the source target's matched functions.
 
-    Only functions whose metadata STATUS is EXACT/RELOC participate (PROVEN
-    bytes differ, so a PROVEN body is not a byte-exact donor) —
-    they are the ones whose source can be trusted to reproduce. Managed
-    source extents override discovery spans that may include trailing padding.
+    With ``only_va``, size and extract only the selected donor. Eligible donors
+    have EXACT or RELOC status. Managed source extents override discovery spans
+    that may include trailing padding.
     Entries with no source or registry size fall back to the disassembly-derived extent (ret-ended
     only); ones the disassembler cannot size are skipped with the
     ``sizeless, use --va`` guidance on the result rows.
@@ -250,6 +253,10 @@ def matched_source_bytes(cfg_src: ProjectConfig) -> dict[int, bytes]:
 
     statuses = annotations_by_va(cfg_src)
     entries = registry(cfg_src)
+    if only_va is not None:
+        if only_va not in entries:
+            return {}
+        entries = {only_va: entries[only_va]}
     metadata_dir = getattr(cfg_src, "metadata_dir", None)
     metadata = load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else {}
     module = (target_module(cfg_src) or "") if metadata else ""
@@ -453,7 +460,8 @@ def same_va_preview_rows(
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     source_vas = dict(source_vas or {})
-    src_bytes = matched_source_bytes(cfg_src)
+    only_source_va = source_vas.get(vas[0], vas[0]) if len(vas) == 1 else None
+    src_bytes = matched_source_bytes(cfg_src, only_va=only_source_va)
     rows: list[dict[str, Any]] = []
     digest_lines: list[str] = []
     try:

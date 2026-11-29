@@ -328,6 +328,7 @@ operand across the extended native window before writing metadata.
 | `--size` | int | none | Target size in bytes (default: stored SIZE). Excludes --all. |
 | `--cflags` | str | none | Compiler flags (default: resolved metadata or project config). Excludes --all. |
 | `--toolchain` | str | none | Compiler profile (e.g. msvc-5.0); overrides the project default. Excludes --all |
+| `--compile-timeout` | int range (≥ 1) | none | Override the compile subprocess timeout in seconds for this invocation |
 | `--all` | flag | `False` | Every reversed .c file in the selected target. Does not select other targets. |
 | `--dir` | path | none | Restrict to this subdirectory of reversed_dir. Requires --all (exit 2 without it) |
 | `--module` | str | none | Restrict to one module (e.g. GAME). Requires --all (exit 2 without it) |
@@ -545,6 +546,7 @@ Output prefixes for unambiguous parsing:
 | --- | --- | --- | --- |
 | `FILE` | path | none | Restrict to one source file (e.g. src/x/foo.c) for per-file CI gating |
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
+| `--compile-timeout` | int range (≥ 1) | none | Override the compile subprocess timeout in seconds for this invocation |
 | `--summary` / `-s` | flag | `False` | Show summary table with STATUS breakdown and match percentages |
 | `--compare` | flag | `False` | Compare against the saved baseline and detect regressions |
 | `--no-cache` | flag | `False` | Recheck every selected function, ignoring saved verdicts; compiler objects may still be reused. The default reuses unchanged verdicts; a symbol-catalog change re-verifies every row unless `check_known_bindings` is set. |

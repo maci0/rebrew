@@ -423,17 +423,15 @@ def main(
 
     try:
         dest_bytes = unmatched_dest_bytes(cfg, only_va)
-        src_bytes = matched_source_bytes(cfg_src)
+        src_bytes = matched_source_bytes(cfg_src, only_va=only_source_va)
     except (OSError, ValueError) as exc:
         error_exit(f"cannot read target binary: {exc}", json_mode=json_output)
-    if only_source_va is not None:
-        if only_source_va not in src_bytes:
-            error_exit(
-                f"source VA 0x{only_source_va:x} is not an available EXACT/RELOC donor "
-                f"in target {from_target!r}",
-                json_mode=json_output,
-            )
-        src_bytes = {only_source_va: src_bytes[only_source_va]}
+    if only_source_va is not None and only_source_va not in src_bytes:
+        error_exit(
+            f"source VA 0x{only_source_va:x} is not an available EXACT/RELOC donor "
+            f"in target {from_target!r}",
+            json_mode=json_output,
+        )
     if not dest_bytes:
         error_exit(
             f"no unmatched functions in target {cfg.target_name!r} "
@@ -488,7 +486,7 @@ def main(
     # Sizeless refusals: the registry has no size and the disassembler
     # cannot derive one — surface the guidance instead of silently
     # dropping the function from every match.
-    _disasm_sized, refused = sizeless_dest_vas(cfg)
+    _disasm_sized, refused = sizeless_dest_vas(cfg, only_va=only_va)
     disasm_sized = {
         va
         for va in _disasm_sized

@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- `rebrew test` and `rebrew verify` accept `--compile-timeout SECONDS` to override the compiler timeout for one invocation.
+
+### Performance
+
+- `rebrew source import-related --va … --source-va …` sizes and reads only the selected donor and destination instead of reading every donor and sizing unrelated destinations.
+
 ## [6.93.1] - 2026-11-28
 
 - Refresh the locked dependencies and CI toolchain pins.

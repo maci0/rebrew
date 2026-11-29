@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 lazy import concurrent.futures
 lazy import contextlib
+lazy import copy
 lazy import json
 lazy import math
 lazy from datetime import UTC, datetime
@@ -804,6 +805,13 @@ def main(
         "-j",
         help=JOBS_HELP,
     ),
+    compile_timeout: int | None = typer.Option(
+        None,
+        "--compile-timeout",
+        min=1,
+        help="Override the compile subprocess timeout in seconds for this invocation",
+        rich_help_panel="Compilation",
+    ),
     output_path: str | None = typer.Option(
         None,
         "--output",
@@ -950,6 +958,7 @@ def main(
     # An OptionInfo reaching the jobs bound is truthy, so a direct callback
     # call from a test would feed min(jobs, fresh_count) an object.
     jobs = option_default(jobs, None)
+    compile_timeout = option_default(compile_timeout, None)
     experimental_unshare = option_default(experimental_unshare, False)
     functions = option_default(functions, False)
     check_functions = bool(
@@ -1004,6 +1013,7 @@ def main(
             file=file,
             root=root,
             jobs=jobs,
+            compile_timeout=compile_timeout,
             output_path=None,
             summary=summary,
             diff_mode=diff_mode,
@@ -1054,8 +1064,6 @@ def main(
     if check_functions and (
         experimental_unshare or getattr(cfg, "execution_backend", "") == "unshare"
     ):
-        import copy
-
         from rebrew.compiler.compile import recompile_url
         from rebrew.compiler.toolchain import (
             TOOLCHAINS,
@@ -1077,6 +1085,9 @@ def main(
             error_exit(str(exc), json_mode=json_output)
         cfg = copy.copy(cfg)
         cfg.execution_backend = "unshare"
+    if compile_timeout is not None:
+        cfg = copy.copy(cfg)
+        cfg.compile_timeout = compile_timeout
     if jobs is None:
         jobs = cfg.default_jobs
 
@@ -1166,6 +1177,7 @@ def main(
             main(
                 root=root,
                 jobs=jobs,
+                compile_timeout=compile_timeout,
                 output_path=output_path,
                 summary=summary,
                 diff_mode=diff_mode,
