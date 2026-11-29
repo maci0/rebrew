@@ -809,8 +809,8 @@ def main(
         None,
         "--compile-timeout",
         min=1,
+        metavar="SECONDS",
         help="Override the compile subprocess timeout in seconds for this invocation",
-        rich_help_panel="Compilation",
     ),
     output_path: str | None = typer.Option(
         None,
