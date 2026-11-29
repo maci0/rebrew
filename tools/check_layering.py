@@ -468,6 +468,8 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "catalog",
             "catalog.loaders",
             "cli",
+            "compiler.compile",
+            "compiler.overrides",
             "compiler.toolchain",
             "compiler.toolchain_paths",
             "config",

@@ -5995,6 +5995,10 @@ Bind an identified library function to a C translation unit inside the project.
 The source must contain one complete definition whose C object symbol matches
 `--symbol`, including static K&R definitions. C++ and decorated functions
 whose argument layout cannot be established from the declaration are refused.
+When raw parsing cannot recognize the definition, `bind-source` preprocesses
+the file with the selected local MSVC or POSIX compiler and its effective
+flags. Only definitions from the selected source file can supply a binding.
+The preview digest also covers that expanded source.
 An active `FUNCTION`/`STUB` claim must first be retired or rebound. A retired
 row retains its binding history. Preview with `--dry-run` and pass its
 `input_digest` as `--expected-digest` to guard the source, selected target

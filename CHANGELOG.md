@@ -8,6 +8,11 @@
 
 - `rebrew source import-related --va … --source-va …` sizes and reads only the selected donor and destination instead of reading every donor and sizing unrelated destinations.
 
+### Fixed
+
+- `library bind-source` uses the selected local compiler to resolve preprocessor-dependent definitions when raw C parsing cannot identify a unique definition. (#64)
+- Metadata reads detect tracked TOML replica changes after Git operations and reject independent replica edits instead of returning stale SQLite rows. (#65)
+
 ## [6.93.1] - 2026-11-28
 
 - Refresh the locked dependencies and CI toolchain pins.

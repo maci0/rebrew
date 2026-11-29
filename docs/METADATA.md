@@ -227,8 +227,12 @@ one is unavailable. A SQLite database that holds no metadata document yet (a fre
 the git-tracked TOML replica but not the database file) counts as unavailable while a
 later read backend remains, so reads fall back to TOML and the next write
 publishes the full document to both. An empty document, missing record, malformed metadata or an
-incompatible schema does not cause fallback. The sources are not merged during
-ordinary reads. `write_backends` lists every destination to update. The lists
+incompatible schema does not cause fallback. If a tracked read replica changes
+outside Rebrew, for example after Git switches branches or pulls a new TOML
+file, the next read uses that change if it is the only new version. Independent
+changes raise a conflict. Preview the differences with
+`rebrew metadata reconcile --dry-run` before reconciling. Reads leave all
+replicas untouched. `write_backends` lists every destination to update. The lists
 are independent, nonempty, and reject duplicate or unknown names. Omit
 `write_backends` to write to all configured readers. Existing single-backend
 projects can keep `backend = "toml"` or `"sqlite"`/`"pgsql"`; do not combine

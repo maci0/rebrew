@@ -2221,6 +2221,50 @@ def compile_to_obj(
     )
 
 
+def preprocess_source(
+    cfg: ProjectConfig, source: Path, cflags: str, *, toolchain: str | None = None
+) -> str:
+    """Expand one C source with its local compiler and keep its own file's lines."""
+    from tempfile import TemporaryDirectory
+
+    profile = toolchain or cfg.compiler_profile
+    spec = toolchain_registry.TOOLCHAINS.get(profile)
+    if spec is None or spec.effective_arg_style not in {"msvc", "posix"} or recompile_url(cfg):
+        raise ValueError("definition preprocessing requires a local MSVC or POSIX compiler")
+    flag = "/P" if spec.effective_arg_style == "msvc" else "-E"
+    marker = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?[0-9]+[ \t]+"([^"]+)"')
+    with TemporaryDirectory(prefix="rebrew-bind-source-") as directory:
+        workdir = Path(directory)
+        artifact, error = compile_to_obj(
+            cfg,
+            source,
+            [*safe_shlex_split(cflags), flag],
+            workdir,
+            obj_name=source.with_suffix(".i").name,
+            toolchain=toolchain,
+            use_cache=False,
+        )
+        if artifact is None:
+            raise ValueError(error)
+        text = Path(artifact).read_text(encoding="utf-8", errors="surrogateescape")
+        paths = {source.name, f"/work/{source.name}", (workdir / source.name).as_posix()}
+        own_lines = []
+        own_file = False
+        found_source = False
+        for line in text.splitlines(keepends=True):
+            if match := marker.match(line):
+                spelling = match[1].replace("\\\\", "\\").replace("\\", "/").removeprefix("./")
+                if spelling[:2].casefold() == "z:":
+                    spelling = spelling[2:]
+                own_file = spelling in paths
+                found_source |= own_file
+            elif own_file:
+                own_lines.append(line)
+        if not found_source:
+            raise ValueError("compiler output has no line marker for the selected source")
+        return "".join(own_lines)
+
+
 #: Wine's CreateProcess rejects a command line longer than 32767
 #: characters.  The compiler path and the image wrapper sit outside the
 #: argument vector, so the switch happens this far below that limit.
@@ -3337,6 +3381,7 @@ __all__ = [
     "maybe_headless_wine",
     "native_binary_id",
     "precompile_batch",
+    "preprocess_source",
     "publish_obj_cache",
     "recompile_url",
     "remote_bundles_supported",

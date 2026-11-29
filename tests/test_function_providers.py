@@ -792,7 +792,7 @@ class TestBindSourceWithoutPriorClaim:
         ("int f(void) { return 1; }\n", "_missing", False),
         ("int f(void) { return +; }\n", "_f", False),
         (
-            "#if X\nint f(void) { return 1; }\n#else\nint f(void) { return 2; }\n#endif\n",
+            "int f(void) { return 1; }\nint f(void) { return 2; }\n",
             "_f",
             False,
         ),
@@ -813,6 +813,63 @@ def test_bind_source_requires_complete_matching_c_definition(
         app, ["bind-source", "0x10001000", str(source), "--symbol", symbol, "--dry-run", "--json"]
     )
     assert (result.exit_code == 0) is accepted, result.output
+
+
+@pytest.mark.parametrize(
+    ("text", "defines"),
+    [
+        ("int f(int s) {\n#ifdef ESPIPE\nif (s != 3)\n#endif\ns = 1;\nreturn s;\n}", ["ESPIPE"]),
+        (
+            "int f(void) {\n#if MIN_MATCH != 3\nCall UPDATE_HASH() more times\n#endif\nreturn 1;\n}",
+            ["MIN_MATCH=3"],
+        ),
+        (
+            "#define FAR\nstruct st { int a; };\nint f(int s) {struct st FAR *p = (struct st FAR *)0; return s;}",
+            [],
+        ),
+        ("#ifdef A\nint f(void) { return 1; }\n#else\nint f(void) { return 2; }\n#endif\n", ["A"]),
+    ],
+)
+def test_bind_source_checks_target_preprocessed_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, defines: list[str]
+) -> None:
+    import shutil
+    import subprocess
+
+    from typer.testing import CliRunner
+
+    from rebrew.library.cli import app
+    from rebrew.source.binding import has_unique_source_definition
+
+    cc = shutil.which("cc")
+    if cc is None:
+        pytest.skip("requires a C preprocessor")
+    cfg = _project(tmp_path)
+    cfg.defines = defines
+    source = tmp_path / "vendor.c"
+    source.write_text(text + '\n#include "unrelated.h"\n')
+    (tmp_path / "unrelated.h").write_text("int f(void) { return 3; }\n")
+    assert not has_unique_source_definition(source.read_text(), "f")
+    monkeypatch.setattr("rebrew.library.cli.require_config", lambda **_kwargs: cfg)
+
+    def compile_view(
+        selected: ProjectConfig, path: Path, flags: list[str], workdir: Path, **kwargs: Any
+    ) -> tuple[str, str]:
+        assert flags[-1] == "/P" and kwargs["use_cache"] is False
+        output = workdir / kwargs["obj_name"]
+        subprocess.run(
+            [cc, "-E", *(f"-D{item}" for item in selected.defines), path.name, "-o", str(output)],
+            cwd=path.parent,
+            check=True,
+            capture_output=True,
+        )
+        return str(output), ""
+
+    monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", compile_view)
+    result = CliRunner().invoke(
+        app, ["bind-source", "0x10001000", str(source), "--symbol", "_f", "--dry-run", "--json"]
+    )
+    assert result.exit_code == 0, result.output
 
 
 def test_bind_source_rejects_source_changed_after_preview(

@@ -833,7 +833,8 @@ class TestReplicaDivergence:
         by_backend = {item["backend"]: item for item in preview["items"]}
         assert by_backend["sqlite"]["diverged"] == ["rebrew-functions.toml"]
         assert by_backend["toml"]["diverged"] == []
-        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "new"
+        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "old"
+        assert _raw(tmp_path, "sqlite").read("test")["GAME.0x00001000"]["note"] == "new"
 
         applied = reconcile_metadata(cfg)
         assert {i["backend"]: i["diverged"] for i in applied["items"]}["sqlite"] == [
@@ -841,6 +842,27 @@ class TestReplicaDivergence:
         ]
         assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "old"
         assert all(not i["diverged"] for i in reconcile_metadata(cfg, dry_run=True)["items"])
+
+    def test_checkout_invalidates_cached_read_and_refuses_independent_sqlite_edit(
+        self, tmp_path: Path
+    ) -> None:
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "base", "GAME")
+        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "base"
+        replica = tmp_path / "rebrew-functions.toml"
+        replacement = tmp_path / "checkout.toml"
+        replacement.write_text(replica.read_text().replace('"base"', '"checkout"'))
+        replacement.replace(replica)
+        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "checkout"
+
+        sqlite = _raw(tmp_path, "sqlite")
+        doc = sqlite.read("test", roundtrip=True)
+        doc["GAME.0x00001000"]["note"] = "independent"
+        sqlite.write(doc, "test")
+        with pytest.raises(MetadataConflictError, match="rebrew metadata reconcile"):
+            get_entry(tmp_path, 0x1000, "GAME")
+        assert sqlite.read("test")["GAME.0x00001000"]["note"] == "independent"
+        assert '"checkout"' in replica.read_text()
 
     def test_reconcile_cli_lists_diverged_documents(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -353,8 +353,18 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
         )
     ]
     if len(maxima) > 1 and len({r.digest for r in maxima}) != 1:
+        edited_backends = sorted(
+            {
+                node.split(":", 2)[1]
+                for r in maxima
+                for node in r.clock
+                if node.startswith("external:")
+            }
+        )
+        detail = f" (external edits: {', '.join(edited_backends)})" if edited_backends else ""
         raise MetadataConflictError(
-            f"conflicting metadata replicas for {key}; preserve and review both copies"
+            f"conflicting metadata replicas for {key}{detail}; preserve both copies and review with "
+            "rebrew metadata reconcile --dry-run"
         )
     chosen = max(maxima, key=lambda record: record.updated_at_ns)
     clock: dict[str, int] = {}
@@ -651,6 +661,32 @@ class RoutedStore:
         except OSError, MetadataUnavailableError:
             return None
 
+    def _other_receipts(
+        self, preferred: str, local: dict[str, _Record]
+    ) -> dict[str, dict[str, _Record]]:
+        receipts = {}
+        for name in self.read_backends:
+            if name != preferred:
+                try:
+                    receipts[name], _ = _load(self.state(name), local)
+                except OSError, MetadataUnavailableError:
+                    continue
+        return receipts
+
+    def _external_edits(
+        self, key: str, receipts: dict[str, dict[str, _Record]]
+    ) -> Iterator[_Record]:
+        for name, records in receipts.items():
+            recorded = records.get(key)
+            if recorded is None:
+                continue
+            try:
+                current = _observed(self.store(name, key), recorded)
+            except OSError, MetadataUnavailableError:
+                continue
+            if current is not None and current is not recorded:
+                yield current
+
     def _view(self) -> _Record | None:
         session: _Session | None = getattr(_ACTIVE, "sessions", {}).get(self.root)
         if session is not None:
@@ -672,6 +708,9 @@ class RoutedStore:
             observed = _observed(store, records.get(self.key))
             if observed is not None:
                 candidates.append(observed)
+            candidates.extend(
+                self._external_edits(self.key, self._other_receipts(store.name, local))
+            )
             return _winner(self.key, candidates)
 
         record = self._read_from(view, local)
@@ -729,6 +768,7 @@ class RoutedStore:
         local, _ = _load(TomlStore(self.root / JOURNAL_PATH, self.root))
 
         def discover(store: MetadataStore, records: dict[str, _Record]) -> tuple[Path, ...]:
+            receipts = self._other_receipts(store.name, local)
             keys = (
                 {
                     path.relative_to(self.root).as_posix()
@@ -737,6 +777,8 @@ class RoutedStore:
                 | set(local)
                 | set(records)
             )
+            for replica in receipts.values():
+                keys.update(replica)
             paths = []
             for key in sorted(keys):
                 path = self.root / key
@@ -748,6 +790,7 @@ class RoutedStore:
                 observed = _observed(self.store(store.name, key), records.get(key))
                 if observed is not None:
                     candidates.append(observed)
+                candidates.extend(self._external_edits(key, receipts))
                 record = _winner(key, candidates)
                 if record is not None and not record.deleted:
                     paths.append(path)

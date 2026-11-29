@@ -82,7 +82,8 @@ def bind_source_cmd(
     """Bind an identified library function to a source file we compile ourselves.
 
     The C source must contain one complete definition with the requested C
-    object symbol; C++ and unsupported symbol decoration are refused. A retired
+    object symbol. If raw parsing cannot identify it, the local target compiler
+    can resolve preprocessor-dependent definitions. A retired
     row is replaced through binding history. Active FUNCTION or STUB claims
     need a reviewed rebind first. The preview digest pins source, binary and
     metadata; it does not establish object selection or a native byte match.
@@ -135,20 +136,39 @@ def bind_source_cmd(
         error_exit(
             "library source changed while reading; review a new preview", json_mode=json_output
         )
-    signatures = function_signatures(text)
-    if has_unique_source_definition(text, name) and name in signatures:
-        expected = derive_c_symbol(name, signatures[name])
+
+    def expanded_source() -> str:
+        from rebrew.compiler.compile import preprocess_source
+        from rebrew.compiler.overrides import resolve_compile_overrides
+
+        toolchain, cflags = resolve_compile_overrides(
+            cfg,
+            candidate.parent,
+            existing.get("toolchain"),
+            existing.get("cflags"),
+            target_module_name,
+        )
+        try:
+            return preprocess_source(cfg, candidate, cflags, toolchain=toolchain)
+        except (OSError, ValueError) as exc:
+            error_exit(f"could not preprocess library source: {exc}", json_mode=json_output)
+
+    signature = (
+        function_signatures(text).get(name) if has_unique_source_definition(text, name) else None
+    )
+    expanded: str | None = None
+    if signature is None and "#" in text:
+        expanded = expanded_source()
+        if has_unique_source_definition(expanded, name):
+            signature = function_signatures(expanded).get(name)
+    if signature is not None:
+        expected = derive_c_symbol(name, signature)
         if expected != symbol:
             error_exit(
                 f"--symbol {symbol} does not match the definition's native symbol {expected}",
                 json_mode=json_output,
             )
-    if (
-        not has_unique_source_definition(text, name)
-        or name not in signatures
-        or derive_c_symbol(name, signatures[name]) != symbol
-        or ("@" in symbol and not supported_decorated_signature(signatures[name]))
-    ):
+    if signature is None or ("@" in symbol and not supported_decorated_signature(signature)):
         error_exit(
             "source must contain one complete definition with matching C symbol",
             json_mode=json_output,
@@ -158,6 +178,11 @@ def bind_source_cmd(
         "symbol": symbol,
         "kind": "LIBRARY",
     }
+    context_digest = (
+        hashlib.sha256(expanded.encode("utf-8", errors="surrogateescape")).hexdigest()
+        if expanded is not None
+        else None
+    )
     binary = cfg.target_binary
     binary_digest = input_digest(binary) if binary.is_file() else None
     review = hashlib.sha256(
@@ -165,6 +190,7 @@ def bind_source_cmd(
             {
                 "metadata": digest,
                 "source": source_digest,
+                **({"expanded": context_digest} if context_digest is not None else {}),
                 "binary": binary_digest,
                 "file": identity["file"],
                 "symbol": symbol,
@@ -191,7 +217,8 @@ def bind_source_cmd(
         with metadata_write_lock(cfg.metadata_dir, METADATA_FILENAME):
             # The claim check above ran unlocked; a concurrent claim must win.
             if (
-                store.digest() != digest
+                (expanded is not None and expanded_source() != expanded)
+                or store.digest() != digest
                 or not candidate.is_file()
                 or input_digest(candidate) != source_digest
                 or (input_digest(binary) if binary.is_file() else None) != binary_digest
