@@ -78,6 +78,12 @@ from rebrew.ops.core import (
     BUSY_RETRY_AFTER_SECONDS as BUSY_RETRY_AFTER_SECONDS,
 )
 from rebrew.ops.core import (
+    CALL_SCANS_MAX_BYTES as CALL_SCANS_MAX_BYTES,
+)
+from rebrew.ops.core import (
+    CALL_SCANS_MAX_ENTRIES as CALL_SCANS_MAX_ENTRIES,
+)
+from rebrew.ops.core import (
     CALLER_GONE as CALLER_GONE,
 )
 from rebrew.ops.core import (
@@ -381,6 +387,9 @@ from rebrew.ops.core import (
     XREFS_MAX_KINDS as XREFS_MAX_KINDS,
 )
 from rebrew.ops.core import (
+    CallScans as CallScans,
+)
+from rebrew.ops.core import (
     Cancellation as Cancellation,
 )
 from rebrew.ops.core import (
@@ -514,15 +523,6 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     without_host_paths as without_host_paths,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCAN_INFLIGHT as CALL_SCAN_INFLIGHT,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCANS as CALL_SCANS,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCANS_LOCK as CALL_SCANS_LOCK,
 )
 from rebrew.ops.handlers_analysis import (
     MAX_IDENTIFIER_RENAMES as MAX_IDENTIFIER_RENAMES,
@@ -947,9 +947,6 @@ logger = logging.getLogger(__name__)
 # Read by name through ``ops_binding`` (and ``_invalid`` by ``named_snapshot``).
 _DNS_SLOTS = DNS_SLOTS
 _invalid = invalid_request
-_call_scan_inflight = CALL_SCAN_INFLIGHT
-_call_scans = CALL_SCANS
-_call_scans_lock = CALL_SCANS_LOCK
 _communicate = communicate
 _run_rebrew_child = run_rebrew_child
 _stage_retained_snapshot = stage_retained_snapshot
@@ -1503,11 +1500,14 @@ def serve_command(
         error_exit(f"{TOKEN_ENV} must contain at least 32 bytes")
     if workspace is None:
         error_exit("serve needs --workspace (or REBREW_OPS_WORKSPACE) to confine project paths")
+    # The worker's call_references cache: made with the server, released when it stops.
+    call_scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
     config = WorkerConfig(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),
         max_download_bytes,
         max_jobs,
+        call_scans=call_scans,
     )
     from rebrew.ops import supervise
 
@@ -1553,6 +1553,7 @@ def serve_command(
     finally:
         server.server_close()
         server.drain(SERVE_DRAIN_SECONDS)
+        call_scans.clear()
         restore_log()
         stop_telemetry()
         if sigterm is not None:

@@ -807,98 +807,82 @@ def _slot_calls(reply: dict[str, Any], slot: int) -> list[tuple[str, int]]:
 
 
 class TestCallReferences:
-    def test_concurrent_cold_scans_share_one_scan(
-        self,
-        world: tuple[WorkerConfig, Path],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        import rebrew.binary.analysis as analysis_mod
-        import rebrew.ops
-
-        config, project = world
-
-        class ObservedLock:
-            def __init__(self) -> None:
-                self._inner = threading.Lock()
-                self._count_lock = threading.Lock()
-                self._lookups = 0
-                self.all_looked_up = threading.Event()
-
-            def __enter__(self) -> ObservedLock:
-                with self._count_lock:
-                    self._lookups += 1
-                    if self._lookups == 4:
-                        self.all_looked_up.set()
-                self._inner.acquire()
-                return self
-
-            def __exit__(self, *_args: Any) -> None:
-                self._inner.release()
-
-        lock = ObservedLock()
-        release = threading.Event()
-        calls = 0
-        scan = analysis_mod.scan_references
-
-        def counted(info: Any) -> Any:
-            nonlocal calls
-            calls += 1
-            assert release.wait(timeout=2)
-            return scan(info)
-
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scan_inflight", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scans_lock", lock)
-        monkeypatch.setattr(analysis_mod, "scan_references", counted)
-        body = json.dumps({"project_dir": str(project)}).encode()
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [
-                pool.submit(dispatch, config, "rebrew.call_references", body) for _ in range(4)
-            ]
-            assert lock.all_looked_up.wait(timeout=2)
-            release.set()
-            assert all(future.result(timeout=2)[0] == 200 for future in futures)
-        assert calls == 1
-
-    def test_slow_scan_waiter_does_not_start_a_second_scan(
-        self,
-        world: tuple[WorkerConfig, Path],
-        monkeypatch: pytest.MonkeyPatch,
+    def test_a_project_neither_reads_nor_warms_another_projects_scan(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
         import rebrew.ops
+        from rebrew.ops import CALL_SCANS_MAX_BYTES, CALL_SCANS_MAX_ENTRIES, CallScans
 
-        config, project = world
-        cfg = rebrew.ops.target_config(rebrew.ops.project_root(config, str(project)), "")
-        digest = hashlib.sha256(Path(cfg.target_binary).read_bytes()).hexdigest()
+        config, _filestore, project = analysed_project
+        other = project.parent / "same-binary"
+        shutil.copytree(project, other, ignore=shutil.ignore_patterns(".rebrew"))
+        scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
+        config = dataclasses.replace(config, call_scans=scans)
+        root = rebrew.ops.project_root(config, str(project))
+        binary = Path(rebrew.ops.target_config(root, "").target_binary)
+        assert (other / binary.relative_to(root)).read_bytes() == binary.read_bytes()
+        # The first project's entry, as the cache keys it, holds an answer no scan gives.
+        planted = {"references": [], "import_slots": [{"va": 1, "name": "planted"}]}
+        key = (str(root), hashlib.sha256(binary.read_bytes()).hexdigest())
+        assert scans.answer(key, lambda: (planted, True)) == planted
+        assert _call(config, "rebrew.call_references", {"project_dir": str(project)}) == planted
+        # The second project, with the same bytes, is scanned: it neither reads the first's
+        # entry nor answers fast because another project on the worker holds that binary.
+        second = _call(config, "rebrew.call_references", {"project_dir": str(other)})
+        assert second != planted
+        assert second["references"]
+        assert _call(config, "rebrew.call_references", {"project_dir": str(project)}) == planted
+
+    def test_the_scan_cache_holds_its_entry_and_byte_bounds(self) -> None:
+        from rebrew.ops import CallScans
+
+        scans = CallScans(max_entries=2, max_bytes=1000)
+        scanned: list[str] = []
+
+        def answer(name: str, pad: int = 0) -> Mapping[str, Any]:
+            def scan() -> tuple[Mapping[str, Any], bool]:
+                scanned.append(name)
+                return {"references": [], "import_slots": [{"va": 0, "name": "x" * pad}]}, True
+
+            return scans.answer(("root", name), scan)
+
+        answer("a"), answer("b"), answer("a"), answer("c")
+        # "a" was used after "b", so "b" made room for "c".
+        answer("a"), answer("b")
+        assert scanned == ["a", "b", "c", "b"]
+        scanned.clear()
+        # Over the byte bound alone: answered, never kept.
+        assert answer("large", pad=2000)["import_slots"][0]["name"] == "x" * 2000
+        answer("large", pad=2000)
+        assert scanned == ["large", "large"]
+        scanned.clear()
+        # Two entries of about 600 bytes each pass the entry bound but not the byte bound.
+        answer("d", pad=550), answer("e", pad=550), answer("d", pad=550)
+        assert scanned == ["d", "e", "d"]
+
+    def test_concurrent_cold_scans_share_one_scan(self) -> None:
+        from rebrew.ops import CallScans
+
+        scans = CallScans(max_entries=8, max_bytes=1 << 20)
         answer = {"references": [], "import_slots": []}
+        started, release = threading.Event(), threading.Event()
+        scanned = 0
 
-        class SingleWait:
-            def __init__(self) -> None:
-                self.started = threading.Event()
-                self.release = threading.Event()
-                self.waits = 0
+        def scan() -> tuple[Mapping[str, Any], bool]:
+            nonlocal scanned
+            scanned += 1
+            started.set()
+            assert release.wait(timeout=WAIT_SECONDS)
+            return answer, True
 
-            def wait(self, timeout: float | None = None) -> bool:
-                self.waits += 1
-                assert self.waits == 1, "a singleflight waiter retried while its leader was active"
-                self.started.set()
-                if timeout is not None:
-                    return False
-                return self.release.wait()
-
-        event = SingleWait()
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scan_inflight", {digest: event})
-        body = json.dumps({"project_dir": str(project)}).encode()
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(dispatch, config, "rebrew.call_references", body)
-            assert event.started.wait(timeout=2)
-            with rebrew.ops._call_scans_lock:
-                rebrew.ops._call_scans[digest] = answer
-                rebrew.ops._call_scan_inflight.pop(digest)
-            event.release.set()
-            assert future.result(timeout=2)[0] == 200
-        assert event.waits == 1
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            leader = pool.submit(scans.answer, ("root", "digest"), scan)
+            assert started.wait(timeout=WAIT_SECONDS)
+            # Asked while the leader's scan is in flight: they wait for it, never scan.
+            followers = [pool.submit(scans.answer, ("root", "digest"), scan) for _ in range(3)]
+            release.set()
+            assert [f.result(timeout=WAIT_SECONDS) for f in (leader, *followers)] == [answer] * 4
+        assert scanned == 1
 
     def test_binary_call_scan(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
@@ -924,35 +908,26 @@ class TestCallReferences:
         assert {"va": slot, "name": "lstrlenW"} in reply["import_slots"]
 
     def test_a_binary_is_scanned_again_only_once_its_bytes_change(
-        self,
-        import_call_analysis: tuple[Path, dict[str, Any], int],
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, import_call_analysis: tuple[Path, dict[str, Any], int], tmp_path: Path
     ) -> None:
-        import rebrew.binary.analysis as analysis_mod
         import rebrew.ops
+        from rebrew.ops import CALL_SCANS_MAX_BYTES, CALL_SCANS_MAX_ENTRIES, CallScans
 
         config, project, slot, pe = _import_call_project(import_call_analysis, tmp_path)
-        scanned: list[Path] = []
-        scan = analysis_mod.scan_references
-
-        def counted(info: Any) -> Any:
-            scanned.append(info.path)
-            return scan(info)
-
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(analysis_mod, "scan_references", counted)
+        scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
+        config = dataclasses.replace(config, call_scans=scans)
+        # An entry for these bytes answers in place of a scan.
+        planted = {"references": [], "import_slots": [{"va": 1, "name": "planted"}]}
+        key = (str(rebrew.ops.project_root(config, project)), hashlib.sha256(pe).hexdigest())
+        assert scans.answer(key, lambda: (planted, True)) == planted
         request = {"project_dir": project}
-        first = _call(config, "rebrew.call_references", request)
-        assert _call(config, "rebrew.call_references", request) == first
-        assert len(scanned) == 1
+        assert _call(config, "rebrew.call_references", request) == planted
         (target,) = [p for p in Path(project).rglob("*") if p.is_file() and p.read_bytes() == pe]
         (tmp_path / "changed").mkdir()
         changed, changed_slot, _ = make_import_call_pe(tmp_path / "changed", _lstrlen_call_once)
         assert changed_slot == slot
         target.write_bytes(changed.read_bytes())
         reply = _call(config, "rebrew.call_references", request)
-        assert len(scanned) == 2
         assert _slot_calls(reply, slot) == [("iat_call", ENTRY_VA + 0x14)]
 
 
@@ -4968,6 +4943,7 @@ class TestRetainedSnapshotApi:
             "max_download_bytes",
             "max_jobs",
             "scratch",
+            "call_scans",
         ]
         assert list(inspect.signature(ops.retained_target_snapshot).parameters) == [
             "config",

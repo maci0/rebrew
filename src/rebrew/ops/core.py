@@ -1200,6 +1200,78 @@ def failure_detail(config: WorkerConfig, name: str, exc: BaseException) -> str:
 # Worker configuration
 # ---------------------------------------------------------------------------
 
+#: Most ``call_references`` answers a worker keeps, and most bytes they hold together as
+#: JSON (provisional until RFC 001 stage (d) measures them).
+CALL_SCANS_MAX_ENTRIES = 8
+CALL_SCANS_MAX_BYTES = 64 << 20
+
+#: A :class:`CallScans` key: the project root and the SHA-256 of its binary's bytes.
+type CallScanKey = tuple[str, str]
+
+
+class CallScans:
+    """A worker's ``call_references`` answers, least recently used first.
+
+    Keyed by :data:`CallScanKey`, so no project's call reads or warms another
+    project's entry, nor learns from a fast answer that another project on the
+    worker holds the same binary.  An answer is held as its JSON encoding and decoded
+    for each call that reads it, so *max_bytes* bounds what is held, with
+    *max_entries*; an answer larger than *max_bytes* is answered and not kept.  One
+    scan per key runs at a time: a concurrent call waits for it.
+    """
+
+    def __init__(self, max_entries: int, max_bytes: int) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._lock = threading.Lock()
+        self._entries: dict[CallScanKey, bytes] = {}
+        self._bytes = 0
+        self._scanning: dict[CallScanKey, threading.Event] = {}
+
+    def answer(
+        self, key: CallScanKey, scan: Callable[[], tuple[Mapping[str, Any], bool]]
+    ) -> Mapping[str, Any]:
+        """The kept answer for *key*, else *scan*'s, kept when *scan* says it may be."""
+        event = threading.Event()
+        while True:
+            with self._lock:
+                kept = self._entries.pop(key, None)
+                if kept is not None:
+                    self._entries[key] = kept
+                scanning = self._scanning.setdefault(key, event) if kept is None else event
+            if kept is not None:
+                cached: Mapping[str, Any] = msgspec.json.decode(kept)
+                return cached
+            if scanning is event:
+                break
+            # The scan in flight publishes its answer or fails; either way look again.
+            scanning.wait()
+        try:
+            answer, keep = scan()
+            if keep:
+                self._keep(key, answer)
+            return answer
+        finally:
+            with self._lock:
+                del self._scanning[key]
+            event.set()
+
+    def _keep(self, key: CallScanKey, answer: Mapping[str, Any]) -> None:
+        encoded = msgspec.json.encode(answer)
+        if len(encoded) > self._max_bytes:
+            return
+        with self._lock:
+            self._entries[key] = encoded
+            self._bytes += len(encoded)
+            while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
+                self._bytes -= len(self._entries.pop(next(iter(self._entries))))
+
+    def clear(self) -> None:
+        """Release every kept answer (the worker is stopping)."""
+        with self._lock:
+            self._entries.clear()
+            self._bytes = 0
+
 
 @dataclass(frozen=True)
 class WorkerConfig:
@@ -1209,7 +1281,9 @@ class WorkerConfig:
     ``max_jobs`` clamps the parallel jobs and concurrent remote compiles a
     project's configuration asks for, in process and in child commands.
     ``scratch`` is where a call stages; the supervisor sets it to a supervised
-    call's own directory.
+    call's own directory.  ``call_scans`` is the worker's ``call_references``
+    cache, made and released with the server; without one every call scans, and a
+    supervised child never gets one.
     """
 
     filestore: Path | None = None
@@ -1217,6 +1291,7 @@ class WorkerConfig:
     max_download_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES
     max_jobs: int = DEFAULT_WORKER_MAX_JOBS
     scratch: Path | None = None
+    call_scans: CallScans | None = None
 
     def require_filestore(self) -> Path:
         if self.filestore is None:

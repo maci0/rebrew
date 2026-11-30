@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import threading
 from pathlib import Path
 lazy import base64
 lazy import ctypes
@@ -327,76 +326,47 @@ def xrefs(config: WorkerConfig, req: XrefsRequest) -> dict[str, Any]:
     return build_xrefs_payload(cfg.target_binary, address_va(req.va), req.kinds or None)
 
 
-#: Call scans (``call_references`` answers) by the sha256 of the scanned binary's bytes, newest
-#: use last. A function page reads its binary's scan on every view, and one worker serves a few
-#: binaries at a time; the bound guards a long-lived worker walking many images.
-_CALL_SCANS_MAX = 8
-CALL_SCANS: dict[str, dict[str, Any]] = {}
-CALL_SCANS_LOCK = threading.Lock()
-#: One live scan per binary digest.  Concurrent cold requests otherwise each
-#: repeat the full disassembly and import parse before any can publish a row.
-#: Waiters stay with the leader until its ``finally`` publishes the outcome;
-#: timing out and claiming the key would duplicate a slow scan.
-CALL_SCAN_INFLIGHT: dict[str, threading.Event] = {}
-
-
-def call_references(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+def call_references(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, Any]:
     """Scan one analysed binary for calls, jumps and import slots.
 
-    The answer is a function of the binary's bytes alone, so it is kept by their sha256, read
-    before the scan and again after it: a scan whose file changed meanwhile is answered but not
-    kept. Callers serialize the answer and never change it.
+    The answer is a function of the binary's bytes alone.  A worker with a
+    :class:`~rebrew.ops.core.CallScans` keeps it by the project root and the bytes'
+    sha256, read before the scan and again after it: a scan whose file changed
+    meanwhile is answered but not kept.  Callers serialize the answer and never change it.
     """
+    root = project_root(config, req.project_dir)
+    binary = Path(target_config(root, "").target_binary)
+    if config.call_scans is None:
+        return _scan_calls(binary)
+    digest = sha256_file(binary)
+
+    def scan() -> tuple[Mapping[str, Any], bool]:
+        answer = _scan_calls(binary)
+        return answer, sha256_file(binary) == digest
+
+    return config.call_scans.answer((str(root), digest), scan)
+
+
+def _scan_calls(binary: Path) -> dict[str, Any]:
+    """The ``call_references`` answer for *binary*."""
     from rebrew.binary.analysis import scan_references
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_import_table
 
-    cfg = target_config(project_root(config, req.project_dir), "")
-    binary = Path(cfg.target_binary)
-    digest = sha256_file(binary)
-    scans = typing.cast("dict[str, dict[str, Any]]", ops_binding("_call_scans", CALL_SCANS))
-    scans_lock = ops_binding("_call_scans_lock", CALL_SCANS_LOCK)
-    inflight = typing.cast(
-        "dict[str, threading.Event]", ops_binding("_call_scan_inflight", CALL_SCAN_INFLIGHT)
+    references = scan_references(load_binary(binary))
+    calls = sorted(
+        (
+            {"kind": ref.kind, "from_va": ref.from_va, "to_va": ref.to_va}
+            for ref in references
+            if ref.kind in {"call", "jmp", "iat_call", "iat_jmp"}
+        ),
+        key=lambda ref: (ref["from_va"], ref["to_va"], ref["kind"]),
     )
-    while True:
-        with scans_lock:
-            kept = scans.pop(digest, None)
-            if kept is not None:
-                scans[digest] = kept
-                return kept
-            event = inflight.get(digest)
-            if event is None:
-                event = threading.Event()
-                inflight[digest] = event
-                break
-        event.wait()
-    try:
-        references = scan_references(load_binary(binary))
-        calls = sorted(
-            (
-                {"kind": ref.kind, "from_va": ref.from_va, "to_va": ref.to_va}
-                for ref in references
-                if ref.kind in {"call", "jmp", "iat_call", "iat_jmp"}
-            ),
-            key=lambda ref: (ref["from_va"], ref["to_va"], ref["kind"]),
-        )
-        imports = parse_import_table(binary)
-        answer = {
-            "references": calls,
-            "import_slots": [{"va": va, "name": imports[va]} for va in sorted(imports)],
-        }
-        if sha256_file(binary) == digest:
-            with CALL_SCANS_LOCK:
-                scans[digest] = answer
-                if len(CALL_SCANS) > _CALL_SCANS_MAX:
-                    scans.pop(next(iter(scans)))
-        return answer
-    finally:
-        with CALL_SCANS_LOCK:
-            if CALL_SCAN_INFLIGHT.get(digest) is event:
-                del CALL_SCAN_INFLIGHT[digest]
-        event.set()
+    imports = parse_import_table(binary)
+    return {
+        "references": calls,
+        "import_slots": [{"va": va, "name": imports[va]} for va in sorted(imports)],
+    }
 
 
 def describe(config: WorkerConfig, req: AddressRequest) -> dict[str, Any]:

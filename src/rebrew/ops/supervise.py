@@ -216,7 +216,13 @@ def run_supervised(
     call_dir = Path(tempfile.mkdtemp(prefix=CALL_DIR_PREFIX, dir=scratch))
     try:
         message, exitcode = _answer_in_child(
-            dataclasses.replace(config, scratch=call_dir), name, run, ceilings, request, answer
+            # The call_references cache is the worker's: a child gets none.
+            dataclasses.replace(config, scratch=call_dir, call_scans=None),
+            name,
+            run,
+            ceilings,
+            request,
+            answer,
         )
     finally:
         _remove_call_dir(call_dir)
