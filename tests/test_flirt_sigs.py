@@ -388,6 +388,102 @@ def test_a_scan_does_not_load_a_stock_copy_of_a_withdrawn_signature(
     assert "Skipped 1 signature file(s) recondb withdrew" in capsys.readouterr().err
 
 
+#: Keys of the reviewer's checkouts for D3-data8-064: a replaced OMF collection and a
+#: removed host-contaminated one; the bytes in these tests are not recondb's.
+LZEXPC = "msvc/vc10w16/lzexpc.sig"
+UBOOT_DTC = "deps/uboot2025-arm64/scripts_dtc_uboot2025-arm64.pat"
+
+
+def _init_under(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
+) -> tuple[Path, Path]:
+    """A checkout whose index lists *files* (key: arch) and a project initialised from it."""
+    repo = tmp_path / "recondb"
+    registry = repo / "sigs"
+    for key in files:
+        if key.endswith(".pat"):
+            _pat(registry / key, 1)
+        else:
+            (registry / key).parent.mkdir(parents=True, exist_ok=True)
+            (registry / key).write_bytes(b"compiled under the older index")
+    (registry / "index.json").write_text(
+        json.dumps({"schema_version": 3, "files": {k: {"arch": a} for k, a in files.items()}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(repo))
+    project = tmp_path / "project"
+    flirt._init_project_sigs(SimpleNamespace(root=project), json_output=True)
+    return repo, project / "flirt_sigs"
+
+
+def _reindex(repo: Path, files: dict[str, str], withdrawn: dict[str, Any] | None = None) -> None:
+    """A later index that lists only *files* and the *withdrawn* table, if any."""
+    registry = repo / "sigs"
+    for key in files:
+        if not (registry / key).exists():
+            _pat(registry / key, 2)
+    for stale in [p for p in registry.rglob("*.*") if p.name != "index.json"]:
+        if stale.relative_to(registry).as_posix() not in files:
+            stale.unlink()
+    (registry / "index.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "files": {k: {"arch": a} for k, a in files.items()},
+                **({"withdrawn": withdrawn} if withdrawn else {}),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_a_stock_copy_the_index_no_longer_lists_is_not_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo, project = _init_under(tmp_path, monkeypatch, {LZEXPC: "x86"})
+    _reindex(repo, {LZEXPC.replace(".sig", ".pat"): "x86"})
+    capsys.readouterr()
+    # The checkout's .pat of that stem loads in place of the stale .sig.
+    assert len(flirt.load_signatures_for([project, repo], "x86")) == 2
+    assert "no longer lists" in capsys.readouterr().err
+    assert flirt.load_signatures_for([project, repo], "arm64") == []
+
+    flirt._init_project_sigs(SimpleNamespace(root=project.parent), json_output=True)
+    report = json.loads(capsys.readouterr().out)
+    assert report["removed_withdrawn"] == [
+        {"old": LZEXPC, "reason": "the checkout's index no longer lists it"}
+    ]
+    assert not (project / LZEXPC).exists()
+    assert (project / LZEXPC.replace(".sig", ".pat")).is_file()
+
+
+@pytest.mark.parametrize("removal", [False, True], ids=["dropped", "withdrawn"])
+@pytest.mark.parametrize(("arch", "loads"), [("arm64", True), ("x86", False)])
+def test_a_kept_edited_copy_loads_only_for_its_recorded_architecture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arch: str, loads: bool, removal: bool
+) -> None:
+    repo, project = _init_under(tmp_path, monkeypatch, {UBOOT_DTC: "arm64"})
+    _pat(project / UBOOT_DTC, 3)  # the analyst's own edit
+    entry = {"sha256": "0" * 64, "reason": UBOOT_REASON, "evidence": UBOOT_EVIDENCE}
+    _reindex(repo, {}, {UBOOT_DTC: entry} if removal else None)
+    assert len(flirt.load_signatures_for([project, repo], arch)) == (3 if loads else 0)
+
+
+def test_a_copy_without_a_recorded_architecture_is_an_unstated_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, project = _init_under(tmp_path, monkeypatch, {UBOOT_DTC: "arm64"})
+    _pat(project / UBOOT_DTC, 3)
+    ledger = project / ".rebrew-installed.json"
+    record = json.loads(ledger.read_text(encoding="utf-8"))
+    record[UBOOT_DTC].pop("arch", None)  # a copy installed before the ledger kept it
+    ledger.write_text(json.dumps(record), encoding="utf-8")
+    _reindex(repo, {})
+    unstated: list[tuple[Path, str]] = []
+    assert flirt.load_signatures_for([project, repo], "arm64", unstated=unstated) == []
+    assert [key for _base, key in unstated] == [UBOOT_DTC]
+
+
 @pytest.mark.skipif(
     not os.environ.get("REBREW_FLIRT_SIGS_DIR"),
     reason="REBREW_FLIRT_SIGS_DIR names no recondb checkout",
@@ -396,7 +492,7 @@ def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Against a real recondb checkout: every indexed file is found, and the files a
-    scan selects for x86 are the ones the index lists as x86 or unknown."""
+    scan selects for x86 are the ones the index lists as x86."""
     import json
 
     repo = Path(os.environ["REBREW_FLIRT_SIGS_DIR"])
@@ -405,7 +501,7 @@ def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
     monkeypatch.setattr(flirt, "_parse_sig_files", lambda files: files)
     selected = flirt.load_signatures_for([repo], "x86")
     assert len(flirt.signature_files([repo])) == len(index)
-    assert len(selected) == sum(1 for meta in index.values() if meta["arch"] in ("", "x86"))
+    assert len(selected) == sum(1 for meta in index.values() if meta["arch"] == "x86")
 
 
 def test_init_signatures_moves_copies_the_checkout_renamed(

@@ -6337,7 +6337,12 @@ replacements in `replaced_withdrawn`, removals with their reason in
 `removed_withdrawn`, and preserved local edits in `preserved_withdrawn`.
 Until it runs, a scan does not load a project copy that still holds a
 withdrawn file's exact bytes and says how many it skipped; an edited copy
-loads. This is a setup operation, separate from scanning the binary.
+loads. A stock copy of a key a later index lists neither as a file nor as
+withdrawn is removed the same way (reason "the checkout's index no longer lists
+it") and, until then, not loaded. The install record keeps each copy's
+architecture: a kept, edited copy no index lists loads only for that
+architecture, and one without a recorded architecture only with
+`--with-unknown-arch`. This is a setup operation, separate from scanning the binary.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6354,7 +6359,9 @@ backends: powers `rebrew binary analyze`'s library section. An import stub of an
 import by ordinal takes the decorated symbol its configured import library
 (`external_libs`, path specs and cached stock archives) records for that DLL and
 ordinal, such as `_bind@12` for WS2_32 ordinal 2; without one it stays
-`ordinal_N`.
+`ordinal_N`. FLIRT candidates come from the signature files `rebrew library
+scan-signatures` selects for the target: the project's `flirt_sigs/` copies, then
+the recondb checkout, so a project needs no `init-signatures` to be identified.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

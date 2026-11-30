@@ -413,6 +413,34 @@ class TestDosProgram:
         assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc")]
         assert same_name == [DOS_LIB_FUNC_OFFSET + 4]
 
+    def test_a_fresh_project_identifies_what_the_scan_finds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from cli_json import cli_payload
+        from typer.testing import CliRunner
+
+        from rebrew.library.flirt import app as scan_app
+
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        binary = make_linked_dos_program(checkout)  # PROG.EXE beside sigs/, lib.pat inside
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = binary
+        assert not (tmp_path / "flirt_sigs").exists()
+
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        scanned = cli_payload(CliRunner().invoke(scan_app, ["--json"]))
+        found = collect_candidates(cfg)
+        assert [int(m["va"], 16) for m in scanned["matches"]] == [DOS_LIB_FUNC_OFFSET]
+        assert [(c.va, c.name, c.kind) for c in found] == [
+            (DOS_LIB_FUNC_OFFSET, "_libfunc", "flirt")
+        ]
+
     def test_a_copy_whose_architecture_the_index_does_not_state_loads_only_on_request(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

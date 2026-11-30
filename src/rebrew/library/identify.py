@@ -453,71 +453,90 @@ def _flirt_candidates(
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
 ) -> list[LibCandidate]:
-    """FLIRT hits from the project's flirt_sigs (skipped when absent).
+    """FLIRT hits over the project's signature roots, the files a scan selects.
 
-    Each signature file is scanned independently so its module attribution
-    comes from the file name (``msvcrt_vc6.pat`` → MSVCRT, ``zlib_vc6.pat`` →
-    ZLIB); the name-prefix tables (CRT/zlib) refine individual hits.  A file that
-    cannot be read or parsed is skipped, and its path in ``flirt_sigs/`` goes to
-    *unreadable* when given.  The VA of each hit skipped as zero fill goes to
-    *zero_fill* when given, once per file that hit it.  A match of a name an
-    earlier match (of any file) already carries within the 32 bytes before it
-    is the same function through a sibling pattern: it is dropped, and its VA
-    goes to *same_name* when given.  A file whose architecture the index does
-    not state is left out (its key to *unknown_architecture*) unless
-    *include_unknown_architecture*; then its candidates name it.
+    The roots are :func:`rebrew.library.flirt.signature_roots` (the project's
+    ``flirt_sigs/`` copies, then the recondb checkout), selected by
+    :func:`rebrew.library.flirt.select_signature_files`, so identify answers
+    from what ``rebrew library scan-signatures`` answers from.  The selected
+    files are matched by one matcher, as a scan matches them; a name's module
+    comes from the file that declares it (``msvcrt_vc6.pat`` → MSVCRT,
+    ``zlib_vc6.pat`` → ZLIB; the first such file when several do), refined by
+    the name-prefix tables (CRT/zlib).  A file that cannot be read or parsed
+    is skipped, and its key goes to *unreadable* when given.  The VA of each hit
+    skipped as zero fill goes to *zero_fill* when given.  A match of a name an
+    earlier match already carries within the 32 bytes before it is the same
+    function through a sibling pattern: it is dropped, and its VA goes to
+    *same_name* when given.  A file whose architecture the index does not state
+    is left out (its key to *unknown_architecture*) unless
+    *include_unknown_architecture*; then it is matched on its own and its
+    candidates name it.
     """
-    sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
-    if sig_dir is None or not sig_dir.is_dir():
+    if not getattr(cfg, "root", None):
         return []
-    from rebrew.library.flirt import SignatureFileError, parse_signature_file, signature_files
-
-    # The set a scan loads: one file per stem in each directory, the .sig preferred.
-    sig_files = signature_files([sig_dir])
-    if not sig_files:
-        return []
-
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
     from rebrew.library.flirt import (
+        ARCH_FAMILIES,
+        SignatureFileError,
         code_regions,
         match_text,
+        parse_signature_file,
         same_name_overlap,
-        unstated_architecture_keys,
+        select_signature_files,
+        signature_roots,
     )
 
+    unstated: list[tuple[Path, str]] = []
     try:
         info = load_binary(cfg.target_binary)
         regions = code_regions(info)
-        unstated_keys = unstated_architecture_keys(sig_dir)
+        arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
+        selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
         return []
+    if not include_unknown_architecture and unknown_architecture is not None:
+        unknown_architecture.extend(key for _base, key in unstated)
+
+    def parsed(base: Path, key: str) -> list[Any]:
+        try:
+            return parse_signature_file(base / key)
+        except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
+            console.print(f"[yellow]warning:[/yellow] unreadable signature {key}: {exc}")
+            if unreadable is not None:
+                unreadable.append(key)
+            return []
+
+    modules: dict[str, str] = {}
+    stated: list[Any] = []
+    for base, key in selected:
+        sigs = parsed(base, key)
+        file_module = _module_from_sig_file(Path(key).name, default_module)
+        for sig in sigs:
+            for entry in sig.names:
+                modules.setdefault(
+                    entry[0] if isinstance(entry, tuple) else str(entry), file_module
+                )
+        stated += sigs
+    # (signatures, source key or "" for the stated set, module of an unstated file)
+    groups: list[tuple[list[Any], str, str]] = [(stated, "", "")]
+    if include_unknown_architecture:
+        groups += [
+            (parsed(base, key), key, _module_from_sig_file(Path(key).name, default_module))
+            for base, key in unstated
+        ]
 
     out: list[LibCandidate] = []
-    for sig_file in sig_files:
-        try:
-            sigs = parse_signature_file(sig_file)
-        except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
-            console.print(f"[yellow]warning:[/yellow] unreadable signature {sig_file.name}: {exc}")
-            if unreadable is not None:
-                unreadable.append(sig_file.relative_to(sig_dir).as_posix())
-            continue
+    for sigs, source, source_module in groups:
         if not sigs:
             continue
-        key = sig_file.relative_to(sig_dir).as_posix()
-        source = key if key in unstated_keys else ""
-        if source and not include_unknown_architecture:
-            if unknown_architecture is not None:
-                unknown_architecture.append(key)
-            continue
-        file_module = _module_from_sig_file(sig_file.name, default_module)
         try:
             matcher = flirt.compile(sigs)
         except Exception as exc:
             console.print(
-                f"[yellow]warning:[/yellow] uncompileable signature {sig_file.name}: {exc}"
+                f"[yellow]warning:[/yellow] uncompileable signatures {source or ''}: {exc}"
             )
             continue
         for base_va, code_data, _name in regions:
@@ -529,7 +548,10 @@ def _flirt_candidates(
                 endian=getattr(info, "endian", ""),
                 zero_fill=zero_fill,
                 same_name=same_name,
+                source=source,
             ):
+                first = m["name"] or m["names"][0]
+                file_module = source_module or modules.get(first, default_module)
                 out.append(
                     LibCandidate(
                         va=m["va"],
@@ -541,6 +563,7 @@ def _flirt_candidates(
                         signature_file=source,
                     )
                 )
+
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []
     reported: list[tuple[int, list[str]]] = []

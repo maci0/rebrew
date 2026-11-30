@@ -365,17 +365,13 @@ def _collect_dispatch(info: Any, cfg: Any, *, strict: bool = False) -> list[dict
 def _collect_flirt(
     cfg: Any, info: Any, *, include_unknown_architecture: bool = False
 ) -> dict[str, Any] | None:
-    """FLIRT library identification — only when the project has signatures.
+    """FLIRT library identification over the project's signature roots, as a scan reads them.
 
-    Returns None (section skipped) when no .sig/.pat files exist, the scan
-    finds no .text, or anything in the pipeline fails — a dossier never
-    aborts over missing optional data.
+    Returns None (section skipped) outside a project, when no signature file is
+    selected, the scan finds no code, or anything in the pipeline fails — a
+    dossier never aborts over missing optional data.
     """
-    sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
-    if sig_dir is None or not sig_dir.is_dir():
-        return None
-    sig_files = list(sig_dir.rglob("*.sig")) + list(sig_dir.rglob("*.pat"))
-    if not sig_files:
+    if not getattr(cfg, "root", None):
         return None
 
     import warnings
@@ -388,7 +384,7 @@ def _collect_flirt(
         code_regions,
         load_signatures_for,
         match_text,
-        unstated_architecture_keys,
+        signature_roots,
         unstated_matchers,
     )
 
@@ -399,9 +395,7 @@ def _collect_flirt(
         # is the documented out-of-memory case and probes far slower.
         arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
         unstated: list[tuple[Path, str]] = []
-        sigs = load_signatures_for(
-            [sig_dir], arch, unstated=unstated, unstated_keys=unstated_architecture_keys(sig_dir)
-        )
+        sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
         matchers = [(flirt.compile(sigs), "")] if sigs else []
         if include_unknown_architecture:
             matchers += unstated_matchers(unstated)

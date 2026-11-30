@@ -84,6 +84,8 @@ RECONDB_INDEX_RELEASE = "3.0.0"
 RECONDB_RENAME_TABLE = "docs/renamed-3.0.0.tsv"
 _INSTALLED_SIGNATURES = ".rebrew-installed.json"
 _SIGNATURE_INSTALL_LOCK = Lock()
+#: The reason `init-signatures` gives for removing a stock copy of a key the index no longer lists.
+_DROPPED_FROM_INDEX = "the checkout's index no longer lists it"
 
 
 def _flirt_sigs_repo() -> Path:
@@ -260,6 +262,29 @@ def _local_signature_path(base: Path, key: str) -> Path:
     return path
 
 
+def _installed_copies(dest: Path) -> dict[str, dict[str, Any]]:
+    """The install record of a project's ``flirt_sigs/`` *dest*: ``key -> {sha256, arch, ...}``.
+
+    Empty when there is none (copies made before rebrew kept one).  Raises
+    :class:`ConfigError` for a record that is a symlink, unreadable or malformed.
+    """
+    ledger = dest / _INSTALLED_SIGNATURES
+    if ledger.is_symlink():
+        raise ConfigError(f"signature install record {ledger} must not be a symlink")
+    if not ledger.is_file():
+        return {}
+    try:
+        installed = json.loads(read_json_text(ledger))
+    except ValueError as exc:
+        raise ConfigError(f"signature install record {ledger} cannot be read: {exc}") from None
+    if not isinstance(installed, dict) or any(
+        not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
+        for entry in installed.values()
+    ):
+        raise ConfigError(f"signature install record {ledger} is invalid")
+    return installed
+
+
 def _sync_project_sigs(
     repo: Path, dest: Path, wanted: set[str] | None
 ) -> tuple[int, int, list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
@@ -272,19 +297,7 @@ def _sync_project_sigs(
     files = index["files"] if index is not None else {}
     listed = {base: list(files)} if index is not None else None
     ledger = dest / _INSTALLED_SIGNATURES
-    installed: dict[str, dict[str, Any]] = {}
-    if ledger.is_symlink():
-        raise ConfigError(f"signature install record {ledger} must not be a symlink")
-    if ledger.is_file():
-        try:
-            installed = json.loads(read_json_text(ledger))
-        except ValueError as exc:
-            raise ConfigError(f"signature install record {ledger} cannot be read: {exc}") from None
-        if not isinstance(installed, dict) or any(
-            not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
-            for entry in installed.values()
-        ):
-            raise ConfigError(f"signature install record {ledger} is invalid")
+    installed = _installed_copies(dest)
     renamed = _follow_renames(repo, dest, installed)
     withdrawn = index.get("withdrawn", {}) if index is not None else {}
     if not isinstance(withdrawn, dict):
@@ -299,6 +312,15 @@ def _sync_project_sigs(
                 removed.append({"old": key, "reason": reason})
         elif _refresh_withdrawn(base, dest, key, digest, replacement, files, installed, preserved):
             replaced.append({"old": key, "replacement": replacement})
+    if index is not None:
+        # A stock copy of a key the index lists neither as a file nor as withdrawn: a later
+        # index dropped it.  An edited copy stays and keeps its recorded architecture.
+        for key, record in sorted(installed.items()):
+            path = _local_signature_path(dest, key)
+            if key not in files and key not in withdrawn and _stock_copy(path, record["sha256"]):
+                path.unlink()
+                del installed[key]
+                removed.append({"old": key, "reason": _DROPPED_FROM_INDEX})
 
     copied = 0
     for source_base, key in _sig_entries([repo], listed):
@@ -315,6 +337,7 @@ def _sync_project_sigs(
             "sha256": sha256(data).hexdigest(),
             "omf_generator": generator,
             "omf_collision_rule": rule,
+            "arch": _indexed_arch(files.get(key)),
         }
         copied += 1
     if copied or renamed or replaced or removed:
@@ -418,6 +441,7 @@ def _refresh_withdrawn(
         "sha256": replacement_digest,
         "omf_generator": new_version[0],
         "omf_collision_rule": new_version[1],
+        "arch": _indexed_arch(files.get(replacement)),
     }
     local_sig.unlink()
     installed.pop(key, None)
@@ -655,6 +679,11 @@ def _read_sig_index(base: Path) -> dict[str, Any] | None:
     return data
 
 
+def _indexed_arch(meta: Any) -> str:
+    """The architecture an index entry *meta* states; ``""`` when it states none."""
+    return str(meta.get("arch", "")) if isinstance(meta, dict) else ""
+
+
 def _arch_index(
     dirs: list[Path],
 ) -> tuple[dict[str, str], dict[Path, list[str]], dict[str, str]]:
@@ -663,8 +692,8 @@ def _arch_index(
 
     recondb publishes the architecture of every file it loads (its own
     ``tools/index_sigs.py``) in ``sigs/index.json``, keyed by the file's path
-    relative to ``sigs/`` (:func:`_sig_key`); ``""`` is an architecture it could
-    not tell, and such a file always loads.  An earlier root's entry wins.  A
+    relative to ``sigs/`` (:func:`_sig_key`); ``""`` is an architecture it does
+    not state (:func:`select_signature_files`).  An earlier root's entry wins.  A
     root without an index (a project's ``flirt_sigs/``, a user's own directory)
     has none to read.  Raises :class:`ConfigError` for an index that cannot be
     read, or whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
@@ -683,7 +712,7 @@ def _arch_index(
         files = data["files"]
         indexed[base] = list(files)
         for key, meta in files.items():
-            index.setdefault(key, str(meta.get("arch", "") if isinstance(meta, dict) else ""))
+            index.setdefault(key, _indexed_arch(meta))
         table = data.get("withdrawn", {})
         for key, entry in (table if isinstance(table, dict) else {}).items():
             if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
@@ -691,80 +720,111 @@ def _arch_index(
     return index, indexed, withdrawn
 
 
-def load_signatures_for(
+def signature_roots(project_root: Path) -> list[Path]:
+    """The roots every FLIRT scan of a project reads: its ``flirt_sigs/`` copies, then the recondb checkout.
+
+    `rebrew library scan-signatures`, `rebrew library identify` and `rebrew
+    binary analyze` all select from these (:func:`select_signature_files`), so
+    they answer from the same files; the project's copy of a directory and
+    stem wins over the checkout's.
+    """
+    return [project_root / "flirt_sigs", _flirt_sigs_repo()]
+
+
+def select_signature_files(
     dirs: list[Path],
     arch: str = "",
     *,
     unstated: list[tuple[Path, str]] | None = None,
-    unstated_keys: frozenset[str] = frozenset(),
-) -> list[Any]:
-    """Load the signatures worth trying for *arch* from *dirs*.
+) -> list[tuple[Path, str]]:
+    """``(base, key)`` of each signature file of *dirs* worth trying for *arch*; the file is ``base / key``.
 
-    The whole library is ~12 M patterns and python-flirt builds one matcher
-    for everything loaded, which does not fit in memory.  A file the index
-    lists under another architecture is skipped when *arch* is known.  One it
-    lists without an architecture (absent or ``""``) is not loaded, whatever
-    *arch* is: its ``(base, key)`` goes to *unstated* when given, for a caller
-    that loads it on request and marks what it matched; so does a key in
-    *unstated_keys* (:func:`unstated_architecture_keys` of a project's copies).
-    A root with an index is
-    not walked: the index is that checkout's list of what it ships, so a file
-    it does not list is not loaded and one it lists but the checkout lacks is
-    reported unreadable by the parse.  A file under a root
-    without an index loads unless another root's index lists its key under
-    another architecture (a project's copy of a checkout file), or unless it
-    holds exactly the bytes of a file an index withdrew (a stock copy
-    ``rebrew library init-signatures`` has not yet replaced or removed; the
-    next root's file of that stem loads instead).  Raises :class:`ConfigError`
-    for an index :func:`_arch_index` refuses.
+    A file an index lists under another architecture is skipped when *arch*
+    is known.  One it lists without an architecture (absent or ``""``) is not
+    selected, whatever *arch* is: its ``(base, key)`` goes to *unstated* when
+    given, for a caller that loads it on request and marks what it matched.
+    A root with an index is not walked: the index is that checkout's list of
+    what it ships, so a file it does not list is not selected and one it
+    lists but the checkout lacks is reported unreadable by the parse.
+
+    A file under a root without an index (a project's ``flirt_sigs/``, a
+    user's own directory) is selected unless:
+
+    - it holds exactly the bytes of a file an index withdrew, or the bytes its
+      install record (:func:`_installed_copies`) holds for a key no index lists
+      at all (a stock copy ``rebrew library init-signatures`` has not yet
+      replaced or removed): the next root's file of that stem is selected;
+    - an index lists its key under another architecture;
+    - no index lists its key and its install record states another
+      architecture, or none (then it is an unstated one, as above).  A file
+      the install record does not name is the user's own and is selected.
+
+    Raises :class:`ConfigError` for an index :func:`_arch_index` refuses or an
+    install record :func:`_installed_copies` refuses.
     """
     index, indexed, withdrawn = _arch_index(dirs)
-    stale = frozenset(
-        (base, key)
-        for root in dirs
-        if root.is_dir() and (base := _sig_base(root)) not in indexed
-        for key, digest in withdrawn.items()
-        if _stock_copy(base / key, digest)
-    )
+    stale: set[tuple[Path, str]] = set()
+    dropped: set[tuple[Path, str]] = set()
+    recorded: dict[str, str] = {}
+    for root in dirs:
+        if not root.is_dir() or (base := _sig_base(root)) in indexed:
+            continue
+        stale.update(
+            (base, key) for key, digest in withdrawn.items() if _stock_copy(base / key, digest)
+        )
+        for key, record in _installed_copies(base).items():
+            if key in index:
+                continue
+            if indexed and key not in withdrawn and _stock_copy(base / key, record["sha256"]):
+                dropped.add((base, key))
+            else:
+                recorded.setdefault(key, str(record.get("arch", "")))
     if stale:
         console.print(
             f"Skipped {len(stale)} signature file(s) recondb withdrew; run "
             "`rebrew library init-signatures` to replace or remove them"
         )
-    entries = _sig_entries(dirs, indexed, stale)
-    files: list[Path] = []
+    if dropped:
+        console.print(
+            f"Skipped {len(dropped)} signature file(s) the checkout's index no longer lists; "
+            "`rebrew library init-signatures` removes them"
+        )
+    selected: list[tuple[Path, str]] = []
     other_arch = 0
-    for base, key in entries:
-        if index.get(key) == "" or key in unstated_keys:
+    for base, key in _sig_entries(dirs, indexed, frozenset(stale | dropped)):
+        stated = index.get(key, recorded.get(key))
+        if stated == "":
             if unstated is not None:
                 unstated.append((base, key))
-        elif key not in index or not arch or index[key] == arch:
-            # A key no index lists is under a root without one: every key an index lists is in index.
-            files.append(base / key)
+        elif stated is None or not arch or stated == arch:
+            selected.append((base, key))
         else:
             other_arch += 1
     if other_arch:
         console.print(
             f"Architecture {arch}: skipped {other_arch} signature file(s) that cannot match"
         )
-    if not files:
+    return selected
+
+
+def load_signatures_for(
+    dirs: list[Path],
+    arch: str = "",
+    *,
+    unstated: list[tuple[Path, str]] | None = None,
+) -> list[Any]:
+    """Parse the signatures :func:`select_signature_files` selects for *arch* from *dirs*.
+
+    The whole library is ~12 M patterns and python-flirt builds one matcher
+    for everything loaded, which does not fit in memory, hence the selection.
+    """
+    selected = select_signature_files(dirs, arch, unstated=unstated)
+    if not selected:
         console.print(
             f"No signature files in {', '.join(str(d) for d in dirs)}; {_NO_LIBRARY_HINT}."
         )
         return []
-    return _parse_sig_files(files)
-
-
-def unstated_architecture_keys(sig_dir: Path) -> frozenset[str]:
-    """Keys of *sig_dir*'s files that an index lists without an architecture.
-
-    A project's ``flirt_sigs/`` has no index of its own; its copies keep their
-    checkout keys, so the recondb checkout's index, when there is one,
-    classifies them as it does for a scan.  Raises :class:`ConfigError` as
-    :func:`load_signatures_for` does.
-    """
-    index, _indexed, _withdrawn = _arch_index([sig_dir, _flirt_sigs_repo()])
-    return frozenset(key for key, arch in index.items() if not arch)
+    return _parse_sig_files([base / key for base, key in selected])
 
 
 def unstated_matchers(unstated: list[tuple[Path, str]]) -> list[tuple[Any, str]]:
@@ -1106,10 +1166,7 @@ def main(
     # 2. Load FLIRT signatures: an explicit dir, else the project flirt_sigs/
     # merged with the recondb checkout (standard library sigs).
     try:
-        if sig_dir is not None:
-            sig_roots = [Path(sig_dir)]
-        else:
-            sig_roots = [cfg.root / "flirt_sigs", _flirt_sigs_repo()]
+        sig_roots = [Path(sig_dir)] if sig_dir is not None else signature_roots(cfg.root)
         unstated: list[tuple[Path, str]] = []
         sigs = load_signatures_for(sig_roots, arch, unstated=unstated)
     except ConfigError as exc:
