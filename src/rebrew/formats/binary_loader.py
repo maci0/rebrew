@@ -1799,6 +1799,12 @@ _FAR_TRANSFER_OPCODES = frozenset({0x9A, 0xEA})
 #: program needs few probes: a far call proves most code spans without one.
 MZ_PROBED_SPANS_MAX = 64
 
+#: Load-module bytes of an MZ image that :func:`mz_code_spans` reaches: 640 KiB of
+#: conventional memory, the most DOS can load.  A header may declare 65,535 pages
+#: (about 32 MiB); the largest real load module measured was 183,204 bytes
+#: (DOSXNT.EXE, an extender, whose 210 KB payload sits past its load module).
+MZ_LOAD_MODULE_MAX = 640 * 1024
+
 
 def mz_code_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     """``(start, end)`` VA spans of a plain DOS MZ image that hold code, in load order.
@@ -1813,7 +1819,8 @@ def mz_code_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     the stack, code reached only through a far pointer the probe misses or
     does not reach) is not code here.
     Segments that share a frame (a group) are one span; adjacent code spans
-    are merged.
+    are merged.  Nothing past the first :data:`MZ_LOAD_MODULE_MAX` bytes of
+    the load module is code here.
     """
     from rebrew.formats.ne_loader import probe_is_code
 
@@ -1824,7 +1831,7 @@ def mz_code_spans(info: BinaryInfo) -> list[tuple[int, int]]:
     ss = int.from_bytes(data[0x0E:0x10], "little")
     cs = int.from_bytes(data[0x16:0x18], "little")
     base = info.text_raw_offset
-    end = base + info.text_size
+    end = base + min(info.text_size, MZ_LOAD_MODULE_MAX)
     frames = {0, cs, ss}
     called = {cs}
     for entry in range(table, min(table + 4 * count, len(data) - 3), 4):

@@ -6270,14 +6270,17 @@ plain DOS MZ header does not say where code ends, so the load module is split
 at the segment frames its relocation table names: a span is scanned when it
 holds the entry point, a far call or jump names its frame, or the NE segment
 probe finds code in it (at most 64 spans are probed). Data, the stack, and code
-reached only through a far pointer the probe misses are not scanned, and the
-scan says how many load-module bytes it left out. `rebrew library identify`
-and `rebrew binary analyze` scan the same regions.
+reached only through a far pointer the probe misses are not scanned. Nor is
+anything past the first 640 KiB of the load module, the most DOS can load,
+though a header may declare about 32 MiB. The scan says how many load-module
+bytes it left out. `rebrew library identify` and `rebrew binary analyze` scan
+the same regions.
 
 16-bit x86 is probed at every byte: its compilers pack functions without
 alignment. 32- and 64-bit x86 is probed every 16 bytes, 2 on SH2 and 4 on the
 other RISC architectures. A stride of 1 costs about 1 µs of CPU per code byte
-with a 3,114-pattern set (0.9 s for 1 MiB).
+with a 3,114-pattern set: about 0.6 s for a 640 KiB MZ load module. An NE
+image's code segments have no such bound; the operation's deadline bounds them.
 
 The scan loads one file per stem in each directory, the `.sig` preferred over the
 `.pat` it was built from (the set recondb indexes). A directory that ships a

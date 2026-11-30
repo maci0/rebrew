@@ -236,6 +236,27 @@ class TestDosProgram:
         ]
         assert data["text_size"] == DOS_CODE_BYTES
 
+    def test_scans_at_most_a_loadable_module_of_a_header_at_its_maximum(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bin_util import make_mz
+
+        from rebrew.formats.binary_loader import MZ_LOAD_MODULE_MAX
+
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        # The header's largest page count, one span the entry point proves code.
+        image = bytearray(b"\x90" * (0xFFFF * 512 - 64))
+        for at in (0x101, MZ_LOAD_MODULE_MAX + 0x101):
+            image[at : at + len(DOS_LIB_FUNC)] = DOS_LIB_FUNC
+        binary.write_bytes(make_mz(bytes(image), []))
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [m["va"] for m in data["matches"]] == ["0x00000101"]
+        assert data["text_size"] == MZ_LOAD_MODULE_MAX
+
 
 class TestFlirtSigsDirEnv:
     def test_missing_env_dir_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
