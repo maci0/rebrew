@@ -2289,7 +2289,8 @@ unshare() {
         ci = CI_YML.read_text(encoding="utf-8")
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
         installs = re.findall(r"(?m)^\s*run: (uv sync .*)$", job)
-        assert installs == ["uv sync --locked"], installs
+        # One retry of the same install (run 46510346097): still no extra.
+        assert installs == ["uv sync --locked || uv sync --locked"], installs
 
         # The sibling checkout is still cloned: [tool.uv.sources] resolves
         # resembl for any uv command, and the action's own default does it.
