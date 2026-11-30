@@ -789,3 +789,62 @@ def test_every_ops_read_of_a_contradicted_project_names_what_it_skipped(
     else:
         assert skipped == set()
         assert "skipped_records" not in reply
+
+
+#: What a worker keeps in its workspace between requests: the projects it analysed or
+#: imported, and the report sites ``rebrew.report`` writes at its request's ``output_dir``
+#: (the walk names one under ``reports/``). ``.scratch`` (``rebrew.ops.SCRATCH_DIR``) holds one
+#: stage directory per running request and nothing between them. Anything else an op leaves
+#: there is a stray.
+WORKSPACE_STATE = frozenset({"projects", "reports"})
+
+
+def test_a_worker_that_ran_every_op_keeps_only_its_declared_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    _contradicted_template: tuple[Path, Path],
+    _exact_recompile_url: str,
+    fresh_analysis: tuple[Path, dict[str, Any]],
+) -> None:
+    """Every op in ``OPS`` runs once on one worker; its workspace then holds no stray file."""
+    from decompiler_engine import offer_decompilers
+
+    from rebrew.ops import SCRATCH_DIR
+
+    tmpl_root, tmpl_rel = _contradicted_template
+    work = tmp_path / "work"
+    shutil.copytree(tmpl_root, work, ignore=shutil.ignore_patterns(".rebrew"))
+    clear_metadata_cache()
+    config = WorkerConfig((work / "files").resolve(), (work / "workspace").resolve())
+    assert config.workspace is not None
+    project = (work / tmpl_rel).resolve()
+    monkeypatch.setenv("REBREW_RECOMPILE_URL", _exact_recompile_url)
+    offer_decompilers(monkeypatch, "kuna")
+    monkeypatch.setattr(
+        "rebrew.decompiler.fetch_decompilation",
+        lambda *_a, **_k: ("void fcn_00401010(void) {}\n", "kuna"),
+    )
+    requests = _walk_requests(config, project, fresh_analysis[1]["analysis_capture"])
+    for op in sorted(OPS):
+        dispatch(config, op, json.dumps(requests[op]()).encode())
+    # The walk's decomp.me request is a preview; a real upload writes what a preview does not.
+    from test_snapshot_mutations import _renamed_candidate_request, _scratch_service
+
+    _unused, upload = _renamed_candidate_request(tmp_path / "upload", "decompme")
+    assert config.filestore is not None
+    shutil.copytree(tmp_path / "upload" / "objects", config.filestore, dirs_exist_ok=True)
+    upload.update(context_mode="none", dry_run=False)
+    with _scratch_service(monkeypatch) as issued:
+        status, raw = dispatch(
+            config, "rebrew.retained_source_operation", json.dumps(upload).encode()
+        )
+    assert (status, issued) == (200, ["slug1"]), raw
+    workspace = config.workspace
+    strays = sorted(
+        path.relative_to(workspace).as_posix()
+        for path in workspace.iterdir()
+        if path.name not in WORKSPACE_STATE | {SCRATCH_DIR}
+    )
+    assert strays == []
+    scratch = workspace / SCRATCH_DIR
+    assert not scratch.exists() or [path.name for path in scratch.iterdir()] == []

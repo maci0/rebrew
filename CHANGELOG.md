@@ -13,6 +13,7 @@
 ### Fixed
 
 - FLIRT scans probe 16-bit x86 at every byte, not every 16: in a linked MSC 6.0 program 21 of 198 library function starts lay on the old stride. A plain DOS MZ image is scanned over its code spans only (`rebrew.formats.binary_loader.mz_code_spans`, from its relocation frames, entry point, far calls and the NE segment probe, at most `MZ_PROBED_SPANS_MAX` probes), not the whole load module with its data. `rebrew library scan-signatures`, `rebrew library identify` and `rebrew binary analyze` share these regions through `rebrew.library.flirt.code_regions`, so identify and analyze also scan NE code segments now. On that program with recondb's regenerated MSC 6.0 patterns, 58 functions are named, all at their real starts (6 before); with the released `.sig` files, none are reported in the data area (24 before). (D3-data8-054)
+- Keep no decomp.me upload ledger in the worker's workspace. A retained upload wrote `<workspace>/.rebrew/decompme-uploads.json`, an ancestor of every staged snapshot, so every later retained operation of every tenant on that worker was refused 400 until a restart; without attribution the shared ledger could also answer one tenant's upload with another's claim token. A retained upload now keeps its ledger in its own temporary snapshot, and the caller dedups retries. (D-engines8-036)
 
 ## [6.96.2] - 2026-12-01
 
