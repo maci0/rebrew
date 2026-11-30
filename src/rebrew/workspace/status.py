@@ -222,9 +222,9 @@ def comparison_verdict_valid(result: Mapping[str, Any], source: str, va: int, si
     """Whether one ``rebrew test --json`` comparison is a complete verdict.
 
     It must name *source*, *va* and *size*, carry every count, and the counts must
-    agree with its status: a byte match covers all *size* bytes (with relocations
-    only for RELOC), a partial comparison stays below a full match, and any other
-    status (a tooling failure) is no verdict.
+    agree with its status. A full byte match covers all *size* bytes. EXACT
+    requires zero relocations and RELOC requires at least one. A partial
+    comparison can include relocations. A tooling failure is no verdict.
     """
     status = result.get("status")
     counts = [_count(result, key) for key in ("match_count", "total", "obj_size", "reloc_count")]
@@ -255,7 +255,7 @@ def comparison_verdict_valid(result: Mapping[str, Any], source: str, va: int, si
     if status not in PARTIAL_COMPARISON_STATUSES:
         return False
     compared = min(size, obj_size)
-    if relocs or total != max(size, obj_size) or matches > compared or len(mismatches) > compared:
+    if total != max(size, obj_size) or matches > compared or len(mismatches) > compared:
         return False
     if status == "SIZE_MISMATCH":
         return obj_size != size
