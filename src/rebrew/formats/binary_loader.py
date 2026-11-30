@@ -503,6 +503,10 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 
 _load_binary_cache: dict[tuple[str, str], BinaryInfo] = {}
 _LOAD_BINARY_CACHE_MAX = 16
+#: Most file bytes the cached entries may hold together, counting each by its file size (what
+#: ``BinaryInfo.data`` keeps once read; LIEF's parse is not counted). A larger file is loaded
+#: and not kept. Provisional until RFC 001 stage (d) measures the worker.
+_LOAD_BINARY_CACHE_MAX_BYTES = MAX_BINARY_SIZE
 _load_binary_lock = threading.Lock()
 _cache_pe_layouts = ContextVar("rebrew_cache_pe_layouts", default=False)
 
@@ -700,13 +704,16 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             and getattr(existing, "_cache_ino", None) == ino
         ):
             return existing
-        # Evict oldest entry when cache is full.
-        if (
-            cache_key not in _load_binary_cache
-            and len(_load_binary_cache) >= _LOAD_BINARY_CACHE_MAX
+        _load_binary_cache.pop(cache_key, None)
+        if fsize > _LOAD_BINARY_CACHE_MAX_BYTES:
+            return result
+        # Evict the least recently used entries until this one fits both bounds.
+        while _load_binary_cache and (
+            len(_load_binary_cache) >= _LOAD_BINARY_CACHE_MAX
+            or sum(entry._cache_fsize for entry in _load_binary_cache.values()) + fsize
+            > _LOAD_BINARY_CACHE_MAX_BYTES
         ):
-            oldest_key = next(iter(_load_binary_cache))
-            del _load_binary_cache[oldest_key]
+            del _load_binary_cache[next(iter(_load_binary_cache))]
         _load_binary_cache[cache_key] = result
     return result
 

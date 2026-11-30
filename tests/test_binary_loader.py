@@ -470,6 +470,27 @@ class TestLoadBinaryCache:
         overflow_key = (str(overflow.resolve()), "auto")
         assert overflow_key in _load_binary_cache
 
+    def test_cache_holds_at_most_its_byte_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.formats import binary_loader
+        from rebrew.formats.binary_loader import _load_binary_cache, load_binary
+
+        stubs = [make_pe_stub(tmp_path / f"test_{i}.exe") for i in range(5)]
+        size = stubs[0].stat().st_size
+        monkeypatch.setattr(binary_loader, "_LOAD_BINARY_CACHE_MAX_BYTES", 3 * size)
+        for stub in stubs:
+            assert len(load_binary(stub).data) == size
+        assert [Path(key[0]).name for key in _load_binary_cache] == [
+            stub.name for stub in stubs[2:]
+        ]
+
+        large = tmp_path / "large.exe"
+        large.write_bytes(stubs[0].read_bytes() + bytes(3 * size))
+        assert load_binary(large).data
+        assert (str(large.resolve()), "auto") not in _load_binary_cache
+        assert len(_load_binary_cache) == 3
+
     def test_same_size_rename_over_same_mtime_reloads(self, tmp_path: Path) -> None:
         """A same-size rename-over in one mtime tick must not serve the old image.
 
