@@ -309,6 +309,11 @@ DISPATCH_PROGRESS_FD_ENV = "RELUMEA_DISPATCH_PROGRESS_FD"
 #: Default of ``--max-download``: the largest binary a ``url`` may name.
 #: It matches the backend's default upload cap (``max_upload_bytes``).
 DEFAULT_MAX_DOWNLOAD_BYTES = 256 << 20
+#: Default of ``--max-jobs``: the parallel jobs and concurrent remote compiles
+#: one call may use, whatever its project's ``[project] jobs`` and
+#: ``[compiler] recompile_concurrency`` ask for.  It is ``rebrew``'s own
+#: default for ``jobs``.
+DEFAULT_WORKER_MAX_JOBS = 4
 
 #: Seconds a ``url`` download may stall connecting or between reads.
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -1164,11 +1169,14 @@ class WorkerConfig:
     """Where the worker reads stored binaries and writes projects and reports.
 
     ``max_download_bytes`` bounds a binary fetched from a request ``url``.
+    ``max_jobs`` clamps the parallel jobs and concurrent remote compiles a
+    project's configuration asks for, in process and in child commands.
     """
 
     filestore: Path | None = None
     workspace: Path | None = None
     max_download_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES
+    max_jobs: int = DEFAULT_WORKER_MAX_JOBS
 
     def require_filestore(self) -> Path:
         if self.filestore is None:

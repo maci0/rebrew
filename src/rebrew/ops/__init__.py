@@ -144,6 +144,9 @@ from rebrew.ops.core import (
     DEFAULT_MAX_DOWNLOAD_BYTES as DEFAULT_MAX_DOWNLOAD_BYTES,
 )
 from rebrew.ops.core import (
+    DEFAULT_WORKER_MAX_JOBS as DEFAULT_WORKER_MAX_JOBS,
+)
+from rebrew.ops.core import (
     DETAIL_MAX_CHARS as DETAIL_MAX_CHARS,
 )
 from rebrew.ops.core import (
@@ -1153,13 +1156,18 @@ def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> Non
 
 def _run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
     """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one."""
-    from rebrew.config import worker_address_comments
+    from rebrew.config import worker_address_comments, worker_max_jobs
     from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.bindings import binding_conflicts
     from rebrew.metadata.sqlite import reading
     from rebrew.ops.replies import DECLARED
 
-    with binding_conflicts() as skipped, reading(), worker_address_comments():
+    with (
+        binding_conflicts() as skipped,
+        reading(),
+        worker_address_comments(),
+        worker_max_jobs(config.max_jobs),
+    ):
         try:
             reply = op.run(config, request)
         except OpsError:
@@ -1287,6 +1295,10 @@ _WORKSPACE_HELP = (
     " project paths must lie inside"
 )
 _MAX_DOWNLOAD_HELP = "Largest binary in bytes a request url may name"
+_MAX_JOBS_HELP = (
+    "Most parallel jobs and concurrent remote compiles one call may use;"
+    " a project asking for more gets this many"
+)
 
 
 @app.command(
@@ -1309,6 +1321,13 @@ def call_command(
         min=1,
         help=_MAX_DOWNLOAD_HELP,
     ),
+    max_jobs: int = typer.Option(
+        DEFAULT_WORKER_MAX_JOBS,
+        "--max-jobs",
+        envvar="REBREW_OPS_MAX_JOBS",
+        min=1,
+        help=_MAX_JOBS_HELP,
+    ),
 ) -> None:
     """Answer one op: the JSON request on stdin, the reply on stdout.
 
@@ -1318,6 +1337,7 @@ def call_command(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),
         max_download_bytes,
+        max_jobs,
     )
     body = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
     # read(MAX+1) lets dispatch answer over-limit input with 413; truncating
@@ -1392,6 +1412,13 @@ def serve_command(
         min=1,
         help=_MAX_DOWNLOAD_HELP,
     ),
+    max_jobs: int = typer.Option(
+        DEFAULT_WORKER_MAX_JOBS,
+        "--max-jobs",
+        envvar="REBREW_OPS_MAX_JOBS",
+        min=1,
+        help=_MAX_JOBS_HELP,
+    ),
     concurrency: int = typer.Option(
         DEFAULT_CONCURRENCY,
         "--concurrency",
@@ -1422,6 +1449,7 @@ def serve_command(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),
         max_download_bytes,
+        max_jobs,
     )
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())
     if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", item) for item in hosts):

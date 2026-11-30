@@ -8,6 +8,7 @@
 - Validate function inventory names where they enter. `read_function_structure` and `load_function_structure` empty a name over 4,096 characters (`MAX_FUNCTION_NAME_CHARS`) or with a control character or line break and count it by reason; `rebrew.import_archive` refuses such an inventory, or an invalid one, with 422 `project-import-refused`. (D-engines8-032)
 - Inflate a compressed FLIRT `.sig` body to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`, `inflated_sig`) before python-flirt parses it; python-flirt inflated it whole, so a 1 MiB file of compressed zeros grew the shared worker and its `scan-signatures` child to about 2.1 GiB each. `rebrew.reference_flirt` refuses a larger body with 422 `malformed-signatures` and hands its child the inflated file. (D-engines8-035)
 - Refuse FLIRT signatures python-flirt parses but cannot compile (an empty pattern) with `rebrew.reference_flirt`'s 422 `malformed-signatures`, not a 500 from its child. `compile_signatures` turns python-flirt's `PanicException` into `SignatureFileError`, and `rebrew library scan-signatures` reports it as a JSON error instead of a traceback.
+- Clamp a project's `[project] jobs` and `[compiler] recompile_concurrency` to the shared worker's `rebrew ops --max-jobs` (`REBREW_OPS_MAX_JOBS`, default 4) in its ops and the commands they run. An imported project asking for 10,000 jobs made `rebrew.verify_target` start one thread and one concurrent hosted compile per source. `rebrew` run by hand keeps the project's values.
 
 ## [6.96.1] - 2026-12-01
 

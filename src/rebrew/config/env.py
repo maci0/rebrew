@@ -635,6 +635,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
             partial(check_env_ops_positive_int, name="REBREW_OPS_CONCURRENCY"),
         ),
         (
+            "REBREW_OPS_MAX_JOBS",
+            partial(check_env_ops_positive_int, name="REBREW_OPS_MAX_JOBS"),
+        ),
+        (
             "REBREW_OPS_FILESTORE",
             partial(check_env_ops_existing_dir, name="REBREW_OPS_FILESTORE"),
         ),

@@ -2828,6 +2828,8 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_OPS_CONCURRENCY": "4"}) == {}
         assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "abc"})
         assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "0"})
+        assert env_knob_errors({"REBREW_OPS_MAX_JOBS": "2"}) == {}
+        assert "REBREW_OPS_MAX_JOBS" in env_knob_errors({"REBREW_OPS_MAX_JOBS": "0"})
         assert env_knob_errors({"REBREW_OPS_FILESTORE": ""}) == {}
         assert env_knob_errors({"REBREW_OPS_FILESTORE": str(tmp_path)}) == {}
         assert "REBREW_OPS_FILESTORE" in env_knob_errors({"REBREW_OPS_FILESTORE": "relative/path"})

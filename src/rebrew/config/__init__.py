@@ -369,6 +369,9 @@ from rebrew.config.env import (
     warn_env_dir as warn_env_dir,
 )
 from rebrew.config.project import (
+    WORKER_MAX_JOBS_ENV as WORKER_MAX_JOBS_ENV,
+)
+from rebrew.config.project import (
     ProjectConfig as ProjectConfig,
 )
 from rebrew.config.project import (
@@ -403,6 +406,12 @@ from rebrew.config.project import (
 )
 from rebrew.config.project import (
     validate_source_directories as validate_source_directories,
+)
+from rebrew.config.project import (
+    worker_jobs_limit as worker_jobs_limit,
+)
+from rebrew.config.project import (
+    worker_max_jobs as worker_max_jobs,
 )
 from rebrew.config.schema import (
     DEFINE_NAME_RE as DEFINE_NAME_RE,
@@ -556,6 +565,7 @@ __all__ = [
     "REBREW_SKILLS_DIR_ENV",
     "TOOLCHAIN_OVERLAY_ENV",
     "WORKER_ADDRESS_COMMENTS_ENV",
+    "WORKER_MAX_JOBS_ENV",
     "XVFB_DISPLAY_ENV",
     "AddressCommentFormat",
     "ConfigError",
@@ -622,4 +632,6 @@ __all__ = [
     "validate_target_name",
     "warn_env_dir",
     "worker_address_comments",
+    "worker_jobs_limit",
+    "worker_max_jobs",
 ]

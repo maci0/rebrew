@@ -1020,7 +1020,7 @@ def run_rebrew_child(
             ),
         )
     from rebrew.compiler.compile import CALL_DEADLINE_ENV
-    from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV
+    from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV, WORKER_MAX_JOBS_ENV, worker_jobs_limit
     from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV
 
     name = " ".join(word for word in arguments[:2] if not word.startswith("-"))
@@ -1038,6 +1038,7 @@ def run_rebrew_child(
     # and build round-trip do) through a pipe; pass_fds is POSIX-only.
     sink = PROGRESS_VAR.get()
     remote = current_remote_compiles()
+    jobs_limit = worker_jobs_limit()
     pipe = ProgressPipe() if sink is not None and os.name == "posix" else None
     try:
         with step(f"starting rebrew {name}"):
@@ -1051,6 +1052,7 @@ def run_rebrew_child(
                     **telemetry.child_environment(),
                     CALL_DEADLINE_ENV: repr(child_deadline),
                     WORKER_ADDRESS_COMMENTS_ENV: "1",
+                    **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
                     # The child counts its remote compiles into the op call's ledger.
                     **({} if remote is None else remote.environment()),
                     **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),

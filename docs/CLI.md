@@ -7700,6 +7700,7 @@ command exits 143.
 | `--filestore` | path | `REBREW_OPS_FILESTORE` | The backend's local filestore directory; request file keys resolve under it |
 | `--workspace` | path | `REBREW_OPS_WORKSPACE` | Directory analyse creates projects/<sha256> in, report output_dir resolves under, url downloads land in, and project paths must lie inside |
 | `--max-download` | int | `REBREW_OPS_MAX_DOWNLOAD`, else 268435456 | Largest binary in bytes a request url may name |
+| `--max-jobs` | int | `REBREW_OPS_MAX_JOBS`, else 4 | Most parallel jobs and concurrent remote compiles one call may use; a project asking for more gets this many |
 
 ### `rebrew ops serve`
 
@@ -7745,6 +7746,7 @@ client's `Host` header carries it.
 | `--filestore` | path | `REBREW_OPS_FILESTORE` | The backend's local filestore directory; request file keys resolve under it |
 | `--workspace` | path | `REBREW_OPS_WORKSPACE` | Directory analyse creates projects/<sha256> in, report output_dir resolves under, url downloads land in, and project paths must lie inside (required) |
 | `--max-download` | int | `REBREW_OPS_MAX_DOWNLOAD`, else 268435456 | Largest binary in bytes a request url may name |
+| `--max-jobs` | int | `REBREW_OPS_MAX_JOBS`, else 4 | Most parallel jobs and concurrent remote compiles one call may use; a project asking for more gets this many |
 | `--concurrency` | int | `REBREW_OPS_CONCURRENCY`, else 4 | Calls answered at once; the next is refused 503 with Retry-After |
 
 ## Similarity

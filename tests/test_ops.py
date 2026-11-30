@@ -58,6 +58,8 @@ ENTRY_SIZE = 11
 TOKEN = secrets.token_hex(16)
 #: Bound on any child process or HTTP wait, so a wedged worker fails the test.
 WAIT_SECONDS = 120
+#: Longest a stub recompile holds its first compile waiting for a concurrent one.
+_HOLD_SECONDS = 5
 #: The `remote_compile` of a compiling op that called no recompile service.
 NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
@@ -2928,6 +2930,75 @@ class TestReconstructionOps:
         status, _ = dispatch(config, "rebrew.coverage_report", json.dumps(request).encode())
         assert status == 409
 
+    def test_worker_limit_clamps_project_jobs_and_remote_compiles(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import tomlkit
+
+        from rebrew.config import load_config
+
+        config, project = _project_copy(world, "jobs_limit")
+        config_file = project / "rebrew-project.toml"
+        doc = tomlkit.parse(config_file.read_text(encoding="utf-8"))
+        doc["project"]["jobs"] = 10_000
+        doc.setdefault("compiler", {})["recompile_concurrency"] = 10_000
+        config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        # An analyst's own command keeps the project's values.
+        analyst = load_config(project)
+        assert (analyst.default_jobs, analyst.recompile_concurrency) == (10_000, 10_000)
+
+        state = threading.Condition()
+        counts = {"in_flight": 0, "peak": 0, "compiles": 0}
+
+        class Recompile(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self._reply(404, {"detail": "Not Found"})
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path != "/api/v1/compile":
+                    self._reply(404, {"detail": "Not Found"})
+                    return
+                with state:
+                    counts["compiles"] += 1
+                    counts["in_flight"] += 1
+                    counts["peak"] = max(counts["peak"], counts["in_flight"])
+                    state.notify_all()
+                    # Hold the first compile until a second one is in flight: unclamped, the
+                    # project's 10,000 jobs send both sources at once. Clamped, none comes
+                    # and the hold ends at its bound; the count, not the time, is asserted.
+                    if counts["compiles"] == 1:
+                        state.wait_for(lambda: counts["in_flight"] > 1, timeout=_HOLD_SECONDS)
+                    counts["in_flight"] -= 1
+                body = {"status": "error", "error_code": "toolchain_failure", "log": "error C2065"}
+                self._reply(200, body)
+
+            def _reply(self, status: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args: Any) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recompile)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            monkeypatch.setenv("REBREW_RECOMPILE_URL", f"http://127.0.0.1:{server.server_port}")
+            body = json.dumps({"project_dir": str(project), "no_promote": True}).encode()
+            status, reply = dispatch(
+                dataclasses.replace(config, max_jobs=1), "rebrew.verify_target", body
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert status == 200, reply
+        assert (counts["compiles"], counts["peak"]) == (2, 1)
+
     def test_skeleton(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         request = {"project_dir": str(project), "va": 0x401010, "name": "second"}
@@ -4493,6 +4564,7 @@ class TestRetainedSnapshotApi:
             "filestore",
             "workspace",
             "max_download_bytes",
+            "max_jobs",
         ]
         assert list(inspect.signature(ops.retained_target_snapshot).parameters) == [
             "config",
