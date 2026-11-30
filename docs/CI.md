@@ -26,8 +26,8 @@ outage.
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
-tools and retries apt failures. Lint and test install `ant default-jdk
-build-essential` for the JPype source build. The test job also installs
+tools and retries apt failures. Lint and test install `build-essential`
+for the python-flirt sdist build. The test job adds `default-jdk` for vnu and
 `nasm patch build-essential pkg-config libjson-c-dev` for assembly, vendor,
 and native runner tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. Rebrew leaves host policy changes

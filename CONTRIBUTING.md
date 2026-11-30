@@ -21,7 +21,7 @@ its own prerequisites. uv selects Python from `.python-version`.
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **bun** | `BUN_VERSION` (`1.4.4`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **JDK**, **Apache Ant**, cc/make | | JPype 1.7.1 sdist build for the `binsync` extra (`declib` → `pyghidra` → `jpype1`) | `make setup` fails naming it instead of dying in the build; CI installs `ant default-jdk build-essential` |
+| **JDK**, **Apache Ant**, cc/make | | JPype source build for the `binsync` extra (`declib` → `pyghidra` → `jpype1`), only on a platform without a CPython 3.15 `jpype1` wheel in `uv.lock` (Linux x86_64, aarch64 and i686 have one) | not checked; without them the source build fails inside `uv sync` |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns |
 | **Go** | `GO_VERSION` (matches `services/jobs/go.mod` and CI) | `make jobs-check` | fails `make jobs-check`; `make setup` warns |
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |

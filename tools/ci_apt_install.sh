@@ -2,8 +2,9 @@
 # Install host packages in a CI job, retrying transient apt mirror failures.
 #
 # One helper for every apt step (nasm for assembly tests, patch for vendoring,
-# build-essential, pkg-config and libjson-c-dev for native runner tests,
-# ant and default-jdk for JPype source builds,
+# build-essential for the python-flirt sdist build and, with pkg-config and
+# libjson-c-dev, for native runner tests,
+# default-jdk for the vnu validator jar,
 # plus shellcheck and yamllint for pre-commit, jq for the nightly drift result gate):
 # apt mirrors
 # flake under load, and a job that dies on the first 503 retries nothing.

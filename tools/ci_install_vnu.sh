@@ -19,8 +19,8 @@
 # bytes, so the failure names the version the pin expects rather than a
 # digest mismatch with nothing to compare it against.
 #
-# The jar needs `java` on PATH (the CI test job installs a JDK for the
-# JPype build). The helper writes a `vnu` launcher beside the jar so
+# The jar needs `java` on PATH (the CI test job installs a JDK). The
+# helper writes a `vnu` launcher beside the jar so
 # callers keep invoking `vnu`.
 #
 # Usage: bin_dir="$(bash tools/ci_install_vnu.sh [dest])"
