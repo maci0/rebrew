@@ -167,6 +167,15 @@ class RemoteCompile(TypedDict):
     wait_ms: int
 
 
+class RefusalReply(TypedDict):
+    """The JSON body returned when a dispatch call is refused."""
+
+    error: str
+    detail: str
+    status: int
+    remote_compile: NotRequired[RemoteCompile]
+
+
 class ByteMismatch(TypedDict):
     """One byte of the compiled object that differs from the target."""
 

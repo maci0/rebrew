@@ -474,7 +474,7 @@ class SnapshotMutationRequest:
     generations: int = 1
     population: int = 1
     seed: int = 0
-    va: int = 0
+    va: int | None = None
     name: str = ""
     type: str = ""
     size: int = 0

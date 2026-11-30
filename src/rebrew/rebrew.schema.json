@@ -68,6 +68,50 @@
       "type": "object"
     }
   },
+  "error_response": {
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      },
+      "remote_compile": {
+        "additionalProperties": false,
+        "properties": {
+          "billed_undelivered": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "unsettled": {
+            "type": "integer"
+          },
+          "wait_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "billed_undelivered",
+          "unsettled",
+          "wait_ms"
+        ],
+        "type": "object"
+      },
+      "status": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "error",
+      "detail",
+      "status"
+    ],
+    "type": "object"
+  },
   "errors": {
     "analysis-capture-failed": {
       "status": [
@@ -11998,7 +12042,14 @@
             "type": "string"
           },
           "va": {
-            "type": "integer"
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

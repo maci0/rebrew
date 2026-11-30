@@ -5,8 +5,8 @@ backend mirrors byte for byte (``NOTE.txt``). The generator reads the accepted
 request values and declared reply values into ``enum`` fields. It writes replies
 from :mod:`rebrew.ops.replies` as each operation's ``response`` and marks the
 members in ``WORKSPACE_PATHS`` with the ``workspace-path`` format. It also writes
-the shared refusal codes and statuses to top-level ``errors`` and the applicable
-codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
+the shared refusal body to ``error_response``, codes and statuses to ``errors``,
+and applicable codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
 schema against the checked-in fixture.
 
 The schema is written the way the backend's generator writes it: two-space
@@ -95,9 +95,19 @@ def enforced_sets() -> Iterator[tuple[str, tuple[str, ...], Collection[str]]]:
 def render(text: str) -> str:
     """Update the dispatch schema in *text* from the code declarations."""
     from rebrew import ops
-    from rebrew.ops.replies import DECLARED, WORKSPACE_PATHS, SkippedRecords, json_schema
+    from rebrew.ops.replies import (
+        DECLARED,
+        WORKSPACE_PATHS,
+        RefusalReply,
+        SkippedRecords,
+        json_schema,
+    )
 
     schema = json.loads(text)
+    schema["error_response"] = json_schema(RefusalReply)
+    schema["ops"]["rebrew.retained_source_operation"]["request"]["properties"]["va"] = json_schema(
+        get_type_hints(ops.OPS["rebrew.retained_source_operation"].request)["va"]
+    )
     analyse = schema["ops"]["rebrew.analyse"]["response"]["properties"]
     analyse["skipped_records"] = json_schema(SkippedRecords)
     for op in (

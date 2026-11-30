@@ -1,7 +1,12 @@
 ## [Unreleased]
 
+### Changed
+
+- Publish the dispatch refusal body with its optional remote compile totals.
+
 ### Fixed
 
+- **Breaking:** An explicit zero address in a retained source split selects one function. Omit the address or send null for a whole-file split. (D-engines8-006)
 - **Breaking:** Shared workers accept only the built-in address-comment pattern. Address comment bodies are capped at 4,096 characters. (D-engines8-010)
 - Keep remote compile totals when dispatch refuses a reply that cannot be published. (D-engines8-005)
 - Check compiler environment filtering with a test-owned temporary directory.

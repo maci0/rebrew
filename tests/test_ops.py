@@ -266,9 +266,9 @@ def _call(config: WorkerConfig, op: str, request: dict[str, Any]) -> Any:
 def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
     refusal = json.loads(reply)
-    # A compiling op's refusal after a recompile call also says what that call cost.
-    remote = {"remote_compile"} if op in COMPILING_OPS and "remote_compile" in refusal else set()
-    assert set(refusal) == {"error", "detail", "status"} | remote
+    _validate(_CONTRACT["error_response"], refusal)
+    if op not in COMPILING_OPS:
+        assert "remote_compile" not in refusal
     assert refusal["status"] == status != 200
     return refusal
 
@@ -4249,6 +4249,70 @@ class TestRetainedSnapshotApi:
     ``retained_target_snapshot``, ``confined_snapshot_config``, ``WorkerConfig``
     and ``OpsError`` from ``rebrew.ops`` while no document published them.
     """
+
+    @pytest.mark.parametrize(
+        ("address", "expected"),
+        [({"va": 0}, {0}), ({}, {0, 1}), ({"va": None}, {0, 1})],
+        ids=("zero", "omitted", "null"),
+    )
+    def test_split_distinguishes_zero_from_no_address(
+        self,
+        fresh_analysis: tuple[Path, dict[str, Any]],
+        tmp_path: Path,
+        address: dict[str, int | None],
+        expected: set[int],
+    ) -> None:
+        from rebrew.config import inventory_path_for, load_config
+        from rebrew.metadata.functions import record_function_identity
+
+        config, project = _copy_analysed(fresh_analysis, tmp_path)
+        cfg = load_config(project)
+        source = cfg.reversed_dir / "multi.c"
+        source.write_text("int first(void) { return 0; }\nint second(void) { return 1; }\n")
+        for va, name in enumerate(("first", "second")):
+            record_function_identity(
+                cfg.metadata_dir,
+                module=cfg.module,
+                va=va,
+                file=source.relative_to(cfg.metadata_dir).as_posix(),
+                kind="FUNCTION",
+                symbol=f"_{name}",
+                name=name,
+            )
+        assert config.filestore is not None
+        files = []
+        for path in (
+            project / "rebrew-project.toml",
+            cfg.metadata_dir / "rebrew-functions.toml",
+            inventory_path_for(cfg.reversed_dir, cfg),
+            source,
+        ):
+            data = path.read_bytes()
+            digest, key = _store(config.filestore, data)
+            files.append(
+                {
+                    "path": path.relative_to(project).as_posix(),
+                    "size": len(data),
+                    "digest": digest,
+                    "key": key,
+                }
+            )
+        reply = _call(
+            config,
+            "rebrew.retained_source_operation",
+            {
+                "files": files,
+                "rebrew_target": fresh_analysis[1]["analysis_capture"]["target"],
+                "sha256": SHA256,
+                "binary_key": KEY,
+                "operation": "split",
+                "source": source.relative_to(project).as_posix(),
+                "dry_run": True,
+                **address,
+            },
+        )
+        assert reply["result"]["count"] == len(expected)
+        assert {int(file["va"], 16) for file in reply["result"]["files"]} == expected
 
     def test_documented_names_snapshot(self) -> None:
         """Gating: the documented names keep their import path and shape."""

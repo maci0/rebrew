@@ -120,7 +120,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
     retained_paths = {entry.path for entry in req.files}
     if req.operation not in OPERATIONS:
         raise invalid("unknown retained source operation")
-    if req.va < 0 or req.size < 0:
+    va = 0 if req.va is None else req.va
+    if va < 0 or req.size < 0:
         raise invalid("address and size must not be negative")
     if req.count_only and req.operation != "variants":
         raise invalid("count_only applies only to the variants operation")
@@ -171,7 +172,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 raise invalid("candidate does not match its digest")
             source.write_bytes(candidate)
             ops.remote_header_refusal(cfg, [source])
-            registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req)
+            registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req, va)
             if req.operation == "variants":
                 arguments = [
                     "match",
@@ -180,7 +181,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     f"--generations={req.generations}",
                     f"--pop-size={req.population}",
                     f"--seed={req.seed}",
-                    f"--va=0x{req.va:x}",
+                    f"--va=0x{va:x}",
                     f"--size={req.size}",
                     *(["--count"] if req.count_only else []),
                     target,
@@ -197,7 +198,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                         "decompme",
                         "--json",
                         *dry,
-                        f"--va=0x{req.va:x}",
+                        f"--va=0x{va:x}",
                         f"--size={req.size}",
                         target,
                         "--",
@@ -239,12 +240,12 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 result["source_file"] = req.source
         elif req.operation == "data-set":
             options = [
-                f"{option}=0x{req.va:x}={value}"
+                f"{option}=0x{va:x}={value}"
                 for field, option in ops.DATA_FIELD_OPTIONS.items()
                 if (value := getattr(req, field))
             ]
             if req.size:
-                options.append(f"--size=0x{req.va:x}={req.size}")
+                options.append(f"--size=0x{va:x}={req.size}")
             if not options:
                 raise invalid("data set requires at least one field")
             result = ops.run_rebrew(
@@ -271,9 +272,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             )
         elif req.operation == "split":
             source = checked_path(root, req.source)
-            va = [f"--va=0x{req.va:x}"] if req.va else []
+            address = [f"--va=0x{va:x}"] if req.va is not None else []
             result = ops.run_rebrew(
-                ["source", "split", "--json", *va, *dry, target, "--", str(source)],
+                ["source", "split", "--json", *address, *dry, target, "--", str(source)],
                 root,
                 ops.COMMAND_TIMEOUT_SECONDS,
             )
@@ -348,9 +349,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
 
 
 def _follow_candidate_anchor(
-    cfg: Any, root: Path, source: Path, staged: set[str], req: Any
+    cfg: Any, root: Path, source: Path, staged: set[str], req: Any, va: int
 ) -> tuple[str, bytes | None]:
-    """Let the staged registry follow the name the candidate's own anchor for ``req.va`` gives.
+    """Let the staged registry follow the name the candidate's own anchor for ``va`` gives.
 
     A variant search or a decomp.me export scans the snapshot, which refuses an anchor naming the
     function other than the registry does; the candidate is written verbatim, so its anchor, when
@@ -363,7 +364,7 @@ def _follow_candidate_anchor(
 
     syntax = address_comments_for_file(source, module=target_module(cfg), project_root=root)
     anchors = [
-        a for a in parse_address_anchors(req.candidate, syntax=syntax) if a.va == req.va and a.name
+        a for a in parse_address_anchors(req.candidate, syntax=syntax) if a.va == va and a.name
     ]
     if len(anchors) != 1:
         return "", None
@@ -373,7 +374,7 @@ def _follow_candidate_anchor(
         root,
         staged,
         anchor.module,
-        req.va,
+        va,
         anchor.name,
         derive_c_symbol(anchor.name, anchor.prototype),
     )

@@ -7513,7 +7513,8 @@ Op details the contract leaves open:
   `rebrew.splat_parse` read a stored file or the request text, never a
   project. `splat_parse` opens nothing the config names and refuses a config
   over 256 KiB.
-- The dispatch schema declares the refusal codes and the statuses each is answered
+- The dispatch schema declares the refusal body in `error_response`, including optional
+  `remote_compile` totals. It declares the refusal codes and the statuses each is answered
   with (`errors`, from `rebrew.ops.PROBLEMS`), and per op the codes that op answers
   (its entry's `errors`: `rebrew.ops.DISPATCH_PROBLEMS`, which every op can answer,
   and its `rebrew.ops.OP_PROBLEMS`). Every reply is a closed object: the ones
@@ -7554,6 +7555,8 @@ Op details the contract leaves open:
   3600 s for `verify_target`, `build`, `flag_search` and the retained variant
   search, 600 s for the others. For `verify_target`, `build` and the variant
   search, exit 1 (a mismatch) still answers the report.
+- `rebrew.retained_source_operation` `split` extracts the function at the supplied
+  `va`, including zero. Omit `va` or send null to split the whole file.
 - `rebrew.retained_source_operation` `variants` takes `generations` and
   `population` from 1 to 100 each (`rebrew.ops.VARIANT_MAX_GENERATIONS`,
   `VARIANT_MAX_POPULATION`), checked before the snapshot is staged; a value
