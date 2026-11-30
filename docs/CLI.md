@@ -7224,7 +7224,7 @@ code for 0x401000`, or for any function `rebrew.structs` selected; the same requ
 is answered the same),
 `candidate-not-one-function` (400),
 `candidate-address-comment` (400) and `candidate-name-taken` (409, see `apply_candidate`
-below), `deadline-exceeded` (504, see the deadlines below), or, from `serve` only, `worker-busy` (503) and `caller-gone` (499,
+below), `deadline-exceeded` (504, see the deadlines below), `resource-limit` (422, a supervised op's ceiling, see the deadlines below), or, from `serve` only, `worker-busy` (503) and `caller-gone` (499,
 written to a caller that has already closed). An engine failure no refusal
 above explains answers `<op> failed while <step>: <cause>` (`<op> failed: <cause>`
 outside a named step, such as staging the retained snapshot or checking the
@@ -7297,8 +7297,13 @@ can stop it, on both transports: a child command is stopped with its process
 tree (checked every 0.5 s), and no further download chunk, retained-snapshot
 file or checked step starts. An interruptible op's long work is all such
 points, so it outlives its deadline only by the in-process step already
-running. The other ops work in the worker process, which nothing stops; their
-`timeout_seconds` is how long to wait for them.
+running. A supervised op (`rebrew.skeleton`; RFC 001) runs each call in a child
+forked from the worker's fork server, under its own CPU-time and address-space
+ceilings, and the worker kills the child at the deadline. A child that meets a
+ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
+named; the same input meets it again, so it is not retryable. Supervised ops
+need a POSIX worker. The other ops work in the worker process, which nothing
+stops; their `timeout_seconds` is how long to wait for them.
 
 | Ops | `timeout_seconds` | `interruptible` |
 | --- | --- | --- |

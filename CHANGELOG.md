@@ -3,6 +3,11 @@
 ### Added
 
 - RFC 001 proposes running ops that parse tenant data in supervised child processes with per-op wall-time, CPU and address-space ceilings (`docs/rfc/`).
+- `rebrew.skeleton` runs each call in a supervised child forked from the worker's fork server (`rebrew.ops.supervise`), under 30 s of CPU and 512 MiB of address space (`SKELETON_CEILINGS`), and the worker kills the child at the call's deadline. `Op` gains `ceilings`, and `rebrew.ops.run_parsed` (formerly private) answers a parsed request in process or in the op's child.
+
+### Changed
+
+- **Breaking:** a supervised call that meets a ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling named, published for `rebrew.skeleton` in the dispatch schema. `rebrew.ops.OPS` entries are `Op`s with `ceilings`; `rebrew.skeleton`'s are set. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256` and map `resource-limit` to a refusal that is not retried; a compiling op's `resource-limit` leaves its billing unknown.
 
 ## [6.96.2] - 2026-12-01
 

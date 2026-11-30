@@ -44,7 +44,7 @@ name. See ``docs/PYTHON_API.md``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 lazy import contextlib
 lazy import json
 lazy import logging
@@ -920,6 +920,7 @@ from rebrew.ops.staging import (
 from rebrew.ops.staging import (
     target_options as target_options,
 )
+from rebrew.ops.supervise import SKELETON_CEILINGS, Ceilings
 from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit
@@ -952,15 +953,18 @@ class Op:
     command is killed (checked every ``CANCEL_POLL_SECONDS``), and no further
     download chunk, retained file or checked step starts.  An
     ``interruptible`` op's long work is all such points, so it outlives its
-    deadline only by the in-process step already running.  Any other op works
-    in the worker process, which nothing stops: ``timeout_seconds`` is how
-    long a caller waits for it.
+    deadline only by the in-process step already running.  An op with
+    ``ceilings`` runs in a supervised child (:mod:`rebrew.ops.supervise`) that
+    the worker kills at the deadline and the kernel stops at its CPU and
+    address-space ceilings.  Any other op works in the worker process, which
+    nothing stops: ``timeout_seconds`` is how long a caller waits for it.
     """
 
     request: type
     run: Callable[[WorkerConfig, Any], Mapping[str, Any]]
     timeout_seconds: int
     interruptible: bool = False
+    ceilings: Ceilings | None = None
 
 
 #: Every op of the backend's rebrew contract, by wire name.
@@ -1024,7 +1028,9 @@ OPS: dict[str, Op] = {
         VerifyTargetRequest, verify_target, SEARCH_TIMEOUT_SECONDS, interruptible=True
     ),
     "rebrew.build": Op(BuildRequest, build, SEARCH_TIMEOUT_SECONDS, interruptible=True),
-    "rebrew.skeleton": Op(SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.skeleton": Op(
+        SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS, ceilings=SKELETON_CEILINGS
+    ),
     "rebrew.coverage_report": Op(
         CoverageReportRequest, coverage_report, IN_PROCESS_TIMEOUT_SECONDS
     ),
@@ -1094,7 +1100,7 @@ def _counting_remote_compiles(
         ledger.touch()
         with counting_remote_compiles(RemoteCompiles(ledger, request.attribution)) as remote:
             try:
-                reply = dict(_run_parsed(config, name, op, request))
+                reply = dict(run_parsed(config, name, op, request))
             except OpsError as exc:
                 if remote.recorded():
                     exc.remote_compile = remote.totals()
@@ -1123,7 +1129,7 @@ def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str
     request: Any = parse_request(op.request, raw)
     if name in COMPILING_OPS:
         return _counting_remote_compiles(config, name, op, request)
-    return _run_parsed(config, name, op, request)
+    return run_parsed(config, name, op, request)
 
 
 #: Exceptions an op never turns into a refusal: the process is ending.
@@ -1154,8 +1160,29 @@ def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> Non
     )
 
 
-def _run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
-    """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one."""
+def answer_unsupervised(
+    config: WorkerConfig,
+    name: str,
+    run: Callable[[WorkerConfig, Any], Mapping[str, Any]],
+    request: Any,
+) -> Mapping[str, Any]:
+    """:func:`run_parsed` of op *name* with *run* as its function, here and without ceilings.
+
+    A supervised child answers its call with it (:mod:`rebrew.ops.supervise`).
+    """
+    return run_parsed(config, name, replace(OPS[name], run=run, ceilings=None), request)
+
+
+def run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
+    """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one.
+
+    An op with ``ceilings`` answers from a supervised child (:mod:`rebrew.ops.supervise`),
+    which runs this function for it without them.
+    """
+    if op.ceilings is not None:
+        from rebrew.ops.supervise import run_supervised
+
+        return run_supervised(config, name, op.run, op.ceilings, request, answer_unsupervised)
     from rebrew.config import worker_address_comments, worker_max_jobs
     from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.bindings import binding_conflicts

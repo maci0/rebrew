@@ -26,7 +26,7 @@ _SCHEMA = json.loads(
 _HANDLE = {"format": "workspace-path", "type": "string"}
 _ROOTS: list[str] = []
 _FOUND: list[str] = []
-_run_parsed = ops._run_parsed
+_run_parsed = ops.run_parsed
 
 
 def _is_handle(schema: Any) -> bool:
@@ -63,7 +63,7 @@ def _checked(config: Any, name: str, op: Any, request: Any) -> Mapping[str, Any]
     return reply
 
 
-ops._run_parsed = _checked
+ops.run_parsed = _checked
 
 
 @pytest.fixture(autouse=True)

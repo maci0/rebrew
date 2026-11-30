@@ -236,6 +236,11 @@
         500
       ]
     },
+    "resource-limit": {
+      "status": [
+        422
+      ]
+    },
     "toolchain-rejected": {
       "status": [
         422
@@ -13302,6 +13307,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "resource-limit": {
+          "status": [
+            422
           ]
         },
         "toolchain-rejected": {

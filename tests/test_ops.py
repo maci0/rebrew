@@ -35,7 +35,7 @@ from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, override
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 
 import pytest
 from bin_util import append_pe_section, le32, make_import_call_pe, make_pe
@@ -360,6 +360,61 @@ def _analyse_binary(root: Path, pe: bytes, name: str) -> dict[str, Any]:
     return reply
 
 
+def _tail_call_project(root: Path) -> tuple[WorkerConfig, dict[str, Any], Path]:
+    """A worker over an analysed PE whose first function tail-jumps, its skeleton request, and
+    the project's inventory (the callee's name decides the stub's arguments)."""
+    from bin_util import make_pe
+
+    from rebrew.config import inventory_path_for, load_config
+
+    # nop; nop; nop; jmp 0x401040 (a tail call), int3 padding, then the callee.
+    code = bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
+    pe = make_pe(code)
+    reply = _analyse_binary(root, pe, "tail.exe")
+    config = WorkerConfig(root.resolve() / "files", root.resolve() / "workspace")
+    cfg = load_config(root.resolve() / "workspace" / reply["project"])
+    request = {
+        "project_dir": reply["project"],
+        "va": 0x401000,
+        "name": "fwd",
+        "sha256": hashlib.sha256(pe).hexdigest(),
+    }
+    return config, request, inventory_path_for(cfg.reversed_dir, cfg)
+
+
+def _barrier_address(config: WorkerConfig) -> str:
+    """An abstract Unix socket name a test and its call's supervised child both derive."""
+    return "\0rebrew-test-" + hashlib.sha256(str(config.workspace).encode()).hexdigest()[:24]
+
+
+def _parked_unbounded_skeleton(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """``rebrew.skeleton`` with its decoration bound removed, run as a supervised child.
+
+    It connects to the test's barrier and waits for ``go`` before it starts, so the
+    test can make another call while this one is running.
+    """
+    from rebrew import skeleton
+    from rebrew.ops.handlers_project import skeleton as answer
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+        barrier.connect(_barrier_address(config))
+        barrier.recv(2)
+    skeleton.MAX_DECORATED_ARG_BYTES = 10**40
+    return answer(config, request)
+
+
+def _fork_server_view(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """The supervised child's view of its fork server: its threads and the rebrew modules
+    a real skeleton call had to import past the server's preload."""
+    from rebrew.ops.handlers_project import skeleton as answer
+
+    before = set(sys.modules)
+    answer(config, request)
+    imported = sorted(name for name in set(sys.modules) - before if name.startswith("rebrew"))
+    threads = sum(1 for _ in Path(f"/proc/{os.getppid()}/task").iterdir())
+    return {"source": json.dumps({"threads": threads, "imported": imported, "pid": os.getpid()})}
+
+
 @pytest.fixture(scope="module")
 def world(
     tmp_path_factory: pytest.TempPathFactory, fresh_analysis: tuple[Path, dict[str, Any]]
@@ -524,6 +579,7 @@ class TestContract:
         refusal call in a function the handler calls, transitively.  A code taken from
         :data:`rebrew.ops.FINAL_RECOMPILE_REFUSALS` counts each code that table holds."""
         from rebrew import ops
+        from rebrew.ops.core import RESOURCE_LIMIT
 
         sites = _refusal_sites(
             "ops/__init__",
@@ -555,6 +611,9 @@ class TestContract:
         wrong = {}
         for name, op in ops.OPS.items():
             other = reached(op.run.__name__) - ops.DISPATCH_PROBLEMS
+            # The supervisor, not the handler, refuses a call that meets its op's ceilings.
+            if op.ceilings is not None:
+                other.add(RESOURCE_LIMIT)
             if other != ops.OP_PROBLEMS.get(name, frozenset()):
                 wrong[name] = sorted(other)
         assert wrong == {}
@@ -3008,20 +3067,7 @@ class TestReconstructionOps:
         assert _refusal(config, "rebrew.skeleton", json.dumps(request).encode())["status"] == 400
 
     def test_skeleton_reads_only_a_bounded_decoration(self, tmp_path: Path) -> None:
-        from bin_util import make_pe
-
-        from rebrew.config import inventory_path_for, load_config
-
-        # nop; nop; nop; jmp 0x401040 (a tail call), int3 padding, then the callee.
-        code = bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
-        pe = make_pe(code)
-        reply = _analyse_binary(tmp_path, pe, "tail.exe")
-        config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
-        project = tmp_path / "workspace" / reply["project"]
-        cfg = load_config(project)
-        inventory = inventory_path_for(cfg.reversed_dir, cfg)
-        request = {"project_dir": reply["project"], "va": 0x401000, "name": "fwd"}
-        sha256 = hashlib.sha256(pe).hexdigest()
+        config, request, inventory = _tail_call_project(tmp_path)
         unread = "int __cdecl fwd(void)"
         signatures = {
             "f@8": "int __stdcall fwd(int a1, int a2)\n",
@@ -3036,7 +3082,7 @@ class TestReconstructionOps:
                 {"va": 0x401040, "size": 7, "name": name},
             ]
             inventory.write_text(json.dumps(entries), encoding="utf-8")
-            source = _call(config, "rebrew.skeleton", {**request, "sha256": sha256})["source"]
+            source = _call(config, "rebrew.skeleton", request)["source"]
             assert signature in source, (name, source[:400])
             if signature == unread:
                 assert "int a" not in source and len(source) < 4096, (name, source[:400])
@@ -3044,8 +3090,70 @@ class TestReconstructionOps:
         # The inventory loader drops a name with a line break, so the callee is unresolved.
         entries[1]["name"] = "g\n@8"
         inventory.write_text(json.dumps(entries), encoding="utf-8")
-        source = _call(config, "rebrew.skeleton", {**request, "sha256": sha256})["source"]
+        source = _call(config, "rebrew.skeleton", request)["source"]
         assert unread in source and "ends in a tail call — write the body" in source, source
+
+    def test_a_call_past_its_ceiling_is_refused_while_the_worker_answers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import SKELETON_CEILINGS
+
+        config, request, inventory = _tail_call_project(tmp_path)
+        entries = [
+            {"va": 0x401000, "size": 8, "name": "fwd"},
+            {"va": 0x401040, "size": 7, "name": "f@4000000000"},
+        ]
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(op, run=_parked_unbounded_skeleton)
+        )
+        answers: list[tuple[int, bytes]] = []
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+            barrier.bind(_barrier_address(config))
+            barrier.listen(1)
+            barrier.settimeout(WAIT_SECONDS)
+            first = threading.Thread(
+                target=lambda: answers.append(
+                    dispatch(config, "rebrew.skeleton", json.dumps(request).encode())
+                )
+            )
+            first.start()
+            child, _ = barrier.accept()
+            with child:
+                # The first call's child is running and parked: another call is answered.
+                listing = {**request, "size": 8, "format": "asm"}
+                listing.pop("name")
+                assert (
+                    dispatch(config, "rebrew.disassemble", json.dumps(listing).encode())[0] == 200
+                )
+                child.sendall(b"go")
+            first.join(WAIT_SECONDS)
+        assert not first.is_alive()
+        [(status, body)] = answers
+        assert (status, json.loads(body)) == (
+            422,
+            {
+                "error": "resource-limit",
+                "status": 422,
+                "detail": "rebrew.skeleton exceeded its address-space ceiling of "
+                f"{SKELETON_CEILINGS.address_space_bytes} bytes",
+            },
+        )
+        monkeypatch.setitem(OPS, "rebrew.skeleton", op)
+        source = _call(config, "rebrew.skeleton", request)["source"]
+        assert "int __cdecl fwd(void)" in source
+
+    def test_the_fork_server_runs_one_thread_and_preloads_the_skeleton(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_fork_server_view))
+        first = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        second = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        assert (first["threads"], first["imported"]) == (1, [])
+        assert second["threads"] == 1 and second["pid"] not in (first["pid"], os.getpid())
 
     def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
         import zlib

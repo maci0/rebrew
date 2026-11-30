@@ -268,7 +268,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "7f4fcb8a09bb5b5d54f9eac800f8faf9258e5ef4ad9bc30b7670bbf4f9066063"
+DISPATCH_SCHEMA_SHA256 = "56cf60b5d9f4adeacabf94a56c467c1266e1bfa60ffb328359d4162ed55015c9"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -422,6 +422,10 @@ CALLER_GONE = "caller-gone"
 #: The call outlived its op's deadline (``Op.timeout_seconds``) or the seconds
 #: its caller named in :data:`TIMEOUT_HEADER`.
 DEADLINE_EXCEEDED = "deadline-exceeded"
+#: A supervised call ended by one of its op's ceilings (CPU time, address space) or by a
+#: signal (422): the input needs more than the op allows. The detail names the ceiling; the
+#: same input meets it again, so it is not retryable.
+RESOURCE_LIMIT = "resource-limit"
 #: A remote compile of a source whose project headers cannot ship (relumea ADR 0010, decision 4).
 REMOTE_HEADERS = "remote-compile-headers"
 #: A supplied ``rebrew-project.toml`` rebrew cannot read (400); the detail
@@ -676,6 +680,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     WORKER_BUSY: (503,),
     CALLER_GONE: (499,),
     DEADLINE_EXCEEDED: (504,),
+    RESOURCE_LIMIT: (422,),
     REMOTE_HEADERS: (422,),
     INVALID_PROJECT_CONFIG: (400,),
     COMPILE_NOT_RUN: (503,),
@@ -751,6 +756,7 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.metadata_carry": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_describe": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_diff": frozenset({READSET_TOO_LARGE}),
+    "rebrew.skeleton": frozenset({RESOURCE_LIMIT}),
 }
 
 

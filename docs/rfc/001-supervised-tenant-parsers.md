@@ -1,6 +1,6 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Open for comment
+- **Status**: Accepted (2026-11-30), built in stages; stage (a) is in this tree
 - **Date**: 2026-12-01
 
 ## Problem
@@ -110,11 +110,57 @@ cannot write back to the parent.
   denial of service into a refused call, a bound gives the tenant an exact
   reason.
 
-## Open questions
+## Decision (2026-11-30)
 
-1. Fork server or a fresh `rebrew` child per call: 0.5 ms against 113 ms of
-   CPU, but a fork server must not hold locks or threads at fork time.
-2. Whether `resource-limit` is a new problem code (a contract change for the
-   backend) or an existing one.
-3. Which ops stay in process: the light, fixed-cost reads (`rebrew.release`,
-   schema reads) gain nothing from a child.
+Accepted, to be built in four stages, each gated and landed on its own:
+(a) the mechanism with `rebrew.skeleton`; (b) the ops of the defects in the
+evidence table; (c) every other op that parses tenant data; (d) the ceilings
+published per op in the dispatch schema, measured on the corpus's largest real
+inputs, and the chart's memory limit checked against the worker's concurrency
+times the largest ceiling. The input bounds already added stay: the ceilings are
+the second line, not a replacement. The open questions were answered:
+
+1. **A fork server**, not a fresh child per call. The product's latency target
+   is 20 ms per call.
+2. **A new problem code**, `resource-limit` (422, not retryable, the ceiling
+   named in the detail). The backend maps it to its own declared refusal and,
+   for a compiling op, to billing unknown.
+3. **No op that parses tenant data stays in process.** An op that cannot move
+   is named in the schema as in-process, and its inputs carry explicit bounds
+   with tests. A new op is supervised by default, and a test over the op
+   registry fails for an op that declares neither.
+
+## Fork server (stage a)
+
+`rebrew.ops.supervise` uses `multiprocessing`'s `forkserver` start method. The
+fork server is its own interpreter, started on the first supervised call. It
+imports `supervise.PRELOAD`: the caller's `__main__`, and the third-party and
+rebrew modules a supervised op reaches, named one by one because rebrew's own
+imports are lazy. It then only accepts fork requests and forks. It never serves
+a request. It starts no thread, so no other thread can hold a lock at the
+moment it forks. A test reads the server's `/proc/<pid>/task` from a supervised
+child and holds it to one thread. The same test holds a real skeleton call to
+importing no rebrew module past the preload.
+
+A child sets `RLIMIT_CPU` (with one second of grace before the kernel's
+`SIGKILL`) and `RLIMIT_AS` from the op's `Ceilings`. It then answers through
+the dispatcher's own `run_parsed`, so its reply and refusals are the ones the
+worker process would give. A `MemoryError` ends the child with exit status
+`ADDRESS_SPACE_EXIT`, without allocating an answer. The worker kills the child
+at the call's deadline or cancellation, and answers `resource-limit` for that
+exit status, for `SIGXCPU`/`SIGKILL`, or for any other signal. Supervised ops
+need a POSIX worker.
+
+Measured in stage (a) on a development host (CPU time):
+
+- a forkserver child that answers through a pipe: 0.17 ms CPU in the worker,
+  about 2 ms CPU in the child, 2.5 ms wall; the fork server holds 67 MB;
+- one `rebrew.skeleton` call in a child, with the preload: 16 ms CPU, 139 MiB
+  peak address space (137 MiB of it the fork server's preloaded modules).
+  Without the preload it was 230 ms CPU, from 307 imports per call.
+
+`SKELETON_CEILINGS` is 30 s of CPU and 512 MiB of address space until stage
+(d) measures it. With the decoration bound removed in a test double, a
+twelve-character name ends as `resource-limit` in about three seconds. A second
+call made while that child runs is answered, and the worker answers the next
+call.
