@@ -72,12 +72,17 @@ NO_SIGS_CHECKOUT = Path("__no_rebrew_flirt_sigs_checkout__")
 #: checkout needs access to it.
 FLIRT_SIGS_REPO_URL = "https://github.com/relumea/recondb"
 
+#: The recondb release tag to clone. It publishes the ``withdrawn`` entries and the
+#: unstated-architecture marker this rebrew acts on; every release from
+#: :data:`RECONDB_INDEX_RELEASE` still loads.
+RECONDB_RELEASE = "v4.0.0"
+
 #: What a user without a recondb checkout is told: the library is not public,
 #: and what rebrew reads instead.
 _NO_LIBRARY_HINT = (
     f"the recondb signature library ({FLIRT_SIGS_REPO_URL}) is not public: point "
-    f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout you have access to; without one only the "
-    "project's own flirt_sigs/ is read"
+    f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout of release {RECONDB_RELEASE} you have access "
+    "to; without one only the project's own flirt_sigs/ is read"
 )
 
 #: The ``schema_version`` of the ``sigs/index.json`` rebrew reads (published as

@@ -233,6 +233,17 @@ def test_init_signatures_copies_two_files_of_one_name(
     assert copied == ["gcc/arm/lib.pat", "gcc/x86/lib.pat"]
 
 
+def test_init_signatures_without_a_checkout_names_the_release_to_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import typer
+
+    monkeypatch.setattr(flirt, "_flirt_sigs_repo", lambda: NO_SIGS_CHECKOUT)
+    with pytest.raises(typer.Exit):
+        flirt._init_project_sigs(SimpleNamespace(root=tmp_path), json_output=True)
+    assert "release v4.0.0" in json.loads(capsys.readouterr().err)["error"]["message"]
+
+
 @pytest.mark.parametrize("managed", [False, True], ids=["legacy", "managed"])
 @pytest.mark.parametrize("edited", [False, True], ids=["stock", "edited"])
 def test_init_signatures_follows_an_index_withdrawal(

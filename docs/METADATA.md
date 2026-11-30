@@ -725,7 +725,7 @@ for inspection. Sync health reports stale measurement evidence independently.
   `rebrew sync pull-data`.
   `src/<target>/function_structure.json` and `ghidra_data_labels.json` are
   Ghidra exports used as **registry inputs** (not sync outputs).
-- **recondb checkout** (3.0.0 or later; sibling repo, `REBREW_FLIRT_SIGS_DIR`
+- **recondb checkout** (release `v4.0.0`, 3.0.0 or later loads; sibling repo, `REBREW_FLIRT_SIGS_DIR`
   overrides): standard-library `.sig`/`.pat` signatures and their
   `sigs/index.json`, merged with the project's own `flirt_sigs/` at load time
   (a project file at the same path relative to `sigs/` wins).  Read-only

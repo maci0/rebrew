@@ -30,8 +30,9 @@ a larger one is refused as a file python-flirt cannot read. The largest of the
 
 ### Shared ReconDB signatures
 
-ReconDB is a private signature collection. If you have access, use release
-3.0.0 or later. A Rebrew source checkout finds a sibling `../recondb` next to
+ReconDB is a private signature collection. If you have access, clone release
+`v4.0.0`, which publishes withdrawn files and the unstated-architecture marker;
+any release from 3.0.0 still loads. A Rebrew source checkout finds a sibling `../recondb` next to
 Rebrew. With a wheel install or a checkout elsewhere, set
 `REBREW_FLIRT_SIGS_DIR` to an absolute directory path. An invalid directory
 causes the scan to fail. See [configuration](CONFIG.md#paths--overlays).

@@ -8,6 +8,7 @@
 
 ### Changed
 
+- The recondb release to clone is `v4.0.0` (`rebrew.library.flirt.RECONDB_RELEASE`), named in the message a command without a checkout prints and in the docs. It publishes the `withdrawn` entries and the unstated-architecture marker this release acts on; any release from 3.0.0 still loads.
 - CI runs each `uv sync --locked` install twice at most: one failed download of a hash-pinned wheel (a non-zip body, run 46510346097) no longer fails the run, and a wrong artifact still fails both attempts.
 - A supervised child the worker did not end answers by how it ended: its address-space ceiling, `SIGXCPU` (its CPU ceiling), or another signal, whose detail names both ceilings without claiming which one. The worker's own end of a call at its deadline or a caller's cancellation answers `deadline-exceeded` or `caller-gone`.
 - **Breaking:** a supervised call that meets a ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling named, published in the dispatch schema and `rebrew.ops.OP_PROBLEMS` (`rebrew.ops.core.OP_PROBLEMS`) for every supervised op. `rebrew.ops.OPS` entries are `Op`s with `ceilings`; `rebrew.skeleton`'s are set. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256` and map `resource-limit` to a refusal that is not retried; a compiling op's `resource-limit` leaves its billing unknown.

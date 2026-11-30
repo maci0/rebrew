@@ -6319,7 +6319,8 @@ offsets that start no function, and some of their names were wrong.
 
 `rebrew library init-signatures [OPTIONS]`
 
-Copy shared signature files from the `recondb` checkout (3.0.0 or later; the library is
+Copy shared signature files from the `recondb` checkout (release `v4.0.0`, 3.0.0 or later
+loads; the library is
 not public, so this needs a checkout you have access to) into the
 project's `flirt_sigs/`, each under its path relative to the checkout's `sigs/`
 (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so two files of one name in different
