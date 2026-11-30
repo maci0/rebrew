@@ -34,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 lazy from collections.abc import Callable
 
 import pytest
@@ -45,6 +45,9 @@ from session_cache import build_once
 from rebrew.binary.discover import DISCOVERY_RULE
 from rebrew.coverage.report import SITE_DATA_KINDS
 from rebrew.ops import COMPILING_OPS, OPS, WorkerConfig, dispatch, target_name
+
+if TYPE_CHECKING:
+    from rebrew.ops.requests import VerifyRequest
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
@@ -3792,6 +3795,69 @@ class TestFailureDetails:
         refusal = _refusal(WorkerConfig(), "rebrew.vocabulary", b"{}")
         assert (refusal["status"], refusal["error"]) == (500, "engine-error")
         assert refusal["detail"] == "rebrew.vocabulary failed: cannot read table.json from <url>"
+
+    @pytest.mark.parametrize(
+        ("fields", "reply_limit", "strict", "detail"),
+        [
+            (
+                {"similarity": float("nan")},
+                None,
+                False,
+                "rebrew.verify_function produced a reply that is not JSON",
+            ),
+            ({}, 256, False, "reply exceeds 256 bytes"),
+            (
+                {"size": "invalid"},
+                None,
+                False,
+                "rebrew.verify_function produced a reply outside its schema",
+            ),
+            (
+                {"extra": True},
+                None,
+                True,
+                "rebrew.verify_function produced a reply that is not JSON",
+            ),
+        ],
+        ids=("not-json", "oversize", "schema", "strict-projection"),
+    )
+    def test_reply_failure_reports_remote_compiles(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fields: dict[str, Any],
+        reply_limit: int | None,
+        strict: bool,
+        detail: str,
+    ) -> None:
+        from rebrew import ops
+        from rebrew.compiler.compile import current_remote_compiles
+        from rebrew.config import STRICT_REPLIES_ENV
+
+        def compiled_reply(_config: WorkerConfig, _request: VerifyRequest) -> dict[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+            remote.record(remote.begin(), outcome="billed", wait_ms=17)
+            remote.begin()
+            return {**_EXACT_VERIFY, **fields}
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=compiled_reply))
+        monkeypatch.setenv(STRICT_REPLIES_ENV, "1" if strict else "0")
+        if reply_limit is not None:
+            monkeypatch.setattr(ops, "MAX_REPLY_BYTES", reply_limit)
+        refusal = _refusal(WorkerConfig(), name, b'{"project_dir":".","source":"src/add.c"}')
+        assert (refusal["status"], refusal["error"], refusal["detail"]) == (
+            500,
+            "engine-error",
+            detail,
+        )
+        assert refusal["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 1,
+            "unsettled": 1,
+            "wait_ms": 30,
+        }
 
 
 class TestOpDeadlines:

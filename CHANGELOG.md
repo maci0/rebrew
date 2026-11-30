@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- Keep remote compile totals when dispatch refuses a reply that cannot be published. (D-engines8-005)
+
 ## [6.95.0] - 2026-11-30
 
 ### Changed

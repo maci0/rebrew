@@ -1107,6 +1107,11 @@ def _counting_remote_compiles(
                 if remote.recorded():
                     exc.remote_compile = remote.totals()
                 raise
+            except (TypeError, ValueError) as exc:
+                refusal = OpsError(f"{name} produced a reply that is not JSON")
+                if remote.recorded():
+                    refusal.remote_compile = remote.totals()
+                raise refusal from exc
             reply["remote_compile"] = remote.totals()
         return reply
     finally:
@@ -1210,8 +1215,15 @@ def _skipped_records(skipped: set[tuple[str, int]]) -> dict[str, Any]:
 
 def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
     """Answer one call: ``(200, reply)`` or ``(status, refusal)``."""
+    from rebrew.ops.replies import reply_schema_error
+
+    status, code = 500, ENGINE_ERROR
+    remote_compile: dict[str, int] | None = None
     try:
-        reply = json.dumps(_answer(config, name, body), allow_nan=False).encode("utf-8")
+        answer = _answer(config, name, body)
+        if name in COMPILING_OPS:
+            remote_compile = answer["remote_compile"]
+        reply = json.dumps(answer, allow_nan=False).encode("utf-8")
     except OpsError as exc:
         headers = REPLY_HEADERS_VAR.get()
         if exc.retry_after is not None and headers is not None:
@@ -1224,33 +1236,35 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
             logger.exception(
                 "%s %s refused (%d) trace_id=%s", request_id(), name, exc.status, trace_id()
             )
-        return exc.status, error_body(exc.code, str(exc), exc.status, exc.remote_compile)
+        status, code, detail = exc.status, exc.code, str(exc)
+        remote_compile = exc.remote_compile
     except TypeError, ValueError:
         logger.exception(
             "%s %s produced a reply that is not JSON trace_id=%s", request_id(), name, trace_id()
         )
-        return 500, error_body(ENGINE_ERROR, f"{name} produced a reply that is not JSON", 500)
-    if len(reply) > MAX_REPLY_BYTES:
-        logger.error(
-            "%s %s produced a reply over %d bytes trace_id=%s",
-            request_id(),
-            name,
-            MAX_REPLY_BYTES,
-            trace_id(),
-        )
-        return 500, error_body(ENGINE_ERROR, f"reply exceeds {MAX_REPLY_BYTES} bytes", 500)
-    from rebrew.ops.replies import reply_schema_error
-
-    if violation := reply_schema_error(name, reply):
-        logger.error(
-            "%s %s produced a reply outside its schema (%s) trace_id=%s",
-            request_id(),
-            name,
-            violation,
-            trace_id(),
-        )
-        return 500, error_body(ENGINE_ERROR, f"{name} produced a reply outside its schema", 500)
-    return 200, reply
+        detail = f"{name} produced a reply that is not JSON"
+    else:
+        if len(reply) > MAX_REPLY_BYTES:
+            logger.error(
+                "%s %s produced a reply over %d bytes trace_id=%s",
+                request_id(),
+                name,
+                MAX_REPLY_BYTES,
+                trace_id(),
+            )
+            detail = f"reply exceeds {MAX_REPLY_BYTES} bytes"
+        elif violation := reply_schema_error(name, reply):
+            logger.error(
+                "%s %s produced a reply outside its schema (%s) trace_id=%s",
+                request_id(),
+                name,
+                violation,
+                trace_id(),
+            )
+            detail = f"{name} produced a reply outside its schema"
+        else:
+            return 200, reply
+    return status, error_body(code, detail, status, remote_compile)
 
 
 # ---------------------------------------------------------------------------
