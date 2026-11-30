@@ -7325,7 +7325,7 @@ forked from the worker's fork server, under its own CPU-time and address-space
 ceilings, and the worker kills the child at the deadline. A child that meets a
 ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
 named; the same input meets it again, so it is not retryable. Supervised ops
-need a POSIX worker. The other ops work in the worker process, which nothing
+need a POSIX worker and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
 stops; their `timeout_seconds` is how long to wait for them.
 
 | Ops | `timeout_seconds` | `interruptible` |

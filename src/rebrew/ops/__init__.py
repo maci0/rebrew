@@ -1481,6 +1481,13 @@ def serve_command(
         max_download_bytes,
         max_jobs,
     )
+    from rebrew.ops import supervise
+
+    try:
+        # Before anything else here can start this process's fork server without the preload.
+        supervise.start()
+    except OpsError as exc:
+        error_exit(str(exc))
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())
     if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", item) for item in hosts):
         error_exit("--allowed-hosts must contain exact DNS names and optional ports")

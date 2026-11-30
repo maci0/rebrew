@@ -3148,6 +3148,10 @@ class TestReconstructionOps:
     def test_the_fork_server_runs_one_thread_and_preloads_the_skeleton(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        from rebrew.ops import supervise
+
+        # As `rebrew ops serve` does at startup: refuses when the server lacks the preload.
+        supervise.start()
         config, request, _inventory = _tail_call_project(tmp_path)
         op = OPS["rebrew.skeleton"]
         monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_fork_server_view))
@@ -3155,6 +3159,26 @@ class TestReconstructionOps:
         second = json.loads(_call(config, "rebrew.skeleton", request)["source"])
         assert (first["threads"], first["imported"]) == (1, [])
         assert second["threads"] == 1 and second["pid"] not in (first["pid"], os.getpid())
+
+    def test_a_fork_server_started_by_another_user_is_refused_loudly(self, tmp_path: Path) -> None:
+        """A fresh interpreter opens a default process pool before its first supervised call."""
+        from rebrew.ops.supervise import FORK_SERVER_WITHOUT_PRELOAD
+
+        config, request, _inventory = _tail_call_project(tmp_path)
+        script = Path(__file__).parent / "fork_server_preempted.py"
+        result = subprocess.run(
+            [sys.executable, str(script), str(config.filestore), str(config.workspace)]
+            + [json.dumps(request)],
+            capture_output=True,
+            text=True,
+            timeout=WAIT_SECONDS,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        refusal = {"error": "engine-error", "status": 500, "detail": FORK_SERVER_WITHOUT_PRELOAD}
+        assert json.loads(result.stdout) == [[500, refusal], [500, refusal]]
+        # The supervisor probes and logs the reason once; each refused call is logged as any 500 is.
+        assert result.stderr.splitlines().count(FORK_SERVER_WITHOUT_PRELOAD) == 1, result.stderr
 
     def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
         import zlib

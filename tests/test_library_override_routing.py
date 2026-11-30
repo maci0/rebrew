@@ -2,6 +2,7 @@
 
 import os
 from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -66,7 +67,8 @@ class TestLibraryOverrideRouting:
 
             _write_sqlite_flags(library, "/O3")
             assert flags() == "/O3"
-            with ProcessPoolExecutor(max_workers=1) as writer:
+            # spawn, not the default fork server: that one is the op supervisor's (rebrew.ops.supervise).
+            with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as writer:
                 writer.submit(_write_sqlite_flags, library, "/O4").result()
             assert flags() == "/O4"
 

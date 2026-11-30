@@ -133,14 +133,26 @@ the second line, not a replacement. The open questions were answered:
 ## Fork server (stage a)
 
 `rebrew.ops.supervise` uses `multiprocessing`'s `forkserver` start method. The
-fork server is its own interpreter, started on the first supervised call. It
-imports `supervise.PRELOAD`: the caller's `__main__`, and the third-party and
-rebrew modules a supervised op reaches, named one by one because rebrew's own
-imports are lazy. It then only accepts fork requests and forks. It never serves
-a request. It starts no thread, so no other thread can hold a lock at the
-moment it forks. A test reads the server's `/proc/<pid>/task` from a supervised
-child and holds it to one thread. The same test holds a real skeleton call to
-importing no rebrew module past the preload.
+fork server is its own interpreter. It imports `supervise.PRELOAD`: the
+caller's `__main__`, and `rebrew.ops.preload`, which imports every rebrew
+module with its lazy imports resolved and acts on nothing else. It then only
+accepts fork requests and forks. It never serves a request. It starts no
+thread, so no other thread can hold a lock at the moment it forks. A test reads
+the server's `/proc/<pid>/task` from a supervised child and holds it to one
+thread. The same test holds a real skeleton call to importing no rebrew module
+past the preload.
+
+`multiprocessing` keeps one fork server per process, and a preload set after it
+started is silently ignored: a default `ProcessPoolExecutor` starts it on Python
+3.15. Owning a separate server would mean copying `popen_forkserver.Popen._launch`
+and the private pieces it uses, so the supervisor keeps the shared one and
+verifies it: `supervise.start()` starts the server with the preload, or forks a
+probe child that reports whether `rebrew.ops.preload` is there. `rebrew ops
+serve` runs it at startup and refuses to start without the
+preload (`ops call` answers one op, and checks at that call). In any other process, the first supervised call runs it, and a server
+something else started answers every supervised call 500 `engine-error`, with
+the reason logged once. Rebrew's own code starts no process pool; the libraries
+it calls were not all checked, and the probe is what makes that safe either way.
 
 A child sets `RLIMIT_CPU` (with one second of grace before the kernel's
 `SIGKILL`) and `RLIMIT_AS` from the op's `Ceilings`. It then answers through

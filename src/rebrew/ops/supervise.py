@@ -16,10 +16,13 @@ engine's failure (500).  See ``docs/rfc/001-supervised-tenant-parsers.md``.
 
 from __future__ import annotations
 
+import functools
+import logging
 import multiprocessing
 import os
 import resource
 import signal
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 lazy from collections.abc import Callable, Mapping
@@ -36,50 +39,20 @@ type Runner = Callable[[WorkerConfig, Any], Mapping[str, Any]]
 #: The dispatcher's answer to a parsed request of op *name* with *run* as its function.
 type Answer = Callable[[WorkerConfig, str, Runner, Any], Mapping[str, Any]]
 
-#: Modules the fork server imports before its first fork, so a child does not
-#: import them per call.  ``__main__`` is the caller's main module, which a
-#: child would otherwise import again on every call.  Rebrew's own imports are
-#: lazy: the modules a supervised op reaches are named one by one, not only
-#: their packages.
-PRELOAD = (
-    "__main__",
-    "capstone",
-    "click",
-    "diskcache",
-    "lief",
-    "msgspec",
-    "sqlite3",
-    "tomllib",
-    "tree_sitter",
-    "tree_sitter_c",
-    "rebrew.binary.analysis",
-    "rebrew.binary.asm",
-    "rebrew.buildsys.layout_meta",
-    "rebrew.c_syntax.parser",
-    "rebrew.catalog.loaders",
-    "rebrew.catalog.models",
-    "rebrew.cli",
-    "rebrew.compiler.cache",
-    "rebrew.compiler.toolchain",
-    "rebrew.config",
-    "rebrew.decompiler",
-    "rebrew.formats.binary_loader",
-    "rebrew.formats.pe_headers",
-    "rebrew.ghidra.client",
-    "rebrew.metadata.anchors",
-    "rebrew.metadata.files",
-    "rebrew.metadata.pgsql",
-    "rebrew.metadata.sqlite",
-    "rebrew.metadata.storage",
-    "rebrew.naming",
-    "rebrew.ops",
-    "rebrew.ops.named_snapshot",
-    "rebrew.ops.replies",
-    "rebrew.registry",
-    "rebrew.skeleton",
-    "rebrew.workspace",
-    "rebrew.workspace.config",
+#: Modules the fork server imports before its first fork.  ``__main__`` is the
+#: caller's main module, which a child would otherwise import again on every
+#: call; :mod:`rebrew.ops.preload` imports every rebrew module with its imports.
+PRELOAD = ("__main__", "rebrew.ops.preload")
+#: The refusal of a supervised call when this process's fork server runs without
+#: :data:`PRELOAD`: something else started it first (a default ``ProcessPoolExecutor``
+#: does on Python 3.15), and a preload set afterwards is ignored.
+FORK_SERVER_WITHOUT_PRELOAD = (
+    "the fork server for supervised ops was started without their preload; "
+    "something in this process started it first (multiprocessing does not record what; "
+    "a default process pool does on Python 3.15)"
 )
+logger = logging.getLogger(__name__)
+
 #: Exit status of a child whose op ran out of its address space (``MemoryError``).
 ADDRESS_SPACE_EXIT = 75
 #: Seconds past the CPU ceiling's ``SIGXCPU`` before the kernel's ``SIGKILL``.
@@ -104,8 +77,50 @@ SKELETON_CEILINGS = Ceilings(cpu_seconds=30, address_space_bytes=512 << 20)
 
 def _context() -> multiprocessing.context.ForkServerContext:
     context = multiprocessing.get_context("forkserver")
-    context.set_forkserver_preload(list(PRELOAD))
+    context.set_forkserver_preload(list(PRELOAD), on_error="fail")
     return context
+
+
+def start() -> None:
+    """Start this process's fork server with :data:`PRELOAD`, or confirm the running one has it.
+
+    ``multiprocessing`` keeps one fork server per process, and a preload set after it
+    started is ignored: a probe child forked from it reports whether the preload is
+    there.  ``rebrew ops serve`` calls this at startup and refuses to
+    start without it; every supervised call calls it too.  Raises :class:`OpsError`
+    (500 ``engine-error``) when the server runs without the preload; the answer is
+    probed and logged once per process.
+    """
+    if not _server_has_preload():
+        raise OpsError(FORK_SERVER_WITHOUT_PRELOAD)
+
+
+@functools.cache
+def _server_has_preload() -> bool:
+    """Whether this process's fork server, started now if it is not running, has :data:`PRELOAD`."""
+    context = _context()
+    receiver, sender = context.Pipe(duplex=False)
+    probe = context.Process(target=_preload_probe, args=(sender,), daemon=True)
+    probe.start()
+    sender.close()
+    try:
+        preloaded = receiver.recv()
+    except EOFError:
+        preloaded = False
+    finally:
+        probe.join()
+        receiver.close()
+    if not preloaded:
+        # multiprocessing records nothing about who started its server, so the caller
+        # cannot be named here; a default ProcessPoolExecutor is the usual one on 3.15.
+        logger.error("%s", FORK_SERVER_WITHOUT_PRELOAD)
+    return bool(preloaded)
+
+
+def _preload_probe(sender: Connection) -> None:
+    """Whether this child's fork server imported :mod:`rebrew.ops.preload` (nothing else does)."""
+    sender.send("rebrew.ops.preload" in sys.modules)
+    sender.close()
 
 
 def run_supervised(
@@ -122,6 +137,7 @@ def run_supervised(
     answer with *run* as the op's function (:func:`rebrew.ops.answer_unsupervised`).
     *run* and *answer* reach the child by reference, so both are module-level functions.
     """
+    start()
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
     child = context.Process(
