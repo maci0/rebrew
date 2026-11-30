@@ -521,6 +521,35 @@ class TestLoadBinaryCache:
         assert current is not stale
         assert current.data == bytes(changed)
 
+    def test_windows_stat_uses_change_time_for_the_cache_and_lazy_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows reports creation time by path and change time by descriptor."""
+        import os
+
+        from rebrew.formats import binary_loader
+
+        binary = make_pe_stub(tmp_path / "test.exe")
+        expected = binary.read_bytes()
+        old_mtime = 1_600_000_000_000_000_000
+        os.utime(binary, ns=(old_mtime, old_mtime))
+        real_stat = Path.stat
+
+        def path_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            stat = real_stat(path, follow_symlinks=follow_symlinks)
+            if path != binary:
+                return stat
+            return os.stat_result(
+                stat,
+                {"st_mtime_ns": stat.st_mtime_ns, "st_ctime_ns": old_mtime - 100},
+            )
+
+        monkeypatch.setattr(Path, "stat", path_stat)
+        monkeypatch.setattr(binary_loader, "_WINDOWS", True)
+        parsed = binary_loader.load_binary(binary)
+        assert parsed.data == expected
+        assert binary_loader.load_binary(binary) is parsed
+
     def test_load_binary_rejects_an_image_replaced_during_parse(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

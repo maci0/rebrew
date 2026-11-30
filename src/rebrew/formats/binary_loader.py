@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import os
 import threading
 from contextvars import ContextVar
 from dataclasses import replace
@@ -32,7 +33,6 @@ lazy import hashlib
 lazy import importlib.metadata
 lazy import io
 lazy import json
-lazy import os
 lazy from contextvars import Token
 lazy from dataclasses import asdict
 
@@ -86,6 +86,7 @@ def __getattr__(name: str) -> Any:
 
 
 log = logging.getLogger(__name__)
+_WINDOWS = os.name == "nt"
 
 #: setuptools entry-point group whose members parse binary formats the
 #: packaged loaders cannot (LIEF covers PE/ELF/Mach-O; NE/MZ are native).
@@ -544,6 +545,15 @@ def is_ne(path: str | Path) -> bool:
     return sig == b"NE"
 
 
+def _binary_stat(path: Path) -> os.stat_result:
+    # On Windows, path stat can report creation time as ctime. Use the same
+    # descriptor stat as BinaryInfo.data so both see metadata change time.
+    if _WINDOWS:
+        with path.open("rb") as stream:
+            return os.fstat(stream.fileno())
+    return path.stat()
+
+
 def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     """Parse a binary file and return a ``BinaryInfo``.
 
@@ -581,7 +591,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     resolved = str(path.resolve())
     cache_key = (resolved, fmt)
     try:
-        stat = path.stat()
+        stat = _binary_stat(path)
         mtime_ns = stat.st_mtime_ns
         ctime_ns = stat.st_ctime_ns
         fsize = stat.st_size
@@ -660,7 +670,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # the cache tagging below (mypy cannot see through the bare `raise`).
     assert result is not None
 
-    current = path.stat()
+    current = _binary_stat(path)
     if (
         current.st_mtime_ns != mtime_ns
         or current.st_ctime_ns != ctime_ns
