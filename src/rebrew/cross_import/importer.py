@@ -470,6 +470,14 @@ class _UnresolvedImport(Exception):
         self.bindings = bindings
 
 
+class _FailedReplacement(Exception):
+    """A copy over the destination's own source failed verification; the transaction rolls back."""
+
+    def __init__(self, result: CompareResult) -> None:
+        super().__init__(result.message)
+        self.result = result
+
+
 def import_shared_function(
     cfg_dst: ProjectConfig,
     cfg_src: ProjectConfig,
@@ -783,7 +791,10 @@ def import_function(
     else the source's own relative path) and records the destination
     ``MODULE.0xVA`` row, then compiles and
     verifies it against the destination binary and promotes STATUS via the
-    standard verify flow (``verify_entry`` + ``apply_status_updates``).  The
+    standard verify flow (``verify_entry`` + ``apply_status_updates``).  When
+    the file already holds the destination's own definition, a copy that fails
+    verification is rolled back (``skipped-unverified``) and a verified one
+    leaves the replaced text in ``.rebrew/source-backups/``.  The
     destination metadata records the flags the copy needs, which include the
     source's directory so its relative ``#include``s still resolve.
 
@@ -887,6 +898,7 @@ def import_function(
     # the binding onto the body already in the file.  Checked before the
     # dry-run return so the preview lists it.
     dst_encoding = src_encoding
+    replaced: str | None = None
     if dst_path.exists():
         from rebrew.metadata.bindings import source_bindings
         from rebrew.source.layout import source_layout
@@ -979,6 +991,7 @@ def import_function(
                 filepath=rel_dst,
                 message=why,
             )
+        replaced = dst_text
 
     if dry_run:
         return _import_result(
@@ -997,8 +1010,9 @@ def import_function(
 
     # Verify against the destination binary through the shared flow, then
     # promote STATUS exactly like `rebrew verify` would.  A wrong match
-    # compiles to bytes that don't compare → NEAR_MATCHING/STUB — the source
-    # stays but is not promoted as matched.
+    # compiles to bytes that don't compare → NEAR_MATCHING/STUB.  A new file
+    # stays but is not promoted as matched; a copy over the destination's own
+    # source is rolled back.
     from rebrew.metadata.bindings import SourceBinding
     from rebrew.metadata.functions import update_field
 
@@ -1026,6 +1040,21 @@ def import_function(
         cflags=cflags,
     )
     encoded = rewritten.encode(dst_encoding)
+    backup: Path | None = None
+    if replaced is not None:
+        from rebrew.utils import SOURCE_BACKUP_DIRNAME, source_backup
+
+        # Kept after the transaction: it restores only in process, and a matched copy still
+        # replaces the person's own source.
+        with source_backup(
+            dst_path,
+            replaced,
+            dst_encoding,
+            Path(cfg_dst.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
+            label="cross-import",
+            keep=True,
+        ) as backup:
+            pass
     published = False
     try:
         dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1055,7 +1084,11 @@ def import_function(
                 name_to_va=name_to_va,
                 verify_entry_fn=verify_entry_fn,
             )
+            if replaced is not None and not result.matched:
+                raise _FailedReplacement(result)
             message = result.message
+            if backup is not None:
+                message = f"{message} (replaced source kept at {rel_display_path(backup, Path(cfg_dst.root))})"
             if (
                 require_resolved
                 and result.matched
@@ -1081,6 +1114,16 @@ def import_function(
                 )
                 message = f"{message} {_merged_entry_note(body)}".strip()
             apply_status_updates_fn([(entry, result.status, result.delta)], cfg_dst)
+    except _FailedReplacement as failed:
+        return _import_result(
+            dst_va,
+            src_va,
+            action="skipped-unverified",
+            status=failed.result.status,
+            filepath=rel_dst,
+            message=f"{failed.result.message} (the destination's own source was kept)",
+            relocation_bindings=failed.result.relocation_bindings,
+        )
     except _UnresolvedImport as refused:
         return _import_result(
             dst_va,

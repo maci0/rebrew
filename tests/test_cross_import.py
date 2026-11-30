@@ -849,6 +849,44 @@ class TestImportMechanics:
         assert row["kind"] == "FUNCTION"
         assert row["size"] == 11
         assert row["file"] == "src_DST/f1.c"
+        (backup,) = (tmp_path / ".rebrew" / "source-backups").iterdir()
+        assert "return 0" in backup.read_text(encoding="utf-8")
+        assert backup.name in res["message"]
+
+    def test_a_copy_that_fails_verification_keeps_the_destination_source(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        cfg_src = self._cfg(tmp_path, "SRC", tmp_path / "a.exe")
+        cfg_dst = self._cfg(tmp_path, "DST", tmp_path / "b.exe")
+        write_source(
+            cfg_src.reversed_dir / "f1.c",
+            "/* ADDRESS: SRC 0x401000 */\nint f1(void){ return 1; }\n",
+            encoding="utf-8",
+            metadata_fields={"SRC.0x401000": {"kind": "FUNCTION"}},
+        )
+        hand = "/* ADDRESS: DST 0x401040 */\nint f1(void){ /* hand work */ return 1; }\n"
+        write_source(
+            cfg_dst.reversed_dir / "f1.c",
+            hand,
+            encoding="utf-8",
+            metadata_fields={"DST.0x401040": {"kind": "FUNCTION", "status": "PROVEN"}},
+        )
+        metadata = tmp_path / "rebrew-functions.toml"
+        before = metadata.read_bytes()
+        source_before = (cfg_dst.reversed_dir / "f1.c").read_bytes()
+        applied: list[Any] = []
+        monkeypatch.setattr("rebrew.verify.cli.verify_entry", _near_verify_entry)
+        monkeypatch.setattr(
+            "rebrew.verify.cli.apply_status_updates", lambda fixes, cfg: applied.append(fixes)
+        )
+
+        res = ci.import_function(cfg_dst, cfg_src, B_F1, A_F1, "f1.c", 11, dst_file="f1.c")
+
+        assert res["action"] == "skipped-unverified"
+        assert "kept" in res["message"]
+        assert (cfg_dst.reversed_dir / "f1.c").read_bytes() == source_before
+        assert metadata.read_bytes() == before
+        assert applied == []
 
     @pytest.mark.parametrize("existing_destination", [True, False])
     def test_copy_restores_destination_if_verification_raises(
@@ -1460,13 +1498,18 @@ class TestMingwEndToEnd:
         text = (cfg_dst.reversed_dir / "f1.c").read_text(encoding="utf-8")
         assert "FUNCTION:" not in text
         assert "SIZE:" not in text
-        assert "int f1(void){ return 1; }" in text
         from rebrew.metadata.functions import get_entry
 
         row = get_entry(cfg_dst.metadata_dir, B_F1, "DST")
         assert row["kind"] == "FUNCTION"
         assert row["name"] == "f1"
-        assert row["size"] == len(F1)
+        # A copy over the destination's own source is kept only when it verifies.
+        if res["action"] == "imported":
+            assert "int f1(void){ return 1; }" in text
+            assert row["size"] == len(F1)
+        else:
+            assert res["action"] == "skipped-unverified", res
+            assert "int f1(void){ return 0; }" in text
 
 
 class TestSharedImport:

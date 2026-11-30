@@ -15,8 +15,11 @@ best source match above ``--min-score``, clearly ahead of the runner-up
 VA/SIZE in metadata, the source is written into the destination's ``reversed_dir``, then
 the function is compiled + verified against the destination binary and
 STATUS is recorded through the standard verify flow. A copied body that
-fails verification is reported as ``imported-unverified``. Shared imports
-leave failed new bindings unpublished.
+fails verification is reported as ``imported-unverified`` when it made a new
+file; a copy over the destination's own source is rolled back and reported
+as ``skipped-unverified``, and a verified one leaves the replaced source under
+``.rebrew/source-backups/``. Shared imports leave failed new bindings
+unpublished.
 
 Functions that differ between the targets, or that have no counterpart,
 are left untouched and reported.
