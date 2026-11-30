@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.94.0] - 2026-11-30
+
 ### Fixed
 
 - `source binding rebind` uses the selected target's preprocessor to resolve conditional definitions and anchors the active body. (#66)
