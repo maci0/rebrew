@@ -27,6 +27,10 @@ lazy from rebrew.utils import SOURCE_CHECKOUT, atomic_write_bytes, read_json_tex
 
 _MAX_FUNC_SCAN = 4096
 _MIN_MATCH_WINDOW = 32
+#: A probe whose 32-byte lead is all zero is zero fill: only a signature whose
+#: fixed lead bytes are all zero can match there (fragments of library members
+#: cut wrongly, D3-data8-050), so such a hit is skipped and counted.
+_ZERO_LEAD = bytes(_MIN_MATCH_WINDOW)
 _FUNC_ALIGNMENT = 16
 _MAX_AMBIGUOUS = 3
 _MAX_AMBIGUOUS_REPORT = 12  # cap on candidate names kept per ambiguous match
@@ -670,14 +674,16 @@ def match_text(
     arch: str = "x86_32",
     endian: str = "",
     max_ambiguous: int = _MAX_AMBIGUOUS,
+    zero_fill: list[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Scan *code_data* with a compiled FLIRT *matcher*.
 
     Returns one dict per unambiguous match: ``{"va", "size", "name"}`` where
     *va* is ``base_va + offset``.  Broad signatures (more than
     *max_ambiguous* candidate names at one offset) are skipped so library
-    identification never guesses.  Shared by ``rebrew library scan-signatures``, ``rebrew
-    binary analyze``, and ``rebrew library identify``.
+    identification never guesses.  A hit on zero fill (an all-zero lead) is
+    skipped, and its VA goes to *zero_fill* when given.  Shared by ``rebrew
+    binary analyze`` and ``rebrew library identify``.
 
     *stride* defaults to :func:`arch_stride` for *arch* (2 for SH2, 4 for the
     other RISC arches, 16 for x86); function sizes are decoded with the same
@@ -692,10 +698,14 @@ def match_text(
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             continue
+        va = base_va + offset
+        if code_data[offset : offset + _MIN_MATCH_WINDOW] == _ZERO_LEAD:
+            if zero_fill is not None:
+                zero_fill.append(va)
+            continue
         names = _names_at_start(hits)
         if not names or len(names) > max_ambiguous:
             continue  # ambiguous — never guess
-        va = base_va + offset
         if va in seen_vas:
             continue  # overlapping stride windows can report the same VA
         seen_vas.add(va)
@@ -811,6 +821,7 @@ def main(
 
     found = 0
     skipped = 0
+    skipped_zero_fill = 0
     matches_list: list[dict[str, Any]] = []
     ambiguous_list: list[dict[str, Any]] = []
     stride = arch_stride(native_arch or arch)
@@ -832,9 +843,12 @@ def main(
         one function the user named, so a short function must not silently
         report "no match" because the scan heuristic suppressed it.
         """
-        nonlocal found, skipped
+        nonlocal found, skipped, skipped_zero_fill
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
+            return
+        if code_data[offset : offset + _MIN_MATCH_WINDOW] == _ZERO_LEAD:
+            skipped_zero_fill += 1
             return
         names = _names_at_start(hits)
         if not names:
@@ -906,6 +920,7 @@ def main(
             "min_size": min_size,
             "match_count": found,
             "skipped_ambiguous": skipped,
+            "skipped_zero_fill": skipped_zero_fill,
             "matches": matches_list,
             "ambiguous_matches": ambiguous_list,
         }
@@ -916,6 +931,8 @@ def main(
         console.print(f"\nTotal matches found: {found}")
         if skipped:
             console.print(f"Skipped {skipped} ambiguous matches (>{max_ambiguous} candidate names)")
+        if skipped_zero_fill:
+            console.print(f"Skipped {skipped_zero_fill} matches on zero fill (all-zero lead bytes)")
 
 
 def init_signatures(

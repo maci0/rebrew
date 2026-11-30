@@ -403,6 +403,7 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
             return None
         matches: list[dict[str, Any]] = []
         names_seen: set[str] = set()
+        zero_fill: list[int] = []
         for base_va, code_data, _name in regions:
             for m in match_text(
                 matcher,
@@ -410,11 +411,16 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
                 base_va,
                 arch=getattr(info, "arch", ""),
                 endian=getattr(info, "endian", ""),
+                zero_fill=zero_fill,
             ):
                 if m["name"] not in names_seen:
                     names_seen.add(m["name"])
                     matches.append({"va": f"0x{m['va']:08x}", "size": m["size"], "name": m["name"]})
-        return {"signature_count": len(sigs), "matches": matches}
+        return {
+            "signature_count": len(sigs),
+            "skipped_zero_fill": len(zero_fill),
+            "matches": matches,
+        }
     except Exception as exc:
         warnings.warn(f"FLIRT section skipped: {exc}", stacklevel=2)
         return None
@@ -722,6 +728,8 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out.append(
             f"{len(flirt_result['matches'])} library function(s) from {flirt_result['signature_count']} signatures."
         )
+        if flirt_result["skipped_zero_fill"]:
+            out.append(f"{flirt_result['skipped_zero_fill']} match(es) on zero fill skipped.")
         for m in flirt_result["matches"][:50]:
             out.append(f"- `{m['va']}` — {m['name']} ({m['size']}B)")
     else:

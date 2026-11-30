@@ -837,10 +837,14 @@
                   },
                   "signature_count": {
                     "type": "integer"
+                  },
+                  "skipped_zero_fill": {
+                    "type": "integer"
                   }
                 },
                 "required": [
                   "signature_count",
+                  "skipped_zero_fill",
                   "matches"
                 ],
                 "type": "object"
@@ -7635,6 +7639,9 @@
             ],
             "type": "object"
           },
+          "skipped_zero_fill": {
+            "type": "integer"
+          },
           "to_write": {
             "type": "integer"
           },
@@ -7654,6 +7661,7 @@
           "already_annotated",
           "to_write",
           "written",
+          "skipped_zero_fill",
           "candidates",
           "unreadable_signatures"
         ],
@@ -11135,6 +11143,9 @@
           "skipped_ambiguous": {
             "type": "integer"
           },
+          "skipped_zero_fill": {
+            "type": "integer"
+          },
           "text_size": {
             "type": "integer"
           },
@@ -11148,6 +11159,7 @@
           "min_size",
           "match_count",
           "skipped_ambiguous",
+          "skipped_zero_fill",
           "matches",
           "ambiguous_matches"
         ],

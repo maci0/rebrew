@@ -300,6 +300,15 @@ library identification backends, then apply after reviewing the evidence.
 For a stricter check against a known archive, use
 `rebrew library match --lib <archive> --va <VA>`.
 
+A hit whose 32-byte lead is all zero is zero fill, not a function: only a
+signature whose fixed lead bytes are all zero can match there, as fragments of
+wrongly cut library members do. `scan-signatures`, `rebrew library identify`
+and `rebrew binary analyze` skip such hits and count them as
+`skipped_zero_fill` in their JSON output. python-flirt does not expose a
+signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
+not zero, where the backend's matcher, which drops a hit only when every byte
+the signature compared is zero, would report it.
+
 ### Directory Layout
 
 Place all signatures in a `flirt_sigs/` directory at your project root:

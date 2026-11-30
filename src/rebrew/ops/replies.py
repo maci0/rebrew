@@ -548,6 +548,8 @@ class IdentifyLibraryReply(TypedDict):
     already_annotated: int
     to_write: int
     written: int
+    #: distinct code addresses where a FLIRT hit was skipped as zero fill (an all-zero lead)
+    skipped_zero_fill: int
     candidates: list[LibraryCandidate]
     unreadable_signatures: list[str]
     skipped_records: NotRequired[SkippedRecords]
@@ -913,6 +915,8 @@ class FlirtSignatureMatch(TypedDict):
 
 class FlirtSection(TypedDict):
     signature_count: int
+    #: hits whose 32-byte lead is all zero (zero fill), not reported
+    skipped_zero_fill: int
     matches: list[FlirtSignatureMatch]
 
 
@@ -1157,6 +1161,8 @@ class ReferenceFlirtReply(TypedDict):
     min_size: int
     match_count: int
     skipped_ambiguous: int
+    #: hits whose 32-byte lead is all zero (zero fill), not reported
+    skipped_zero_fill: int
     matches: list[FlirtMatch]
     ambiguous_matches: list[FlirtAmbiguousMatch]
     # code sections smaller than a match window

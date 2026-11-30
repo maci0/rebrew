@@ -1327,6 +1327,31 @@ class TestFunctionOps:
         reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
         assert (reply["identified"], reply["written"]) == (0, 0)
 
+    def test_identify_library_counts_zero_fill(self, world: tuple[WorkerConfig, Path]) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+
+        config, project = _project_copy(world, "zero-fill")
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "fragments.pat").write_text(
+            "0" * 64 + " 00 0000 0020 :0000 _fragment\n---\n", encoding="utf-8"
+        )
+        before = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        # The fixture's .text ends in zero fill; int3 padding in its place is not zero fill.
+        binary = load_config(project).target_binary
+        text = load_binary(binary).sections[".text"]
+        data = bytearray(binary.read_bytes())
+        start, end = text.file_offset, text.file_offset + text.raw_size
+        data[start:end] = data[start:end].replace(b"\x00", b"\xcc")
+        binary.chmod(0o644)
+        binary.write_bytes(bytes(data))
+
+        after = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        assert before["candidates"] == after["candidates"] == []
+        assert before["skipped_zero_fill"] > 0
+        assert after["skipped_zero_fill"] == 0
+
     @pytest.mark.parametrize(("limit", "decompiled"), [(0, 2), (1, 1), (5, 2)])
     def test_structs_limit_zero_means_no_cap(
         self,

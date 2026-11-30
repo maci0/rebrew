@@ -458,7 +458,8 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
 
     cfg = load_config(project_root(config, req.project_dir))
     unreadable: list[str] = []
-    candidates = collect_candidates(cfg, unreadable=unreadable)
+    zero_fill: list[int] = []
+    candidates = collect_candidates(cfg, unreadable=unreadable, zero_fill=zero_fill)
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
     fresh = sum(1 for candidate in candidates if candidate.va not in existing)
     return {
@@ -467,6 +468,7 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
         "already_annotated": len(candidates) - fresh,
         "to_write": fresh,
         "written": 0,
+        "skipped_zero_fill": len(set(zero_fill)),
         "candidates": [
             {
                 "va": f"0x{candidate.va:08x}",

@@ -187,6 +187,36 @@ class TestFlirtCli:
         assert comparisons < len(labels) * 4
 
 
+class TestZeroFill:
+    def test_a_zero_lead_signature_is_not_reported_on_zero_fill(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import flirt
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        zero_fragment = "0" * 64 + " 00 0000 0020 :0000 _fragment"
+        library = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC, set())
+        sigs = flirt.parse_pat(f"{zero_fragment}\n{library}\n---\n")
+        text = bytes(0x40) + DOS_LIB_FUNC.ljust(0x40, b"\x90") + bytes(0x40)
+        compile_ = flirt.compile
+        _patch(tmp_path, monkeypatch, sigs=sigs, text_bytes=text)
+        monkeypatch.setattr("rebrew.library.flirt.flirt.compile", compile_)
+        result = CliRunner().invoke(app, ["--json", "--min-size", "0", str(tmp_path)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [(m["va"], m["names"]) for m in data["matches"]] == [("0x00001040", ["_libfunc"])]
+        assert data["skipped_zero_fill"] == 6
+
+    def test_identify_does_not_name_zero_fill(self) -> None:
+        import flirt
+
+        from rebrew.library.flirt import match_text
+
+        matcher = flirt.compile(flirt.parse_pat("0" * 64 + " 00 0000 0020 :0000 _fragment\n---\n"))
+        assert match_text(matcher, bytes(0x100), 0x1000) == []
+
+
 class TestDosProgram:
     def test_finds_an_unaligned_function_and_skips_the_data_segment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

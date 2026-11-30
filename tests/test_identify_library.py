@@ -73,7 +73,8 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: crt)
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: flirt
+            "rebrew.library.identify._flirt_candidates",
+            lambda cfg, m, _unreadable, _zero_fill: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -87,7 +88,7 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: []
+            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable, _zero_fill: []
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -104,7 +105,8 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: flirt
+            "rebrew.library.identify._flirt_candidates",
+            lambda cfg, m, _unreadable, _zero_fill: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -352,7 +354,7 @@ class TestDefaultModuleDeterminism:
         monkeypatch.setattr(il, "_import_candidates", lambda cfg, m: [])
         seen: dict[str, str] = {}
 
-        def _flirt(cfg: Any, default_module: str, _unreadable: Any) -> list[Any]:
+        def _flirt(cfg: Any, default_module: str, _unreadable: Any, _zero_fill: Any) -> list[Any]:
             seen["module"] = default_module
             return []
 
@@ -449,7 +451,7 @@ timeout = 60
         )
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg, module: [
+            lambda cfg, module, **_kw: [
                 LibCandidate(
                     va=0x1000, name="_malloc", module="MSVCRT", kind="flirt", confidence=0.5
                 )
@@ -476,7 +478,7 @@ timeout = 60
         )
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg, module: [
+            lambda cfg, module, **_kw: [
                 LibCandidate(
                     va=0x1000, name="_malloc", module="MSVCRT", kind="flirt", confidence=0.5
                 )
@@ -671,7 +673,9 @@ class TestBuildSigs:
         monkeypatch.setattr(
             "rebrew.library.identify.require_config", lambda target=None, json_mode=False: cfg
         )
-        monkeypatch.setattr("rebrew.library.identify.collect_candidates", lambda cfg, module: [])
+        monkeypatch.setattr(
+            "rebrew.library.identify.collect_candidates", lambda cfg, module, **_kw: []
+        )
         monkeypatch.setattr("rebrew.library.identify._existing_vas", lambda cfg: set())
         result = CliRunner().invoke(app, ["--build-sigs", "--dry-run", "--json"])
         assert result.exit_code == 0, result.output
