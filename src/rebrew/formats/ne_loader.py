@@ -37,6 +37,8 @@ NE_MAGIC = b"NE"
 # Segment flags (OS/2 NE spec, as in wine's winbase16.h): ALLOCATED 0x0002,
 # LOADED 0x0004, ITERATED 0x0008.  Iterated data has no on-disk raw form.
 SEG_ITERATED = 0x0008
+#: Segment type bit: set for a data segment, clear for code.
+SEG_DATA = 0x0001
 
 
 @dataclass
@@ -71,7 +73,7 @@ class NeSegment:
     length: int  # length of the segment data on disk
     flags: int
     min_allocation: int
-    is_code: bool = False  # set by load_ne_binary via a content probe
+    is_code: bool = False  # set by load_ne_binary from the DATA flag
     on_disk: bool = True  # sector offset 0 == "not present in the file" (zero-filled)
 
     @property
@@ -318,7 +320,7 @@ def ne_entry_seeds(data: bytes, header: NeHeader) -> set[tuple[int, int]]:
 def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     """Linear-sweep function discovery over an NE binary's code segments.
 
-    Scans each code segment (as classified by :func:`probe_is_code`) for
+    Scans each code segment (DATA flag clear in the segment table) for
     prologs (``push bp`` / ``enter``) and walks the instruction stream to the
     next ``ret``/``retf`` to size each function.  Handles both Borland
     segments (``[index\\x00][name-string][content]``) and MSVC 16-bit
@@ -721,19 +723,15 @@ def load_ne_binary(path: Path) -> BinaryInfo:
         # byte-extraction and coverage math.
         raw_on_disk = max(0, len(data) - seg.file_offset)
         raw_size = 0 if (seg.is_iterated or not seg.on_disk) else min(seg.length, raw_on_disk)
-        # Iterated bytes need expansion before an instruction probe.
-        seg.is_code = (
-            seg.on_disk
-            and not seg.is_iterated
-            and probe_is_code(data, seg.file_offset, seg.length, seg.index)
-        )
+        # The segment table states the type; iterated or absent bytes have no raw form.
+        seg.is_code = seg.on_disk and not seg.is_iterated and not seg.flags & SEG_DATA
         sections[f"SEG{seg.index}"] = SectionInfo(
             name=f"SEG{seg.index}",
             va=seg.base_va,
             size=max(seg.length, seg.min_allocation),
             file_offset=seg.file_offset,
             raw_size=raw_size,
-            # Numbered NE sections need the probe result because their names
+            # Numbered NE sections need the table's type because their names
             # provide no code classification.
             is_code=seg.is_code,
         )

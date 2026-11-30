@@ -94,7 +94,7 @@ class TestDiscoverFunctions:
             + bytes.fromhex("55 8b ec 5d c3")  # fn @ 0x10
             + b"\x00" * 8
         )
-        raw = make_ne(segments=[(code, 0x01)])
+        raw = make_ne(segments=[(code, 0x00)])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         # rizin must not even be invoked for NE targets.

@@ -34,7 +34,7 @@ _DATA = b"\x0dHoliday Island\x00\x00\x00\x00"  # Pascal string + padding
 
 class TestParseNeHeader:
     def test_header_fields(self) -> None:
-        raw = make_ne(segments=[(_CODE, 0x01)], exports=[("HOLIDAY", 0)])
+        raw = make_ne(segments=[(_CODE, 0x00)], exports=[("HOLIDAY", 0)])
         hdr = parse_ne_header(raw, 0x100)
         assert hdr.segment_count == 1
         assert hdr.sector_size == 16
@@ -64,7 +64,7 @@ class TestParseSegments:
         assert segs[1].is_iterated is True
 
     def test_sector_offsets(self) -> None:
-        raw = make_ne(segments=[(_CODE, 0x01), (_DATA, 0x00)])
+        raw = make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)])
         hdr = parse_ne_header(raw, 0x100)
         segs = parse_segments(raw, 0x100, hdr)
         assert len(segs) == 2
@@ -76,7 +76,7 @@ class TestParseSegments:
 
 class TestParseExports:
     def test_resident_names(self) -> None:
-        raw = make_ne(segments=[(_CODE, 0x01)], exports=[("HOLIDAY", 0), ("InitApp", 7)])
+        raw = make_ne(segments=[(_CODE, 0x00)], exports=[("HOLIDAY", 0), ("InitApp", 7)])
         hdr = parse_ne_header(raw, 0x100)
         exps = parse_exports(raw, 0x100, hdr)
         assert [(e.name, e.ordinal) for e in exps] == [("HOLIDAY", 0), ("InitApp", 7)]
@@ -92,7 +92,7 @@ class TestParseImports:
         assert parse_imports(truncated, 0x100, header) == []
 
     def test_module_names(self) -> None:
-        raw = make_ne(segments=[(_CODE, 0x01)], modules=["KERNEL", "USER"])
+        raw = make_ne(segments=[(_CODE, 0x00)], modules=["KERNEL", "USER"])
         hdr = parse_ne_header(raw, 0x100)
         mods = parse_imports(raw, 0x100, hdr)
         assert [m.module for m in mods] == ["KERNEL", "USER"]
@@ -100,7 +100,7 @@ class TestParseImports:
     def test_forged_module_count_raises(self) -> None:
         """A module_reference_count past the remaining file bytes must raise
         NeParseError — same contract as the segment_count cap."""
-        raw = bytearray(make_ne(segments=[(_CODE, 0x01)], modules=["KERNEL"]))
+        raw = bytearray(make_ne(segments=[(_CODE, 0x00)], modules=["KERNEL"]))
         # Forge module_reference_count to 0xFFFF at NE+0x1E.
         struct.pack_into("<H", raw, 0x100 + 0x1E, 0xFFFF)
         hdr = parse_ne_header(bytes(raw), 0x100)
@@ -112,7 +112,7 @@ class TestParseImports:
         the 1991 SkiFree put the non-resident name table where the classic
         import table should be) must not fabricate ordinal garbage — the
         parser degrades to module names only."""
-        raw = make_ne(segments=[(_CODE, 0x01)], modules=["KERNEL"])
+        raw = make_ne(segments=[(_CODE, 0x00)], modules=["KERNEL"])
         hdr = parse_ne_header(raw, 0x100)
         # Give the entry table a nonzero length so the "import table" position
         # lands past the module ref + imported names tables, then overwrite it
@@ -177,21 +177,17 @@ class TestLoadNeBinary:
         assert extract_bytes_at_va(info, info.sections["SEG1"].va, 1) == b""
 
     def test_code_after_a_data_prelude_reads_as_code(self, tmp_path: Path) -> None:
-        """A segment whose first function starts past the near window is code.
+        """A code segment whose first function starts after 700 bytes of data is code.
 
-        Borland layout: ``[index\x00]`` marker, then content. The old probe
-        looked for an anchor only in the first 128 bytes after the marker and
-        only decoded a window of 512, so 700 bytes of data before the first
-        `enter` made the whole segment read as data, however many functions
-        it held (the real cases: code at offset 0x0997, and a segment whose
-        functions start past 0x1700).
+        Borland layout: ``[index\x00]`` marker, then content (real cases: code
+        at offset 0x0997, and a segment whose functions start past 0x1700).
         """
         from rebrew.formats.binary_loader import load_binary
 
         marker = b"\x01\x00"  # Borland segment index marker for SEG1
         prelude = b"\x00" * 700
         function = bytes.fromhex("c8 00 00 00 90 90 90 90 90 90 90 90 c3")
-        raw = make_ne(segments=[(marker + prelude + function, 0x01)])
+        raw = make_ne(segments=[(marker + prelude + function, 0x00)])
         p = tmp_path / "late.ne"
         p.write_bytes(raw)
         info = load_binary(p)
@@ -201,7 +197,7 @@ class TestLoadNeBinary:
         from rebrew.formats.binary_loader import load_binary
         from rebrew.formats.binary_model import BinaryInfo
 
-        raw = make_ne(segments=[(_CODE, 0x01), (_DATA, 0x00)], modules=["KERNEL"])
+        raw = make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)], modules=["KERNEL"])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         info = load_binary(p)
@@ -217,9 +213,10 @@ class TestLoadNeBinary:
         assert info.text_size > 0
         assert info.text_va == info.sections["SEG1"].va
 
-    def test_section_code_flag_follows_the_probe(self, tmp_path: Path) -> None:
-        """The probe's verdict has to reach `SectionInfo`, not stop at `text_size`.
+    def test_section_code_flag_follows_the_segment_table(self, tmp_path: Path) -> None:
+        """The segment table's DATA bit decides, whatever the bytes look like.
 
+        The flag has to reach `SectionInfo`, not stop at `text_size`:
         `SectionInfo.is_code_section` resolves a None flag by section name, and
         `SEG<n>` matches no code name, so without the stated flag every NE
         section reads as data and `catalog.inventory.complete_span` refuses
@@ -229,10 +226,15 @@ class TestLoadNeBinary:
         from rebrew.formats.binary_loader import load_binary
 
         path = tmp_path / "code_and_data.ne"
-        path.write_bytes(make_ne(segments=[(_CODE, 0x01), (_DATA, 0x00)]))
+        segments = [(_CODE, 0x00), (_DATA, 0x01), (_CODE, 0x01), (_DATA, 0x00)]
+        path.write_bytes(make_ne(segments=segments))
         info = load_binary(path)
-        assert info.sections["SEG1"].is_code_section is True
-        assert info.sections["SEG2"].is_code_section is False
+        assert [info.sections[f"SEG{i}"].is_code_section for i in range(1, 5)] == [
+            True,
+            False,
+            False,
+            True,
+        ]
 
 
 class TestProbeIsCode:
@@ -291,7 +293,7 @@ class TestEnumerateFunctions:
                 "c8 10 00 00 33 c0 89 46 fc 5d c3"  # fn2: enter 0x10,0; ...; ret
             )
         )
-        raw = make_ne(segments=[(code, 0x01)])
+        raw = make_ne(segments=[(code, 0x00)])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         info = load_binary(p)
@@ -317,7 +319,7 @@ class TestEnumerateFunctions:
 
         entry = bytes.fromhex("1e 58 90 45 55 8b ec 83 ec 02 5d c3")  # entry + ret
         code = entry + bytes.fromhex("90 90 90 90") + _CODE
-        raw = make_ne(segments=[(code, 0x01)])
+        raw = make_ne(segments=[(code, 0x00)])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         info = load_binary(p)
@@ -331,7 +333,7 @@ class TestEnumerateFunctions:
         math downstream.  The loader must clamp to 0 instead."""
         from rebrew.formats.binary_loader import load_binary
 
-        raw = bytearray(make_ne(segments=[(_CODE, 0x01), (_DATA, 0x00)]))
+        raw = bytearray(make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)]))
         # Point segment 1 at sector 0xFFFF (file offset 0xFFFF0 — past EOF).
         struct.pack_into("<H", raw, 0x100 + 0x40, 0xFFFF)
         p = tmp_path / "corrupt.ne"
@@ -349,7 +351,7 @@ class TestSegmentSectorZero:
         from rebrew.binary.analysis import extract_bytes
         from rebrew.formats.binary_loader import load_binary
 
-        raw = bytearray(make_ne(segments=[(_CODE, 0x01)]))
+        raw = bytearray(make_ne(segments=[(_CODE, 0x00)]))
         struct.pack_into("<H", raw, 0x100 + 0x40, 0)  # segment 1: sector offset 0
         p = tmp_path / "nores.ne"
         p.write_bytes(bytes(raw))
@@ -401,7 +403,7 @@ def test_ne_fixture_mutation_no_crash(noise: bytes) -> None:
     """Mutations of a well-formed synthetic NE must load or raise cleanly."""
     from rebrew.formats.binary_loader import load_binary
 
-    base = bytearray(make_ne(segments=[(_CODE, 0x01), (_DATA, 0x00)]))
+    base = bytearray(make_ne(segments=[(_CODE, 0x00), (_DATA, 0x01)]))
     for i, b in enumerate(noise):
         base[(b + i * 13) % len(base)] ^= b or 1
 

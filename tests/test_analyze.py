@@ -454,7 +454,7 @@ class TestFarCalls:
 
         # Code: marker + push bp; mov bp,sp; lcall 1:2 twice; pop bp; ret
         code = bytes.fromhex("55 8b ec 9a 02 00 01 00 9a 02 00 01 00 5d c3")
-        raw = make_ne(segments=[(b"\x01\x00" + code, 0x01)], autodata=1)
+        raw = make_ne(segments=[(b"\x01\x00" + code, 0x00)], autodata=1)
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         out = _collect_far_calls(p)

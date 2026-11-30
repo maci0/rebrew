@@ -6265,10 +6265,10 @@ Every executable section is scanned, not only `.text`: a linker run with
 `.text` almost empty while the code sits in `.text.<name>`.  `text_size` in
 the JSON output is the summed size of those sections.  For formats whose
 loader does not classify sections (PE, Mach-O) the scan stays on `.text`.
-An NE image is scanned over the segments the loader classifies as code. A
-plain DOS MZ header does not say where code ends, so the load module is split
-at the segment frames its relocation table names: a span is scanned when it
-holds the entry point, a far call or jump names its frame, or the NE segment
+An NE image is scanned over its code segments (DATA bit clear in its segment
+table). A plain DOS MZ header does not say where code ends, so the load
+module is split at the segment frames its relocation table names: a span is
+scanned when it holds the entry point, a far call or jump names its frame, or the NE segment
 probe finds code in it (at most 64 spans are probed). Data, the stack, and code
 reached only through a far pointer the probe misses are not scanned. Nor is
 anything past the first 640 KiB of the load module, the most DOS can load,

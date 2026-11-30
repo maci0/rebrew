@@ -61,7 +61,7 @@ def _fake_runner(
         calls.append({"spec": spec, "args": args, "workdir": workdir, "timeout": timeout})
         stem = Path(args[-1]).stem.upper()
         code = b"\x01\x00\x55\x8b\xec\x5d\xc3" + b"\x90" * 8
-        (workdir / f"{stem}.EXE").write_bytes(make_ne(segments=[(code, 1)]))
+        (workdir / f"{stem}.EXE").write_bytes(make_ne(segments=[(code, 0)]))
         (workdir / "DCCOUT.TXT").write_text("compiled fresh units\n")
         if produce_map and "-GS" in args:
             (workdir / f"{stem}.MAP").write_text("fresh map\n")
