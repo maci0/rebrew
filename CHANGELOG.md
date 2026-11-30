@@ -3,6 +3,7 @@
 ### Fixed
 
 - Keep remote compile totals when dispatch refuses a reply that cannot be published. (D-engines8-005)
+- Check compiler environment filtering with a test-owned temporary directory.
 
 ## [6.95.0] - 2026-11-30
 
