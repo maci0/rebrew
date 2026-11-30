@@ -333,7 +333,7 @@ def _renamed_candidate_request(
 
 
 @pytest.mark.parametrize("custom_syntax", [False, True])
-def test_a_decompme_export_of_a_renamed_candidate_runs(
+def test_a_retained_decompme_export_uses_the_builtin_address_pattern(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom_syntax: bool
 ) -> None:
     monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
@@ -361,8 +361,13 @@ def test_a_decompme_export_of_a_renamed_candidate_runs(
     status, body = ops.dispatch(
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
     )
-    assert status == 200, body
-    assert json.loads(body)["result"]["dry_run"] is True
+    reply = json.loads(body)
+    if custom_syntax:
+        assert (status, reply["error"]) == (400, "invalid-request"), body
+        assert "address_comments.regex" in reply["detail"]
+    else:
+        assert status == 200, body
+        assert reply["result"]["dry_run"] is True
     assert {
         e["key"]: (config.filestore / e["key"]).read_bytes() for e in request["files"]
     } == stored

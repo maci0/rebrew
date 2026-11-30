@@ -212,6 +212,10 @@ Comments must occupy one complete line and immediately precede exactly one
 declaration, allowing intervening blank lines and ordinary comments but no
 code or compiler directives. Shared files require compatible target settings.
 
+The shared worker accepts the built-in address pattern for all three styles.
+Custom patterns are available in local projects. Address comment bodies are
+limited to 4,096 characters.
+
 Python callers pass `syntax=cfg.address_comments` to `address_comment`,
 `add_address_anchor`, `parse_address_anchors` and `metadata_comments` in
 `rebrew.metadata.anchors`. Source registration uses the selected target's
@@ -603,6 +607,8 @@ by the CLI layer and win for that invocation.
   Unix time by which the child must have printed its answer. Remote compiles start no attempt
   or retry wait past it, less one request's timeout. A value that is not a finite number fails
   the compile.
+- `REBREW_WORKER_ADDRESS_COMMENTS`: internal, set by `rebrew ops` on its child commands.
+  A nonempty value restricts address-comment matching to the built-in pattern.
 - `REBREW_REMOTE_COMPILES`: internal, set by `rebrew ops` on each child command of an op that
   compiles: the file the child appends to when it sends a recompile call (`+ <call>`) and
   when the call ends (`1` billed with a verdict stored, `b` billed without one, `?`

@@ -177,6 +177,7 @@ class TestErrorsLazyExports:
             "UnsupportedBinaryFormat",
             "VendorError",
             "WiboError",
+            "WorkerAddressCommentPatternError",
             "WorkspaceConfigError",
             "WorkspaceNotFound",
         }
@@ -254,6 +255,7 @@ class TestErrorsLazyExports:
             "UnsupportedBinaryFormat",
             "VendorError",
             "WiboError",
+            "WorkerAddressCommentPatternError",
             "WorkspaceConfigError",
             "WorkspaceNotFound",
         ]

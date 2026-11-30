@@ -289,7 +289,7 @@ def apply_candidate(config: WorkerConfig, req: ApplyCandidateRequest) -> dict[st
 def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
     """Keep the retained identity immediately above the candidate's definition."""
     from rebrew.c_syntax.parser import comment_nodes, find_c_function_definitions, parse_c_source
-    from rebrew.config import DEFAULT_ADDRESS_COMMENT_REGEX
+    from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS, DEFAULT_ADDRESS_COMMENT_REGEX
     from rebrew.metadata.anchors import address_comment, comment_body
 
     tree, raw = parse_c_source(candidate)
@@ -299,6 +299,8 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
         body = comment_body(comment)
         if not body.startswith("ADDRESS:"):
             continue
+        if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
+            raise address_comment_refused("invalid candidate ADDRESS comment")
         match = re.fullmatch(DEFAULT_ADDRESS_COMMENT_REGEX, body)
         if match is None:
             raise address_comment_refused("invalid candidate ADDRESS comment")

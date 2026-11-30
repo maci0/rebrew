@@ -1164,15 +1164,19 @@ def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> Non
 
 def _run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
     """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one."""
+    from rebrew.config import worker_address_comments
+    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.bindings import binding_conflicts
     from rebrew.metadata.sqlite import reading
     from rebrew.ops.replies import DECLARED
 
-    with binding_conflicts() as skipped, reading():
+    with binding_conflicts() as skipped, reading(), worker_address_comments():
         try:
             reply = op.run(config, request)
         except OpsError:
             raise
+        except WorkerAddressCommentPatternError as exc:
+            raise invalid_request(str(exc)) from None
         except typer.Exit as exc:
             from rebrew.cli import TOOLCHAIN_REJECTED_KIND, CommandExit
 

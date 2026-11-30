@@ -250,6 +250,10 @@ class ConfigKeyError(ConfigError, KeyError):
     """A required key or the requested target is missing from the config."""
 
 
+class WorkerAddressCommentPatternError(ConfigError):
+    """A project supplied custom address syntax to a shared worker."""
+
+
 #: Every public error class in the package, keyed by the name a consumer
 #: imports from ``rebrew.errors``.  A new ``RebrewError`` subclass must be added
 #: here in the same change (``test_errors.py`` scans the package for strays).
@@ -259,6 +263,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "ConfigError": ("rebrew.errors", "ConfigError"),
     "ConfigKeyError": ("rebrew.errors", "ConfigKeyError"),
     "ConfigNotFoundError": ("rebrew.errors", "ConfigNotFoundError"),
+    "WorkerAddressCommentPatternError": ("rebrew.errors", "WorkerAddressCommentPatternError"),
     "CapstoneUnavailable": ("rebrew.binary.analysis", "CapstoneUnavailable"),
     "BindingConflictError": ("rebrew.metadata.bindings", "BindingConflictError"),
     "CatalogScanError": ("rebrew.compare.coff_reloc", "CatalogScanError"),
@@ -421,6 +426,7 @@ __all__ = [
     "UnsupportedBinaryFormat",
     "VendorError",
     "WiboError",
+    "WorkerAddressCommentPatternError",
     "WorkspaceConfigError",
     "WorkspaceNotFound",
 ]

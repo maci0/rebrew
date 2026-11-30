@@ -411,10 +411,17 @@ def stage_retained_snapshot(
     exclusive: bool,
 ) -> Path:
     """Stage files and binary; return the destination."""
+    from rebrew.config import check_project_address_comment_patterns
+    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.workspace import read_config, targets_table
 
     stage_retained_files(config, root, files, exclusive=exclusive)
-    target = targets_table(read_config(root)).get(target_name)
+    raw = read_config(root)
+    try:
+        check_project_address_comment_patterns(raw)
+    except WorkerAddressCommentPatternError as exc:
+        raise invalid_request(str(exc)) from None
+    target = targets_table(raw).get(target_name)
     if not isinstance(target, dict) or not isinstance(target.get("binary"), str):
         raise invalid_request("retained project has no selected target binary")
     return stage_retained_binary(config, root, target, sha256, binary_key, binary_url)
@@ -487,7 +494,7 @@ def retained_target_snapshot(
     when set, become the project cflags of the private copy
     (``apply_project_cflags``).
     """
-    from rebrew.config import inventory_path_for
+    from rebrew.config import inventory_path_for, worker_address_comments
     from rebrew.utils import portable_path_parts
 
     if not target_name or not files:
@@ -499,7 +506,10 @@ def retained_target_snapshot(
         raise invalid_request("duplicate retained source path")
     scratch = config.require_workspace() / SCRATCH_DIR
     scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="retained-target-", dir=scratch) as temp:
+    with (
+        worker_address_comments(),
+        tempfile.TemporaryDirectory(prefix="retained-target-", dir=scratch) as temp,
+    ):
         root = Path(temp).resolve()
         with step("staging the retained snapshot"):
             destination = ops_binding("_stage_retained_snapshot", stage_retained_snapshot)(

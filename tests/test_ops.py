@@ -5289,6 +5289,47 @@ class TestImportArchive:
         assert reply["detail"].startswith("invalid project config: rebrew-project.toml")
         assert str(config.workspace) not in reply["detail"]
 
+    @pytest.mark.parametrize("scope", ["project", "targets", "nested"])
+    def test_refuses_custom_address_comment_patterns(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], scope: str
+    ) -> None:
+        config, filestore, project = analysed_project
+        target = target_name("mini.exe")
+        table = f'targets."{target}"' if scope == "targets" else "project"
+        settings = (
+            f"\n[{table}.address_comments]\n"
+            "regex = 'TAG (?P<module>[A-Z]+) (?P<va>0x[0-9]+)'\n"
+            'template = "/* TAG $module $va */"\n'
+        ).encode()
+        members = _project_members(project)
+        if scope == "nested":
+            members.append(("src/rebrew-project.toml", settings, "file"))
+        else:
+            members = [
+                (name, (data or b"") + settings if name == "rebrew-project.toml" else data, kind)
+                for name, data, kind in members
+            ]
+        status, reply = _import(config, filestore, _tar_bytes(members))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert "address_comments.regex" in reply["detail"]
+
+    def test_existing_project_refuses_custom_address_comment_patterns(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, _filestore, project = analysed_project
+        path = project / "rebrew-project.toml"
+        path.write_text(
+            path.read_text()
+            + "\n[project.address_comments]\n"
+            + "regex = 'TAG (?P<module>[A-Z]+) (?P<va>0x[0-9]+)'\n"
+            + 'template = "/* TAG $module $va */"\n'
+        )
+        refusal = _refusal(
+            config, "rebrew.call_references", json.dumps({"project_dir": str(project)}).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
+        assert "address_comments.regex" in refusal["detail"]
+
     def test_archive_modes_never_reach_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:

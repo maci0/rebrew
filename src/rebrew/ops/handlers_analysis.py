@@ -1018,6 +1018,7 @@ def run_rebrew_child(
             ),
         )
     from rebrew.compiler.compile import CALL_DEADLINE_ENV
+    from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV
     from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV
 
     name = " ".join(word for word in arguments[:2] if not word.startswith("-"))
@@ -1047,6 +1048,7 @@ def run_rebrew_child(
                     **(environment or {}),
                     **telemetry.child_environment(),
                     CALL_DEADLINE_ENV: repr(child_deadline),
+                    WORKER_ADDRESS_COMMENTS_ENV: "1",
                     # The child counts its remote compiles into the op call's ledger.
                     **({} if remote is None else remote.environment()),
                     **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),
@@ -1696,8 +1698,12 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     binary's project directory in ``project_id``'s scope.  Nothing from the
     archive runs: no intake, toolchain, execution backend or script.
     """
-    from rebrew.config import load_config, target_module
-    from rebrew.errors import ConfigError
+    from rebrew.config import (
+        check_project_address_comment_patterns,
+        load_config,
+        target_module,
+    )
+    from rebrew.errors import ConfigError, WorkerAddressCommentPatternError
     from rebrew.metadata.storage import metadata_store
     from rebrew.metadata_transfer import scope_metadata_to_module
     from rebrew.project_archive import ProjectArchiveError, unpack_project_archive
@@ -1722,6 +1728,12 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         check_cancelled()
         try:
             raw = read_config(root)
+            check_project_address_comment_patterns(raw)
+            for path in root.rglob("rebrew-project.toml"):
+                if path.parent != root and path.is_file():
+                    check_project_address_comment_patterns(read_config(path.parent))
+        except WorkerAddressCommentPatternError as exc:
+            raise import_refused(str(exc)) from None
         except RebrewError as exc:
             raise invalid_project_config(root, exc) from None
         _import_settings_refusal(raw)

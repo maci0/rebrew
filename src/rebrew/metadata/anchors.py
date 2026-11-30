@@ -19,9 +19,11 @@ lazy from rebrew.c_syntax.parser import (
     store_source_value,
 )
 lazy from rebrew.config import (
+    ADDRESS_COMMENT_BODY_MAX_CHARS,
     DEFAULT_ADDRESS_COMMENT_REGEX,
     DEFAULT_ADDRESS_COMMENTS,
     AddressCommentFormat,
+    check_address_comment_pattern,
 )
 lazy from rebrew.metadata.pascal import pascal_syntax
 lazy from rebrew.utils import split_source_lines
@@ -155,8 +157,11 @@ def parse_address_anchors(
     """
     global _ANCHOR_CACHE_CHARS
     syntax = syntax or DEFAULT_ADDRESS_COMMENTS
-    if syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX and "ADDRESS:" not in source:
-        return []
+    if syntax.regex == DEFAULT_ADDRESS_COMMENT_REGEX:
+        if "ADDRESS:" not in source:
+            return []
+    else:
+        check_address_comment_pattern(syntax.regex)
     key = (source, syntax)
     with _ANCHOR_LOCK:
         if key in _ANCHOR_CACHE:
@@ -209,7 +214,7 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
         if syntax.style != "delphi":
             masked[start_byte:end_byte] = src[start_byte:end_byte].translate(_COMMENT_MASK)
         body = comment_body(comment)
-        match = pattern.fullmatch(body)
+        match = pattern.fullmatch(body) if len(body) <= ADDRESS_COMMENT_BODY_MAX_CHARS else None
         if match is None and not body.startswith("ADDRESS:"):
             continue
         line = line_number
