@@ -1225,13 +1225,18 @@ def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
     return "".join(parts)
 
 
+def strip_declspecs(source: str) -> str:
+    """Remove complete MSVC declaration attributes while keeping calling conventions."""
+    return _replace_declspecs(source, lambda _text: "")
+
+
 def strip_cc(source: str) -> str:
     """Remove MSVC calling conventions from C source before tree-sitter parsing.
 
     Tree-sitter's standard C grammar doesn't recognise ``__cdecl``,
     ``__stdcall``, etc., causing parse errors.
     """
-    return _replace_declspecs(_CC_PATTERN.sub("", source), lambda _text: "")
+    return strip_declspecs(_CC_PATTERN.sub("", source))
 
 
 def _find_child(node: Any, *types: str) -> Any | None:
@@ -2616,7 +2621,7 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
         return before or None
     result = f"{before}{after}" if after.startswith((")", "[", "(")) else f"{before} {after}"
     result = re.sub(r"\(\s+", "(", result)
-    result = re.sub(r"\s+\)", ")", result)
+    result = re.sub(r"(?<!\s)\s+\)", ")", result)
     return result.strip() or None
 
 

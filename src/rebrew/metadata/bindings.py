@@ -17,7 +17,7 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
-lazy from rebrew.c_syntax.parser import extract_function_name_from_line
+lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.utils import (
     fold_ident,
@@ -179,8 +179,7 @@ _STDCALL_RE = re.compile(r"\b(?:__stdcall|WINAPI|CALLBACK|APIENTRY)\b")
 _FASTCALL_RE = re.compile(r"\b__fastcall\b")
 _VECTORCALL_RE = re.compile(r"\b__vectorcall\b")
 _CFLAGS_GLUED_RE = re.compile(r"^/\w+/\w+")
-_TEMPLATE_STRIP_RE = re.compile(r"<[^<>]*>")
-_DECLSPEC_STRIP_RE = re.compile(r"__declspec\s*\([^)]*\)")
+_ANGLE_BRACKET_RE = re.compile(r"[<>]")
 
 
 def min_valid_va_for(cfg: Any) -> int:
@@ -659,6 +658,26 @@ def _param_base_type(param_node: Any, data: bytes) -> str:
     return " ".join(parts)
 
 
+def _without_template_arguments(text: str) -> str:
+    """Remove matched angle brackets and their contents in one pass."""
+    parts: list[str] = []
+    openings: list[int] = []
+    previous = 0
+    for bracket in _ANGLE_BRACKET_RE.finditer(text):
+        offset = bracket.start()
+        parts.append(text[previous:offset])
+        previous = bracket.end()
+        if bracket[0] == "<":
+            openings.append(len(parts))
+            parts.append("<")
+        elif openings:
+            del parts[openings.pop() :]
+        else:
+            parts.append(">")
+    parts.append(text[previous:])
+    return "".join(parts)
+
+
 def _calc_stdcall_param_size(proto: str) -> int | None:
     """Calculate the total parameter stack size for a __stdcall prototype.
 
@@ -682,10 +701,7 @@ def _calc_stdcall_param_size(proto: str) -> int | None:
     cleaned = proto.strip()
     if cleaned.endswith(";"):
         cleaned = cleaned[:-1].rstrip()
-    prev = None
-    while prev != cleaned:
-        prev = cleaned
-        cleaned = _TEMPLATE_STRIP_RE.sub("", cleaned)
+    cleaned = _without_template_arguments(cleaned)
 
     # Normalise C++ scope qualifiers (``::``) and reference declarators (``&``)
     # so the C grammar parses C++ prototypes cleanly (references push 4 bytes
@@ -735,7 +751,7 @@ def _convention_head(proto: str) -> str:
     A convention inside a parameter (``void (__vectorcall *cb)(int)``) is
     not the function's own convention.
     """
-    cleaned = _DECLSPEC_STRIP_RE.sub("", proto)
+    cleaned = strip_declspecs(proto)
     paren = cleaned.find("(")
     return cleaned if paren < 0 else cleaned[:paren]
 

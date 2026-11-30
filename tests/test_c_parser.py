@@ -299,6 +299,15 @@ class TestFindExternFunctionNames:
         assert find_extern_function_names("int local(void) { return 0; }") == []
 
 
+def test_msvc_symbol_uses_the_actual_calling_convention() -> None:
+    from rebrew.metadata.bindings import derive_c_symbol
+
+    attr = '__declspec(deprecated("use f() and remove __stdcall"))'
+    assert derive_c_symbol("f", f"{attr} int f(void)") == "_f"
+    prototype = "int __stdcall f(std::vector<std::pair<int, int>> *items)"
+    assert derive_c_symbol("f", prototype) == "_f@4"
+
+
 class TestFindExternVariables:
     def test_scalar_global(self) -> None:
         vars_ = find_extern_variables("extern int g_counter;")

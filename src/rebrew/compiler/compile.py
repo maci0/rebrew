@@ -3000,7 +3000,7 @@ def _batch_group_key(toolchain: str, cflags: str | list[str]) -> tuple[str, str]
     return toolchain, shlex.join(_merged_include_tokens(raw))
 
 
-_DECORATION_TAIL = re.compile(r"@+\d+$")
+_DECORATION_TAIL = re.compile(r"(?<!@)@+\d+$")
 
 
 def _demangled_c_name(symbol: str) -> str:
