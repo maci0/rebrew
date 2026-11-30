@@ -735,9 +735,18 @@ class TestCheckGhidraSync:
         cfg = self._cfg(tmp_path, ghidra_backend="cli")
         assert cb.resolve_ghidra_cli(cfg) is None
 
-    def test_cli_backend_binary_in_tools(self, tmp_path: Path) -> None:
+    def _no_ghidra_cli_on_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The lookup reads PATH first; a host's own ghidra-cli must not answer for tools/."""
+        empty = tmp_path / "empty-path"
+        empty.mkdir()
+        monkeypatch.setenv("PATH", str(empty))
+
+    def test_cli_backend_binary_in_tools(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.doctor import check_ghidra_sync
 
+        self._no_ghidra_cli_on_path(tmp_path, monkeypatch)
         tools_bin = tmp_path / "tools"
         tools_bin.mkdir()
         bin_file = tools_bin / "ghidra-cli"
@@ -746,11 +755,14 @@ class TestCheckGhidraSync:
         cfg = self._cfg(tmp_path, ghidra_backend="cli")
         result = check_ghidra_sync(cfg)  # type: ignore[arg-type]
         assert result.status == OK
-        assert "ghidra-cli" in result.message
+        assert str(bin_file) in result.message
 
-    def test_cli_backend_non_executable_tools_warns(self, tmp_path: Path) -> None:
+    def test_cli_backend_non_executable_tools_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.doctor import check_ghidra_sync
 
+        self._no_ghidra_cli_on_path(tmp_path, monkeypatch)
         tools_bin = tmp_path / "tools"
         tools_bin.mkdir()
         (tools_bin / "ghidra-cli").write_bytes(b"not executable")  # no chmod
