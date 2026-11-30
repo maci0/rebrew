@@ -601,6 +601,145 @@ class TestRebindRejectingControls:
         assert (cfg.metadata_dir / "rebrew-functions.toml").read_bytes() == before
 
 
+class TestConditionalRebind:
+    def test_targets_anchor_their_own_definitions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import shutil
+        import subprocess
+
+        from rebrew.compiler.compile import effective_compile_flags
+        from rebrew.compiler.toolchain import TOOLCHAINS
+        from rebrew.metadata.anchors import parse_address_anchors
+        from rebrew.source.binding import app
+
+        cc = shutil.which("cc")
+        if cc is None:
+            pytest.skip("requires a C preprocessor")
+        cfg = _project(tmp_path)
+        source = cfg.reversed_dir / "shared.c"
+        original = (
+            '#include "unrelated.h"\n'
+            "#if BUILD && defined(SERVER)\n"
+            "int replacement(int x) { return x; }\n"
+            "#endif\n"
+            "#if BUILD && defined(CLIENT)\n"
+            "int replacement(char *x) { return *x; }\n"
+            "#endif\n"
+        )
+        source.write_text(original)
+        source.with_name("unrelated.h").write_text("int replacement(void) { return 0; }\n")
+        (tmp_path / "rebrew-project.toml").write_text(
+            """
+[project]
+default_target = "server"
+shared_dir = ""
+[compiler]
+profile = "gcc-14.2.0"
+base_cflags = "-DBUILD=1"
+cflags = ""
+[targets.server]
+binary = "reference.exe"
+reversed_dir = "src"
+module = "GAME"
+defines = ["SERVER"]
+[targets.client]
+binary = "reference.exe"
+reversed_dir = "src"
+module = "CLIENT"
+defines = ["CLIENT"]
+[targets.both]
+binary = "reference.exe"
+reversed_dir = "src"
+module = "GAME"
+defines = ["SERVER", "CLIENT"]
+[targets.neither]
+binary = "reference.exe"
+reversed_dir = "src"
+module = "GAME"
+"""
+        )
+        record_function_identity(
+            tmp_path,
+            module="CLIENT",
+            va=0x401000,
+            file="src/f.c",
+            name="f",
+            symbol="_f",
+            kind="FUNCTION",
+            size=4,
+        )
+        for module in ("GAME", "CLIENT"):
+            change_source_binding(tmp_path, module, 0x401000, reason="wrong claim")
+        monkeypatch.chdir(tmp_path)
+
+        def compile_view(
+            selected: ProjectConfig, path: Path, flags: list[str], workdir: Path, **kwargs: Any
+        ) -> tuple[str, str]:
+            spec = TOOLCHAINS[kwargs["toolchain"] or selected.compiler_profile]
+            output = workdir / kwargs["obj_name"]
+            subprocess.run(
+                [
+                    cc,
+                    *effective_compile_flags(selected, spec, flags, path.parent),
+                    path.name,
+                    "-o",
+                    str(output),
+                ],
+                cwd=path.parent,
+                check=True,
+                capture_output=True,
+            )
+            return str(output), ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", compile_view)
+        runner = CliRunner()
+        args = [
+            "rebind",
+            "0x401000",
+            str(source),
+            "--name",
+            "replacement",
+            "--reason",
+            "proof",
+            "--json",
+        ]
+        for target in ("both", "neither"):
+            result = runner.invoke(app, [*args, "--target", target])
+            assert result.exit_code == 2, result.output
+            assert "unambiguous definition" in cli_payload(result)["error"]
+            assert source.read_text() == original
+            assert "file" not in get_entry(tmp_path, 0x401000, "GAME")
+        for target, module, prototype in (
+            ("server", "GAME", "int replacement(int x)"),
+            ("client", "CLIENT", "int replacement(char *x)"),
+        ):
+            before = source.read_bytes()
+            preview = runner.invoke(app, [*args, "--target", target, "--dry-run"])
+            assert preview.exit_code == 0, preview.output
+            report = cli_payload(preview)
+            assert report["file_changes"] == [{"file": "src/shared.c", "action": "rewrite"}]
+            assert source.read_bytes() == before
+            result = runner.invoke(
+                app, [*args, "--target", target, "--expected-digest", report["input_digest"]]
+            )
+            assert result.exit_code == 0, result.output
+            assert get_entry(tmp_path, 0x401000, module)["file"] == "src/shared.c"
+            assert source.read_bytes() != before
+            assert {a.module: a.prototype for a in parse_address_anchors(source.read_text())}[
+                module
+            ] == prototype
+            (binding,) = read_source_bindings(
+                source, target_name=module, metadata_dir=tmp_path, project_root=tmp_path
+            )
+            assert binding.prototype == prototype
+            replay = runner.invoke(app, [*args, "--target", target])
+            assert replay.exit_code == 0, replay.output
+            assert cli_payload(replay)["already_applied"]
+            assert cli_payload(replay)["file_changes"] == []
+        assert [a.module for a in parse_address_anchors(source.read_text())] == ["GAME", "CLIENT"]
+
+
 class TestStaticDefinitionScope:
     def test_distinct_static_symbols_in_separate_tus_can_rebind(self, tmp_path: Path) -> None:
         from rebrew.source.binding import app
@@ -1031,10 +1170,6 @@ class TestBatchBindingChanges:
             True,
         ),
         ("#define local static\nlocal int f(a) int a; { return +; }\n", False),
-        (
-            "#define local static\n#if X\nlocal int f(a) int a; { return a; }\n#else\nlocal int f(a) int a; { return a; }\n#endif\n",
-            False,
-        ),
         ("#define local static +\nlocal int f(a) int a; { return a; }\n", False),
     ],
 )

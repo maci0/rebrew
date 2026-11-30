@@ -6,6 +6,7 @@ project, a credential, or the network. ``schema`` is the only caller.
 
 from __future__ import annotations
 
+lazy from copy import copy
 lazy from types import UnionType
 lazy from typing import Any, Union, get_args, get_origin
 
@@ -192,6 +193,19 @@ _INJECTED_LOG_OPTS = frozenset({"--version", "-V", "--verbose", "-v", "--quiet",
 
 def build_schema(root: typer.Typer, *, path: str | None = None) -> dict[str, Any]:
     """Return the clispec document, optionally narrowed to *path*."""
+    if path and root.registered_callback:
+        # Typer reflects every parameter below the root. Keep implicit registrations
+        # so Typer still resolves inferred names and flattened plugin groups.
+        name = path.partition(" ")[0]
+        root = copy(root)
+        root.registered_commands = [
+            cmd for cmd in root.registered_commands if not cmd.name or cmd.name == name
+        ]
+        root.registered_groups = [
+            group
+            for group in root.registered_groups
+            if not isinstance(group.name, str) or not group.name or group.name == name
+        ]
     click_root = typer.main.get_command(root)
     commands = [_command(name, cmd) for name, cmd in _walk(click_root, "") if _matches(name, path)]
     commands.sort(key=lambda item: item["name"])

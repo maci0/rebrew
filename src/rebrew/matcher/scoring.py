@@ -5,11 +5,10 @@ candidate function bytes, and diff_functions() for instruction-level diffs.
 Uses capstone for x86 disassembly and numpy for vectorized byte comparison.
 """
 
-import difflib  # base class of _LcsMatcher: definition-time use
 import threading
 from collections import OrderedDict
-from typing import override  # decorator: definition-time use
-lazy from collections.abc import Callable, Sequence
+lazy import difflib
+lazy from collections.abc import Callable
 lazy from io import StringIO
 lazy from typing import TYPE_CHECKING, Any
 
@@ -691,12 +690,7 @@ def score_candidate(
             nc_arr = np.frombuffer(norm_cand[:min_len], dtype=np.uint8)
             reloc_score = float(np.count_nonzero(nt_arr != nc_arr))
 
-    # 3. Mnemonic similarity — instruction-aligned scoring
-    #
-    # Instead of a single global ratio, use get_opcodes() to identify
-    # contiguous matching blocks.  This rewards long matching runs and
-    # penalises isolated insertions/deletions more precisely.
-    # A single extra PUSH at the top no longer tanks the entire score.
+    # 3. Mnemonic similarity rewards contiguous matches and penalizes gaps.
     md = get_cs(cs_arch, cs_mode)
     # Reuse pre-computed target mnemonics if available (GA hot path); the
     # candidate mnemonics may already exist from the merged reloc-fallback
@@ -715,30 +709,16 @@ def score_candidate(
     if cand_mnems is None:
         cand_mnems = [m for (_a, _s, m, _o) in md.disasm_lite(candidate_bytes, 0x1000)]
 
-    # Fast path: identical mnemonic sequences (the GA's common case — bytes
-    # differ only in immediates/reloc slots, e.g. `mov eax, 0x10` vs
-    # `mov eax, 0x20`).  SequenceMatcher on equal lists emits exactly one
-    # `equal` opcode covering everything, so this shortcut is byte-identical
-    # to the full walk while skipping difflib's O(n) setup entirely.
+    # Candidates that differ only in immediates often have identical mnemonics.
     if target_mnems == cand_mnems:
         total_diffed = 0
         longest_run = len(target_mnems)
     else:
-        sm = _mnemonic_matcher(target_mnems, cand_mnems)
-
-        # Walk opcodes: reward contiguous equal blocks, penalise diffs
-        total_diffed = 0
-        longest_run = 0
-        for tag, i1, i2, j1, j2 in sm.get_opcodes():
-            if tag == "equal":
-                longest_run = max(longest_run, i2 - i1)
-            else:
-                # replace, insert, delete — count both sides
-                total_diffed += max(i2 - i1, j2 - j1)
+        total_diffed, longest_run = _mnemonic_edits(target_mnems, cand_mnems)
 
     total_insns = max(len(target_mnems), len(cand_mnems), 1)
     # NOTE: no coverage multiplier here.  total_diffed already counts every
-    # missing target instruction (the delete opcode adds max(i2-i1, j2-j1)),
+    # missing target instruction in the larger side of each alignment gap,
     # so shortfall is penalized directly.  Multiplying by coverage
     # min(cand,target)/len(target) made a short candidate's ratio *smaller*
     # (better) — the opposite of the intended penalty.
@@ -767,48 +747,15 @@ def score_candidate(
     )
 
 
-class _LcsMatcher(difflib.SequenceMatcher[str]):
-    """``SequenceMatcher(None, a, b, autojunk=False)`` backed by ``rapidfuzz.distance.LCSseq``.
-
-    difflib's Ratcliff/Obershelp scan is quadratic on repetitive x86 mnemonic
-    streams (``push``, ``mov``, ``cmp``).  ``LCSseq.opcodes`` computes an
-    optimal LCS alignment in C++ bit-parallel time, feeding its ``equal`` runs
-    into ``SequenceMatcher`` so ``get_opcodes()`` emits canonical
-    ``equal``/``replace``/``insert``/``delete`` hunks without double-counting
-    substitutions.
-    """
-
-    a: Sequence[str]  # set by SequenceMatcher.set_seq1 / set_seq2
-    b: Sequence[str]
-    matching_blocks: list[difflib.Match] | None
-
-    def __init__(self, a: Sequence[str], b: Sequence[str]) -> None:
-        super().__init__(None, a, b, autojunk=False)
-        self.matching_blocks = None
-
-    @override
-    def get_matching_blocks(self) -> list[difflib.Match]:
-        if self.matching_blocks is not None:
-            return self.matching_blocks
-        blocks = [
-            difflib.Match(op.src_start, op.dest_start, op.src_end - op.src_start)
-            for op in LCSseq.opcodes(self.a, self.b)
-            if op.tag == "equal"
-        ]
-        blocks.append(difflib.Match(len(self.a), len(self.b), 0))
-        self.matching_blocks = blocks
-        return blocks
-
-
-def _mnemonic_matcher(target: list[str], cand: list[str]) -> difflib.SequenceMatcher[str]:
-    """The ``autojunk=False`` LCS matcher for two mnemonic streams.
-
-    ``autojunk=False``: difflib's default drops "popular" elements from
-    anchoring once a sequence passes 200 items, and x86 mnemonics (``push``,
-    ``mov``, ``cmp``) cross that bar in any real function, so the alignment
-    collapsed and every instruction read as a diff.
-    """
-    return _LcsMatcher(target, cand)
+def _mnemonic_edits(target: list[str], candidate: list[str]) -> tuple[int, int]:
+    """Count replaced instructions and the longest equal run of the LCS alignment."""
+    end_a = end_b = total_diffed = longest_run = 0
+    # The final zero-length block also counts any trailing replacement.
+    for a, b, size in LCSseq.opcodes(target, candidate).as_matching_blocks():
+        total_diffed += max(a - end_a, b - end_b)
+        longest_run = max(longest_run, size)
+        end_a, end_b = a + size, b + size
+    return total_diffed, longest_run
 
 
 def precompute_target(

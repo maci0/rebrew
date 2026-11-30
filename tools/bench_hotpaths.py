@@ -229,6 +229,36 @@ def bench_near_diag() -> dict[str, Any]:
     return {"ops": len(pairs), **measure(run, repeat=5)}
 
 
+def bench_cfg_blocks() -> dict[str, Any]:
+    """Compare two 512-block graphs with repeated tied candidates."""
+    from rebrew.binary.cfg_ged import cfg_similarity
+
+    target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
+    candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+    return {"ops": 1, **measure(lambda: cfg_similarity(target, candidate), repeat=31)}
+
+
+def bench_signature_search() -> dict[str, Any]:
+    """Rank signatures across 192 fixed 32-byte spans of the worker fixture."""
+    from rebrew.compare.similar import find_similar
+    from rebrew.config import ProjectConfig
+
+    binary = _FIXTURE.parent / "coverage" / "reloc-worker-reference.exe"
+    rows = [{"va": 0x401000 + i * 32, "size": 32, "name": f"row{i}"} for i in range(192)]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "function_structure.json").write_text(json.dumps(rows), encoding="utf-8")
+        cfg = ProjectConfig(
+            root=root,
+            reversed_dir=root,
+            target_binary=binary,
+            target_name="SERVER",
+            arch="x86_32",
+            module="SERVER",
+        )
+        return {"ops": len(rows), **measure(lambda: find_similar(cfg, 0x401000), repeat=41)}
+
+
 def bench_binary_similarity() -> dict[str, Any]:
     """score_matrix over a 600x600 synthetic signature set."""
     import numpy as np
@@ -604,6 +634,8 @@ _BENCHES: dict[str, Callable[[], dict[str, Any]]] = {
     "catalog_grid": bench_catalog_grid,
     "verify_cache": bench_verify_cache,
     "near_diag": bench_near_diag,
+    "cfg_blocks": bench_cfg_blocks,
+    "signature_search": bench_signature_search,
     "binary_similarity": bench_binary_similarity,
     "ga_scoring": bench_ga_scoring,
     # Follow-on pass workloads (project scale).

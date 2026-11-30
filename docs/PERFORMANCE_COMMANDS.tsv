@@ -1,0 +1,246 @@
+command	help_exit	callback_evidence	observations	callback_wall_median_ms	callback_thread_cpu_median_ms
+rebrew	0	pytest	2537	0.011	0.011
+rebrew binary	0	group landing page	0	n/a	n/a
+rebrew binary analyze	0	pytest	10	125.887	4.381
+rebrew binary asm	0	group landing page	0	n/a	n/a
+rebrew binary asm batch	0	pytest	23	0.632	0.631
+rebrew binary asm show	0	pytest	50	0.304	0.303
+rebrew binary crypto	0	pytest	4	1.477	1.142
+rebrew binary extract	0	pytest	34	0.002	0.002
+rebrew binary extract batch	0	pytest	2	0.309	0.288
+rebrew binary extract list	0	pytest	5	0.268	0.256
+rebrew binary extract show	0	pytest	10	0.084	0.084
+rebrew binary fingerprints	0	pytest	5	0.400	0.390
+rebrew binary forms	0	pytest	2	0.090	0.090
+rebrew binary function	0	pytest	15	2.172	2.170
+rebrew binary functions	0	pytest	12	0.097	0.093
+rebrew binary imports	0	group landing page	0	n/a	n/a
+rebrew binary imports list	0	pytest	8	0.303	0.294
+rebrew binary imports mark	0	offline CLI fixture	7	151.259	150.797
+rebrew binary ne-compare	0	pytest	1	0.165	0.165
+rebrew binary pdb	0	group landing page	0	n/a	n/a
+rebrew binary pdb import-cflags	0	offline CLI fixture	7	13.755	2.695
+rebrew binary pdb show	0	pytest	1	0.061	0.061
+rebrew binary pe	0	pytest	5	0.240	0.240
+rebrew binary relocs	0	pytest	10	0.902	0.898
+rebrew binary repair-extents	0	pytest	9	0.271	0.270
+rebrew binary resource	0	group landing page	0	n/a	n/a
+rebrew binary resource compare	0	pytest	5	0.176	0.177
+rebrew binary resource extract	0	pytest	6	0.126	0.126
+rebrew binary score	0	pytest	2	0.820	0.819
+rebrew binary strings	0	pytest	22	0.129	0.117
+rebrew binary switches	0	pytest	5	0.703	0.576
+rebrew binary unpack-lzexe	0	pytest	4	0.269	0.269
+rebrew binary xrefs	0	pytest	21	0.605	0.597
+rebrew binsync	0	group landing page	0	n/a	n/a
+rebrew binsync diff	0	pytest	8	2.495	2.490
+rebrew binsync export	0	pytest	69	5.548	4.559
+rebrew binsync import	0	pytest	42	5.912	5.670
+rebrew binsync init	0	pytest	36	9.806	2.270
+rebrew binsync overlay	0	pytest	35	3.822	3.799
+rebrew binsync pull	0	pytest	15	16.842	8.155
+rebrew binsync push	0	pytest	21	14.472	6.559
+rebrew binsync summary	0	pytest	2	5.578	3.745
+rebrew blocker	0	group landing page	0	n/a	n/a
+rebrew blocker clear	0	pytest	2	0.717	0.712
+rebrew blocker set	0	pytest	13	0.782	0.781
+rebrew blocker show	0	pytest	3	0.469	0.470
+rebrew build	0	group landing page	0	n/a	n/a
+rebrew build anchors	0	pytest	2	0.032	0.028
+rebrew build calibrate-bss	0	pytest	13	0.113	0.110
+rebrew build check	0	pytest	23	0.144	0.144
+rebrew build check-data-placement	0	pytest	21	0.652	0.644
+rebrew build check-exports	0	pytest	5	0.121	0.122
+rebrew build check-text-placement	0	pytest	17	1.175	1.174
+rebrew build check-tu-data	0	pytest	4	0.883	0.878
+rebrew build cmake-flags	0	pytest	23	1.371	1.366
+rebrew build cmake-sources	0	pytest	7	1.575	1.566
+rebrew build cmake-toolchain	0	pytest	9	0.038	0.038
+rebrew build delphi	0	pytest	3	0.067	0.067
+rebrew build driver	0	pytest	21	0.135	0.107
+rebrew build layout	0	pytest	6	0.940	0.903
+rebrew build layout-map	0	pytest	8	107.618	1.930
+rebrew build link-order	0	pytest	19	1.578	1.532
+rebrew build link-stubs	0	pytest	6	0.395	0.389
+rebrew build objdiff-driver	0	pytest	12	0.275	0.275
+rebrew build order-sources	0	pytest	12	0.237	0.237
+rebrew build postlink	0	pytest	108	0.641	0.640
+rebrew build residue	0	pytest	87	1.226	1.223
+rebrew build round-trip	0	pytest	3	0.186	0.178
+rebrew build sweep-link-flags	0	pytest	8	0.039	0.038
+rebrew build symbol-stubs	0	pytest	58	0.168	0.168
+rebrew build warm-sessions	0	pytest	3	0.516	0.415
+rebrew cache	0	group landing page	0	n/a	n/a
+rebrew cache clear	0	pytest	8	0.083	0.083
+rebrew cache stats	0	pytest	12	0.230	0.132
+rebrew cfg	0	group landing page	0	n/a	n/a
+rebrew cfg detect-crt	0	group landing page	0	n/a	n/a
+rebrew cfg detect-crt apply	0	pytest	2	0.597	0.593
+rebrew cfg detect-crt show	0	pytest	5	0.170	0.171
+rebrew cfg effective	0	pytest	10	1.051	1.036
+rebrew cfg module	0	group landing page	0	n/a	n/a
+rebrew cfg module add	0	pytest	6	0.596	0.591
+rebrew cfg module remove	0	pytest	7	0.511	0.509
+rebrew cfg module set-cflags	0	pytest	6	0.532	0.531
+rebrew cfg path	0	pytest	3	0.033	0.033
+rebrew cfg raw	0	pytest	6	0.355	0.354
+rebrew cfg set	0	pytest	67	0.607	0.607
+rebrew cfg show	0	pytest	13	0.318	0.318
+rebrew cfg target	0	group landing page	0	n/a	n/a
+rebrew cfg target add	0	pytest	17	0.685	0.683
+rebrew cfg target list	0	pytest	9	0.184	0.179
+rebrew cfg target remove	0	pytest	7	0.570	0.570
+rebrew cfg target set-compiler	0	pytest	12	0.858	0.858
+rebrew coverage	0	group landing page	0	n/a	n/a
+rebrew coverage catalog	0	pytest	12	0.655	0.652
+rebrew coverage export	0	pytest	41	3.278	3.271
+rebrew coverage import-history	0	pytest	3	1.190	1.188
+rebrew coverage report	0	pytest	18	10.786	10.581
+rebrew coverage serve	0	pytest	10	0.233	0.233
+rebrew data	0	group landing page	0	n/a	n/a
+rebrew data annotate	0	pytest	1	1.224	1.222
+rebrew data audit-literals	0	offline CLI fixture	7	137.394	137.011
+rebrew data bss	0	pytest	2	1.187	1.160
+rebrew data dispatch	0	pytest	3	0.796	0.753
+rebrew data fix-bss	0	pytest	2	1.953	1.950
+rebrew data header	0	pytest	6	0.558	0.552
+rebrew data layout	0	group landing page	0	n/a	n/a
+rebrew data layout audit	0	offline CLI fixture	7	138.659	137.939
+rebrew data layout converge	0	offline CLI fixture	7	139.331	138.980
+rebrew data layout fill	0	pytest	2	0.115	0.115
+rebrew data layout fix-ownership	0	offline CLI fixture	7	144.457	144.100
+rebrew data layout own	0	offline CLI fixture	7	144.586	144.177
+rebrew data list	0	pytest	9	1.573	1.280
+rebrew data mark-literals	0	pytest	5	1.163	1.161
+rebrew data move	0	pytest	6	0.672	0.514
+rebrew data pair	0	pytest	9	2.616	2.612
+rebrew data set	0	pytest	12	0.941	0.939
+rebrew decompile	0	pytest	6	0.349	0.349
+rebrew dev	0	group landing page	0	n/a	n/a
+rebrew dev refactor	0	pytest	6	0.147	0.148
+rebrew diagnose	0	group landing page	0	n/a	n/a
+rebrew diagnose config	0	pytest	1	1.582	1.567
+rebrew diagnose drift	0	pytest	7	1.250	1.248
+rebrew diagnose gap	0	pytest	1	0.126	0.125
+rebrew diagnose near	0	pytest	32	0.783	0.781
+rebrew diagnose probe	0	pytest	8	0.180	0.180
+rebrew diagnose stack	0	pytest	11	0.185	0.186
+rebrew diff	0	pytest	17	0.039	0.032
+rebrew doctor	0	pytest	7	0.611	0.600
+rebrew export	0	group landing page	0	n/a	n/a
+rebrew export context	0	pytest	6	0.366	0.362
+rebrew export decompme	0	pytest	20	3.228	3.190
+rebrew export objdiff	0	pytest	4	0.653	0.647
+rebrew export pdb	0	pytest	9	15.910	2.892
+rebrew export symbols	0	pytest	15	0.270	0.250
+rebrew init	0	pytest	91	4.725	4.653
+rebrew intake	0	pytest	41	5.431	4.746
+rebrew library	0	group landing page	0	n/a	n/a
+rebrew library adopt	0	pytest	27	1.715	1.708
+rebrew library bind-source	0	pytest	32	0.806	0.784
+rebrew library crt-match	0	pytest	17	0.658	0.659
+rebrew library identify	0	pytest	6	1.418	1.417
+rebrew library init-signatures	0	pytest	2	0.176	0.176
+rebrew library inspect	0	pytest	23	0.168	0.168
+rebrew library list	0	pytest	2	0.383	0.383
+rebrew library match	0	pytest	42	1.101	1.100
+rebrew library presence	0	pytest	4	1.166	1.155
+rebrew library remove	0	pytest	3	0.466	0.465
+rebrew library review-native	0	offline CLI fixture	7	168.922	168.393
+rebrew library scan-signatures	0	pytest	19	0.350	0.350
+rebrew library set	0	pytest	350	0.517	0.516
+rebrew library show	0	pytest	2	0.306	0.306
+rebrew library signatures	0	pytest	9	0.383	0.382
+rebrew library vendor	0	pytest	8	1.305	0.903
+rebrew lint	0	pytest	33	3.160	3.147
+rebrew match	0	group landing page	0	n/a	n/a
+rebrew match batch	0	pytest	10	0.529	0.097
+rebrew match climb	0	pytest	14	0.587	0.587
+rebrew match flags	0	offline CLI fixture	7	163.561	163.074
+rebrew match history	0	pytest	3	0.386	0.385
+rebrew match partitions	0	pytest	5	0.706	0.707
+rebrew match qualifiers	0	pytest	11	1.027	0.841
+rebrew match run	0	pytest	11	0.057	0.057
+rebrew match solutions	0	pytest	13	0.074	0.075
+rebrew match toolchains	0	pytest	5	0.019	0.019
+rebrew metadata	0	pytest	44	0.001	0.002
+rebrew metadata backup	0	pytest	10	0.733	0.731
+rebrew metadata migrate	0	pytest	2	1.228	1.225
+rebrew metadata reconcile	0	pytest	2	2.181	2.172
+rebrew metadata restore	0	pytest	6	0.755	0.754
+rebrew ops	0	group landing page	0	n/a	n/a
+rebrew ops call	0	offline CLI fixture	7	6.156	6.142
+rebrew ops serve	0	pytest	2	0.165	0.165
+rebrew orphans	0	group landing page	0	n/a	n/a
+rebrew orphans drop	0	pytest	6	0.525	0.523
+rebrew orphans list	0	pytest	9	1.003	1.001
+rebrew orphans prune	0	pytest	16	2.098	2.090
+rebrew prove	0	pytest	24	1.152	1.127
+rebrew recommend	0	offline CLI fixture	7	171.931	171.404
+rebrew schema	0	pytest	5	47.625	47.558
+rebrew similarity	0	group landing page	0	n/a	n/a
+rebrew similarity binary	0	pytest	5	0.219	0.210
+rebrew similarity function	0	pytest	11	0.039	0.039
+rebrew skeleton	0	pytest	35	0.532	0.526
+rebrew skills	0	group landing page	0	n/a	n/a
+rebrew skills list	0	pytest	16	0.852	0.845
+rebrew skills show	0	pytest	8	0.337	0.333
+rebrew source	0	group landing page	0	n/a	n/a
+rebrew source anchors	0	pytest	7	1.266	1.264
+rebrew source binding	0	group landing page	0	n/a	n/a
+rebrew source binding rebind	0	pytest	49	3.172	3.159
+rebrew source binding retire	0	pytest	5	1.723	1.712
+rebrew source clear-cflags	0	pytest	3	0.776	0.774
+rebrew source consolidate	0	pytest	2	1.414	1.403
+rebrew source document-assembly	0	pytest	4	1.188	1.182
+rebrew source document-unmatched	0	pytest	12	3.808	2.617
+rebrew source findings	0	pytest	2	0.089	0.089
+rebrew source fix	0	pytest	12	0.244	0.238
+rebrew source graph	0	pytest	17	0.222	0.223
+rebrew source import-related	0	pytest	29	1.276	1.272
+rebrew source import-splat	0	pytest	9	8.702	8.666
+rebrew source inline-strings	0	pytest	16	1.414	1.411
+rebrew source merge	0	pytest	158	2.593	2.578
+rebrew source organize	0	group landing page	0	n/a	n/a
+rebrew source organize check	0	offline CLI fixture	7	133.412	132.890
+rebrew source organize guards	0	pytest	2	0.177	0.177
+rebrew source organize review	0	offline CLI fixture	7	35.332	35.211
+rebrew source register	0	pytest	12	2.120	2.118
+rebrew source rehome	0	pytest	14	0.852	0.850
+rebrew source rename	0	pytest	230	2.414	2.340
+rebrew source rename-batch	0	pytest	14	1.551	1.537
+rebrew source security	0	pytest	9	0.119	0.119
+rebrew source split	0	pytest	64	1.647	1.616
+rebrew source symbolize	0	pytest	13	1.136	1.134
+rebrew source units	0	offline CLI fixture	7	161.936	161.454
+rebrew status	0	pytest	9	1.597	1.456
+rebrew sync	0	group landing page	0	n/a	n/a
+rebrew sync bookmarks	0	pytest	2	0.085	0.085
+rebrew sync create-functions	0	pytest	5	0.124	0.124
+rebrew sync pull	0	pytest	5	0.111	0.111
+rebrew sync pull-data	0	pytest	1	0.050	0.050
+rebrew sync push	0	pytest	4	0.396	0.396
+rebrew sync summary	0	pytest	1	0.027	0.027
+rebrew sync watch	0	pytest	2	0.227	0.227
+rebrew test	0	pytest	95	2.580	2.577
+rebrew todo	0	pytest	24	0.507	0.500
+rebrew toolchain	0	group landing page	0	n/a	n/a
+rebrew toolchain build	0	pytest	6	0.094	0.094
+rebrew toolchain check-updates	0	pytest	1	0.122	0.122
+rebrew toolchain detect	0	pytest	3	0.271	0.272
+rebrew toolchain install-wibo	0	pytest	7	0.361	0.345
+rebrew toolchain list	0	pytest	3	0.452	0.451
+rebrew toolchain pull	0	pytest	4	0.085	0.085
+rebrew toolchain smoke	0	pytest	12	0.163	0.163
+rebrew toolchain status	0	pytest	2	0.241	0.231
+rebrew toolchain update	0	pytest	1	0.291	0.292
+rebrew toolchain vendor	0	pytest	3	0.090	0.090
+rebrew types	0	group landing page	0	n/a	n/a
+rebrew types apply	0	pytest	6	0.746	0.746
+rebrew types bind	0	pytest	1	2.505	2.502
+rebrew types check	0	pytest	4	0.474	0.472
+rebrew types contracts	0	pytest	3	1.837	1.832
+rebrew types migrate-context	0	pytest	4	0.748	0.747
+rebrew types reconcile	0	pytest	1	4.623	4.606
+rebrew types recover	0	pytest	9	0.295	0.296
+rebrew verify	0	pytest	155	2.980	2.974

@@ -873,3 +873,23 @@ def test_cast_then_index_through_a_pointer_element_type() -> None:
         0x8: [4],
         0x20: [4],
     }
+
+
+def test_struct_evidence_work_is_bounded_by_candidate_expressions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rebrew.c_syntax import struct_recover
+
+    source = "void f(Widget *p, int x) {" + "x += 1;" * 1000 + "p->field_8 = x;}"
+    selected = []
+    collect = struct_recover._evidence_nodes
+
+    def counted(tree):
+        nodes = collect(tree)
+        selected.append(len(nodes))
+        return nodes
+
+    monkeypatch.setattr(struct_recover, "_evidence_nodes", counted)
+    result = parse_decomp_for_structs(source)
+    assert result.named["Widget"].offsets == {8: {4: 1}}
+    assert len(selected) == 1 and 0 < selected[0] <= 8

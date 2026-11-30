@@ -10,51 +10,28 @@ import pytest
 from rapidfuzz.distance import LCSseq
 
 from rebrew.matcher import scoring
-from rebrew.matcher.scoring import _LcsMatcher, _mnemonic_matcher
 
 _Sig = dict[str, Any]
 
 
-def _assert_valid_lcs(a: list[str], b: list[str]) -> None:
-    got = _LcsMatcher(a, b)
-    blocks = got.get_matching_blocks()
-    assert blocks[-1] == difflib.Match(len(a), len(b), 0), (a, b)
-    prev_i = prev_j = -1
-    for blk in blocks[:-1]:
-        assert blk.size > 0
-        assert blk.a >= prev_i and blk.b >= prev_j
-        assert not (blk.a == prev_i and blk.b == prev_j), f"adjacent blocks not merged: {blocks}"
-        assert a[blk.a : blk.a + blk.size] == b[blk.b : blk.b + blk.size]
-        prev_i = blk.a + blk.size
-        prev_j = blk.b + blk.size
-    matched = sum(blk.size for blk in blocks)
-    assert matched == LCSseq.similarity(a, b), (a, b)
-    ref_matched = sum(
-        blk.size
-        for blk in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()
-    )
-    assert matched >= ref_matched, (a, b)
+class _ReferenceMatcher(difflib.SequenceMatcher[str]):
+    def get_matching_blocks(self) -> list[difflib.Match]:
+        blocks = [
+            difflib.Match(op.src_start, op.dest_start, op.src_end - op.src_start)
+            for op in LCSseq.opcodes(self.a, self.b)
+            if op.tag == "equal"
+        ]
+        return [*blocks, difflib.Match(len(self.a), len(self.b), 0)]
 
-    opcodes = got.get_opcodes()
-    ai = bj = 0
-    rebuilt: list[str] = []
-    prev_tag = ""
-    for tag, i1, i2, j1, j2 in opcodes:
-        assert (i1, j1) == (ai, bj), (a, b, opcodes)
-        assert not (tag == "equal" and prev_tag == "equal"), opcodes
+
+def _assert_valid_lcs(a: list[str], b: list[str]) -> None:
+    edits = longest = 0
+    for tag, i, end_i, j, end_j in _ReferenceMatcher(None, a, b, autojunk=False).get_opcodes():
         if tag == "equal":
-            assert a[i1:i2] == b[j1:j2]
-            rebuilt.extend(a[i1:i2])
-        elif tag in ("replace", "insert"):
-            rebuilt.extend(b[j1:j2])
-        elif tag == "delete":
-            assert j1 == j2
+            longest = max(longest, end_i - i)
         else:
-            raise AssertionError(f"unexpected tag {tag!r}")
-        ai, bj = i2, j2
-        prev_tag = tag
-    assert (ai, bj) == (len(a), len(b)), (a, b, opcodes)
-    assert rebuilt == b, (a, b, opcodes)
+            edits += max(end_i - i, end_j - j)
+    assert scoring._mnemonic_edits(a, b) == (edits, longest)
 
 
 def _sequences(alphabet: str, max_len: int) -> list[list[str]]:
@@ -97,39 +74,18 @@ class TestLcsMatcher:
             _assert_valid_lcs(a, b)
             _assert_valid_lcs(a, [rng.choice(vocab) for _ in range(rng.randint(0, 90))])
 
-    def test_single_replacement_emits_replace_not_insert_and_delete(self) -> None:
-        got = _LcsMatcher(["mov", "push", "pop"], ["mov", "xor", "pop"])
-        assert got.get_opcodes() == [
-            ("equal", 0, 1, 0, 1),
-            ("replace", 1, 2, 1, 2),
-            ("equal", 2, 3, 2, 3),
-        ]
+    def test_single_replacement_counts_once(self) -> None:
+        assert scoring._mnemonic_edits(["mov", "push", "pop"], ["mov", "xor", "pop"]) == (1, 1)
 
-    def test_adjacent_blocks_report_one_equal_opcode(self) -> None:
+    def test_trailing_edit_preserves_adjacent_run(self) -> None:
         a = list("aabbaabb")
-        got = _LcsMatcher(a, a + ["z"])
-        assert [op for op in got.get_opcodes() if op[0] == "equal"] == [("equal", 0, 8, 0, 8)]
+        assert scoring._mnemonic_edits(a, a + ["z"]) == (1, 8)
 
+    def test_score_candidate_needs_no_difflib_index(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        def unexpected_index(*args, **kwargs):
+            pytest.fail("mnemonic scoring built a second sequence index")
 
-class TestLcsMatcherState:
-    def test_replacing_a_sequence_drops_the_cached_blocks(self) -> None:
-        m = _LcsMatcher(list("abcabc"), list("abcabc"))
-        assert m.get_matching_blocks()[0] == (0, 0, 6)
-        m.set_seq2(list("xabcabcx"))
-        assert m.get_matching_blocks() == [
-            difflib.Match(0, 1, 6),
-            difflib.Match(6, 8, 0),
-        ]
-        m.set_seq1(list("abcx"))
-        assert sum(b.size for b in m.get_matching_blocks()) == 4
-
-
-class TestMatcherSelection:
-    def test_mnemonic_matcher_uses_lcs_matcher(self) -> None:
-        assert type(_mnemonic_matcher(["mov"] * 10, ["mov"] * 10)) is _LcsMatcher
-        assert type(_mnemonic_matcher(["mov"] * 200, ["push"] * 200)) is _LcsMatcher
-
-    def test_score_candidate_uses_lcs_matcher_on_repetitive_streams(self) -> None:
+        monkeypatch.setattr(difflib.SequenceMatcher, "__init__", unexpected_index)
         body = b"\x8b\xc1\x50\x8b\xd8\x53" * 50  # repetitive: mov/push/mov/push
         target = b"\x55\x8b\xec" + body + b"\x5d\xc3"
         spaced = b"".join(
@@ -201,6 +157,23 @@ class TestScoreMatrixParity:
         assert got.shape == (71, 56)
         assert got[-1, -1] == pytest.approx(40.0)  # both empty: cosine 0, counts agree
         assert np.array_equal(got, _old_score_matrix(a, b))
+
+    def test_large_matrix_bounds_pairwise_scratch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.binary import similarity
+
+        agreement = similarity._count_agreement
+
+        def measured(left: np.ndarray, right: np.ndarray) -> np.ndarray:
+            assert left.size * right.size <= 131_072
+            return agreement(left, right)
+
+        monkeypatch.setattr(similarity, "_count_agreement", measured)
+        sigs = [
+            {"histogram": {"mov": i % 5, "ret": 1}, "calls": i, "branches": i % 7}
+            for i in range(513)
+        ]
+        right = sigs[:301]
+        assert np.array_equal(similarity.score_matrix(sigs, right), _old_score_matrix(sigs, right))
 
     @pytest.mark.parametrize(("na", "nb"), [(0, 3), (3, 0), (1, 1)])
     def test_degenerate_shapes(self, na: int, nb: int) -> None:

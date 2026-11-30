@@ -83,25 +83,29 @@ def normalize(path: Path, epoch: int) -> None:
     """Rewrite the sdist at *path* with deterministic tar and gzip metadata."""
     with tarfile.open(path, "r:gz") as src:
         entries: list[tuple[tarfile.TarInfo, bytes | None]] = []
-        for member in sorted(src.getmembers(), key=lambda m: m.name):
+        # Reading in archive order avoids rewinding the gzip stream for payloads.
+        for member in src:
             fileobj = src.extractfile(member) if member.isfile() else None
-            entries.append((member, fileobj.read() if fileobj is not None else None))
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as dst:
-        for member, data in entries:
-            member.mtime = epoch
-            member.uid = member.gid = 0
-            member.uname = member.gname = ""
-            member.mode = _EXEC_MODE if member.isdir() else _FILE_MODE
-            member.pax_headers = {}
-            dst.addfile(member, io.BytesIO(data) if data is not None else None)
+            data = None
+            if fileobj is not None:
+                with fileobj:
+                    data = fileobj.read()
+            entries.append((member, data))
+    entries.sort(key=lambda entry: entry[0].name)
 
     def _write(tmp: Path) -> None:
         with (
             tmp.open("wb") as raw,
             gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as dst,
         ):
-            gz.write(buf.getvalue())
+            for member, data in entries:
+                member.mtime = epoch
+                member.uid = member.gid = 0
+                member.uname = member.gname = ""
+                member.mode = _EXEC_MODE if member.isdir() else _FILE_MODE
+                member.pax_headers = {}
+                dst.addfile(member, io.BytesIO(data) if data is not None else None)
 
     _replace_atomically(path, _write)
 

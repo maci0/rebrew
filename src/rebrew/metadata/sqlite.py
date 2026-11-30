@@ -69,9 +69,21 @@ _LEGACY_DDL = (
 _CONNECTIONS = threading.local()
 
 
-def _check_database_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Reject a database whose schema is not exactly the one this store creates."""
+def _check_database_schema(
+    connection: sqlite3.Connection, location: Path, *, allow_unprovisioned: bool = False
+) -> bool:
+    """Validate the Rebrew schema, or return False for an allowed empty database."""
     version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if allow_unprovisioned and version == 0:
+        # A first writer can commit between statements. Read both values from
+        # the same snapshot before deciding whether this file is unprovisioned.
+        version, has_schema = connection.execute(
+            "SELECT user_version, EXISTS(SELECT 1 FROM sqlite_master) FROM pragma_user_version"
+        ).fetchone()
+        if version == 0:
+            if has_schema:
+                raise MetadataStorageError(f"{location}: not a Rebrew metadata database")
+            return False
     if version != _SCHEMA_VERSION:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     row = connection.execute(
@@ -86,6 +98,7 @@ def _check_database_schema(connection: sqlite3.Connection, location: Path) -> No
     ).fetchall()
     if extra:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    return True
 
 
 def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -244,7 +257,12 @@ class SqliteStore:
         identity = (stat.st_dev, stat.st_ino)
         try:
             if readers is None:
-                with contextlib.closing(self._open_reader()) as connection:
+                connection = self._open_reader()
+                with (
+                    contextlib.closing(connection)
+                    if connection is not None
+                    else contextlib.nullcontext()
+                ):
                     yield connection, None, None
                 return
             kept = readers.get(self.location)
@@ -254,7 +272,11 @@ class SqliteStore:
                 kept[0].close()
                 kept = None
             if kept is None:
-                kept = (self._open_reader(), identity, {})
+                connection = self._open_reader()
+                if connection is None:
+                    yield None, None, None
+                    return
+                kept = (connection, identity, {})
                 readers[self.location] = kept
             yield kept[0], stat, kept[2]
         except sqlite3.OperationalError as exc:
@@ -262,13 +284,15 @@ class SqliteStore:
         except sqlite3.Error as exc:
             raise MetadataStorageError(f"{self.location}: {exc}") from exc
 
-    def _open_reader(self) -> sqlite3.Connection:
-        """A read-only connection to the database whose schema is checked."""
+    def _open_reader(self) -> sqlite3.Connection | None:
+        """Open a checked read-only connection, or return None before the first commit."""
         connection = sqlite3.connect(self.location.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             connection.execute("PRAGMA busy_timeout = 30000")
             try:
-                self._check_schema(connection)
+                if not _check_database_schema(connection, self.location, allow_unprovisioned=True):
+                    connection.close()
+                    return None
             except sqlite3.OperationalError as exc:
                 # A writer killed mid-transaction left a hot journal, which only
                 # a read-write connection can roll back.

@@ -1,10 +1,12 @@
 """Tests for cfg_ged.py — CFG structural similarity (DecBench GED-inspired)."""
 
+import tracemalloc
 from typing import Any
 
 import capstone
 import pytest
 
+from rebrew.binary import cfg_ged
 from rebrew.binary.cfg_ged import build_cfg, build_cfg_view, cfg_similarity
 
 # cmp eax,1; je +7; mov eax,1; jmp +5 (onto the ret); mov eax,2; ret — 4 blocks, 4 edges
@@ -433,3 +435,38 @@ class TestCfgSimilarity:
         code16 = bytes.fromhex("55 89 e5 3d 01 00 74 02 b8 02 00 c9 c3")
         r = cfg_similarity(code16, code16, 0x1000, capstone.CS_MODE_16)
         assert r["overall"] == 100.0
+
+    def test_greedy_ties_use_bounded_scalar_reads(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        scalar_reads = 0
+
+        def count_read(value: Any) -> float:
+            nonlocal scalar_reads
+            scalar_reads += 1
+            return float(value)
+
+        monkeypatch.setattr(cfg_ged, "float", count_read, raising=False)
+        target = bytes.fromhex("85 c0 74 02 40 48") * 32 + b"\xc3"
+        candidate = bytes.fromhex("85 c9 75 02 41 49") * 32 + b"\xc3"
+        report = cfg_similarity(target, candidate)
+        assert report == {
+            "target_blocks": 64,
+            "candidate_blocks": 64,
+            "matched_blocks": 64,
+            "node_sim": 75.2,
+            "edge_sim": 100.0,
+            "overall": 87.6,
+        }
+        assert scalar_reads <= 65
+
+    def test_large_graph_peak_allocation(self) -> None:
+        target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
+        candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
+        cfg_similarity(target, candidate)
+        tracemalloc.start()
+        try:
+            report = cfg_similarity(target, candidate)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert report["matched_blocks"] == 512
+        assert peak < 6 * 1024**2  # measured 4.52 MiB with in-place normalization

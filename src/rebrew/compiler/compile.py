@@ -182,6 +182,7 @@ lazy from rebrew.utils import (
     path_is_relative_to,
     resolved_path,
     safe_shlex_split,
+    split_source_lines,
 )
 lazy from rebrew.workspace.config import config_path
 
@@ -2222,9 +2223,14 @@ def compile_to_obj(
 
 
 def preprocess_source(
-    cfg: ProjectConfig, source: Path, cflags: str, *, toolchain: str | None = None
+    cfg: ProjectConfig,
+    source: Path,
+    cflags: str,
+    *,
+    toolchain: str | None = None,
+    source_lines: list[int] | None = None,
 ) -> str:
-    """Expand one C source with its local compiler and keep its own file's lines."""
+    """Expand one C file, optionally appending original line numbers to *source_lines*."""
     from tempfile import TemporaryDirectory
 
     profile = toolchain or cfg.compiler_profile
@@ -2232,7 +2238,7 @@ def preprocess_source(
     if spec is None or spec.effective_arg_style not in {"msvc", "posix"} or recompile_url(cfg):
         raise ValueError("definition preprocessing requires a local MSVC or POSIX compiler")
     flag = "/P" if spec.effective_arg_style == "msvc" else "-E"
-    marker = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?[0-9]+[ \t]+"([^"]+)"')
+    marker = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?([0-9]+)[ \t]+"([^"]+)"')
     with TemporaryDirectory(prefix="rebrew-bind-source-") as directory:
         workdir = Path(directory)
         artifact, error = compile_to_obj(
@@ -2247,21 +2253,34 @@ def preprocess_source(
         if artifact is None:
             raise ValueError(error)
         text = Path(artifact).read_text(encoding="utf-8", errors="surrogateescape")
-        paths = {source.name, f"/work/{source.name}", (workdir / source.name).as_posix()}
+        paths = {
+            source.name,
+            source.as_posix(),
+            f"/work/{source.name}",
+            (workdir / source.name).as_posix(),
+        }
         own_lines = []
+        line_numbers = []
+        source_line = 0
         own_file = False
         found_source = False
-        for line in text.splitlines(keepends=True):
+        for line in split_source_lines(text, keepends=True):
             if match := marker.match(line):
-                spelling = match[1].replace("\\\\", "\\").replace("\\", "/").removeprefix("./")
+                source_line = int(match[1])
+                spelling = match[2].replace("\\\\", "\\").replace("\\", "/").removeprefix("./")
                 if spelling[:2].casefold() == "z:":
                     spelling = spelling[2:]
                 own_file = spelling in paths
                 found_source |= own_file
             elif own_file:
                 own_lines.append(line)
+                if source_lines is not None:
+                    line_numbers.append(source_line)
+                source_line += 1
         if not found_source:
             raise ValueError("compiler output has no line marker for the selected source")
+        if source_lines is not None:
+            source_lines.extend(line_numbers)
         return "".join(own_lines)
 
 

@@ -781,29 +781,27 @@ def cfg_similarity(
     nt = np.linalg.norm(mt, axis=1)
     nc = np.linalg.norm(mc, axis=1)
     denom = np.outer(nt, nc)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        sim_mat = np.where(denom > 0.0, (mt @ mc.T) / denom, 0.0)
-    sim_mat = np.clip(np.nan_to_num(sim_mat, nan=0.0, posinf=0.0, neginf=0.0), 0.0, 1.0)
+    sim_mat = mt @ mc.T
+    # A zero norm means an empty histogram, whose dot product is already zero.
+    np.divide(sim_mat, denom, out=sim_mat, where=denom > 0)
+    np.clip(sim_mat, 0.0, 1.0, out=sim_mat)
 
     sizes_t = [s for _, s, _ in tb]
     total_weights = sum(sizes_t)
-    matched_c: set[int] = set()
     match_map: dict[int, int] = {}
     score_weight = 0.0
     # Order target blocks by size (largest first) for a stable greedy.
     for ti in sorted(range(len(tb)), key=lambda i: -sizes_t[i]):
-        best_c, best_score = -1, 0.0
         row = sim_mat[ti]
-        for ci in range(len(cb)):
-            if ci in matched_c:
-                continue
-            s = float(row[ci])
-            if s > best_score:
-                best_score, best_c = s, ci
-        if best_c >= 0 and best_score > 0.0:
-            matched_c.add(best_c)
+        best_c = int(row.argmax())
+        best_score = float(row[best_c])
+        if best_score > 0.0:
             match_map[ti] = best_c
             score_weight += best_score * sizes_t[ti]
+            if len(match_map) == len(cb):
+                break
+            # Zero scores cannot win. argmax keeps the first candidate on ties.
+            sim_mat[:, best_c] = 0.0
 
     node_sim = score_weight / total_weights if total_weights else 0.0
 

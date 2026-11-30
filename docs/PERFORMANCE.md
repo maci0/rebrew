@@ -2,6 +2,657 @@
 
 Measurements of Rebrew hot paths, retained optimizations, and rejected experiments.
 
+## Twenty command and workload profiling rounds (2026-11-30)
+
+This pass used the working tree at `ce6d26a5`, including the earlier
+performance changes. All 245 registered routes, including the root, printed
+help and exited successfully in fresh processes with networking disabled.
+The [command ledger](PERFORMANCE_COMMANDS.tsv) covers every route. Of these,
+31 are group landing pages. Python monitoring recorded 6,053 completed calls
+to 200 distinct callback bodies during pytest. The remaining 14 completed
+successfully through the CLI on disposable local projects. Those fixtures
+included PE/COFF inputs, a locally built PDB, a source tree, inventory,
+metadata, and layout. Mutations ran in preview mode where available.
+The flag sweep counted 1,153 prospective compiles.
+
+Ledger medians cover time inside the Python callback under instrumentation.
+The pytest cases have different inputs, may call a callback directly and may
+use doubles. Thread CPU excludes subprocess and background-thread work.
+The CLI fixture rows use seven fresh processes after one discarded run.
+Use the ledger to locate paths to investigate. Use fixed-input benchmarks
+for speed comparisons.
+
+### Retained changes
+
+| Scenario | Before p50 / p95 | After p50 / p95 | Fixed-work check |
+| --- | ---: | ---: | --- |
+| Fresh CLI, `schema skills list` | 303.7 / 338.2 ms | 255.7 / 288.9 ms | Typer reflected 3 commands and 19 parameters, down from 212 and 1,275. |
+| Fresh CLI, `schema data list` | 308.0 / 346.5 ms | 261.4 / 305.6 ms | Both CLI outputs were byte-identical to baseline. All 245 project route filters matched the corresponding complete schema document. |
+| Recover structs across 300 C functions with 24 accesses each | 65.10 / 71.87 ms | 48.08 / 58.05 ms | Ordered evidence matched on all 300 inputs and on 900 additional complete, truncated and comment-mutated samples. |
+| Score 360 nonidentical compiled candidates | 52.43 / 54.33 ms | 46.65 / 47.52 ms | All five score columns matched in every paired run. Redundant difflib index builds fell from 356 to zero. |
+| Run the original schema contract tests | 1.407 s median, 1.364 to 1.517 s | 0.911 s median, 0.869 to 0.973 s | The read-only assertions share one generated JSON file per test session. Each test parses a private document. |
+
+These are elapsed measurements on a Ryzen 9 9950X, Linux 7.3.6, CPython
+3.15.2 (Clang 23.1.3), Typer 0.29.3, tree-sitter 0.27.0, RapidFuzz 3.14.6
+and pytest 9.2.0. The changes use the installed dependency floors. The
+installed packages had no recent release notes for comparing runtime upgrades.
+
+The CLI comparison alternated old and new source on CPU 12 for 21 measured
+pairs after two warm-ups, with warm filesystem caches. The full-schema
+control was 291.2 / 307.7 ms before and 286.0 / 331.3 ms after.
+In cProfile the filtered schema builder alone went from 101.4 to 3.8 ms.
+The optimization retains unnamed Typer registrations for inferred names and
+flattened plugins. It leaves the shared command tree intact.
+
+Struct timings used 31 alternating pairs after four warm-ups on CPU 10.
+Median process CPU fell from 64.99 to 47.91 ms. A native query selects
+evidence nodes in source order. Parse errors take the original traversal so
+incomplete decompiler output keeps its recovery behavior. On 1,000 unrelated
+statements plus one member access, median peak Python allocation fell from
+691,198 to 8,314 bytes across seven tracemalloc runs. The work gate allows
+eight candidates for this input, which yielded three.
+
+Scoring used 31 alternating pairs after four warm-ups on CPU 10 with one BLAS
+thread. Median process CPU fell from 52.34 to 46.56 ms. The scorer uses LCS
+matching blocks directly and counts a replacement once. The old benchmark
+digest was reproduced by restoring the historical difflib alignment in an
+isolated comparison. It differed from the already-shipped LCS result on the
+mnemonic column of 76 candidates. An independent opcode walk agreed with
+the shipped result on every column of all 360. The benchmark now pins that
+verified LCS result. Exhaustive short sequences and randomized edits still
+compare the new calculation with the previous opcode calculation. The two
+private matcher state and selection tests retired with the index they tested.
+
+The schema test comparison used seven fresh pytest processes after warm-up.
+The CLI invocation, malformed inputs and filtered-schema cases still run
+through the real dispatcher.
+
+### Round results
+
+CPU figures below are repeated-run medians unless marked otherwise. Grouped
+figures in one row belong to separate workloads and do not add up to a
+single end-to-end operation.
+
+| Round | Scenario | Observation |
+| ---: | --- | --- |
+| 1 | CLI route inventory and startup | All 245 help invocations succeeded. Each had one cold process and warm local files. |
+| 2 | Filtered and full machine schema | Removed reflection of unrelated named commands. See paired measurements above. |
+| 3 | Schema tests and full pytest | Focused median fell 35%. Full suite passed offline in 38.80 s with eight workers (16,810 passed, 60 skipped). That full run is a correctness check. |
+| 4 | Source evidence and struct recovery | Native selection removed a 73,182-node Python walk on valid fixtures. |
+| 5 | Source scans and dependency graph | 480 functions and 2,874 edges took 31.44 ms. Source-purpose lookup took 1.30 ms and annotation parsing took 0.53 ms on their own fixtures. |
+| 6 | Metadata cold parse and binding inventory | 7,200 stored rows took 33.43 ms to load and validate. The separate 500-source binding inventory took 21.23 ms. |
+| 7 | Catalog and coverage | Grid generation took 33.94 ms and registry construction 2.32 ms. |
+| 8 | Binary formats | Scanning 6,000 archive members took 18.30 ms. Checking 716 OMF relocations took 13.34 ms. |
+| 9 | Binary similarity and signatures | Aggregating 1,506,880 signature pairs took 22.73 ms. A 192-span search took 1.83 ms. |
+| 10 | Candidate scoring and mutations | Removed one redundant sequence index per nonidentical mnemonic pair. Mutation generation measured 6.75 ms on its own fixture. |
+| 11 | Structural comparison and near diagnosis | Structural diff took 45.25 ms, near diagnosis 17.10 ms and CFG comparison 4.59 ms. |
+| 12 | Status and todo | Ranking 19,173 items from 24,000 metadata rows took 82.69 ms. Status aggregation took 14.38 ms. |
+| 13 | Data and storage layout | Inventory of 12,000 globals took 30.94 ms. CLI replays covered literal auditing, ownership previews and layout convergence. |
+| 14 | Build and verify cache | Compile cache took 2.95 ms, verify cache 1.79 ms and cached verification 7.14 ms. Host and remote compiler service latency remain unmeasured. |
+| 15 | Dashboard mobile page append | With 4,040 rows already loaded, appending 500 took 636 / 993 ms elapsed p50/p95. The resulting table held 36,320 descendants. |
+| 16 | Dashboard scrolling and layout | Three jumps across 4,540 rows took 541 / 730 ms. The replay measured 205 / 394 ms of layout. Both browser rounds used current static assets, a 390 by 844 viewport, 4x throttling and 21 samples after three warm-ups. |
+| 17 | Worker dispatch and Go jobs | A 198-reference reply took 10.72 / 11.18 ms elapsed with its scan cache cleared, and 1.17 / 1.18 ms warm. The Go 1.27.4 trace-header benchmark used 18.81 ns/op median and zero allocations across five runs of 500,000 iterations. |
+| 18 | Static report generation and delivery | Rendering 6,335 functions took 28.83 ms elapsed median. Writing 26 pages with compressed variants took 516.34 ms median over nine runs. The first page was 66,428 bytes raw, 6,257 gzip and 4,470 Zstandard. |
+| 19 | Packaging and local builds | Normalizing the existing 6.93.1 wheel and sdist took 188.11 and 287.19 ms CPU respectively over five runs, producing identical bytes on repeat. An offline wheel and sdist build from current source took 0.784 s elapsed median over five incremental builds. |
+| 20 | Command bodies across the suite | All 214 distinct callbacks were observed. The largest cumulative time in mixed tests was `init` at 3.51 s across 91 calls, then `doctor` at 2.13 s across seven. These totals reflect the tests' workload and include child-process wait. |
+
+### Reproduce and guard
+
+Run from the project root with the existing development environment.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_clispec.py tests/test_struct_recover.py tests/test_perf10_matcher.py
+OPENBLAS_NUM_THREADS=1 .venv/bin/python tools/bench_perf10_matcher.py --json
+.venv/bin/python tools/bench_perf10_analysis.py --json
+.venv/bin/python tools/bench_hotpaths.py --json
+hyperfine --warmup 2 --runs 21 '.venv/bin/rebrew schema skills list'
+```
+
+The regression tests allow zero unrelated explicitly named commands to be
+reflected, at most eight selected syntax nodes on the fixed large fixture,
+and zero difflib indexes on a repetitive scoring input. Wall time is
+reported separately from these CI gates.
+
+The largest remaining measured costs are large-table layout and static report
+compression. A row-windowing change needs keyboard, focus, find-in-page and
+screen-reader checks on long tables. A compression change needs encoded size
+and reproducible artifact checks on the release workload. These local results
+do not cover hosted CI queueing, real devices, remote compiler execution,
+database round trips or live collaborator sessions.
+
+## Twenty follow-up rounds (2026-11-30)
+
+Two workloads improved. The dashboard still had the largest user-visible delay.
+These runs used the working tree at `ce6d26a5`, including the preceding ten
+rounds. Host and toolchain were Ryzen 9 9950X, Linux 7.3.6, CPython 3.15.2
+(Clang 23.1.3), NumPy 2.5.5, Capstone 5.0.9 and Chromium 158.0.8127.88.
+The fixes use APIs in the installed dependency floors. The installed NumPy
+and Capstone packages supplied no release notes for a cross-version comparison.
+
+### Measured changes
+
+Elapsed times are p50/p95 in milliseconds on CPU 10 with one BLAS thread.
+Signature runs used 41 samples after five warm-ups. Each of 192 inventory
+rows describes a distinct 32-byte span starting at 0x401000 in the checked-in
+worker PE fixture. These spans measure scan cost without assuming they are
+real function boundaries. CFG runs used 31 samples after five warm-ups.
+
+| Operation | Before | After | Work removed |
+| --- | ---: | ---: | --- |
+| Read one side of a binary similarity inventory | 4.71 / 4.74 | 1.30 / 1.32 | Binary loader lookups fell from 192 to 1 and path `lstat` calls from 1,920 to 10. |
+| Rank the ten closest spans to the first | 5.32 / 5.36 | 1.89 / 1.91 | Lookups fell from 193 to 2, including registry construction. Both scans eliminated 1,731 Capstone instruction copies. |
+| Compare two 512-block graphs | 10.42 / 10.68 | 5.08 / 5.14 | The greedy selection reads one winning scalar per target block. In-place normalization cut median peak traced allocation from 8,664,056 to 4,732,768 bytes over five runs. |
+| Compare two 64-block graphs | 0.426 / 0.429 | 0.330 / 0.333 | First-candidate tie order and edge mapping are preserved. |
+| Compare two 2-block graphs | 0.032 / 0.037 | 0.027 / 0.031 | Small-input control. |
+
+cProfile attributed 11.78 of 19.63 ms to self time in `cfg_similarity` on
+the large input. Changing greedy selection alone reached 5.64 ms wall p50.
+For signature search, lightweight decoding alone reached 4.38 ms wall p50.
+Reusing the parsed binary for the duration of one scan removed the remaining
+path lookups. Output digests matched for both signature workloads. All fields
+matched the previous implementation on 200 seeded pairs of unequal, repeated
+and disjoint instruction sequences as well as on the fixed graph workloads.
+
+### Round-by-round evidence
+
+Rounds 1 through 18 used `tools/bench_hotpaths.py` with a warm-up, median
+process CPU and a separate cProfile sample. The unit is milliseconds per
+whole fixture run. Batches have different sizes, so ranking their totals
+alone would misstate user impact.
+
+| Round and workload | Input | Runs | CPU median | Decision |
+| --- | --- | ---: | ---: | --- |
+| 1. Structural diff | 200 mutated pairs | 5 | 45.19 | Detailed diff, disassembly and sequence alignment lead. Keep the detailed report. Measure a real batch requesting both detailed and summary scores before sharing more work. |
+| 2. Catalog grid | One fixture CLI invocation | 5 | 33.71 | Option construction shows up in the CLI profile. Separate first-in-process construction from repeated CLI startup before changing registration. |
+| 3. Genetic matcher scoring | 400 candidates | 5 | 24.88 | Lightweight disassembly already leads. Keep instruction normalization and scoring fidelity. |
+| 4. Near-match diagnosis | 200 tiny pairs | 5 | 18.41 to 16.86 | Graph scoring showed up even on tiny inputs. Larger graph controls and the retained fix are above. |
+| 5. Status aggregation | 500 files | 5 | 15.10 | Source bindings and path construction lead. Keep per-file evidence. |
+| 6. Small binding inventory | 100 functions, 200 data rows | 7 | 9.67 | Path construction leads. |
+| 7. Larger binding inventory | 100 functions, 2,000 data rows | 7 | 9.29 | Ten times the data rows did not increase scan time in this fixture. |
+| 8. Cached verification | 500 sources | 5 | 7.45 | Header fingerprints and filesystem lookups establish whether results can be reused. |
+| 9. Metadata-only binding inventory | 100 functions, 2,000 data rows | 7 | 7.29 | Preserve the anchor-free path. |
+| 10. Mutation application | 200 attempts | 5 | 7.01 | AST validation and query matching lead. Keep grammar and scope checks. |
+| 11. Similarity matrix | 600 by 600 signatures | 5 | 4.77 | Histogram filling and pair scoring dominate. Investigate extraction separately in round 19. |
+| 12. Source binding parse and merge | 1,000 functions | 5 | 3.24 | Parsing and metadata application lead. Keep the existing merge. |
+| 13. Compiler object cache | 1,000 keys | 5 | 2.92 | SQLite lookups lead. No bulk consumer established. |
+| 14. Registry building | 2,000 entries | 5 | 2.16 | Entry construction leads. Keep validation. |
+| 15. Verification cache I/O | 500 entries | 10 | 1.77 | Entry reconstruction and serialization lead. |
+| 16. Source purposes | 100 reads | 7 | 1.30 | Path handling dominates an already cached read. |
+| 17. Source annotation parsing | 200 functions | 10 | 0.53 | Binding extraction and regex search lead. |
+| 18. Warm metadata loading | 500 entries | 10 | 0.36 | Keep isolated mutable return values. |
+| 19. Signature extraction and search | 192 spans | 41 | See elapsed times above | Reused one image per scan and decoded only the mnemonic data needed. |
+| 20. Dashboard page append and scrolling | 540 and 4,540 rendered rows | 25 and 11 | Browser elapsed time below | Kept row containment and collapsed borders. |
+
+The dashboard replay used a 390 by 844 viewport, 4x CPU throttling, local
+assets, fixture API responses and three warm-up navigations. Removing row
+containment shortened click-to-frame on the 40-to-540-row append from
+171.5/195.5 to 155.7/186.2 ms on the repeat run. With 4,040 rows already
+present, the next 500 took 520.5/685.0 ms with containment and 523.6/604.2 ms
+without it. Three scroll-to-row operations took 452.7/535.8 and 466.5/516.4 ms
+respectively. Separate borders also failed to improve the small append.
+All variants preserved the row count, address cell width and button focus.
+The next UI experiment should bound live row count and verify keyboard
+navigation, accessibility and scroll position across page boundaries.
+
+### Running the benchmarks and regression gates
+
+```sh
+.venv/bin/python tools/bench_hotpaths.py --bench cfg_blocks --bench signature_search --json
+.venv/bin/python -m pytest -q tests/test_cfg_ged.py tests/test_similar.py
+```
+
+The fixed gates allow at most one binary lookup per inventory scan, two for
+search, zero full-instruction decodes in the mnemonic test, and 65 scalar
+reads for a 64-block comparison. The 512-block peak allocation ceiling is
+6 MiB, about 33% above the measured peak. The old implementation failed all
+four gate tests. The offline suite passed 16,810 tests with 60 skipped. These measurements
+cover warm local CPU and a throttled browser replay. Live service latency,
+real device frame pacing, cold disk and CI queue time remain unmeasured.
+
+## Ten follow-up rounds (2026-11-30)
+
+This replay used the working tree at `ce6d26a5`, including the local changes
+described in the November 29 review. The host was a Ryzen 9 9950X running
+Linux 7.3.6, CPython 3.15.2 (Clang 23.1.3), NumPy 2.5.5, Chromium
+158.0.8127.88, Go 1.27.4, pytest 9.2.0 and hyperfine 2.0.0. Python and
+NumPy match the project's runtime floors at the minor version level.
+CPU 10 ran serial kernels with one BLAS thread. Browser replays used CPUs
+8, 9, 24 and 25, local assets, a debugging pipe and fixture responses.
+The following are local workload measurements. Paired figures are wall
+p50/p95 unless labeled CPU or range.
+
+| Round | Workload and measurement | Decision |
+| --- | --- | --- |
+| 1. Dashboard interaction | Append 500 rows after the first 40, Chromium at 4x CPU throttling, 31 navigations after three warm-ups. At 1280 px the frame marker was 118.8/135.5 ms. At 390 px it was 393.7/463.9 ms with 170.3 ms median layout. | Rejected fixed table layout. On the narrow replay it took 446.1/1006.7 ms and squeezed 92 px of address content into a 49 px cell. All 31 baseline narrow navigations recorded a long task. The frame marker includes layout and frame scheduling. |
+| 2. Coverage delivery | On a 6,335-row snapshot, in-process bootstrap took 0.078/0.083 ms and a module-filtered page took 0.314/0.323 ms (101 samples). Rendering 26 static index pages took 49.5/121.8 ms (41 samples). Writing the pages and 52 compressed sidecars took 878 ms median, range 739–1026 ms (nine runs). | Kept the handlers and compression policy. The module-key helper already caches normalization. A change to report encoding needs a transfer-size budget across page types. |
+| 3. Binary similarity | At 2,048 functions per side, the whole aggregate moved from 86.68/117.57 to 56.88/63.11 ms. Kernel peak traced allocation fell from 104,837,163 to 39,843,003 bytes, including the returned matrix. | Kept row-block postprocessing. Every paired report matched, including best-match ties, buckets and weights. |
+| 4. Catalog and compilation-unit gaps | Classifying 256 gaps with 2, 16, 64 or 256 pointer slots took 1.464/1.473 ms before and 0.145/0.147 ms after, 101 samples per side after seven warm-ups. cProfile counted 20,956 pointer decodes before and 248 pair decodes after. | Kept the two-slot probe. Existing prefix, alignment, endianness and section-boundary checks still decide eligibility. This fixture measures table-heavy input. Project-wide table frequency is unknown. |
+| 5. Matcher | Scoring 400 fixed-seed mutated candidates took 24.90 ms median process CPU over five runs after warm-up. Capstone disassembly was the largest self-time in cProfile. | Kept scoring fidelity. This replay excludes compiler queues and execution. |
+| 6. Status and source metadata | Aggregating 500 source files took 15.62 ms median CPU over five warm runs. Profiling recorded one source-binding lookup per file. | Kept the per-source checks. This fixture provides no evidence for another metadata cache. |
+| 7. Compiler object cache | Reading 1,000 prepopulated keys took 3.03 ms median CPU over five warm runs. The profile recorded 1,000 SQLite executions. | Kept the single-key interface. A bulk interface would need a caller that requests the keys together. |
+| 8. Workers | Python call-reference dispatch over a 129,350-byte PE returned the same 198 references in 19.05/21.14 ms with the scan cache cleared and 1.62/2.61 ms warm (41 samples each). Go served 1 MiB of output to an in-process writer in 44/97 µs with one worker and 47/896 µs with eight (median percentiles of three 512-request runs). | Kept cache and concurrency policy. The Go replay excludes socket transfer and concurrent durable writes. |
+| 9. CLI startup | Fresh `rebrew --help` processes took 238/259 ms. `--version` took 76/87 ms. Each had 31 measured invocations after three warm-ups on CPU 4. | Kept root help and plugin discovery. Version already mounts zero command components. |
+| 10. Developer feedback | Full serial pytest collection took 3.181 s median, range 3.078–3.261 s (seven fresh processes). The offline full run passed 16,806 tests and skipped 60. The longest test exercised the exec transport at 13.0 s in that run. | Kept the integration tests and PR signal. The suite run was a correctness check and cannot establish a feedback-time gain. |
+
+### Regression workloads
+
+The matrix benchmark used 120 mnemonic keys, 20 per signature, and single-threaded
+NumPy. In 31 alternating before/after pairs with four warm-up pairs, the
+2,048-function aggregate used 86.43/116.86 ms process CPU before and
+56.71/62.53 ms after. Single-row controls stayed near 0.057 ms for one candidate
+and 3.39 ms for 2,048 candidates. Separate 600-square and 2,048-square
+kernel runs produced byte-identical score arrays. The full result matrix
+still scales with the product of the function counts.
+
+The matrix gate compares every score against the existing arithmetic oracle
+and caps the count-agreement work at 131,072 cells per block on a fixed
+513-by-301 input. The old implementation processed all 154,413 cells at once.
+The gap gate caps decoded pointer data at eight bytes for a 256-slot
+x86 table. The old probe decoded 1,024 bytes. Both gates failed against the
+original sources and passed against the revised ones. A local check on
+CPython 3.15.0, 3.15.1 and 3.15.2 found that all three still paid for each
+extra decoded pointer.
+
+```sh
+.venv/bin/python -m pytest -q -n 0 \
+  tests/test_perf10_matcher.py::TestScoreMatrixParity \
+  tests/test_catalog_registry.py::TestIsJumpTable
+taskset -c 10 .venv/bin/python tools/bench_hotpaths.py \
+  --bench binary_similarity --bench ga_scoring --bench status_aggregation --bench compile_cache
+```
+
+The local replays and raw timing reports for this checkout are under
+`.scratch/perf-round10-nov30/`. `aggregate.py` runs the paired report
+comparison against the saved pre-change module. `check.py` measures the
+catalog and dashboard workloads. `matrix.py` records CPU, wall time,
+tracemalloc peak and the score digest. Production traces, physical mobile
+devices and hosted CI timings remain unmeasured in this pass.
+
+## Whole-repository review (2026-11-29)
+
+Baseline `ce6d26a5` (6.93.2). The host was a Ryzen 9 9950X with 16 cores,
+32 logical CPUs, 123 GiB RAM, Btrfs on NVMe and Linux 7.3.6-2-cachyos.
+The Python floor is 3.15. Tests used CPython 3.15.2 built with Clang 23.1.3,
+pytest 9.2.0, xdist 3.8.0, Bun 1.4.5, SQLite 3.53.1, Capstone 5.0.9 and
+LIEF 1.0.0. Packaging used uv 0.13.6, setuptools 84.2.1, zlib 1.3.2 and
+GNU Make 4.4.1. The Go module and CI both pin 1.27.4, which was installed.
+The native runner used GCC 16.2.1 and json-c 0.19. Browser replays used Chromium
+158.0.8127.88 and Node 26.13.1. The dashboard uses stdlib zstd 1.5.7.
+Profilers were cProfile, tracemalloc, perf 7.3.6-1 and Go pprof. Hyperfine
+2.0.0 measured fresh processes with the filesystem cache warm. CPU sets
+were 10–11 for serial replays, 8–11 for handler load, 8–9 and 24–25 for
+Chromium, 0–7 for pytest and 12–15 for Go and the four coverage shards.
+
+### Entry points and scale
+
+| Surface | Entry points and reviewed paths | Measurement or available evidence |
+| --- | --- | --- |
+| CLI and Python package | The `rebrew` console script mounts 36 root entries. `app/builtins.py` maps their domains and `app/plugin.py` composes installed plugins. This covers init, intake, binary and format inspection, source and metadata edits, library and data inventory, status and todo, build and verification, matching and proving, and synchronization. | Fresh help and version processes, 18 hot-path workloads, 13 source-scan workloads and the format, analysis, metadata and workflow benchmarks under `tools/`. Fixed inputs range from a two-function PE catalog to 24,000 todo rows and 12,000 globals. |
+| Dashboard and reports | `rebrew coverage serve` serves HTML, a deferred content-hashed client, a favicon and JSON for bootstrap, summaries, filters, pages, globals, sections, history and health. `rebrew coverage report` generates linked static pages and compressed sidecars. | In-process HTTP handler with 6,335 rows, the inventory scale recorded in `IDEAS-GUILD.md`. Chromium used the real static assets and controlled API responses. Generated report index rendered 6,335 rows onto 26 pages. |
+| Python worker | The exec and HTTP transports in `rebrew ops` share 47 operations. They stage local or remote inputs, dispatch analysis or child commands and validate bounded replies. | Local `call_references` dispatch on the 129,350-byte checked-in PE fixture. Exec and HTTP boundary coverage also ran in pytest. |
+| Go jobs service | `rebrew-jobs` startup and workspace digest, job admission, lifecycle and output routes, SSE, metrics and the job-scoped compiler mediator. | In-process health, receipt and capped output handler replay. Race suite exercises Unix sockets, the Docker double, cancellation and durable recovery. Windows is a build target. |
+| Compiler and external integrations | CMake and objdiff drivers, native unshare helper, compiler object and verdict caches, Docker and remote compile, Ghidra and BinSync, similarity and optional model seeding. | Local parser, scorer, cache and integration tests. Model request caps, usage accounting, coalescing and retries have local doubles. Earlier local compiler traces and Guild observations are recorded below. Live compiler queues, model latency and Ghidra startup were outside this replay. |
+| Developer and publication | `make test-one`, `make test`, `make coverage`, `make pr-check`, `make jobs-check`, wheel/sdist and provenance, the CLI contract, and the CI lint, pre-commit, Python, Go, package and toolchain-sync jobs. | Local collection, full suite, coverage shards, race suite and builds. Hosted step timings below come from previously recorded runs. |
+
+The repository ships a web dashboard, static reports, CLI and services. There
+is no native graphical app or client-side bundle pipeline. The sample scales
+are fixture sizes or historical observations. Production concurrency, device
+and network distributions, cache hit rates and hosted queue times are unknown.
+
+### Bottlenecks ranked by impact
+
+| Rank | Severity and confidence | Path and observed cost | Expected benefit and effort |
+| --- | --- | --- | --- |
+| 1 | High, confirmed | `coverage/dashboard_assets.py`, append 500 function rows after the first 40. Click to post-layout frame marker was 42.1 / 47.6 ms on desktop and 138.4 / 179.4 ms with 4× CPU throttling. Median layout was 13.4 / 57.0 ms respectively. Script took 0.71 / 3.79 ms. | A bounded live table could lower layout cost as the table grows. Medium to high effort because column widths, keyboard focus, find in page and accessibility need validation. |
+| 2 | High, confirmed locally | `tests/test_ops.py`, `tests/test_apply_candidate.py` and `tests/test_reanalysis_name_binding.py` used 46.0, 39.5 and 16.7 summed worker seconds. The longest collection was 6.31 s. Recent recorded hosted coverage took 143–191 s, and dependency install was 1–98 s. | Profile shared setup and child invocations before changing tiers. An install miss can dominate the PR path. Medium effort with the existing boundary tests kept. |
+| 3 | High, likely at project scale | `compiler/compile.py` and `verify` wait on compiler execution. The earlier local MSVC one-function replay measured 1,638 / 3,788 ms on misses and 359 / 727 ms on hits on a busy host. The current 400-candidate GA scoring replay used about 25 ms CPU for the full batch. | Measure cache reuse, startup and queue wait on an actual toolchain workload before changing scheduling. Gains depend on the miss rate and provider. Medium effort. |
+| 4 | Medium, confirmed | `coverage/report.py` wrote 26 report pages plus sidecars in 479 ms median (473–493 ms, nine runs). zstd level 19 took 460 of 478 ms on the profiled update. The first page was 66,428 B raw, 6,257 B gzip and 4,470 B zstd. | Compression effort is the likely lever. Measure sidecar sizes and cold delivery at each level on more than the index before choosing the tradeoff. Low to medium effort. |
+| 5 | Medium, confirmed | Fresh `rebrew --version`, `rebrew test --help`, `rebrew source register --help` and root help took 87 / 104, 154 / 195, 123 / 146 and 279 / 310 ms respectively, in 41 runs each after four warm-ups. CPU medians were 86, 152, 122 and 276 ms. Import profiling showed eager Rich Markdown work in the error-hook installation. | Startup is CPU-bound on this host. Deferring help-only work would require preserving text and JSON parse failures in Typer and plugin entry points. Medium effort. |
+| 6 | Medium, confirmed | First `/` and `/app.js` requests each prepared both encodings in `coverage/dashboard.py`. cProfile put 120 of 122 ms for 12 cold gzip replays in compression. | Retained a route-local fix with identical wire bytes. Low effort. |
+| 7 | Medium, confirmed | `tools/normalize_sdist.py`, repeated gzip input traversal and a whole decompressed tar buffer. The package build used 2.25 CPU-s median on a fresh source tree with a warm dependency cache. | Retained a forward input pass and streaming output. Low effort. |
+| 8 | Low locally, confirmed under replay load | `services/jobs/job.go`, eight concurrent receipt reads moved p95 from 32 to 435 µs, and 1 MiB outputs moved p95 from 99 to 994 µs. The five-batch mutex profile attributed 225 ms of aggregate contention to `Owner.Get`. | Preserve atomic receipts and ordering. The Go service owner can use a mixed update and read workload to decide whether shortening the lock is worthwhile. Medium effort. |
+
+Browser numbers are p50 / nearest-rank p95, 41 samples per throttle after
+three warm-ups, at 1280 × 900. The browser loaded static files through
+`file:` in a network namespace with API responses supplied in memory. There
+were two API calls after navigation and append, and the append left 540 rows
+and 4,320 descendants with keyboard focus on the button. Post-append heap
+was 2.02 / 2.99 MB desktop and 2.73 / 4.57 MB throttled. Chromium recorded a
+long task in all 41 throttled append runs. Desktop first contentful paint
+was 32 / 44 ms and the first 40 rows reached the frame marker in 30 / 38 ms.
+At 4× the figures were 60 / 84 ms and 88 / 109 ms. No compositor, GPU or
+field input-delay claim follows from this headless marker. The 16 ms budget
+is exceeded by the measured append. For the static report's first 250-row
+page, first contentful paint was 32 / 36 ms over 41 file navigations. It
+renders useful HTML directly, with no script required.
+
+The dashboard shell and deferred client total 53,487 B raw, 12,785 B gzip
+or 12,157 B zstd. Compressed entry assets fit the tested 13,600 B body budget
+with the header reserve. System fonts and the boot guard avoid external
+dependencies. The bootstrap response and page used 526 and 3,091 B with
+zstd on the handler fixture. Warm zstd handler time was 0.37 / 0.52 ms for
+bootstrap and 0.58 / 0.64 ms for append (61 samples each). Revalidation
+returned 304 with zero body at roughly 0.04 ms. Hash-keyed assets retain
+immutable caching, and other successful routes revalidate with the same
+`Vary`, content encoding and ETag rules. Keep-alive and connection limits
+are present in the handler. Actual RTT, connection reuse and a deployed
+cache's handling of the two encodings require HTTP traces.
+
+### Cleanup decisions
+
+| Candidate | Decision and coverage kept |
+| --- | --- |
+| Dashboard table, search and focus handling | Keep paging caps, abort and sequence guards, retry and loading states, and keyboard restoration. Existing Bun and browser replay covered row rendering and focus. A smaller page changes how much users get per action, and a windowed table needs an accessibility and find-in-page check. |
+| Python integration tests | Keep the real child deadlines, compiler, separate workspace, HTTP and durable metadata cases. Shared immutable inputs already use `tests/session_cache.py` with private copies for edits. The four serial coverage shards remain the CI coverage gate. |
+| Go test sleeps, SSE and durability | Keep event and wait guards plus real race tests. The replay showed mutex wait on reads. There is no evidence for weakening durability flushes, changing limits or shortening timeouts. |
+| Package build cycles and large shipped data | Keep the independent source-tree wheel, sdist-derived wheel, path and umask reproducibility, provenance and shipped templates/profile data. They cover distinct failures. The build-info target already avoids rebuilding a no-op. |
+| CI jobs, instrumentation and caches | Keep CLI contract, coverage floor, isolated dependency caches, artifact attestations and trace instrumentation. The locally timed phases do not establish savings from reordering or combining hosted jobs. |
+
+### Changes made and deterministic gates
+
+| Scenario | Before p50 / p95 | After p50 / p95 | Samples |
+| --- | --- | --- | --- |
+| Cold asset cache, HTML + JS, identity | 9.796 / 10.302 ms | 0.024 / 0.029 ms | 61 per side |
+| Cold asset cache, HTML + JS, gzip | 9.905 / 10.509 ms | 1.083 / 1.205 ms | 61 per side |
+| Cold asset cache, HTML + JS, zstd | 9.835 / 10.314 ms | 9.073 / 9.619 ms | 61 per side |
+| Warm asset cache, HTML + JS, gzip | 24.2 / 27.5 µs | 12.9 / 15.1 µs | 61 per side |
+| Sdist normalization, wall | 324.5 / 424.1 ms | 298.5 / 394.7 ms | 41 paired samples |
+| Sdist normalization, process CPU | 322.9 / 330.2 ms | 296.7 / 302.0 ms | 41 paired samples |
+
+The dashboard replays exclude sockets and clear only the static encoder
+caches before each cold sample. Both sides discard five warm-ups. Each side
+uses the same fixture and headers. The in-process HTML, script and favicon
+handler now calls only the negotiated encoder, and static responses reuse
+their existing UTF-8 bytes. The gate checks seven route and negotiation
+cases. The old path called two factories per request. The ceiling is one
+selected call and zero unselected calls, or zero calls for identity.
+Response payload tests assert encoding, wire size, decompression, boot guard,
+cache validation, 304 and HEAD behavior. The browser bundle itself is
+identical. The remaining first-zstd cost is its selected compressor.
+
+The normalized sdist fixture contains 482 members, 15,484,474 payload
+bytes and 3,377,894 compressed bytes. Each sample resets it to the same
+input, then calls `normalize` on CPU 11. The paired run alternates order
+after two warm-up pairs. CPU ranges were 316–334 ms before and 292–306 ms
+after. Peak traced allocation fell from 39.74 to 17.22 MB over three runs.
+Payloads are still retained for deterministic sorting. The saved tar stream
+now goes directly to gzip. Rebuilding the same distribution inputs under
+different paths and umasks reproduced the wheel, sdist and manifest byte for
+byte. `make verify-dist`, `make smoke-wheel` and `make sdist-check` passed,
+including the 413-member wheel comparison. A separate strace 7.3 pass
+counted 176 → 149 reads and 3 → 27 writes, including interpreter startup.
+The syscall summary accounted for under 6 ms on either side. The gain is
+mostly CPU and allocation work with the archive in the OS page cache.
+
+The archive gate uses two 1,120,000-byte files in reverse name order. It
+counts backwards gzip seeks and the largest write to gzip. The old code made
+two backwards seeks and one 2,242,560-byte write. The new code makes zero
+backwards seeks, and its largest write is 16,384 bytes. The gate allows zero
+backwards seeks and writes up to 64 KiB, which leaves room for future tar
+buffer changes. It verifies output order and payload bytes as well. Both
+gates use the host and tool versions above and assert work rather than time.
+
+```bash
+.venv/bin/python -m pytest -q -n 0 \
+  tests/test_dashboard.py -k 'handler_serves_precompressed_static'
+.venv/bin/python -m pytest -q -n 0 \
+  tests/test_normalize_sdist.py::TestNormalizeSdist::test_reads_payloads_forward_and_writes_in_chunks
+```
+
+### Developer feedback and remaining paths
+
+- The offline full suite ran three times after warm-up with `taskset -c 0-7
+  .venv/bin/python -m pytest -q -n 8 --dist worksteal --hypothesis-seed=481`.
+  Each final run passed 16,805 tests and skipped 60. Wall median was 51.27 s
+  (50.61–65.94 s), CPU median 260 s and retired user instructions median
+  2.182 trillion. Sum of setup, call and teardown was 31.7 / 394.0 / 7.3 s
+  in the phase-instrumented run. Per-test wall p50 / p95 was 0.88 / 90.7 ms.
+  The focused archive gate invocation took 0.44 / 0.50 s, and serial
+  collection took 3.14 / 3.59 s, 11 measured invocations each. Docker image
+  cases and live database dependencies were skipped in the offline replay.
+  The local CI-style `tools/coverage_shards.py --shards 4 --fail-under 85`
+  run passed at 89.986% (121,065 of 134,537 lines). The shards took
+  101–149 s, with 313 CPU-s across the runner and children. This single
+  run used SlipCover 1.1.0 and a different schedule from the xdist runs.
+  pytest itself had no retries configured. A baseline setup attempt placed
+  temporary projects under the checkout and let root discovery pick the
+  repository config. Its fixture edits were reversed and those samples
+  were discarded. A run overlapping code edits was discarded as well.
+- Go ran `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test -mod=readonly
+  -count=1 -race -json ./...` three times after warm-up. The two packages
+  overlapped for a median execution window of 4.13 s (3.95–4.99 s), with
+  1.94 CPU-s median and 105 test and subtest passes per run. The in-process
+  service replay used 512 calls per case in each of three runs, after 32
+  warm-ups, with one or eight workers and four logical CPUs. Telemetry
+  formatting ran with the log sink discarded. Receipt and output medians
+  with eight workers were about 9.5 and 42 µs. The concurrency owner needs
+  request mix and simultaneous durable updates to attribute field tail
+  latency. The reliability owner needs queue age, timeout and cancellation
+  traces before changing retry policy.
+- For a warmed tool cache, `UV_OFFLINE=1 make dist/rebrew.buildinfo` used
+  2.25 CPU-s for fresh source trees (2.21–2.40), 0.047 s for no-op
+  (0.044–0.047), and 2.25 s for a one-file edit (2.24–2.38). The Go
+  `go build -mod=readonly -o <private-path> ./cmd/rebrew-jobs` figures were
+  0.676, 0.085 and 0.406 CPU-s, three runs each. The initial empty Go build
+  cache took 21.3 CPU-s in one run. The native unshare helper built its
+  29,540-byte C input in 194 ms median (189–199 ms), reused a verified
+  helper in 0.79 ms and rebuilt after a one-comment edit in 193 ms
+  (187–198 ms). Each is nine runs after three warm-up rounds. Compare hosted queue and checkout,
+  cache restore status, `uv sync`, dependency bootstrap, instrumentation,
+  each shard and artifact upload from Actions timestamps before changing CI.
+- `call_references` took 11.20 / 12.09 ms with its result cache empty and
+  1.20 / 1.31 ms warm (41 samples each). The identical reply was 13,084 B
+  for 198 references. This excludes transport and the prior analysis.
+  The 24,000-row todo fixture took 129 ms CPU, the 7,200-record metadata
+  load took 56 ms CPU with parsed caches cleared, and the 12,000-global
+  inventory took 46 ms CPU (nine samples each). The database and cache
+  owners need query counts, transaction and lock waits, replica sizes and
+  warm/cold cache statistics from a representative large project before
+  schema or invalidation changes. No database or cache policy changed.
+- Report rendering alone took 29.6 / 79.4 ms for 26 pages over 41 runs.
+  The report owner can replay compression on real index, strings, imports
+  and graph distributions. The dashboard owner needs a scroll and append
+  trace at 390 px and on a lower-end device, with layout, paint, long-task,
+  focus and accessibility sinks, before changing table structure. A network
+  trace with validators, encoded byte counts and response start times would
+  test the first-flight estimate directly.
+- Provider and resource owners need cache hit and miss latency by compiler
+  backend, connection and fd counts, and provider queue versus execution
+  time. Model measurements need sanitized token counts, time to first
+  result, total latency, retry and billing records. The checked-in local
+  integration fixtures exercise those contracts without measuring provider
+  limits. Physical cold disk, production traffic and native Windows runtime
+  remain unverified.
+
+### Experiments declined
+
+- Short-circuiting verification-status normalization reduced a 36,000-pair
+  microbenchmark from 6.81 to 6.33 ms median. The representative 24,000-row
+  todo ranking median moved from 142.53 to 143.19 ms in 41 alternating pairs.
+  The output matched. The change was left out because the command kernel
+  gained no median improvement.
+- `tools/bench_perf10_matcher.py` rejected its heuristic-score digest on the
+  baseline (`dbbe8df…` observed, `9143d17…` expected). Its unvalidated timing
+  was excluded. The existing `bench_hotpaths.py` GA timing and scoring tests
+  still run. Refreshing the oracle needs an intentional scorer comparison,
+  including ranks and thresholds, before accepting the new digest.
+- On the 66,428-byte static report index, zstd level 15 used 5.56 ms median
+  CPU versus 17.61 ms at level 19, and added 54 encoded bytes (41 samples
+  each). At level 9 the figures were 0.19 ms and 587 extra bytes. Decoded
+  bytes matched. Kept the current compression setting pending the same
+  size comparison on strings, graphs, imports and different datasets.
+- The installed Go notes, Chrome package metadata and CPython 3.15 patch
+  sources offered no measured upgrade for these changes. CPython's gzip
+  and tar sources differ across the installed patches. The benchmark and
+  artifact checks use the project's pinned interpreter. No toolchain upgrade,
+  compression-level change, hosted CI edit or retry policy change was made.
+
+Local scripts and raw samples are under `.scratch/perf-review/`. Run the
+asset handler with `taskset -c 8-11 .venv/bin/python
+.scratch/perf-review/dashboard_replay.py` with `DASH_REPLAY_PROFILE` set to a
+scratch output path. `browser.py` exports the static fixture and `browser.mjs`
+drives `unshare -Urn taskset -c 8-9,24-25 node` over Chromium's debugging pipe.
+`normalize_bench.py` accepts two normalizer paths and the pinned
+`SOURCE_DATE_EPOCH`. The fixed-input archive gate above is self-contained.
+
+## Test suite speed and cleanup (2026-11-29)
+
+Both sides used the working tree based on `ce6d26a5`, including the earlier
+dashboard and packaging edits. The host was a Ryzen 9 9950X, Linux
+7.3.6-2-cachyos, CPython 3.15.2, pytest 9.2.0, xdist 3.8.0 and perf 7.3.6-1.
+The full measurement used eight workers on CPUs 0–7. Focused measurements
+used a single runner on CPU 10 (ops), 9 (filestore), or 11 (BinSync).
+The loopback-only namespace, private pytest temporary roots, offline
+dependency cache and fixed Hypothesis seed kept network and fixture inputs
+consistent. The Docker image and live PostgreSQL cases skipped. Perf counted
+user-space instructions and task-clock across the runner and its children.
+A pytest hook recorded worker collection and setup, call and teardown per
+node. The first run on each side was discarded.
+
+### Bottlenecks found
+
+| Rank | Confidence | Baseline and evidence |
+| --- | --- | --- |
+| 1 | Confirmed | `test_ops.py` took 37.25 summed worker seconds. The slowest individual test was scoped workspace isolation at 4.97 s. It launched eight intakes for four successful dispatches. `TestHttpTransport::test_analyse_then_function_ops` was 2.33 s, and the real exec analysis and disassembly test was 2.12 s. |
+| 2 | Confirmed | `test_apply_candidate.py` took 31.72 summed worker seconds. A serial replay of truncated, lost and repeatedly lost replies took 4.92 s wall and 2.39 CPU-s, medians of three invocations. These cases exercise child process startup, request retries and ledger outcomes over real loopback sockets. |
+| 3 | Confirmed | `test_reanalysis_name_binding.py` took 15.04 summed worker seconds. Its repair-and-rerun test was 2.56 s. Its existing read-only analysis fixture already builds once and supplies private writable copies. |
+| 4 | Confirmed | The BinSync process-group timeout test took 2.03 s. Strace showed a two-second poll whose only purpose was to wait for the test timeout. The separate filestore refusal matrix spent 1.47 s setting up a project whose path it never used. |
+| 5 | Likely hosted bottleneck | Earlier successful Actions runs recorded 143–191 s of coverage and 1–98 s for dependency installation. Hosted queue and bootstrap timings for this review are unavailable. Locally, `UV_NO_SYNC=1 make cli-contract` took 0.41 s median (0.39–0.43, seven samples). The earlier recorded hosted CLI contract took 14 s. |
+
+### Cleanup decisions and changes
+
+| Candidate | Decision and retained signal | Work gate |
+| --- | --- | --- |
+| Repeated fresh analysis captures in the workspace-isolation test | Reuse one real capture for identical inputs and deep-copy its result before each dispatch rewrites report paths. The four scoped project intakes, repeat into the same tenant, marker checks, evidence checks and default-scope refusal still run. | One capture cache miss. Strace measured eight → five intake launches for the fixed ops selection. |
+| Repeated HTTP refusal setup and duplicate unknown-op request | Parameterize the two auth failures on the existing read-only server fixture. Both are refused before acquiring a worker slot. Keep separate servers for the authenticated unknown-op and oversized-body cases. The unknown-op test now asserts status, error body and request ID together. | Six → three server starts in the serial selection. Seven tests retain the eight original tests' assertions. |
+| Filestore refusal matrix | Stage only the binary filestore for each case. All five key and digest refusals still exercise the actual fingerprint operation. | Two → zero intake launches in the focused matrix. |
+| BinSync fixed timeout | Trigger the real subprocess timeout after the grandchild signals it has started and published its PID identity. Keep the production group kill and exit checks. The utils integration test still exercises real deadline expiry. | The fixture asserts readiness before passing a zero budget to `communicate`. Strace observed the same process-group kill and no two-second deadline poll. |
+| Old marker, migration, and transport assertions | Keep the retired-marker rejection and older retained-input fixtures. They test current refusals and supported data. Keep the real HTTP and exec smoke cases and the disjoint-workspace tests. | Existing assertions and CI tiers. |
+| Optimization and flakiness candidates | Keep bounded positive deadlines where timeout behavior is the subject, the current work-stealing runner and independent coverage shards. The fixture changes above shorten waits and keep writable state private. Neither baseline nor final profile required a pytest retry. | Keep the 85% coverage floor. |
+
+Seven measured serial invocations per side after one warm-up used
+`pytest -q -n 0 -p phaseprobe --durations=20` with the selections below.
+Wall p50 / p95 comes from pytest. CPU and instructions are medians. The
+sample count makes p95 the maximum observed value.
+
+| Focused scenario | Before wall p50 / p95 | After wall p50 / p95 | CPU seconds before → after | Billion instructions before → after |
+| --- | --- | --- | --- | --- |
+| Scoped analysis and HTTP refusals | 9.65 / 10.40 s | 5.84 / 6.05 s | 6.12 → 4.41 | 59.38 → 38.07 |
+| Filestore refusal matrix | 1.63 / 1.80 s | 0.20 / 0.23 s | 1.84 → 0.63 | 17.43 → 5.24 |
+| BinSync timeout | 2.22 / 2.28 s | 0.24 / 0.27 s | 0.61 → 0.69 | 5.39 → 5.40 |
+
+Within the ops replay, the isolation test's median fell from 5.55 to
+3.73 s and summed HTTP case time fell from 4.09 to 1.94 s. BinSync's
+test body fell from 2.02 s to 0.018 s. The improvement in BinSync is
+waiting time. Its instruction count was effectively flat.
+
+### Deterministic gates
+
+Run from the repository root on Linux with strace 7.3. The counts are
+exact on the named serial selections. Five intakes are four scoped intakes
+plus one independent capture. Three servers are the read-only fixture and
+the two slot-taking tests. The fixture waits use only private files and
+loopback HTTP.
+
+```bash
+(
+set -eu
+scratch=$(mktemp -d)
+export PYTEST_DEBUG_TEMPROOT="$scratch" UV_OFFLINE=1 PIP_NO_INDEX=1
+wire='TestHttpTransport and (test_auth_refusals or test_get_is_refused or test_health_and_metrics or test_oversized_request_is_refused_before_reading_body or test_unknown_op_response_has_a_request_id)'
+strace --seccomp-bpf -ff -qq -s 500 -e signal=none -e trace=execve -o "$scratch/ops" \
+  .venv/bin/python -m pytest -q -n 0 tests/test_ops.py \
+  -k "test_analyse_same_binary_has_isolated_project_workspaces or ($wire)"
+test "$(rg --no-filename 'execve.*"rebrew.app.main", "intake".* = 0$' "$scratch"/ops.* | wc -l)" -eq 5
+test "$(rg --no-filename 'execve.*"rebrew.app.main", "ops", "serve".* = 0$' "$scratch"/ops.* | wc -l)" -eq 3
+strace --seccomp-bpf -ff -qq -s 500 -e signal=none -e trace=execve -o "$scratch/files" \
+  .venv/bin/python -m pytest -q -n 0 \
+  tests/test_ops.py::TestRefusals::test_stored_file_references
+test "$(rg --no-filename 'execve.*"rebrew.app.main", "intake".* = 0$' "$scratch"/files.* | wc -l)" -eq 0
+.venv/bin/python -m pytest -q -n 0 \
+  tests/test_binsync_init.py::TestRunGitProcessGroup::test_real_timeout_does_not_leave_the_child
+)
+```
+
+### Full suite and CI validation
+
+Three full pytest invocations per side after warm-up used:
+
+```bash
+taskset -c 0-7 .venv/bin/python -m pytest -q -n 8 --dist worksteal \
+  --hypothesis-seed=481 -p phaseprobe --durations=20
+```
+
+`phaseprobe.py` is the local phase recorder in the sample directory.
+The CPU count uses `perf stat -e task-clock:u,instructions:u`. Per-test
+percentiles include setup and teardown and are medians of the run
+percentiles. Phase durations sum across workers. Collection reports the
+longest worker.
+
+| Full-suite metric | Before | After |
+| --- | --- | --- |
+| Wall median (range) | 49.34 s (48.63–49.90) | 51.27 s (49.10–51.55) |
+| User CPU minutes, median | 4.20 | 4.33 |
+| Retired user instructions, billions | 2,179.16 | 2,166.29 |
+| Per-test p50 / p95 | 0.71 / 66.83 ms | 0.73 / 68.92 ms |
+| Setup / call / teardown, summed seconds | 24.50 / 305.05 / 6.88 | 24.02 / 315.03 / 5.46 |
+| Longest worker collection, median | 3.20 s | 3.25 s |
+| Passed / skipped | 16,805 / 60 | 16,804 / 60 |
+
+The ops module's summed median fell from 37.25 s to 34.18 s. The full-suite
+wall range overlapped and the median rose. Retired work fell by 0.59%.
+The initial after series shared the host with the coverage validations.
+Two additional pairs alternated in opposite order after those validations.
+The runner mounted the original two test files privately for each baseline
+run and set `PYTHONDONTWRITEBYTECODE=1` on both sides. Wall median was
+48.92 → 47.00 s (before 48.51–49.33, after 46.65–47.35). User CPU fell
+from 4.24 to 4.18 minutes, and instructions from 2,201.63 to 2,163.57
+billion. Per-test p50 stayed at 0.71 ms, while p95 moved from 64.34 to
+59.91 ms. Read the paired result as a local estimate from two runs per
+side. The focused counters are the stable regression measure.
+
+The four SlipCover 1.1.0 shards passed the 85% floor on both sides.
+Coverage was 89.9946% before and 89.9870% after. The byte-size partitioner
+moved 260 modules after the edits. An after run with the original
+membership passed at 89.9909%. The fixed-membership comparison lost seven
+hits across two concurrent cache paths and gained two elsewhere. In both
+comparisons, every previously executed line in the ops, BinSync git and
+process utility modules was still executed. Treat the coverage invocations
+as validation runs. The normal after run took 106 s and the original
+membership replay 109 s.
+
+The separate offline Go race suite passed three times after warm-up with
+Go 1.27.4. `go test -mod=readonly -count=1 -race -json ./...` took
+5.70 s wall (5.15–6.04) and 2.13 CPU-s median on four logical CPUs.
+The local CI pin, shard and worker-configuration tests passed 199 cases
+and skipped one. Ruff and the configured mypy gate passed.
+
+### Remaining hot paths and declined changes
+
+- Candidate verification still runs paid-compile accounting, child startup,
+  retry and refusal mapping end to end. The client-only table uses injected
+  clocks and transport doubles. Preserve the separate ledger case for a
+  child killed while a real request is in flight.
+- Reanalysis and real worker startup still dominate the longest tests.
+  Evaluate any shared fixture against repair, repeat intake, transport
+  serialization and cross-workspace isolation before reusing those outputs.
+- Collection and autouse cache/metadata guards protect the default edit-test
+  path and worker isolation. A serial `pytest -q -n 0 --collect-only` run
+  took 3.35 s median (3.31–3.41, three runs). cProfile attributed about
+  3.16 s of the 7.20 s instrumented run to constructing parametrized
+  test functions and 2.24 s to module collection. Historical duration-based shard
+  weighting predicted a 12% improvement but removed 3.4% of instructions
+  on the slowest shard. The byte-size partition and per-job uv caches
+  are still in place. The next hosted measurement needs queue timestamps,
+  cache restore outcomes, dependency setup and per-shard timings.
+- Keep positive production deadlines, real native tests, PR coverage and
+  all independently useful interface checks. Current data covers local
+  files and loopback. Hosted timing, Docker-dependent tests, PostgreSQL
+  integration, and timing at alternative worker counts remain unverified.
+
+Raw samples, phase records and local replay scripts are in
+`.scratch/test-speed/`.
+
 ## Test feedback latency (2026-11-27)
 
 The baseline was the working tree at `b30e6ae3` including local dashboard,

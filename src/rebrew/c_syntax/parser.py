@@ -2868,7 +2868,7 @@ def prototype_type_key(prototype: str) -> str | None:
     return None
 
 
-def function_signatures(source: str) -> dict[str, str]:
+def function_signatures(source: str, *, line: int | None = None) -> dict[str, str]:
     """``{name: signature}`` for every function definition in *source*.
 
     The signature is the original text from the definition's start to its
@@ -2876,11 +2876,13 @@ def function_signatures(source: str) -> dict[str, str]:
     runs folded to one space.  Calling conventions and ``__declspec`` are
     masked for the parse only, so definitions tree-sitter would otherwise
     bury in an ERROR node are found, and the text keeps them.  The first
-    definition of a name wins.
+    definition of a name wins. *line* restricts the result to definitions
+    starting at that 1-based line.
     """
-    cached = recall_source_value("function_signatures_memo", source)
-    if cached is not None:
-        return dict(cached)
+    if line is None:
+        cached = recall_source_value("function_signatures_memo", source)
+        if cached is not None:
+            return dict(cached)
     raw = source.encode("utf-8", errors="surrogateescape")
     found: dict[str, str] = {}
     for tree, parsed, _regions in _function_trees(source):
@@ -2888,6 +2890,8 @@ def function_signatures(source: str) -> dict[str, str]:
         while pending:
             node = pending.pop()
             if node.type == "function_definition":
+                if line is not None and node.start_point[0] + 1 != line:
+                    continue
                 declarator = node.child_by_field_name("declarator")
                 body = node.child_by_field_name("body")
                 name = find_function_name_in_node(declarator, parsed) if declarator else None
@@ -2898,7 +2902,8 @@ def function_signatures(source: str) -> dict[str, str]:
                     found[name] = " ".join(text.split())
                 continue
             pending.extend(reversed(node.named_children))
-    store_source_value("function_signatures_memo", source, tuple(found.items()))
+    if line is None:
+        store_source_value("function_signatures_memo", source, tuple(found.items()))
     return found
 
 

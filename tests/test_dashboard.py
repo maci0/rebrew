@@ -2759,10 +2759,10 @@ class TestEncodingNegotiation:
             is_index = path == "/"
             raw = dashboard_module._INDEX_HTML_BYTES if is_index else dashboard_module._APP_JS_BYTES
             zstd_blob = (
-                dashboard_module._index_html_zstd() if is_index else dashboard_module._app_js_zstd()
+                dashboard_module._index_html_zstd if is_index else dashboard_module._app_js_zstd
             )
             gzip_blob = (
-                dashboard_module._index_html_gzip() if is_index else dashboard_module._app_js_gzip()
+                dashboard_module._index_html_gzip if is_index else dashboard_module._app_js_gzip
             )
             body, encoding = _precompressed_static(
                 accept, zstd_blob=zstd_blob, gzip_blob=gzip_blob, raw=raw
@@ -3543,39 +3543,43 @@ class TestHostValidation:
         assert "renderHistory" in js
 
     @pytest.mark.parametrize(
-        ("path", "accept", "encoding", "blob_attr", "raw_attr"),
+        ("path", "accept", "encoding", "prefix", "raw_attr"),
         [
-            ("/", "gzip", "gzip", "_index_html_gzip", "_INDEX_HTML_BYTES"),
-            ("/", "zstd", "zstd", "_index_html_zstd", "_INDEX_HTML_BYTES"),
-            ("/app.js", "gzip", "gzip", "_app_js_gzip", "_APP_JS_BYTES"),
-            ("/app.js", "zstd", "zstd", "_app_js_zstd", "_APP_JS_BYTES"),
+            ("/", "gzip", "gzip", "_index_html", "_INDEX_HTML_BYTES"),
+            ("/", "gzip,zstd", "zstd", "_index_html", "_INDEX_HTML_BYTES"),
+            ("/app.js", "zstd;q=0.1,gzip;q=0.9", "gzip", "_app_js", "_APP_JS_BYTES"),
+            ("/app.js", "zstd", "zstd", "_app_js", "_APP_JS_BYTES"),
+            ("/app.js", "identity", None, "_app_js", "_APP_JS_BYTES"),
+            ("/favicon.svg", "gzip", "gzip", "_favicon", "_FAVICON_SVG_BYTES"),
+            ("/favicon.svg", "br,gzip;q=0,zstd;q=0", None, "_favicon", "_FAVICON_SVG_BYTES"),
         ],
     )
     def test_handler_serves_precompressed_static(
         self,
         dashboard: Dashboard,
+        monkeypatch: pytest.MonkeyPatch,
         path: str,
         accept: str,
-        encoding: str,
-        blob_attr: str,
+        encoding: str | None,
+        prefix: str,
         raw_attr: str,
     ) -> None:
-        """Static shell and /app.js are compressed once, on first use, not per request."""
+        """Only the selected asset encoding reaches its cached compressor."""
         import gzip
         from compression.zstd import decompress as zstd_decompress
+        from unittest.mock import Mock
 
         import rebrew.coverage.dashboard as dash
         from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
 
-        blob = getattr(dash, blob_attr)()
         raw_bytes = getattr(dash, raw_attr)
-        assert blob
-        assert len(blob) < len(raw_bytes)
-        if blob_attr.endswith("_zstd"):
-            gzip_attr = blob_attr.replace("_zstd", "_gzip")
-            gzip_blob = getattr(dash, gzip_attr)()
-            assert gzip_blob
-            assert len(blob) <= len(gzip_blob)
+        blob = getattr(dash, f"{prefix}_{encoding}")() if encoding else raw_bytes
+        factories = {}
+        for coding in ("gzip", "zstd"):
+            attr = f"{prefix}_{coding}"
+            factory = Mock(wraps=getattr(dash, attr))
+            monkeypatch.setattr(dash, attr, factory)
+            factories[coding] = factory
 
         handler = _Handler.__new__(_Handler)
         handler.headers = {
@@ -3600,13 +3604,15 @@ class TestHostValidation:
         handler.wfile = _FakeWFile()
         handler._respond("GET")
         raw = b"".join(written)
-        assert ("Content-Encoding", encoding) in sent
+        assert dict(sent).get("Content-Encoding") == encoding
         assert raw == blob
+        for coding, factory in factories.items():
+            assert factory.call_count == int(coding == encoding)
         if encoding == "gzip":
             assert gzip.decompress(raw) == raw_bytes
             # mtime=0: the body is a pure function of the uncompressed bytes.
             assert int.from_bytes(raw[4:8], "little") == 0
-        else:
+        elif encoding == "zstd":
             assert zstd_decompress(raw) == raw_bytes
 
     @pytest.mark.parametrize("control", ["\x1b", "\n", "\r", "\x7f", "\x9b"])

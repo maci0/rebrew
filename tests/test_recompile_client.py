@@ -1239,6 +1239,8 @@ class TestCompileViaRecompile:
         monkeypatch.setattr(compile_mod, "_recompile_clients", {})
         client = _patch(monkeypatch, httpx.Response(200, content=response))
 
+        waits: list[float] = []
+        monkeypatch.setattr("rebrew.compiler.recompile_client.time.sleep", waits.append)
         out, err = _compile_via_recompile(
             self._cfg(),
             tmp_path / "f.c",
@@ -1255,6 +1257,7 @@ class TestCompileViaRecompile:
         assert message in err
         assert not (tmp_path / "f.obj").exists()
         # An unreadable reply is resent under the same key, the default two times.
+        assert waits == [0.25, 0.5]
         assert client.calls == [("post", "http://svc/api/v1/compile")] * 3
 
     def test_missing_url_is_a_bug(self, tmp_path: Path) -> None:

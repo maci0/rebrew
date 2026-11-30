@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import os
 import stat
@@ -10,6 +11,10 @@ import sys
 import tarfile
 import zipfile
 from pathlib import Path
+
+import pytest
+
+from tools.normalize_sdist import normalize
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "normalize_sdist.py"
@@ -50,6 +55,49 @@ def _run(*paths: Path, epoch: str | None = str(EPOCH)) -> subprocess.CompletedPr
 
 
 class TestNormalizeSdist:
+    def test_reads_payloads_forward_and_writes_in_chunks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "unsorted.tar.gz"
+        payload = b"source\n" * 160_000
+        with tarfile.open(path, "w:gz") as archive:
+            for name in ("z.c", "a.c"):
+                member = tarfile.TarInfo(name)
+                member.size = len(payload)
+                archive.addfile(member, io.BytesIO(payload))
+
+        original_seek = gzip.GzipFile.seek
+        original_write = gzip.GzipFile.write
+        backward_seeks = 0
+        largest_write = 0
+
+        def count_seek(stream: gzip.GzipFile, offset: int, whence: int = os.SEEK_SET) -> int:
+            nonlocal backward_seeks
+            previous = original_seek(stream, 0, os.SEEK_CUR)
+            position = original_seek(stream, offset, whence)
+            backward_seeks += position < previous
+            return position
+
+        def count_write(stream: gzip.GzipFile, content: bytes) -> int:
+            nonlocal largest_write
+            largest_write = max(largest_write, len(content))
+            return original_write(stream, content)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(gzip.GzipFile, "seek", count_seek)
+            patch.setattr(gzip.GzipFile, "write", count_write)
+            normalize(path, EPOCH)
+
+        assert backward_seeks == 0
+        assert 0 < largest_write <= 64 * 1024
+        with tarfile.open(path, "r:gz") as archive:
+            assert archive.getnames() == ["a.c", "z.c"]
+            for member in archive:
+                contents = archive.extractfile(member)
+                assert contents is not None
+                with contents:
+                    assert contents.read() == payload
+
     def test_divergent_checkouts_yield_identical_bytes(self, tmp_path: Path) -> None:
         first, second = tmp_path / "one.tar.gz", tmp_path / "two.tar.gz"
         _write_sdist(first, mode=0o600, uid=1000, mtime=1, reverse=False)

@@ -1,5 +1,18 @@
 ## [Unreleased]
 
+### Fixed
+
+- `source binding rebind` uses the selected target's preprocessor to resolve conditional definitions and anchors the active body. (#66)
+- Metadata reads fall back to the configured TOML replica while SQLite's first schema transaction is pending. (#67)
+
+### Performance
+
+- Filtered CLI schemas skip unrelated command registrations. Struct recovery selects candidate expressions directly on valid C, and candidate scoring reuses LCS matching blocks.
+- Similarity searches reuse the parsed binary and decode mnemonics with fewer allocations. Near-match diagnosis compares control-flow graphs with fewer temporary arrays and scalar reads.
+- Whole-binary similarity scoring uses bounded temporary arrays. Catalog and compilation-unit gap classification stops after the two pointers that decide a jump-table match.
+- The coverage dashboard prepares only the negotiated compression format for static assets.
+- Source distribution normalization reads archive members in order and writes the normalized tar directly into gzip.
+
 ## [6.93.2] - 2026-11-29
 
 ### Added

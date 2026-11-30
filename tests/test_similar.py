@@ -1,11 +1,17 @@
 """Tests for the binary similarity search (`rebrew similarity function`)."""
 
+import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+import capstone
 import pytest
 
 import rebrew.compare.similar as similar_mod
+from rebrew.binary import similarity
+from rebrew.config import ProjectConfig
+from rebrew.formats import binary_loader
 
 # Hand-crafted 32-bit x86 blobs.
 _CALL_RET = b"\xe8\x00\x00\x00\x00\xc3"  # call +0; ret
@@ -23,7 +29,8 @@ class TestDisasmSignature:
         assert sig["branches"] == 0
 
     def test_call_and_branch_counts(self) -> None:
-        sig = similar_mod.disasm_signature(_CALL_RET, 0x1000, "CS_ARCH_X86", "CS_MODE_32")
+        with patch.object(capstone.Cs, "disasm", side_effect=AssertionError("full decode")):
+            sig = similar_mod.disasm_signature(_CALL_RET, 0x1000, "CS_ARCH_X86", "CS_MODE_32")
         assert sig is not None
         assert sig["calls"] == 1
         assert sig["histogram"]["ret"] == 1
@@ -101,9 +108,10 @@ class TestFindSimilar:
             "rebrew.catalog.build_function_registry",
             lambda funcs, cfg, ghidra, bin_path: registry,
         )
+        monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
         monkeypatch.setattr(
-            "rebrew.formats.binary_loader.extract_raw_bytes",
-            lambda binary, va, size: extract.get(va, b""),
+            "rebrew.formats.binary_loader.extract_bytes_at_va",
+            lambda binary, va, size, *, trim_padding: extract.get(va, b""),
         )
         cfg = type(
             "Cfg",
@@ -164,6 +172,16 @@ class TestFindSimilar:
 
 
 class TestFindSimilarEdgeCases:
+    def test_negative_query_size_precedes_binary_load(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run, _ = TestFindSimilar()._setup(monkeypatch, {})
+        with (
+            patch.object(binary_loader, "load_binary", side_effect=AssertionError("binary load")),
+            pytest.raises(ValueError, match="size must be non-negative"),
+        ):
+            run(size=-1)
+
     def test_query_extract_none_returns_empty(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Empty bytes → disasm_signature returns None → no results.
         run, _ = TestFindSimilar()._setup(monkeypatch, {0x1000: b""})
@@ -225,10 +243,32 @@ class TestFindSimilarEdgeCases:
 class TestDisasmSignatureIntConstants:
     def test_accepts_int_constants(self) -> None:
         """cfg.capstone_arch/capstone_mode return ints; Cs must accept them."""
-        import capstone
 
         sig = similar_mod.disasm_signature(
             _CALL_RET, 0x1000, capstone.CS_ARCH_X86, capstone.CS_MODE_32
         )
         assert sig is not None
         assert sig["calls"] == 1
+
+
+def test_inventory_loads_are_bounded(tmp_path: Path) -> None:
+    binary = Path(__file__).parent / "fixtures/coverage/reloc-worker-reference.exe"
+    listing = tmp_path / "function_structure.json"
+    rows = [{"va": 0x401000 + 32 * i, "size": 32, "name": f"row{i}"} for i in range(16)]
+    listing.write_text(json.dumps(rows))
+    cfg = ProjectConfig(
+        target_name="SERVER",
+        target_binary=binary,
+        reversed_dir=tmp_path,
+        root=tmp_path,
+        arch="x86_32",
+        module="SERVER",
+    )
+    with patch.object(binary_loader, "load_binary", wraps=binary_loader.load_binary) as loads:
+        side = similarity._load_side(binary, listing, "CS_ARCH_X86", "CS_MODE_32")
+        assert len(side) == len(rows) and all(r["signature"] for r in side)
+        assert loads.call_count <= 1
+        loads.reset_mock()
+        results = similar_mod.find_similar(cfg, 0x401000)
+        assert results and results[0]["name"].startswith("row")
+        assert loads.call_count <= 2  # registry extent checks and signature extraction

@@ -1,8 +1,9 @@
 """Ordered read failover, replicated writes and durable recovery contracts."""
 
 import json
+import sqlite3
 from concurrent.futures import ProcessPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,12 @@ import tomlkit
 from rebrew.config import load_config
 from rebrew.metadata.functions import get_entry, update_field
 from rebrew.metadata.replication import JOURNAL_PATH, MetadataConflictError
-from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError, SqliteStore
+from rebrew.metadata.sqlite import (
+    MetadataStorageError,
+    MetadataUnavailableError,
+    SqliteStore,
+    reading,
+)
 from rebrew.metadata.storage import backend_routes, metadata_store, project_metadata_stores
 from rebrew.metadata_transfer import reconcile_metadata
 
@@ -789,8 +795,9 @@ def test_rendered_state_parser_matches_tomllib() -> None:
         assert _parse_rendered(text.replace('content = ""', f"content = {invalid}")) is None
 
 
-def test_fresh_clone_without_the_database_reads_and_keeps_the_toml_replica(tmp_path: Path) -> None:
-    """A clone carries the git-tracked TOML but not the SQLite file; it must not read as empty.
+@pytest.mark.parametrize("initializing", [False, True])
+def test_fresh_clone_reads_and_keeps_the_toml_replica(tmp_path: Path, initializing: bool) -> None:
+    """Read tracked TOML while SQLite is missing or its first transaction is still open.
 
     An empty preferred backend is authoritative, so a never-created database
     used to answer every read with {} and the next write published a document
@@ -799,11 +806,20 @@ def test_fresh_clone_without_the_database_reads_and_keeps_the_toml_replica(tmp_p
     _project(tmp_path)
     update_field(tmp_path, 0x1000, "NOTE", "kept", "GAME")
     update_field(tmp_path, 0x2000, "NOTE", "also kept", "GAME")
-    (tmp_path / "rebrew-metadata.sqlite3").unlink()
+    database = tmp_path / "rebrew-metadata.sqlite3"
+    database.unlink()
     for state in (tmp_path / ".rebrew").glob("metadata-*"):
         state.unlink()
-    assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "kept"
-    update_field(tmp_path, 0x3000, "NOTE", "new", "GAME")
+    with reading():
+        if initializing:
+            with closing(sqlite3.connect(database)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                writer.execute("CREATE TABLE metadata_documents (content TEXT)")
+                writer.execute("PRAGMA user_version = 2")
+                assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "kept"
+        assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "kept"
+        update_field(tmp_path, 0x3000, "NOTE", "new", "GAME")
+        assert get_entry(tmp_path, 0x3000, "GAME")["note"] == "new"
     toml = _raw(tmp_path, "toml").read("test")
     assert {key: row["note"] for key, row in toml.items() if key != "format"} == {
         "GAME.0x00001000": "kept",

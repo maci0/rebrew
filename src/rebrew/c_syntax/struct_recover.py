@@ -53,10 +53,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cache
 lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
+lazy from tree_sitter import Language, Node, Query, QueryCursor, Tree
 
 from rebrew.cli import (
     TargetOption,
@@ -438,6 +440,35 @@ class ParseResult:
     anonymous: dict[str, StructEvidence] = field(default_factory=dict)
 
 
+@cache
+def _evidence_query(language: Language) -> Query:
+    return Query(
+        language,
+        """
+        [(declaration) (parameter_declaration) (cast_expression) (field_expression)
+         (pointer_expression) (binary_expression) (subscript_expression)] @evidence
+    """,
+    )
+
+
+def _evidence_nodes(tree: Tree) -> list[Node]:
+    root = tree.root_node
+    if not root.has_error:
+        nodes = QueryCursor(_evidence_query(tree.language)).captures(root).get("evidence", [])
+        # Outer expressions precede their operands when they share a starting byte.
+        return sorted(nodes, key=lambda n: (n.start_byte, -n.end_byte))
+
+    # Recovery nodes can occur inside broken literals. Preserve the subtree exclusions.
+    nodes = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.type not in ("comment", "string_literal", "char_literal"):
+            nodes.append(node)
+            stack.extend(reversed(node.named_children))
+    return nodes
+
+
 def parse_decomp_for_structs(
     text: str, max_offset: int = _MAX_MEMBER_OFFSET, *, cast_index: bool = True
 ) -> ParseResult:
@@ -473,14 +504,7 @@ def parse_decomp_for_structs(
         else:
             var_types[var] = t
 
-    nodes: list[Any] = []
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        if node.type in ("comment", "string_literal", "char_literal"):
-            continue
-        nodes.append(node)
-        stack.extend(reversed(node.named_children))
+    nodes = _evidence_nodes(tree)
 
     # Pass 1: collect pointer declarations and pointer casts to establish var_types.
     for node in nodes:
@@ -500,7 +524,9 @@ def parse_decomp_for_structs(
     def _bump(container: dict[str, StructEvidence], base: str, offset: int, width: int) -> None:
         if offset < 0 or offset >= max_offset:
             return
-        ent = container.setdefault(base, StructEvidence())
+        ent = container.get(base)
+        if ent is None:
+            ent = container[base] = StructEvidence()
         slots = ent.offsets.setdefault(offset, {})
         slots[width] = slots.get(width, 0) + 1
 

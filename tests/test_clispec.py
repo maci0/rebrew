@@ -7,6 +7,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from session_cache import build_once
 from typer.testing import CliRunner
 
 from rebrew.app.main import app
@@ -51,10 +52,8 @@ def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.Monke
     assert document["outcomes"][0]["code"] == 1
 
 
-def test_schema_declares_passthrough_output_kinds(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commands = _commands(_schema(tmp_path, monkeypatch))
+def test_schema_declares_passthrough_output_kinds(schema_document: dict) -> None:
+    commands = _commands(schema_document)
     assert commands["build driver"]["output_kind"] == "opaque"
     assert commands["build driver"]["media_type"] == "text/plain"
     assert commands["ops call"]["output_kind"] == "opaque"
@@ -65,10 +64,8 @@ def test_schema_declares_passthrough_output_kinds(
         assert "output_fields" not in commands[path]
 
 
-def test_schema_declares_every_runtime_error_kind(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    document = _schema(tmp_path, monkeypatch)
+def test_schema_declares_every_runtime_error_kind(schema_document: dict) -> None:
+    document = schema_document
     kinds = {error["kind"]: error["exit_code"] for error in document["errors"]}
     assert {
         "binding_conflict": 2,
@@ -82,10 +79,8 @@ def test_schema_declares_every_runtime_error_kind(
     assert quiet["description"] == "Cancel --verbose; leave logs at warning."
 
 
-def test_schema_declares_terminal_and_prompt_behavior(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commands = _commands(_schema(tmp_path, monkeypatch))
+def test_schema_declares_terminal_and_prompt_behavior(schema_document: dict) -> None:
+    commands = _commands(schema_document)
     assert commands["sync watch"]["requires_tty"] is True
     assert commands["init"]["x-rebrew-interaction"] == {
         "tty": "prompt",
@@ -94,10 +89,8 @@ def test_schema_declares_terminal_and_prompt_behavior(
     }
 
 
-def test_target_list_is_a_bounded_collection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    command = _commands(_schema(tmp_path, monkeypatch))["cfg target list"]
+def test_target_list_is_a_bounded_collection(schema_document: dict) -> None:
+    command = _commands(schema_document)["cfg target list"]
     assert command["cardinality"] == "bounded"
     assert {field["name"] for field in command["output_fields"]} == {
         "name",
@@ -107,10 +100,8 @@ def test_target_list_is_a_bounded_collection(
     }
 
 
-def test_schema_argument_types_match_typer_annotations(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commands = _commands(_schema(tmp_path, monkeypatch))
+def test_schema_argument_types_match_typer_annotations(schema_document: dict) -> None:
+    commands = _commands(schema_document)
     todo_args = {arg["name"]: arg for arg in commands["todo"]["args"]}
     assert todo_args["--offset"]["type"] == "integer"
     assert todo_args["--limit"]["type"] == "integer"
@@ -127,10 +118,8 @@ def test_schema_argument_types_match_typer_annotations(
     ]
 
 
-def test_todo_declares_offset_pagination_and_field_selection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    command = _commands(_schema(tmp_path, monkeypatch))["todo"]
+def test_todo_declares_offset_pagination_and_field_selection(schema_document: dict) -> None:
+    command = _commands(schema_document)["todo"]
     assert command["effects"] == "read_only"
     assert command["cardinality"] == "unbounded"
     assert command["pagination"] == {
@@ -146,7 +135,7 @@ def test_todo_declares_offset_pagination_and_field_selection(
     assert {"category", "va", "command", "mutations"} <= {
         field["name"] for field in command["output_fields"]
     }
-    functions = _commands(_schema(tmp_path, monkeypatch))["binary functions"]
+    functions = _commands(schema_document)["binary functions"]
     assert functions["cardinality"] == "unbounded"
     assert functions["pagination"] == command["pagination"]
     assert functions["fields_arg"] == "--fields"
@@ -190,10 +179,21 @@ def _commands(document: dict) -> dict[str, dict]:
     return {command["name"]: command for command in document["commands"]}
 
 
-def _schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    result = _invoke(["schema"], tmp_path, monkeypatch)
-    assert result.exit_code == 0, result.output
-    return cli_payload(result)
+@pytest.fixture(scope="module")
+def _schema_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    def build(directory: Path) -> None:
+        with pytest.MonkeyPatch.context() as mp:
+            result = _invoke(["schema"], directory, mp)
+        assert result.exit_code == 0, result.output
+        (directory / "schema.json").write_text(result.stdout, encoding="utf-8")
+
+    directory, _ = build_once(tmp_path_factory, "clispec-document", build)
+    return directory / "schema.json"
+
+
+@pytest.fixture
+def schema_document(_schema_path: Path) -> dict:
+    return json.loads(_schema_path.read_bytes())
 
 
 _WRITING = ("lint", "diff", "binary extract show", "binary asm show", "match solutions")
@@ -221,10 +221,8 @@ _HELP_WITHOUT_EM_DASH = (
 )
 
 
-def test_writers_are_classified_by_full_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commands = _commands(_schema(tmp_path, monkeypatch))
+def test_writers_are_classified_by_full_path(schema_document: dict) -> None:
+    commands = _commands(schema_document)
     for path in _WRITING:
         assert commands[path]["effects"] != "read_only", path
     for path in _SAME_LEAF_READERS:
@@ -239,10 +237,8 @@ def test_writers_are_classified_by_full_path(
     assert commands["types apply"]["effects"] == "idempotent"
 
 
-def test_negative_spellings_stay_on_the_same_parameter(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    commands = _commands(_schema(tmp_path, monkeypatch))
+def test_negative_spellings_stay_on_the_same_parameter(schema_document: dict) -> None:
+    commands = _commands(schema_document)
     for path, positive, negative in _NEGATIVES:
         args = commands[path]["args"]
         owned = [
@@ -259,8 +255,10 @@ def test_negative_spellings_stay_on_the_same_parameter(
         assert not any(item["name"] == negative for item in args)
 
 
-def test_json_is_a_command_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    document = _schema(tmp_path, monkeypatch)
+def test_json_is_a_command_argument(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, schema_document: dict
+) -> None:
+    document = schema_document
     assert "--json" not in {arg["name"] for arg in document["global_args"]}
     commands = _commands(document)
     skills = {arg["name"]: arg for arg in commands["skills list"]["args"]}
@@ -292,8 +290,8 @@ def test_json_is_a_command_argument(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert list(_commands(cli_payload(selected))) == ["skills list"]
 
 
-def test_lint_quiet_suppresses_warnings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    document = _schema(tmp_path, monkeypatch)
+def test_lint_quiet_suppresses_warnings(schema_document: dict) -> None:
+    document = schema_document
     global_quiet = next(arg for arg in document["global_args"] if arg["name"] == "--quiet")
     quiet = next(arg for arg in _commands(document)["lint"]["args"] if arg["name"] == "--quiet")
     assert quiet["short"] == "-q"
@@ -323,3 +321,34 @@ def test_json_failure_envelope_is_last_stderr_line(
     assert "no-such-skill" in error["message"]
     assert "hint" in error
     assert result.stdout.strip() == ""
+
+
+def test_filtered_schema_skips_sibling_commands() -> None:
+    from unittest.mock import patch
+
+    import typer
+
+    from rebrew.clispec import build_schema
+
+    root = typer.Typer()
+
+    @root.callback()
+    def group() -> None:
+        pass
+
+    @root.command("sibling")
+    def sibling() -> None:
+        pass
+
+    @root.command()
+    def inferred_name() -> None:
+        pass
+
+    full = build_schema(root)
+    expected = _commands(full)["inferred-name"]
+    with patch.object(
+        typer.main, "get_command_from_info", wraps=typer.main.get_command_from_info
+    ) as build:
+        assert build_schema(root, path="inferred-name")["commands"] == [expected]
+    reflected = [call.kwargs["command_info"].callback for call in build.call_args_list]
+    assert reflected == [inferred_name]

@@ -21,11 +21,13 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.c_syntax.parser import (
+    find_c_function_definitions,
     find_function_name_in_node,
     function_signatures,
     mask_msvc_syntax,
     mask_va_arg_types,
     parse_c_source,
+    prototype_type_key,
 )
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.binding_history import change_source_binding, validate_binding_history
@@ -36,7 +38,12 @@ lazy from rebrew.source.c_rename import ORDINARY_ROLES, ParsedSource, definition
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import RenameError
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import detect_source_encoding, preset_module_key, read_source_text
+lazy from rebrew.utils import (
+    detect_source_encoding,
+    preset_module_key,
+    read_source_text,
+    split_source_lines,
+)
 
 app = typer.Typer(
     help="Review and change source bindings while retaining native inventory and evidence.",
@@ -203,15 +210,40 @@ def _refuse_generated_name_of_another_function(cfg: ProjectConfig, va: int, name
         )
 
 
-def _replacement_type_key(identity: dict[str, Any] | None, source: Path | None) -> str | None:
-    """Type key of the replacement definition, or None when there is nothing to compare."""
-    from rebrew.c_syntax.parser import prototype_type_key
+def _anchor_replacement(
+    cfg: ProjectConfig, source: Path, text: str, module: str, va: int, name: str, line: int
+) -> str:
+    """Place the target's address at its selected definition."""
+    from rebrew.config import address_comments_for_file
+    from rebrew.metadata.anchors import address_comment, parse_address_anchors
 
-    if identity is None or source is None:
-        return None
-    text, _ = read_source_text(source)
-    signature = function_signatures(text).get(identity["name"])
-    return prototype_type_key(signature) if signature else None
+    syntax = address_comments_for_file(source, module=module, project_root=cfg.root)
+    module_key = preset_module_key(module)
+    anchors = [
+        anchor
+        for anchor in parse_address_anchors(text, syntax=syntax)
+        if anchor.kind == "FUNCTION" and preset_module_key(anchor.module) == module_key
+    ]
+    for anchor in anchors:
+        if anchor.definition_line == line and anchor.va != va:
+            raise ValueError(f"replacement definition already anchors {module}.0x{anchor.va:x}")
+    existing = [anchor for anchor in anchors if anchor.va == va]
+    if len(existing) == 1 and existing[0].definition_line == line and existing[0].name == name:
+        return text
+    # Remove older anchors for this address in this file, keeping line numbers
+    # stable until the selected anchor has been placed.
+    lines = split_source_lines(text, keepends=True)
+    for anchor in existing:
+        lines[anchor.line - 1] = ""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines.insert(line - 1, address_comment(module, va, syntax=syntax) + newline)
+    result = "".join(lines)
+    if not any(
+        anchor.module == module and anchor.va == va and anchor.name == name
+        for anchor in parse_address_anchors(result, syntax=syntax)
+    ):
+        raise ValueError("could not anchor the selected replacement definition")
+    return result
 
 
 def _refuse_conflicting_prototype(
@@ -222,8 +254,6 @@ def _refuse_conflicting_prototype(
     The name then already means another function in this target (a placeholder
     or a stale twin name); binding a definition to it breaks that caller.
     """
-    from rebrew.c_syntax.parser import prototype_type_key
-
     if name not in text:
         return
     tree, raw = parse_c_source(mask_msvc_syntax(text))
@@ -356,6 +386,11 @@ def _change(
     history = validate_binding_history(current.get("binding_history", []))
     identity = None
     inputs: dict[Path, str] = {}
+    selection_digest = None
+    anchor_line = None
+    new_key = None
+    replacement_text = ""
+    replacement_encoding = ""
 
     def pin(path: Path, parsed_text: str | None = None) -> None:
         raw = path.read_bytes()
@@ -363,21 +398,23 @@ def _change(
             text = raw.decode(detect_source_encoding(raw), errors="replace")
             if text != parsed_text or path.read_bytes() != raw:
                 raise ValueError(f"binding review input changed while parsing: {path}")
-        inputs[path.resolve()] = hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest()
+        if inputs.setdefault(path.resolve(), digest) != digest:
+            raise ValueError(f"binding review input changed while parsing: {path}")
 
     pin(cfg.target_binary)
     if source is not None:
         source = source.resolve()
         if not source.is_relative_to(cfg.root.resolve()):
             raise ValueError("replacement source must be inside the project")
-        text, _ = read_source_text(source)
+        replacement_text, replacement_encoding = read_source_text(source)
+        text = replacement_text
         name = name or str(
             current.get("name") or (history[-1]["previous"].get("name") if history else "")
         )
-        if not name or not has_unique_source_definition(text, name):
+        if not name:
             raise ValueError("replacement must contain one unambiguous definition; select --name")
         _refuse_generated_name_of_another_function(cfg, va, name)
-        pin(source, text)
         # Preserve library ancestry without accepting a new attribution by name.
         kind = str(
             current.get("kind")
@@ -390,11 +427,52 @@ def _change(
             kind = "FUNCTION"
         if kind != "LIBRARY" and not game_source:
             raise ValueError("replacement is outside the target/shared source discovery roots")
+        replacement_lines = {
+            line for candidate, line in find_c_function_definitions(text) if candidate == name
+        }
+        if len(replacement_lines) > 1 and "#" in text:
+            from rebrew.compiler.compile import preprocess_source
+            from rebrew.compiler.overrides import resolve_compile_overrides
+
+            config = cfg.root / "rebrew-project.toml"
+            pin(source, text)
+            if config.is_file():
+                pin(config)
+            toolchain, cflags = resolve_compile_overrides(
+                cfg, source.parent, current.get("toolchain"), current.get("cflags"), module
+            )
+            source_lines: list[int] = []
+            expanded = preprocess_source(
+                cfg, source, cflags, toolchain=toolchain, source_lines=source_lines
+            )
+            active = [
+                line
+                for candidate, line in find_c_function_definitions(expanded)
+                if candidate == name
+            ]
+            if len(active) != 1 or not has_unique_source_definition(expanded, name):
+                raise ValueError(
+                    f"target {module} must compile one unambiguous definition of {name!r}"
+                )
+            anchor_line = source_lines[active[0] - 1]
+            if anchor_line not in replacement_lines:
+                raise ValueError(f"cannot locate the target's definition of {name!r} in {source}")
+            selection_digest = hashlib.sha256(
+                expanded.encode("utf-8", errors="surrogateescape")
+            ).hexdigest()
+            text = expanded
+        elif not has_unique_source_definition(text, name):
+            raise ValueError("replacement must contain one unambiguous definition; select --name")
+        signature = function_signatures(text).get(name)
+        if not signature:
+            raise ValueError(f"cannot read the replacement signature of {name!r}")
+        pin(source, replacement_text)
+        new_key = prototype_type_key(signature)
         root = cfg.root if kind == "LIBRARY" else cfg.metadata_dir
         identity = {
             "file": identity_file(source, root),
             "name": name,
-            "symbol": symbol or derive_c_symbol(name, function_signatures(text)[name]),
+            "symbol": symbol or derive_c_symbol(name, signature),
             "kind": kind,
         }
         local = any(item.static for item in definitions(ParsedSource.parse(text), name))
@@ -425,7 +503,6 @@ def _change(
                     )
     old_name = str(current.get("name") or "")
     references = []
-    new_key = _replacement_type_key(identity, source)
     sources = list(iter_sources(cfg.reversed_dir, cfg))
     # A file bound only to another target declares that target's function; the
     # same placeholder name there is not this binding's caller. Only the
@@ -478,11 +555,10 @@ def _change(
     retarget_plan = None
     removed = None
     coordinated = None
-    file_changes = []
+    outputs: dict[Path, bytes] = {}
     watched: list[Path] = []
     paths: list[Path] = []
     if retarget_references:
-        from rebrew.metadata.coordinated import coordinated_inputs
         from rebrew.source.rename_ops import Selection, plan_rebound_references
 
         if identity is None or source is None:
@@ -494,32 +570,50 @@ def _change(
         removed = _obsolete_body(cfg, va, current, source)
         if removed is not None:
             retarget_plan.files = [c for c in retarget_plan.files if c.path.absolute() != removed]
-        paths = [change.path.absolute() for change in retarget_plan.files]
+        outputs.update(
+            (change.path.absolute(), change.new_text.encode(change.encoding))
+            for change in retarget_plan.files
+        )
+    if anchor_line is not None and source is not None and name is not None:
+        pending = outputs.get(source)
+        text = pending.decode(replacement_encoding) if pending is not None else replacement_text
+        anchored = _anchor_replacement(cfg, source, text, module, va, name, anchor_line)
+        if anchored != text:
+            outputs[source] = anchored.encode(replacement_encoding)
+    file_changes = [
+        {"file": identity_file(path, cfg.root), "action": "rewrite"} for path in outputs
+    ]
+    if retarget_plan is not None or outputs:
+        from rebrew.metadata.coordinated import coordinated_inputs
+
+        paths = list(outputs)
         if removed is not None:
             paths.append(removed)
-        watched = sorted({*inputs, *(Path(p) for p in retarget_plan.input_hashes)} - set(paths))
-        coordinated = coordinated_inputs(cfg.metadata_dir, paths, watched=watched)
-        file_changes = [
-            {"file": identity_file(change.path, cfg.root), "action": "rewrite"}
-            for change in retarget_plan.files
-        ]
-        if removed is not None:
             file_changes.append({"file": identity_file(removed, cfg.root), "action": "remove"})
+        rename_inputs = {Path(p) for p in retarget_plan.input_hashes} if retarget_plan else set()
+        watched = sorted(({*inputs} | rename_inputs) - set(paths))
+        coordinated = coordinated_inputs(cfg.metadata_dir, paths, watched=watched)
+        for path, pinned in inputs.items():
+            if coordinated.get(str(path)) != pinned:
+                raise ValueError(f"binding review input changed: {path}")
     digest_inputs = {str(path): digest for path, digest in inputs.items()}
     digest_inputs["metadata"] = preview["input_digest"]
-    if retarget_plan is not None:
+    if selection_digest is not None:
+        digest_inputs["selection"] = json.dumps([anchor_line, selection_digest])
+    if coordinated is not None:
         digest_inputs["binding"] = json.dumps(
             {"identity": identity, "reason": reason}, sort_keys=True
         )
-        digest_inputs["retarget"] = retarget_plan.input_digest
         digest_inputs["coordinated"] = json.dumps(coordinated, sort_keys=True)
         digest_inputs["file_changes"] = json.dumps(file_changes, sort_keys=True)
+    if retarget_plan is not None:
+        digest_inputs["retarget"] = retarget_plan.input_digest
     digest = hashlib.sha256(json.dumps(digest_inputs, sort_keys=True).encode()).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("binding review inputs changed; review a new preview")
     if dry_run:
         result = preview
-    elif retarget_plan is not None and coordinated is not None:
+    elif coordinated is not None:
         from rebrew.metadata.coordinated import coordinated_transaction, path_identity_digest
         from rebrew.metadata.source_provenance import rename_source_provenance
         from rebrew.metadata.storage import input_digest, managed_metadata_filenames
@@ -528,6 +622,10 @@ def _change(
 
         discovered = {p.resolve() for p in iter_sources_and_headers(cfg.reversed_dir, cfg)}
         expected_discovery = discovered - ({removed.resolve()} if removed else set())
+
+        def validate() -> None:
+            if retarget_plan is not None:
+                check_rename_inputs(cfg, retarget_plan)
 
         def validate_after() -> None:
             for path in watched:
@@ -549,13 +647,13 @@ def _change(
             paths,
             expected_inputs=coordinated,
             watched=watched,
-            validate=lambda: check_rename_inputs(cfg, retarget_plan),
+            validate=validate,
             validate_after=validate_after,
             allow_unconfigured=True,
             extra_suffixes=frozenset({".rsp"}),
         ) as staged:
-            for change in retarget_plan.files:
-                staged.publish(change.path, change.new_text.encode(change.encoding))
+            for path, content in outputs.items():
+                staged.publish(path, content)
             result = change_source_binding(
                 cfg.metadata_dir,
                 module,
@@ -565,11 +663,12 @@ def _change(
                 expected_digest=preview["input_digest"],
                 project_root=cfg.root,
             )
-            rename_source_provenance(
-                cfg.metadata_dir,
-                {c.path: (c.old_text, c.new_text) for c in retarget_plan.files},
-                symbol_rename=(retarget_plan.old_name, retarget_plan.new_name),
-            )
+            if retarget_plan is not None:
+                rename_source_provenance(
+                    cfg.metadata_dir,
+                    {c.path: (c.old_text, c.new_text) for c in retarget_plan.files},
+                    symbol_rename=(retarget_plan.old_name, retarget_plan.new_name),
+                )
     else:
         result = change_source_binding(
             cfg.metadata_dir,

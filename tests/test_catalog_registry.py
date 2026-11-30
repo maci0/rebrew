@@ -1,6 +1,7 @@
 """Tests for catalog/registry.py size resolution and entry factories."""
 
 import struct
+from unittest.mock import patch
 
 from rebrew.catalog.registry import (
     _resolve_canonical_size,
@@ -136,6 +137,14 @@ class TestIsJumpTable:
     def test_pointers_into_text(self) -> None:
         data = b"".join(struct.pack("<I", 0x1000 + i * 4) for i in range(4))
         assert is_jump_table(data, 0x1000, 0x1000) is True
+
+    def test_long_table_reads_only_the_deciding_pair(self) -> None:
+        pointer = struct.pack("<I", 0x1000)
+        table = b"\x8b\xff" + pointer * 255 + bytes(4)
+        with patch.object(struct, "unpack_from", wraps=struct.unpack_from) as decode:
+            assert is_jump_table(table, 0x1000, 0x1000)
+        assert sum(struct.calcsize(call.args[0]) for call in decode.call_args_list) <= 8
+        assert not is_jump_table(pointer + bytes(4) + pointer * 254, 0x1000, 0x1000)
 
     def test_non_pointer_bytes(self) -> None:
         assert is_jump_table(b"\x01\x02\x03\x04\x05\x06\x07\x08", 0x1000, 0x1000) is False

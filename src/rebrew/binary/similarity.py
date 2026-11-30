@@ -69,6 +69,9 @@ _SCORE_NOISE_DECIMALS = 6
 _COUNT_TABLE_MIN_CELLS = 10_000
 _COUNT_TABLE_MIN_REUSE = 8
 
+# Bound pairwise scratch to 1 MiB per float64 array, or one row for very wide inputs.
+_SCORE_BLOCK_CELLS = 128 * 1024
+
 
 def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Element-wise min/max ratio matching :func:`rebrew.compare.similar._ratio`.
@@ -122,28 +125,28 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     # In place from here: each N×M temporary is megabytes at ~2000 functions.
     # Rows with a zero norm have an all-zero product row, so skipping their
     # division leaves the 0.0 cosine the masked divide used to write.
-    cos = ha @ hb.T
-    norms = np.multiply.outer(na, nb)
-    np.divide(cos, norms, out=cos, where=norms > 0)
-    np.clip(cos, 0.0, 1.0, out=cos)
-
-    # Rounded only far enough to drop the float noise of the weighted sum
-    # (an identical pair weighs 99.99999999999999).  The caller picks the
-    # argmax and applies exact threshold buckets, so rounding to display
-    # precision here would tie near-equal candidates and move a score across
-    # a bucket edge: a true 94.96 becomes 95.0 and reports as
-    # ">= 95 (near-identical)".  Display rounds at the JSON/console layer.
-    # The operation order matches 0.6 * cos * 100 + 0.2 * r_calls * 100 +
-    # 0.2 * r_branches * 100 exactly, so the floats are unchanged.
-    cos *= 0.6
-    cos *= 100.0
-    for key in ("calls", "branches"):
-        cos += _count_agreement(
+    cos: np.ndarray = ha @ hb.T
+    counts = [
+        (
             np.array([s[key] for s in sigs_a], dtype=float),
             np.array([s[key] for s in sigs_b], dtype=float),
         )
-    scores: np.ndarray = np.round(cos, _SCORE_NOISE_DECIMALS, out=cos)
-    return scores
+        for key in ("calls", "branches")
+    ]
+    rows_per_block = max(1, _SCORE_BLOCK_CELLS // len(sigs_b))
+    for start in range(0, len(sigs_a), rows_per_block):
+        rows = slice(start, start + rows_per_block)
+        block = cos[rows]
+        norms = np.multiply.outer(na[rows], nb)
+        np.divide(block, norms, out=block, where=norms > 0)
+        np.clip(block, 0.0, 1.0, out=block)
+        # Preserve operation order and rounding at the report's threshold edges.
+        block *= 0.6
+        block *= 100.0
+        for left, right in counts:
+            block += _count_agreement(left[rows], right)
+        np.round(block, _SCORE_NOISE_DECIMALS, out=block)
+    return cos
 
 
 def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -274,7 +277,7 @@ def _load_side(
 ) -> list[dict[str, Any]]:
     """Load ``{va, size, name, signature}`` records for one binary."""
     from rebrew.catalog import load_function_structure
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     funcs: list[dict[str, Any]] = (
         [
@@ -286,6 +289,7 @@ def _load_side(
     )
     out: list[dict[str, Any]] = []
     skipped: list[int] = []
+    image = None
     for f in funcs:
         va = f.get("va")
         size = int(f.get("size", 0) or 0)
@@ -294,7 +298,9 @@ def _load_side(
         if not isinstance(va, int) or va < 0 or size <= 0:
             continue
         try:
-            code = extract_raw_bytes(binary, va, size)
+            if image is None:
+                image = load_binary(binary)
+            code = extract_bytes_at_va(image, va, size, trim_padding=False)
         except Exception as exc:  # one bad function must not kill the report
             skipped.append(va)
             log.debug("skipped function at %#x: %s", va, exc)

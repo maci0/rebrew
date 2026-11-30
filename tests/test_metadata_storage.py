@@ -195,6 +195,8 @@ class TestBackendContract:
             connection.execute("INSERT INTO important VALUES ('keep')")
         store = metadata_store(tmp_path / "rebrew-data.toml", backend="sqlite", root=tmp_path)
         with pytest.raises(MetadataStorageError, match="not a Rebrew"):
+            store.read("test")
+        with pytest.raises(MetadataStorageError, match="not a Rebrew"):
             store.write({"format": 2}, "test")
         with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
             assert connection.execute("SELECT value FROM important").fetchone() == ("keep",)
@@ -360,6 +362,7 @@ class TestReadingSession:
 
         def traced(self: SqliteStore) -> sqlite3.Connection:
             connection = open_reader(self)
+            assert connection is not None
 
             def trace(sql: str) -> None:
                 if sql.startswith("SELECT path, content FROM metadata_documents"):

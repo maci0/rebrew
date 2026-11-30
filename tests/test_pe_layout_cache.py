@@ -4,49 +4,14 @@ import json
 import os
 import subprocess
 import sys
-lazy from pathlib import Path
+from pathlib import Path
 
 import pytest
 from bin_util import make_pe
 
-_WORKER = """\
-from dataclasses import asdict
-import importlib.metadata
-import json
-from pathlib import Path
-import sys
-
-import rebrew
-from rebrew.formats.binary_loader import cache_pe_layouts, load_binary
-
-path, override = sys.argv[1:]
-fmt = "auto"
-if override == "lief":
-    installed_version = importlib.metadata.version
-    importlib.metadata.version = (
-        lambda name: "999.0" if name == "lief" else installed_version(name)
-    )
-elif override == "rebrew":
-    rebrew.__version__ = "999.0"
-elif override == "format":
-    fmt = "pe"
-elif override == "extractor":
-    # A development install keeps its release number when the extractor changes.
-    from rebrew.formats import binary_loader
-
-    edited = Path(path).with_name("binary_loader.py")
-    edited.write_bytes(Path(binary_loader.__file__).read_bytes() + b"\\n# edited\\n")
-    binary_loader.__file__ = str(edited)
-with cache_pe_layouts():
-    info = asdict(load_binary(Path(path), fmt))
-info = {name: value for name, value in info.items() if not name.startswith("_")}
-print(json.dumps(["lief" in sys.modules, info], default=str))
-"""
-
 
 def _load(tmp_path: Path, binary: Path, override: str = "") -> tuple[bool, dict[str, object]]:
-    script = tmp_path / "read_pe.py"
-    script.write_text(_WORKER, encoding="utf-8")
+    script = Path(__file__).with_name("pe_layout_worker.py")
     proc = subprocess.run(
         [sys.executable, str(script), str(binary), override],
         env={**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache")},
@@ -72,6 +37,17 @@ def _write_binary(path: Path, *, text_va: int = 0x1000) -> Path:
     return path
 
 
+@pytest.fixture
+def primed_pe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict[str, object]]:
+    from pe_layout_worker import read_layout
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    binary = _write_binary(tmp_path / "fixture.exe")
+    before = json.loads(json.dumps(read_layout(binary), default=str))
+    assert len(list((tmp_path / "cache" / "rebrew" / "pe-layout").iterdir())) == 1
+    return binary, before
+
+
 class TestPeLayoutCache:
     def test_cross_process_hit_preserves_pe_facts_without_importing_lief(
         self, tmp_path: Path
@@ -86,10 +62,11 @@ class TestPeLayoutCache:
         assert _load(tmp_path, binary) == (False, before)
 
     @pytest.mark.parametrize("change", ["edit", "preserve-mtime", "replace"])
-    def test_changed_content_reparses(self, tmp_path: Path, change: str) -> None:
-        binary = _write_binary(tmp_path / "fixture.exe")
+    def test_changed_content_reparses(
+        self, tmp_path: Path, change: str, primed_pe: tuple[Path, dict[str, object]]
+    ) -> None:
+        binary, _ = primed_pe
         before = binary.stat()
-        assert _load(tmp_path, binary)[0]
 
         if change == "replace":
             _write_binary(tmp_path / "replacement.exe", text_va=0x3000).replace(binary)
@@ -107,17 +84,17 @@ class TestPeLayoutCache:
         assert info["text_va"] == 0x403000
 
     @pytest.mark.parametrize("override", ["lief", "rebrew", "extractor", "format"])
-    def test_changed_parser_identity_reparses(self, tmp_path: Path, override: str) -> None:
-        binary = _write_binary(tmp_path / "fixture.exe")
-        imported, before = _load(tmp_path, binary)
-        assert imported
+    def test_changed_parser_identity_reparses(
+        self, tmp_path: Path, override: str, primed_pe: tuple[Path, dict[str, object]]
+    ) -> None:
+        binary, before = primed_pe
         assert _load(tmp_path, binary, override) == (True, before)
 
     @pytest.mark.parametrize("damage", ["truncate", "valid-json-change"])
-    def test_damaged_entry_reparses(self, tmp_path: Path, damage: str) -> None:
-        binary = _write_binary(tmp_path / "fixture.exe")
-        imported, before = _load(tmp_path, binary)
-        assert imported
+    def test_damaged_entry_reparses(
+        self, tmp_path: Path, damage: str, primed_pe: tuple[Path, dict[str, object]]
+    ) -> None:
+        binary, before = primed_pe
         (entry,) = (tmp_path / "cache" / "rebrew" / "pe-layout").iterdir()
         data = entry.read_bytes()
         if damage == "truncate":

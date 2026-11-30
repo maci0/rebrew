@@ -162,28 +162,24 @@ from unittest.mock import patch
 from rebrew.compiler import cache
 
 root = Path(sys.argv[1])
-mode = sys.argv[2]
-source = sys.argv[3]
+source = sys.argv[2]
 dirs = [str(root / "early"), str(root / "late")]
 with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closure) as scan:
-    if mode == "fresh":
+    with cache.include_closure_cache(root / "closures.json"):
         print(cache.header_dependency_hash(source, None, dirs))
-    else:
-        with cache.include_closure_cache(root / "closures.json"):
-            print(cache.header_dependency_hash(source, None, dirs))
     print(scan.call_count)
 """
         )
 
-        def run(mode: str) -> tuple[str, int]:
+        def run() -> tuple[str, int]:
             digest, scans = subprocess.check_output(
-                [sys.executable, str(script), str(tmp_path), mode, source], text=True
+                [sys.executable, str(script), str(tmp_path), source], text=True
             ).splitlines()
             return digest, int(scans)
 
-        before, scans = run("write")
+        before, scans = run()
         assert scans == 2
-        assert run("hit") == (before, 0)
+        assert run() == (before, 0)
         directory = {
             "shadow": early,
             "rename": late.parent,
@@ -226,8 +222,13 @@ with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closur
             (tmp_path / "optional.h").write_text("int escaped;\n")
         os.utime(directory, ns=(original.st_atime_ns, original.st_mtime_ns))
 
-        after, scans = run("fresh")
-        assert scans == 2
+        from unittest.mock import patch
+
+        with patch.object(cache, "scan_include_closure", wraps=cache.scan_include_closure) as scan:
+            after = cache.header_dependency_hash(
+                source, None, [str(tmp_path / "early"), str(tmp_path / "late")]
+            )
+        assert scan.call_count == 2
         assert after != before
-        assert run("changed") == (after, 2)
-        assert run("hit") == (after, 0)
+        assert run() == (after, 2)
+        assert run() == (after, 0)

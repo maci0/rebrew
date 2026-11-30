@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import http.client
@@ -30,6 +31,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, override
@@ -1804,9 +1806,10 @@ class TestRefusals:
         ],
     )
     def test_stored_file_references(
-        self, world: tuple[WorkerConfig, Path], key: str, sha256: str, detail: str, status: int
+        self, tmp_path: Path, key: str, sha256: str, detail: str, status: int
     ) -> None:
-        config, _project = world
+        filestore, _workspace = _worker_dirs(tmp_path)
+        config = WorkerConfig(filestore.resolve())
         body = json.dumps({**_binary_file(), "key": key, "sha256": sha256}).encode()
         refusal = _refusal(config, "rebrew.fingerprint", body)
         assert (refusal["detail"], refusal["status"]) == (detail, status)
@@ -2338,9 +2341,22 @@ class TestReconstructionOps:
             "invalid project config: rebrew-project.toml: compiler.execution_backend = unshare conflicts with remote recompile"
         )
 
-    def test_analyse_same_binary_has_isolated_project_workspaces(self, tmp_path: Path) -> None:
+    def test_analyse_same_binary_has_isolated_project_workspaces(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.config import load_config
         from rebrew.metadata.sqlite import DATABASE_FILENAME
+        from rebrew.ops import handlers_analysis
+
+        # The capture always starts empty with the same binary. The scoped
+        # projects still run their own intakes, including the repeat for tenant-b.
+        cached_capture = cache(handlers_analysis.capture_fresh_analysis)
+
+        def capture(*args: Any) -> Any:
+            # analyse rewrites report paths for each scoped project.
+            return copy.deepcopy(cached_capture(*args))
+
+        monkeypatch.setattr(handlers_analysis, "capture_fresh_analysis", capture)
 
         filestore, workspace = _worker_dirs(tmp_path)
         config = WorkerConfig(filestore.resolve(), workspace.resolve())
@@ -2389,6 +2405,7 @@ class TestReconstructionOps:
             config, "rebrew.analyse", json.dumps({**_analyse_request(), "project_id": ""}).encode()
         )
         assert status == 400
+        assert cached_capture.cache_info().misses == 1
 
     def test_analyse_rejects_scope_symlink_to_another_project(self, tmp_path: Path) -> None:
         filestore, workspace = _worker_dirs(tmp_path)
@@ -4615,35 +4632,26 @@ class TestHttpTransport:
         assert reply["name"] == "fcn_00401000"
 
     @pytest.mark.parametrize(
-        ("path", "headers", "status", "code"),
-        [
-            ("/rebrew.fingerprint", {}, 401, "unauthorized"),
-            ("/rebrew.fingerprint", {"Authorization": "Bearer wrong"}, 401, "unauthorized"),
-            ("/rebrew.nope", {"Authorization": f"Bearer {TOKEN}"}, 404, "unknown-op"),
-            (
-                "/rebrew.fingerprint",
-                {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(64 << 20)},
-                413,
-                "invalid-request",
-            ),
-        ],
+        "headers", [{}, {"Authorization": "Bearer wrong"}], ids=["missing-token", "wrong-token"]
     )
-    def test_refusals(
-        self, server: tuple[int, Path], path: str, headers: dict[str, str], status: int, code: str
+    def test_auth_refusals(
+        self, slot_free_server: tuple[int, Path], headers: dict[str, str]
+    ) -> None:
+        port, _workspace = slot_free_server
+        status, reply = self._post(port, "/rebrew.fingerprint", b"{}", headers)
+        assert (status, reply["error"], reply["status"]) == (401, "unauthorized", 401)
+
+    def test_oversized_request_is_refused_before_reading_body(
+        self, server: tuple[int, Path]
     ) -> None:
         port, _workspace = server
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
-        try:
-            connection.putrequest("POST", path)
-            sent = {"Content-Length": "2", "Content-Type": "application/json", **headers}
-            for name, value in sent.items():
-                connection.putheader(name, value)
-            connection.endheaders(b"{}" if sent["Content-Length"] == "2" else b"")
-            response = connection.getresponse()
-            reply = json.loads(response.read())
-        finally:
-            connection.close()
-        assert (response.status, reply["error"], reply["status"]) == (status, code, status)
+        status, reply = self._post(
+            port,
+            "/rebrew.fingerprint",
+            b"",
+            {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(64 << 20)},
+        )
+        assert (status, reply["error"], reply["status"]) == (413, "invalid-request", 413)
 
     def test_get_is_refused(self, slot_free_server: tuple[int, Path]) -> None:
         port, _workspace = slot_free_server
@@ -4914,7 +4922,7 @@ class TestHttpTransport:
         status, reply = self._wait_for_a_free_slot(port, time.monotonic() + WAIT_SECONDS)
         assert (status, reply["error"]) == (404, "unknown-op")
 
-    def test_access_line_and_header_share_a_request_id(self, server: tuple[int, Path]) -> None:
+    def test_unknown_op_response_has_a_request_id(self, server: tuple[int, Path]) -> None:
         port, _workspace = server
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         try:
@@ -4928,10 +4936,10 @@ class TestHttpTransport:
                 },
             )
             response = connection.getresponse()
-            response.read()
+            reply = json.loads(response.read())
         finally:
             connection.close()
-        assert response.status == 404
+        assert (response.status, reply["error"], reply["status"]) == (404, "unknown-op", 404)
         request_id = response.getheader("X-Request-Id")
         assert request_id is not None and request_id.startswith("r")
 

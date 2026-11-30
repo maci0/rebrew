@@ -8,6 +8,7 @@ BinSync's Client resolves.
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import subprocess
 import time
@@ -346,7 +347,9 @@ class TestRunGitProcessGroup:
         assert result.returncode == 1
         assert "timed out" in result.stderr
 
-    def test_real_timeout_does_not_leave_the_child(self, tmp_path: Path, monkeypatch) -> None:
+    def test_real_timeout_does_not_leave_the_child(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The end-to-end shape: a git that forks a long-lived grandchild has
         both gone by the time run_git returns."""
         pid_file = tmp_path / "grandchild.pid"
@@ -359,7 +362,7 @@ class TestRunGitProcessGroup:
             + str(pid_file)
             + "\nawk '{print $22}' /proc/$!/stat > "
             + str(start_file)
-            + "\nwait\n",
+            + "\nprintf 'ready\\n'\nwait\n",
             encoding="utf-8",
         )
         script.chmod(0o755)
@@ -367,7 +370,27 @@ class TestRunGitProcessGroup:
 
         state = tmp_path / "state"
         state.mkdir()
-        result = run_git(state, "--version", timeout=2)
+        communicate = subprocess.Popen.communicate
+        budget = 2
+        expired = False
+
+        def expire_after_ready(
+            process: subprocess.Popen[str], stdin: str | None = None, timeout: float | None = None
+        ) -> tuple[str, str]:
+            nonlocal expired
+            if timeout == budget:
+                assert process.stdout is not None
+                readable, _, _ = select.select([process.stdout], [], [], _EXIT_POLL_SECONDS)
+                assert readable and start_file.is_file(), "git grandchild did not start"
+                timeout = 0
+                expired = True
+            return communicate(process, stdin, timeout=timeout)
+
+        # Exercise the real subprocess timeout and group kill once the child exists.
+        with monkeypatch.context() as patch:
+            patch.setattr(subprocess.Popen, "communicate", expire_after_ready)
+            result = run_git(state, "--version", timeout=budget)
+        assert expired
         assert result.returncode == 1
         assert "timed out" in result.stderr
         grandchild = int(pid_file.read_text(encoding="utf-8").strip())

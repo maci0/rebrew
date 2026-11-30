@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 lazy import unicodedata
 lazy from string import Template
@@ -118,8 +118,13 @@ def _declarations(source: str) -> dict[int, list[tuple[str, str, str]]]:
     """Index existing AST declaration inventories by their first source line."""
     declarations: dict[int, list[tuple[str, str, str]]] = {}
     prototypes = function_signatures(source)
-    for name, line in find_c_function_definitions(source):
-        declarations.setdefault(line, []).append((name, "FUNCTION", prototypes.get(name, "")))
+    functions = find_c_function_definitions(source)
+    counts = Counter(name for name, _ in functions) if len(functions) != len(prototypes) else {}
+    for name, line in functions:
+        signatures = (
+            function_signatures(source, line=line) if counts.get(name, 0) > 1 else prototypes
+        )
+        declarations.setdefault(line, []).append((name, "FUNCTION", signatures.get(name, "")))
     for var in find_extern_variables(source, include_definitions=True):
         declarations.setdefault(var.line, []).append((var.name, "DATA", ""))
     return declarations

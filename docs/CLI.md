@@ -1531,6 +1531,11 @@ Reject duplicate same-target definitions/symbols and undiscoverable destinations
 The replacement must earn its own verdict. Other targets' valid claims survive.
 Preview/apply guards, `--dry-run`, `--json` and `--target` follow `retire`.
 
+For multiple conditional definitions with the same name, the selected local
+MSVC or POSIX compiler preprocesses the source with the target's compile flags
+and defines. Exactly one definition must remain. Apply places the target's
+address anchor above that definition in the same coordinated write as the binding.
+
 With `--retarget-references`, references to the previous C name adopt the
 replacement name in the same coordinated write as the binding. The rename
 engine resolves caller ownership by target, preserves independent foreign

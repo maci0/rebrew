@@ -68,8 +68,7 @@ def disasm_signature(
     mnemonics: dict[str, int] = {}
     calls = 0
     branches = 0
-    for insn in md.disasm(code, va):
-        mnemonic = insn.mnemonic
+    for _, _, mnemonic, _ in md.disasm_lite(code, va):
         mnemonics[mnemonic] = mnemonics.get(mnemonic, 0) + 1
         if mnemonic.startswith("call"):
             calls += 1
@@ -181,7 +180,7 @@ def find_similar(
     itself), each as ``{va, size, name, score}``.
     """
     from rebrew.catalog import build_function_registry, cached_function_list
-    from rebrew.formats.binary_loader import extract_raw_bytes
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     cs_arch = getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH)
     cs_mode = getattr(cfg, "capstone_mode", DEFAULT_CS_MODE)
@@ -200,19 +199,20 @@ def find_similar(
     query_size = size or entry["canonical_size"]
     if not query_size:
         return []
-    query_bytes = extract_raw_bytes(cfg.target_binary, query_va, query_size)
-    query_sig = disasm_signature(query_bytes, query_va, cs_arch, cs_mode)
+    image = None
+
+    def signature(va: int, extent: int) -> dict[str, Any] | None:
+        nonlocal image
+        if extent < 0:
+            raise ValueError("Requested size must be non-negative")
+        if image is None:
+            image = load_binary(cfg.target_binary)
+        code = extract_bytes_at_va(image, va, extent, trim_padding=False)
+        return disasm_signature(code or b"", va, cs_arch, cs_mode)
+
+    query_sig = signature(query_va, query_size)
     if query_sig is None:
         return []
-
-    # One signature per candidate VA: repeated queries against the same
-    # binary re-disassemble unchanged bytes, so memoize within the call.
-    sig_cache: dict[int, dict[str, Any] | None] = {}
-
-    def _cached_sig(va: int, cand_bytes: bytes) -> dict[str, Any] | None:
-        if va not in sig_cache:
-            sig_cache[va] = disasm_signature(cand_bytes, va, cs_arch, cs_mode)
-        return sig_cache[va]
 
     candidates: list[tuple[int, int, str, dict[str, Any]]] = []
     for va, cand in registry.items():
@@ -221,8 +221,7 @@ def find_similar(
         cand_size = cand["canonical_size"]
         if not cand_size:
             continue
-        cand_bytes = extract_raw_bytes(cfg.target_binary, va, cand_size)
-        sig = _cached_sig(va, cand_bytes)
+        sig = signature(va, cand_size)
         if sig is None:
             continue
         name = cand.get("list_name") or cand.get("ghidra_name") or ""

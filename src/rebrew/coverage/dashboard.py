@@ -1466,8 +1466,8 @@ def _maybe_compress(
 def _precompressed_static(
     accept_encoding: str,
     *,
-    zstd_blob: bytes | None,
-    gzip_blob: bytes | None,
+    zstd_blob: Callable[[], bytes],
+    gzip_blob: Callable[[], bytes],
     raw: bytes,
 ) -> tuple[bytes, _WireEncoding | None]:
     """Serve a lazily cached precompressed blob for the negotiated encoding.
@@ -1477,11 +1477,10 @@ def _precompressed_static(
     compressed.
     """
     encoding = _negotiate_encoding(accept_encoding)
-    if encoding == "zstd" and zstd_blob is not None and zstd_blob != raw:
-        return zstd_blob, "zstd"
-    if encoding == "gzip" and gzip_blob is not None and gzip_blob != raw:
-        return gzip_blob, "gzip"
-    return raw, None
+    if encoding is None:
+        return raw, None
+    blob = zstd_blob() if encoding == "zstd" else gzip_blob()
+    return (raw, None) if blob == raw else (blob, encoding)
 
 
 def _if_none_match(header: str, etag: str) -> bool:
@@ -1939,7 +1938,6 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_not_modified(etag, _success_cache_control(parsed.path, query))
             return
 
-        body_bytes = body.encode("utf-8")
         encoding: _WireEncoding | None = None
         entry_asset = False
         if status == 200:
@@ -1951,29 +1949,31 @@ class _Handler(BaseHTTPRequestHandler):
                 entry_asset = True
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_index_html_zstd(),
-                    gzip_blob=_index_html_gzip(),
+                    zstd_blob=_index_html_zstd,
+                    gzip_blob=_index_html_gzip,
                     raw=_INDEX_HTML_BYTES,
                 )
             elif body is _APP_JS_WIRE:
                 entry_asset = True
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_app_js_zstd(),
-                    gzip_blob=_app_js_gzip(),
+                    zstd_blob=_app_js_zstd,
+                    gzip_blob=_app_js_gzip,
                     raw=_APP_JS_BYTES,
                 )
             elif body is _FAVICON_SVG:
                 body_bytes, encoding = _precompressed_static(
                     accept,
-                    zstd_blob=_favicon_zstd(),
-                    gzip_blob=_favicon_gzip(),
+                    zstd_blob=_favicon_zstd,
+                    gzip_blob=_favicon_gzip,
                     raw=_FAVICON_SVG_BYTES,
                 )
             else:
                 body_bytes, encoding = _maybe_compress(
-                    body_bytes, accept, cold_start=parsed.path == _BOOTSTRAP_PATH
+                    body.encode("utf-8"), accept, cold_start=parsed.path == _BOOTSTRAP_PATH
                 )
+        else:
+            body_bytes = body.encode("utf-8")
 
         self._response_size = len(body_bytes)
         self.send_response(status)

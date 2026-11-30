@@ -112,7 +112,7 @@ def is_jump_table(
     is_x86 = arch.startswith("x86")
     ptr_size = arch_pointer_size(arch)
     order = arch_byte_order(arch, endian)
-    fmt = f"{order}{'H' if ptr_size == 2 else 'I' if ptr_size == 4 else 'Q'}"
+    fmt = f"{order}2{'H' if ptr_size == 2 else 'I' if ptr_size == 4 else 'Q'}"
     if len(data) < 2 * ptr_size:
         return False
     # Skip alignment prefix (x86-only: NOP 0x90 / INT3 0xCC), then the MSVC
@@ -134,18 +134,11 @@ def is_jump_table(
     # The bytes after the prefix are a whole number of pointer-sized entries.
     if (len(data) - off) < 2 * ptr_size or (len(data) - off) % ptr_size != 0:
         return False
-    remaining = data[off:]
-    if len(remaining) < 2 * ptr_size:
-        return False
-    n_ptrs = len(remaining) // ptr_size
-    count = 0
-    for i in range(n_ptrs):
-        val = struct.unpack_from(fmt, remaining, i * ptr_size)[0]
-        if section_va <= val < section_va + section_size:
-            count += 1
-        else:
-            break
-    return count >= 2
+    first: int
+    second: int
+    first, second = struct.unpack_from(fmt, data, off)
+    end = section_va + section_size
+    return section_va <= first < end and section_va <= second < end
 
 
 # ---------------------------------------------------------------------------
