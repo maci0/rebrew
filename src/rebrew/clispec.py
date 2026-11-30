@@ -19,6 +19,7 @@ lazy from rebrew.cli import (
     BINDING_CONFLICT_KIND,
     COMPILER_NOT_OFFERED_KIND,
     DECOMPILER_NOT_AVAILABLE_KIND,
+    DECOMPME_CONTEXT_CHANGED_KIND,
     QUIET_HELP,
     TOOLCHAIN_REJECTED_KIND,
     TTY_REQUIRED_KIND,
@@ -283,6 +284,12 @@ def build_schema(root: typer.Typer, *, path: str | None = None) -> dict[str, Any
                 "exit_code": 2,
                 "retryable": False,
                 "description": "No configured decompiler backend can run in this environment.",
+            },
+            {
+                "kind": DECOMPME_CONTEXT_CHANGED_KIND,
+                "exit_code": 2,
+                "retryable": False,
+                "description": "The context changed since the preview. Preview it again.",
             },
             {
                 "kind": TOOLCHAIN_REJECTED_KIND,

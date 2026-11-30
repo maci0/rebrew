@@ -105,9 +105,11 @@ def render(text: str) -> str:
 
     schema = json.loads(text)
     schema["error_response"] = json_schema(RefusalReply)
-    schema["ops"]["rebrew.retained_source_operation"]["request"]["properties"]["va"] = json_schema(
-        get_type_hints(ops.OPS["rebrew.retained_source_operation"].request)["va"]
-    )
+    retained_op = "rebrew.retained_source_operation"
+    retained = schema["ops"][retained_op]["request"]
+    hints = get_type_hints(ops.OPS[retained_op].request)
+    for name in ("va", "context_mode", "context_sha256"):
+        retained["properties"][name] = json_schema(hints[name])
     analyse = schema["ops"]["rebrew.analyse"]["response"]["properties"]
     analyse["skipped_records"] = json_schema(SkippedRecords)
     for op in (

@@ -944,10 +944,18 @@ def data_set(config: WorkerConfig, req: DataSetRequest) -> dict[str, Any]:
 
 def retained_source_operation(config: WorkerConfig, req: SnapshotMutationRequest) -> dict[str, Any]:
     """Run an operation against an isolated retained target."""
+    from rebrew.ops.core import DECOMPME_CONTEXT_CHANGED, DecompmeContextChanged
     from rebrew.ops.snapshot_mutations import snapshot_mutation
 
     with refusing_disagreeing_records():
-        return snapshot_mutation(config, req)
+        try:
+            return snapshot_mutation(config, req)
+        except DecompmeContextChanged:
+            raise OpsError(
+                "the context changed since the preview; preview again",
+                code=DECOMPME_CONTEXT_CHANGED,
+                status=409,
+            ) from None
 
 
 def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> dict[str, Any]:

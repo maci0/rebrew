@@ -705,6 +705,9 @@ COMPILER_NOT_OFFERED_KIND = "compiler_not_offered"
 #: decompiler cannot run here (``rebrew.decompiler.cli_backend_state``).
 DECOMPILER_NOT_AVAILABLE_KIND = "decompiler_not_available"
 
+#: The previewed context differs from the context a scratch would publish.
+DECOMPME_CONTEXT_CHANGED_KIND = "decompme_context_changed"
+
 #: The JSON error kind of a command that cannot run without a terminal.
 TTY_REQUIRED_KIND = "tty_required"
 
@@ -1716,6 +1719,7 @@ __all__ = [
     "COMPILER_NOT_OFFERED_KIND",
     "CREATE_MISSING_HELP",
     "DECOMPILER_NOT_AVAILABLE_KIND",
+    "DECOMPME_CONTEXT_CHANGED_KIND",
     "DIR_HELP",
     "EXIT_ERROR",
     "EXIT_INTERRUPTED",

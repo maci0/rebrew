@@ -104,9 +104,11 @@ class TestErrorsLazyExports:
     def test_lazy_error_imports(self) -> None:
         import rebrew.errors as err_mod
         from rebrew.compiler.toolchain import ToolchainError
+        from rebrew.ops.core import DecompmeContextChanged
 
         assert err_mod.ConfigError is ConfigError
         assert err_mod.ToolchainError is ToolchainError
+        assert err_mod.DecompmeContextChanged is DecompmeContextChanged
         assert err_mod.DecompmeError is DecompmeError
         assert issubclass(err_mod.DecompmeError, RebrewError)
         assert issubclass(err_mod.DecompmeError, RuntimeError)
@@ -135,6 +137,7 @@ class TestErrorsLazyExports:
             "ConfigNotFoundError",
             "CoverageInputError",
             "CoverageTomlError",
+            "DecompmeContextChanged",
             "DecompmeError",
             "Delphi16Error",
             "DfmError",
@@ -208,6 +211,7 @@ class TestErrorsLazyExports:
             "ConfigNotFoundError",
             "CoverageInputError",
             "CoverageTomlError",
+            "DecompmeContextChanged",
             "DecompmeError",
             "DecompmeErrorKind",
             "Delphi16Error",

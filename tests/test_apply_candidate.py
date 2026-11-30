@@ -1096,10 +1096,11 @@ def test_only_a_variant_search_can_be_counted(
 
     monkeypatch.setattr(ops, "run_rebrew", forbidden)
     config, entries = _stage(tmp_path)
+    context = {"context_mode": "none"} if operation == "decompme" else {}
     status, raw = dispatch(
         config,
         "rebrew.retained_source_operation",
-        _variants(entries, operation=operation, count_only=True),
+        _variants(entries, operation=operation, count_only=True, **context),
     )
     assert (status, json.loads(raw)["detail"]) == (
         400,

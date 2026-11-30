@@ -30,6 +30,7 @@ from rebrew.ops.requests import (
     CoverageReportRequest,
     DataListRequest,
     ReportRequest,
+    SnapshotMutationRequest,
 )
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
@@ -268,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "56cf60b5d9f4adeacabf94a56c467c1266e1bfa60ffb328359d4162ed55015c9"
+DISPATCH_SCHEMA_SHA256 = "a3040ade22785b386d61282ba120b6fdf5f511c31997574645555208dbd9db23"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -464,6 +465,10 @@ CANDIDATE_ADDRESS_COMMENT = "candidate-address-comment"
 CANDIDATE_NAME_TAKEN = "candidate-name-taken"
 
 
+class DecompmeContextChanged(RebrewError):
+    """The decomp.me child refused a context that differed from the preview."""
+
+
 class OpsError(RebrewError):
     """A refusal: a detail safe to show, a stable code, and an HTTP status."""
 
@@ -652,6 +657,8 @@ MAX_REPORT_BYTES = 64 * 1024 * 1024
 UNSUPPORTED_BINARY_FORMAT = "unsupported-binary-format"
 #: A ``.sig`` or ``.pat`` file the caller supplied that python-flirt cannot parse (422).
 MALFORMED_SIGNATURES = "malformed-signatures"
+#: The context changed between the preview and an attempted decomp.me upload.
+DECOMPME_CONTEXT_CHANGED = "decompme-context-changed"
 #: A project archive the worker will not import: an unsafe or oversized entry, no matching
 #: target binary, or a setting that would run something.  The caller's to fix.
 PROJECT_IMPORT_REFUSED = "project-import-refused"
@@ -670,6 +677,7 @@ METHOD_NOT_ALLOWED = "method-not-allowed"
 #: ``invalid-request`` takes the statuses the HTTP server answers a malformed
 #: request with (``BaseHTTPRequestHandler.send_error``) besides 400.
 PROBLEMS: dict[str, tuple[int, ...]] = {
+    DECOMPME_CONTEXT_CHANGED: (409,),
     INVALID_REQUEST: (400, 411, 413, 414, 415, 431, 501, 505),
     UNKNOWN_OP: (404,),
     METHOD_NOT_ALLOWED: (405,),
@@ -741,7 +749,7 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.build": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_target": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.retained_source_operation": _COMPILE_PROBLEMS
-    | {INVALID_PROJECT_CONFIG, CANDIDATE_NAME_TAKEN},
+    | {INVALID_PROJECT_CONFIG, CANDIDATE_NAME_TAKEN, DECOMPME_CONTEXT_CHANGED},
     "rebrew.flag_search": _COMPILE_PROBLEMS,
     "rebrew.coverage_report": _COVERAGE_PROBLEMS,
     "rebrew.report": _COVERAGE_PROBLEMS | {REPORT_OUTPUT_INVALID},
@@ -1320,6 +1328,8 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
     _check_unknown_fields(cls, raw, where)
     if cls is AnalyseRequest and raw.get("project_id") == "":
         raise invalid_request(f"{where}.project_id must not be empty")
+    if cls is SnapshotMutationRequest:
+        _check_decompme_context(raw)
     _check_json_value(raw, where)
     try:
         return msgspec.convert(raw, cls, strict=True)
@@ -1332,6 +1342,23 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
         raise invalid_request(f"{where}: {msg}") from None
     except ValueError as exc:  # a type that checks its own values (Attribution)
         raise invalid_request(f"{where}: {exc}") from None
+
+
+def _check_decompme_context(raw: dict[str, Any]) -> None:
+    """Require consent for the exact nonempty context a retained upload would send."""
+    if raw.get("operation") != "decompme":
+        if {"context_mode", "context_sha256"} & raw.keys():
+            raise invalid_request("context_mode and context_sha256 apply only to decompme")
+        return
+    mode = raw.get("context_mode")
+    if mode not in ("none", "project"):
+        raise invalid_request("decompme requires context_mode to be none or project")
+    if mode == "project" and raw.get("dry_run") is not True:
+        digest = raw.get("context_sha256")
+        if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+            raise invalid_request("a project-context upload requires a 64-digit context_sha256")
+    elif "context_sha256" in raw:
+        raise invalid_request("context_sha256 applies only to project-context uploads")
 
 
 APPLY_METADATA_FILE = "rebrew-functions.toml"

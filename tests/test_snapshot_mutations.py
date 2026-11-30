@@ -2,9 +2,13 @@
 
 import base64
 import hashlib
+import http.server
 import json
+import threading
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 import pytest
 from recompile_stub import serve_recompile
@@ -31,7 +35,8 @@ _DECOMPME_PREVIEW = {
     "compiler": "msvc6.0",
     "platform": "win32",
     "flags": "/O2",
-    "context_bytes": 0,
+    "context": "",
+    "context_sha256": hashlib.sha256(b"").hexdigest(),
     "source_file": "src/add.c",
     "va": "0x00401000",
     "target_obj_bytes": 11,
@@ -143,6 +148,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     candidate = "int candidate;\n"
     request.update(
         operation="decompme",
+        context_mode="none",
         va=0x401000,
         size=11,
         source="src/add.c",
@@ -158,6 +164,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
         "result": _DECOMPME_PREVIEW,
         "remote_compile": {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0},
     }
+    request.pop("context_mode")
     request.update(operation="variants", generations=1, population=1)
     status, body = ops.dispatch(
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
@@ -179,6 +186,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     assert status == 400
     request["files"] = files
     request["operation"] = "decompme"
+    request["context_mode"] = "none"
     request["candidate_sha256"] = "0" * 64
     status, _ = ops.dispatch(
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
@@ -203,6 +211,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     assert status == 400
     assert all(not root.exists() for root in seen)
     monkeypatch.setattr(ops, "run_rebrew", real_run)
+    request.pop("context_mode")
     request.update(
         operation="rename", kind="function", old_name="add", new_name="plus", dry_run=True
     )
@@ -228,6 +237,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     annotated = "/* ADDRESS: mini 0x00401000 */\nint add(int a, int b) { return a+b; }\n"
     request.update(
         operation="decompme",
+        context_mode="none",
         dry_run=True,
         source="src/add.c",
         candidate=annotated,
@@ -239,6 +249,7 @@ def test_retained_proposals_and_candidate(tmp_path: Path, monkeypatch: Any) -> N
     assert status == 200, body
     assert json.loads(body)["result"]["dry_run"] is True
     assert str(workspace) not in json.dumps(json.loads(body)["result"])
+    request.pop("context_mode")
     request.update(operation="data-set", va=0x401000, size=0, kind="", name="g_new", dry_run=True)
     status, body = ops.dispatch(
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
@@ -332,12 +343,137 @@ def _renamed_candidate_request(
     return ops.WorkerConfig(filestore.resolve(), workspace.resolve()), request
 
 
+@pytest.mark.parametrize(
+    ("fields", "detail"),
+    [
+        ({}, "requires context_mode"),
+        ({"context_mode": "other"}, "requires context_mode"),
+        ({"context_mode": "project", "dry_run": False}, "requires a 64-digit context_sha256"),
+        ({"context_mode": "none", "context_sha256": None}, "only to project-context uploads"),
+    ],
+)
+def test_retained_decompme_requires_a_valid_context_choice(
+    tmp_path: Path, fields: dict[str, Any], detail: str
+) -> None:
+    config, request = _renamed_candidate_request(tmp_path, "decompme")
+    request.update(fields)
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    reply = json.loads(body)
+    assert (status, reply.get("error")) == (400, "invalid-request"), body
+    assert detail in reply["detail"]
+
+
+@pytest.mark.parametrize("mode", ["none", "project"])
+def test_retained_decompme_upload_matches_the_context_preview(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    config, request = _renamed_candidate_request(tmp_path, "decompme")
+    assert config.filestore is not None
+    header = b"typedef struct SharedWidth { int width; } SharedWidth;\n"
+    digest = hashlib.sha256(header).hexdigest()
+    key = f"objects/{digest}"
+    (config.filestore / key).write_bytes(header)
+    request["files"].append(
+        {"path": "src/library_shared.h", "size": len(header), "digest": digest, "key": key}
+    )
+    request["context_mode"] = mode
+
+    received: list[dict[str, bytes]] = []
+    registry_reads: list[str] = []
+
+    class ScratchServer(http.server.BaseHTTPRequestHandler):
+        def reply(self, value: object) -> None:
+            body = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            registry_reads.append(self.path)
+            self.reply({"compilers": {"msvc6.0": {}}})
+
+        def do_POST(self) -> None:
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            parts = BytesParser(policy=policy.default).parsebytes(
+                f"Content-Type: {self.headers['Content-Type']}\r\n\r\n".encode() + raw
+            )
+            fields = {}
+            for part in parts.iter_parts():
+                payload = part.get_payload(decode=True)
+                assert isinstance(payload, bytes)
+                fields[str(part.get_param("name", header="content-disposition"))] = payload
+            received.append(fields)
+            self.reply({"slug": "preview", "claim_token": "claim"})
+
+        @override
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), ScratchServer) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        thread.start()
+        try:
+            monkeypatch.setenv("REBREW_DECOMPME_API", f"http://127.0.0.1:{server.server_port}")
+            status, body = ops.dispatch(
+                config, "rebrew.retained_source_operation", json.dumps(request).encode()
+            )
+            assert status == 200, body
+            preview = json.loads(body)["result"]
+            assert "context_bytes" not in preview
+            context = preview["context"]
+            assert preview["context_sha256"] == hashlib.sha256(context.encode()).hexdigest()
+            if mode == "project":
+                assert header.decode().strip() in context
+            else:
+                assert context == ""
+            assert received == registry_reads == []
+
+            request["dry_run"] = False
+            if mode == "project":
+                request["context_sha256"] = "0" * 64
+                status, body = ops.dispatch(
+                    config, "rebrew.retained_source_operation", json.dumps(request).encode()
+                )
+                assert status == 409, body
+                assert json.loads(body) == {
+                    "error": "decompme-context-changed",
+                    "status": 409,
+                    "detail": "the context changed since the preview; preview again",
+                    "remote_compile": {
+                        "count": 0,
+                        "billed_undelivered": 0,
+                        "unsettled": 0,
+                        "wait_ms": 0,
+                    },
+                }
+                assert received == registry_reads == []
+                request["context_sha256"] = preview["context_sha256"]
+            status, body = ops.dispatch(
+                config, "rebrew.retained_source_operation", json.dumps(request).encode()
+            )
+            assert status == 200, body
+            [uploaded] = received
+            assert uploaded["context"] == context.encode("utf-8")
+            assert uploaded["source_code"] == request["candidate"].encode()
+            assert uploaded["target_obj"]
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 @pytest.mark.parametrize("custom_syntax", [False, True])
 def test_a_retained_decompme_export_uses_the_builtin_address_pattern(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, custom_syntax: bool
 ) -> None:
     monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
     config, request = _renamed_candidate_request(tmp_path, "decompme")
+    request["context_mode"] = "none"
     assert config.filestore is not None
     if custom_syntax:
         for entry in request["files"]:
@@ -376,6 +512,7 @@ def test_a_retained_decompme_export_uses_the_builtin_address_pattern(
 def test_retained_decompme_uses_a_durable_scoped_ledger(tmp_path: Path, monkeypatch: Any) -> None:
     """A replay under a new job id still addresses the first scratch's ledger entry."""
     config, request = _renamed_candidate_request(tmp_path, "decompme")
+    request["context_mode"] = "none"
     request["dry_run"] = False
     request["attribution"] = {
         "org": "org-one",

@@ -60,6 +60,7 @@ from rebrew.ops.core import (
     TARGET_UNSAFE,
     XREFS_MAX_KINDS,
     Cancellation,
+    DecompmeContextChanged,
     OpsError,
     WorkerConfig,
     bounded,
@@ -1129,6 +1130,7 @@ def run_rebrew_child(
         from rebrew.cli import (
             BINDING_CONFLICT_KIND,
             COMPILER_NOT_OFFERED_KIND,
+            DECOMPME_CONTEXT_CHANGED_KIND,
             TOOLCHAIN_REJECTED_KIND,
         )
 
@@ -1140,6 +1142,8 @@ def run_rebrew_child(
         if kind == COMPILER_NOT_OFFERED_KIND:
             # The child's message is the refusal's own: a withdrawn compiler's reason.
             raise OpsError(bounded(message), code=COMPILER_NOT_OFFERED, status=400)
+        if kind == DECOMPME_CONTEXT_CHANGED_KIND:
+            raise DecompmeContextChanged(message)
         logger.error(
             "rebrew %s exited %d: %s", name, process.returncode, escape_log_text(stderr.strip())
         )

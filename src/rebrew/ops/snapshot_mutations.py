@@ -198,6 +198,13 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                         "decompme",
                         "--json",
                         *dry,
+                        *(["--show-context"] if req.dry_run else []),
+                        *(["--no-context"] if req.context_mode == "none" else []),
+                        *(
+                            [f"--context-sha256={req.context_sha256}"]
+                            if req.context_mode == "project" and not req.dry_run
+                            else []
+                        ),
                         f"--va=0x{va:x}",
                         f"--size={req.size}",
                         target,

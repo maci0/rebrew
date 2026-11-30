@@ -92,6 +92,7 @@ if TYPE_CHECKING:
     from rebrew.metadata.sqlite import MetadataUnavailableError as MetadataUnavailableError
     from rebrew.metadata_sets import MetadataSetError as MetadataSetError
     from rebrew.ops import OpsError as OpsError
+    from rebrew.ops.core import DecompmeContextChanged as DecompmeContextChanged
     from rebrew.orphans import OrphanInventoryError as OrphanInventoryError
     from rebrew.project_archive import ProjectArchiveError as ProjectArchiveError
     from rebrew.registry import RegistryError as RegistryError
@@ -272,6 +273,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "CompilerNotOffered": ("rebrew.compiler.toolchain", "CompilerNotOffered"),
     "CoverageInputError": ("rebrew.coverage.input_contract", "CoverageInputError"),
     "OpsError": ("rebrew.ops", "OpsError"),
+    "DecompmeContextChanged": ("rebrew.ops.core", "DecompmeContextChanged"),
     "DecompmeError": ("rebrew.decompme", "DecompmeError"),
     "Delphi16Error": ("rebrew.compiler.delphi16", "Delphi16Error"),
     "DfmError": ("rebrew.formats.dfm", "DfmError"),
@@ -379,6 +381,7 @@ __all__ = [
     "ConfigNotFoundError",
     "CoverageInputError",
     "CoverageTomlError",
+    "DecompmeContextChanged",
     "DecompmeError",
     "DecompmeErrorKind",
     "Delphi16Error",

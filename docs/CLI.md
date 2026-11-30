@@ -5956,7 +5956,15 @@ prints the same claim URL and reports `"reused": true` under `--json`.
 Entries older than 90 days are dropped on write, and the file is capped at
 500 entries.  `--reupload` uploads anyway.
 
-Retained `rebrew ops` exports keep the ledger in the worker workspace and mix a
+Retained `rebrew ops` exports create a public scratch. Send `context_mode`
+as `none` to send an empty context or `project` to include the target's
+declarations. The dry run returns the exact `context` and its
+UTF-8 `context_sha256`. For a project-context upload, send that digest.
+An upload with a different context answers 409 `decompme-context-changed`
+before contacting decomp.me. Omit `context_sha256` when using `none`
+or previewing.
+
+Retained exports keep the ledger in the worker workspace and mix a
 scope into the digest: target, binary and source snapshot, plus organization,
 project and user when attribution is supplied. Replay after snapshot cleanup
 therefore reuses the scratch without crossing projects. The internal environment
@@ -5972,6 +5980,8 @@ overrides are listed in [CONFIG.md](CONFIG.md#environment-variables).
 | `--cflags` | str | none | Compiler flags (default: the function's resolved cflags) |
 | `--context` | path | none | C context file (default: auto-generated via `rebrew export context`) |
 | `--no-context` | flag | `False` | Send an empty context |
+| `--show-context` | flag | `False` | Include the exact context and its SHA-256 in a JSON dry run |
+| `--context-sha256` | str | none | Refuse unless the context has this SHA-256 |
 | `--api` | str | none | API base URL (default: REBREW_DECOMPME_API, then https://decomp.me) |
 | `--reupload` | flag | `False` | Create a new scratch even if this payload was uploaded before |
 | `--dry-run` | flag | `False` | Preview changes without writing |

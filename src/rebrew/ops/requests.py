@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 lazy from rebrew.compiler.recompile_client import Attribution
 
@@ -495,3 +496,5 @@ class SnapshotMutationRequest:
     #: search would make (a ceiling), and compile nothing.
     count_only: bool = False
     attribution: Attribution | None = None
+    context_mode: Literal["none", "project"] = "none"
+    context_sha256: str = ""

@@ -8,6 +8,7 @@
 ### Changed
 
 - **Breaking:** a supervised call that meets a ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling named, published for `rebrew.skeleton` in the dispatch schema. `rebrew.ops.OPS` entries are `Op`s with `ceilings`; `rebrew.skeleton`'s are set. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256` and map `resource-limit` to a refusal that is not retried; a compiling op's `resource-limit` leaves its billing unknown.
+- **Breaking:** Retained `decompme` requests must select `context_mode` as `none` or `project`. Dry runs return the exact `context` and `context_sha256` in place of `context_bytes`. Project-context uploads require the preview's digest and refuse a mismatch with 409 `decompme-context-changed` before contacting decomp.me. Use the regenerated schema digest from `ops.DISPATCH_SCHEMA_SHA256`, also published at `ops.core.DISPATCH_SCHEMA_SHA256` and `ops.handlers_analysis.DISPATCH_SCHEMA_SHA256`. The new refusal appears in `ops.OP_PROBLEMS` and `ops.core.OP_PROBLEMS`. (D-engines8-028)
 
 ## [6.96.2] - 2026-12-01
 

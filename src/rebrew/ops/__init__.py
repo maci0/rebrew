@@ -138,6 +138,9 @@ from rebrew.ops.core import (
     DECOMPILER_UNREACHABLE as DECOMPILER_UNREACHABLE,
 )
 from rebrew.ops.core import (
+    DECOMPME_CONTEXT_CHANGED as DECOMPME_CONTEXT_CHANGED,
+)
+from rebrew.ops.core import (
     DEFAULT_CONCURRENCY as DEFAULT_CONCURRENCY,
 )
 from rebrew.ops.core import (

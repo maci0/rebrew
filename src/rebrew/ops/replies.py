@@ -1570,7 +1570,8 @@ class DecompmePreview(TypedDict):
     compiler: str
     platform: str
     flags: str
-    context_bytes: int
+    context: str
+    context_sha256: str
     source_file: str
     va: str
     target_obj_bytes: int

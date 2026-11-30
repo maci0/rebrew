@@ -485,6 +485,7 @@ class TestContract:
 
         enforced = {
             ("rebrew.retained_source_operation", "operation"): OPERATIONS,
+            ("rebrew.retained_source_operation", "context_mode"): {"none", "project"},
             # A rename's kinds and a data-set's: each operation refuses the other's.
             ("rebrew.retained_source_operation", "kind"): {*ops.RENAME_KINDS, *DATA_KINDS},
             ("rebrew.flag_search", "tier"): ops.FLAG_SEARCH_TIERS,
