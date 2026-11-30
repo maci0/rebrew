@@ -113,6 +113,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         ops.confined_snapshot_config(cfg, root)
         target = f"--target={req.rebrew_target}"
         dry = ["--dry-run"] if req.dry_run else []
+        # An apply was asked for: split and merge confirm it in --json mode with --force.
+        confirmed = dry or ["--force"]
         registry, renamed = "", None
         if req.operation in {"variants", "decompme"}:
             if req.size <= 0:
@@ -236,7 +238,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             source = checked_path(root, req.source)
             address = [f"--va=0x{va:x}"] if req.va is not None else []
             result = ops.run_rebrew(
-                ["source", "split", "--json", *address, *dry, target, "--", str(source)],
+                ["source", "split", "--json", *address, *confirmed, target, "--", str(source)],
                 root,
                 ops.COMMAND_TIMEOUT_SECONDS,
             )
@@ -248,7 +250,16 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             if output.exists():
                 raise invalid("merge output already exists")
             result = ops.run_rebrew(
-                ["source", "merge", "--json", f"--output={output}", *dry, target, "--", *sources],
+                [
+                    "source",
+                    "merge",
+                    "--json",
+                    f"--output={output}",
+                    *confirmed,
+                    target,
+                    "--",
+                    *sources,
+                ],
                 root,
                 ops.COMMAND_TIMEOUT_SECONDS,
             )

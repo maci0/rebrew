@@ -729,3 +729,78 @@ def test_a_retained_refactor_refusal_is_an_invalid_request(
     refusal = json.loads(body)
     assert (status, refusal["error"]) == (400, "invalid-request"), body
     assert detail in refusal["detail"]
+
+
+#: Two functions with rows, for a split of one file or a merge of its halves.
+_BOTH = (
+    "/* ADDRESS: mini 0x00401000 */\nint add(int a, int b) { return a + b; }\n\n"
+    "/* ADDRESS: mini 0x00401010 */\nint sub(int a, int b) { return a - b; }\n"
+)
+
+
+def _retained_refactor(tmp_path: Path, operation: str) -> tuple[ops.WorkerConfig, dict[str, Any]]:
+    """A retained project and a request for a real `rebrew source split` or `merge` child."""
+    filestore, workspace = tmp_path / "objects", tmp_path / "workspace"
+    (filestore / "objects").mkdir(parents=True)
+    workspace.mkdir()
+
+    def store(path: str, data: bytes) -> dict[str, Any]:
+        digest = hashlib.sha256(data).hexdigest()
+        (filestore / "objects" / digest).write_bytes(data)
+        return {"path": path, "digest": digest, "size": len(data), "key": f"objects/{digest}"}
+
+    binary = (Path(__file__).parent / "fixtures" / "mini_pe.exe").read_bytes()
+    binary_entry = store("original/mini", binary)
+    fixture = tmp_path / "fixture"
+    (fixture / "src").mkdir(parents=True)
+    rows = {
+        "mini.0x00401000": {"kind": "FUNCTION", "size": 11},
+        "mini.0x00401010": {"kind": "FUNCTION", "size": 11},
+    }
+    if operation == "split":
+        write_source(fixture / "src/both.c", _BOTH, metadata_dir=fixture, metadata_fields=rows)
+        sources = ["src/both.c"]
+    else:
+        first, second = _BOTH.split("\n\n")
+        add, sub = ({key: value} for key, value in rows.items())
+        write_source(fixture / "src/a.c", first + "\n", metadata_dir=fixture, metadata_fields=add)
+        write_source(fixture / "src/b.c", second, metadata_dir=fixture, metadata_fields=sub)
+        sources = ["src/a.c", "src/b.c"]
+    project = (
+        b'[project]\ndefault_target="mini"\n[targets.mini]\nbinary="original/mini"\n'
+        b'format="pe"\narch="x86_32"\nreversed_dir="src"\n'
+    )
+    files = [
+        store("rebrew-project.toml", project),
+        store("src/function_structure.json", b'{"functions": []}'),
+        store("rebrew-functions.toml", (fixture / "rebrew-functions.toml").read_bytes()),
+        *(store(path, (fixture / path).read_bytes()) for path in sources),
+    ]
+    request: dict[str, Any] = {
+        "files": files,
+        "rebrew_target": "mini",
+        "sha256": binary_entry["digest"],
+        "binary_key": binary_entry["key"],
+        "operation": operation,
+        "dry_run": False,
+    }
+    if operation == "split":
+        request.update(source="src/both.c", va=0x401000)
+    else:
+        request.update(source="src/a.c", sources=sources, output="src/ab.c")
+    return ops.WorkerConfig(filestore.resolve(), workspace.resolve()), request
+
+
+@pytest.mark.parametrize("operation", ["split", "merge"])
+def test_a_retained_split_or_merge_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
+    config, request = _retained_refactor(tmp_path, operation)
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    assert status == 200, body
+    reply = json.loads(body)
+    assert reply["result"]["dry_run"] is False
+    assert "rebrew-functions.toml" in {entry["path"] for entry in reply["files"]}
