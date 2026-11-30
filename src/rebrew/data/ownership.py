@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 
 
 _MAP_ROW = re.compile(
-    r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8,16})\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+(.+?)\s*$"
+    r"^\s*([0-9a-fA-F]{4}):([0-9a-fA-F]{8,16})\s+(\S+)\s+([0-9a-fA-F]{8,16})\s+(.+)$"
 )
 # Segment table row: ` 0003:00000030 0000d5dcH .data  DATA`.
 _MAP_SEGMENT_ROW = re.compile(
@@ -97,11 +97,13 @@ def parse_link_map(text: str, *, include_imports: bool = False) -> list[LinkSymb
         )
         words = origin.split()
         flags: set[str] = set()
-        while words and words[0] in {"f", "i"}:
-            flags.add(words.pop(0))
+        first_path_word = 0
+        while first_path_word < len(words) and words[first_path_word] in {"f", "i"}:
+            flags.add(words[first_path_word])
+            first_path_word += 1
         if "i" in flags:
             continue
-        origin = " ".join(words)
+        origin = " ".join(words[first_path_word:])
         library = member = ""
         if ":" in origin:
             archive, obj = origin.rsplit(":", 1)

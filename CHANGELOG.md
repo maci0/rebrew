@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- Bound link-map row and PDB dump parsing work. Keep PDB symbol records separate when an inline name is incomplete.
+
 ## [6.96.0] - 2026-12-01
 
 ### Changed

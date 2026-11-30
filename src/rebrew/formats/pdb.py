@@ -13,6 +13,7 @@ lazy import re
 lazy import shutil
 lazy import subprocess
 lazy from collections.abc import Callable
+lazy from itertools import chain, pairwise
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -89,7 +90,8 @@ def _run_pdbutil(
     return (r.stdout or "") + (r.stderr or "")
 
 
-_COMPILE3_RE = re.compile(r"S_COMPILE3.*?(?=\n\s*S_|\Z)", re.S)
+_COMPILE3_TAG = "S_COMPILE3"
+_COMPILE3_END_RE = re.compile(r"^[^\S\n]*(?:\d+[ \t]*\|[ \t]*)?S_", re.M)
 _FRONTEND_RE = re.compile(r"frontend\s*=\s*([^\n,]+)")
 _BACKEND_RE = re.compile(r"backend\s*=\s*([^\n,]+)")
 _FLAGS_RE = re.compile(r"flags\s*=\s*([^\n,]+)")
@@ -97,10 +99,11 @@ _FLAGS_RE = re.compile(r"flags\s*=\s*([^\n,]+)")
 
 def parse_compile3(text: str) -> tuple[str, str, list[str]]:
     """Extract frontend/backend versions + flags from an S_COMPILE3 block."""
-    m = _COMPILE3_RE.search(text)
-    if not m:
+    start = text.find(_COMPILE3_TAG)
+    if start < 0:
         return "", "", []
-    block = m.group(0)
+    following = _COMPILE3_END_RE.search(text, start + len(_COMPILE3_TAG))
+    block = text[start : following.start() if following else len(text)]
     frontend = backend = ""
     flags: list[str] = []
     fm = _FRONTEND_RE.search(block)
@@ -115,12 +118,9 @@ def parse_compile3(text: str) -> tuple[str, str, list[str]]:
     return frontend, backend, flags
 
 
-_PROC_RE = re.compile(
-    r"^[ \t]*(?:\d+[ \t]*\|[ \t]*)?S_(?:G|L)PROC32(?:_ID)? \[size = \d+\]"
-    r"(?:[^\S\n]+`([^`]+)`)?(.*?)"
-    r"(?=\n[ \t]*(?:\d+[ \t]*\|[ \t]*)?S_[A-Z0-9_]+ \[size = \d+\]|\Z)",
-    re.S | re.M,
-)
+_RECORD_HEADER_RE = re.compile(r"^[ \t]*(?:\d+[ \t]*\|[ \t]*)?(S_[A-Z0-9_]+) \[size = \d+\]", re.M)
+_PROC_KINDS = frozenset({"S_GPROC32", "S_LPROC32", "S_GPROC32_ID", "S_LPROC32_ID"})
+_INLINE_NAME_RE = re.compile(r"[^\S\n]+`([^`]+)`")
 _NAME_RE = re.compile(r"name\s*=\s*'([^']+)'")
 _DEBUG_START_RE = re.compile(r"debug start\s*=\s*(0x[0-9a-fA-F]+|\d+)")
 _DEBUG_END_RE = re.compile(r"debug end\s*=\s*(0x[0-9a-fA-F]+|\d+)")
@@ -129,10 +129,16 @@ _DEBUG_END_RE = re.compile(r"debug end\s*=\s*(0x[0-9a-fA-F]+|\d+)")
 def parse_procs(text: str) -> list[dict[str, object]]:
     """Best-effort function-name extraction from S_GPROC32/S_LPROC32 records."""
     out: list[dict[str, object]] = []
-    for m in _PROC_RE.finditer(text):
-        inline = m.group(1)
-        block = m.group(2) or ""
-        name = inline
+    headers = chain(_RECORD_HEADER_RE.finditer(text), (None,))
+    for record, following in pairwise(headers):
+        assert record is not None
+        if record[1] not in _PROC_KINDS:
+            continue
+        block = text[record.end() : following.start() - 1 if following else len(text)]
+        inline = _INLINE_NAME_RE.match(block)
+        name = inline[1] if inline else None
+        if inline:
+            block = block[inline.end() :]
         nm = _NAME_RE.search(block)
         if nm:
             name = nm.group(1)

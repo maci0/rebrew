@@ -259,6 +259,15 @@ class TestFindFunctionDefinitions:
         assert mask_msvc_syntax(source) == source
         assert strip_cc(source) == source
 
+    def test_large_complete_declspec_preserves_byte_offsets(self) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        attribute = '__declspec(deprecated("' + "x" * 100_000 + '"))'
+        declaration = " int current(void);"
+        source = attribute + declaration
+        assert mask_msvc_syntax(source) == " " * len(attribute) + declaration
+        assert strip_cc(source) == declaration
+
 
 class TestFindExternFunctionNames:
     def test_large_function_body_leaves_extern_work_bounded(self) -> None:
