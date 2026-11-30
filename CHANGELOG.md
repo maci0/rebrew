@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.96.2] - 2026-12-01
+
 ### Fixed
 
 - Keep valid partial byte comparisons when the compiled function contains relocations. (D-engines8-008)
