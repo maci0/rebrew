@@ -182,6 +182,23 @@ requires `close()`.
 
 ## Retained snapshots and worker servers
 
+`target_name(display_name: str) -> str` returns the project target key that
+`analyse` derives from an uploaded file's display name. The name is normalized
+to NFC, its final extension is removed, and characters outside
+`[A-Za-z0-9_]` become underscores. Leading and trailing
+underscores are stripped, an empty result becomes `target`, and a leading
+digit adds the prefix `t_`.
+
+```python
+from rebrew.ops import target_name
+
+target_name("2k-calc.exe")  # "t_2k_calc"
+```
+
+The result depends only on the name. When two configured targets share a
+binary digest, use the checked target key as `rebrew_target` in a decompile
+request alongside the digest.
+
 An engine that serves retained requests beside rebrew (recoverage's coverage
 ops) stages each request's snapshot as rebrew's own retained ops do, with these
 helpers from `rebrew.ops`. This fragment takes the filestore, workspace, and

@@ -1210,12 +1210,15 @@ class TestFunctionOps:
         TestDecompilersOffered._engine(monkeypatch, kuna=True)
         config, project = _project_copy(world, f"decompile-named-{matching}")
         current = load_config(project)
-        other = current.target_binary.with_name("other.exe")
+        display_name = "2k-other.exe"
+        selected = target_name(display_name)
+        assert selected == "t_2k_other"
+        other = current.target_binary.with_name(display_name)
         other.write_bytes(current.target_binary.read_bytes() + (b"" if matching else b"\0"))
         config_file = project / "rebrew-project.toml"
         config_file.write_text(
             config_file.read_text()
-            + f'\n[targets.other]\nbinary = "{other.relative_to(project).as_posix()}"\n'
+            + f'\n[targets.t_2k_other]\nbinary = "{other.relative_to(project).as_posix()}"\n'
             + 'format = "pe"\narch = "x86_32"\n'
         )
         calls: list[Path] = []
@@ -1228,7 +1231,7 @@ class TestFunctionOps:
         request = {
             **self._address(project),
             "sha256": SHA256,
-            "rebrew_target": "other",
+            "rebrew_target": selected,
             "backend": "kuna",
             "named": False,
         }

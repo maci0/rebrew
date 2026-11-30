@@ -35,11 +35,11 @@ command as a child process in the project (:func:`run_rebrew`).  Ops that
 compile refuse, while a remote compile backend is configured, a source whose
 project headers cannot ship to it (:func:`remote_header_refusal`).
 
-Engines that serve retained requests beside rebrew (recoverage) import three
-names from here, documented in ``docs/PYTHON_API.md``: :class:`RetainedFile`,
-:class:`WorkerConfig` and :func:`retained_target_snapshot`, whose refusals are
-:class:`OpsError` (also exported by :mod:`rebrew.errors`).  The rest of this
-module is the op worker's own.
+Retained request engines use :class:`RetainedFile`, :class:`WorkerConfig`
+and :func:`retained_target_snapshot`, whose refusals are :class:`OpsError`
+(also exported by :mod:`rebrew.errors`). The analysis runner uses
+:func:`target_name` to derive the target key from an uploaded file's display
+name. See ``docs/PYTHON_API.md``.
 """
 
 from __future__ import annotations

@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.96.1] - 2026-12-01
+
+### Added
+
+- Document `rebrew.ops.target_name` for retained analysis runners that need the same target key as `analyse`. (F-tools-cli8-010)
+
 ### Fixed
 
 - Infer OMF relocation slots in USE16 and USE32 code via `code_relocs(..., use32=True)`. Report the first operand byte and its encoded width, including size overrides and prefixed far pointers. (D3-data8-019)
