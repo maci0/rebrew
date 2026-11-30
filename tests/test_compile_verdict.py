@@ -16,6 +16,8 @@ from test_metadata_sets import _ref
 from rebrew.ops import dispatch
 from rebrew.workspace.status import comparison_verdict_valid
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 __all__ = ["promote_in_process"]  # the fixture is used by name
 
 LIBRARY = b'cflags = "/O1 /Gd"\n'

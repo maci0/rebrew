@@ -1,6 +1,6 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (2026-11-30), built in stages; stages (a) and (b) are in this tree
+- **Status**: Accepted (2026-11-30), built in stages; stages (a) to (c) are in this tree
 - **Date**: 2026-12-01
 
 ## Problem
@@ -84,12 +84,13 @@ cannot write back to the parent.
 
 ## Accounting and retries
 
-- A compiling op's child reports its remote compile totals on every outcome
-  it can still write, as child commands do now. A child killed by a ceiling
-  writes nothing, so the child would also stream its running totals to the
-  worker after each remote compile (new), and the worker answers with the
-  last totals it received. A call with compiles and no totals is reported as
-  billing unknown, so the backend records an unsettled compile, never a zero.
+- A compiling op's child and its commands append to the call's remote
+  compile ledger, which the worker owns: each recompile call's begin line is
+  written before the request is sent, and its end line when it is answered.
+  A child killed by a ceiling writes nothing more, and the worker answers
+  from the ledger: its `resource-limit` counts every recompile call in flight at the kill as unsettled, so
+  the backend records an unsettled compile, never a zero. A call that never
+  left the worker has no begin line and is not reported.
 - A `resource-limit` refusal is not retryable: the same input hits the same
   ceiling. `deadline-exceeded` keeps its current retry semantics. Busy (503
   with `Retry-After`) is unchanged.
@@ -123,8 +124,8 @@ the second line, not a replacement. The open questions were answered:
 1. **A fork server**, not a fresh child per call. The product's latency target
    is 20 ms per call.
 2. **A new problem code**, `resource-limit` (422, not retryable, the ceiling
-   named in the detail). The backend maps it to its own declared refusal and,
-   for a compiling op, to billing unknown.
+   named in the detail). The backend maps it to its own declared refusal; a
+   compiling op's refusal counts every recompile call in flight at the kill as unsettled.
 3. **No op that parses tenant data stays in process.** An op that cannot move
    is named in the schema as in-process, and its inputs carry explicit bounds
    with tests. A new op is supervised by default, and a test over the op
@@ -229,10 +230,40 @@ provisional until stage (d).
   and the function records it skipped travel with its answer; the worker emits
   the records through its own handlers and notes the skipped records in the
   call's collectors.
-- **Not moved yet.** `rebrew.call_references` keeps a per-binary scan cache in
-  the worker; a child per call would rescan the binary every time. It moves in
-  stage (c) with the cache kept in the worker and only the scan in the child.
-  The compiling ops move in stage (c) with the remote-compile ledger handed to
-  the child, and a test that a compiling child killed by a ceiling answers the
-  last totals it reported, or billing unknown when it reported none after
-  compiles started, never zero.
+
+## Stage (c)
+
+The six compiling ops and `rebrew.call_references`' scan run supervised
+(`COMPILE_CEILINGS`: one hour of CPU and 8 GiB of address space, which the
+commands and local toolchains inherit; `CALL_REFERENCES_CEILINGS`), both
+provisional until stage (d).
+
+- **The scan cache.** `rebrew ops serve` keeps `call_references` answers in
+  its `CallScans` (`WorkerConfig.call_scans`), keyed by project root and the
+  binary's sha256 and held as JSON, bounded by `CALL_SCANS_MAX_ENTRIES` and
+  `CALL_SCANS_MAX_BYTES` (D-engines8-039). The worker hashes the binary; only
+  the scan, which parses it, runs in a child, and a child gets no cache.
+- **The ledger.** The worker makes the call's remote compile ledger and hands
+  it to the child, which counts its own compiles and hands it to its
+  commands. Only a compiling op's child gets `supervise.COMPILE_ENVIRONMENT`
+  (the recompile URL and API key, or the job owner's compile socket).
+- **The sweep.** A command runs in its own session and outlives a child the
+  kernel killed. Once a child has ended without an answer, the worker walks
+  `/proc` for processes whose environment holds the call's `TMPDIR`, re-checks
+  each through a pidfd, kills it and waits for it to exit, for at most
+  `SWEEP_ROUNDS` rounds; a survivor is logged with its pid and the call is
+  answered. No other call's process and not the worker holds that `TMPDIR`.
+- **Closed for appends.** Only then does the worker read the ledger, renaming
+  it first (`RemoteCompiles.close`): an append opens it by name without
+  creating it, so a late writer fails instead of adding a line nobody reads.
+  A line cut short is never dropped nor counted twice.
+- **Progress.** A child sends its commands' progress counts to the worker over
+  its answer pipe, and the worker hands them to the call's progress sink.
+- **Concurrency.** A compiling op's in-process compiles now hold their own
+  per-service gate per call, as commands always did: a worker sends at most
+  `--concurrency` × `--max-jobs` compiles to one service at once.
+- **Tests.** A child killed with one call ended and one in flight answers
+  `count 1, unsettled 1`; a child killed while its command has a call in
+  flight answers `unsettled 1`, its command is gone and the ledger refuses an
+  append; a killed call leaves another call's command running to its normal
+  answer; only a compiling op's child holds the recompile credential.

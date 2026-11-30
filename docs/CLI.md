@@ -7350,11 +7350,12 @@ can stop it, on both transports: a child command is stopped with its process
 tree (checked every 0.5 s), and no further download chunk, retained-snapshot
 file or checked step starts. An interruptible op's long work is all such
 points, so it outlives its deadline only by the in-process step already
-running. A supervised op (`rebrew.skeleton`, `rebrew.import_archive`, `rebrew.reference_flirt`, `rebrew.identify_library`, `rebrew.rename_identifier`; RFC 001) runs each call in a child
+running. A supervised op (`rebrew.skeleton`, `rebrew.import_archive`, `rebrew.reference_flirt`, `rebrew.identify_library`, `rebrew.rename_identifier`, the compiling ops, and `rebrew.call_references`' scan; RFC 001) runs each call in a child
 forked from the worker's fork server, under its own CPU-time and address-space
 ceilings, and the worker kills the child at the deadline. A child that meets a
 ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
-named; the same input meets it again, so it is not retryable. Supervised ops
+named; the same input meets it again, so it is not retryable. A compiling
+op's `resource-limit` carries `remote_compile` and counts every recompile call in flight at the kill as unsettled. Supervised ops
 need a POSIX worker and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
 stops; their `timeout_seconds` is how long to wait for them.
 

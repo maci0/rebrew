@@ -38,6 +38,8 @@ from rebrew.metadata.storage import metadata_store
 from rebrew.metadata_transfer import migrate_metadata, migration_input_digest
 from rebrew.ops import BINDING_CONFLICT_DETAIL, OPS, SKIPPED_RECORD_OPS, WorkerConfig, dispatch
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 MODULE = "MINI"
 VA = 0x401010
 KEY = f"{MODULE}.0x{VA:08x}"

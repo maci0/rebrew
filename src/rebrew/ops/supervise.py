@@ -28,16 +28,19 @@ exits otherwise is the engine's failure (500).  See
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import functools
 import logging
 import multiprocessing
 import os
 import resource
+import select
 import shutil
 import signal
 import sys
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
@@ -48,11 +51,18 @@ from rebrew.ops.core import (
     CALL_DIR_PREFIX,
     CALLER_GONE,
     CANCELLATION_VAR,
+    COMPILING_OPS,
+    PROGRESS_VAR,
     RESOURCE_LIMIT,
     SCRATCH_DIR,
     Cancellation,
     OpsError,
     check_cancelled,
+)
+lazy from rebrew.compiler.compile import (
+    RemoteCompiles,
+    counting_remote_compiles,
+    current_remote_compiles,
 )
 
 if TYPE_CHECKING:
@@ -80,7 +90,8 @@ FORK_SERVER_WITHOUT_PRELOAD = (
 #: The environment a supervised child sees, by name (and every ``LC_*``): what its op needs
 #: to run, never a credential.  A child keeps only these before its op runs, so neither it
 #: nor a command it runs holds ``REBREW_OPS_TOKEN``, an API key or a job token; an op that
-#: needs one is handed it per call.  The fork server itself keeps the worker's environment:
+#: needs one is handed it per call (a compiling op's child gets :data:`COMPILE_ENVIRONMENT`).
+#: The fork server itself keeps the worker's environment:
 #: it runs no op and starts no command.
 CHILD_ENVIRONMENT = frozenset(
     {
@@ -143,6 +154,9 @@ RENAME_CEILINGS = Ceilings(cpu_seconds=60, address_space_bytes=1 << 30)
 #: ``rebrew.identify_library`` and ``rebrew.reference_flirt``: FLIRT signatures, whose
 #: largest real file inflates to 41 MiB and compiles in 538 MiB.
 FLIRT_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
+#: The compiling ops (:data:`rebrew.ops.core.COMPILING_OPS`): their commands and local
+#: toolchains inherit both limits, and a call may run an hour.
+COMPILE_CEILINGS = Ceilings(cpu_seconds=3600, address_space_bytes=8 << 30)
 #: ``rebrew.call_references``: the call scan of one analysed binary.
 CALL_REFERENCES_CEILINGS = Ceilings(cpu_seconds=120, address_space_bytes=2 << 30)
 #: ``rebrew.import_archive``: an archive of at most 256 MiB unpacked and its capture.
@@ -197,6 +211,23 @@ def _preload_probe(sender: Connection) -> None:
     sender.close()
 
 
+#: The directory in a call's own directory that is its child's ``TMPDIR``; every
+#: command the child starts inherits it, and the sweep finds them by it.
+CALL_TMP_DIR = "tmp"
+#: Rounds the worker looks for a call's processes once its child has ended, and the
+#: seconds it waits for each one it kills to exit.
+SWEEP_ROUNDS = 5
+SWEEP_EXIT_SECONDS = 5.0
+#: The variables that hand recompile's address and credential (or the job owner's
+#: compile socket) to a compile: a compiling op's child gets the worker's, no other
+#: child does.
+COMPILE_ENVIRONMENT = (
+    "REBREW_RECOMPILE_URL",
+    "REBREW_RECOMPILE_API_KEY",
+    "REBREW_JOB_COMPILE_SOCKET",
+)
+
+
 def run_supervised(
     config: WorkerConfig,
     name: str,
@@ -210,12 +241,18 @@ def run_supervised(
     The child calls ``answer(config, name, run, request)``: the dispatcher's own
     answer with *run* as the op's function (:func:`rebrew.ops.answer_unsupervised`).
     *run* and *answer* reach the child by reference, so both are module-level functions.
+    A compiling op's child counts its recompile calls into the call's ledger
+    (:func:`~rebrew.compiler.compile.current_remote_compiles`).  Once the child has
+    ended without an answer, every process of the call is stopped
+    (:func:`_stop_call_processes`) before the call's directory is removed and the
+    ledger read, so no recompile call is made after the totals are taken.
     """
     start()
     scratch = None if config.workspace is None else config.workspace / SCRATCH_DIR
     if scratch is not None:
         scratch.mkdir(exist_ok=True)
     call_dir = Path(tempfile.mkdtemp(prefix=CALL_DIR_PREFIX, dir=scratch))
+    message: tuple[Any, ...] | None = None
     try:
         message, exitcode = _answer_in_child(
             # The call_references cache is the worker's: a child gets none.
@@ -227,6 +264,11 @@ def run_supervised(
             answer,
         )
     finally:
+        # A child that answered returned from its op, and run_rebrew returns only once its
+        # command has exited; a child that did not (killed, ended by the worker) may have
+        # left its commands running.
+        if message is None:
+            _stop_call_processes(call_dir)
         _remove_call_dir(call_dir)
     if message is None:
         raise _without_answer(name, ceilings, exitcode)
@@ -253,6 +295,14 @@ def _answer_in_child(
     and its exit code, once it has ended."""
     cancellation = CANCELLATION_VAR.get()
     deadline = None if cancellation is None else cancellation.deadline()
+    sink = PROGRESS_VAR.get()
+    compiling = name in COMPILING_OPS
+    remote = current_remote_compiles() if compiling else None
+    environment = (
+        {key: os.environ[key] for key in COMPILE_ENVIRONMENT if key in os.environ}
+        if compiling
+        else {}
+    )
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
     child = context.Process(
@@ -267,6 +317,9 @@ def _answer_in_child(
             answer,
             deadline,
             logging.getLogger().getEffectiveLevel(),
+            remote,
+            environment,
+            sink is not None,
         ),
         name=f"rebrew {name}",
         daemon=True,
@@ -275,10 +328,16 @@ def _answer_in_child(
     sender.close()
     message: tuple[Any, ...] | None = None
     try:
-        while not receiver.poll(POLL_SECONDS):
-            check_cancelled()
-        # A child that ends without sending makes the pipe readable at EOF.
-        message = receiver.recv()
+        while message is None:
+            while not receiver.poll(POLL_SECONDS):
+                check_cancelled()
+            # A child that ends without sending makes the pipe readable at EOF.
+            message = receiver.recv()
+            if message[0] == "progress":
+                # The child sends counts only when the worker has a sink for them.
+                if sink is not None:
+                    sink(message[1], message[2])
+                message = None
     except EOFError:
         message = None
     finally:
@@ -291,6 +350,65 @@ def _answer_in_child(
         child.join()
         receiver.close()
     return message, child.exitcode
+
+
+def _stop_call_processes(call_dir: Path) -> None:
+    """Kill every process still running for the call whose directory is *call_dir*.
+
+    A command the child started runs in its own session and outlives a child the
+    kernel killed.  Each process the call started holds the child's ``TMPDIR`` in
+    its environment, so a walk of ``/proc`` finds them; each is checked again through
+    a pidfd before it is signalled, so a reused pid is never signalled, and no other
+    call's process or the worker holds that ``TMPDIR``.  A process still found after
+    :data:`SWEEP_ROUNDS` rounds is logged with its pid; the call is answered.
+    """
+    marker = f"TMPDIR={call_dir / CALL_TMP_DIR}".encode()
+    for _round in range(SWEEP_ROUNDS):
+        found = _call_processes(marker)
+        if not found:
+            return
+        for pid in found:
+            _kill_call_process(pid, marker)
+    for pid in _call_processes(marker):
+        logger.error("process %d of a supervised call outlived %d sweeps", pid, SWEEP_ROUNDS)
+
+
+def _call_processes(marker: bytes) -> list[int]:
+    """The pids whose environment holds *marker*."""
+    return [
+        int(entry.name)
+        for entry in os.scandir("/proc")
+        if entry.name.isdigit() and _holds(int(entry.name), marker)
+    ]
+
+
+def _holds(pid: int, marker: bytes) -> bool:
+    """Whether process *pid* has *marker* in its environment; a process gone, exited or
+    of another user has none to read."""
+    try:
+        environment = Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        return False
+    return marker in environment.split(b"\0")
+
+
+def _kill_call_process(pid: int, marker: bytes) -> None:
+    """SIGKILL *pid* through a pidfd if it still holds *marker*, and wait for it to exit."""
+    try:
+        pidfd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return
+    try:
+        # The pidfd names this process even if its pid is reused once it is reaped.
+        if _holds(pid, marker):
+            signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+            # A pidfd turns readable once its process has exited.
+            select.select([pidfd], [], [], SWEEP_EXIT_SECONDS)
+    except ProcessLookupError:
+        # It exited after the pidfd was opened; nothing is left to stop.
+        return
+    finally:
+        os.close(pidfd)
 
 
 def _remove_call_dir(call_dir: Path) -> None:
@@ -331,6 +449,9 @@ def _child_main(
     answer: Answer,
     deadline: tuple[float, str] | None,
     log_level: int,
+    remote: RemoteCompiles | None,
+    environment: Mapping[str, str],
+    progress: bool,
 ) -> None:
     """Answer one call in the child under *ceilings* and send the answer to the worker.
 
@@ -345,7 +466,9 @@ def _child_main(
     os.environ.clear()
     os.environ.update(kept)
     # Temporary files of the op and of every command it runs go to the call's directory.
-    temporary = config.scratch_dir() / "tmp"
+    # A compiling op's child alone gets the compile variables, after the scrub.
+    os.environ.update(environment)
+    temporary = config.scratch_dir() / CALL_TMP_DIR
     temporary.mkdir()
     for variable in ("TMPDIR", "TEMP", "TMP"):
         os.environ[variable] = str(temporary)
@@ -377,14 +500,26 @@ def _child_main(
             # Nothing more can be allocated reliably, not even the answer: the exit status says it.
             os._exit(ADDRESS_SPACE_EXIT)
 
-    with binding_conflicts() as skipped:
+    lock = threading.Lock()
+
+    def send(*message: Any) -> None:
+        # A command's progress is relayed from a thread while the op runs.
+        with lock:
+            sender.send(message)
+
+    if progress:
+        PROGRESS_VAR.set(lambda done, total: send("progress", done, total))
+    with (
+        binding_conflicts() as skipped,
+        contextlib.nullcontext() if remote is None else counting_remote_compiles(remote),
+    ):
         try:
             reply = answer(config, name, bounded, request)
         except OpsError as exc:
             refusal = (str(exc), exc.code, exc.status, exc.retry_after)
-            sender.send(("refusal", *refusal, skipped, records.taken))
+            send("refusal", *refusal, skipped, records.taken)
         else:
-            sender.send(("reply", dict(reply), skipped, records.taken))
+            send("reply", dict(reply), skipped, records.taken)
     sender.close()
 
 

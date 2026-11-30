@@ -706,7 +706,9 @@ rebrew receives.
   at least 1). A project's `[project] jobs` and `[compiler]
   recompile_concurrency` above it are clamped to it in the worker and in the
   commands it runs (`REBREW_WORKER_MAX_JOBS`); `rebrew` run by hand keeps the
-  project's values.
+  project's values. A worker sends at most `--concurrency` × `--max-jobs`
+  compiles to one recompile service at once (16 with the defaults); size the
+  service's concurrency for that, since each call holds its own gate.
 - `REBREW_OPS_ALLOWED_HOSTS`: comma-separated exact additional HTTP Host
   authorities (including optional ports) `rebrew ops serve` accepts beyond
   loopback binds.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import contextvars
 import copy
 import dataclasses
 import hashlib
@@ -48,6 +49,8 @@ from rebrew.ops import COMPILING_OPS, OPS, WorkerConfig, dispatch, target_name
 
 if TYPE_CHECKING:
     from rebrew.ops.requests import VerifyRequest
+
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
@@ -499,6 +502,7 @@ class TestTargetName:
         assert target_name("mini.exe") == "mini"
 
 
+@pytest.mark.supervised
 class TestContract:
     def test_every_contract_op_is_served(self) -> None:
         assert set(OPS) == set(_CONTRACT["ops"])
@@ -4125,6 +4129,287 @@ def _kill_leftover(pid: int) -> None:
 #: Seconds a cancelled call may take to stop its child command.
 _STOP_SECONDS = 20
 
+_VERIFY_BODY = b'{"project_dir":".","source":"src/add.c"}'
+
+
+def _running(pid: int) -> bool:
+    """Whether process *pid* exists and has not exited (a zombie has)."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+    except FileNotFoundError:
+        return False
+    return state not in {"Z", "X"}
+
+
+def _compile_begun_then_killed(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that ends one recompile call with a verdict, begins another and
+    is killed (as by the kernel's SIGKILL) before that one ends."""
+    from rebrew.compiler.compile import current_remote_compiles
+
+    remote = current_remote_compiles()
+    if remote is not None:
+        remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+        remote.begin()
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _compiling_python(directory: Path) -> Path:
+    """A stand-in interpreter for a child command with a recompile call in flight: it notes the
+    ledger it was handed, begins a call there, records its pid and never ends the call."""
+    script = directory / "compiling-python"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$REBREW_REMOTE_COMPILES" > "${_CHILD_PID_ENV}.ledger"\n'
+        'if [ -n "$REBREW_REMOTE_COMPILES" ]; then\n'
+        "  printf '+ 00112233445566ff\\n' >> \"$REBREW_REMOTE_COMPILES\"\n"
+        "fi\n"
+        f'echo $$ > "${_CHILD_PID_ENV}"\n'
+        f"exec sleep {WAIT_SECONDS}\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _killed_while_its_command_compiles(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child killed while the command it started has a recompile call in
+    flight (see :func:`_compiling_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    pid_file = config.workspace / "compiling.pid"
+    sys.executable = str(config.workspace / "compiling-python")
+    os.environ[_CHILD_PID_ENV] = str(pid_file)
+    arguments = (["status", "--json"], config.workspace, WAIT_SECONDS)
+    # The thread runs in this context, so the command gets the call's ledger as the op's own would.
+    threading.Thread(
+        target=contextvars.copy_context().run, args=(run_rebrew, *arguments), daemon=True
+    ).start()
+    _child_pid(pid_file)
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _held_python(directory: Path) -> Path:
+    """A stand-in interpreter for a child command that records its pid, waits for a line on
+    its FIFO and prints a JSON object."""
+    script = directory / "held-python"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo $$ > "${_CHILD_PID_ENV}"\n'
+        f'read _line < "${_CHILD_PID_ENV}.fifo"\n'
+        "echo '{\"held\": true}'\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _runs_a_held_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child whose command finishes once the test releases it (see :func:`_held_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    sys.executable = str(config.workspace / "held-python")
+    os.environ[_CHILD_PID_ENV] = str(config.workspace / "held.pid")
+    return {"source": json.dumps(run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS))}
+
+
+#: The variables that hand recompile's address and credential to a compile.
+_RECOMPILE_CREDENTIALS = ("REBREW_RECOMPILE_API_KEY", "REBREW_RECOMPILE_URL")
+
+
+def _reports_progress(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that reports two progress counts, as a command's relay does."""
+    from rebrew.ops.core import PROGRESS_VAR
+
+    sink = PROGRESS_VAR.get()
+    assert sink is not None, "the child got no progress sink"
+    sink(1, 3)
+    sink(3, 3)
+    return {"spliced": 3}
+
+
+def _credentials_view(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that writes which recompile variables it holds and answers EXACT."""
+    assert config.workspace is not None
+    held = {name: os.environ.get(name) for name in _RECOMPILE_CREDENTIALS}
+    (config.workspace / "credentials.json").write_text(json.dumps(held))
+    return _EXACT_VERIFY
+
+
+@pytest.mark.supervised
+class TestSupervisedCompiles:
+    """A compiling op answers from a supervised child, and its billing survives the child's end."""
+
+    def _worker(self, tmp_path: Path) -> WorkerConfig:
+        config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+        assert config.workspace is not None and config.filestore is not None
+        config.workspace.mkdir()
+        config.filestore.mkdir()
+        return config
+
+    def test_every_compiling_op_answers_from_a_supervised_child(self) -> None:
+        assert {name: OPS[name].ceilings is not None for name in COMPILING_OPS} == dict.fromkeys(
+            COMPILING_OPS, True
+        )
+
+    def test_a_call_in_flight_when_the_child_is_killed_is_unsettled(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(OPS, name, dataclasses.replace(op, run=_compile_begun_then_killed))
+        refusal = _refusal(self._worker(tmp_path), name, _VERIFY_BODY)
+        assert (refusal["status"], refusal["error"]) == (422, "resource-limit"), refusal
+        # The call that ended keeps its verdict; the one in flight may have been billed.
+        assert refusal["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 0,
+            "unsettled": 1,
+            "wait_ms": 13,
+        }
+
+    def test_a_killed_childs_command_is_stopped_and_its_ledger_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import RemoteCompiles
+
+        config = self._worker(tmp_path)
+        assert config.workspace is not None
+        _compiling_python(config.workspace)
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(
+            OPS,
+            name,
+            dataclasses.replace(op, run=_killed_while_its_command_compiles),
+        )
+        refusal = _refusal(config, name, _VERIFY_BODY)
+        pid = _child_pid(config.workspace / "compiling.pid")
+        try:
+            assert (refusal["status"], refusal["error"]) == (422, "resource-limit"), refusal
+            assert not _running(pid), "the killed child's command outlived the reply"
+            assert refusal["remote_compile"] == {
+                "count": 0,
+                "billed_undelivered": 0,
+                "unsettled": 1,
+                "wait_ms": 0,
+            }
+            ledger = (config.workspace / "compiling.pid.ledger").read_text().strip()
+            assert ledger, "the command was not handed the call's ledger"
+            # Read for the reply, the ledger takes no line a late writer would add.
+            with pytest.raises(FileNotFoundError):
+                RemoteCompiles(Path(ledger)).begin()
+        finally:
+            _kill_leftover(pid)
+
+    def test_a_killed_call_stops_no_process_of_another_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        _compiling_python(config.workspace)
+        _held_python(config.workspace)
+        os.mkfifo(config.workspace / "held.pid.fifo")
+        skeleton = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(skeleton, run=_runs_a_held_command)
+        )
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(
+            OPS,
+            name,
+            dataclasses.replace(op, run=_killed_while_its_command_compiles),
+        )
+        body = json.dumps(request).encode()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            held = pool.submit(dispatch, config, "rebrew.skeleton", body)
+            held_pid = _child_pid(config.workspace / "held.pid")
+            killed_pid = 0
+            try:
+                refusal = _refusal(config, name, _VERIFY_BODY)
+                killed_pid = _child_pid(config.workspace / "compiling.pid")
+                assert (refusal["status"], refusal["error"]) == (422, "resource-limit")
+                assert not _running(killed_pid)
+                assert _running(held_pid), "the sweep of one call stopped another call's command"
+                (config.workspace / "held.pid.fifo").write_text("go\n")
+                status, reply = held.result(timeout=WAIT_SECONDS)
+                assert status == 200, reply
+                assert json.loads(json.loads(reply)["source"]) == {"held": True}
+            finally:
+                _kill_leftover(held_pid)
+                if killed_pid:
+                    _kill_leftover(killed_pid)
+
+    def test_a_supervised_childs_progress_reaches_the_worker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.core import PROGRESS_VAR
+
+        name = "rebrew.verify_target"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=_reports_progress))
+        counts: list[tuple[int, int]] = []
+        token = PROGRESS_VAR.set(lambda done, total: counts.append((done, total)))
+        try:
+            status, reply = dispatch(
+                self._worker(tmp_path), name, b'{"project_dir":".","no_promote":true}'
+            )
+        finally:
+            PROGRESS_VAR.reset(token)
+        assert status == 200, reply
+        assert counts == [(1, 3), (3, 3)]
+
+    def test_only_a_compiling_child_holds_the_recompile_credential(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 32)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "https://recompile.invalid")
+        skeleton = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(skeleton, run=_environment_view)
+        )
+        names = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        assert not set(_RECOMPILE_CREDENTIALS) & set(names)
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(OPS, name, dataclasses.replace(op, run=_credentials_view))
+        status, reply = dispatch(config, name, _VERIFY_BODY)
+        assert status == 200, reply
+        held = json.loads((config.workspace / "credentials.json").read_text())
+        assert held == {
+            "REBREW_RECOMPILE_API_KEY": "k" * 32,
+            "REBREW_RECOMPILE_URL": "https://recompile.invalid",
+        }
+
+    def test_a_torn_ledger_line_is_never_dropped_nor_counted_twice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import current_remote_compiles
+
+        def torn(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=5)
+            remote.begin()
+            with remote.ledger.open("a", encoding="ascii") as ledger:
+                # A full disk cut a call's end line short, then the next call's begin line.
+                ledger.write("1 7\n+ 0011\n")
+            return _EXACT_VERIFY
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=torn, ceilings=None))
+        status, reply = dispatch(self._worker(tmp_path), name, _VERIFY_BODY)
+        assert status == 200, reply
+        assert json.loads(reply)["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 0,
+            "unsettled": 2,
+            "wait_ms": 5,
+        }
+
 
 class TestHttpCancellation:
     """A call stops when its caller gives up, and its slot serves the next call."""
@@ -4333,8 +4618,13 @@ class TestProgress:
         assert config.workspace is not None
         barrier = tmp_path / "go"
         launcher = tmp_path / "launch.py"
+        # The stand-in interpreter and the barrier reach the op in the worker's own process
+        # only; a supervised child's relay of progress has its own test.
         launcher.write_text(
-            "import runpy\nimport sys\n\n"
+            "import dataclasses\nimport runpy\nimport sys\n\n"
+            "from rebrew.ops import OPS\n\n"
+            'name = "rebrew.verify_target"\n'
+            "OPS[name] = dataclasses.replace(OPS[name], ceilings=None)\n"
             "sys.executable = sys.argv[1]\n"
             'sys.argv = ["rebrew", *sys.argv[2:]]\n'
             'runpy.run_module("rebrew.app.main", run_name="__main__")\n'

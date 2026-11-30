@@ -21,6 +21,8 @@ import pytest
 from rebrew.config import DEFAULT_COMPILE_TIMEOUT
 from rebrew.ops import CHILD_REPORT_SECONDS, WorkerConfig, dispatch
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
 SHA256 = hashlib.sha256(BINARY.read_bytes()).hexdigest()

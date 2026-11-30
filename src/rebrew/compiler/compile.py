@@ -918,15 +918,25 @@ class RemoteCompiles:
         self._append(f"{_OUTCOME_MARKS[outcome]} {wait_ms} {call}\n")
 
     def _append(self, line: str) -> None:
+        # No O_CREAT: once the ledger is closed (:meth:`close`), a late writer fails.
         descriptor = os.open(self.ledger, os.O_WRONLY | os.O_APPEND)
         try:
-            os.write(descriptor, line.encode("ascii"))
+            data = line.encode("ascii")
+            if os.write(descriptor, data) != len(data):
+                # A begin line cut short (a full disk) must stop the call before it is sent.
+                raise OSError(f"the remote compile ledger took part of a line: {self.ledger}")
         finally:
             os.close(descriptor)
 
-    def recorded(self) -> bool:
-        """True once a recompile call has been recorded."""
-        return self.ledger.stat().st_size > 0
+    def close(self) -> dict[str, int]:
+        """Close the ledger to appends and return its :meth:`totals`.
+
+        The ledger is renamed before it is read, so a writer that outlived the call
+        fails instead of adding a line nobody reads.
+        """
+        closed = self.ledger.with_name(f"{self.ledger.name}.closed")
+        self.ledger.rename(closed)
+        return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:
         """``{"count", "billed_undelivered", "unsettled", "wait_ms"}`` over every recorded call.
@@ -936,22 +946,38 @@ class RemoteCompiles:
         settled, a call begun and never ended among them; each call is in at most one
         of them.  ``wait_ms`` is the total wait of the calls that ended.
         """
-        totals = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
-        member = {"1": "count", "b": "billed_undelivered", "?": "unsettled"}
-        begun: set[str] = set()
-        ended: set[str] = set()
-        for line in self.ledger.read_text(encoding="ascii").splitlines():
-            fields = line.split()
-            if fields[0] == "+":
-                begun.add(fields[1])
-                continue
-            mark, waited, call = fields
+        return _ledger_totals(self.ledger.read_text(encoding="ascii"))
+
+
+#: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.
+_BEGIN_LINE = re.compile(r"\+ ([0-9a-f]{16})")
+_END_LINE = re.compile(r"([1b?0]) ([0-9]+) ([0-9a-f]{16})")
+
+
+def _ledger_totals(text: str) -> dict[str, int]:
+    """:meth:`RemoteCompiles.totals` of a ledger's *text*.
+
+    A line cut short (a full disk) is never dropped nor counted twice: a cut begin
+    line is an unsettled call, and a cut end line leaves its call's begin line
+    without an end, so that call is unsettled.
+    """
+    totals = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
+    member = {"1": "count", "b": "billed_undelivered", "?": "unsettled"}
+    begun: set[str] = set()
+    ended: set[str] = set()
+    for line in text.splitlines():
+        if begin := _BEGIN_LINE.fullmatch(line):
+            begun.add(begin[1])
+        elif end := _END_LINE.fullmatch(line):
+            mark, waited, call = end.groups()
             ended.add(call)
             if mark in member:
                 totals[member[mark]] += 1
             totals["wait_ms"] += int(waited)
-        totals["unsettled"] += len(begun - ended)
-        return totals
+        elif line.startswith("+"):
+            totals["unsettled"] += 1
+    totals["unsettled"] += len(begun - ended)
+    return totals
 
 
 #: The op call in flight in this thread; a child command reads its own from the environment.

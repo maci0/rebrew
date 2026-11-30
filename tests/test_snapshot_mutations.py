@@ -20,6 +20,8 @@ from rebrew import ops
 from rebrew.metadata.data import set_data_fields_batch
 from rebrew.ops import snapshot_mutations as ops_snapshot
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 _VARIANT_RESULT = {
     "source": "src/add.c",
     "symbol": "_add",

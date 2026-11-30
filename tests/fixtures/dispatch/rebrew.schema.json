@@ -1370,6 +1370,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -2549,6 +2554,11 @@
           ]
         },
         "remote-compile-headers": {
+          "status": [
+            422
+          ]
+        },
+        "resource-limit": {
           "status": [
             422
           ]
@@ -6955,6 +6965,11 @@
           ]
         },
         "remote-compile-headers": {
+          "status": [
+            422
+          ]
+        },
+        "resource-limit": {
           "status": [
             422
           ]
@@ -11971,6 +11986,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14215,6 +14235,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -15109,6 +15134,11 @@
           ]
         },
         "remote-compile-headers": {
+          "status": [
+            422
+          ]
+        },
+        "resource-limit": {
           "status": [
             422
           ]

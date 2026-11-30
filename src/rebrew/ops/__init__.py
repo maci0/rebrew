@@ -930,6 +930,7 @@ from rebrew.ops.staging import (
     target_options as target_options,
 )
 from rebrew.ops.supervise import (
+    COMPILE_CEILINGS,
     FLIRT_CEILINGS,
     IMPORT_ARCHIVE_CEILINGS,
     RENAME_CEILINGS,
@@ -1045,14 +1046,26 @@ OPS: dict[str, Op] = {
         interruptible=True,
         ceilings=FLIRT_CEILINGS,
     ),
-    "rebrew.verify_function": Op(VerifyRequest, verify_function, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.verify_function": Op(
+        VerifyRequest, verify_function, IN_PROCESS_TIMEOUT_SECONDS, ceilings=COMPILE_CEILINGS
+    ),
     "rebrew.apply_candidate": Op(
-        ApplyCandidateRequest, apply_candidate, COMMAND_TIMEOUT_SECONDS, interruptible=True
+        ApplyCandidateRequest,
+        apply_candidate,
+        COMMAND_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
     ),
     "rebrew.verify_target": Op(
-        VerifyTargetRequest, verify_target, SEARCH_TIMEOUT_SECONDS, interruptible=True
+        VerifyTargetRequest,
+        verify_target,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
     ),
-    "rebrew.build": Op(BuildRequest, build, SEARCH_TIMEOUT_SECONDS, interruptible=True),
+    "rebrew.build": Op(
+        BuildRequest, build, SEARCH_TIMEOUT_SECONDS, interruptible=True, ceilings=COMPILE_CEILINGS
+    ),
     "rebrew.skeleton": Op(
         SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS, ceilings=SKELETON_CEILINGS
     ),
@@ -1060,7 +1073,11 @@ OPS: dict[str, Op] = {
         CoverageReportRequest, coverage_report, IN_PROCESS_TIMEOUT_SECONDS
     ),
     "rebrew.flag_search": Op(
-        FlagSearchRequest, flag_search, SEARCH_TIMEOUT_SECONDS, interruptible=True
+        FlagSearchRequest,
+        flag_search,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
     ),
     "rebrew.data_list": Op(DataListRequest, data_list, COMMAND_TIMEOUT_SECONDS, interruptible=True),
     "rebrew.data_set": Op(DataSetRequest, data_set, COMMAND_TIMEOUT_SECONDS, interruptible=True),
@@ -1078,6 +1095,7 @@ OPS: dict[str, Op] = {
         retained_source_operation,
         SEARCH_TIMEOUT_SECONDS,
         interruptible=True,
+        ceilings=COMPILE_CEILINGS,
     ),
 }
 
@@ -1130,15 +1148,13 @@ def _counting_remote_compiles(
             try:
                 reply = dict(run_parsed(config, name, op, request))
             except OpsError as exc:
-                if remote.recorded():
-                    exc.remote_compile = remote.totals()
+                exc.remote_compile = remote.close()
                 raise
             except (TypeError, ValueError) as exc:
                 refusal = OpsError(f"{name} produced a reply that is not JSON")
-                if remote.recorded():
-                    refusal.remote_compile = remote.totals()
+                refusal.remote_compile = remote.close()
                 raise refusal from exc
-            reply["remote_compile"] = remote.totals()
+            reply["remote_compile"] = remote.close()
         return reply
     finally:
         remove_temp_dir(directory)
