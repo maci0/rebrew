@@ -378,6 +378,19 @@ def test_a_retained_decompme_export_uses_the_builtin_address_pattern(
     } == stored
 
 
+def _without_wall_clock(reply: dict[str, Any]) -> dict[str, Any]:
+    """A ``rebrew.retained_source_operation`` reply without its wall-clock members.
+
+    They are the variant search's ``result.elapsed_sec`` and ``remote_compile.wait_ms``
+    (``rebrew.ops.replies``); the search runs in a child command, whose clock a test cannot pin.
+    """
+    out = dict(reply)
+    for member, key in (("result", "elapsed_sec"), ("remote_compile", "wait_ms")):
+        if isinstance(out.get(member), dict):
+            out[member] = {name: value for name, value in out[member].items() if name != key}
+    return out
+
+
 @contextlib.contextmanager
 def _scratch_service(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     """A decomp.me double at the HTTP boundary; yields the slugs it issued, one per upload."""
@@ -436,7 +449,7 @@ def test_a_decompme_upload_leaves_every_retained_operation_on_the_worker_as_it_w
             status, body = ops.dispatch(
                 config, "rebrew.retained_source_operation", json.dumps(other[kind]).encode()
             )
-            out[kind] = (status, json.loads(body))
+            out[kind] = (status, _without_wall_clock(json.loads(body)))
         return out
 
     with _scratch_service(monkeypatch) as issued:
