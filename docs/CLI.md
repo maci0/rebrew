@@ -7193,7 +7193,7 @@ and the server keeps serving), `unsupported-binary-format` (422: a binary of a
 format rebrew does not read, or a PE, ELF, Mach-O or MZ file that is truncated or
 malformed; the detail names the file, not its path), `malformed-signatures` (422,
 `rebrew.reference_flirt`: the uploaded `.sig` or `.pat` is not one python-flirt
-reads, or its compressed body inflates past 64 MiB), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
+reads, does not compile into a matcher, or has a compressed body that inflates past 64 MiB), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
 ran and rejected the source; the detail is `COMPILE_ERROR: ` and its diagnostics,
 one per line, and there is no verdict), `invalid-project-config` (400: also
 `rebrew.retained_source_operation` over a function record its source's anchor disagrees with, see

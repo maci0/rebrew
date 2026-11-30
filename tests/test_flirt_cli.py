@@ -56,6 +56,24 @@ def _patch(
 
 
 class TestFlirtCli:
+    def test_signatures_that_do_not_compile_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import struct
+
+        import flirt
+
+        compile_ = flirt.compile
+        name = b"probe"
+        header = b"IDASGN" + struct.pack("<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 1, 0)
+        header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+        # A zero body parses as one signature with an empty pattern.
+        _patch(tmp_path, monkeypatch, sigs=flirt.parse_sig(header + name + bytes(64)))
+        monkeypatch.setattr("rebrew.library.flirt.flirt.compile", compile_)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path)])
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"] == ("the signatures do not compile into a matcher")
+
     def test_no_signatures_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(tmp_path, monkeypatch, sigs=[])
         result = CliRunner().invoke(app, ["--json", str(tmp_path)])

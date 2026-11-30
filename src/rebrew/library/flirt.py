@@ -361,6 +361,24 @@ def parse_signature_file(path: Path) -> list[Any]:
         raise SignatureFileError(f"{path.name} is not a signature file python-flirt reads") from exc
 
 
+def compile_signatures(sigs: list[Any]) -> Any:
+    """python-flirt's matcher for *sigs*.
+
+    A signature whose pattern python-flirt parsed but cannot compile (an empty
+    one) makes ``flirt.compile`` panic; pyo3 raises that as
+    ``pyo3_runtime.PanicException``, a direct ``BaseException`` subclass whose
+    module cannot be imported, so it is matched by module and name and becomes
+    :class:`SignatureFileError`.  Anything else propagates.
+    """
+    try:
+        return flirt.compile(sigs)
+    except BaseException as exc:
+        kind = type(exc)
+        if (kind.__module__, kind.__qualname__) != ("pyo3_runtime", "PanicException"):
+            raise
+        raise SignatureFileError("the signatures do not compile into a matcher") from exc
+
+
 def _parse_sig_files(files: list[Path]) -> list[Any]:
     """Parse each FLIRT signature file, warning (not aborting) on bad ones."""
     if flirt is None:
@@ -718,7 +736,10 @@ def main(
         error_exit("No signatures loaded", json_mode=json_output)
 
     console.print("Compiling FLIRT matching engine...")
-    matcher = flirt.compile(sigs)
+    try:
+        matcher = compile_signatures(sigs)
+    except SignatureFileError as exc:
+        error_exit(str(exc), json_mode=json_output)
 
     # 3. Extract function bytes from the binary
 

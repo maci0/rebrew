@@ -3026,6 +3026,9 @@ class TestReconstructionOps:
             status, reply = scan(sig(zeros(size), 0x10))
             assert (status, reply["error"]) == (422, "malformed-signatures"), (size, reply)
             assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes")
+        # A zero body parses as one signature with an empty pattern, which flirt.compile panics on.
+        status, reply = scan(sig(bytes(64), 0))
+        assert (status, reply["error"]) == (422, "malformed-signatures"), reply
 
     def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line

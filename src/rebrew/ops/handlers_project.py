@@ -199,6 +199,7 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     from rebrew.library.flirt import (
         MAX_SIG_INFLATED_BYTES,
         SignatureFileError,
+        compile_signatures,
         inflated_sig,
         parse_signature_file,
     )
@@ -222,7 +223,8 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
                 if req.format == "sig":
                     # The child gets the inflated body, so only this process inflates.
                     reference.write_bytes(inflated_sig(reference.read_bytes(), reference.name))
-                parse_signature_file(reference)
+                # The child compiles them too; a panic there would be its 500.
+                compile_signatures(parse_signature_file(reference))
             except SignatureFileError:
                 raise OpsError(
                     f"the signatures are not a {req.format} file python-flirt reads, "
