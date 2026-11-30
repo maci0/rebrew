@@ -4,6 +4,7 @@
 
 - Keep valid partial byte comparisons when the compiled function contains relocations. (D-engines8-008)
 - Use the imported binary's target as the installed archive's default. Project-wide analysis reads that target even when the archive named another default. (D-engines8-007)
+- Read a tail-call target's `name@N` decoration only up to 65,543 argument bytes (`MAX_DECORATED_ARG_BYTES`). A larger `@N` from a project inventory gave the skeleton one parameter per four bytes, so `rebrew.skeleton` on a twelve-character name ran the shared worker out of memory; the stub now keeps a plain signature and says the decoration was not read. (D-engines8-032)
 
 ## [6.96.1] - 2026-12-01
 

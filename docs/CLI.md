@@ -615,7 +615,10 @@ The generated stub signature follows the target's calling convention
 (thiscall → `__fastcall`/naked `__declspec(naked)` with `ret N`, stdcall →
 `__stdcall` with N args), inferred from the disassembly extent: the window is the exact extent when it
 ends on `ret` (or a jmp thunk of 16 bytes or less), otherwise
-`max(extent, 48) + 96` bytes, capped at 256.  When the resolved size is stale (the
+`max(extent, 48) + 96` bytes, capped at 256.  A tail call forwards N/4 arguments when
+the jump target's name ends in `@N`; an `@N` above 65,543 bytes (the most `ret imm16`
+pops plus two fastcall register words) is not a decoration, and the stub keeps a plain
+signature with a note.  When the resolved size is stale (the
 disassembly extent runs past it; a truncated discovery entry),
 skeleton warns with the real extent and suggests `rebrew binary asm show --size <extent>` /
 `rebrew test --fix-sizes`; JSON output carries `size_warning`.

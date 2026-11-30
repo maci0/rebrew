@@ -331,13 +331,19 @@ def _convention_stub(
         # THIS function's stack-arg count (the stdcall/fastcall forwarding
         # pattern).  Best-effort — falls back to a plain signature + note.
         # A resolved ``name@0`` (zero-arg stdcall callee) is a real answer, so
-        # the sentinel is the empty callee name, not ``n == 0``.
-        n, callee = _tail_call_arg_count(insns, cfg, func_lookup)
-        if callee:
-            args = ", ".join(f"int a{i}" for i in range(1, n + 1))
+        # the sentinel is the empty callee name, not ``forwarded == 0``.
+        forwarded, callee = _tail_call_arg_count(insns, cfg, func_lookup)
+        if callee and forwarded is None:
+            return (
+                None,
+                f"ends in a tail call to {callee}, whose decoration exceeds "
+                f"{MAX_DECORATED_ARG_BYTES} argument bytes: no arguments inferred",
+            )
+        if callee and forwarded is not None:
+            args = ", ".join(f"int a{i}" for i in range(1, forwarded + 1))
             return (
                 f"int __stdcall {func_name}({args or 'void'})",
-                f"ends in a tail call to {callee} ({n} stack arg(s) forwarded)",
+                f"ends in a tail call to {callee} ({forwarded} stack arg(s) forwarded)",
             )
         return (
             None,
@@ -353,11 +359,15 @@ FuncLookup = dict[int, tuple[str, str]]
 
 _HEX_ADDR_RE = re.compile(r"0x([0-9a-fA-F]+)")
 _DECOR_RE = re.compile(r"@(\d+)\s*$")
+#: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
+#: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
+#: callee also takes two register words.  A larger ``@N`` is not a decoration.
+MAX_DECORATED_ARG_BYTES = 0xFFFF + 8
 
 
 def _tail_call_arg_count(
     insns: list[Any], cfg: ProjectConfig, func_lookup: FuncLookup | None = None
-) -> tuple[int, str]:
+) -> tuple[int | None, str]:
     """Stack-arg count + callee name for a tail-calling function, if the
     jmp target's decorated name (``name@N``) resolves — ``(0, "")`` when
     unknown.  The @N is the callee's argument bytes (stdcall/fastcall), so
@@ -367,7 +377,8 @@ def _tail_call_arg_count(
 
     The empty ``callee`` string is the unresolved sentinel: a resolved
     zero-arg callee returns ``(0, "_name@0")``, which is a real answer (the
-    caller must test ``callee``, not the count).
+    caller must test ``callee``, not the count).  A count of ``None`` with a
+    callee means its ``@N`` exceeds ``MAX_DECORATED_ARG_BYTES``.
 
     *func_lookup* may carry a prebuilt VA→(name, status) map (see
     ``rebrew.binary.asm.build_function_lookup``); building it scans the whole
@@ -393,7 +404,13 @@ def _tail_call_arg_count(
         name, _status = lazy_lookup.get(target, ("", ""))
         dm = _DECOR_RE.search(name)
         if dm is not None:
-            return max(0, int(dm.group(1)) // 4), name
+            digits = dm.group(1)
+            # The digit count is checked first, so int() never sees an unbounded string.
+            if len(digits) > len(str(MAX_DECORATED_ARG_BYTES)) or (
+                int(digits) > MAX_DECORATED_ARG_BYTES
+            ):
+                return None, name
+            return int(digits) // 4, name
     return 0, ""
 
 

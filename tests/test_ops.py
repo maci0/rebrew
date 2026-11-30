@@ -2936,6 +2936,41 @@ class TestReconstructionOps:
         request["va"] = 0x10
         assert _refusal(config, "rebrew.skeleton", json.dumps(request).encode())["status"] == 400
 
+    def test_skeleton_reads_only_a_bounded_decoration(self, tmp_path: Path) -> None:
+        from bin_util import make_pe
+
+        from rebrew.config import inventory_path_for, load_config
+
+        # nop; nop; nop; jmp 0x401040 (a tail call), int3 padding, then the callee.
+        code = bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
+        pe = make_pe(code)
+        reply = _analyse_binary(tmp_path, pe, "tail.exe")
+        config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+        project = tmp_path / "workspace" / reply["project"]
+        cfg = load_config(project)
+        inventory = inventory_path_for(cfg.reversed_dir, cfg)
+        request = {"project_dir": reply["project"], "va": 0x401000, "name": "fwd"}
+        sha256 = hashlib.sha256(pe).hexdigest()
+        unread = "int __cdecl fwd(void)"
+        signatures = {
+            "f@8": "int __stdcall fwd(int a1, int a2)\n",
+            # 65,535 bytes popped by `ret imm16` plus two fastcall register words.
+            "f@65543": ", int a16385)\n",
+            "f@65544": unread,
+            "f@4000000000": unread,
+        }
+        for name, signature in signatures.items():
+            entries = [
+                {"va": 0x401000, "size": 8, "name": "fwd"},
+                {"va": 0x401040, "size": 7, "name": name},
+            ]
+            inventory.write_text(json.dumps(entries), encoding="utf-8")
+            source = _call(config, "rebrew.skeleton", {**request, "sha256": sha256})["source"]
+            assert signature in source, (name, source[:400])
+            if signature == unread:
+                assert "int a" not in source and len(source) < 4096, (name, source[:400])
+                assert f"tail call to {name}, whose decoration exceeds 65543" in source, source
+
     def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
 
