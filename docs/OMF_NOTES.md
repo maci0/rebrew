@@ -18,14 +18,14 @@ checksum byte. The high bit is part of the length, not a checksum flag. A
 truncated high-bit record cannot be mistaken for a shorter complete record.
 This does not promise rejection of every malformed tail after code was parsed.
 
-The 16-bit parser locates near-call/jump `rel16` operands from decoded `E8`/`E9`
-instructions with two-byte immediates. Those byte values inside another
-instruction's immediate are not branch relocations; decoder initialization
-failure does not enable a raw-byte scan. Absolute `disp16` and far `ptr16:16`
-operands also use decoded instruction positions.
-`rebrew.formats.omf16.code_relocs(code, start, end)` returns these slots for
-`code[start:end]` as offsets relative to `start`, each mapped to `"rel16"`,
-`"disp16"` or `"far16"`.
+`rebrew.formats.omf16.code_relocs(code, start, end, use32=False)` infers slots
+from decoded instructions in a USE16 or USE32 segment. Pass the segment's
+USE32 flag as `use32`. Each key is the first operand byte relative to the
+start of `code[start:end]`. Near calls and jumps use `rel16` or `rel32`,
+and absolute memory uses `disp16` or `disp32`. Their widths are two and
+four bytes, respectively. Far pointers use `far16` (four bytes) or
+`far32` (six bytes), including the selector. Encoded size overrides decide
+the operand width. Actual linker relocation records are stored in FIXUPP.
 
 Record = `[type:1][length:2 LE][data]`. Advance = `3 + length`.
 

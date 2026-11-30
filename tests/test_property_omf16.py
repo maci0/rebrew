@@ -20,6 +20,7 @@ from rebrew.formats.omf16 import (
     Omf16Module,
     _match_symbol,
     _record_len,
+    code_relocs,
     is_omf16,
     parse_obj_omf16,
     parse_omf16,
@@ -213,6 +214,54 @@ class TestOmf16BranchRelocations:
         actual, relocs = parse_obj_omf16(Path("branch.obj"), "main", data=data)
         assert actual == code
         assert relocs == {1: "rel16"}
+
+
+def test_omf16_prefixed_far_slot_starts_after_opcode() -> None:
+    code = bytes.fromhex("2e 66 9a 78 56 34 12 9a bc")
+    assert code_relocs(code, 0, len(code)) == {3: "far32"}
+
+
+@pytest.mark.parametrize(
+    ("use32", "encoding", "slots"),
+    [
+        (True, "e8 78 56 34 12", {1: "rel32"}),
+        (True, "66 e9 34 12", {2: "rel16"}),
+        (True, "67 e8 78 56 34 12", {2: "rel32"}),
+        (False, "66 e8 78 56 34 12", {2: "rel32"}),
+        (False, "67 a1 78 56 34 12", {2: "disp32"}),
+        (True, "66 a1 78 56 34 12", {2: "disp32"}),
+        (True, "67 8b 06 34 12", {3: "disp16"}),
+        (True, "8b 04 25 78 56 34 12", {3: "disp32"}),
+        (True, "f2 0f 38 f0 05 78 56 34 12", {5: "disp32"}),
+        (True, "9a 78 56 34 12 9a bc", {1: "far32"}),
+        (True, "66 ea 78 56 9a bc", {2: "far16"}),
+        (True, "8b 80 78 56 34 12", {}),
+        (True, "8b 04 85 78 56 34 12", {}),
+        (True, "b8 e8 e9 9a ea", {}),
+        (True, "e8 78 56", {}),
+    ],
+)
+def test_omf_relocation_slots_follow_encoded_width_and_slice(
+    use32: bool, encoding: str, slots: dict[int, str]
+) -> None:
+    code = bytes.fromhex(encoding)
+    padded = b"\x90\x90" + code + b"\x00\x00"
+    assert code_relocs(padded, 2, 2 + len(code), use32=use32) == slots
+
+
+def test_use32_slots_produce_the_same_flirt_lead_after_linking() -> None:
+    from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+    before = bytes.fromhex("55 8b ec e8 00 00 00 00 a1 00 00 00 00 9a 00 00 00 00 00 00 5d c3")
+    after = bytes.fromhex("55 8b ec e8 78 56 34 12 a1 21 43 65 87 9a 12 34 56 78 ba dc 5d c3")
+    widths = {"rel32": 4, "disp32": 4, "far32": 6}
+    slots = code_relocs(before, 0, len(before), use32=True)
+    offsets = {
+        index for offset, kind in slots.items() for index in range(offset, offset + widths[kind])
+    }
+    pattern = bytes_to_pat_line("f", before, offsets)
+    assert pattern.startswith("558BECE8........A1........9A............5DC3")
+    assert bytes_to_pat_line("f", after, offsets) == pattern
 
 
 class TestOmfRecordLength:

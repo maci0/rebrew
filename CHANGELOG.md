@@ -2,6 +2,7 @@
 
 ### Fixed
 
+- Infer OMF relocation slots in USE16 and USE32 code via `code_relocs(..., use32=True)`. Report the first operand byte and its encoded width, including size overrides and prefixed far pointers. (D3-data8-019)
 - Compare file identity consistently on Windows when caching a binary and loading its bytes. An unchanged binary no longer fails because path and descriptor stat report different timestamps.
 - Bound link-map row and PDB dump parsing work. Keep PDB symbol records separate when an inline name is incomplete.
 

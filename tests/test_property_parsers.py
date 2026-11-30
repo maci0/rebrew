@@ -822,24 +822,19 @@ def test_build_coverage_data_reorder_invariant(statuses: list[str]) -> None:
 
 
 @settings(max_examples=100, deadline=None)
-@given(st.binary(min_size=1, max_size=64))
-def test_code_relocs_are_valid_slots(code: bytes) -> None:
-    """The 16-bit reloc scan (omf16.code_relocs) must always return
-    distinct, in-bounds offsets — never overlapping positions or out-of-
-    range indices, on arbitrary bytes."""
+@given(st.binary(min_size=1, max_size=64), st.booleans())
+def test_code_relocs_are_valid_slots(code: bytes, use32: bool) -> None:
+    """Every inferred slot fits within the slice and starts after the previous one."""
     from rebrew.formats.omf16 import code_relocs
 
-    relocs = code_relocs(code, 0, len(code))
-    assert len(relocs) == len(set(relocs))  # no duplicate offsets
-    for off, kind in relocs.items():
-        assert 0 <= off < len(code)
-        # a 2-byte reloc slot must not overrun the code
-        assert off + 2 <= len(code)
-        assert kind in ("rel16", "disp16", "far16")
-    # every reloc slot's first byte is a real opcode position: e8/e9 for
-    # rel16, an absolute-operand instruction for disp16
-    for off, kind in relocs.items():
-        if kind == "rel16":
+    widths = {"rel16": 2, "disp16": 2, "far16": 4, "rel32": 4, "disp32": 4, "far32": 6}
+    relocs = code_relocs(code, 0, len(code), use32=use32)
+    previous_end = 0
+    for off, kind in sorted(relocs.items()):
+        assert off >= previous_end
+        previous_end = off + widths[kind]
+        assert previous_end <= len(code)
+        if kind in {"rel16", "rel32"}:
             assert code[off - 1] in (0xE8, 0xE9)
 
 

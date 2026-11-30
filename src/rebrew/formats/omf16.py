@@ -178,54 +178,56 @@ def parse_omf16(data: bytes) -> Omf16Module:
     return mod
 
 
-_CS_PREFIXES = {0x66, 0x67, 0x26, 0x2E, 0x36, 0x3E, 0x64, 0x65, 0xF0, 0xF2, 0xF3}
-_CS_MOFFS = {0xA0, 0xA1, 0xA2, 0xA3}  # mov al/ax, moffs / mov moffs, al/ax
+def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> dict[int, str]:
+    """Infer relocation slots in a USE16 or USE32 code segment's slice.
 
-
-def code_relocs(code: bytes, start: int, end: int) -> dict[int, str]:
-    """Reloc slots within ``code[start:end]``, offsets relative to *start*.
-
-    Near calls and jumps (``e8``/``e9``) carry 2-byte rel16 operands.
-    Global-variable access adds
-    absolute ``disp16`` slots: the ``a0-a3`` moffs forms (``mov ax,[g]``)
-    and any modrm with ``mod=00 rm=110`` (``add ax,[g]``, ``push [g]``...).
-    Far-code models add ``lcall``/``ljmp`` (``9a``/``ea``) — a 4-byte
-    ptr16:16 patch slot.  Capstone (already a matcher dependency) locates
-    these operands exactly, so opcode-like bytes inside immediates and
-    displacements do not become relocation slots."""
+    Each key is the first operand byte relative to the start of
+    ``code[start:end]``. Kinds give the encoded width, including any
+    operand- or address-size override. Near calls and jumps use ``rel16``
+    (2 bytes) or ``rel32`` (4 bytes). Absolute memory operands use
+    ``disp16`` (2 bytes) or ``disp32`` (4 bytes). Direct far calls and
+    jumps use ``far16`` (4 bytes) or ``far32`` (6 bytes), including
+    the two-byte selector. Indexed and base-relative memory are excluded.
+    FIXUPP records are needed to determine actual linker relocations.
+    """
     import capstone
 
     relocs: dict[int, str] = {}
-    md = getattr(_disassemblers, "md", None)
+    mode = capstone.CS_MODE_32 if use32 else capstone.CS_MODE_16
+    by_mode = getattr(_disassemblers, "by_mode", None)
+    if by_mode is None:
+        by_mode = _disassemblers.by_mode = {}
+    md = by_mode.get(mode)
     if md is None:
         try:
-            md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
+            md = capstone.Cs(capstone.CS_ARCH_X86, mode)
             md.detail = True
         except Exception:  # pragma: no cover — capstone is a core dep
             return relocs
-        _disassemblers.md = md
+        by_mode[mode] = md
     for insn in md.disasm(code[start:end], 0):
-        raw = bytes(insn.bytes)
-        if insn.opcode[0] in (0xE8, 0xE9) and insn.imm_size == 2:
-            relocs[insn.address + insn.imm_offset] = "rel16"
-        for op in insn.operands:
-            if op.type == capstone.x86.X86_OP_MEM and op.mem.base == 0 and op.mem.index == 0:
-                i = 0
-                while i < len(raw) and raw[i] in _CS_PREFIXES:
-                    i += 1
-                opcode = raw[i] if i < len(raw) else 0
-                if opcode in _CS_MOFFS:
-                    relocs[insn.address + i + 1] = "disp16"
-                    continue
-                if opcode == 0x0F:
-                    i += 2
-                else:
-                    i += 1
-                if i < len(raw) and raw[i] & 0xC7 == 0x06:
-                    relocs[insn.address + i + 1] = "disp16"
-            # far-call/jump: 9a/ea opcode + 4-byte ptr16:16 patch slot
-            if op.type == capstone.x86.X86_OP_IMM and insn.mnemonic in ("lcall", "ljmp"):
-                relocs[insn.address + 1] = "far16"
+        opcode = insn.opcode[0]
+        if opcode in (0xE8, 0xE9) and insn.imm_size in (2, 4):
+            offset, width = insn.imm_offset, insn.imm_size
+            kind = "rel16" if width == 2 else "rel32"
+        elif opcode in (0x9A, 0xEA):
+            # Capstone's immediate metadata describes the selector, not the
+            # whole far pointer. Offset followed by selector ends the instruction.
+            override = insn.prefix[2] == capstone.x86.X86_PREFIX_OPSIZE
+            wide = use32 != override
+            width = 6 if wide else 4
+            offset = insn.size - width
+            kind = "far32" if wide else "far16"
+        elif insn.disp_size in (2, 4) and any(
+            op.type == capstone.x86.X86_OP_MEM and op.mem.base == 0 and op.mem.index == 0
+            for op in insn.operands
+        ):
+            offset, width = insn.disp_offset, insn.disp_size
+            kind = "disp16" if width == 2 else "disp32"
+        else:
+            continue
+        if offset > 0 and offset + width <= insn.size:
+            relocs[insn.address + offset] = kind
     return relocs
 
 
