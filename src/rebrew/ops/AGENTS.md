@@ -24,4 +24,5 @@ Externals (the only packages this one may import): `binary.analysis`, `binary.an
 ## Contracts
 
 - Keep wire request and reply schemas aligned with `tools/gen_dispatch_schema.py`, the packaged `src/rebrew/rebrew.schema.json`, and the matching `tests/fixtures/dispatch/rebrew.schema.json`.
+- After rewriting `DISPATCH_SCHEMA_SHA256` in `core.py`, delete `ops/__pycache__/core*.pyc`: the new digest has the same length, so a rewrite within the same second as the bytecode keeps the stale `.pyc` (Python checks only mtime and size) and `rebrew.release` answers the old digest.
 - Every refusal of a compiling op includes `remote_compile`, with four zeros if it made no remote compile calls.
