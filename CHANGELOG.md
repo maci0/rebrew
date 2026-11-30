@@ -1,6 +1,10 @@
 ## [Unreleased]
 
+## [6.95.0] - 2026-11-30
+
 ### Changed
+
+- Align the CLI guides, compiler probe records, and project skills with current behavior.
 
 - Refresh the locked dependencies. `make setup` no longer requires a JDK and Ant: `jpype1` 1.8.0 ships CPython 3.15 wheels.
 
