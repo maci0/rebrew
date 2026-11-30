@@ -9,6 +9,11 @@ command it runs) and answers through the dispatcher's own
 :func:`rebrew.ops.run_parsed`, so its reply and refusals are the ones the
 worker process would give.
 
+Each call gets a directory of its own under the workspace's ``.scratch``
+(:data:`rebrew.ops.core.CALL_DIR_PREFIX`): the child stages there and its
+``TMPDIR`` is inside it, and the worker removes it after the child has ended,
+however it ended, since a killed child runs no cleanup of its own.
+
 The child gets the call's deadline, :data:`CHILD_STOP_SECONDS` early, as its own
 cancellation, and ``SIGTERM`` cancels it, so a command it started is stopped
 the way the worker stops one.  When the call is cancelled or past its deadline
@@ -23,22 +28,28 @@ exits otherwise is the engine's failure (500).  See
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import logging
 import multiprocessing
 import os
 import resource
+import shutil
 import signal
 import sys
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 lazy from collections.abc import Callable, Mapping
 
 from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
 from rebrew.ops.core import (
+    CALL_DIR_PREFIX,
     CALLER_GONE,
     CANCELLATION_VAR,
     RESOURCE_LIMIT,
+    SCRATCH_DIR,
     Cancellation,
     OpsError,
     check_cancelled,
@@ -199,6 +210,39 @@ def run_supervised(
     *run* and *answer* reach the child by reference, so both are module-level functions.
     """
     start()
+    scratch = None if config.workspace is None else config.workspace / SCRATCH_DIR
+    if scratch is not None:
+        scratch.mkdir(exist_ok=True)
+    call_dir = Path(tempfile.mkdtemp(prefix=CALL_DIR_PREFIX, dir=scratch))
+    try:
+        message, exitcode = _answer_in_child(
+            dataclasses.replace(config, scratch=call_dir), name, run, ceilings, request, answer
+        )
+    finally:
+        _remove_call_dir(call_dir)
+    if message is None:
+        raise _without_answer(name, ceilings, exitcode)
+    *_answer, skipped, records = message
+    note_skipped_records(skipped)
+    for record in records:
+        logging.getLogger(record.name).handle(record)
+    if message[0] == "reply":
+        reply: Mapping[str, Any] = message[1]
+        return reply
+    _kind, detail, code, status, retry_after, _skipped, _records = message
+    raise OpsError(detail, code=code, status=status, retry_after=retry_after)
+
+
+def _answer_in_child(
+    config: WorkerConfig,
+    name: str,
+    run: Runner,
+    ceilings: Ceilings,
+    request: Any,
+    answer: Answer,
+) -> tuple[tuple[Any, ...] | None, int | None]:
+    """The message a child of the fork server sent for one call (None if it sent none)
+    and its exit code, once it has ended."""
     cancellation = CANCELLATION_VAR.get()
     deadline = None if cancellation is None else cancellation.deadline()
     context = _context()
@@ -238,17 +282,15 @@ def run_supervised(
                 child.kill()
         child.join()
         receiver.close()
-    if message is None:
-        raise _without_answer(name, ceilings, child.exitcode)
-    *_answer, skipped, records = message
-    note_skipped_records(skipped)
-    for record in records:
-        logging.getLogger(record.name).handle(record)
-    if message[0] == "reply":
-        reply: Mapping[str, Any] = message[1]
-        return reply
-    _kind, detail, code, status, retry_after, _skipped, _records = message
-    raise OpsError(detail, code=code, status=status, retry_after=retry_after)
+    return message, child.exitcode
+
+
+def _remove_call_dir(call_dir: Path) -> None:
+    """Remove a supervised call's directory; a failure is logged and the call's answer stands."""
+    try:
+        shutil.rmtree(call_dir)
+    except OSError:
+        logger.exception("could not remove supervised call directory %s", call_dir.name)
 
 
 def _without_answer(name: str, ceilings: Ceilings, exitcode: int | None) -> OpsError:
@@ -294,6 +336,12 @@ def _child_main(
     }
     os.environ.clear()
     os.environ.update(kept)
+    # Temporary files of the op and of every command it runs go to the call's directory.
+    temporary = config.scratch_dir() / "tmp"
+    temporary.mkdir()
+    for variable in ("TMPDIR", "TEMP", "TMP"):
+        os.environ[variable] = str(temporary)
+    tempfile.tempdir = str(temporary)
     records = _Records()
     root = logging.getLogger()
     root.setLevel(log_level)

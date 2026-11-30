@@ -428,7 +428,7 @@ def retained_snapshot(
         or bool(req.binary_key) == bool(req.binary_url)
     ):
         raise ops._invalid("invalid retained snapshot request")
-    scratch = config.require_workspace() / ops.SCRATCH_DIR
+    scratch = config.scratch_dir()
     if scratch.is_symlink() or (scratch.exists() and not scratch.is_dir()):
         raise ops._invalid("invalid worker scratch directory")
     merged, binary_path, binary_size = _capture_files(config, req)

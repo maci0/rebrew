@@ -207,6 +207,15 @@ provisional until stage (d).
   imports every rebrew module (a test did, and lost its terminal settings). The
   server runs no op and starts no command. The kernel's copy of a process's
   start-time environment (`/proc/<pid>/environ`) is not rewritten.
+- **A directory per call.** The worker makes `<workspace>/.scratch/call-*` for
+  each supervised call and passes it as `WorkerConfig.scratch`. The child's
+  stage directories go there, and its `TMPDIR` (with `TEMP` and `TMP`, which a
+  command it runs inherits) is `tmp` inside it. The worker removes the directory
+  after the child has ended, however it ended: a child killed by a ceiling runs
+  no `TemporaryDirectory` cleanup of its own. A test kills a real
+  `rebrew.import_archive` once its archive is unpacked and it has made a
+  temporary file; the workspace and the worker's temporary directory hold what
+  they held before.
 - **Cost per call, measured.** 300 warm `rebrew.skeleton` calls each way on a
   development host at load average 42 to 45 over 32 CPUs. Supervised: wall p50
   17.1 ms, p90 25.2 ms, p99 34.2 ms, max 35.5 ms; the child's own CPU is 14.5 ms

@@ -54,7 +54,6 @@ from rebrew.ops.core import (
     OPERAND_MAX_INDEX,
     OPERAND_MAX_LOCATIONS,
     PROGRESS_VAR,
-    SCRATCH_DIR,
     SPLAT_ANCHOR,
     SPLAT_MAX_CONFIG_BYTES,
     TARGET_UNSAFE,
@@ -1326,7 +1325,7 @@ def capture_fresh_analysis(
     config: WorkerConfig, binary: Path, sha256: str, target: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Capture the complete baseline readset from a new, independent intake."""
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="analysis-capture-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -1730,7 +1729,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
 
     workspace = config.require_workspace()
     relative = _binary_project(config, req.project_id, req.sha256)
-    scratch = workspace / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with (
         binary_file(
@@ -1845,7 +1844,7 @@ def _staged_file_set(config: WorkerConfig, files: list[RetainedFile]) -> Iterato
         raise invalid_request("duplicate or invalid file set path")
     if "rebrew-project.toml" not in paths:
         raise invalid_request("a file set requires rebrew-project.toml")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="file-set-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -2015,7 +2014,7 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
         _staged_file_set(config, req.capture) as capture,
         _staged_file_set(config, req.target) as target,
     ):
-        scratch = config.require_workspace() / SCRATCH_DIR
+        scratch = config.scratch_dir()
         with tempfile.TemporaryDirectory(prefix="metadata-carry-", dir=scratch) as temp:
             carried = Path(temp).resolve()
             published = _metadata_answer(

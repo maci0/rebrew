@@ -333,8 +333,12 @@ DNS_SLOTS = threading.BoundedSemaphore(DNS_RESOLUTION_LIMIT)
 #: Bytes read per chunk of a ``url`` download.
 DOWNLOAD_CHUNK_BYTES = 1 << 20
 
-#: Directory under the workspace that holds ``url`` downloads while a call runs.
+#: Directory under the workspace that holds a call's stage directories and ``url``
+#: downloads while it runs.
 SCRATCH_DIR = ".scratch"
+#: Prefix of the directory under :data:`SCRATCH_DIR` that the supervisor makes for one
+#: supervised call and removes when its child has ended.
+CALL_DIR_PREFIX = "call-"
 #: Directories under a project or snapshot root that hold the engine's own state
 #: (caches, ledgers, run logs, source backups).  A retained manifest naming a path in
 #: one is refused, a retained proposal returns none, and an imported archive's entries
@@ -1127,7 +1131,8 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
 
     A path under one of *roots* (a project, the workspace, the filestore) is
     named relative to it, a scratch directory under ``.scratch`` dropped (it
-    is the private copy of a snapshot); any other absolute path is its file
+    is the private copy of a snapshot), and a supervised call's own directory
+    above it; any other absolute path is its file
     name.
     """
     known = sorted({str(root) for root in roots}, key=len, reverse=True)
@@ -1137,8 +1142,11 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
         for root in known:
             if path.startswith(f"{root}/"):
                 relative = path[len(root) + 1 :]
-                if relative.startswith(f"{SCRATCH_DIR}/"):
-                    relative = relative.split("/", 2)[2] if relative.count("/") >= 2 else ""
+                parts = relative.split("/")
+                if len(parts) > 1 and parts[0] == SCRATCH_DIR:
+                    # Drop the stage directory, and before it a supervised call's own.
+                    drop = 3 if parts[1].startswith(CALL_DIR_PREFIX) else 2
+                    relative = "/".join(parts[drop:])
                 return relative or "."
             if path == root:
                 return "."
@@ -1200,12 +1208,15 @@ class WorkerConfig:
     ``max_download_bytes`` bounds a binary fetched from a request ``url``.
     ``max_jobs`` clamps the parallel jobs and concurrent remote compiles a
     project's configuration asks for, in process and in child commands.
+    ``scratch`` is where a call stages; the supervisor sets it to a supervised
+    call's own directory.
     """
 
     filestore: Path | None = None
     workspace: Path | None = None
     max_download_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES
     max_jobs: int = DEFAULT_WORKER_MAX_JOBS
+    scratch: Path | None = None
 
     def require_filestore(self) -> Path:
         if self.filestore is None:
@@ -1216,6 +1227,10 @@ class WorkerConfig:
         if self.workspace is None:
             raise OpsError("the rebrew worker has no workspace configured (--workspace)")
         return self.workspace
+
+    def scratch_dir(self) -> Path:
+        """Where a call stages: ``scratch``, else ``<workspace>/.scratch``."""
+        return self.scratch if self.scratch is not None else self.require_workspace() / SCRATCH_DIR
 
 
 def existing_dir(value: Path | None, flag: str) -> Path | None:

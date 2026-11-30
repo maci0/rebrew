@@ -219,8 +219,8 @@ except OpsError as exc:
 ```
 
 Each `RetainedFile` names its bytes by exactly one of a filestore `key` and a
-presigned `url`. The snapshot is staged under `<workspace>/.scratch` and
-removed when the block ends. Staging refuses a manifest over the readset
+presigned `url`. The snapshot is staged under `WorkerConfig.scratch` when set,
+else `<workspace>/.scratch`, and removed when the block ends. Staging refuses a manifest over the readset
 bounds, a repeated or non-portable path, a path under an engine state
 directory (`rebrew.ops.ENGINE_STATE_DIRS`), bytes that do not match, a
 `rebrew-project.toml` rebrew cannot load, config paths that leave the snapshot

@@ -27,7 +27,6 @@ from rebrew.ops.core import (
     FLIRT_FORMATS,
     MALFORMED_SIGNATURES,
     REMOTE_HEADERS,
-    SCRATCH_DIR,
     SEARCH_TIMEOUT_SECONDS,
     OpsError,
     WorkerConfig,
@@ -211,7 +210,7 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     root = project_root(config, req.project_dir)
     target = target_options(root, req.sha256)
     signatures = req.signatures
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     with binary_file(
         config, signatures.file, signatures.url, signatures.sha256, "signatures.file"
     ) as path:
@@ -371,7 +370,7 @@ def _run_candidate(
         or any(not portable_path_parts(path) for path in paths)
     ):
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="verify-candidate-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -833,7 +832,7 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
     paths = [f.path for f in req.files]
     if len(set(paths)) != len(paths) or req.source not in paths:
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="flag-search-", dir=scratch) as temp:
         root = Path(temp).resolve()

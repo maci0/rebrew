@@ -28,7 +28,6 @@ from rebrew.ops.core import (
     DOWNLOAD_TIMEOUT_SECONDS,
     ENGINE_STATE_DIRS,
     MAX_READSET_FILE_BYTES,
-    SCRATCH_DIR,
     SHA256_RE,
     OpsError,
     WorkerConfig,
@@ -263,7 +262,7 @@ def binary_file(
         yield path
         return
     wanted = sha256_hex(sha256)
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     handle, name = tempfile.mkstemp(prefix="download-", dir=scratch)
     os.close(handle)
@@ -516,7 +515,7 @@ def retained_target_snapshot(
         not portable_path_parts(f.path) for f in files
     ):
         raise invalid_request("duplicate retained source path")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with (
         worker_address_comments(),

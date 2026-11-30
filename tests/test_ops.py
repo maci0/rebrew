@@ -432,6 +432,28 @@ def _ends_by_sigxcpu(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     raise AssertionError("SIGXCPU ends the process")
 
 
+def _import_killed_once_staged(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """A real ``import_archive`` killed (as by the kernel's SIGKILL) once its download and
+    unpacked archive are staged and it has made a temporary file."""
+    import tempfile
+    from typing import NoReturn
+
+    import rebrew.workspace
+    from rebrew.ops.handlers_analysis import import_archive
+
+    def killed(_root: Path | str) -> NoReturn:
+        tempfile.mkstemp(prefix=_LEAK_PROBE)
+        os.kill(os.getpid(), signal.SIGKILL)
+        raise AssertionError("SIGKILL ends the process")
+
+    # The child answers this call only, so the patch reaches no other.
+    rebrew.workspace.read_config = killed
+    return import_archive(config, request)
+
+
+_LEAK_PROBE = "leak-probe-"
+
+
 def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child killed by a SIGKILL the worker did not send (the kernel's, say)."""
     os.kill(os.getpid(), signal.SIGKILL)
@@ -4901,6 +4923,7 @@ class TestRetainedSnapshotApi:
             "workspace",
             "max_download_bytes",
             "max_jobs",
+            "scratch",
         ]
         assert list(inspect.signature(ops.retained_target_snapshot).parameters) == [
             "config",
@@ -5787,6 +5810,27 @@ def _import(config: WorkerConfig, filestore: Path, archive: bytes) -> tuple[int,
     return status, json.loads(body)
 
 
+@pytest.mark.parametrize(
+    ("under_workspace", "shown"),
+    [
+        (".scratch/project-import-x/project/src/a.c", "project/src/a.c"),
+        (".scratch/call-x/project-import-y/project/src/a.c", "project/src/a.c"),
+        (".scratch/call-x/tmp/f.o", "f.o"),
+        (".scratch/call-x", "."),
+        ("projects/p/src/a.c", "projects/p/src/a.c"),
+    ],
+)
+def test_a_stage_path_is_shown_without_its_scratch_directories(
+    under_workspace: str, shown: str
+) -> None:
+    from rebrew.ops.core import without_host_paths
+
+    workspace = Path("/srv/worker/workspace")
+    assert without_host_paths(f"failed: {workspace / under_workspace}", [workspace]) == (
+        f"failed: {shown}"
+    )
+
+
 class TestImportArchive:
     def test_import_uses_the_selected_binary_as_the_default(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
@@ -5941,6 +5985,29 @@ class TestImportArchive:
         assert _call(config, "rebrew.call_references", {"project_dir": str(installed)})[
             "references"
         ]
+
+    def test_a_killed_import_leaves_no_stage_or_temporary_file(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import tempfile
+
+        from rebrew.ops import SCRATCH_DIR, supervise
+
+        config, filestore, project = analysed_project
+        assert config.workspace is not None
+        archive = _tar_bytes(_project_members(project))
+        supervise.start()
+        # The worker makes .scratch for its first supervised call; the call itself adds nothing.
+        (config.workspace / SCRATCH_DIR).mkdir(exist_ok=True)
+        before = sorted(config.workspace.rglob("*"))
+        op = OPS["rebrew.import_archive"]
+        monkeypatch.setitem(
+            OPS, "rebrew.import_archive", dataclasses.replace(op, run=_import_killed_once_staged)
+        )
+        status, reply = _import(config, filestore, archive)
+        assert (status, reply["error"]) == (422, "resource-limit"), reply
+        assert sorted(config.workspace.rglob("*")) == before
+        assert list(Path(tempfile.gettempdir()).glob(f"{_LEAK_PROBE}*")) == []
 
     def test_refuses_an_archive_whose_binary_is_not_the_project_binary(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
