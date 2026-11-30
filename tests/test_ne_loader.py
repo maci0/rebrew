@@ -555,3 +555,91 @@ def test_entry_point_and_entry_table_start_functions(tmp_path: Path) -> None:
     functions = {f.va: f for f in enumerate_ne_functions(load_ne_binary(path))}
     assert entry in functions
     assert (functions[entry].segment, functions[entry].offset) == (1, entry)
+
+
+def _fed_to_disassembler(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """A one-item list holding the bytes `capstone.Cs.disasm` is handed from now on."""
+    import capstone
+
+    fed = [0]
+    real_disasm = capstone.Cs.disasm
+
+    def counting(self: capstone.Cs, code: bytes, offset: int, count: int = 0) -> object:
+        fed[0] += len(code)
+        return real_disasm(self, code, offset, count)
+
+    monkeypatch.setattr(capstone.Cs, "disasm", counting)
+    return fed
+
+
+def test_small_segments_decode_in_proportion_to_their_length(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Many short ret-free segments cost the sweep a multiple of their bytes, not their length squared.
+
+    The per-segment budget (1 MiB) let a 256-byte segment of ``push bp`` decode ~32 KiB.
+    """
+    from rebrew.formats import ne_loader
+    from rebrew.formats.binary_model import BinaryInfo
+    from rebrew.formats.ne_loader import NeSegment, enumerate_ne_functions
+
+    length, count = 256, 32
+    info = BinaryInfo(path=Path("small.ne"), format="ne", _data=b"\x55" * (length * count))
+    info.ne_segments = [
+        NeSegment(
+            index=i + 1,
+            file_offset=i * length,
+            length=length,
+            flags=0,
+            min_allocation=0,
+            is_code=True,
+        )
+        for i in range(count)
+    ]
+    fed = _fed_to_disassembler(monkeypatch)
+    enumerate_ne_functions(info)
+    # Dedup's truncated-body check is outside the sweep budget, as in the test above.
+    assert fed[0] <= 2 * ne_loader.SWEEP_DECODE_PER_BYTE * length * count
+
+
+def test_entry_table_seeds_are_charged_to_the_decode_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An entry table naming every offset of a ret-free segment does not decode the segment once per entry."""
+    from types import SimpleNamespace
+
+    from rebrew.formats import ne_loader
+    from rebrew.formats.binary_model import BinaryInfo
+    from rebrew.formats.ne_loader import NeSegment, enumerate_ne_functions
+
+    monkeypatch.setattr(ne_loader, "SWEEP_DECODE_BUDGET", _SWEEP_TEST_BUDGET)
+    segment = b"\x90" * 4096
+    info = BinaryInfo(path=Path("seeded.ne"), format="ne", _data=segment)
+    info.ne_header = SimpleNamespace()
+    info.ne_segments = [
+        NeSegment(
+            index=1, file_offset=0, length=len(segment), flags=0, min_allocation=0, is_code=True
+        )
+    ]
+    monkeypatch.setattr(
+        ne_loader, "ne_entry_seeds", lambda *_: {(1, off) for off in range(len(segment) - 3)}
+    )
+    fed = _fed_to_disassembler(monkeypatch)
+    functions = enumerate_ne_functions(info)
+    assert functions[0].offset == 0
+    assert fed[0] <= _SWEEP_TEST_BUDGET * 2
+
+
+def test_segments_that_share_file_bytes_are_refused(tmp_path: Path) -> None:
+    """Segment table entries naming the same bytes multiply every per-segment pass; no linker writes them."""
+    from rebrew.formats.ne_loader import NeParseError, load_ne_binary
+
+    code = b"\x55\x8b\xec\x5d\xc3" + b"\x90" * 27
+    data = bytearray(make_ne(segments=[(code, 0), (code, 0)]))
+    table = 0x100 + 0x40
+    first_sector = struct.unpack_from("<H", data, table)[0]
+    struct.pack_into("<H", data, table + 8, first_sector)
+    path = tmp_path / "shared.exe"
+    path.write_bytes(bytes(data))
+    with pytest.raises(NeParseError, match="segments 1 and 2 share file bytes"):
+        load_ne_binary(path)

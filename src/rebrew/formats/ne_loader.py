@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import override
+lazy import itertools
 lazy import struct
 lazy from pathlib import Path
 
@@ -110,6 +111,11 @@ PROBE_DECODE_INSTRUCTIONS = 24
 #: hours.  A candidate is charged the bytes it decoded: real code hits its
 #: epilog in a few dozen bytes, so a genuine function set never reaches it.
 SWEEP_DECODE_BUDGET = 1 << 20
+#: Bytes the sweep may decode per byte of a segment, below :data:`SWEEP_DECODE_BUDGET`: without it a
+#: file of many short ret-free segments decodes each one's length squared.  Unbudgeted, the 428 code
+#: segments of the real NE programs on hand (MSVC 1.52 tools, fixtures) decode at most 7.34x their
+#: length (DISPTEST.EXE SEG59), most under 2x.
+SWEEP_DECODE_PER_BYTE = 16
 
 
 def _looks_like_name_string(data: bytes, off: int) -> bool:
@@ -368,23 +374,22 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # Disassemble from each candidate; the function ends at the first
         # ret/retf that terminates a balanced run (bounded to segment end
         # and to the segment's decode budget).
-        budget = SWEEP_DECODE_BUDGET
+        budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
-        for start in sorted(candidates):
-            # A seeded entry is decoded whatever the budget says: it is a known function start, and the
-            # sweep budget exists to bound the guessed prologs.
-            seeded = seg.base_va + start in seeded_vas
-            if budget <= 0 and not seeded:
+        # Seeded entries are known function starts: they are decoded first and charged like the
+        # guessed prologs, since the file sets how many there are.
+        for start in sorted(candidates, key=lambda off: (seg.base_va + off not in seeded_vas, off)):
+            if budget <= 0:
                 if not warned:
                     logger.warning(
-                        "NE segment %d: decode budget exhausted after offset 0x%x, "
-                        "later functions in this segment are not listed",
+                        "NE segment %d: decode budget exhausted at offset 0x%x, "
+                        "the candidates not yet decoded in this segment are not listed",
                         seg.index,
                         start,
                     )
                     warned = True
                 continue
-            body = raw[start : start + (len(raw) if seeded else budget)]
+            body = raw[start : start + budget]
             va = seg.base_va + start
             size = 0
             insn_count = 0
@@ -395,8 +400,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 if _is_epilog(insn.mnemonic):
                     found_epilog = True
                     break
-            if not seeded:
-                budget -= size
+            budget -= size
             # Keep the function only when the body is credible: a real epilog
             # (ret/retf) or a long decoded run.  A lone `enter`/`push bp` in
             # data decodes to 1-2 instructions and is a false positive.
@@ -545,6 +549,15 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
             )
     except (struct.error, IndexError, OverflowError) as exc:
         raise NeParseError("corrupt NE segment table") from exc
+    # No linker lays two segments over the same bytes, and every per-segment pass (the prolog sweep,
+    # the dispatch-table scan) would read them once per entry.
+    on_disk = sorted((s for s in segments if s.on_disk), key=lambda s: s.file_offset)
+    for prev, nxt in itertools.pairwise(on_disk):
+        if nxt.file_offset < min(prev.file_offset + prev.length, len(data)):
+            first, second = sorted((prev.index, nxt.index))
+            raise NeParseError(
+                f"corrupt NE segment table: segments {first} and {second} share file bytes"
+            )
     return segments
 
 

@@ -285,3 +285,73 @@ class TestNeDispatchTables:
         targets = {e.target_va for e in tables[0].entries}
         # zero-based VA space: far pointers decode to (seg - 1) << 16 | off
         assert 0x0002 in targets and 0x0010 in targets and 0x001E in targets
+
+
+class _CountedStart(int):
+    """A code range start that counts the comparisons the scan makes against it."""
+
+    compared = 0
+
+    def _count(self, other: object, op: str) -> bool:
+        _CountedStart.compared += 1
+        return getattr(int(self), op)(other)
+
+    def __le__(self, other: object) -> bool:
+        return self._count(other, "__le__")
+
+    def __lt__(self, other: object) -> bool:
+        return self._count(other, "__lt__")
+
+    def __ge__(self, other: object) -> bool:
+        return self._count(other, "__ge__")
+
+    def __gt__(self, other: object) -> bool:
+        return self._count(other, "__gt__")
+
+
+def test_ne_pointer_slots_are_tested_against_code_ranges_by_search() -> None:
+    """Each data slot costs about log2(code segments) range comparisons, not one per code segment.
+
+    An NE file sets its code segment count (up to 65,535 table entries), so a per-slot walk of every
+    range made the scan slots x segments in the shared worker.
+    """
+    from types import SimpleNamespace
+
+    from rebrew.formats.ne_loader import NeSegment
+
+    code_count, slots = 256, 1024
+    segments = [
+        NeSegment(index=i, file_offset=0, length=16, flags=0, min_allocation=16, is_code=True)
+        for i in range(1, code_count + 1)
+    ]
+    data_index = code_count + 1
+    segments.append(
+        NeSegment(index=data_index, file_offset=0, length=slots * 4, flags=1, min_allocation=0)
+    )
+    sections: dict[str, dict[str, object]] = {
+        f"SEG{s.index}": {
+            "va": _CountedStart(s.base_va),
+            "size": 16,
+            "file_offset": 0,
+            "raw_size": 16,
+        }
+        for s in segments[:-1]
+    }
+    sections[f"SEG{data_index}"] = {
+        "va": segments[-1].base_va,
+        "size": slots * 4,
+        "file_offset": 0,
+        "raw_size": slots * 4,
+    }
+    # Far pointers (segment:offset) into code segments 1, 2, 3, ... in turn.
+    data = b"".join(struct.pack("<HH", 2, 1 + i % code_count) for i in range(slots))
+    info = SimpleNamespace(format="ne", arch="x86_16", endian="little", ne_segments=segments)
+
+    _CountedStart.compared = 0
+    tables = find_dispatch_tables(data, sections, {}, min_entries=3, info=info)
+
+    assert len(tables) == 1
+    assert len(tables[0].entries) == slots
+    # One sort of the ranges, then a binary search per slot; a walk of every range costs ~131,000.
+    bound = code_count * code_count.bit_length() + slots * (code_count.bit_length() + 1)
+    assert _CountedStart.compared <= bound

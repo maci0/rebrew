@@ -15,6 +15,7 @@ from typing import Any
 lazy import struct
 lazy import unicodedata
 lazy import warnings
+lazy from bisect import bisect_right
 lazy from collections import defaultdict
 lazy from collections.abc import Sequence
 lazy from itertools import combinations
@@ -1471,6 +1472,11 @@ def find_dispatch_tables(
         data_sections = [
             (name, sec) for name, sec in sections.items() if name in (".data", ".rdata")
         ]
+    # Searched per slot: the file sets the NE code segment count. The ranges are disjoint (one
+    # ``.text``, or NE segments in their own 64 KiB windows), so the last start at or below a
+    # pointer names the only range that can hold it.
+    code_ranges.sort()
+    code_starts = [lo for lo, _ in code_ranges]
 
     # The image header's own byte order wins; an unknown one falls back to the
     # arch default, so a big-endian target is not read little-endian.
@@ -1537,7 +1543,8 @@ def find_dispatch_tables(
                 rebased = ((far_segment - 1) << 16) | (val & 0xFFFF)
                 val = rebased if far_segment else -1
 
-            if any(lo <= val < hi for lo, hi in code_ranges):
+            at = bisect_right(code_starts, val) - 1
+            if at >= 0 and val < code_ranges[at][1]:
                 # This looks like a function pointer into a code section
                 gap = (i - last_ptr_i) if last_ptr_i is not None else 0
                 if current_entries and gap > stride:
