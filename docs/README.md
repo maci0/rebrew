@@ -50,6 +50,7 @@
 ## Decisions, proposals, and research
 
 - [Architecture decisions](adr/README.md) and [product requirements](prd/README.md) · decisions, design scope, and implementation status
+- [Requests for comments](rfc/README.md) · open technical proposals
 - [Roadmap](ROADMAP.md) and [Guild findings](IDEAS-GUILD.md) · proposals and campaign evidence
 - [Project tooling](PROJECT_TOOLING.md) · migration ledger for Guild, Holidaydecomp, and test projects
 - [Jev research](JEV.md) · typed decisions over Rebrew JSON

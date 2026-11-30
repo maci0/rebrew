@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- RFC 001 proposes running ops that parse tenant data in supervised child processes with per-op wall-time, CPU and address-space ceilings (`docs/rfc/`).
+
 ## [6.96.2] - 2026-12-01
 
 ### Fixed
