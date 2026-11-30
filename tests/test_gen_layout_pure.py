@@ -336,6 +336,17 @@ def _short_optional_header() -> bytes:
     return bytes(data)
 
 
+def _non_ascii_section_name() -> bytes:
+    """The fixture PE with its first section named ``\\x01\\x01\\x01\\xc2\\x80``: bytes that are
+    also valid UTF-8, which a decoder other than Latin-1 changes."""
+    from rebrew.formats.pe_headers import pe_header
+
+    blob = bytearray(_FIXTURE.read_bytes())
+    _e, _nsec, optsz, opt, _base = pe_header(bytes(blob))
+    blob[opt + optsz : opt + optsz + 8] = b"\x01\x01\x01\xc2\x80\x00\x00\x00"
+    return bytes(blob)
+
+
 def _deep_pe() -> bytes:
     """PE32 with .text/.data/.rdata, one named export, and two imports.
 
@@ -555,6 +566,7 @@ def _exercise_parse_pe(blob: bytes) -> None:
 @given(_pe_shaped())
 @example(_short_optional_header())
 @example(_deep_pe())
+@example(_non_ascii_section_name())
 @example(_FIXTURE.read_bytes())
 def test_parse_pe_shaped_bytes_hold_invariants(blob: bytes) -> None:
     """Header dimensions that reach the export and import walks stay well-typed.
