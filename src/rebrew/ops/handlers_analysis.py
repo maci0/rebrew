@@ -329,30 +329,47 @@ def xrefs(config: WorkerConfig, req: XrefsRequest) -> dict[str, Any]:
 def call_references(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, Any]:
     """Scan one analysed binary for calls, jumps and import slots.
 
-    The answer is a function of the binary's bytes alone.  A worker with a
-    :class:`~rebrew.ops.core.CallScans` keeps it by the project root and the bytes'
-    sha256, read before the scan and again after it: a scan whose file changed
-    meanwhile is answered but not kept.  Callers serialize the answer and never change it.
+    The answer is a function of the binary's bytes alone.  The scan parses them, so it
+    runs in a supervised child (:data:`~rebrew.ops.supervise.CALL_REFERENCES_CEILINGS`);
+    the worker only hashes them.  A worker with a :class:`~rebrew.ops.core.CallScans`
+    keeps the answer by the project root and that sha256, read before the scan and again
+    after it: a scan whose file changed meanwhile is answered but not kept.  Callers
+    serialize the answer and never change it.
     """
+    if config.call_scans is None:
+        return _scan_in_child(config, req)
     root = project_root(config, req.project_dir)
     binary = Path(target_config(root, "").target_binary)
-    if config.call_scans is None:
-        return _scan_calls(binary)
     digest = sha256_file(binary)
 
     def scan() -> tuple[Mapping[str, Any], bool]:
-        answer = _scan_calls(binary)
+        answer = _scan_in_child(config, req)
         return answer, sha256_file(binary) == digest
 
     return config.call_scans.answer((str(root), digest), scan)
 
 
-def _scan_calls(binary: Path) -> dict[str, Any]:
-    """The ``call_references`` answer for *binary*."""
+def _scan_in_child(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, Any]:
+    from rebrew.ops import answer_unsupervised
+    from rebrew.ops.supervise import CALL_REFERENCES_CEILINGS, run_supervised
+
+    return run_supervised(
+        config,
+        "rebrew.call_references",
+        scan_calls,
+        CALL_REFERENCES_CEILINGS,
+        req,
+        answer_unsupervised,
+    )
+
+
+def scan_calls(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+    """The ``call_references`` scan of *req*'s binary, as its supervised child runs it."""
     from rebrew.binary.analysis import scan_references
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_import_table
 
+    binary = Path(target_config(project_root(config, req.project_dir), "").target_binary)
     references = scan_references(load_binary(binary))
     calls = sorted(
         (

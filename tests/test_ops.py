@@ -454,6 +454,11 @@ def _import_killed_once_staged(config: WorkerConfig, request: Any) -> Mapping[st
 _LEAK_PROBE = "leak-probe-"
 
 
+def _scan_in_pid(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A call scan that answers the id of the process it ran in."""
+    return {"references": [], "import_slots": [{"va": os.getpid(), "name": "pid"}]}
+
+
 def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child killed by a SIGKILL the worker did not send (the kernel's, say)."""
     os.kill(os.getpid(), signal.SIGKILL)
@@ -664,6 +669,9 @@ class TestContract:
                 seen.add(function)
                 definition = sites[function]
                 codes |= {code for _where, code, _status in definition.refusals if code}
+                # The supervisor refuses a call that meets its ceilings.
+                if "run_supervised" in definition.calls:
+                    codes.add(RESOURCE_LIMIT)
                 if "FINAL_RECOMPILE_REFUSALS" in definition.names:
                     codes |= table
                 todo.extend(definition.calls)
@@ -859,6 +867,22 @@ class TestCallReferences:
         # Two entries of about 600 bytes each pass the entry bound but not the byte bound.
         answer("d", pad=550), answer("e", pad=550), answer("d", pad=550)
         assert scanned == ["d", "e", "d"]
+
+    def test_a_call_scan_runs_in_a_supervised_child(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.ops.handlers_analysis as handlers
+
+        config, project = world
+        request = {"project_dir": str(project)}
+        monkeypatch.setattr(handlers, "scan_calls", _scan_in_pid)
+        assert _call(config, "rebrew.call_references", request)["import_slots"][0]["va"] not in (
+            0,
+            os.getpid(),
+        )
+        monkeypatch.setattr(handlers, "scan_calls", _killed_by_another)
+        status, body = dispatch(config, "rebrew.call_references", json.dumps(request).encode())
+        assert (status, json.loads(body)["error"]) == (422, "resource-limit"), body
 
     def test_concurrent_cold_scans_share_one_scan(self) -> None:
         from rebrew.ops import CallScans

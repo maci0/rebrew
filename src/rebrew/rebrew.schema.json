@@ -3927,6 +3927,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422

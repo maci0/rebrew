@@ -143,6 +143,8 @@ RENAME_CEILINGS = Ceilings(cpu_seconds=60, address_space_bytes=1 << 30)
 #: ``rebrew.identify_library`` and ``rebrew.reference_flirt``: FLIRT signatures, whose
 #: largest real file inflates to 41 MiB and compiles in 538 MiB.
 FLIRT_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
+#: ``rebrew.call_references``: the call scan of one analysed binary.
+CALL_REFERENCES_CEILINGS = Ceilings(cpu_seconds=120, address_space_bytes=2 << 30)
 #: ``rebrew.import_archive``: an archive of at most 256 MiB unpacked and its capture.
 IMPORT_ARCHIVE_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
 
