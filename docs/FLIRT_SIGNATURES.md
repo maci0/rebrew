@@ -22,6 +22,9 @@ the import name is still `flirt`.
 | **SIG** (signature) | `.sig` | Binary, compiled from `.pat` | Produced by IDA's `sigmake` tool. Faster to load for large databases |
 
 Both formats are loaded transparently by `rebrew library scan-signatures`.
+A compressed `.sig` body inflates to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`);
+a larger one is refused as a file python-flirt cannot read. The largest of the
+3,165 compressed files in ReconDB inflates to about 41 MiB.
 
 ## Obtaining Pre-made Signatures
 

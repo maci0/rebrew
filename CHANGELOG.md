@@ -6,6 +6,7 @@
 - Use the imported binary's target as the installed archive's default. Project-wide analysis reads that target even when the archive named another default. (D-engines8-007)
 - Read a tail-call target's `name@N` decoration only up to 65,543 argument bytes (`MAX_DECORATED_ARG_BYTES`). A larger `@N` from a project inventory gave the skeleton one parameter per four bytes, so `rebrew.skeleton` on a twelve-character name ran the shared worker out of memory; the stub now keeps a plain signature and says the decoration was not read. (D-engines8-032)
 - Validate function inventory names where they enter. `read_function_structure` and `load_function_structure` empty a name over 4,096 characters (`MAX_FUNCTION_NAME_CHARS`) or with a control character or line break and count it by reason; `rebrew.import_archive` refuses such an inventory, or an invalid one, with 422 `project-import-refused`. (D-engines8-032)
+- Inflate a compressed FLIRT `.sig` body to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`, `inflated_sig`) before python-flirt parses it; python-flirt inflated it whole, so a 1 MiB file of compressed zeros grew the shared worker and its `scan-signatures` child to about 2.1 GiB each. `rebrew.reference_flirt` refuses a larger body with 422 `malformed-signatures` and hands its child the inflated file. (D-engines8-035)
 
 ## [6.96.1] - 2026-12-01
 

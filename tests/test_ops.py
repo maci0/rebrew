@@ -2976,6 +2976,57 @@ class TestReconstructionOps:
         source = _call(config, "rebrew.skeleton", {**request, "sha256": sha256})["source"]
         assert unread in source and "ends in a tail call — write the body" in source, source
 
+    def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
+        import zlib
+
+        from rebrew.library.flirt import MAX_SIG_INFLATED_BYTES
+
+        config, project = world
+        assert config.filestore is not None
+        name = b"probe"
+
+        def sig(body: bytes | Callable[[Any], bytes], features: int) -> bytes:
+            # Version 10 header: functions_count 1, pattern_size 32, then the library name.
+            header = b"IDASGN" + struct.pack(
+                "<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, features, 1, 0
+            )
+            header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+            if callable(body):
+                return header + name + body(zlib.compressobj(9))
+            return header + name + body
+
+        def zeros(size: int) -> Callable[[Any], bytes]:
+            chunk = bytes(1 << 20)
+            return lambda comp: (
+                b"".join(comp.compress(chunk) for _ in range(size // len(chunk)))
+                + comp.compress(bytes(size % len(chunk)))
+                + comp.flush()
+            )
+
+        def scan(data: bytes) -> tuple[int, dict[str, Any]]:
+            digest, key = _store(config.filestore, data)
+            request = {
+                "project_dir": str(project),
+                "sha256": SHA256,
+                "format": "sig",
+                "signatures": {"sha256": digest, "file": key},
+                "min_size": 0,
+            }
+            status, body = dispatch(config, "rebrew.reference_flirt", json.dumps(request).encode())
+            return status, json.loads(body)
+
+        # One child node holding ENTRY_CODE's first five bytes, then a leaf: no CRC bytes,
+        # an 11-byte function, public name _func1 at offset 0, no more names or modules.
+        body = b"\x01\x05\x00" + ENTRY_CODE[:5] + b"\x00" + b"\x00\x00\x00" + b"\x0b\x00_func1\x00"
+        plain = scan(sig(body, 0))
+        assert plain[0] == 200, plain
+        assert [(m["va"], m["names"]) for m in plain[1]["matches"]] == [("0x00401000", ["_func1"])]
+        assert scan(sig(lambda comp: comp.compress(body) + comp.flush(), 0x10)) == plain
+        for size in (MAX_SIG_INFLATED_BYTES + 1, 1000 << 20):
+            status, reply = scan(sig(zeros(size), 0x10))
+            assert (status, reply["error"]) == (422, "malformed-signatures"), (size, reply)
+            assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes")
+
     def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
 
@@ -6155,7 +6206,7 @@ class TestMalformedInput:
         assert (refusal["error"], refusal["status"], refusal["detail"]) == (
             "malformed-signatures",
             422,
-            "the signatures are not a sig file python-flirt reads",
+            "the signatures are not a sig file python-flirt reads, or inflate past 67108864 bytes",
         )
 
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])

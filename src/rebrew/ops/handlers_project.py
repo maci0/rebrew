@@ -196,7 +196,12 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     matches of at least ``min_size`` bytes, and the count of ambiguous ones
     skipped.  The signatures are a stored file like a binary.
     """
-    from rebrew.library.flirt import SignatureFileError, parse_signature_file
+    from rebrew.library.flirt import (
+        MAX_SIG_INFLATED_BYTES,
+        SignatureFileError,
+        inflated_sig,
+        parse_signature_file,
+    )
 
     if req.format not in FLIRT_FORMATS:
         raise invalid_request(f"format must be one of {', '.join(sorted(FLIRT_FORMATS))}")
@@ -214,10 +219,14 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
             reference = Path(directory) / f"reference.{req.format}"
             shutil.copyfile(path, reference)
             try:
+                if req.format == "sig":
+                    # The child gets the inflated body, so only this process inflates.
+                    reference.write_bytes(inflated_sig(reference.read_bytes(), reference.name))
                 parse_signature_file(reference)
             except SignatureFileError:
                 raise OpsError(
-                    f"the signatures are not a {req.format} file python-flirt reads",
+                    f"the signatures are not a {req.format} file python-flirt reads, "
+                    f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes",
                     code=MALFORMED_SIGNATURES,
                     status=422,
                 ) from None

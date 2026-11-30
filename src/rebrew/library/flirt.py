@@ -8,6 +8,7 @@ lazy import json
 lazy import logging
 lazy import os
 lazy import warnings
+lazy import zlib
 lazy from collections.abc import Mapping
 lazy from typing import Any
 
@@ -294,19 +295,64 @@ class SignatureFileError(RebrewError, ValueError):
 _EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 
 
+#: Most bytes a compressed ``.sig`` body may inflate to.  The largest of the
+#: 3,165 compressed files in the recondb corpus (2026-12-01),
+#: ``flare_msvc_atlmfc_32_64.sig``, inflates to 42,928,316 bytes.
+MAX_SIG_INFLATED_BYTES = 64 * 1024 * 1024
+_SIG_COMPRESSED = 0x10
+#: Header bytes between the fixed 0x25-byte part and the library name, by version.
+_SIG_HEADER_EXTRA = {5: 0, 6: 4, 7: 4, 8: 6, 9: 6, 10: 8}
+
+
+def inflated_sig(content: bytes, name: str) -> bytes:
+    """The ``.sig`` *content* (file *name*) with a compressed body inflated.
+
+    python-flirt inflates a compressed body (feature bit 0x10, zlib) whole,
+    without a limit; this inflates it to at most :data:`MAX_SIG_INFLATED_BYTES`
+    and clears the bit, and python-flirt parses the result as it would have
+    parsed its own inflate.  Bytes python-flirt refuses as a header are returned
+    as given.  Raises :class:`SignatureFileError` for a body that does not
+    inflate or inflates past the bound.
+    """
+    if (
+        len(content) < 0x25
+        or content[:6] != b"IDASGN"
+        or content[6] not in _SIG_HEADER_EXTRA
+        or not content[0x10] & _SIG_COMPRESSED
+    ):
+        return content
+    header_size = 0x25 + _SIG_HEADER_EXTRA[content[6]] + content[0x22]
+    inflater = zlib.decompressobj()
+    try:
+        body = inflater.decompress(content[header_size:], MAX_SIG_INFLATED_BYTES + 1)
+    except zlib.error as exc:
+        raise SignatureFileError(f"{name} has a body that does not inflate") from exc
+    if len(body) > MAX_SIG_INFLATED_BYTES:
+        raise SignatureFileError(f"{name} inflates past {MAX_SIG_INFLATED_BYTES} bytes")
+    if not inflater.eof:
+        raise SignatureFileError(f"{name} has a truncated compressed body")
+    header = bytearray(content[:header_size])
+    header[0x10] &= ~_SIG_COMPRESSED & 0xFF
+    return bytes(header) + body
+
+
 def parse_signature_file(path: Path) -> list[Any]:
     """The signatures of one ``.sig`` (binary) or ``.pat`` (text) file.
 
     Raises :class:`SignatureFileError` for a file python-flirt cannot parse:
     its errors, and its panics, which pyo3 raises as a ``BaseException``
-    (``pyo3_runtime.PanicException``) that ``except Exception`` does not catch.
+    (``pyo3_runtime.PanicException``) that ``except Exception`` does not catch,
+    and a compressed body :func:`inflated_sig` refuses.
     A ``.pat`` is decoded with ``errors="replace"``, not ``"ignore"``: dropping a
     byte merges distinct names (``b"foo\xe9"`` would become the unrelated ``"foo"``).
     Raises :class:`OSError` when the file cannot be read.
     """
     content = path.read_bytes()
+    is_sig = path.suffix.lower() == ".sig"
+    if is_sig:
+        content = inflated_sig(content, path.name)
     try:
-        if path.suffix.lower() == ".sig":
+        if is_sig:
             return list(flirt.parse_sig(content))
         return list(flirt.parse_pat(content.decode("utf-8", errors="replace")))
     except _EXITS:
