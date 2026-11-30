@@ -35,7 +35,7 @@ dependencies = [
     # cannot resolve older advisories this tree already left behind.
     # Major-version caps keep dependency upgrades reviewable.
     # tests/test_package_metadata.py checks that new requirements include a cap.
-    "cachetools>=7.3.4,<8",  # bounded LRU/TTL caches
+    "cachetools>=7.3.5,<8",  # bounded LRU/TTL caches
     "capstone>=5.0.9,<6",  # PYSEC-2026-3544 fixed in 5.0.8; lock is 5.0.9
     "click>=8.5.1,<9",  # direct import (init.py shell completion); 8.3.3 fixes CVE-2025-6143/6144
     "diskcache>=5.6.3,<6",  # GHSA-w8v5-vhqr-4h9v unfixed upstream; NoPickleDisk + chmod 0o700 mitigate (compiler/cache.py)
@@ -44,7 +44,7 @@ dependencies = [
     "jinja2>=3.1.6,<4",  # HTML report rendering (coverage/report.py, templates/report/)
     "lief>=1.0.0,<2",  # binary and object format parsing
     "markupsafe>=3.0.4,<4",  # autoescaped HTML markup helpers (coverage/report.py)
-    "msgspec>=0.22.0,<1",  # strict structured op-envelope decoding (ops/core.py, ops/http.py)
+    "msgspec>=0.23.0,<1",  # strict structured op-envelope decoding (ops/core.py, ops/http.py)
     "numpy>=2.5.5,<3",  # byte and structural scoring (matcher/scoring.py, binary/similarity.py, compare/similar.py, binary/cfg_ged.py)
     "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz#sha256=5ad7a93c992d33478d97b8ce874fa7d5b92a121a949cd2a7e8f589e1a48fff01",  # FLIRT .sig signature scanning (library/flirt.py; imports as `flirt`)
     "pyyaml>=6.0.4,<7",  # splat config YAML (buildsys/splat_config.py; replaces the hand-rolled subset reader)
@@ -280,7 +280,7 @@ dev = [
     "slipcover>=1.1.0,<2",
     "ruff>=0.17.6,<1",  # floor tracks lock; older minors shipped years-old lint rulesets
     "pre-commit>=4.7.0,<5",
-    "hypothesis>=6.170.23,<7",
+    "hypothesis>=6.170.24,<7",
     "skills-ref>=0.1.1,<0.2",  # the pre-commit "Validate Agent Skills" hook binary
     "pytest-xdist>=3.8.0,<4",  # full-suite workers; tests/pytest_ansi_env.py injects -n auto
 ]

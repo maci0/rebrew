@@ -129,10 +129,10 @@ jobs:
         with:
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install JPype source-build prerequisites
-        # CPython 3.15 builds JPype from its official sdist.
+      - name: Install native build prerequisites
+        # python-flirt builds from its sdist; cargo links with cc.
         run: |
-          bash tools/ci_apt_install.sh ant default-jdk build-essential
+          bash tools/ci_apt_install.sh build-essential
       - name: Install dependencies
         # --all-extras matters for mypy: prove.py's angr/SimProcedure stubs
         # only type-check correctly with angr installed (otherwise mypy
@@ -181,10 +181,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Install JPype source-build prerequisites
-        # CPython 3.15 builds JPype from its official sdist.
+      - name: Install native build prerequisites
+        # python-flirt builds from its sdist (cargo links with cc); the vnu
+        # step below runs the W3C validator jar on this JDK.
         run: |
-          bash tools/ci_apt_install.sh ant default-jdk build-essential
+          bash tools/ci_apt_install.sh default-jdk build-essential
       - name: Install dependencies
         run: uv sync --locked --all-extras --group similarity
       - name: Install native test prerequisites

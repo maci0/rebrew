@@ -1882,7 +1882,7 @@ class TestCiPins:
         sysctl fix docs/TOOLCHAIN.md documents.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        recipe = text.split("ensure-unshare-build:\n", 1)[1].split("\nensure-jpype-build:", 1)[0]
+        recipe = text.split("ensure-unshare-build:\n", 1)[1].split("\n# Go jobs service", 1)[0]
         assert "unshare --user --map-root-user true" in recipe
         assert "kernel.apparmor_restrict_unprivileged_userns" in recipe
         assert "WARNING: unshare" in recipe
@@ -1943,8 +1943,8 @@ unshare() {
         """A backquote inside a double-quoted recipe echo runs its contents.
 
         ``echo "so `make setup` needs a JDK"`` ran ``make setup`` from the
-        failure branch of ``ensure-jpype-build``, which ``make setup`` itself
-        depends on, so a host without Ant recursed without end instead of
+        failure branch of a setup preflight, which ``make setup`` itself
+        depends on, so a host missing the tool recursed without end instead of
         printing the error.
         """
         offenders = [
@@ -1953,30 +1953,6 @@ unshare() {
             if re.search(r'echo "[^"]*`', line)
         ]
         assert offenders == []
-
-    def test_jpype_preflight_is_silent_when_the_jdk_meets_the_floor(self) -> None:
-        """A present JDK must not look like a missing one to ``make doctor``.
-
-        ``make doctor`` prints CHECK for any preflight that writes to stdout,
-        including a check that exited 0.  ``ensure-jpype-build`` echoed the
-        javac and Ant versions on every success, so a host that already had
-        both read ``CHECK JDK, Ant and cc/make`` next to the real gaps and
-        had no way to tell the line apart from a failure.
-        """
-        result = subprocess.run(
-            ["make", "--no-print-directory", "ensure-jpype-build"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if result.returncode != 0:
-            pytest.skip("host has no JDK/Ant; the success path is what doctor misreads")
-        assert result.stdout == "", result.stdout
-        recipe = MAKEFILE.read_text(encoding="utf-8").split("ensure-jpype-build:\n", 1)[1]
-        recipe = recipe.split("\nwarn-go:", 1)[0]
-        assert 'echo "JDK:' not in recipe
 
     def test_vnu_is_preflighted_and_installable_locally(self) -> None:
         """The W3C skip must be visible on the dev path, and its fix runnable.
@@ -2462,7 +2438,7 @@ class TestCiAptInstall:
             )
         ci = CI_YML.read_text(encoding="utf-8")
         assert ci.count("bash tools/ci_apt_install.sh") == 5, ci
-        for pkg in ("nasm", "shellcheck", "yamllint", "ant"):
+        for pkg in ("nasm", "shellcheck", "yamllint", "build-essential", "default-jdk"):
             assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
         sync = SYNC_YML.read_text(encoding="utf-8")
         assert "bash tools/ci_apt_install.sh jq" in sync

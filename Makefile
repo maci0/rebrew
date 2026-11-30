@@ -5,7 +5,7 @@
 	warn-yamllint warn-biome \
 	warn-vnu \
 	vnu biome \
-	ensure-bash ensure-unshare-build ensure-jpype-build ensure-go ensure-patch ensure-rust warn-go warn-patch warn-unshare-build \
+	ensure-bash ensure-unshare-build ensure-go ensure-patch ensure-rust warn-go warn-patch warn-unshare-build \
 	smoke-wheel \
 	require-dist \
 	ensure-extras \
@@ -65,10 +65,6 @@ RUST_VERSION ?= 1.99.1
 # range is `maturin>=1.7.4` (uv.lock), so without this pin a fresh PyPI
 # maturin release could change the wheel the sdist build produces.
 MATURIN_VERSION ?= 1.15.0
-# JDK floor for the JPype sdist build (binsync extra). CI installs
-# `default-jdk` on ubuntu-24.04 (JDK 17); the check warns below the floor
-# rather than hard-failing, mirroring the Rust/uv drift posture.
-JDK_VERSION ?= 17
 
 # tests/test_ci_pins.py checks this version against the CI installer and the
 # schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
@@ -158,7 +154,7 @@ UV_RUN_TOOLS := uv run --no-project --offline --python $(PYTHON_PIN)
 
 help:
 	@printf '%s\n' \
-		'  make doctor             # report every missing prerequisite (uv, resembl, JDK/ant, go, patch, rust, nasm, bun, cc/json-c, shellcheck, yamllint, biome, vnu, extras)' \
+		'  make doctor             # report every missing prerequisite (uv, resembl, go, patch, rust, nasm, bun, cc/json-c, shellcheck, yamllint, biome, vnu, extras)' \
 		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
@@ -200,7 +196,6 @@ help:
 		'Bootstrap (clean clone):' \
 		'  0. make doctor          # reports which of the steps below this host is missing' \
 		'  1. Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
-		'     JDK + Ant + cc/make (JPype sdist build for the binsync extra),' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
 		'     Go $(GO_VERSION) (services/jobs), GNU patch (vendor tests)' \
 		'     (shellcheck + yamllint too: the pre-commit shell and YAML hooks skip' \
@@ -319,33 +314,6 @@ ensure-unshare-build:
 	  fi; \
 	fi
 
-# The binsync extra (declib -> pyghidra -> jpype1) ships sdist-only in uv.lock
-# (zero wheels), so CPython 3.15 builds it from source and needs a JDK and
-# Apache Ant on PATH.  CI installs ant + default-jdk + build-essential before
-# `uv sync` in the lint and test jobs; a clean clone running `make setup`
-# (which syncs --all-extras, including binsync) otherwise fails inside the
-# JPype build with an unactionable compiler error.  `make setup` gates on
-# this so the failure names the fix; `make doctor` reports it as a host
-# prerequisite.  An explicit non-default UV_SYNC_FLAGS without the binsync
-# extra (e.g. UV_SYNC_FLAGS=) does not need it, so the check is not a
-# prerequisite of bare `uv sync`.
-ensure-jpype-build:
-	@set -eu; \
-	if ! command -v javac >/dev/null 2>&1 || ! command -v java >/dev/null 2>&1 \
-	  || ! command -v ant >/dev/null 2>&1 \
-	  || ! command -v cc >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1; then \
-	  echo "ERROR: JDK + Ant + cc/make not on PATH (required to build JPype 1.7.1 from sdist on Python 3.15, same as CI)."; \
-	  echo "The binsync extra (declib -> pyghidra -> jpype1, sdist-only in uv.lock) is in --all-extras,"; \
-	  echo "so 'make setup' needs a JDK and Apache Ant before uv sync can build it."; \
-	  echo "Install them, then re-run: e.g. apt install default-jdk ant build-essential / pacman -S jdk-openjdk ant make / dnf install java-21-openjdk-devel ant make"; \
-	  echo "Or sync without the binsync extra: uv sync --locked --group similarity"; \
-	  exit 1; \
-	fi; \
-	jdk_ver=$$(javac -version 2>&1 | sed 's/^javac //;s/\..*//'); \
-	if [ -z "$$jdk_ver" ] || [ "$$jdk_ver" -lt "$(JDK_VERSION)" ]; then \
-	  echo "WARNING: javac $$jdk_ver is below the JPype build floor JDK_VERSION=$(JDK_VERSION) (CI installs default-jdk on ubuntu-24.04). JPype 1.7.1 usually still builds on older JDKs; upgrade when you can."; \
-	fi
-
 # warn-go reports a missing executable. Doctor uses ensure-go, which requires
 # Go and also checks the installed and module versions against the CI pin.
 warn-go:
@@ -395,8 +363,8 @@ ensure-patch:
 # wheels), so `make setup` builds it from source and needs a Rust toolchain
 # (qualified with Rust $(RUST_VERSION) and maturin $(MATURIN_VERSION) —
 # CONTRIBUTING.md). Without cargo the build fails inside the maturin
-# invoke with an unactionable error, so gate it here like the JPype build
-# above.  Presence is hard; version drift only warns (like uv/bun), so a
+# invoke with an unactionable error, so gate it here.
+# Presence is hard; version drift only warns (like uv/bun), so a
 # newer toolchain that still builds the sdist does not block `make setup`.
 ensure-rust:
 	@set -eu; \
@@ -524,7 +492,7 @@ clone-resembl: ensure-bash
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
 # Setup the development environment
-setup: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-go ensure-jpype-build ensure-rust warn-uv-version
+setup: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-go ensure-rust warn-uv-version
 	uv sync $(UV_SYNC_FLAGS)
 	uv run --frozen pre-commit install
 
@@ -635,7 +603,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-jpype-build ensure-go ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-vnu ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-go ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-vnu ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
@@ -644,7 +612,6 @@ doctor:
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) on PATH (CI pin; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
-	    ensure-jpype-build) label='JDK, Ant and cc/make (JPype sdist build for binsync extra)' ;; \
 	    ensure-go) label='go on PATH (Go $(GO_VERSION) for jobs-check)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup)' ;; \

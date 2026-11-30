@@ -62,9 +62,9 @@ For a Git installation:
 uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'
 ```
 
-Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. On Python
-3.15, BinSync's JPype dependency builds from source and needs a JDK, Apache Ant,
-and C build tools. See [BinSync setup](https://github.com/maci0/rebrew/blob/main/docs/BINSYNC_INTEGRATION.md).
+Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. On a
+platform without a JPype wheel for Python 3.15, BinSync's JPype dependency builds
+from source and needs a JDK, Apache Ant, and C build tools. See [BinSync setup](https://github.com/maci0/rebrew/blob/main/docs/BINSYNC_INTEGRATION.md).
 
 ## Development
 

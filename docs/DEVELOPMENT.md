@@ -13,9 +13,10 @@ only the shared prefix contributes matches.
 `uv lock --upgrade` selects the latest stable versions permitted by upstream
 requirements. The remaining older transitive versions are intentional:
 `cle` pins `arpy==1.1.1`; `pyvex` requires `bitstring<5`, whose 4.4.0 release
-requires `tibs<0.6`; `angr` requires `pycparser~=3.11.0`; and the pinned m2c
-Git HEAD requires `graphviz<0.21.0`. Update those owners before changing their
-transitives. The PyPI package named `m2c` is unrelated to the decompiler and
+requires `tibs<0.6`; `angr` requires `pycparser~=3.11.0`,
+`pypcode<=4.0.1`, `z3-solver==5.3.3.0` and `cachetools<8` (which also holds
+rebrew's own `cachetools` cap below 8); and the pinned m2c Git HEAD requires
+`graphviz<0.21.0`. Update those owners before changing their transitives. The PyPI package named `m2c` is unrelated to the decompiler and
 must never replace the Git dependency.
 
 ## Test conventions

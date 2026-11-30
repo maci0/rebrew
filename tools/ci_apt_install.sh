@@ -2,10 +2,9 @@
 # Install host packages in a CI job, retrying transient apt mirror failures.
 #
 # One helper for every apt step (nasm for assembly tests, patch for vendoring,
-# build-essential, pkg-config and libjson-c-dev for native runner tests,
-# ant and default-jdk for JPype source builds,
-# plus shellcheck and yamllint for pre-commit and jq for nightly drift checks).
-# Retry transient mirror failures.
+# build-essential for python-flirt, pkg-config and libjson-c-dev for native
+# runner tests, default-jdk for vnu, shellcheck and yamllint for pre-commit,
+# and jq for nightly drift checks). Retry transient mirror failures.
 # Retries match tools/ci_clone_resembl.sh.
 #
 # Usage: bash tools/ci_apt_install.sh <package>...

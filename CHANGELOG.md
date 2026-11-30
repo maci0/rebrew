@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- Refresh the locked dependencies. `make setup` no longer requires a JDK and Ant: `jpype1` 1.8.0 ships CPython 3.15 wheels.
+
 ### Performance
 
 - Status and todo reject stale similarity scores before reading source files.
