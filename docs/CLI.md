@@ -7513,8 +7513,9 @@ Op details the contract leaves open:
   `rebrew.splat_parse` read a stored file or the request text, never a
   project. `splat_parse` opens nothing the config names and refuses a config
   over 256 KiB.
-- The dispatch schema declares the refusal body in `error_response`, including optional
-  `remote_compile` totals. It declares the refusal codes and the statuses each is answered
+- The dispatch schema declares the refusal body in `error_response`. Refusals of
+  compiling ops include `remote_compile` totals, with four zeros if no remote
+  calls ran. It declares the refusal codes and the statuses each is answered
   with (`errors`, from `rebrew.ops.PROBLEMS`), and per op the codes that op answers
   (its entry's `errors`: `rebrew.ops.DISPATCH_PROBLEMS`, which every op can answer,
   and its `rebrew.ops.OP_PROBLEMS`). Every reply is a closed object: the ones

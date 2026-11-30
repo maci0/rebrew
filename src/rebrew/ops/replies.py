@@ -173,7 +173,15 @@ class RefusalReply(TypedDict):
     error: str
     detail: str
     status: int
-    remote_compile: NotRequired[RemoteCompile]
+    remote_compile: NotRequired[
+        Annotated[
+            RemoteCompile,
+            {
+                "description": "Every refusal of an op that can compile carries these totals, "
+                "with four zeros if it made no remote compile calls. Other ops omit this member."
+            },
+        ]
+    ]
 
 
 class ByteMismatch(TypedDict):

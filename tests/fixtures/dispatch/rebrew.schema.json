@@ -79,6 +79,7 @@
       },
       "remote_compile": {
         "additionalProperties": false,
+        "description": "Every refusal of an op that can compile carries these totals, with four zeros if it made no remote compile calls. Other ops omit this member.",
         "properties": {
           "billed_undelivered": {
             "type": "integer"

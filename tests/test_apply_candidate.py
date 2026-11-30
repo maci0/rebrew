@@ -38,6 +38,7 @@ FUNCTIONS = (
     b'["MINI.0x00401020"]\nfile = "src/other.c"\nsymbol = "_other"\nname = "other"\nkind = "STUB"\nsize = 4\nstatus = "STUB"\n'
 )
 CANDIDATE = "int __stdcall add(int a, int b) { return a + b; }\n"
+_NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
 
 def _stage(
@@ -695,7 +696,7 @@ def test_a_candidate_a_person_can_correct_is_refused_under_its_own_code(
     status, reply = dispatch(config, op, _request(entries, candidate=candidate))
     assert (status, json.loads(reply)) == (
         400,
-        {"error": code, "detail": detail, "status": 400},
+        {"error": code, "detail": detail, "status": 400, "remote_compile": _NO_REMOTE_COMPILES},
     )
 
 
@@ -1479,7 +1480,7 @@ def test_a_compile_of_a_compiler_the_service_has_not_installed_is_refused_unsent
     refusal = json.loads(raw)
     assert (status, refusal["error"]) == (400, "compiler-not-offered"), refusal
     assert not seen
-    assert refusal.get("remote_compile", {"count": 0, "unsettled": 0})["count"] == 0
+    assert refusal["remote_compile"] == _NO_REMOTE_COMPILES
 
 
 def test_a_compile_the_service_refuses_as_not_installed_is_final_and_free(

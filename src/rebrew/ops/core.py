@@ -268,7 +268,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "41085ed9c385b315e666ed335c83ea26a1f88f67446871fae5ff98a3facf3119"
+DISPATCH_SCHEMA_SHA256 = "7f4fcb8a09bb5b5d54f9eac800f8faf9258e5ef4ad9bc30b7670bbf4f9066063"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -1029,12 +1029,33 @@ def check_cancelled() -> None:
         cancellation.check()
 
 
+#: The ops that may compile through recompile. Their requests take attribution,
+#: and their replies and refusals carry remote compile totals.
+COMPILING_OPS = frozenset(
+    {
+        "rebrew.verify_function",
+        "rebrew.apply_candidate",
+        "rebrew.verify_target",
+        "rebrew.build",
+        "rebrew.flag_search",
+        "rebrew.retained_source_operation",
+    }
+)
+
+
 def error_body(
-    code: str, detail: str, status: int, remote_compile: dict[str, int] | None = None
+    code: str,
+    detail: str,
+    status: int,
+    remote_compile: dict[str, int] | None = None,
+    *,
+    op: str | None = None,
 ) -> bytes:
-    """The refusal reply both transports write; a compiling op's carries its ``remote_compile``."""
+    """Build a refusal, with explicit zero totals for a compiling op refused without any calls."""
     from rebrew.utils import strip_bidi_format
 
+    if remote_compile is None and op in COMPILING_OPS:
+        remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(
         {
             "error": code,

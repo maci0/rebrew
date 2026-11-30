@@ -8,6 +8,7 @@
 
 - Keep declaration normalization and calling-convention detection linear on source text.
 - Scan MSVC declaration attributes in linear time during source parsing. Preserve unclosed attributes for the parser to diagnose. (D-engines8-019)
+- Include explicit remote compile totals on compiling op refusals, including zero totals on busy and pre-compile refusals. (D-engines8-014)
 - **Breaking:** `SnapshotMutationRequest.va` selects one function when it is zero. Omit it or send null for a whole-file split. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256`. (D-engines8-006)
 - `DecompileRequest` accepts `rebrew_target` to select the checked target by name and verify its binary digest even when other targets share it. `target_config` accepts the same selector. (F-tools-cli8-010)
 - **Breaking:** Shared workers accept only the built-in address-comment pattern. Address comment bodies are capped at 4,096 characters. (D-engines8-010)

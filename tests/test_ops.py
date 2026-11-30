@@ -105,6 +105,7 @@ _EMPTY_DATA_LIST = {
 
 _KEYWORDS = {
     "$schema",
+    "description",
     "type",
     "properties",
     "required",
@@ -267,7 +268,9 @@ def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
     refusal = json.loads(reply)
     _validate(_CONTRACT["error_response"], refusal)
-    if op not in COMPILING_OPS:
+    if op in COMPILING_OPS:
+        assert "remote_compile" in refusal
+    else:
         assert "remote_compile" not in refusal
     assert refusal["status"] == status != 200
     return refusal
@@ -1829,11 +1832,24 @@ class TestRefusals:
         refusal = _refusal(WorkerConfig(), op, body)
         assert (refusal["error"], refusal["status"]) == (code, status)
 
-    def test_oversized_request(self) -> None:
-        from rebrew.ops import MAX_REQUEST_BYTES
+    @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
+    def test_oversized_request(self, op: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import ops
 
-        refusal = _refusal(WorkerConfig(), "rebrew.fingerprint", b" " * (MAX_REQUEST_BYTES + 1))
+        monkeypatch.setattr(ops, "MAX_REQUEST_BYTES", 8)
+        refusal = _refusal(WorkerConfig(), op, b" " * 9)
         assert refusal["status"] == 413
+        if op in COMPILING_OPS:
+            assert refusal["remote_compile"] == NO_REMOTE_COMPILES
+
+    def test_compiling_op_refuses_an_unknown_request_member(self) -> None:
+        refusal = _refusal(
+            WorkerConfig(),
+            "rebrew.verify_function",
+            b'{"project_dir":".","source":"src/add.c","unknown":true}',
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
+        assert refusal["remote_compile"] == NO_REMOTE_COMPILES
 
     def test_unconfigured_filestore(self) -> None:
         refusal = _refusal(
@@ -4819,17 +4835,23 @@ class TestHttpTransport:
         status, reply = self._post(port, "/rebrew.fingerprint", b"{}", headers)
         assert (status, reply["error"], reply["status"]) == (401, "unauthorized", 401)
 
+    @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
     def test_oversized_request_is_refused_before_reading_body(
-        self, server: tuple[int, Path]
+        self, server: tuple[int, Path], op: str
     ) -> None:
         port, _workspace = server
         status, reply = self._post(
             port,
-            "/rebrew.fingerprint",
+            f"/{op}",
             b"",
             {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(64 << 20)},
         )
         assert (status, reply["error"], reply["status"]) == (413, "invalid-request", 413)
+        _validate(_CONTRACT["error_response"], reply)
+        if op in COMPILING_OPS:
+            assert reply["remote_compile"] == NO_REMOTE_COMPILES
+        else:
+            assert "remote_compile" not in reply
 
     def test_get_is_refused(self, slot_free_server: tuple[int, Path]) -> None:
         port, _workspace = slot_free_server
@@ -5083,7 +5105,7 @@ class TestHttpTransport:
         try:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
             try:
-                connection.request("POST", "/rebrew.nope", body=b"{}", headers=headers)
+                connection.request("POST", "/rebrew.verify_function", body=b"{}", headers=headers)
                 response = connection.getresponse()
                 reply = json.loads(response.read())
             finally:
@@ -5093,6 +5115,8 @@ class TestHttpTransport:
                 "worker-busy",
                 "5",
             )
+            _validate(_CONTRACT["error_response"], reply)
+            assert reply["remote_compile"] == NO_REMOTE_COMPILES
         finally:
             resent.close()
         # Once every stalled socket closes, the slot must be free again: a leaked slot

@@ -454,6 +454,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:  # (http.server API)
         self._request_started = time.perf_counter()
         self.request_id = f"r{next(REQUEST_IDS)}"
+        self.path = ""
         stamp_request(self.request_id)
         super().handle_one_request()
 
@@ -553,7 +554,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             trace_id(),
         )
         status = int(code)
-        body = error_body(INVALID_REQUEST, "invalid request", status)
+        body = self._request_error_body(INVALID_REQUEST, "invalid request", status)
         self._response_size = len(body)
         self.send_response(status)
         self.send_header("Connection", "close")
@@ -590,9 +591,17 @@ class OpsHandler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
 
-    def _refuse(self, code: str, detail: str, status: int) -> None:
-        headers = {"WWW-Authenticate": 'Bearer realm="rebrew-ops"'} if status == 401 else None
-        self._send(status, error_body(code, detail, status), headers)
+    def _request_error_body(self, code: str, detail: str, status: int) -> bytes:
+        name = urlsplit(self.path).path.removeprefix("/")
+        served = typing.cast("OpsServer", self.server).ops
+        return error_body(code, detail, status, op=name if name in served else None)
+
+    def _refuse(
+        self, code: str, detail: str, status: int, headers: Mapping[str, str] | None = None
+    ) -> None:
+        if status == 401:
+            headers = {"WWW-Authenticate": 'Bearer realm="rebrew-ops"'}
+        self._send(status, self._request_error_body(code, detail, status), headers)
 
     def _check_host(self, server: OpsServer) -> bool:
         if fold_host(self.headers.get("Host", "").strip()) in server.allowed_hosts:
@@ -665,8 +674,12 @@ class OpsHandler(BaseHTTPRequestHandler):
             with server._metrics_lock:
                 server._busy_refusals += 1
             logger.warning("%s worker busy; returning 503 trace_id=%s", self.request_id, trace_id())
-            body = error_body(WORKER_BUSY, "every worker slot is busy; retry later", 503)
-            self._send(503, body, {"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)})
+            self._refuse(
+                WORKER_BUSY,
+                "every worker slot is busy; retry later",
+                503,
+                {"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+            )
             return
         try:
             self._answer(server)
@@ -918,9 +931,10 @@ class OpsHandler(BaseHTTPRequestHandler):
         if name not in typing.cast("OpsServer", self.server).ops:
             self._refuse(UNKNOWN_OP, f"unknown op: {bounded(name)}", 404)
             return
-        self._send(
+        self._refuse(
+            METHOD_NOT_ALLOWED,
+            "ops are called with POST",
             405,
-            error_body(METHOD_NOT_ALLOWED, "ops are called with POST", 405),
             {"Allow": "POST"},
         )
 

@@ -22,4 +22,4 @@ Externals (the only packages this one may import): `binary.analysis`, `binary.an
 ## Contracts
 
 - Keep wire request and reply schemas aligned with `tools/gen_dispatch_schema.py`, the packaged `src/rebrew/rebrew.schema.json`, and the matching `tests/fixtures/dispatch/rebrew.schema.json`.
-- A compiling op's refusal includes `remote_compile` if it recorded remote calls or dispatch rejected its completed reply.
+- Every refusal of a compiling op includes `remote_compile`, with four zeros if it made no remote compile calls.

@@ -304,7 +304,7 @@ def test_a_write_touching_a_disagreeing_record_refuses_as_invalid_project(
     tmp_path: Path, _analysed: Template
 ) -> None:
     from test_ops import KEY as BINARY_KEY
-    from test_ops import SHA256
+    from test_ops import NO_REMOTE_COMPILES, SHA256
 
     config, project = _disagreeing_stub(_analysed, tmp_path)
     request = {
@@ -324,6 +324,7 @@ def test_a_write_touching_a_disagreeing_record_refuses_as_invalid_project(
             "error": "invalid-project-config",
             "status": 400,
             "detail": BINDING_CONFLICT_DETAIL,
+            "remote_compile": NO_REMOTE_COMPILES,
         },
     )
     assert _record(project)["name"] == FREE_TEXT

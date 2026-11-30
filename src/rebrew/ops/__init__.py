@@ -111,6 +111,9 @@ from rebrew.ops.core import (
     COMPILER_NOT_OFFERED as COMPILER_NOT_OFFERED,
 )
 from rebrew.ops.core import (
+    COMPILING_OPS as COMPILING_OPS,
+)
+from rebrew.ops.core import (
     COVERAGE_INPUT_UNVERIFIED as COVERAGE_INPUT_UNVERIFIED,
 )
 from rebrew.ops.core import (
@@ -957,20 +960,6 @@ class Op:
     interruptible: bool = False
 
 
-#: The ops that may compile through recompile: each request takes an ``attribution``
-#: and each reply carries ``remote_compile`` (``{count, billed_undelivered, unsettled, wait_ms}``).
-COMPILING_OPS = frozenset(
-    {
-        "rebrew.verify_function",
-        "rebrew.apply_candidate",
-        "rebrew.verify_target",
-        "rebrew.build",
-        "rebrew.flag_search",
-        "rebrew.retained_source_operation",
-    }
-)
-
-
 #: Every op of the backend's rebrew contract, by wire name.
 OPS: dict[str, Op] = {
     "rebrew.disassemble": Op(DisassembleRequest, disassemble, IN_PROCESS_TIMEOUT_SECONDS),
@@ -1268,7 +1257,7 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
             detail = f"{name} produced a reply outside its schema"
         else:
             return 200, reply
-    return status, error_body(code, detail, status, remote_compile)
+    return status, error_body(code, detail, status, remote_compile, op=name)
 
 
 # ---------------------------------------------------------------------------
