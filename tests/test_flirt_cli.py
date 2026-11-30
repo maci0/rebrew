@@ -236,6 +236,23 @@ class TestDosProgram:
         ]
         assert data["text_size"] == DOS_CODE_BYTES
 
+    def test_a_sibling_pattern_of_the_same_name_inside_the_lead_is_not_a_second_function(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        # Another memory model's pattern of the same function, matching 4 bytes in.
+        sibling = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC[4:], set())
+        (tmp_path / "sigs" / "sibling.pat").write_text(f"{sibling}\n---\n", encoding="utf-8")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", "--min-size", "0", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [m["va"] for m in data["matches"]] == [f"0x{DOS_LIB_FUNC_OFFSET:08x}"]
+        assert data["skipped_same_name_overlap"] == 1
+
     def test_scans_at_most_a_loadable_module_of_a_header_at_its_maximum(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

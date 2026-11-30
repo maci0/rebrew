@@ -309,6 +309,20 @@ signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
 not zero, where the backend's matcher, which drops a hit only when every byte
 the signature compared is zero, would report it.
 
+A collection that ships one pattern per memory model can name one function
+twice a few bytes apart (the compact-model `__setargv` matches 4 bytes into the
+large-model one). A match that carries a name an earlier match already carries,
+and starts within that match's 32-byte lead, is the same function: it is
+skipped and counted as `skipped_same_name_overlap` beside `skipped_zero_fill`.
+Differently named matches that overlap are all reported.
+
+Not built: dropping any match that starts inside another reported match's
+extent. The extent would have to be the bytes the earlier signature compared,
+and python-flirt does not expose a signature's length; rebrew's decoded
+function size and the 32-byte lead both cover real neighbouring functions (in
+two linked MSC 6.0 programs, real library starts lie 1 and 3 bytes apart).
+Exposing the length in the binding would be the fuller answer.
+
 ### Directory Layout
 
 Place all signatures in a `flirt_sigs/` directory at your project root:

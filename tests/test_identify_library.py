@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from bin_util import DOS_LIB_FUNC_OFFSET, make_linked_dos_program
+from bin_util import DOS_LIB_FUNC, DOS_LIB_FUNC_OFFSET, make_linked_dos_program
 from cli_json import cli_payload
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -74,7 +74,7 @@ class TestCollectCandidates:
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: crt)
         monkeypatch.setattr(
             "rebrew.library.identify._flirt_candidates",
-            lambda cfg, m, _unreadable, _zero_fill: flirt,
+            lambda cfg, m, *_out: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -87,9 +87,7 @@ class TestCollectCandidates:
             LibCandidate(va=0x1000, name="a", module="MSVCRT", kind="import", confidence=0.3),
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
-        monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable, _zero_fill: []
-        )
+        monkeypatch.setattr("rebrew.library.identify._flirt_candidates", lambda cfg, m, *_out: [])
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
         assert [c.va for c in out] == [0x1000, 0x2000]
@@ -106,7 +104,7 @@ class TestCollectCandidates:
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
             "rebrew.library.identify._flirt_candidates",
-            lambda cfg, m, _unreadable, _zero_fill: flirt,
+            lambda cfg, m, *_out: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -354,7 +352,7 @@ class TestDefaultModuleDeterminism:
         monkeypatch.setattr(il, "_import_candidates", lambda cfg, m: [])
         seen: dict[str, str] = {}
 
-        def _flirt(cfg: Any, default_module: str, _unreadable: Any, _zero_fill: Any) -> list[Any]:
+        def _flirt(cfg: Any, default_module: str, *_out: Any) -> list[Any]:
             seen["module"] = default_module
             return []
 
@@ -398,6 +396,20 @@ class TestDosProgram:
         cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
         found = [(c.va, c.name, c.kind) for c in collect_candidates(cfg)]
         assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc", "flirt")]
+
+    def test_a_sibling_file_s_pattern_inside_the_lead_is_not_a_second_function(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        sibling = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC[4:], set())
+        (tmp_path / "flirt_sigs" / "sibling.pat").write_text(f"{sibling}\n---\n", encoding="utf-8")
+        same_name: list[int] = []
+        found = [(c.va, c.name) for c in collect_candidates(cfg, same_name=same_name)]
+        assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc")]
+        assert same_name == [DOS_LIB_FUNC_OFFSET + 4]
 
 
 class TestIdentifyLibraryCli:

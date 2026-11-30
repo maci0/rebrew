@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "1e67ea3a43cb0acfe686cc9221f66168d8dd2b9ee4f59fd12d29f0b807142537"
+DISPATCH_SCHEMA_SHA256 = "a065787a32ce76a5fc57567dde18ade3a57ac0e1eb5daff3f5352a543ca0bcd8"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4

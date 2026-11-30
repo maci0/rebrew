@@ -404,6 +404,7 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         matches: list[dict[str, Any]] = []
         names_seen: set[str] = set()
         zero_fill: list[int] = []
+        same_name: list[int] = []
         for base_va, code_data, _name in regions:
             for m in match_text(
                 matcher,
@@ -412,6 +413,7 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
                 arch=getattr(info, "arch", ""),
                 endian=getattr(info, "endian", ""),
                 zero_fill=zero_fill,
+                same_name=same_name,
             ):
                 if m["name"] not in names_seen:
                     names_seen.add(m["name"])
@@ -419,6 +421,7 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         return {
             "signature_count": len(sigs),
             "skipped_zero_fill": len(zero_fill),
+            "skipped_same_name_overlap": len(same_name),
             "matches": matches,
         }
     except Exception as exc:
@@ -730,6 +733,11 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         )
         if flirt_result["skipped_zero_fill"]:
             out.append(f"{flirt_result['skipped_zero_fill']} match(es) on zero fill skipped.")
+        if flirt_result["skipped_same_name_overlap"]:
+            out.append(
+                f"{flirt_result['skipped_same_name_overlap']} match(es) of a name "
+                "matched just before skipped."
+            )
         for m in flirt_result["matches"][:50]:
             out.append(f"- `{m['va']}` — {m['name']} ({m['size']}B)")
     else:

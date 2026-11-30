@@ -419,6 +419,7 @@ def _flirt_candidates(
     default_module: str,
     unreadable: list[str] | None = None,
     zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
 ) -> list[LibCandidate]:
     """FLIRT hits from the project's flirt_sigs (skipped when absent).
 
@@ -427,7 +428,10 @@ def _flirt_candidates(
     ZLIB); the name-prefix tables (CRT/zlib) refine individual hits.  A file that
     cannot be read or parsed is skipped, and its path in ``flirt_sigs/`` goes to
     *unreadable* when given.  The VA of each hit skipped as zero fill goes to
-    *zero_fill* when given, once per file that hit it.
+    *zero_fill* when given, once per file that hit it.  A match of a name an
+    earlier match (of any file) already carries within the 32 bytes before it
+    is the same function through a sibling pattern: it is dropped, and its VA
+    goes to *same_name* when given.
     """
     sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
     if sig_dir is None or not sig_dir.is_dir():
@@ -442,7 +446,7 @@ def _flirt_candidates(
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import code_regions, match_text
+    from rebrew.library.flirt import code_regions, match_text, same_name_overlap
 
     try:
         info = load_binary(cfg.target_binary)
@@ -478,6 +482,7 @@ def _flirt_candidates(
                 arch=getattr(info, "arch", ""),
                 endian=getattr(info, "endian", ""),
                 zero_fill=zero_fill,
+                same_name=same_name,
             ):
                 out.append(
                     LibCandidate(
@@ -488,7 +493,17 @@ def _flirt_candidates(
                         confidence=0.5,
                     )
                 )
-    return out
+    # Sibling patterns of one function often sit in different files (one per memory model).
+    kept: list[LibCandidate] = []
+    reported: list[tuple[int, list[str]]] = []
+    for cand in sorted(out, key=lambda c: c.va):
+        if same_name_overlap(cand.va, [cand.name], reported):
+            if same_name is not None:
+                same_name.append(cand.va)
+            continue
+        reported.append((cand.va, [cand.name]))
+        kept.append(cand)
+    return kept
 
 
 def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
@@ -589,12 +604,14 @@ def collect_candidates(
     *,
     unreadable: list[str] | None = None,
     zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
     A signature file the FLIRT backend cannot read or parse is skipped, and its
     path in ``flirt_sigs/`` goes to *unreadable* when given.  A FLIRT hit on
-    zero fill is skipped, and its VA goes to *zero_fill* when given.
+    zero fill is skipped, and its VA goes to *zero_fill* when given; a sibling
+    pattern's match of an earlier one's name likewise, to *same_name*.
     """
     if not default_module:
         # ``library_modules`` is a set: sort so the default module is stable
@@ -605,7 +622,7 @@ def collect_candidates(
     merged: dict[int, LibCandidate] = {}
     for cand in (
         _crt_candidates(cfg)
-        + _flirt_candidates(cfg, default_module, unreadable, zero_fill)
+        + _flirt_candidates(cfg, default_module, unreadable, zero_fill, same_name)
         + _import_candidates(cfg, default_module)
     ):
         existing = merged.get(cand.va)
@@ -817,8 +834,10 @@ def main(
         sigs_written = build_flirt_sigs(cfg, lib_dir)
 
     zero_fill: list[int] = []
-    candidates = collect_candidates(cfg, module, zero_fill=zero_fill)
+    same_name: list[int] = []
+    candidates = collect_candidates(cfg, module, zero_fill=zero_fill, same_name=same_name)
     skipped_zero_fill = len(set(zero_fill))
+    skipped_same_name = len(set(same_name))
     try:
         existing = _existing_vas(cfg)
     except Exception as exc:
@@ -845,6 +864,7 @@ def main(
                 "to_write": len(fresh),
                 "written": written,
                 "skipped_zero_fill": skipped_zero_fill,
+                "skipped_same_name_overlap": skipped_same_name,
                 "candidates": [
                     {
                         "va": f"0x{c.va:08x}",
@@ -861,6 +881,10 @@ def main(
 
     if skipped_zero_fill:
         console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
+    if skipped_same_name:
+        console.print(
+            f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
+        )
     if dry_run:
         console.print(f"[bold]Identified:[/bold] {len(candidates)} library functions")
         console.print(

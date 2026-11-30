@@ -459,7 +459,10 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
     cfg = load_config(project_root(config, req.project_dir))
     unreadable: list[str] = []
     zero_fill: list[int] = []
-    candidates = collect_candidates(cfg, unreadable=unreadable, zero_fill=zero_fill)
+    same_name: list[int] = []
+    candidates = collect_candidates(
+        cfg, unreadable=unreadable, zero_fill=zero_fill, same_name=same_name
+    )
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
     fresh = sum(1 for candidate in candidates if candidate.va not in existing)
     return {
@@ -469,6 +472,7 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
         "to_write": fresh,
         "written": 0,
         "skipped_zero_fill": len(set(zero_fill)),
+        "skipped_same_name_overlap": len(set(same_name)),
         "candidates": [
             {
                 "va": f"0x{candidate.va:08x}",
