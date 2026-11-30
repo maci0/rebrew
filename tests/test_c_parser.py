@@ -236,6 +236,29 @@ class TestFindFunctionDefinitions:
         # The attribute is masked; the first C type begins on original line 3.
         assert find_c_function_definitions(src) == [("first", 3), ("second", 4)]
 
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            "__declspec(align((16)))__declspec(\r\nnoinline)",
+            '__declspec(deprecated("call f("))__declspec(align(16 /* ) */))',
+        ],
+    )
+    def test_nested_and_adjacent_declspecs_preserve_offsets(self, prefix: str) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        tail = " extern int next(void);\n"
+        masked_prefix = "".join(char if char in "\r\n" else " " for char in prefix)
+        assert mask_msvc_syntax(prefix + tail) == masked_prefix + tail
+        assert strip_cc(prefix + tail) == tail
+        assert find_extern_function_names(prefix + tail) == ["next"]
+
+    def test_incomplete_declspec_is_kept_for_the_parser(self) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        source = "int first(void);\n__declspec("
+        assert mask_msvc_syntax(source) == source
+        assert strip_cc(source) == source
+
 
 class TestFindExternFunctionNames:
     def test_large_function_body_leaves_extern_work_bounded(self) -> None:

@@ -5259,6 +5259,23 @@ def _import(config: WorkerConfig, filestore: Path, archive: bytes) -> tuple[int,
 
 
 class TestImportArchive:
+    def test_import_preserves_source_with_nested_declspecs(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        source = (
+            path.read_bytes()
+            + b"\n__declspec(align((16))) __declspec(noinline) int extra(void);\n/*"
+            + b" " * 100_000
+            + b"*/\n"
+        )
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
     def test_failed_replacement_preserves_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:

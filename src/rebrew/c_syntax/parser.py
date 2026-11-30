@@ -54,11 +54,6 @@ _CC_PATTERN = re.compile(
     + "|".join(re.escape(cc) for cc in sorted(_CALLING_CONVENTIONS, key=len, reverse=True))
     + r")\b"
 )
-# Strip whole __declspec(...) constructs (e.g. __declspec(naked),
-# __declspec(dllimport), __declspec(align(16))) — tree-sitter's standard C
-# grammar doesn't know them.  Allow any content up to the matching ')',
-# including a nested (...) such as align(16).
-_DECLSPEC_PATTERN = re.compile(r"__declspec\s*\((?:[^()]*|\([^)]*\))*\)")
 _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
 _PUNCT_SPACE_RE = re.compile(r"\s*([(),*\[\]])\s*")
@@ -1173,13 +1168,70 @@ def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
+    """Find complete MSVC attributes without revisiting an incomplete one's text."""
+    keyword = "__declspec"
+    end = 0
+    length = len(source)
+    while (start := source.find(keyword, end)) >= 0:
+        end = start + len(keyword)
+        while end < length and source[end].isspace():
+            end += 1
+        if end == length or source[end] != "(":
+            continue
+
+        depth = 1
+        quote = ""
+        end += 1
+        while end < length:
+            char = source[end]
+            end += 1
+            if quote:
+                if char == "\\":
+                    end += 1
+                elif char == quote:
+                    quote = ""
+            elif char in ('"', "'"):
+                quote = char
+            elif char == "/" and source.startswith("*", end):
+                closing = source.find("*/", end + 1)
+                if closing < 0:
+                    return
+                end = closing + 2
+            elif char == "/" and source.startswith("/", end):
+                end = source.find("\n", end + 1)
+                if end < 0:
+                    return
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    yield start, end
+                    break
+        else:
+            return
+
+
+def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
+    parts: list[str] = []
+    previous = 0
+    for start, end in _declspec_spans(source):
+        parts.extend((source[previous:start], replacement(source[start:end])))
+        previous = end
+    if not parts:
+        return source
+    parts.append(source[previous:])
+    return "".join(parts)
+
+
 def strip_cc(source: str) -> str:
     """Remove MSVC calling conventions from C source before tree-sitter parsing.
 
     Tree-sitter's standard C grammar doesn't recognise ``__cdecl``,
     ``__stdcall``, etc., causing parse errors.
     """
-    return _DECLSPEC_PATTERN.sub("", _CC_PATTERN.sub("", source))
+    return _replace_declspecs(_CC_PATTERN.sub("", source), lambda _text: "")
 
 
 def _find_child(node: Any, *types: str) -> Any | None:
@@ -1763,8 +1815,8 @@ def find_extern_function_names(source: str) -> list[str]:
         # already parsed, so the tree comes from the parse memo. strip_cc's
         # deletion joins the lines of a __declspec(...) that spans them, which
         # can change error recovery, so such a source keeps it.
-        joins_lines = "__declspec" in source and any(
-            "\n" in match[0] for match in _DECLSPEC_PATTERN.finditer(source)
+        joins_lines = any(
+            source.find("\n", start, end) >= 0 for start, end in _declspec_spans(source)
         )
         text = strip_cc(source) if joins_lines else _mask_cc(source)
         if "extern" not in text:
@@ -2571,15 +2623,13 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
 def _mask_cc(source: str) -> str:
     """Hide compiler extensions while retaining AST byte offsets in the original text."""
 
-    def blank(match: re.Match[str]) -> str:
-        raw = match[0].encode("utf-8", errors="surrogateescape")
+    def blank(text: str) -> str:
+        raw = text.encode("utf-8", errors="surrogateescape")
         return _NON_NEWLINE_RE.sub(b" ", raw).decode("ascii")
 
     if any(cc in source for cc in _CALLING_CONVENTIONS):
-        source = _CC_PATTERN.sub(blank, source)
-    if "__declspec" in source:
-        source = _DECLSPEC_PATTERN.sub(blank, source)
-    return source
+        source = _CC_PATTERN.sub(lambda match: blank(match[0]), source)
+    return _replace_declspecs(source, blank)
 
 
 _ASM_KEYWORDS = frozenset({"__asm", "_asm"})
