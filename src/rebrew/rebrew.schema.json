@@ -5790,6 +5790,9 @@
           "project_dir": {
             "type": "string"
           },
+          "rebrew_target": {
+            "type": "string"
+          },
           "sha256": {
             "type": "string"
           },

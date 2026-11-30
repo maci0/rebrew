@@ -423,7 +423,9 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     if req.backend not in DECOMPILER_BACKENDS:
         raise invalid_request(f"unsupported decompiler backend: {req.backend}")
     refuse_unoffered_decompiler(req.backend)
-    cfg = target_config(project_root(config, req.project_dir), req.sha256)
+    cfg = target_config(
+        project_root(config, req.project_dir), req.sha256, rebrew_target=req.rebrew_target
+    )
     va = address_va(req.va)
     if not is_inside(load_binary(cfg.target_binary), va):
         raise invalid_request(f"VA 0x{va:x} is outside the binary image")

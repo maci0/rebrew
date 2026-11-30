@@ -1195,6 +1195,54 @@ class TestFunctionOps:
             "VA 0x10 is outside the binary image",
         )
 
+    @pytest.mark.parametrize("matching", [True, False])
+    def test_decompile_uses_the_named_target(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        matching: bool,
+    ) -> None:
+        from rebrew.config import load_config
+
+        TestDecompilersOffered._engine(monkeypatch, kuna=True)
+        config, project = _project_copy(world, f"decompile-named-{matching}")
+        current = load_config(project)
+        other = current.target_binary.with_name("other.exe")
+        other.write_bytes(current.target_binary.read_bytes() + (b"" if matching else b"\0"))
+        config_file = project / "rebrew-project.toml"
+        config_file.write_text(
+            config_file.read_text()
+            + f'\n[targets.other]\nbinary = "{other.relative_to(project).as_posix()}"\n'
+            + 'format = "pe"\narch = "x86_32"\n'
+        )
+        calls: list[Path] = []
+
+        def fetch(_backend: str, binary: Path, _va: int, _root: Path) -> tuple[str, str]:
+            calls.append(binary)
+            return "int found(void) { return 1; }", "kuna"
+
+        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", fetch)
+        request = {
+            **self._address(project),
+            "sha256": SHA256,
+            "rebrew_target": "other",
+            "backend": "kuna",
+            "named": False,
+        }
+        status, body = dispatch(config, "rebrew.decompile", json.dumps(request).encode())
+        reply = json.loads(body)
+        if matching:
+            assert status == 200, reply
+            _validate(_op_schema("rebrew.decompile", "response"), reply)
+            assert calls == [other]
+        else:
+            assert (status, reply["error"], reply["detail"]) == (
+                400,
+                "invalid-request",
+                "the named target of project_dir does not have a binary with that sha256",
+            )
+            assert calls == []
+
     def test_decompile(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         request = {**self._address(project), "backend": "auto", "named": True}

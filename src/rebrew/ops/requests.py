@@ -52,6 +52,7 @@ class DecompileRequest:
     va: int
     backend: str
     named: bool
+    rebrew_target: str = ""
 
 
 @dataclass(frozen=True)

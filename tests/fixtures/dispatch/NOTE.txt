@@ -8,7 +8,7 @@ releases being paired. A backend checkout can predate local contract changes.
 
 The original backend revision was 80314a46a1ae26d9ef3d56d90e1d454c561f5928.
 The fixture digest is SHA-256
-f10bcd9abdcb3cc1f9104506dc945b63964f586c6fb1f1310035249160f0c034.
+41085ed9c385b315e666ed335c83ea26a1f88f67446871fae5ff98a3facf3119.
 tests/test_ops.py checks requests, replies, the captured analysis report
 and the timeout_seconds and interruptible settings in rebrew.ops.OPS.
 
@@ -76,3 +76,4 @@ in the local fixture unless a backend source is named.
   control_flow_graph, instruction_listing and xrefs requests to extra fields.
 - Declared error_response with optional remote_compile and made the retained
   source address nullable.
+- Added optional rebrew_target to decompile.

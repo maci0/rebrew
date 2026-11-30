@@ -7557,6 +7557,9 @@ Op details the contract leaves open:
   search, exit 1 (a mismatch) still answers the report.
 - `rebrew.retained_source_operation` `split` extracts the function at the supplied
   `va`, including zero. Omit `va` or send null to split the whole file.
+- `rebrew.decompile` accepts an optional `rebrew_target` name. With a name,
+  the worker checks that target's binary against `sha256` and confines it to
+  `project_dir`.
 - `rebrew.retained_source_operation` `variants` takes `generations` and
   `population` from 1 to 100 each (`rebrew.ops.VARIANT_MAX_GENERATIONS`,
   `VARIANT_MAX_POPULATION`), checked before the snapshot is staged; a value

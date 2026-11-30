@@ -6,7 +6,8 @@
 
 ### Fixed
 
-- **Breaking:** An explicit zero address in a retained source split selects one function. Omit the address or send null for a whole-file split. (D-engines8-006)
+- **Breaking:** `SnapshotMutationRequest.va` selects one function when it is zero. Omit it or send null for a whole-file split. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256`. (D-engines8-006)
+- `DecompileRequest` accepts `rebrew_target` to select the checked target by name and verify its binary digest even when other targets share it. `target_config` accepts the same selector. (F-tools-cli8-010)
 - **Breaking:** Shared workers accept only the built-in address-comment pattern. Address comment bodies are capped at 4,096 characters. (D-engines8-010)
 - Keep remote compile totals when dispatch refuses a reply that cannot be published. (D-engines8-005)
 - Check compiler environment filtering with a test-owned temporary directory.

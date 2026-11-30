@@ -112,6 +112,7 @@ def render(text: str) -> str:
     analyse["skipped_records"] = json_schema(SkippedRecords)
     for op in (
         "rebrew.describe",
+        "rebrew.decompile",
         "rebrew.control_flow_graph",
         "rebrew.instruction_listing",
         "rebrew.xrefs",
