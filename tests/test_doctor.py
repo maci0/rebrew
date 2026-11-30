@@ -1159,12 +1159,15 @@ class TestCheckBinsyncState:
         state = tmp_path / "state"
         state.mkdir()
         exists = Path.exists
+
+        def git(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+            # The state directory's config lists no keys and has no info/attributes.
+            stdout = timestamp if "log" in argv else ""
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
         with (
             patch.object(Path, "exists", lambda p: p == state / ".git" or exists(p)),
-            patch(
-                "rebrew.binsync.git.run_process_group",
-                return_value=SimpleNamespace(returncode=0, stdout=timestamp, stderr=""),
-            ) as run,
+            patch("rebrew.binsync.git.run_process_group", side_effect=git) as run,
         ):
             result = self._check(tmp_path, binsync_state_dir=str(state))
         assert run.call_args.args[0] == git_argv(state, "log", "-1", "--format=%ct")

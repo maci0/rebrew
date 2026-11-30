@@ -35,6 +35,82 @@ _GIT_EXEC_OVERRIDES: tuple[str, ...] = (
 )
 
 
+#: Repo-local config keys a received state directory may set.  A ``-c`` pin cannot
+#: cover a driver name the sender chooses (``filter.<name>.clean``,
+#: ``merge.<name>.driver``), nor ``credential.helper``, ``remote.<name>.uploadpack``,
+#: ``core.gitProxy`` and the like, so a state directory setting anything else is refused.
+_LOCAL_KEYS: frozenset[str] = frozenset(
+    {
+        "core.repositoryformatversion",
+        "core.filemode",
+        "core.bare",
+        "core.logallrefupdates",
+        "core.ignorecase",
+        "core.precomposeunicode",
+        "core.symlinks",
+        "core.autocrlf",
+        "core.eol",
+        "core.quotepath",
+        "extensions.objectformat",
+        "user.name",
+        "user.email",
+        "rebrew.user",
+        # Neutralized by the :data:`_GIT_EXEC_OVERRIDES` pins on every call.
+        *(item.partition("=")[0].lower() for item in _GIT_EXEC_OVERRIDES),
+    }
+)
+#: ``(section, key)`` of the named-subsection keys allowed: ``remote.<name>.url``.
+_LOCAL_SUBSECTION_KEYS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("remote", "url"),
+        ("remote", "pushurl"),
+        ("remote", "fetch"),
+        ("branch", "remote"),
+        ("branch", "merge"),
+    }
+)
+#: Commands run before a state directory is a repository, or that only read or set config.
+_NO_REPO_COMMANDS = frozenset({"--version", "init", "config", "check-ref-format"})
+
+
+def _program_settings(directory: Path) -> str:
+    """The first repo-local setting of *directory* that can make git run a program; ``""`` when none.
+
+    A config key outside :data:`_LOCAL_KEYS` and :data:`_LOCAL_SUBSECTION_KEYS`, or a
+    non-empty ``info/attributes`` (which selects filter and merge drivers from inside
+    ``.git``).  Listing config and resolving a path run no program.
+    """
+    listed = _plain_git(directory, "config", "--local", "--list", "--name-only")
+    if listed.returncode != 0:
+        return ""  # no repository, or no local config
+    for name in listed.stdout.split():
+        section, _, rest = name.lower().partition(".")
+        subsection, _, key = rest.rpartition(".")
+        if name.lower() in _LOCAL_KEYS or (subsection and (section, key) in _LOCAL_SUBSECTION_KEYS):
+            continue
+        return f"its git config sets {name}"
+    path = _plain_git(directory, "rev-parse", "--git-path", "info/attributes").stdout.strip()
+    attributes = directory / path if path else None
+    if attributes is not None and attributes.is_file() and attributes.read_bytes().strip():
+        return "its info/attributes is not empty"
+    return ""
+
+
+def _plain_git(directory: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """A local git query with the :func:`git_argv` pins, never raising."""
+    try:
+        return run_process_group(
+            git_argv(directory, *args),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=_GIT_TIMEOUT,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess([], 1, "", str(exc))
+
+
 def one_line(text: str) -> str:
     """Collapse *text* to one sanitized line for an error message."""
     return " ".join(text.split())
@@ -127,6 +203,16 @@ def run_git(
     below and killed the command.
     """
     argv = git_argv(directory, *args)
+    if args and args[0] not in _NO_REPO_COMMANDS:
+        refused = _program_settings(directory)
+        if refused:
+            return subprocess.CompletedProcess(
+                argv,
+                1,
+                "",
+                f"refusing the state directory {directory}: {refused}, which can make git run "
+                "a program; remove it",
+            )
     try:
         return run_process_group(
             argv,
