@@ -229,7 +229,7 @@ def _split_definitions(
         error_exit("No metadata directory configured", json_mode=json_output)
     rel = os.path.relpath(source_path, meta).replace(os.sep, "/")
     if occurrence is not None and va is None:
-        error_exit("--occurrence requires --va", json_mode=json_output)
+        error_exit("--occurrence requires --va", json_mode=json_output, kind="usage")
     try:
         raw, spans = source_layout(text)
     except ImportError as exc:
@@ -246,7 +246,7 @@ def _split_definitions(
         try:
             target_va = int(va_cleaned, 16)
         except ValueError:
-            error_exit(f"Invalid VA (must be hex): {va}", json_mode=json_output)
+            error_exit(f"Invalid VA (must be hex): {va}", json_mode=json_output, kind="usage")
         target_module_name = preset_module_key(cfg.module) if cfg.module else ""
         matched = [
             (module, row_va, entry)
@@ -259,11 +259,13 @@ def _split_definitions(
             error_exit(
                 f"No function row for VA 0x{target_va:08x} in {source_path.name}",
                 json_mode=json_output,
+                kind="usage",
             )
         if len(matched) > 1:
             error_exit(
                 f"Ambiguous function row for VA 0x{target_va:08x}",
                 json_mode=json_output,
+                kind="usage",
             )
         _module, _row_va, entry = matched[0]
         requested = target_va
@@ -271,6 +273,7 @@ def _split_definitions(
             error_exit(
                 f"Function row 0x{target_va:08x} names {entry.get('file') or 'no file'}, not {rel}",
                 json_mode=json_output,
+                kind="usage",
             )
         names = row_labels(entry)
         found = sorted(
@@ -281,6 +284,7 @@ def _split_definitions(
             error_exit(
                 f"No C definition for VA 0x{target_va:08x} in {source_path.name}",
                 json_mode=json_output,
+                kind="usage",
             )
         function_names = {span.name for span in functions}
         if len(found) > 1 or len(names & function_names) > 1:
@@ -289,12 +293,14 @@ def _split_definitions(
                     f"Ambiguous C definition for VA 0x{target_va:08x} in {source_path.name}; "
                     "select one with --occurrence N",
                     json_mode=json_output,
+                    kind="usage",
                 )
             if not 1 <= occurrence <= len(found):
                 error_exit(
                     f"--occurrence {occurrence} is outside the {len(found)} definition(s) "
                     f"for VA 0x{target_va:08x} in {source_path.name}",
                     json_mode=json_output,
+                    kind="usage",
                 )
             found = [found[occurrence - 1]]
         selected = found
@@ -315,6 +321,7 @@ def _split_definitions(
                 "or two function rows for this file. "
                 "Use --va to extract a single function instead.",
                 json_mode=json_output,
+                kind="usage",
             )
         selected = grouped
 
@@ -355,7 +362,7 @@ def _split_definitions(
                     f"{span.name} depends on {store.name}, which stays in {source_path.name}"
                 )
     if problems:
-        error_exit(problems[0], json_mode=json_output)
+        error_exit(problems[0], json_mode=json_output, kind="usage")
 
     out_parent = Path(output_dir).resolve() if output_dir else source_path.parent.resolve()
     plans: list[dict[str, Any]] = []
@@ -369,6 +376,7 @@ def _split_definitions(
             error_exit(
                 f"No function row for {span.name} in {source_path.name}",
                 json_mode=json_output,
+                kind="usage",
             )
         own_va = rows[0][1]
         out_name = _build_output_name(span.name, own_va, out_ext)
@@ -379,13 +387,16 @@ def _split_definitions(
             dest_dir = out_parent
         out_path = dest_dir / out_name
         if out_path.resolve() == source_path.resolve():
-            error_exit(f"Output path is the source file: {out_path}", json_mode=json_output)
+            error_exit(
+                f"Output path is the source file: {out_path}", json_mode=json_output, kind="usage"
+            )
         prior = seen_paths.get(out_path)
         if prior is not None:
             error_exit(
                 f"Duplicate output filename '{out_name}': {prior} and {span.name} "
                 "both map to it. Nothing was written.",
                 json_mode=json_output,
+                kind="usage",
             )
         seen_paths[out_path] = span.name
         for module, row_va, _entry in rows:
@@ -395,12 +406,13 @@ def _split_definitions(
                     f"Row {module}.0x{row_va:08x} matches {previous} and {span.name}. "
                     "Nothing was written.",
                     json_mode=json_output,
+                    kind="usage",
                 )
             claimed[(module, row_va)] = span.name
         try:
             new_file = validate_identity_file(identity_file(out_path, meta))
         except ValueError as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(str(exc), json_mode=json_output, kind="usage")
         plans.append(
             {
                 "span": span,
@@ -418,6 +430,7 @@ def _split_definitions(
             f"({len(conflicts)} conflict(s) total, nothing was written; "
             "re-run with --force to overwrite)",
             json_mode=json_output,
+            kind="usage",
         )
 
     preamble = shared_preamble(raw, spans, list(extents.values()))
@@ -640,7 +653,7 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     source_path = Path(source)
     if not source_path.exists() or not source_path.is_file():
-        error_exit(f"Source file not found: {source_path}", json_mode=json_output)
+        error_exit(f"Source file not found: {source_path}", json_mode=json_output, kind="usage")
 
     expected_exts = set(source_exts(cfg)) or {".c"}
     # iter_sources matches extensions case-insensitively (FOO.C counts as .c,
@@ -649,6 +662,7 @@ def main(
         error_exit(
             f"Source must match configured extension(s) '{','.join(sorted(expected_exts))}': {source_path.name}",
             json_mode=json_output,
+            kind="usage",
         )
 
     exts = source_exts(cfg) or [".c"]
@@ -658,7 +672,11 @@ def main(
 
         source_bindings(text, source_path, None, None, cfg.metadata_dir)
     except (OSError, ValueError) as exc:
-        error_exit(str(exc), json_mode=json_output)
+        error_exit(
+            str(exc),
+            json_mode=json_output,
+            kind="usage" if isinstance(exc, ValueError) else "failure",
+        )
     _split_definitions(
         cfg=cfg,
         source_path=source_path,

@@ -641,3 +641,29 @@ def test_a_variant_search_of_a_renamed_candidate_scans_and_keeps_the_renamed_reg
         config, "rebrew.retained_source_operation", json.dumps(request).encode()
     )
     assert (status, json.loads(body)["detail"]) == (400, "retained source changed during execution")
+
+
+@pytest.mark.parametrize(
+    ("operation", "detail"),
+    [
+        ("rename", "is not a valid C identifier"),
+        ("split", "at least two function definitions to split"),
+        ("merge", "at least two source files"),
+    ],
+)
+def test_a_retained_refactor_refusal_is_an_invalid_request(
+    tmp_path: Path, operation: str, detail: str
+) -> None:
+    config, request = _renamed_candidate_request(tmp_path, operation)
+    source = request["source"]
+    request.pop("va")
+    if operation == "rename":
+        request.update(kind="function", old_name="fcn_00401000", new_name="not a name")
+    elif operation == "merge":
+        request.update(sources=[source, source], output="src/merged.c")
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    refusal = json.loads(body)
+    assert (status, refusal["error"]) == (400, "invalid-request"), body
+    assert detail in refusal["detail"]

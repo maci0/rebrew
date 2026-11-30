@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, override
 lazy from collections.abc import Callable, Mapping
 
 import pytest
-from bin_util import append_pe_section, le32, make_import_call_pe, make_pe
+from bin_util import append_pe_section, le32, make_import_call_pe, make_pe, make_pe_stub
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
@@ -2519,6 +2519,20 @@ class TestReconstructionOps:
             "invalid project config: rebrew-project.toml: compiler.execution_backend = unshare conflicts with remote recompile"
         )
 
+    def test_analyse_a_pe_without_code_is_an_invalid_request(self, tmp_path: Path) -> None:
+        filestore, workspace = tmp_path / "files", tmp_path / "workspace"
+        (filestore / "binaries").mkdir(parents=True)
+        workspace.mkdir()
+        image = make_pe_stub(tmp_path / "resources.dll")
+        digest, key = _store(filestore, image.read_bytes())
+        request = {"binary_id": 1, "sha256": digest, "name": image.name, "file_key": key}
+        refusal = _refusal(
+            WorkerConfig(filestore, workspace), "rebrew.analyse", json.dumps(request).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert refusal["detail"] == "the uploaded PE has no executable sections"
+        assert not (workspace / "projects").exists()
+
     def test_analyse_same_binary_has_isolated_project_workspaces(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -3440,6 +3454,21 @@ class TestReconstructionOps:
         refusal = _refusal(config, "rebrew.data_set", json.dumps(request).encode())
         assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
         assert message in refusal["detail"]
+
+    def test_source_rename_collision_is_an_invalid_request(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        from rebrew.ops import OpsError, run_rebrew
+
+        _, project = world
+        with pytest.raises(OpsError) as refused:
+            run_rebrew(
+                ["source", "rename", "--json", "--dry-run", "fcn_00401000", "fcn_00401010"],
+                project,
+                WAIT_SECONDS,
+            )
+        assert (refused.value.status, refused.value.code) == (400, "invalid-request")
+        assert "already used" in str(refused.value)
 
     @pytest.mark.parametrize("source", ["../escape.c", "/etc/passwd", "src/mini/missing.c"])
     def test_source_paths_stay_in_the_project(

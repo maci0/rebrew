@@ -937,6 +937,11 @@ def run_intake(binary: Path, project: Path, target: str) -> dict[str, Any]:
     )
 
 
+#: Child refusal kinds that refuse the caller's request (400 ``invalid-request``): clispec
+#: ``usage``, and ``source merge``'s conflicting declarations, which the person resolves.
+_REQUEST_REFUSAL_KINDS = frozenset({"usage", "conflicting_externs"})
+
+
 def run_rebrew(
     arguments: list[str],
     project: Path,
@@ -1120,8 +1125,8 @@ def run_rebrew_child(
                 return final_recompile_refusal(printed)
     if refused:
         kind, message = _command_refusal(stderr)
-        if kind == "usage":
-            # The command rejected its input (clispec ``usage``): the caller's request.
+        if kind in _REQUEST_REFUSAL_KINDS:
+            # The command refused the caller's request (clispec ``usage``, or merge's conflicts).
             raise invalid_request(
                 bounded(f"rebrew {name} refused: {without_host_paths(message, [project])}")
             )
@@ -1244,13 +1249,16 @@ def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
     relative = _binary_project(config, req.project_id, req.sha256)
     project = workspace / relative
     with binary_file(config, req.file_key, req.url, req.sha256, "file_key") as binary:
+        # A file rebrew cannot parse is the caller's (422), refused before the intake
+        # child degrades to string evidence and finds no functions; so is one without
+        # code (a resource-only DLL), which no discoverer can find functions in.  The
+        # capture below reads the same parse from load_binary's cache.
+        info = load_binary(binary)
+        if not any(section.is_code_section for section in info.sections.values()):
+            raise invalid_request(f"the uploaded {info.format.upper()} has no executable sections")
         project.mkdir(parents=True, exist_ok=True)
         if inside_dir(workspace, relative, "analysis project") != project:
             raise invalid_request("analysis project must not traverse symlinks")
-        # A file rebrew cannot parse is the caller's (422), refused before the intake
-        # child degrades to string evidence and finds no functions.  The capture
-        # below reads the same parse from load_binary's cache.
-        load_binary(binary)
         intake_fn = ops_binding("_run_intake", run_intake)
         target_id = target_name(req.name)
         intake = (

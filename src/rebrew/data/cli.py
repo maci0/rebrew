@@ -364,7 +364,11 @@ def execute_data(
                 cfg, specifications, dry_run=dry_run, expected_digest=expected_digest
             )
         except (ValueError, OSError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
         if json_output:
             json_print(report)
         else:
@@ -930,7 +934,7 @@ def set_data(
         )
         == 0
     ):
-        error_exit("Choose at least one data field to set", json_mode=json_output)
+        error_exit("Choose at least one data field to set", json_mode=json_output, kind="usage")
     execute_data(
         set_storage_kind=set_storage_kind,
         set_backing=set_backing,

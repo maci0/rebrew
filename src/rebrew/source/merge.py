@@ -727,7 +727,11 @@ def _read_layouts(
                 guarded_masks[file_path.resolve()] if guarded_masks is not None else text
             )
         except (ImportError, ValueError) as exc:
-            error_exit(f"{exc}. Nothing was written.", json_mode=json_output)
+            error_exit(
+                f"{exc}. Nothing was written.",
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
         layout, layout_problems = _layout_one(
             file_path,
             raw,
@@ -774,11 +778,13 @@ def _accept_storage(
         error_exit(
             f"Cannot merge independent file-local definitions of {piece.name}. Nothing was written.",
             json_mode=json_output,
+            kind="usage",
         )
     if prior.norm != piece.norm:
         error_exit(
             f"{piece.name} differs between inputs. Nothing was written.",
             json_mode=json_output,
+            kind="usage",
         )
     _union_rows(prior, piece)
 
@@ -803,10 +809,12 @@ def _accept_function(
         error_exit(
             f"Refusing shared merge: {piece.name} differs between inputs. Nothing was written.",
             json_mode=json_output,
+            kind="usage",
         )
     error_exit(
         f"{piece.name} is defined in more than one input. Nothing was written.",
         json_mode=json_output,
+        kind="usage",
     )
 
 
@@ -817,14 +825,16 @@ def _require_merged_functions(
         error_exit(
             "No function row matches the input files. Nothing was written.",
             json_mode=json_output,
+            kind="usage",
         )
     if len(func_out) < 2 and not shared:
         error_exit(
             f"Need at least two functions for target '{target_module_name}'",
             json_mode=json_output,
+            kind="usage",
         )
     if shared and not func_out:
-        error_exit("No functions found in input files", json_mode=json_output)
+        error_exit("No functions found in input files", json_mode=json_output, kind="usage")
 
 
 def _target_va(layout: _InputLayout, target_module_name: str) -> int:
@@ -884,6 +894,7 @@ def _assemble_pieces(
             "Merging would lose an input's target participation. "
             "Preserve storage/support-only inputs separately. Nothing was written.",
             json_mode=json_output,
+            kind="usage",
         )
     for piece in [*store_out, *func_out] if providers is not None else []:
         extra = expected - piece.providers
@@ -893,6 +904,7 @@ def _assemble_pieces(
                 f"new provider in {', '.join(sorted(extra))}. "
                 "Review target guards before merging. Nothing was written.",
                 json_mode=json_output,
+                kind="usage",
             )
     last: dict[str, tuple[int, str]] = {}
     for piece in func_out:
@@ -905,6 +917,7 @@ def _assemble_pieces(
                     f"{piece.name} ({va:#x}) follows {prior[1]} ({prior[0]:#x}). "
                     "Review an interleaved source organization plan. Nothing was written.",
                     json_mode=json_output,
+                    kind="usage",
                 )
             last[key] = (va, piece.name)
     return store_out, func_out
@@ -1216,6 +1229,7 @@ def _commit_definitions(
             f"(offending text {offending!r}); convert the inputs to a common "
             f"encoding first.{restored}",
             json_mode=json_output,
+            kind="usage",
         )
     except Exception as exc:
         if publisher is not None:
@@ -1275,7 +1289,7 @@ def _destination(cfg: Any, output_path: Path, json_output: bool) -> tuple[Any, s
     try:
         new_file = validate_identity_file(identity_file(output_path, meta))
     except ValueError as exc:
-        error_exit(str(exc), json_mode=json_output)
+        error_exit(str(exc), json_mode=json_output, kind="usage")
     return meta, new_file
 
 
@@ -1478,7 +1492,11 @@ def _merge_definitions(
                 identity_file(path, meta): readings[path.resolve()][0] for path in input_files
             }
         except (OSError, ValueError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
     guarded_masks = None
     guarded_parameters: set[str] = set()
     guarded_preamble = ""
@@ -1490,9 +1508,14 @@ def _merge_definitions(
             error_exit(
                 "guarded interleave requires a project, --delete and no --consolidate or --shared",
                 json_mode=json_output,
+                kind="usage",
             )
         if not dry_run and expected_digest is None:
-            error_exit("guarded interleave apply requires --expected-digest", json_mode=json_output)
+            error_exit(
+                "guarded interleave apply requires --expected-digest",
+                json_mode=json_output,
+                kind="usage",
+            )
         from rebrew.source.guarded_merge import prepare_guarded_inputs
         from rebrew.source.organization import review_organization
 
@@ -1511,7 +1534,11 @@ def _merge_definitions(
                 prepare_guarded_inputs(readings)
             )
         except (OSError, ValueError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
     entries = load_metadata(meta, deepcopy=False)
     data_entries = load_data_metadata(meta, deepcopy=False)
     layouts, problems, out_encoding, input_eol = _read_layouts(
@@ -1526,7 +1553,7 @@ def _merge_definitions(
         guarded_masks,
     )
     if problems:
-        error_exit(f"{problems[0]}. Nothing was written.", json_mode=json_output)
+        error_exit(f"{problems[0]}. Nothing was written.", json_mode=json_output, kind="usage")
     syntax = getattr(cfg, "address_comments", None)
     providers: dict[str, set[str]] | None = None
     if getattr(cfg, "root", None) is not None:
@@ -1575,7 +1602,11 @@ def _merge_definitions(
                 parts.append(active[1])
             merged_text = "".join(parts)
         except (OSError, ValueError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
     else:
         store_out, func_out = _assemble_pieces(
             layouts,
@@ -1666,9 +1697,17 @@ def _merge_definitions(
             if expected_digest is not None and expected_digest != digest:
                 raise ValueError("merge inputs changed; review a new preview")
         except (OSError, ValueError, UnicodeError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
     elif expected_digest is not None:
-        error_exit("digest-guarded merge requires a project configuration", json_mode=json_output)
+        error_exit(
+            "digest-guarded merge requires a project configuration",
+            json_mode=json_output,
+            kind="usage",
+        )
     if not dry_run and not consolidate and extern_report is not None and extern_report.conflicts:
         _refuse_prototype_conflicts(extern_report.conflicts, json_output=json_output)
     if _stop_before_write(
@@ -1777,7 +1816,11 @@ def _merge_definitions(
                     Path(meta), definitions, files, expected_hash=store.digest()
                 )
         except (OSError, ValueError, UnicodeError) as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(
+                str(exc),
+                json_mode=json_output,
+                kind="usage" if isinstance(exc, ValueError) else "failure",
+            )
     _report_merge(
         json_output=json_output,
         payload=payload,
@@ -1836,7 +1879,7 @@ def main(
 ) -> None:
     """Merge multiple single-function files into one multi-function file."""
     if not sources:
-        error_exit("Merge requires at least two source files", json_mode=json_output)
+        error_exit("Merge requires at least two source files", json_mode=json_output, kind="usage")
 
     cfg = require_config(target=target, json_mode=json_output)
     # Direct main() calls in tests leave typer OptionInfo sentinels in place
@@ -1855,14 +1898,16 @@ def main(
             _validate_accepted_include(name)
         accepted = tuple(sorted({name.replace("\\", "/") for name in raw_names}))
     except ValueError as exc:
-        error_exit(str(exc), json_mode=json_output is True)
+        error_exit(str(exc), json_mode=json_output is True, kind="usage")
     output_path = Path(output)
     input_files = _collect_input_files(sources, cfg, exclude=output_path)
     if len(input_files) < 2:
-        error_exit("Merge requires at least two source files", json_mode=json_output)
+        error_exit("Merge requires at least two source files", json_mode=json_output, kind="usage")
 
     if output_path.exists() and not force:
-        error_exit(f"Output file already exists: {output_path}", json_mode=json_output)
+        error_exit(
+            f"Output file already exists: {output_path}", json_mode=json_output, kind="usage"
+        )
 
     _merge_definitions(
         cfg=cfg,

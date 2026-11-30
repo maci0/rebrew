@@ -245,7 +245,9 @@ def run_rename(
     include_data_row = option_default(include_data_row, None) or []
     include_scaffold = option_default(include_scaffold, None) or []
     if (include_data_row or include_scaffold) and not data:
-        error_exit("additional data rows and scaffolds require --data", json_mode=json_output)
+        error_exit(
+            "additional data rows and scaffolds require --data", json_mode=json_output, kind="usage"
+        )
     if (
         (include_data_row or include_scaffold)
         and not dry_run
@@ -254,6 +256,7 @@ def run_rename(
         error_exit(
             "review selected data rows and scaffolds with --dry-run, then apply with --expected-digest",
             json_mode=json_output,
+            kind="usage",
         )
     scaffold_paths = []
     root = Path(cfg.root).resolve() if include_scaffold else None
@@ -261,14 +264,16 @@ def run_rename(
         assert root is not None
         path = (root / name).resolve()
         if Path(name).is_absolute() or not path.is_relative_to(root) or not path.is_file():
-            error_exit(f"invalid scaffold path {name!r}", json_mode=json_output)
+            error_exit(f"invalid scaffold path {name!r}", json_mode=json_output, kind="usage")
         scaffold_paths.append(path)
     extra_data_rows = []
     for ident in include_data_row:
         parsed = _parse_identity(ident)
         if parsed is None:
             error_exit(
-                f"invalid data identity {ident!r}; expected MODULE.0xVA", json_mode=json_output
+                f"invalid data identity {ident!r}; expected MODULE.0xVA",
+                json_mode=json_output,
+                kind="usage",
             )
         extra_data_rows.append(Selection(KIND_DATA, *parsed))
     reference_owner = option_default(reference_owner, None) or []
@@ -283,11 +288,13 @@ def run_rename(
         error_exit(
             "reference selections and --expected-digest require --shared-definition",
             json_mode=json_output,
+            kind="usage",
         )
     if reviewed_references and not dry_run and not expected_digest:
         error_exit(
             "review reference selections with --dry-run, then apply with --expected-digest",
             json_mode=json_output,
+            kind="usage",
         )
     if shared_definition and (
         all_modules or data or type_rename or field_rename or _parse_identity(target_ident) is None
@@ -296,33 +303,44 @@ def run_rename(
             "--shared-definition requires a function MODULE.0xVA and is exclusive with "
             "--all-modules, --data, --type and --field",
             json_mode=json_output,
+            kind="usage",
         )
     if sum((data, type_rename, field_rename)) > 1:
-        error_exit("--data, --type and --field are exclusive", json_mode=json_output)
+        error_exit("--data, --type and --field are exclusive", json_mode=json_output, kind="usage")
     if new_file is not None and (data or type_rename or field_rename):
         error_exit(
             "--file renames a function's source file; it does not apply here",
             json_mode=json_output,
+            kind="usage",
             code=EXIT_ERROR,
         )
     if binding and (new_file is not None or all_modules or shared_definition):
-        error_exit("reference binding does not rename files or identities", json_mode=json_output)
+        error_exit(
+            "reference binding does not rename files or identities",
+            json_mode=json_output,
+            kind="usage",
+        )
     identity = None if (data or type_rename or field_rename) else _parse_identity(target_ident)
     header_plan: RenamePlan | None = None
     if binding is None and identity is not None and new_file is None:
         try:
             header_plan = plan_header_row_rename(cfg, identity[0], identity[1], new_name)
         except ValueError as exc:
-            error_exit(str(exc), json_mode=json_output)
+            error_exit(str(exc), json_mode=json_output, kind="usage")
         except RenameError as exc:
-            error_exit(_rename_failure(exc, getattr(cfg, "root", None)), json_mode=json_output)
+            error_exit(
+                _rename_failure(exc, getattr(cfg, "root", None)),
+                json_mode=json_output,
+                kind="usage",
+            )
     if reviewed_references and header_plan is not None:
         error_exit(
             "reference ownership requires a source-defined function, not a header identity",
             json_mode=json_output,
+            kind="usage",
         )
     if binding is None and header_plan is None and not is_valid_new_name(new_name):
-        error_exit(_INVALID_NAME.format(name=new_name), json_mode=json_output)
+        error_exit(_INVALID_NAME.format(name=new_name), json_mode=json_output, kind="usage")
 
     extra: dict[str, Any] = {}
     try:
@@ -339,7 +357,7 @@ def run_rename(
         elif field_rename:
             record, sep, member = target_ident.rpartition(".")
             if not sep or not record or not member:
-                error_exit("--field takes STRUCT.MEMBER", json_mode=json_output)
+                error_exit("--field takes STRUCT.MEMBER", json_mode=json_output, kind="usage")
             plan = plan_field_rename(cfg, record, member, new_name, comments=comments)
         elif data:
             plan, extra = _plan_data(
@@ -369,21 +387,28 @@ def run_rename(
                 pending_owners=_parse_reference_owners(cfg, pending_owner, "--pending-owner"),
             )
     except (FileExistsError, ValueError) as exc:
-        error_exit(str(exc), json_mode=json_output)
+        error_exit(str(exc), json_mode=json_output, kind="usage")
     except RenameError as exc:
-        error_exit(_rename_failure(exc, getattr(cfg, "root", None)), json_mode=json_output)
+        error_exit(
+            _rename_failure(exc, getattr(cfg, "root", None)), json_mode=json_output, kind="usage"
+        )
 
     updated = len(plan.files)
     if expected_digest is not None and expected_digest != plan.input_digest:
         error_exit(
             "rename inputs or ownership decisions changed; review a new preview",
             json_mode=json_output,
+            kind="usage",
         )
     if not dry_run:
         try:
             updated = apply_rename_plan(cfg, plan)
         except RenameError as exc:
-            error_exit(_rename_failure(exc, getattr(cfg, "root", None)), json_mode=json_output)
+            error_exit(
+                _rename_failure(exc, getattr(cfg, "root", None)),
+                json_mode=json_output,
+                kind="usage",
+            )
     return plan, extra, updated
 
 
@@ -493,6 +518,7 @@ def _check_scan_collision(
             error_exit(
                 _DUPLICATE.format(name=new_name, where=getattr(e, "filepath", "?")),
                 json_mode=json_output,
+                kind="usage",
             )
 
 
@@ -521,7 +547,9 @@ def _plan_function(
         module, va = identity
         row = get_entry(cfg.metadata_dir, va, module)
         if not row:
-            error_exit(f"Could not find function row {target_ident}", json_mode=json_output)
+            error_exit(
+                f"Could not find function row {target_ident}", json_mode=json_output, kind="usage"
+            )
         old_name, old_sym = str(row.get("name") or ""), str(row.get("symbol") or "")
         stored = str(row.get("file") or "")
         if not stored:
@@ -530,10 +558,15 @@ def _plan_function(
                 hint="Register a reviewed source definition with rebrew source register "
                 "before renaming this identity.",
                 json_mode=json_output,
+                kind="usage",
             )
         filepath = _row_source(cfg, stored)
         if filepath is None:
-            error_exit(f"function file escapes the source roots: {stored!r}", json_mode=json_output)
+            error_exit(
+                f"function file escapes the source roots: {stored!r}",
+                json_mode=json_output,
+                kind="usage",
+            )
         selected = Selection(KIND_FUNCTION, module, va)
         match = None
     else:
@@ -542,6 +575,7 @@ def _plan_function(
             error_exit(
                 f"Found {len(matches)} matches for '{target_ident}'. Be more specific.",
                 json_mode=json_output,
+                kind="usage",
             )
         if not matches:
             return _plan_source_level(
@@ -557,7 +591,9 @@ def _plan_function(
             filepath = (Path(cfg.reversed_dir) / rel).resolve()
             filepath.relative_to(Path(cfg.reversed_dir).resolve())
         except ValueError, OSError, TypeError:
-            error_exit(f"function file escapes reversed_dir: {rel!r}", json_mode=json_output)
+            error_exit(
+                f"function file escapes reversed_dir: {rel!r}", json_mode=json_output, kind="usage"
+            )
         selected = Selection(KIND_FUNCTION, module, va)
     # A library header alias can share the compiled definition's native identity.
     others = [
@@ -606,7 +642,9 @@ def _plan_source_level(
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """Rename a source symbol this target has no row for."""
     if not is_valid_new_name(old_name) or _parse_va(old_name) is not None:
-        error_exit(f"Could not find function matching '{old_name}'", json_mode=json_output)
+        error_exit(
+            f"Could not find function matching '{old_name}'", json_mode=json_output, kind="usage"
+        )
     plan = plan_symbol_rename(
         cfg,
         old_name,
@@ -617,7 +655,9 @@ def _plan_source_level(
         dry_run=dry_run,
     )
     if not plan.files:
-        error_exit(f"Could not find function matching '{old_name}'", json_mode=json_output)
+        error_exit(
+            f"Could not find function matching '{old_name}'", json_mode=json_output, kind="usage"
+        )
     return plan, {"module": None, "va": None}
 
 
@@ -698,12 +738,15 @@ def _plan_data(
             f"Found {len(picked)} matches for '{target_ident}' ({listed}). Be more specific: "
             "pass MODULE.0xVA.",
             json_mode=json_output,
+            kind="usage",
         )
     data_scan = [e for e in entries if getattr(e, "is_data", False)]
     if not picked:
         if identity is not None or va_ident is not None:
             error_exit(
-                f"Could not find DATA/GLOBAL matching '{target_ident}'", json_mode=json_output
+                f"Could not find DATA/GLOBAL matching '{target_ident}'",
+                json_mode=json_output,
+                kind="usage",
             )
         _check_scan_collision(entries, None, new_name, json_output)
         plan = plan_symbol_rename(
@@ -719,7 +762,9 @@ def _plan_data(
         )
         if not plan.files:
             error_exit(
-                f"Could not find DATA/GLOBAL matching '{target_ident}'", json_mode=json_output
+                f"Could not find DATA/GLOBAL matching '{target_ident}'",
+                json_mode=json_output,
+                kind="usage",
             )
         return plan, {"module": None, "va": None}
     module, va = picked[0]
@@ -730,6 +775,7 @@ def _plan_data(
             f"DATA/GLOBAL 0x{va:x} has no name in rebrew-data.toml — name it first "
             "(rebrew data list --json), then rename.",
             json_mode=json_output,
+            kind="usage",
         )
     stored = str(row.get("file") or "")
     filepath: Path | None = None
@@ -739,7 +785,11 @@ def _plan_data(
         stored = str(scan_files[(module, va)])
         filepath = contained_path(source_roots(cfg), stored)
     if stored and filepath is None:
-        error_exit(f"function file escapes the source roots: {stored!r}", json_mode=json_output)
+        error_exit(
+            f"function file escapes the source roots: {stored!r}",
+            json_mode=json_output,
+            kind="usage",
+        )
     skip = next(
         (e for e in data_scan if (getattr(e, "module", ""), getattr(e, "va", 0)) == (module, va)),
         None,
