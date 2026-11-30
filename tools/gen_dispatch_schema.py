@@ -144,6 +144,7 @@ def render(text: str) -> str:
             parent["properties"][member] = (
                 {"oneOf": [WORKSPACE_PATH, {"type": "null"}]} if nullable else WORKSPACE_PATH
             )
+    schema["engine_state_dirs"] = sorted(ops.ENGINE_STATE_DIRS)
     schema["errors"] = {
         code: {"status": list(statuses)} for code, statuses in sorted(ops.PROBLEMS.items())
     }

@@ -1741,7 +1741,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         unpacked = Path(temp).resolve() / "project"
         unpacked.mkdir()
         try:
-            root = unpack_project_archive(archive, unpacked)
+            root, skipped_engine_state = unpack_project_archive(archive, unpacked)
         except ProjectArchiveError as exc:
             raise import_refused(str(exc)) from None
         check_cancelled()
@@ -1829,6 +1829,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         "target": target,
         "module": module,
         "dropped_records": dropped,
+        "skipped_engine_state": skipped_engine_state,
     }
     return {**report, "project": str(project), "intake": intake, "analysis_capture": capture}
 

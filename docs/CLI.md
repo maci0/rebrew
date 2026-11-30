@@ -7425,7 +7425,10 @@ Op details the contract leaves open:
   32768 entries and 256 MiB unpacked, 64 KiB of headers per tar member, names
   up to 1024 UTF-8 bytes with no part over 255, regular files and directories only,
   under portable relative names; a link, device, FIFO, absolute or `..` name,
-  repeated or case-colliding name, or a member under a file refuses it. The
+  repeated or case-colliding name, or a member under a file refuses it. A
+  member under an engine state directory (`.rebrew/`, the schema's
+  `engine_state_dirs`) passes the same checks and is not extracted;
+  `intake.skipped_engine_state` counts them. The
   one target whose binary inside the archive hashes to `sha256` is imported;
   it may not set `raw_link`. No compiler table may set `command`, `runner`,
   `execution_backend` or `recompile_url`, and metadata must be TOML. The
@@ -7588,6 +7591,9 @@ Op details the contract leaves open:
   `retained_source_operation` answers `split`'s `source` and `output_dir`, `merge`'s
   `output` and the keys of `rename`'s `input_hashes` as project paths, and projects
   each operation's result onto its shape (`rebrew.ops.replies.RETAINED_RESULTS`).
+  Its `files` hold no path under an engine state directory (`engine_state_dirs`
+  in the dispatch schema), and a retained manifest naming such a path is
+  refused 400 `invalid-request`.
 - `rebrew.identify_library` answers `unreadable_signatures`: the paths in the
   project's `flirt_sigs/` of the signature files it skipped because they could not
   be read or parsed (python-flirt's panics included).

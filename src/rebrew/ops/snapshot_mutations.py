@@ -111,7 +111,6 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         project = (root / "rebrew-project.toml").read_bytes()
         cfg = load_config(root, target=req.rebrew_target)
         ops.confined_snapshot_config(cfg, root)
-        metadata_cache = (cfg.metadata_dir / ".rebrew" / "metadata-doc").resolve()
         target = f"--target={req.rebrew_target}"
         dry = ["--dry-run"] if req.dry_run else []
         registry, renamed = "", None
@@ -278,6 +277,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         proposal: list[dict[str, Any]] = []
         total = 0
         for directory, dirs, files in os.walk(root, followlinks=False):
+            # Engine state (caches, backups, run logs) is not part of a proposal.
+            dirs[:] = [name for name in dirs if name not in ops.ENGINE_STATE_DIRS]
             for name in dirs:
                 path = Path(directory) / name
                 if path.is_symlink() or name in {".git", ".hg", ".jj"}:
@@ -289,10 +290,6 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     raise invalid("proposal contains a control file or symlink")
                 if path == binary and relative not in retained_paths:
                     continue
-                if path.resolve().is_relative_to(metadata_cache):
-                    if relative not in retained_paths:
-                        continue
-                    path = snapshot / relative
                 if path.stat().st_size > 1024 * 1024:
                     raise invalid("proposal exceeds source bounds")
                 data = path.read_bytes()

@@ -9,6 +9,8 @@ record that tarfile would buffer whole cannot grow past
 :data:`ARCHIVE_MAX_HEADER_BYTES`.  Links, devices, FIFOs, absolute or
 ``..`` names, duplicate or case-colliding names and anything past a bound
 refuse the whole archive with :class:`ProjectArchiveError` before the member is
+written.  A member under an engine state directory
+(:data:`rebrew.ops.core.ENGINE_STATE_DIRS`) passes the same checks and is not
 written.  Nothing from the archive keeps a mode bit or runs.
 """
 
@@ -26,6 +28,7 @@ lazy import zlib
 lazy from compression import zstd
 
 from rebrew.errors import RebrewError  # base class: definition-time use
+lazy from rebrew.ops.core import ENGINE_STATE_DIRS
 lazy from rebrew.utils import portable_path_parts
 
 if TYPE_CHECKING:
@@ -136,12 +139,16 @@ def _members(archive: Path) -> Iterator[tuple[str, bool, int, IO[bytes] | None, 
                 bounded.limit = bounded.position + ARCHIVE_MAX_HEADER_BYTES
 
 
-def _unpack(archive: Path, into: Path) -> None:
-    """Write every allowed member of *archive* under *into*, refusing the archive at the first bad one."""
+def _unpack(archive: Path, into: Path) -> int:
+    """Write every allowed member of *archive* under *into*, refusing the archive at the first bad one.
+
+    Return how many members lay under an engine state directory and were not written.
+    """
     seen: set[str] = set()
     files: set[str] = set()
     entries = 0
     total = 0
+    skipped = 0
     for raw, is_dir, declared, reader, refusal in _members(archive):
         name = raw.removeprefix("./").rstrip("/") if is_dir else raw.removeprefix("./")
         shown = raw[:200]
@@ -170,6 +177,9 @@ def _unpack(archive: Path, into: Path) -> None:
         if any("/".join(parts[:depth]).casefold() in files for depth in range(1, len(parts))):
             raise ProjectArchiveError(f"archive member {shown!r} lies under a file")
         seen.add(folded)
+        if ENGINE_STATE_DIRS.intersection(parts):
+            skipped += 1
+            continue
         target = into.joinpath(*parts)
         if is_dir:
             target.mkdir(parents=True, exist_ok=True)
@@ -188,10 +198,12 @@ def _unpack(archive: Path, into: Path) -> None:
                     )
                 out.write(chunk)
         target.chmod(0o644)
+    return skipped
 
 
-def unpack_project_archive(archive: Path, into: Path) -> Path:
-    """Unpack *archive* into the empty directory *into* and return the project root.
+def unpack_project_archive(archive: Path, into: Path) -> tuple[Path, int]:
+    """Unpack *archive* into the empty directory *into*; return the project root and
+    how many members were left unwritten under an engine state directory.
 
     The root is *into* when the archive holds ``rebrew-project.toml`` at its
     top, or its one top-level directory when that directory holds it (an
@@ -200,14 +212,14 @@ def unpack_project_archive(archive: Path, into: Path) -> Path:
     if any(into.iterdir()):
         raise ValueError(f"{into} is not empty")
     try:
-        _unpack(archive, into)
+        skipped = _unpack(archive, into)
     except (tarfile.TarError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
     if (into / PROJECT_CONFIG).is_file():
-        return into
+        return into, skipped
     tops = list(into.iterdir())
     if len(tops) == 1 and tops[0].is_dir() and (tops[0] / PROJECT_CONFIG).is_file():
-        return tops[0]
+        return tops[0], skipped
     raise ProjectArchiveError(
         f"the archive has no {PROJECT_CONFIG} at its top level or in its one top-level directory"
     )

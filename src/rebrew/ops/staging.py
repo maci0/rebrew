@@ -26,6 +26,7 @@ from rebrew.ops.core import (
     DNS_TIMEOUT_SECONDS,
     DOWNLOAD_CHUNK_BYTES,
     DOWNLOAD_TIMEOUT_SECONDS,
+    ENGINE_STATE_DIRS,
     MAX_READSET_FILE_BYTES,
     SCRATCH_DIR,
     SHA256_RE,
@@ -361,6 +362,8 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
             or not re.fullmatch(r"[0-9a-f]{64}", entry.digest)
         ):
             raise invalid_request("invalid retained source manifest entry")
+        if ENGINE_STATE_DIRS.intersection(entry.path.split("/")):
+            raise invalid_request("retained source manifest names engine state")
         dest = inside_dir(root, entry.path, "source file", "snapshot")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if exclusive:

@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "b130616a747d9606418f8cf428609ced9f7c248408cc2aaf1a05cad64737acce"
+DISPATCH_SCHEMA_SHA256 = "6fd448b808aabe18833436fa383e5813ae22c75d7c42e3597df10e253b1e323d"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -335,6 +335,11 @@ DOWNLOAD_CHUNK_BYTES = 1 << 20
 
 #: Directory under the workspace that holds ``url`` downloads while a call runs.
 SCRATCH_DIR = ".scratch"
+#: Directories under a project or snapshot root that hold the engine's own state
+#: (caches, ledgers, run logs, source backups).  A retained manifest naming a path in
+#: one is refused, a retained proposal returns none, and an imported archive's entries
+#: in one are not extracted.  The dispatch schema publishes it as ``engine_state_dirs``.
+ENGINE_STATE_DIRS = frozenset({".rebrew"})
 
 #: Detail characters kept from a rebrew refusal.
 DETAIL_MAX_CHARS = 400

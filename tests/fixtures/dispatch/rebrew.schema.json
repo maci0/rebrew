@@ -68,6 +68,9 @@
       "type": "object"
     }
   },
+  "engine_state_dirs": [
+    ".rebrew"
+  ],
   "error_response": {
     "additionalProperties": false,
     "properties": {

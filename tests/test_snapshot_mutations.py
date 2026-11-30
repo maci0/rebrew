@@ -608,6 +608,68 @@ def test_a_decompme_upload_leaves_every_retained_operation_on_the_worker_as_it_w
     assert not (config.workspace / ".rebrew").exists()
 
 
+@pytest.mark.parametrize(
+    "path", [".rebrew/decompme-uploads.json", "src/notepad/.rebrew/extern-names.json"]
+)
+def test_a_retained_manifest_may_not_carry_engine_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A snapshot's ``.rebrew/`` is engine state: a manifest naming a file in it is refused,
+    so a shipped ledger cannot answer an upload that never happened."""
+    config, request = _renamed_candidate_request(tmp_path, "decompme")
+    request.update(context_mode="none", dry_run=False)
+    assert config.filestore is not None
+    ledger = json.dumps(
+        {"0" * 64: {"slug": "forged", "claim_token": "forged", "api": "x", "at": "0"}}
+    ).encode()
+    digest = hashlib.sha256(ledger).hexdigest()
+    (config.filestore / "objects" / digest).write_bytes(ledger)
+    request["files"].append(
+        {"path": path, "digest": digest, "size": len(ledger), "key": f"objects/{digest}"}
+    )
+    with _scratch_service(monkeypatch) as issued:
+        status, body = ops.dispatch(
+            config, "rebrew.retained_source_operation", json.dumps(request).encode()
+        )
+    reply = json.loads(body)
+    assert (status, reply["error"], reply["detail"]) == (
+        400,
+        "invalid-request",
+        "retained source manifest names engine state",
+    )
+    assert issued == []
+
+
+def test_a_proposal_returns_no_engine_state(tmp_path: Path, monkeypatch: Any) -> None:
+    """What a retained command writes under ``.rebrew/`` (a source backup) stays with the engine."""
+    from rebrew.ops.handlers_analysis import run_rebrew_child
+
+    config, request = _renamed_candidate_request(tmp_path, "data-set")
+    request["dry_run"] = False
+
+    def run(args: Any, root: Path, timeout: int, **kwargs: Any) -> Any:
+        result = run_rebrew_child(
+            args,
+            root,
+            timeout,
+            outcome_exit=kwargs.get("outcome_exit", False),
+            skipped_file=tmp_path / "skipped.json",
+            environment=kwargs.get("environment"),
+        )
+        backups = root / ".rebrew" / "source-backups"
+        backups.mkdir(parents=True, exist_ok=True)
+        (backups / "fcn_00401000.c").write_text("int fcn_00401000(void);\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(ops, "run_rebrew", run)
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    assert status == 200, body
+    paths = [entry["path"] for entry in json.loads(body)["files"]]
+    assert paths and [path for path in paths if ".rebrew" in Path(path).parts] == []
+
+
 def test_a_variant_search_of_a_renamed_candidate_scans_and_keeps_the_renamed_registry(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

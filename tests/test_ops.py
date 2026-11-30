@@ -5793,6 +5793,26 @@ class TestImportArchive:
         assert reply["intake"]["dropped_records"] == 1
         assert "OTHERMOD." not in (installed / "rebrew-functions.toml").read_text()
 
+    def test_an_archive_brings_no_engine_state(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, filestore, project = analysed_project
+        forged = [
+            ("export/.rebrew/verify_cache.toml", b'[0x401000]\nstatus = "EXACT"\n', "file"),
+            ("export/.rebrew/decompme-uploads.json", b'{"forged": "slug"}\n', "file"),
+        ]
+        archive = _tar_bytes(_project_members(project, "export/") + forged)
+        status, reply = _import(config, filestore, archive)
+        assert status == 200, reply
+        assert reply["intake"]["skipped_engine_state"] == 2
+        installed = Path(reply["project"])
+        assert (installed / "rebrew-project.toml").is_file()
+        assert not (installed / ".rebrew" / "verify_cache.toml").exists()
+        assert not (installed / ".rebrew" / "decompme-uploads.json").exists()
+        assert _call(config, "rebrew.call_references", {"project_dir": str(installed)})[
+            "references"
+        ]
+
     def test_refuses_an_archive_whose_binary_is_not_the_project_binary(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
