@@ -20,7 +20,7 @@ written (same rule as ``rebrew library crt-match --fix-source``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 lazy import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path, PureWindowsPath
@@ -28,7 +28,14 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    require_config,
+    untrusted_ident,
+)
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -128,6 +135,18 @@ class LibCandidate:
     confidence: float
     source_ref: str = ""
     source_line: int = 0
+    names: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        """The CLI and dispatch report row for this candidate."""
+        return {
+            "va": f"0x{self.va:08x}",
+            "name": self.name,
+            "module": self.module,
+            "kind": self.kind,
+            "confidence": round(self.confidence, 2),
+            **({"names": list(self.names)} if self.names else {}),
+        }
 
 
 #: zlib/zlib-adjacent API name prefixes → ZLIB module (FLIRT hits without
@@ -488,20 +507,22 @@ def _flirt_candidates(
                     LibCandidate(
                         va=m["va"],
                         name=m["name"],
-                        module=infer_module(m["name"], file_module),
+                        module=infer_module(m["name"], file_module) if m["name"] else file_module,
                         kind="flirt",
                         confidence=0.5,
+                        names=tuple(m.get("names", ())),
                     )
                 )
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []
     reported: list[tuple[int, list[str]]] = []
     for cand in sorted(out, key=lambda c: c.va):
-        if same_name_overlap(cand.va, [cand.name], reported):
+        names = list(cand.names) or [cand.name]
+        if same_name_overlap(cand.va, names, reported):
             if same_name is not None:
                 same_name.append(cand.va)
             continue
-        reported.append((cand.va, [cand.name]))
+        reported.append((cand.va, names))
         kept.append(cand)
     return kept
 
@@ -620,6 +641,7 @@ def collect_candidates(
         default_module = (lib_modules[0] if lib_modules else "MSVCRT").upper()
 
     merged: dict[int, LibCandidate] = {}
+    names_at_va: dict[int, dict[str, None]] = {}
     for cand in (
         _crt_candidates(cfg)
         + _flirt_candidates(cfg, default_module, unreadable, zero_fill, same_name)
@@ -628,6 +650,14 @@ def collect_candidates(
         existing = merged.get(cand.va)
         if existing is None or _KIND_RANK[cand.kind] > _KIND_RANK[existing.kind]:
             merged[cand.va] = cand
+        elif existing.kind == cand.kind == "flirt":
+            names = names_at_va.setdefault(
+                cand.va, dict.fromkeys(existing.names or (existing.name,))
+            )
+            names.update(dict.fromkeys(cand.names or (cand.name,)))
+    for va, names in names_at_va.items():
+        if len(names) > 1:
+            merged[va] = replace(merged[va], name="", names=tuple(names))
     return sorted(merged.values(), key=lambda c: c.va)
 
 
@@ -680,7 +710,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
     written = 0
     by_module: dict[str, list[LibCandidate]] = {}
     for cand in candidates:
-        if cand.va in existing:
+        if cand.va in existing or not cand.name:
             continue
         by_module.setdefault(cand.module, []).append(cand)
 
@@ -849,6 +879,7 @@ def main(
         )
 
     fresh = [c for c in candidates if c.va not in existing]
+    to_write = sum(bool(c.name) for c in fresh)
 
     # `--json` changes only the output ENCODING: it must still write.
     written = 0
@@ -861,20 +892,11 @@ def main(
                 "sigs_written": sigs_written,
                 "identified": len(candidates),
                 "already_annotated": len(candidates) - len(fresh),
-                "to_write": len(fresh),
+                "to_write": to_write,
                 "written": written,
                 "skipped_zero_fill": skipped_zero_fill,
                 "skipped_same_name_overlap": skipped_same_name,
-                "candidates": [
-                    {
-                        "va": f"0x{c.va:08x}",
-                        "name": c.name,
-                        "module": c.module,
-                        "kind": c.kind,
-                        "confidence": round(c.confidence, 2),
-                    }
-                    for c in candidates
-                ],
+                "candidates": [c.as_dict() for c in candidates],
             }
         )
         return
@@ -888,21 +910,26 @@ def main(
     if dry_run:
         console.print(f"[bold]Identified:[/bold] {len(candidates)} library functions")
         console.print(
-            f"[dim]{len(candidates) - len(fresh)} already annotated, {len(fresh)} to write[/dim]"
+            f"[dim]{len(candidates) - len(fresh)} already annotated, {to_write} to write[/dim]"
         )
         if build_sigs:
             console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
         for c in fresh:
+            if not c.name:
+                continue
             console.print(
                 f"  [dim]0x{c.va:08x}[/dim] {c.name} ({c.module}, {c.kind}, "
                 f"conf {c.confidence:.2f})"
             )
-        return
-
-    console.print(
-        f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
-        f"({len(candidates)} identified, {len(candidates) - written} already annotated)."
-    )
+    else:
+        console.print(
+            f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
+            f"({len(candidates)} identified, {len(candidates) - len(fresh)} already annotated)."
+        )
+    for c in candidates:
+        if c.names:
+            names = ", ".join(untrusted_ident(name) for name in c.names)
+            console.print(f"  [dim]0x{c.va:08x}[/dim] candidates: {names}")
 
 
 def main_entry() -> None:

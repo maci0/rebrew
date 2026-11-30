@@ -413,6 +413,24 @@ class TestDosProgram:
 
 
 class TestIdentifyLibraryCli:
+    def test_aliases_are_printed_and_left_unnamed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _cfg(tmp_path)
+        monkeypatch.setattr("rebrew.library.identify.require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr("rebrew.library.identify._existing_vas", lambda cfg: set())
+        monkeypatch.setattr(
+            "rebrew.library.identify.collect_candidates",
+            lambda cfg, module, **_kw: [
+                LibCandidate(0x1000, "", "MSVCRT", "flirt", 0.5, names=("_zeta", "_alpha"))
+            ],
+        )
+        result = CliRunner().invoke(app, ["library", "identify"])
+        assert result.exit_code == 0, result.output
+        assert "candidates: _zeta, _alpha" in result.output
+        assert not (cfg.reversed_dir / "library_msvcrt.h").exists()
+        assert not (cfg.metadata_dir / "rebrew-functions.toml").exists()
+
     def test_json_purity_on_fixture(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """With no CRT indexes / flirt_sigs, the report is still pure JSON."""
         root = tmp_path / "proj"

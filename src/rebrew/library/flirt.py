@@ -694,8 +694,10 @@ def match_text(
 ) -> list[dict[str, Any]]:
     """Scan *code_data* with a compiled FLIRT *matcher*.
 
-    Returns one dict per unambiguous match: ``{"va", "size", "name"}`` where
-    *va* is ``base_va + offset``.  Broad signatures (more than
+    Returns one dict per match: ``{"va", "size", "name"}`` where *va* is
+    ``base_va + offset``.  A match of several names has an empty ``name`` and
+    lists them, in the signature's order, as ``names``; no single name is
+    taken from it.  Broad signatures (more than
     *max_ambiguous* candidate names at one offset) are skipped so library
     identification never guesses.  A hit on zero fill (an all-zero lead) is
     skipped, and its VA goes to *zero_fill* when given; so is a match that
@@ -736,7 +738,8 @@ def match_text(
             {
                 "va": va,
                 "size": find_func_size(code_data, offset, arch, endian),
-                "name": names[0],
+                "name": names[0] if len(names) == 1 else "",
+                **({"names": names} if len(names) > 1 else {}),
             }
         )
     return matches

@@ -309,6 +309,11 @@ signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
 not zero, where the backend's matcher, which drops a hit only when every byte
 the signature compared is zero, would report it.
 
+A match of several names (recondb merges same-pattern members into one record,
+its names in byte order) is a set of candidates, not a name: every reply lists
+them in `names` with an empty `name`, and `rebrew library identify` leaves the
+function unnamed. The order is the record's, not a ranking.
+
 A collection that ships one pattern per memory model can name one function
 twice a few bytes apart (the compact-model `__setargv` matches 4 bytes into the
 large-model one). A match that carries a name an earlier match already carries,

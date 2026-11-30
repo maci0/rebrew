@@ -415,9 +415,9 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
                 zero_fill=zero_fill,
                 same_name=same_name,
             ):
-                if m["name"] not in names_seen:
+                if not m["name"] or m["name"] not in names_seen:
                     names_seen.add(m["name"])
-                    matches.append({"va": f"0x{m['va']:08x}", "size": m["size"], "name": m["name"]})
+                    matches.append({**m, "va": f"0x{m['va']:08x}"})
         return {
             "signature_count": len(sigs),
             "skipped_zero_fill": len(zero_fill),
@@ -438,16 +438,12 @@ def _collect_library(cfg: Any) -> list[dict[str, Any]]:
     except Exception:  # best-effort section
         logger.debug("library candidate scan failed", exc_info=True)
         return []
-    return [
-        {
-            "va": f"0x{c.va:08x}",
-            "name": c.name,
-            "module": c.module,
-            "kind": c.kind,
-            "confidence": round(c.confidence, 2),
-        }
-        for c in candidates
-    ]
+    return [candidate.as_dict() for candidate in candidates]
+
+
+def _match_label(match: dict[str, Any]) -> str:
+    """A single known name or the ordered alternatives for an unresolved hit."""
+    return str(match["name"]) or "candidates: " + ", ".join(match.get("names", ()))
 
 
 def _is_exec_section(sec: Any) -> bool:
@@ -721,7 +717,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## Library functions", ""]
         for lib in library:
             out.append(
-                f"- `{lib['va']}` — {lib['name']} ({lib['module']}, {lib['kind']}, "
+                f"- `{lib['va']}` — {_match_label(lib)} ({lib['module']}, {lib['kind']}, "
                 f"conf {lib['confidence']:.2f})"
             )
 
@@ -739,7 +735,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
                 "matched just before skipped."
             )
         for m in flirt_result["matches"][:50]:
-            out.append(f"- `{m['va']}` — {m['name']} ({m['size']}B)")
+            out.append(f"- `{m['va']}` — {_match_label(m)} ({m['size']}B)")
     else:
         out.append("Skipped (no `flirt_sigs/` in project).")
 
@@ -935,7 +931,7 @@ def main(
         console.print(f"[bold]Library functions:[/bold] {len(library)} identified")
         for lib in library[:10]:
             console.print(
-                f"  [dim]{lib['va']}[/dim] {untrusted_ident(lib['name'])} "
+                f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
                 f"({untrusted_ident(lib['module'])}, {lib['kind']}, conf {lib['confidence']:.2f})"
             )
 
@@ -945,6 +941,9 @@ def main(
             f"[bold]FLIRT:[/bold] {len(flirt_result['matches'])} library function(s) "
             f"identified from {flirt_result['signature_count']} signatures"
         )
+        for match in flirt_result["matches"]:
+            if match.get("names"):
+                console.print(f"  [dim]{match['va']}[/dim] {untrusted_ident(_match_label(match))}")
     else:
         console.print("[dim]FLIRT: skipped (no flirt_sigs/ in project)[/dim]")
 

@@ -415,22 +415,11 @@ class TestLibrarySection:
 
     def test_dossier_includes_library(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.analyze import build_dossier
+        from rebrew.library.identify import LibCandidate
 
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg: [
-                type(
-                    "C",
-                    (),
-                    {
-                        "va": 0x40DCE0,
-                        "name": "DirectDrawCreate",
-                        "module": "DDRAW",
-                        "kind": "import",
-                        "confidence": 0.3,
-                    },
-                )()
-            ],
+            lambda cfg: [LibCandidate(0x40DCE0, "DirectDrawCreate", "DDRAW", "import", 0.3)],
         )
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
         assert d["library"] == [

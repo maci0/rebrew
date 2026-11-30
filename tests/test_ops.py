@@ -1352,6 +1352,27 @@ class TestFunctionOps:
         assert before["skipped_zero_fill"] > 0
         assert after["skipped_zero_fill"] == 0
 
+    def test_identify_library_reports_aliases_in_pattern_order(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, "flirt-aliases")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        start = text.file_offset
+        pattern = bytes_to_pat_line("_zeta", info.data[start : start + 32], set())
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "aliases.pat").write_text(f"{pattern} :0000 _alpha\n---\n", encoding="utf-8")
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        [match] = [row for row in reply["candidates"] if int(row["va"], 16) == text.va]
+        assert match["name"] == ""
+        assert match["names"] == ["_zeta", "_alpha"]
+
     @pytest.mark.parametrize(("limit", "decompiled"), [(0, 2), (1, 1), (5, 2)])
     def test_structs_limit_zero_means_no_cap(
         self,

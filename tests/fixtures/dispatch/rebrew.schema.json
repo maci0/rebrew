@@ -819,6 +819,12 @@
                         "name": {
                           "type": "string"
                         },
+                        "names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "size": {
                           "type": "integer"
                         },
@@ -988,6 +994,12 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "va": {
                   "type": "string"
@@ -7598,6 +7610,12 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 "va": {
                   "type": "string"

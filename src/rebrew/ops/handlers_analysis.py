@@ -464,25 +464,17 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
         cfg, unreadable=unreadable, zero_fill=zero_fill, same_name=same_name
     )
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
-    fresh = sum(1 for candidate in candidates if candidate.va not in existing)
     return {
         "sigs_written": 0,
         "identified": len(candidates),
-        "already_annotated": len(candidates) - fresh,
-        "to_write": fresh,
+        "already_annotated": sum(candidate.va in existing for candidate in candidates),
+        "to_write": sum(
+            bool(candidate.name) and candidate.va not in existing for candidate in candidates
+        ),
         "written": 0,
         "skipped_zero_fill": len(set(zero_fill)),
         "skipped_same_name_overlap": len(set(same_name)),
-        "candidates": [
-            {
-                "va": f"0x{candidate.va:08x}",
-                "name": candidate.name,
-                "module": candidate.module,
-                "kind": candidate.kind,
-                "confidence": round(candidate.confidence, 2),
-            }
-            for candidate in candidates
-        ],
+        "candidates": [candidate.as_dict() for candidate in candidates],
         "unreadable_signatures": unreadable,
     }
 

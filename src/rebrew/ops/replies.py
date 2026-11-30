@@ -540,6 +540,7 @@ class LibraryCandidate(TypedDict):
     module: str
     kind: Literal["crt", "flirt", "import"]
     confidence: float
+    names: NotRequired[list[str]]
 
 
 class IdentifyLibraryReply(TypedDict):
@@ -913,6 +914,7 @@ class FlirtSignatureMatch(TypedDict):
     va: str
     size: int
     name: str
+    names: NotRequired[list[str]]
 
 
 class FlirtSection(TypedDict):
