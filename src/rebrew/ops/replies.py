@@ -541,6 +541,9 @@ class LibraryCandidate(TypedDict):
     kind: Literal["crt", "flirt", "import"]
     confidence: float
     names: NotRequired[list[str]]
+    #: key of the file whose architecture the index does not state; the flag is then true
+    signature_file: NotRequired[str]
+    architecture_not_stated: NotRequired[bool]
 
 
 class IdentifyLibraryReply(TypedDict):
@@ -553,6 +556,8 @@ class IdentifyLibraryReply(TypedDict):
     skipped_zero_fill: int
     #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
     skipped_same_name_overlap: int
+    #: signature files whose architecture the index does not state, left out by default
+    skipped_unknown_architecture: int
     candidates: list[LibraryCandidate]
     unreadable_signatures: list[str]
     skipped_records: NotRequired[SkippedRecords]
@@ -915,6 +920,9 @@ class FlirtSignatureMatch(TypedDict):
     size: int
     name: str
     names: NotRequired[list[str]]
+    #: key of the file whose architecture the index does not state; the flag is then true
+    signature_file: NotRequired[str]
+    architecture_not_stated: NotRequired[bool]
 
 
 class FlirtSection(TypedDict):
@@ -923,6 +931,8 @@ class FlirtSection(TypedDict):
     skipped_zero_fill: int
     #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
     skipped_same_name_overlap: int
+    #: signature files whose architecture the index does not state, left out by default
+    skipped_unknown_architecture: int
     matches: list[FlirtSignatureMatch]
 
 

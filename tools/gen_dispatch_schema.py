@@ -118,6 +118,7 @@ def render(text: str) -> str:
         "rebrew.control_flow_graph",
         "rebrew.instruction_listing",
         "rebrew.xrefs",
+        "rebrew.identify_library",
     ):
         request = schema["ops"][op]["request"]
         model = ops.OPS[op].request

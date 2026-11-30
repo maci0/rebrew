@@ -141,7 +141,7 @@ def _patch_flirt(
             root=tmp_path, target_binary=tmp_path / "x.dll"
         ),
     )
-    monkeypatch.setattr(flirt_mod, "load_signatures_for", lambda dirs, arch: [object()])
+    monkeypatch.setattr(flirt_mod, "load_signatures_for", lambda dirs, arch, **_kw: [object()])
     if matcher is None:
         matcher = SimpleNamespace(match=lambda data: [])
     monkeypatch.setattr(
@@ -347,7 +347,7 @@ class TestMultiSectionScan:
                 root=tmp_path, target_binary=tmp_path / "x"
             ),
         )
-        monkeypatch.setattr(flirt_mod, "load_signatures_for", lambda dirs, arch: [object()])
+        monkeypatch.setattr(flirt_mod, "load_signatures_for", lambda dirs, arch, **_kw: [object()])
         monkeypatch.setattr(
             flirt_mod,
             "flirt",

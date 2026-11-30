@@ -792,6 +792,9 @@ from rebrew.ops.requests import (
     IdentifierRename as IdentifierRename,
 )
 from rebrew.ops.requests import (
+    IdentifyLibraryRequest as IdentifyLibraryRequest,
+)
+from rebrew.ops.requests import (
     ImportArchiveRequest as ImportArchiveRequest,
 )
 from rebrew.ops.requests import (
@@ -999,7 +1002,10 @@ OPS: dict[str, Op] = {
         DecompileSnapshotRequest, decompile_snapshot, IN_PROCESS_TIMEOUT_SECONDS
     ),
     "rebrew.identify_library": Op(
-        ProjectRequest, identify_library, IN_PROCESS_TIMEOUT_SECONDS, ceilings=FLIRT_CEILINGS
+        IdentifyLibraryRequest,
+        identify_library,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=FLIRT_CEILINGS,
     ),
     "rebrew.structs": Op(StructsRequest, structs, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.binary_operand_locations": Op(

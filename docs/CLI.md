@@ -3100,6 +3100,7 @@ intelligence step on a binary you haven't onboarded yet.
 | `--top-strings` | int | `10` | How many most-referenced strings to list |
 | `--function` | str | none | Drill into one function (hex VA): callers, callees, strings, imports |
 | `--output` / `-o` | path | none | Write a Markdown report to this path (mutually exclusive with --json) |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -6295,7 +6296,13 @@ named, as is an index that cannot be read. The recondb library is not public: a
 checkout needs access to it; without one the scan reads only the project's
 `flirt_sigs/`. A directory without an index (a project's
 `flirt_sigs/`, your own) loads every file, except a copy whose path the
-checkout's index lists under another architecture.
+checkout's index lists under another architecture. A file the index lists without an
+architecture (`arch` absent or empty) is not loaded for any target unless
+`--with-unknown-arch` is given; the scan counts those it left out in
+`skipped_unknown_architecture`, and with the flag each of their matches carries
+`signature_file` (its key) and `architecture_not_stated: true`. On two linked
+MSC 6.0 programs, recondb's 238 such files added 231 and 220 reports at
+offsets that start no function, and some of their names were wrong.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6304,6 +6311,7 @@ checkout's index lists under another architecture.
 | `--min-size` | int | `16` | Minimum function size in bytes to report |
 | `--va` | str | none | Check a single function VA (hex) instead of the whole .text |
 | `--show-ambiguous` | flag | `False` | Report ambiguous matches (offsets with >3 candidate names) as well |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -6354,6 +6362,7 @@ ordinal, such as `_bind@12` for WS2_32 ordinal 2; without one it stays
 | `--build-sigs` | flag | `False` | Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them |
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 

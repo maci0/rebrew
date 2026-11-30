@@ -32,7 +32,7 @@ def _patch(
     monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
     monkeypatch.setattr(
         "rebrew.library.flirt.load_signatures_for",
-        lambda dirs, arch: sigs if sigs is not None else [],
+        lambda dirs, arch, **_kw: sigs if sigs is not None else [],
     )
 
     class _EmptyMatcher:
@@ -215,6 +215,52 @@ class TestZeroFill:
 
         matcher = flirt.compile(flirt.parse_pat("0" * 64 + " 00 0000 0020 :0000 _fragment\n---\n"))
         assert match_text(matcher, bytes(0x100), 0x1000) == []
+
+
+class TestUnstatedArchitecture:
+    """A checkout file whose index states no architecture loads only on request, marked."""
+
+    def _checkout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        import json
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        sigs = tmp_path / "recondb" / "sigs"
+        sigs.mkdir(parents=True)
+        binary = make_linked_dos_program(sigs)
+        wrong = bytes_to_pat_line("_wrong", DOS_LIB_FUNC, set())
+        (sigs / "other.pat").write_text(f"{wrong}\n---\n", encoding="utf-8")
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}, "other.pat": {}}}
+        (sigs / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        return tmp_path / "recondb"
+
+    def test_is_left_out_and_counted_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = self._checkout(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, ["--json", str(repo)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [(m["va"], m["names"]) for m in data["matches"]] == [
+            (f"0x{DOS_LIB_FUNC_OFFSET:08x}", ["_libfunc"])
+        ]
+        assert data["skipped_unknown_architecture"] == 1
+
+    def test_loads_on_request_with_each_match_marked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = self._checkout(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, ["--json", "--with-unknown-arch", str(repo)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        va = f"0x{DOS_LIB_FUNC_OFFSET:08x}"
+        assert [
+            (m["va"], m["names"], m.get("signature_file"), m.get("architecture_not_stated"))
+            for m in data["matches"]
+        ] == [(va, ["_libfunc"], None, None), (va, ["_wrong"], "other.pat", True)]
+        assert data["skipped_unknown_architecture"] == 0
 
 
 class TestDosProgram:

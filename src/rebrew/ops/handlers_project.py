@@ -232,11 +232,15 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
                     status=422,
                 ) from None
             arguments = ["library", "scan-signatures", "--json", f"--min-size={req.min_size}"]
-            return run_rebrew(
+            report = run_rebrew(
                 [*arguments, *target, "--", directory],
                 root,
                 ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
+            # The caller's one file sits in a directory without an index, so the scan can
+            # leave none out for an unstated architecture: the reply does not carry the count.
+            report.pop("skipped_unknown_architecture", None)
+            return report
 
 
 def verify_function(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]:

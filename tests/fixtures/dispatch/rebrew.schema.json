@@ -819,6 +819,9 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "architecture_not_stated": {
+                          "type": "boolean"
+                        },
                         "name": {
                           "type": "string"
                         },
@@ -827,6 +830,9 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "signature_file": {
+                          "type": "string"
                         },
                         "size": {
                           "type": "integer"
@@ -850,6 +856,9 @@
                   "skipped_same_name_overlap": {
                     "type": "integer"
                   },
+                  "skipped_unknown_architecture": {
+                    "type": "integer"
+                  },
                   "skipped_zero_fill": {
                     "type": "integer"
                   }
@@ -858,6 +867,7 @@
                   "signature_count",
                   "skipped_zero_fill",
                   "skipped_same_name_overlap",
+                  "skipped_unknown_architecture",
                   "matches"
                 ],
                 "type": "object"
@@ -981,6 +991,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "architecture_not_stated": {
+                  "type": "boolean"
+                },
                 "confidence": {
                   "type": "number"
                 },
@@ -1003,6 +1016,9 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "signature_file": {
+                  "type": "string"
                 },
                 "va": {
                   "type": "string"
@@ -7582,6 +7598,9 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "include_unknown_architecture": {
+            "type": "boolean"
+          },
           "project_dir": {
             "type": "string"
           }
@@ -7602,6 +7621,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "architecture_not_stated": {
+                  "type": "boolean"
+                },
                 "confidence": {
                   "type": "number"
                 },
@@ -7624,6 +7646,9 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "signature_file": {
+                  "type": "string"
                 },
                 "va": {
                   "type": "string"
@@ -7672,6 +7697,9 @@
           "skipped_same_name_overlap": {
             "type": "integer"
           },
+          "skipped_unknown_architecture": {
+            "type": "integer"
+          },
           "skipped_zero_fill": {
             "type": "integer"
           },
@@ -7696,6 +7724,7 @@
           "written",
           "skipped_zero_fill",
           "skipped_same_name_overlap",
+          "skipped_unknown_architecture",
           "candidates",
           "unreadable_signatures"
         ],

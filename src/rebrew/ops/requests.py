@@ -178,6 +178,13 @@ class OperandLocationsRequest:
 
 
 @dataclass(frozen=True)
+class IdentifyLibraryRequest:
+    project_dir: str
+    #: also load signature files whose architecture the index does not state (D3-data8-061)
+    include_unknown_architecture: bool = False
+
+
+@dataclass(frozen=True)
 class StructsRequest:
     binary_id: int
     project_dir: str

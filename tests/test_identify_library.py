@@ -74,7 +74,7 @@ class TestCollectCandidates:
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: crt)
         monkeypatch.setattr(
             "rebrew.library.identify._flirt_candidates",
-            lambda cfg, m, *_out: flirt,
+            lambda cfg, m, *_out, **_kw: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -87,7 +87,9 @@ class TestCollectCandidates:
             LibCandidate(va=0x1000, name="a", module="MSVCRT", kind="import", confidence=0.3),
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
-        monkeypatch.setattr("rebrew.library.identify._flirt_candidates", lambda cfg, m, *_out: [])
+        monkeypatch.setattr(
+            "rebrew.library.identify._flirt_candidates", lambda cfg, m, *_out, **_kw: []
+        )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
         assert [c.va for c in out] == [0x1000, 0x2000]
@@ -104,7 +106,7 @@ class TestCollectCandidates:
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
             "rebrew.library.identify._flirt_candidates",
-            lambda cfg, m, *_out: flirt,
+            lambda cfg, m, *_out, **_kw: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -352,7 +354,7 @@ class TestDefaultModuleDeterminism:
         monkeypatch.setattr(il, "_import_candidates", lambda cfg, m: [])
         seen: dict[str, str] = {}
 
-        def _flirt(cfg: Any, default_module: str, *_out: Any) -> list[Any]:
+        def _flirt(cfg: Any, default_module: str, *_out: Any, **_kw: Any) -> list[Any]:
             seen["module"] = default_module
             return []
 
@@ -410,6 +412,36 @@ class TestDosProgram:
         found = [(c.va, c.name) for c in collect_candidates(cfg, same_name=same_name)]
         assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc")]
         assert same_name == [DOS_LIB_FUNC_OFFSET + 4]
+
+    def test_a_copy_whose_architecture_the_index_does_not_state_loads_only_on_request(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        wrong = bytes_to_pat_line("_wrong", DOS_LIB_FUNC, set())
+        (tmp_path / "flirt_sigs" / "other.pat").write_text(f"{wrong}\n---\n", encoding="utf-8")
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}, "other.pat": {}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+
+        left_out: list[str] = []
+        found = collect_candidates(cfg, unknown_architecture=left_out)
+        assert [(c.va, c.name, c.writable) for c in found] == [
+            (DOS_LIB_FUNC_OFFSET, "_libfunc", True)
+        ]
+        assert left_out == ["other.pat"]
+
+        [included] = collect_candidates(cfg, include_unknown_architecture=True)
+        row = included.as_dict()
+        assert (row["name"], row["names"]) == ("", ["_libfunc", "_wrong"])
+        assert (row["signature_file"], row["architecture_not_stated"]) == ("other.pat", True)
+        assert not included.writable
 
 
 class TestIdentifyLibraryCli:

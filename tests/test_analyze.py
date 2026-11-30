@@ -419,7 +419,7 @@ class TestLibrarySection:
 
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg: [LibCandidate(0x40DCE0, "DirectDrawCreate", "DDRAW", "import", 0.3)],
+            lambda cfg, **_kw: [LibCandidate(0x40DCE0, "DirectDrawCreate", "DDRAW", "import", 0.3)],
         )
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
         assert d["library"] == [

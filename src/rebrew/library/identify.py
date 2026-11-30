@@ -36,6 +36,7 @@ from rebrew.cli import (
     require_config,
     untrusted_ident,
 )
+lazy from rebrew.library.flirt import unstated_marks
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -136,6 +137,14 @@ class LibCandidate:
     source_ref: str = ""
     source_line: int = 0
     names: tuple[str, ...] = ()
+    #: Key of the signature file whose architecture the index does not state, when a name
+    #: rests on one (loaded on request only).
+    signature_file: str = ""
+
+    @property
+    def writable(self) -> bool:
+        """One name, from evidence that may be written as a library entry."""
+        return bool(self.name) and not self.signature_file
 
     def as_dict(self) -> dict[str, Any]:
         """The CLI and dispatch report row for this candidate."""
@@ -146,6 +155,7 @@ class LibCandidate:
             "kind": self.kind,
             "confidence": round(self.confidence, 2),
             **({"names": list(self.names)} if self.names else {}),
+            **unstated_marks(self.signature_file),
         }
 
 
@@ -439,6 +449,9 @@ def _flirt_candidates(
     unreadable: list[str] | None = None,
     zero_fill: list[int] | None = None,
     same_name: list[int] | None = None,
+    *,
+    include_unknown_architecture: bool = False,
+    unknown_architecture: list[str] | None = None,
 ) -> list[LibCandidate]:
     """FLIRT hits from the project's flirt_sigs (skipped when absent).
 
@@ -450,7 +463,9 @@ def _flirt_candidates(
     *zero_fill* when given, once per file that hit it.  A match of a name an
     earlier match (of any file) already carries within the 32 bytes before it
     is the same function through a sibling pattern: it is dropped, and its VA
-    goes to *same_name* when given.
+    goes to *same_name* when given.  A file whose architecture the index does
+    not state is left out (its key to *unknown_architecture*) unless
+    *include_unknown_architecture*; then its candidates name it.
     """
     sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
     if sig_dir is None or not sig_dir.is_dir():
@@ -465,11 +480,17 @@ def _flirt_candidates(
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import code_regions, match_text, same_name_overlap
+    from rebrew.library.flirt import (
+        code_regions,
+        match_text,
+        same_name_overlap,
+        unstated_architecture_keys,
+    )
 
     try:
         info = load_binary(cfg.target_binary)
         regions = code_regions(info)
+        unstated_keys = unstated_architecture_keys(sig_dir)
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
         return []
@@ -484,6 +505,12 @@ def _flirt_candidates(
                 unreadable.append(sig_file.relative_to(sig_dir).as_posix())
             continue
         if not sigs:
+            continue
+        key = sig_file.relative_to(sig_dir).as_posix()
+        source = key if key in unstated_keys else ""
+        if source and not include_unknown_architecture:
+            if unknown_architecture is not None:
+                unknown_architecture.append(key)
             continue
         file_module = _module_from_sig_file(sig_file.name, default_module)
         try:
@@ -511,6 +538,7 @@ def _flirt_candidates(
                         kind="flirt",
                         confidence=0.5,
                         names=tuple(m.get("names", ())),
+                        signature_file=source,
                     )
                 )
     # Sibling patterns of one function often sit in different files (one per memory model).
@@ -626,13 +654,19 @@ def collect_candidates(
     unreadable: list[str] | None = None,
     zero_fill: list[int] | None = None,
     same_name: list[int] | None = None,
+    include_unknown_architecture: bool = False,
+    unknown_architecture: list[str] | None = None,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
     A signature file the FLIRT backend cannot read or parse is skipped, and its
     path in ``flirt_sigs/`` goes to *unreadable* when given.  A FLIRT hit on
     zero fill is skipped, and its VA goes to *zero_fill* when given; a sibling
-    pattern's match of an earlier one's name likewise, to *same_name*.
+    pattern's match of an earlier one's name likewise, to *same_name*.  A
+    signature file whose architecture the index does not state is left out and its
+    key goes to *unknown_architecture*, unless *include_unknown_architecture*:
+    then a candidate one of whose names rests on it names the file
+    (``signature_file``) and is not written.
     """
     if not default_module:
         # ``library_modules`` is a set: sort so the default module is stable
@@ -642,9 +676,18 @@ def collect_candidates(
 
     merged: dict[int, LibCandidate] = {}
     names_at_va: dict[int, dict[str, None]] = {}
+    unstated_at_va: dict[int, str] = {}
     for cand in (
         _crt_candidates(cfg)
-        + _flirt_candidates(cfg, default_module, unreadable, zero_fill, same_name)
+        + _flirt_candidates(
+            cfg,
+            default_module,
+            unreadable,
+            zero_fill,
+            same_name,
+            include_unknown_architecture=include_unknown_architecture,
+            unknown_architecture=unknown_architecture,
+        )
         + _import_candidates(cfg, default_module)
     ):
         existing = merged.get(cand.va)
@@ -654,10 +697,15 @@ def collect_candidates(
             names = names_at_va.setdefault(
                 cand.va, dict.fromkeys(existing.names or (existing.name,))
             )
-            names.update(dict.fromkeys(cand.names or (cand.name,)))
+            added = dict.fromkeys(name for name in cand.names or (cand.name,) if name not in names)
+            names.update(added)
+            if added and cand.signature_file:
+                unstated_at_va.setdefault(cand.va, cand.signature_file)
     for va, names in names_at_va.items():
         if len(names) > 1:
-            merged[va] = replace(merged[va], name="", names=tuple(names))
+            # A name that rests on an unstated-architecture file marks the merged candidate.
+            source = merged[va].signature_file or unstated_at_va.get(va, "")
+            merged[va] = replace(merged[va], name="", names=tuple(names), signature_file=source)
     return sorted(merged.values(), key=lambda c: c.va)
 
 
@@ -710,7 +758,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
     written = 0
     by_module: dict[str, list[LibCandidate]] = {}
     for cand in candidates:
-        if cand.va in existing or not cand.name:
+        if cand.va in existing or not cand.writable:
             continue
         by_module.setdefault(cand.module, []).append(cand)
 
@@ -850,6 +898,14 @@ def main(
         help="Toolchain .lib directory for --build-sigs (default: search project tools/ first, then the shared toolchain checkout)",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -865,7 +921,15 @@ def main(
 
     zero_fill: list[int] = []
     same_name: list[int] = []
-    candidates = collect_candidates(cfg, module, zero_fill=zero_fill, same_name=same_name)
+    unknown_architecture: list[str] = []
+    candidates = collect_candidates(
+        cfg,
+        module,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        include_unknown_architecture=include_unknown_architecture,
+        unknown_architecture=unknown_architecture,
+    )
     skipped_zero_fill = len(set(zero_fill))
     skipped_same_name = len(set(same_name))
     try:
@@ -879,7 +943,7 @@ def main(
         )
 
     fresh = [c for c in candidates if c.va not in existing]
-    to_write = sum(bool(c.name) for c in fresh)
+    to_write = sum(c.writable for c in fresh)
 
     # `--json` changes only the output ENCODING: it must still write.
     written = 0
@@ -896,6 +960,7 @@ def main(
                 "written": written,
                 "skipped_zero_fill": skipped_zero_fill,
                 "skipped_same_name_overlap": skipped_same_name,
+                "skipped_unknown_architecture": len(unknown_architecture),
                 "candidates": [c.as_dict() for c in candidates],
             }
         )
@@ -903,6 +968,11 @@ def main(
 
     if skipped_zero_fill:
         console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
+    if unknown_architecture:
+        console.print(
+            f"[dim]Left out {len(unknown_architecture)} signature file(s) whose architecture "
+            "the index does not state; --with-unknown-arch loads them[/dim]"
+        )
     if skipped_same_name:
         console.print(
             f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
@@ -915,7 +985,7 @@ def main(
         if build_sigs:
             console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
         for c in fresh:
-            if not c.name:
+            if not c.writable:
                 continue
             console.print(
                 f"  [dim]0x{c.va:08x}[/dim] {c.name} ({c.module}, {c.kind}, "
@@ -927,9 +997,16 @@ def main(
             f"({len(candidates)} identified, {len(candidates) - len(fresh)} already annotated)."
         )
     for c in candidates:
+        marked = (
+            f" (architecture not stated: {untrusted_ident(c.signature_file)})"
+            if c.signature_file
+            else ""
+        )
         if c.names:
             names = ", ".join(untrusted_ident(name) for name in c.names)
-            console.print(f"  [dim]0x{c.va:08x}[/dim] candidates: {names}")
+            console.print(f"  [dim]0x{c.va:08x}[/dim] candidates: {names}{marked}")
+        elif marked:
+            console.print(f"  [dim]0x{c.va:08x}[/dim] {untrusted_ident(c.name)}{marked}")
 
 
 def main_entry() -> None:

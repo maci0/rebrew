@@ -314,6 +314,8 @@ its names in byte order) is a set of candidates, not a name: every reply lists
 them in `names` with an empty `name`, and `rebrew library identify` leaves the
 function unnamed. The order is the record's, not a ranking.
 
+Signature files whose architecture recondb's index does not state (`arch` absent or empty) are not loaded for any target. `--with-unknown-arch` (`include_unknown_architecture` for `rebrew.identify_library`) loads them, and every match they give names its file in `signature_file` with `architecture_not_stated: true`; `rebrew library identify` never writes a library entry from one. Read the cost before turning it on: on a linked MSC 6.0 test program, recondb's 238 such files added 5,525 marked matches, of which 2 named a real function rightly; without them the scan named 135 functions, all at their real starts.
+
 A collection that ships one pattern per memory model can name one function
 twice a few bytes apart (the compact-model `__setargv` matches 4 bytes into the
 large-model one). A match that carries a name an earlier match already carries,

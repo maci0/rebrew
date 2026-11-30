@@ -691,13 +691,23 @@ def _arch_index(
     return index, indexed, withdrawn
 
 
-def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
+def load_signatures_for(
+    dirs: list[Path],
+    arch: str = "",
+    *,
+    unstated: list[tuple[Path, str]] | None = None,
+    unstated_keys: frozenset[str] = frozenset(),
+) -> list[Any]:
     """Load the signatures worth trying for *arch* from *dirs*.
 
     The whole library is ~12 M patterns and python-flirt builds one matcher
     for everything loaded, which does not fit in memory.  A file the index
-    lists under another architecture is skipped when *arch* is known; one it
-    lists with an unknown architecture (``""``) loads.  A root with an index is
+    lists under another architecture is skipped when *arch* is known.  One it
+    lists without an architecture (absent or ``""``) is not loaded, whatever
+    *arch* is: its ``(base, key)`` goes to *unstated* when given, for a caller
+    that loads it on request and marks what it matched; so does a key in
+    *unstated_keys* (:func:`unstated_architecture_keys` of a project's copies).
+    A root with an index is
     not walked: the index is that checkout's list of what it ships, so a file
     it does not list is not loaded and one it lists but the checkout lacks is
     reported unreadable by the parse.  A file under a root
@@ -725,7 +735,10 @@ def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
     files: list[Path] = []
     other_arch = 0
     for base, key in entries:
-        if key not in index or not arch or index[key] in ("", arch):
+        if index.get(key) == "" or key in unstated_keys:
+            if unstated is not None:
+                unstated.append((base, key))
+        elif key not in index or not arch or index[key] == arch:
             # A key no index lists is under a root without one: every key an index lists is in index.
             files.append(base / key)
         else:
@@ -740,6 +753,36 @@ def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
         )
         return []
     return _parse_sig_files(files)
+
+
+def unstated_architecture_keys(sig_dir: Path) -> frozenset[str]:
+    """Keys of *sig_dir*'s files that an index lists without an architecture.
+
+    A project's ``flirt_sigs/`` has no index of its own; its copies keep their
+    checkout keys, so the recondb checkout's index, when there is one,
+    classifies them as it does for a scan.  Raises :class:`ConfigError` as
+    :func:`load_signatures_for` does.
+    """
+    index, _indexed, _withdrawn = _arch_index([sig_dir, _flirt_sigs_repo()])
+    return frozenset(key for key, arch in index.items() if not arch)
+
+
+def unstated_matchers(unstated: list[tuple[Path, str]]) -> list[tuple[Any, str]]:
+    """A compiled matcher and the key of each file in *unstated*, for a scan that loads them on request.
+
+    One matcher per file, so each match names the file it rests on.
+    """
+    matchers: list[tuple[Any, str]] = []
+    for base, key in unstated:
+        sigs = _parse_sig_files([base / key])
+        if sigs:
+            matchers.append((compile_signatures(sigs), key))
+    return matchers
+
+
+def unstated_marks(source: str) -> dict[str, Any]:
+    """The members a match from the unstated-architecture file *source* carries; none for ``""``."""
+    return {"signature_file": source, "architecture_not_stated": True} if source else {}
 
 
 def _capstone_for_arch(arch: str, endian: str = "") -> tuple[int, int]:
@@ -940,6 +983,7 @@ def match_text(
     max_ambiguous: int = _MAX_AMBIGUOUS,
     zero_fill: list[int] | None = None,
     same_name: list[int] | None = None,
+    source: str = "",
 ) -> list[dict[str, Any]]:
     """Scan *code_data* with a compiled FLIRT *matcher*.
 
@@ -951,6 +995,8 @@ def match_text(
     identification never guesses.  A hit on zero fill (an all-zero lead) is
     skipped, and its VA goes to *zero_fill* when given; so is a match that
     :func:`same_name_overlap` calls an earlier match's sibling, to *same_name*.
+    Each match of a *source* file (an unstated architecture) carries
+    :func:`unstated_marks`.
     Shared by ``rebrew binary analyze`` and ``rebrew library identify``.
 
     *stride* defaults to :func:`arch_stride` for *arch* (2 for SH2, 4 for the
@@ -988,6 +1034,7 @@ def match_text(
                 "va": va,
                 "size": find_func_size(code_data, offset, arch, endian),
                 "name": names[0] if len(names) == 1 else "",
+                **unstated_marks(source),
                 **({"names": names} if len(names) > 1 else {}),
             }
         )
@@ -1026,6 +1073,14 @@ def main(
         "--show-ambiguous",
         help=(f"Report ambiguous matches (offsets with >{_MAX_AMBIGUOUS} candidate names) as well"),
     ),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1055,16 +1110,28 @@ def main(
             sig_roots = [Path(sig_dir)]
         else:
             sig_roots = [cfg.root / "flirt_sigs", _flirt_sigs_repo()]
-        sigs = load_signatures_for(sig_roots, arch)
+        unstated: list[tuple[Path, str]] = []
+        sigs = load_signatures_for(sig_roots, arch, unstated=unstated)
     except ConfigError as exc:
         error_exit(str(exc), json_mode=json_output)
     sig_sources = [str(root) for root in sig_roots]
-    if not sigs:
+    skipped_unknown_architecture = 0 if include_unknown_architecture else len(unstated)
+    if skipped_unknown_architecture:
+        console.print(
+            f"Left out {skipped_unknown_architecture} signature file(s) whose architecture "
+            "the index does not state; --with-unknown-arch loads them"
+        )
+    if not sigs and not (include_unknown_architecture and unstated):
         error_exit("No signatures loaded", json_mode=json_output)
 
     console.print("Compiling FLIRT matching engine...")
+    # Each match names the matcher's source: "" for the stated set, else the file's key.
+    matchers: list[tuple[Any, str]] = []
     try:
-        matcher = compile_signatures(sigs)
+        if sigs:
+            matchers.append((compile_signatures(sigs), ""))
+        if include_unknown_architecture:
+            matchers += unstated_matchers(unstated)
     except SignatureFileError as exc:
         error_exit(str(exc), json_mode=json_output)
 
@@ -1113,8 +1180,16 @@ def main(
             "for FLIRT matching"
         )
 
-    def _check_offset(base_va: int, code_data: bytes, offset: int, *, force: bool = False) -> None:
-        """Match one code-section offset against the signature index.
+    def _check_offset(
+        matcher: Any,
+        source: str,
+        base_va: int,
+        code_data: bytes,
+        offset: int,
+        *,
+        force: bool = False,
+    ) -> None:
+        """Match one code-section offset against one matcher of *source* (``""``: the stated set).
 
         *force* bypasses the size gate — the explicit ``--va`` probe is about
         one function the user named, so a short function must not silently
@@ -1162,9 +1237,12 @@ def main(
             return
         reported.append((va, names))
         if json_output:
-            matches_list.append({"va": f"0x{va:08x}", "size": func_size, "names": names})
+            matches_list.append(
+                {"va": f"0x{va:08x}", "size": func_size, "names": names, **unstated_marks(source)}
+            )
         else:
-            console.print(f"[+] 0x{va:08x} ({func_size:4d}B): {', '.join(names)}")
+            marked = f" (architecture not stated: {source})" if source else ""
+            console.print(f"[+] 0x{va:08x} ({func_size:4d}B): {', '.join(names)}{marked}")
         found += 1
 
     if va_filter:
@@ -1174,7 +1252,8 @@ def main(
         for base_va, code_data, _name in regions:
             offset = va_int - base_va
             if 0 <= offset < len(code_data):
-                _check_offset(base_va, code_data, offset, force=True)
+                for matcher, source in matchers:
+                    _check_offset(matcher, source, base_va, code_data, offset, force=True)
                 break
         else:
             spans = ", ".join(
@@ -1190,7 +1269,8 @@ def main(
             for offset in iter_match_offsets(
                 len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW
             ):
-                _check_offset(base_va, code_data, offset)
+                for matcher, source in matchers:
+                    _check_offset(matcher, source, base_va, code_data, offset)
 
     if json_output:
         output: dict[str, Any] = {
@@ -1203,6 +1283,7 @@ def main(
             "skipped_ambiguous": skipped,
             "skipped_zero_fill": skipped_zero_fill,
             "skipped_same_name_overlap": skipped_same_name,
+            "skipped_unknown_architecture": skipped_unknown_architecture,
             "matches": matches_list,
             "ambiguous_matches": ambiguous_list,
         }

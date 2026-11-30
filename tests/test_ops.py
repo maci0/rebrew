@@ -1433,6 +1433,50 @@ class TestFunctionOps:
         assert match["name"] == ""
         assert match["names"] == ["_zeta", "_alpha"]
 
+    @pytest.mark.parametrize("include", [False, True])
+    def test_identify_library_loads_unstated_architecture_only_on_request(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        include: bool,
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, f"flirt-unstated-{include}")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        pattern = bytes_to_pat_line(
+            "_guess", info.data[text.file_offset : text.file_offset + 32], set()
+        )
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "unlabelled.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        index = {"schema_version": 3, "files": {"unlabelled.pat": {"arch": ""}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+        # A supervised child inherits the fork server's environment, which another test may
+        # have started before this one set the checkout: run the op in this process.
+        op = OPS["rebrew.identify_library"]
+        monkeypatch.setitem(OPS, "rebrew.identify_library", dataclasses.replace(op, ceilings=None))
+
+        request = {"project_dir": str(project), "include_unknown_architecture": include}
+        reply = _call(config, "rebrew.identify_library", request)
+        marked = [row for row in reply["candidates"] if row.get("architecture_not_stated")]
+        if include:
+            assert [(row["name"], row["signature_file"]) for row in marked] == [
+                ("_guess", "unlabelled.pat")
+            ]
+            assert reply["skipped_unknown_architecture"] == 0
+            assert reply["to_write"] == 0
+        else:
+            assert marked == []
+            assert reply["skipped_unknown_architecture"] == 1
+
     @pytest.mark.parametrize(("limit", "decompiled"), [(0, 2), (1, 1), (5, 2)])
     def test_structs_limit_zero_means_no_cap(
         self,

@@ -148,6 +148,7 @@ if TYPE_CHECKING:
         DisassembleRequest,
         FileSetRequest,
         FunctionDigestsRequest,
+        IdentifyLibraryRequest,
         ImportArchiveRequest,
         ImportRequest,
         MetadataCarryRequest,
@@ -449,7 +450,7 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     return {"code": code, "backend": backend}
 
 
-def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+def identify_library(config: WorkerConfig, req: IdentifyLibraryRequest) -> dict[str, Any]:
     """Library candidates of the default target, as a dry run that writes nothing."""
     from rebrew.config import load_config
     from rebrew.library.identify import collect_candidates
@@ -459,8 +460,14 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
     unreadable: list[str] = []
     zero_fill: list[int] = []
     same_name: list[int] = []
+    unknown_architecture: list[str] = []
     candidates = collect_candidates(
-        cfg, unreadable=unreadable, zero_fill=zero_fill, same_name=same_name
+        cfg,
+        unreadable=unreadable,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        include_unknown_architecture=req.include_unknown_architecture,
+        unknown_architecture=unknown_architecture,
     )
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
     return {
@@ -468,11 +475,12 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
         "identified": len(candidates),
         "already_annotated": sum(candidate.va in existing for candidate in candidates),
         "to_write": sum(
-            bool(candidate.name) and candidate.va not in existing for candidate in candidates
+            candidate.writable and candidate.va not in existing for candidate in candidates
         ),
         "written": 0,
         "skipped_zero_fill": len(set(zero_fill)),
         "skipped_same_name_overlap": len(set(same_name)),
+        "skipped_unknown_architecture": len(unknown_architecture),
         "candidates": [candidate.as_dict() for candidate in candidates],
         "unreadable_signatures": unreadable,
     }

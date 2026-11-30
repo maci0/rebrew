@@ -362,7 +362,9 @@ def _collect_dispatch(info: Any, cfg: Any, *, strict: bool = False) -> list[dict
     ]
 
 
-def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
+def _collect_flirt(
+    cfg: Any, info: Any, *, include_unknown_architecture: bool = False
+) -> dict[str, Any] | None:
     """FLIRT library identification — only when the project has signatures.
 
     Returns None (section skipped) when no .sig/.pat files exist, the scan
@@ -386,6 +388,8 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         code_regions,
         load_signatures_for,
         match_text,
+        unstated_architecture_keys,
+        unstated_matchers,
     )
 
     try:
@@ -394,34 +398,42 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         # one matcher for everything loaded, so loading a mixed-arch flirt_sigs/
         # is the documented out-of-memory case and probes far slower.
         arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-        sigs = load_signatures_for([sig_dir], arch)
-        if not sigs:
+        unstated: list[tuple[Path, str]] = []
+        sigs = load_signatures_for(
+            [sig_dir], arch, unstated=unstated, unstated_keys=unstated_architecture_keys(sig_dir)
+        )
+        matchers = [(flirt.compile(sigs), "")] if sigs else []
+        if include_unknown_architecture:
+            matchers += unstated_matchers(unstated)
+        if not matchers:
             return None
-        matcher = flirt.compile(sigs)
         regions = code_regions(info)
         if not regions:
             return None
         matches: list[dict[str, Any]] = []
-        names_seen: set[str] = set()
+        names_seen: set[tuple[str, str]] = set()
         zero_fill: list[int] = []
         same_name: list[int] = []
-        for base_va, code_data, _name in regions:
-            for m in match_text(
-                matcher,
-                code_data,
-                base_va,
-                arch=getattr(info, "arch", ""),
-                endian=getattr(info, "endian", ""),
-                zero_fill=zero_fill,
-                same_name=same_name,
-            ):
-                if not m["name"] or m["name"] not in names_seen:
-                    names_seen.add(m["name"])
-                    matches.append({**m, "va": f"0x{m['va']:08x}"})
+        for matcher, source in matchers:
+            for base_va, code_data, _name in regions:
+                for m in match_text(
+                    matcher,
+                    code_data,
+                    base_va,
+                    arch=getattr(info, "arch", ""),
+                    endian=getattr(info, "endian", ""),
+                    zero_fill=zero_fill,
+                    same_name=same_name,
+                    source=source,
+                ):
+                    if not m["name"] or (source, m["name"]) not in names_seen:
+                        names_seen.add((source, m["name"]))
+                        matches.append({**m, "va": f"0x{m['va']:08x}"})
         return {
             "signature_count": len(sigs),
             "skipped_zero_fill": len(zero_fill),
             "skipped_same_name_overlap": len(same_name),
+            "skipped_unknown_architecture": 0 if include_unknown_architecture else len(unstated),
             "matches": matches,
         }
     except Exception as exc:
@@ -429,12 +441,16 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         return None
 
 
-def _collect_library(cfg: Any) -> list[dict[str, Any]]:
+def _collect_library(
+    cfg: Any, *, include_unknown_architecture: bool = False
+) -> list[dict[str, Any]]:
     """Library-glue view: which VAs are library functions (identify-library)."""
     from rebrew.library.identify import collect_candidates
 
     try:
-        candidates = collect_candidates(cfg)
+        candidates = collect_candidates(
+            cfg, include_unknown_architecture=include_unknown_architecture
+        )
     except Exception:  # best-effort section
         logger.debug("library candidate scan failed", exc_info=True)
         return []
@@ -546,6 +562,7 @@ def build_dossier(
     min_len: int = 4,
     top_n: int = 10,
     strict_dispatch: bool = False,
+    include_unknown_architecture: bool = False,
 ) -> dict[str, Any]:
     """Assemble the full intelligence dossier for *binary*.
 
@@ -578,8 +595,10 @@ def build_dossier(
         "dispatch_tables": _collect_dispatch(info, cfg, strict=strict_dispatch),
         "vtordisp": _collect_vtordisp(info),
         "float_consts": _collect_float_consts(info),
-        "flirt": _collect_flirt(cfg, info),
-        "library": _collect_library(cfg),
+        "flirt": _collect_flirt(
+            cfg, info, include_unknown_architecture=include_unknown_architecture
+        ),
+        "library": _collect_library(cfg, include_unknown_architecture=include_unknown_architecture),
     }
     if strict_dispatch:
         dossier["dispatch_name_context"] = "unavailable"
@@ -785,6 +804,14 @@ def main(
         "-o",
         help="Write a Markdown report to this path (mutually exclusive with --json)",
     ),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -821,7 +848,13 @@ def main(
 
     fn_dossier: dict[str, Any] | None = None
     try:
-        dossier = build_dossier(cfg, binary, min_len=min_len, top_n=top_strings)
+        dossier = build_dossier(
+            cfg,
+            binary,
+            min_len=min_len,
+            top_n=top_strings,
+            include_unknown_architecture=include_unknown_architecture,
+        )
         if function_va is not None:
             from rebrew.binary.describe import build_dossier as build_function_dossier
             from rebrew.cli import parse_va
