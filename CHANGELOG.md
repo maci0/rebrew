@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.96.0] - 2026-12-01
+
 ### Changed
 
 - Publish the dispatch refusal body with its optional remote compile totals.
