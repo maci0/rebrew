@@ -45,10 +45,18 @@ lazy from rebrew.utils import (
 
 _MAX_FUNC_SCAN = 4096
 _MIN_MATCH_WINDOW = 32
-#: A probe whose 32-byte lead is all zero is zero fill: only a signature whose
-#: fixed lead bytes are all zero can match there (fragments of library members
-#: cut wrongly, D3-data8-050), so such a hit is skipped and counted.
-_ZERO_LEAD = bytes(_MIN_MATCH_WINDOW)
+#: Bytes of a probe that, all zero, make a hit zero fill: only a signature whose
+#: fixed lead bytes there are all zero can match (fragments of library members
+#: cut wrongly, D3-data8-050), so such a hit is skipped and counted.  16, not
+#: the 32-byte lead: a released all-zero lead of 16 bytes (`COPYLZFILE`)
+#: matched at a zero run's end, where 32 bytes reach into code (D3-data8-065).
+#: Measured: of the real function starts of two linked MSC 6.0 programs, 1
+#: begins with 8 zero bytes and none with 12 or more; of 49,347 x86 patterns
+#: in recondb's regenerated OMF tree, 6 leads begin with 4 zero bytes and only
+#: the all-zero lead with 8 or more.  A degenerate lead shorter than 16 bytes
+#: still matches at a zero run's end.
+_ZERO_LEAD_BYTES = 16
+_ZERO_LEAD = bytes(_ZERO_LEAD_BYTES)
 _FUNC_ALIGNMENT = 16
 _MAX_AMBIGUOUS = 3
 _MAX_AMBIGUOUS_REPORT = 12  # cap on candidate names kept per ambiguous match
@@ -1074,7 +1082,7 @@ def match_text(
         if not hits:
             continue
         va = base_va + offset
-        if code_data[offset : offset + _MIN_MATCH_WINDOW] == _ZERO_LEAD:
+        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
             if zero_fill is not None:
                 zero_fill.append(va)
             continue
@@ -1256,7 +1264,7 @@ def main(
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             return
-        if code_data[offset : offset + _MIN_MATCH_WINDOW] == _ZERO_LEAD:
+        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
             skipped_zero_fill += 1
             return
         names = _names_at_start(hits)

@@ -208,6 +208,20 @@ class TestZeroFill:
         assert [(m["va"], m["names"]) for m in data["matches"]] == [("0x00001040", ["_libfunc"])]
         assert data["skipped_zero_fill"] == 6
 
+    def test_a_short_zero_lead_at_the_end_of_zero_fill_is_skipped(self) -> None:
+        """`COPYLZFILE`'s lead is 16 zero bytes: where a zero run ends, its window reaches code."""
+        import flirt
+
+        from rebrew.library.flirt import match_text
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        short = bytes_to_pat_line("COPYLZFILE", bytes(16), set())
+        matcher = flirt.compile(flirt.parse_pat(f"{short}\n---\n"))
+        zero_fill: list[int] = []
+        code = bytes(0x40) + b"\x90" * 0x40
+        assert match_text(matcher, code, 0x1000, stride=16, zero_fill=zero_fill) == []
+        assert zero_fill == [0x1000, 0x1010, 0x1020, 0x1030]
+
     def test_identify_does_not_name_zero_fill(self) -> None:
         import flirt
 

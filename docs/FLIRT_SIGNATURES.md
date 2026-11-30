@@ -300,14 +300,21 @@ library identification backends, then apply after reviewing the evidence.
 For a stricter check against a known archive, use
 `rebrew library match --lib <archive> --va <VA>`.
 
-A hit whose 32-byte lead is all zero is zero fill, not a function: only a
-signature whose fixed lead bytes are all zero can match there, as fragments of
+A hit whose first 16 bytes are all zero is zero fill, not a function: only a
+signature whose fixed bytes there are all zero can match, as fragments of
 wrongly cut library members do. `scan-signatures`, `rebrew library identify`
 and `rebrew binary analyze` skip such hits and count them as
 `skipped_zero_fill` in their JSON output. python-flirt does not expose a
 signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
 not zero, where the backend's matcher, which drops a hit only when every byte
-the signature compared is zero, would report it.
+the signature compared is zero, would report it. The window is 16 bytes, not the
+32-byte lead, because a released all-zero lead of 16 bytes (`COPYLZFILE`) matched
+where a zero run ends; measured, no real function start of two linked MSC 6.0
+programs begins with 12 or more zero bytes (one with 8), and of 49,347 x86
+patterns in recondb's regenerated OMF tree only the all-zero lead begins with 8
+or more. A degenerate lead shorter than 16 bytes still matches at the end of a
+zero run; the signature's lead length, which the binding does not expose, would
+close that too.
 
 A match of several names (recondb merges same-pattern members into one record,
 its names in byte order) is a set of candidates, not a name: every reply lists

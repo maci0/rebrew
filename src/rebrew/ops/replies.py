@@ -927,7 +927,7 @@ class FlirtSignatureMatch(TypedDict):
 
 class FlirtSection(TypedDict):
     signature_count: int
-    #: hits whose 32-byte lead is all zero (zero fill), not reported
+    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
     skipped_zero_fill: int
     #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
     skipped_same_name_overlap: int
@@ -1177,7 +1177,7 @@ class ReferenceFlirtReply(TypedDict):
     min_size: int
     match_count: int
     skipped_ambiguous: int
-    #: hits whose 32-byte lead is all zero (zero fill), not reported
+    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
     skipped_zero_fill: int
     #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
     skipped_same_name_overlap: int
