@@ -532,7 +532,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             name="init-signatures",
             module="rebrew.library.flirt",
             attr="init_signatures",
-            help="Copy the shared signatures into flirt_sigs/; keep existing project files.",
+            help="Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies.",
             panel="",
             epilog=(
                 "[bold]Examples:[/bold]\n\n"

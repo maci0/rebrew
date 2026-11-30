@@ -4,12 +4,14 @@ Usage: rebrew library scan-signatures [sig_dir]
 """
 
 from pathlib import Path
+from threading import Lock
 lazy import json
 lazy import logging
 lazy import os
 lazy import warnings
 lazy import zlib
 lazy from collections.abc import Mapping
+lazy from hashlib import sha256
 lazy from typing import Any
 
 try:
@@ -19,11 +21,27 @@ except ImportError:  # optional dependency
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, parse_va, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    parse_va,
+    require_config,
+    untrusted_text,
+)
 from rebrew.errors import RebrewError
 lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.utils import SOURCE_CHECKOUT, atomic_write_bytes, read_json_text
+lazy from rebrew.utils import (
+    SOURCE_CHECKOUT,
+    atomic_write_bytes,
+    atomic_write_text,
+    file_lock,
+    portable_path_parts,
+    read_json_text,
+    sha256_file,
+)
 
 _MAX_FUNC_SCAN = 4096
 _MIN_MATCH_WINDOW = 32
@@ -64,6 +82,8 @@ RECONDB_INDEX_RELEASE = "3.0.0"
 #: recondb 3.0.0's table of the signature files it renamed (old and new key,
 #: tab-separated, ``#`` comment lines), relative to the checkout.
 RECONDB_RENAME_TABLE = "docs/renamed-3.0.0.tsv"
+_INSTALLED_SIGNATURES = ".rebrew-installed.json"
+_SIGNATURE_INSTALL_LOCK = Lock()
 
 
 def _flirt_sigs_repo() -> Path:
@@ -109,12 +129,16 @@ def _sig_key(path: Path, base: Path) -> str:
 
 
 def _sig_entries(
-    dirs: list[Path], listed: Mapping[Path, list[str]] | None = None
+    dirs: list[Path],
+    listed: Mapping[Path, list[str]] | None = None,
+    excluded: frozenset[tuple[Path, str]] = frozenset(),
 ) -> list[tuple[Path, str]]:
     """``(base, key)`` for the signature files of *dirs* a scan loads; the file is ``base / key``.
 
     A base in *listed* is not walked: its files are the keys its ``index.json``
-    lists (:func:`_arch_index`), in the order a walk would find them.
+    lists (:func:`_arch_index`), in the order a walk would find them.  A
+    ``(base, key)`` in *excluded* is passed over, so the next root's file of
+    that directory and stem can load.
 
     One file per stem in each directory, the ``.sig`` preferred (it carries the
     patterns of the ``.pat`` it was built from, and python-flirt parses it
@@ -141,7 +165,8 @@ def _sig_entries(
             # Sorted by path components, as sorting the paths themselves orders them.
             for key in sorted(found, key=lambda k: k.split("/")):
                 parent, _, name = key.rpartition("/")
-                seen.setdefault((parent, name[: -len(suffix)]), (base, key))
+                if (base, key) not in excluded:
+                    seen.setdefault((parent, name[: -len(suffix)]), (base, key))
     return list(seen.values())
 
 
@@ -153,17 +178,14 @@ def signature_files(dirs: list[Path]) -> list[Path]:
 def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) -> None:
     """Copy the shared sig checkout into the project's ``flirt_sigs/``.
 
-    Explicit, versioned per project: later upstream additions don't silently
-    change a project's matches.  Existing project files win (never
-    overwritten) — delete one to re-sync it.
+    Record the bytes of each copy. A published withdrawal can replace a
+    known stock copy. A local edit takes precedence and is reported.
 
     With *matched_only*, copy just the CRT family matching the target's
     detected linkage (static→``libcmt*``, dynamic→``msvcrt*``/``crtdll*``;
     unknown linkage copies both) plus the WinAPI import sigs — typically a
     third of the checkout instead of all 260+ files.
     """
-    from rebrew.cli import error_exit, json_print
-
     try:
         repo = _flirt_sigs_repo()
     except ConfigError as exc:
@@ -182,23 +204,17 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
         linkage = _detect_crt_linkage(cfg)
         wanted = _matched_sig_names(linkage)
     dest = Path(cfg.root) / "flirt_sigs"
+    if dest.is_symlink():
+        error_exit("flirt_sigs/ cannot be a symlink", json_mode=json_output)
     dest.mkdir(parents=True, exist_ok=True)
-    renamed = _follow_renames(repo, dest)
-    copied = 0
-    for base, key in _sig_entries([repo]):
-        src = base / key
-        if wanted is not None and key not in wanted:
-            continue
-        # The copy keeps the file's key, so the checkout's index still names it
-        # and two files of one name in different directories both arrive.
-        target = dest / key
-        if target.exists():
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # atomic_write_bytes replaces a dangling symlink planted at *target*
-        # instead of writing through it.
-        atomic_write_bytes(target, src.read_bytes())
-        copied += 1
+    try:
+        lock = dest / f"{_INSTALLED_SIGNATURES}.lock"
+        if lock.is_symlink():
+            raise ConfigError(f"signature install lock {lock} cannot be a symlink")
+        with _SIGNATURE_INSTALL_LOCK, file_lock(lock):
+            renamed, copied, replaced, removed, preserved = _sync_project_sigs(repo, dest, wanted)
+    except (ConfigError, OSError) as exc:
+        error_exit(str(exc), json_mode=json_output)
     total = len(signature_files([dest]))
     if json_output:
         json_print(
@@ -208,13 +224,207 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
                 "total": total,
                 "dir": str(dest),
                 "linkage": linkage,
+                "replaced_withdrawn": replaced,
+                "removed_withdrawn": removed,
+                "preserved_withdrawn": preserved,
             }
         )
         return
     console.print(f"[green]flirt_sigs/: {copied} copied, {total} total[/green]")
+    for entry in replaced:
+        console.print(
+            untrusted_text(f"Replaced withdrawn {entry['old']} with {entry['replacement']}")
+        )
+    for entry in removed:
+        console.print(untrusted_text(f"Removed withdrawn {entry['old']}: {entry['reason']}"))
+    for key, reason in preserved.items():
+        console.print(untrusted_text(f"Kept withdrawn {key}: {reason}"))
 
 
-def _follow_renames(repo: Path, dest: Path) -> int:
+def _signature_version(meta: Any) -> tuple[int, int]:
+    """The index's two OMF version fields, with zero for pre-versioned files."""
+    if not isinstance(meta, dict):
+        return 0, 0
+    generator = meta.get("omf_generator")
+    rule = meta.get("omf_collision_rule")
+    return (
+        generator if type(generator) is int and generator > 0 else 0,
+        rule if type(rule) is int and rule > 0 else 0,
+    )
+
+
+def _local_signature_path(base: Path, key: str) -> Path:
+    path = base / key
+    if not portable_path_parts(key) or not path.parent.resolve().is_relative_to(base.resolve()):
+        raise ConfigError(f"signature path {key!r} leaves {base}")
+    return path
+
+
+def _sync_project_sigs(
+    repo: Path, dest: Path, wanted: set[str] | None
+) -> tuple[int, int, list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
+    """Bring *dest* in step with the checkout: renames, withdrawals, new copies.
+
+    Returns ``(renamed, copied, replaced, removed, preserved)``.
+    """
+    base = _sig_base(repo)
+    index = _read_sig_index(base)
+    files = index["files"] if index is not None else {}
+    listed = {base: list(files)} if index is not None else None
+    ledger = dest / _INSTALLED_SIGNATURES
+    installed: dict[str, dict[str, Any]] = {}
+    if ledger.is_symlink():
+        raise ConfigError(f"signature install record {ledger} must not be a symlink")
+    if ledger.is_file():
+        try:
+            installed = json.loads(read_json_text(ledger))
+        except ValueError as exc:
+            raise ConfigError(f"signature install record {ledger} cannot be read: {exc}") from None
+        if not isinstance(installed, dict) or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
+            for entry in installed.values()
+        ):
+            raise ConfigError(f"signature install record {ledger} is invalid")
+    renamed = _follow_renames(repo, dest, installed)
+    withdrawn = index.get("withdrawn", {}) if index is not None else {}
+    if not isinstance(withdrawn, dict):
+        raise ConfigError("signature index withdrawal table must be an object")
+    replaced: list[dict[str, str]] = []
+    removed: list[dict[str, str]] = []
+    preserved: dict[str, str] = {}
+    for key, entry in sorted(withdrawn.items()):
+        digest, replacement, reason = _withdrawal(key, entry, files)
+        if replacement is None:
+            if _remove_withdrawn(dest, key, digest, reason, installed, preserved):
+                removed.append({"old": key, "reason": reason})
+        elif _refresh_withdrawn(base, dest, key, digest, replacement, files, installed, preserved):
+            replaced.append({"old": key, "replacement": replacement})
+
+    copied = 0
+    for source_base, key in _sig_entries([repo], listed):
+        if wanted is not None and key not in wanted:
+            continue
+        src = _local_signature_path(source_base, key)
+        target = _local_signature_path(dest, key)
+        if target.exists() or target.is_symlink():
+            continue
+        data = src.read_bytes()
+        atomic_write_bytes(target, data)
+        generator, rule = _signature_version(files.get(key))
+        installed[key] = {
+            "sha256": sha256(data).hexdigest(),
+            "omf_generator": generator,
+            "omf_collision_rule": rule,
+        }
+        copied += 1
+    if copied or renamed or replaced or removed:
+        atomic_write_text(ledger, json.dumps(installed, sort_keys=True, indent=2) + "\n")
+    return renamed, copied, replaced, removed, preserved
+
+
+def _withdrawal(key: str, entry: Any, files: dict[str, Any]) -> tuple[str, str | None, str]:
+    """``(sha256, replacement, reason)`` of one ``withdrawn`` entry of the index.
+
+    recondb writes one of two forms: a ``replacement`` ``.pat``, or a removal
+    with a ``reason`` and its ``evidence`` (then *replacement* is None and
+    *reason* is the index's text).
+    """
+    fields = entry if isinstance(entry, dict) else {}
+    digest = fields.get("sha256")
+    replacement = fields.get("replacement")
+    reason, evidence = fields.get("reason"), fields.get("evidence")
+    removal = replacement is None and all(
+        isinstance(text, str) and text.strip() for text in (reason, evidence)
+    )
+    if (
+        not key.endswith(".sig")
+        or key in files
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(c not in "0123456789abcdef" for c in digest)
+        or not (removal or (isinstance(replacement, str) and replacement.endswith(".pat")))
+    ):
+        raise ConfigError(f"invalid signature index withdrawal for {key!r}")
+    return digest, replacement, str(reason) if removal else ""
+
+
+def _stock_copy(path: Path, digest: str) -> bool:
+    """True when *path* is a regular file holding exactly the bytes of *digest*."""
+    return not path.is_symlink() and path.is_file() and sha256_file(path) == digest
+
+
+def _remove_withdrawn(
+    dest: Path,
+    key: str,
+    digest: str,
+    reason: str,
+    installed: dict[str, dict[str, Any]],
+    preserved: dict[str, str],
+) -> bool:
+    """Remove one proven stock copy of a collection recondb withdrew without a replacement."""
+    local_sig = _local_signature_path(dest, key)
+    if not local_sig.exists() and not local_sig.is_symlink():
+        return False
+    if not _stock_copy(local_sig, installed.get(key, {}).get("sha256", digest)):
+        preserved[key] = f"the local copy has been edited; recondb withdrew it: {reason}"
+        return False
+    local_sig.unlink()
+    installed.pop(key, None)
+    return True
+
+
+def _refresh_withdrawn(
+    base: Path,
+    dest: Path,
+    key: str,
+    digest: str,
+    replacement: str,
+    files: dict[str, Any],
+    installed: dict[str, dict[str, Any]],
+    preserved: dict[str, str],
+) -> bool:
+    """Replace one proven stock copy only after its published replacement is ready."""
+    source_pat = _local_signature_path(base, replacement)
+    local_sig = _local_signature_path(dest, key)
+    local_pat = _local_signature_path(dest, replacement)
+    new_version = _signature_version(files.get(replacement))
+    if not all(new_version):
+        raise ConfigError(f"withdrawn {key!r} has no indexed OMF pattern replacement with versions")
+    if not local_sig.exists() and not local_sig.is_symlink():
+        return False
+    old = installed.get(key, {})
+    if not _stock_copy(local_sig, old.get("sha256", digest)):
+        preserved[key] = "the local copy does not match its installed or published digest"
+        return False
+    if new_version <= _signature_version(old):
+        preserved[key] = "the replacement does not have a newer generator or collision rule"
+        return False
+    if source_pat.is_symlink() or not source_pat.is_file():
+        raise ConfigError(f"withdrawn {key!r} has no published replacement at {replacement!r}")
+
+    data = source_pat.read_bytes()
+    replacement_digest = sha256(data).hexdigest()
+    if local_pat.is_symlink() or (local_pat.exists() and not local_pat.is_file()):
+        preserved[key] = f"the replacement path {replacement} already holds an unmanaged file"
+        return False
+    if local_pat.is_file() and sha256_file(local_pat) not in (
+        replacement_digest,
+        installed.get(replacement, {}).get("sha256"),
+    ):
+        preserved[key] = f"the local replacement {replacement} has been edited"
+        return False
+    atomic_write_bytes(local_pat, data)
+    installed[replacement] = {
+        "sha256": replacement_digest,
+        "omf_generator": new_version[0],
+        "omf_collision_rule": new_version[1],
+    }
+    local_sig.unlink()
+    installed.pop(key, None)
+    return True
+
+
+def _follow_renames(repo: Path, dest: Path, installed: dict[str, dict[str, Any]]) -> int:
     """Move the project's copies of files the checkout renamed to their new keys; how many moved.
 
     A copy keeps its checkout key (``flirt_sigs/<key>``), and the key is what the
@@ -231,10 +441,15 @@ def _follow_renames(repo: Path, dest: Path) -> int:
         if not line.strip() or line.startswith("#"):
             continue
         old, new = line.split("\t")
-        source, target = dest / old, dest / new
+        source = _local_signature_path(dest, old)
+        target = _local_signature_path(dest, new)
+        if source.suffix != target.suffix:
+            raise ConfigError(f"signature rename {old!r} to {new!r} changes the format")
         if source.is_file() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(source, target)
+            if old in installed:
+                installed[new] = installed.pop(old)
             moved += 1
     return moved
 
@@ -416,8 +631,35 @@ ARCH_FAMILIES: dict[str, str] = {
 }
 
 
-def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]]]:
-    """``key -> arch`` from the ``index.json`` beside the signatures, and each base that ships one with its keys.
+def _read_sig_index(base: Path) -> dict[str, Any] | None:
+    candidate = base / "index.json"
+    if not candidate.is_file():
+        return None
+    try:
+        data = json.loads(read_json_text(candidate))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"signature index {candidate} cannot be read: {exc}") from None
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or type(version) is not int
+        or version != SIGNATURE_INDEX_SCHEMA_VERSION
+    ):
+        raise ConfigError(
+            f"signature index {candidate} is not schema_version "
+            f"{SIGNATURE_INDEX_SCHEMA_VERSION}; update the checkout to recondb "
+            f"{RECONDB_INDEX_RELEASE} or later"
+        )
+    if not isinstance(data.get("files"), dict):
+        raise ConfigError(f"signature index {candidate} has no object of files")
+    return data
+
+
+def _arch_index(
+    dirs: list[Path],
+) -> tuple[dict[str, str], dict[Path, list[str]], dict[str, str]]:
+    """``key -> arch`` from the ``index.json`` beside the signatures, each base that ships one with its keys,
+    and ``key -> sha256`` of the files its ``withdrawn`` table names.
 
     recondb publishes the architecture of every file it loads (its own
     ``tools/index_sigs.py``) in ``sigs/index.json``, keyed by the file's path
@@ -430,31 +672,23 @@ def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]]
     """
     index: dict[str, str] = {}
     indexed: dict[Path, list[str]] = {}
+    withdrawn: dict[str, str] = {}
     for root in dirs:
         if not root.is_dir():
             continue
         base = _sig_base(root)
-        candidate = base / "index.json"
-        if not candidate.is_file():
+        data = _read_sig_index(base)
+        if data is None:
             continue
-        try:
-            data = json.loads(read_json_text(candidate))
-        except (OSError, ValueError) as exc:
-            raise ConfigError(f"signature index {candidate} cannot be read: {exc}") from None
-        version = data.get("schema_version") if isinstance(data, dict) else None
-        if type(version) is not int or version != SIGNATURE_INDEX_SCHEMA_VERSION:
-            raise ConfigError(
-                f"signature index {candidate} is not schema_version "
-                f"{SIGNATURE_INDEX_SCHEMA_VERSION}; update the checkout to recondb "
-                f"{RECONDB_INDEX_RELEASE} or later"
-            )
-        files = data.get("files")
-        if not isinstance(files, dict):
-            raise ConfigError(f"signature index {candidate} has no object of files")
+        files = data["files"]
         indexed[base] = list(files)
         for key, meta in files.items():
             index.setdefault(key, str(meta.get("arch", "") if isinstance(meta, dict) else ""))
-    return index, indexed
+        table = data.get("withdrawn", {})
+        for key, entry in (table if isinstance(table, dict) else {}).items():
+            if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+                withdrawn.setdefault(key, entry["sha256"])
+    return index, indexed, withdrawn
 
 
 def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
@@ -468,11 +702,26 @@ def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
     it does not list is not loaded and one it lists but the checkout lacks is
     reported unreadable by the parse.  A file under a root
     without an index loads unless another root's index lists its key under
-    another architecture (a project's copy of a checkout file).  Raises
-    :class:`ConfigError` for an index :func:`_arch_index` refuses.
+    another architecture (a project's copy of a checkout file), or unless it
+    holds exactly the bytes of a file an index withdrew (a stock copy
+    ``rebrew library init-signatures`` has not yet replaced or removed; the
+    next root's file of that stem loads instead).  Raises :class:`ConfigError`
+    for an index :func:`_arch_index` refuses.
     """
-    index, indexed = _arch_index(dirs)
-    entries = _sig_entries(dirs, indexed)
+    index, indexed, withdrawn = _arch_index(dirs)
+    stale = frozenset(
+        (base, key)
+        for root in dirs
+        if root.is_dir() and (base := _sig_base(root)) not in indexed
+        for key, digest in withdrawn.items()
+        if _stock_copy(base / key, digest)
+    )
+    if stale:
+        console.print(
+            f"Skipped {len(stale)} signature file(s) recondb withdrew; run "
+            "`rebrew library init-signatures` to replace or remove them"
+        )
+    entries = _sig_entries(dirs, indexed, stale)
     files: list[Path] = []
     other_arch = 0
     for base, key in entries:
@@ -982,7 +1231,7 @@ def init_signatures(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Copy the shared signatures into flirt_sigs/; keep existing project files."""
+    """Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies."""
     cfg = require_config(target=target, json_mode=json_output)
     _init_project_sigs(cfg, json_output, matched_only=matched_only)
 

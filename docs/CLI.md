@@ -6012,7 +6012,7 @@ source subtrees. For preset contents and compiler precedence, see
 | `rebrew library presence` | Locate one COFF object's function bodies in the reference binary and report present/absent per symbol. |
 | `rebrew library match` | Byte-compare reversed functions against linked static libraries (.lib/.a). Flags code the linker supplies, so it is not worth reversing. |
 | `rebrew library scan-signatures` | FLIRT signature scanner for binaries. |
-| `rebrew library init-signatures` | Copy the shared signatures into flirt_sigs/; keep existing project files. |
+| `rebrew library init-signatures` | Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies. |
 | `rebrew library identify` | Identify library functions (FLIRT + imports + CRT) into library_*.h. |
 | `rebrew library signatures` | Generate FLIRT .pat files from COFF .lib and ELF .a archives. |
 | `rebrew library inspect` | List COFF archive members: sections (size, alignment, COMDAT), defined, COMMON, and undefined symbols, and short import members. |
@@ -6316,10 +6316,20 @@ not public, so this needs a checkout you have access to) into the
 project's `flirt_sigs/`, each under its path relative to the checkout's `sigs/`
 (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so two files of one name in different
 directories both arrive and the checkout's index still filters the copies.
-Existing project files are retained; a copy at a key recondb renamed (its
+Ordinary project copies are retained. A copy at a key recondb renamed (its
 `docs/renamed-3.0.0.tsv`) is moved to the new key first, so the checkout's index
-names it, and `--json` counts those in `renamed`. This is a setup operation,
-separate from scanning the binary.
+names it, and `--json` counts those in `renamed`. When the published index
+withdraws a compiled OMF signature, this command installs the newer pattern
+and removes the compiled copy after checking its digest. It compares managed
+copies with `flirt_sigs/.rebrew-installed.json` and older copies with the
+withdrawn file's published digest. When the index withdraws a file without a
+replacement (a `reason` and `evidence` in place of `replacement`), the
+verified copy is removed and the index's reason printed. It reports
+replacements in `replaced_withdrawn`, removals with their reason in
+`removed_withdrawn`, and preserved local edits in `preserved_withdrawn`.
+Until it runs, a scan does not load a project copy that still holds a
+withdrawn file's exact bytes and says how many it skipped; an edited copy
+loads. This is a setup operation, separate from scanning the binary.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
