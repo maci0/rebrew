@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- Use the imported binary's target as the installed archive's default. Project-wide analysis reads that target even when the archive named another default. (D-engines8-007)
+
 ## [6.96.1] - 2026-12-01
 
 ### Added

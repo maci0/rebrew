@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, override
 lazy from collections.abc import Callable
 
 import pytest
-from bin_util import append_pe_section, le32, make_import_call_pe
+from bin_util import append_pe_section, le32, make_import_call_pe, make_pe
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
@@ -5286,6 +5286,42 @@ def _import(config: WorkerConfig, filestore: Path, archive: bytes) -> tuple[int,
 
 
 class TestImportArchive:
+    def test_import_uses_the_selected_binary_as_the_default(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        import tomlkit
+
+        from rebrew.config import load_config
+
+        config, filestore, project = analysed_project
+        target = load_config(project).target_name
+        expected = _call(config, "rebrew.call_references", {"project_dir": str(project)})
+        assert expected["references"]
+
+        config_file = project / "rebrew-project.toml"
+        doc = tomlkit.parse(config_file.read_text(encoding="utf-8"))
+        doc["targets"]["setup"] = {"binary": "setup.exe", "format": "pe", "arch": "x86_32"}
+        doc["project"]["default_target"] = "setup"
+        config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        (project / "setup.exe").write_bytes(make_pe(b"\xc3"))
+        setup_sources = project / "src" / "setup"
+        setup_sources.mkdir()
+        (setup_sources / "setup.c").write_text("void setup(void) {}\n", encoding="utf-8")
+
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        installed_config = load_config(installed)
+        assert installed_config.target_name == target
+        assert load_config(installed, target="setup").target_binary == installed / "setup.exe"
+        captured_config = next(
+            entry["data"]
+            for entry in reply["analysis_capture"]["entries"]
+            if entry["path"] == "rebrew-project.toml"
+        )
+        assert base64.b64decode(captured_config) == (installed / "rebrew-project.toml").read_bytes()
+        assert _call(config, "rebrew.call_references", {"project_dir": str(installed)}) == expected
+
     def test_import_preserves_source_with_nested_declspecs(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:

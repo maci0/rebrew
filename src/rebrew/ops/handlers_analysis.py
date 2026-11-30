@@ -1694,12 +1694,14 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     """Install an uploaded rebrew project archive as a stored binary's project and report it.
 
     The archive is unpacked under the bounds of :mod:`rebrew.project_archive` into
-    scratch, its target whose binary hashes to ``sha256`` is selected, the
-    metadata is scoped to that target's module and moved to SQLite, and the
-    project is captured as an analysis is.  Only then does it replace the
+    scratch, its target whose binary hashes to ``sha256`` becomes the default,
+    the metadata is scoped to that target's module and moved to SQLite, and
+    the project is captured as an analysis is. Only then does it replace the
     binary's project directory in ``project_id``'s scope.  Nothing from the
     archive runs: no intake, toolchain, execution backend or script.
     """
+    import tomlkit
+
     from rebrew.config import (
         check_project_address_comment_patterns,
         load_config,
@@ -1709,7 +1711,8 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     from rebrew.metadata.storage import metadata_store
     from rebrew.metadata_transfer import scope_metadata_to_module
     from rebrew.project_archive import ProjectArchiveError, unpack_project_archive
-    from rebrew.workspace import read_config
+    from rebrew.utils import atomic_write_text, load_toml_for_write_strict
+    from rebrew.workspace import project_table, read_config
 
     workspace = config.require_workspace()
     relative = _binary_project(config, req.project_id, req.sha256)
@@ -1750,6 +1753,14 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
             raise import_refused(str(exc)) from None
         if not metadata_store(root / "rebrew-functions.toml").exists():
             raise import_refused("the archive has no rebrew-functions.toml function metadata")
+        if project_table(raw).get("default_target") != target:
+            config_path = root / "rebrew-project.toml"
+            try:
+                doc = load_toml_for_write_strict(config_path, "project configuration")
+                doc.setdefault("project", {})["default_target"] = target
+                atomic_write_text(config_path, tomlkit.dumps(doc))
+            except ValueError as exc:
+                raise invalid_project_config(root, exc) from None
         module = target_module(cfg)
         check_cancelled()
         try:
