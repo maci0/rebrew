@@ -778,16 +778,13 @@ rebrew receives.
   rather than in a retyped flag. A set-but-empty value reads as unset; a
   non-empty one must be an http(s) URL with a host, and
   `rebrew cfg effective` reports a malformed value.
-- `REBREW_DECOMPME_UPLOADS_PATH`: internal child-command override for the
-  decomp.me upload ledger. Retained `rebrew ops` runs point it at a durable
-  worker-workspace file instead of the snapshot's
-  `.rebrew/decompme-uploads.json`, so the ledger outlives the temporary project
-  snapshot. Unset keeps the ordinary project-local ledger. Do not export it.
-- `REBREW_DECOMPME_UPLOADS_SCOPE`: internal namespace mixed into an upload's
-  dedup digest. Retained ops set its JSON object beside the ledger override and
-  scope it by project, user, target, and source snapshot so a shared worker
-  ledger cannot return another project's claim token. The scope excludes the job
-  id, allowing a retry under a new job to reuse the scratch. Do not export it.
+- `REBREW_DECOMPME_UPLOADS_PATH`: override of the decomp.me upload ledger's
+  path (default: the project's `.rebrew/decompme-uploads.json`). Rebrew does not
+  set it: a retained `rebrew ops` upload keeps its ledger in its own temporary
+  snapshot, so the worker holds no ledger shared across requests or tenants,
+  and the caller dedups retries (the backend's idempotency key). Do not export it.
+- `REBREW_DECOMPME_UPLOADS_SCOPE`: a namespace mixed into an upload's dedup
+  digest. Rebrew does not set it. Do not export it.
 - `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py`  (default: parent of this install).
 - `REBREW_LOG_LEVEL`: base log level for a run that passes no `-v` / `-q`:
   `debug`, `info`, `warning`, `error`, or `critical` (default: `warning`).  An

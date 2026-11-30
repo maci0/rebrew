@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- Keep no decomp.me upload ledger in the worker's workspace. A retained upload wrote `<workspace>/.rebrew/decompme-uploads.json`, an ancestor of every staged snapshot, so every later retained operation of every tenant on that worker was refused 400 until a restart; without attribution the shared ledger could also answer one tenant's upload with another's claim token. A retained upload now keeps its ledger in its own temporary snapshot, and the caller dedups retries. (D-engines8-036)
+
 ## [6.96.2] - 2026-12-01
 
 ### Fixed
