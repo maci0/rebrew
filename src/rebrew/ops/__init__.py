@@ -926,7 +926,13 @@ from rebrew.ops.staging import (
 from rebrew.ops.staging import (
     target_options as target_options,
 )
-from rebrew.ops.supervise import SKELETON_CEILINGS, Ceilings
+from rebrew.ops.supervise import (
+    FLIRT_CEILINGS,
+    IMPORT_ARCHIVE_CEILINGS,
+    RENAME_CEILINGS,
+    SKELETON_CEILINGS,
+    Ceilings,
+)
 from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit
@@ -992,7 +998,9 @@ OPS: dict[str, Op] = {
     "rebrew.decompile_snapshot": Op(
         DecompileSnapshotRequest, decompile_snapshot, IN_PROCESS_TIMEOUT_SECONDS
     ),
-    "rebrew.identify_library": Op(ProjectRequest, identify_library, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.identify_library": Op(
+        ProjectRequest, identify_library, IN_PROCESS_TIMEOUT_SECONDS, ceilings=FLIRT_CEILINGS
+    ),
     "rebrew.structs": Op(StructsRequest, structs, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.binary_operand_locations": Op(
         OperandLocationsRequest, binary_operand_locations, IN_PROCESS_TIMEOUT_SECONDS
@@ -1017,14 +1025,22 @@ OPS: dict[str, Op] = {
     "rebrew.analyse": Op(AnalyseRequest, analyse, ANALYSE_TIMEOUT_SECONDS, interruptible=True),
     "rebrew.import-project": Op(ImportRequest, import_project, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.import_archive": Op(
-        ImportArchiveRequest, import_archive, IMPORT_TIMEOUT_SECONDS, interruptible=True
+        ImportArchiveRequest,
+        import_archive,
+        IMPORT_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=IMPORT_ARCHIVE_CEILINGS,
     ),
     "rebrew.project_targets": Op(FileSetRequest, project_targets, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_carry": Op(MetadataCarryRequest, metadata_carry, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_describe": Op(FileSetRequest, metadata_describe, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_diff": Op(MetadataDiffRequest, metadata_diff, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.reference_flirt": Op(
-        ReferenceFlirtRequest, reference_flirt, COMMAND_TIMEOUT_SECONDS, interruptible=True
+        ReferenceFlirtRequest,
+        reference_flirt,
+        COMMAND_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=FLIRT_CEILINGS,
     ),
     "rebrew.verify_function": Op(VerifyRequest, verify_function, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.apply_candidate": Op(
@@ -1049,7 +1065,10 @@ OPS: dict[str, Op] = {
     "rebrew.release": Op(ReleaseRequest, release, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.check_cflags": Op(CheckCflagsRequest, check_cflags, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.rename_identifier": Op(
-        RenameIdentifierRequest, rename_identifier, IN_PROCESS_TIMEOUT_SECONDS
+        RenameIdentifierRequest,
+        rename_identifier,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=RENAME_CEILINGS,
     ),
     "rebrew.retained_source_operation": Op(
         SnapshotMutationRequest,

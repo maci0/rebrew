@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "6fd448b808aabe18833436fa383e5813ae22c75d7c42e3597df10e253b1e323d"
+DISPATCH_SCHEMA_SHA256 = "e6944f3f41ec3a60cf61e7ce4f2a4042923566c3a66080be3cbc352f760ccb2b"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -760,16 +760,21 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.report": _COVERAGE_PROBLEMS | {REPORT_OUTPUT_INVALID},
     "rebrew.data_list": _COVERAGE_PROBLEMS | {COMPILER_NOT_OFFERED},
     "rebrew.data_set": frozenset({COMPILER_NOT_OFFERED}),
-    "rebrew.reference_flirt": frozenset({COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES}),
+    "rebrew.reference_flirt": frozenset(
+        {COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES, RESOURCE_LIMIT}
+    ),
     "rebrew.decompile": _DECOMPILE_PROBLEMS,
     "rebrew.decompile_snapshot": _DECOMPILE_PROBLEMS,
     "rebrew.structs": _DECOMPILE_PROBLEMS,
-    "rebrew.import_archive": _RETAINED_PROBLEMS | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED},
+    "rebrew.import_archive": _RETAINED_PROBLEMS
+    | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED, RESOURCE_LIMIT},
     "rebrew.project_targets": _RETAINED_PROBLEMS,
     "rebrew.metadata_carry": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_describe": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_diff": frozenset({READSET_TOO_LARGE}),
     "rebrew.skeleton": frozenset({RESOURCE_LIMIT}),
+    "rebrew.identify_library": frozenset({RESOURCE_LIMIT}),
+    "rebrew.rename_identifier": frozenset({RESOURCE_LIMIT}),
 }
 
 
@@ -1007,6 +1012,11 @@ class Cancellation:
         with self._lock:
             if self._deadline is None or deadline < self._deadline[0]:
                 self._deadline = (deadline, detail)
+
+    def deadline(self) -> tuple[float, str] | None:
+        """The call's deadline in ``time.monotonic()`` seconds and its refusal detail, if any."""
+        with self._lock:
+            return self._deadline
 
     def remaining(self) -> float | None:
         """Seconds left before the call's deadline, or ``None`` without one."""

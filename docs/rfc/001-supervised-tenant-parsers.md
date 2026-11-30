@@ -1,6 +1,6 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (2026-11-30), built in stages; stage (a) is in this tree
+- **Status**: Accepted (2026-11-30), built in stages; stages (a) and (b) are in this tree
 - **Date**: 2026-12-01
 
 ## Problem
@@ -176,3 +176,54 @@ Measured in stage (a) on a development host (CPU time):
 twelve-character name ends as `resource-limit` in about three seconds. A second
 call made while that child runs is answered, and the worker answers the next
 call.
+
+## Stage (b)
+
+`rebrew.import_archive`, `rebrew.reference_flirt`, `rebrew.identify_library`
+and `rebrew.rename_identifier` run supervised, with `rebrew.skeleton`: the ops
+the evidence table's defects were reached through. Their ceilings are
+provisional until stage (d).
+
+- **Preload.** The fork server imports `rebrew.ops.preload`, which walks every
+  rebrew module with the lazy-import filter set to eager and resets the filter
+  afterwards: 1,073 modules, 0.9 s of CPU once, about 250 MiB of address space.
+  A module whose optional extra is not installed is left out. A test holds a
+  child to finding every rebrew module already loaded, for every op at once.
+- **Ending a call.** The worker answers its own end of a call (the deadline, a
+  caller gone) with that refusal and stops the child with `SIGTERM`, then
+  `SIGKILL` two seconds later. The child gets the call's deadline two seconds
+  early as its own cancellation and cancels itself on `SIGTERM`, so
+  `run_rebrew` stops a command it started. A child that ends on its own without
+  an answer: its address-space exit status names that ceiling, `SIGXCPU` names
+  the CPU ceiling, and any other signal (the kernel's `SIGKILL` may be the CPU
+  hard limit or the memory controller) names both ceilings without claiming one.
+- **Environment.** A child keeps only `supervise.CHILD_ENVIRONMENT` (and
+  `LC_*`) before its op runs, so neither it nor a command it runs holds
+  `REBREW_OPS_TOKEN`, an API key or a job token; an op that needs a credential
+  (the compiling ops, stage (c)) is handed it per call. A test reads a child's
+  environment through `rebrew.dispatch`. The fork server keeps the worker's
+  environment: `multiprocessing` has no hook that runs only in the server, and
+  a module-level scrub in the preload would also run in any process that
+  imports every rebrew module (a test did, and lost its terminal settings). The
+  server runs no op and starts no command. The kernel's copy of a process's
+  start-time environment (`/proc/<pid>/environ`) is not rewritten.
+- **Cost per call, measured.** 300 warm `rebrew.skeleton` calls each way on a
+  development host at load average 42 to 45 over 32 CPUs. Supervised: wall p50
+  17.1 ms, p90 25.2 ms, p99 34.2 ms, max 35.5 ms; the child's own CPU is 14.5 ms
+  per call. In process: wall p50 1.5 ms, p90 2.4 ms. The fork itself is not
+  the cost: a child that does no work takes about 2 ms. A fresh child redoes
+  what the worker process caches across calls (the project's configuration,
+  the binary's parse, the inventory). `gc.freeze()` in the server took the
+  child's CPU to 13.2 ms, but it too would act on any importer, so it is not
+  done. The first call, which starts the fork server, took 0.8 to 1.9 s.
+- **What the child produced.** Its log records, taken at the worker's level,
+  and the function records it skipped travel with its answer; the worker emits
+  the records through its own handlers and notes the skipped records in the
+  call's collectors.
+- **Not moved yet.** `rebrew.call_references` keeps a per-binary scan cache in
+  the worker; a child per call would rescan the binary every time. It moves in
+  stage (c) with the cache kept in the worker and only the scan in the child.
+  The compiling ops move in stage (c) with the remote-compile ledger handed to
+  the child, and a test that a compiling child killed by a ceiling answers the
+  last totals it reported, or billing unknown when it reported none after
+  compiles started, never zero.

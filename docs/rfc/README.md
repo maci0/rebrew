@@ -14,4 +14,4 @@ the proposal.
 
 | #   | RFC | Status |
 | --- | --- | ------ |
-| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted (2026-11-30), stage (a) built |
+| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted (2026-11-30), stages (a) and (b) built |

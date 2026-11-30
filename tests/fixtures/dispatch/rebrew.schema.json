@@ -7551,6 +7551,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -8101,6 +8106,11 @@
           ]
         },
         "readset-too-large": {
+          "status": [
+            422
+          ]
+        },
+        "resource-limit": {
           "status": [
             422
           ]
@@ -11031,6 +11041,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -11332,6 +11347,11 @@
         "method-not-allowed": {
           "status": [
             405
+          ]
+        },
+        "resource-limit": {
+          "status": [
+            422
           ]
         },
         "toolchain-rejected": {

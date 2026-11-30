@@ -382,6 +382,11 @@ def _tail_call_project(root: Path) -> tuple[WorkerConfig, dict[str, Any], Path]:
     return config, request, inventory_path_for(cfg.reversed_dir, cfg)
 
 
+def _in_process(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Answer op *name* in the test's own process, where a patch of its internals applies."""
+    monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], ceilings=None))
+
+
 def _barrier_address(config: WorkerConfig) -> str:
     """An abstract Unix socket name a test and its call's supervised child both derive."""
     return "\0rebrew-test-" + hashlib.sha256(str(config.workspace).encode()).hexdigest()[:24]
@@ -406,13 +411,46 @@ def _parked_unbounded_skeleton(config: WorkerConfig, request: Any) -> Mapping[st
 def _fork_server_view(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
     """The supervised child's view of its fork server: its threads and the rebrew modules
     a real skeleton call had to import past the server's preload."""
+    import pkgutil
+
+    import rebrew
     from rebrew.ops.handlers_project import skeleton as answer
 
+    on_disk = {module.name for module in pkgutil.walk_packages(rebrew.__path__, "rebrew.")}
+    unloaded = sorted(on_disk - set(sys.modules))
     before = set(sys.modules)
     answer(config, request)
     imported = sorted(name for name in set(sys.modules) - before if name.startswith("rebrew"))
     threads = sum(1 for _ in Path(f"/proc/{os.getppid()}/task").iterdir())
-    return {"source": json.dumps({"threads": threads, "imported": imported, "pid": os.getpid()})}
+    view = {"threads": threads, "unloaded": unloaded, "imported": imported, "pid": os.getpid()}
+    return {"source": json.dumps(view)}
+
+
+def _ends_by_sigxcpu(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child that gets the CPU ceiling's signal."""
+    os.kill(os.getpid(), signal.SIGXCPU)
+    raise AssertionError("SIGXCPU ends the process")
+
+
+def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child killed by a SIGKILL the worker did not send (the kernel's, say)."""
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _environment_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child's environment, by name."""
+    return {"source": json.dumps(sorted(os.environ))}
+
+
+def _runs_a_sleeping_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child whose command never finishes on its own (see :func:`_sleeping_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    sys.executable = str(config.workspace / "sleeping-python")
+    os.environ[_CHILD_PID_ENV] = str(config.workspace / "command.pid")
+    return run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS)
 
 
 @pytest.fixture(scope="module")
@@ -3217,7 +3255,9 @@ class TestReconstructionOps:
         monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_fork_server_view))
         first = json.loads(_call(config, "rebrew.skeleton", request)["source"])
         second = json.loads(_call(config, "rebrew.skeleton", request)["source"])
-        assert (first["threads"], first["imported"]) == (1, [])
+        # Every rebrew module is in the server before the fork, so no supervised op's
+        # child imports one per call.
+        assert (first["threads"], first["unloaded"], first["imported"]) == (1, [], [])
         assert second["threads"] == 1 and second["pid"] not in (first["pid"], os.getpid())
 
     def test_a_fork_server_started_by_another_user_is_refused_loudly(self, tmp_path: Path) -> None:
@@ -3239,6 +3279,94 @@ class TestReconstructionOps:
         assert json.loads(result.stdout) == [[500, refusal], [500, refusal]]
         # The supervisor probes and logs the reason once; each refused call is logged as any 500 is.
         assert result.stderr.splitlines().count(FORK_SERVER_WITHOUT_PRELOAD) == 1, result.stderr
+
+    def test_a_supervised_child_sees_only_the_allowed_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import CHILD_ENVIRONMENT
+
+        monkeypatch.setenv("REBREW_OPS_TOKEN", "t" * 32)
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_environment_view))
+        names = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        # The worker's own environment holds more (pytest's PYTEST_* at the least).
+        assert set(os.environ) - CHILD_ENVIRONMENT
+        assert "REBREW_OPS_TOKEN" not in names
+        assert [
+            name for name in names if name not in CHILD_ENVIRONMENT and not name.startswith("LC_")
+        ] == []
+
+    @pytest.mark.parametrize(
+        ("run", "detail"),
+        [
+            (_ends_by_sigxcpu, "rebrew.skeleton exceeded its CPU-time ceiling of 30 s"),
+            (
+                _killed_by_another,
+                "rebrew.skeleton was killed by signal 9; its ceilings are 30 s of CPU time and "
+                "536870912 bytes of address space",
+            ),
+        ],
+    )
+    def test_a_child_that_ends_by_a_signal_is_refused_by_how_it_ended(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        run: Callable[[WorkerConfig, Any], Mapping[str, Any]],
+        detail: str,
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(OPS["rebrew.skeleton"], run=run)
+        )
+        refusal = _refusal(config, "rebrew.skeleton", json.dumps(request).encode())
+        assert refusal == {"error": "resource-limit", "status": 422, "detail": detail}
+
+    @pytest.mark.parametrize(
+        ("end", "answer"),
+        [
+            ("deadline", (504, "deadline-exceeded", "rebrew.skeleton outlived its deadline")),
+            ("caller", (499, "caller-gone", "the caller went away")),
+        ],
+    )
+    def test_the_worker_ends_a_supervised_call_and_the_command_it_runs(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        end: str,
+        answer: tuple[int, str, str],
+    ) -> None:
+        import contextvars
+
+        from rebrew.ops.core import CANCELLATION_VAR, Cancellation
+
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        _sleeping_python(config.workspace)
+        op = dataclasses.replace(OPS["rebrew.skeleton"], run=_runs_a_sleeping_command)
+        monkeypatch.setitem(OPS, "rebrew.skeleton", op)
+        cancellation = Cancellation()
+        answers: list[tuple[int, bytes]] = []
+
+        def call() -> None:
+            CANCELLATION_VAR.set(cancellation)
+            answers.append(dispatch(config, "rebrew.skeleton", json.dumps(request).encode()))
+
+        caller = threading.Thread(target=contextvars.copy_context().run, args=(call,))
+        caller.start()
+        pid = _child_pid(config.workspace / "command.pid")
+        try:
+            # The worker, not the child, ends the call: it answers the call's own refusal.
+            if end == "deadline":
+                cancellation.limit(time.monotonic(), "rebrew.skeleton outlived its deadline")
+            else:
+                cancellation.cancel("the caller went away", "caller-gone", 499)
+            caller.join(WAIT_SECONDS)
+            assert _stopped(pid, _STOP_SECONDS), "the supervised child left its command running"
+        finally:
+            _kill_leftover(pid)
+        [(status, body)] = answers
+        assert (status, json.loads(body)["error"], json.loads(body)["detail"]) == answer
 
     def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
         import zlib
@@ -5741,6 +5869,7 @@ class TestImportArchive:
     def test_failed_replacement_preserves_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.import_archive")
         import ctypes
         import errno
 
@@ -5854,6 +5983,7 @@ class TestImportArchive:
     def test_refuses_more_entries_than_the_bound(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.import_archive")
         import rebrew.project_archive
 
         config, filestore, project = analysed_project
@@ -5971,6 +6101,7 @@ class TestImportArchive:
     ) -> None:
         """A file of the binary's earlier project the worker may not unlink (production: a foreign
         SELinux category on PRINCIPLES.md) is left behind and logged; the import itself succeeds."""
+        _in_process(monkeypatch, "rebrew.import_archive")
         config, filestore, project = analysed_project
         assert config.workspace is not None
         scope = hashlib.sha256(b"imported").hexdigest()
@@ -5996,6 +6127,7 @@ class TestImportArchive:
     ) -> None:
         """A format-preserving parse is the import's dearest step on a whole-game store: the
         private copy is migrated with one, not a preview and a migration."""
+        _in_process(monkeypatch, "rebrew.import_archive")
         import rebrew.metadata.files as files
 
         config, filestore, project = analysed_project
