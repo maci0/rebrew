@@ -1,10 +1,8 @@
 """tests/test_pak_extract.py — Quantum .PAK decoder robustness + validity.
 
-``toolchain/delphi/1.0-win16/pak_extract.py`` (symlinked as ``tools/DELPHI10`` for
-import compatibility — hyphenated dirs cannot be imported) is the from-scratch
-Quantum archive decoder
-(arithmetic-coded LZ77) that unpacks the Borland Delphi 1.0 installer
-archives.  These tests pin two contracts:
+The toolchain documentation locates the Quantum decoder at
+``recompile-toolchains/delphi/1.0-win16/source/pak_extract.py``. It unpacks the
+Borland Delphi 1.0 installer archives. These tests pin two contracts:
 
 1. Valid archives decode correctly (header, file list, decompressed bytes).
 2. Malformed/truncated/random archives raise a clean ``ValueError`` — never
@@ -25,9 +23,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-# pak_extract.py lives in the vendored Delphi toolchain tree (symlinked as
-# tools/DELPHI10 — hyphenated dirs can't be imported).  Skip when the tree
-# isn't vendored (CI: toolchain/ is gitignored).
 try:
     from tools.DELPHI10.pak_extract import parse_archive, quantum_decompress
 except ModuleNotFoundError:  # pragma: no cover — environment-dependent
@@ -36,7 +31,7 @@ except ModuleNotFoundError:  # pragma: no cover — environment-dependent
 
 pytestmark = pytest.mark.skipif(
     parse_archive is None,
-    reason="vendored Delphi 1.0 tree not present (tools/DELPHI10)",
+    reason="requires the Delphi archive decoder import tools.DELPHI10.pak_extract",
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"

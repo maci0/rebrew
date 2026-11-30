@@ -1,7 +1,7 @@
 """Project-root lookup and shared target configuration vocabulary.
 
 Missing configuration reads as an empty mapping; malformed present files raise
-WorkspaceConfigError. Live coverage reads belong to coverage_project; portable
+WorkspaceConfigError. Live coverage reads belong to rebrew.coverage.project; portable
 export directories are explicit caller inputs, not workspace configuration.
 """
 

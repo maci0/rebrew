@@ -1,4 +1,4 @@
-"""state.py — Shared BinSync-state readers for the binsync CLIs.
+"""Read BinSync state and reconcile shared fields against per-peer baselines.
 
 ``importer`` and ``diff`` both need the same indexes over a
 BinSync state directory: the raw function/global maps and the local
@@ -59,7 +59,7 @@ def load_binsync_state(
     funcs_dir = state_dir / serial.FUNCTIONS_DIR
     if not funcs_dir.is_dir():
         # An empty map is also the "nothing to import" signal.  A partial or
-        # unreadable state dir must not look like that: globals.toml and
+        # unreadable state dir must not look like that: global_vars.toml and
         # comments.toml beside it carry entries that would never be applied.
         log.warning(
             "no %s directory under %s — BinSync import sees no functions",
@@ -1292,13 +1292,26 @@ _PUNCT_SPACE_RE = re.compile(r"\s*([(),;*])\s*")
 _STRUCT_OR_ENUM_RE = re.compile(r"\b(?:struct|enum)\b")
 
 
-def type_aliases(cfg: ProjectConfig) -> dict[str, str]:
-    """``{alias: underlying}`` for simple typedefs, Win32 spellings included."""
-    aliases = dict(_BUILTIN_TYPE_ALIASES)
-    for name, (_raw, underlying) in collect_typedef_definitions(cfg).items():
-        if underlying and _SIMPLE_TYPE_RE.match(underlying):
-            aliases[name] = underlying
-    return aliases
+def type_aliases(
+    cfg: ProjectConfig, *, local_records: dict[str, dict[str, Any]] | None = None
+) -> dict[str, str]:
+    """``{alias: underlying}`` for simple typedefs, Win32 spellings included.
+
+    With *local_records*, read its ``typedef.*`` entries instead of scanning C sources.
+    """
+    if local_records is None:
+        typedefs = ((name, t) for name, (_, t) in collect_typedef_definitions(cfg).items())
+    else:
+        typedefs = (
+            (key.removeprefix("typedef."), record["definition"])
+            for key, record in local_records.items()
+            if key.startswith("typedef.")
+        )
+    return _BUILTIN_TYPE_ALIASES | {
+        name: underlying
+        for name, underlying in typedefs
+        if underlying and _SIMPLE_TYPE_RE.match(underlying)
+    }
 
 
 def expand_type_aliases(text: str, aliases: dict[str, str]) -> str:
@@ -1470,7 +1483,7 @@ def collect_struct_definitions(
     *files* is an already-built :func:`_iter_definition_files` list, so a
     caller collecting several kinds of definition walks the tree once.
     """
-    from rebrew.c_syntax.struct_parser import extract_structs_from_file, extract_type_definitions
+    from rebrew.c_syntax.struct_parser import extract_type_blocks
     from rebrew.c_syntax.types import parse_structs
     from rebrew.utils import read_source_text
 
@@ -1479,13 +1492,13 @@ def collect_struct_definitions(
     unresolved: set[str] = set()
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
-            definitions = list(extract_structs_from_file(path))
+            definitions, typedefs, _ = extract_type_blocks(path)
             if not definitions:
                 continue
             source, _ = read_source_text(path)
             unsafe = _unsafe_type_names(source)
             file_aliases = dict(_BUILTIN_TYPE_ALIASES)
-            for text in extract_type_definitions(path):
+            for text in typedefs:
                 if (
                     "{" not in text
                     and (alias := _typedef_name_and_type(text)) is not None
@@ -1653,11 +1666,13 @@ def collect_enum_definitions(
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
             source, _ = read_source_text(path)
-            unsafe = _unsafe_type_names(source)
+            unsafe: set[str] | None = None
             for text in extract_enums_from_file(path):
                 name = _enum_name(text)
                 if not name:
                     continue
+                if unsafe is None:
+                    unsafe = _unsafe_type_names(source)
                 members = _enum_members(text)
                 if name in unsafe or not members or (name in result and result[name][1] != members):
                     ambiguous.add(name)
@@ -1718,7 +1733,7 @@ def collect_typedef_definitions(
     for path in files if files is not None else _iter_definition_files(cfg):
         try:
             source, _ = read_source_text(path)
-            unsafe = _unsafe_type_names(source)
+            unsafe: set[str] | None = None
             for text in extract_type_definitions(path):
                 if _STRUCT_OR_ENUM_RE.search(text) or "{" in text:
                     continue
@@ -1726,6 +1741,8 @@ def collect_typedef_definitions(
                 if parsed is None:
                     continue
                 name, underlying = parsed
+                if unsafe is None:
+                    unsafe = _unsafe_type_names(source)
                 if name in unsafe:
                     ambiguous.add(name)
                 if name in result and result[name][1] != underlying:

@@ -291,7 +291,8 @@ class TestVoidFunctionGuard:
     reason="angr not installed (run 'uv sync --all-extras' to enable prove tests)",
 )
 class TestProveCLIStatusGuard:
-    """The CLI must reject functions that aren't NEAR_MATCHING/SIZE_MISMATCH.
+    """The CLI accepts NEAR_MATCHING, SIZE_MISMATCH, and blocker-documented
+    STUBs. An owned verification cache can supply the effective status.
 
     Invocation pattern matters: options must precede the positional SOURCE
     (``--json --target GAME foo.c``), and the process must run inside the
@@ -932,7 +933,7 @@ class TestProveConstraintsMetadata:
 
 
 # ---------------------------------------------------------------------------
-# prove_equivalence — pure logic, mocked angr
+# prove_equivalence integration with real angr
 # ---------------------------------------------------------------------------
 
 
@@ -1442,7 +1443,7 @@ class TestWatchVaBareHex:
 
 
 class TestMaxDeltaFilter:
-    """J4: prove --all --max-delta focuses on the closest near-misses."""
+    """``rebrew prove --all --max-delta`` filters candidates by byte delta."""
 
     def _anno(self, va: int, delta: int | None) -> Any:
         from rebrew.metadata.bindings import SourceBinding

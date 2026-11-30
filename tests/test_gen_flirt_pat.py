@@ -929,8 +929,7 @@ class TestGenFlirtPatEndToEnd:
 
 
 class TestWeakSignatureFilter:
-    """is_weak_signature: crc_len=0 sigs with <16 literal lead bytes are
-    false-positive generators and must be dropped at generation time."""
+    """Drop signatures with fewer than 16 literal lead bytes and a CRC window shorter than eight bytes."""
 
     def test_weak_when_no_crc_and_few_literals(self) -> None:
         from rebrew.library.gen_flirt_pat import is_weak_signature
@@ -947,7 +946,7 @@ class TestWeakSignatureFilter:
     def test_strong_when_crc_present(self) -> None:
         from rebrew.library.gen_flirt_pat import is_weak_signature
 
-        # crc_len != 00 → the CRC protects the tail regardless of lead size.
+        # An eight-byte CRC window is sufficient even with a short literal lead.
         line = "558BEC83EC0000 08 1234 0010 :0000 _protected"
         assert is_weak_signature(line) is False
 

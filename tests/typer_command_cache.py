@@ -1,10 +1,9 @@
 """Build each typer app's click command once per test process.
 
-``typer.testing.CliRunner.invoke`` rebuilds the whole click command tree on
-every call: 2,999 builds of 214 apps cost 51 s of the suite's 592 s CPU. A
-built command is reused while the app registers the same command, group and
-callback objects, so a test that adds a command to an app after an earlier
-build gets a fresh one. Loaded through ``addopts`` like ``pytest_ansi_env``.
+``typer.testing.CliRunner.invoke`` normally rebuilds the Click tree on every
+call. A previous suite run spent 51 of 592 CPU seconds building 214 apps
+2,999 times. The cache reuses a build while command, group and callback
+objects keep their identities. Pytest loads it through ``addopts``.
 """
 
 from __future__ import annotations

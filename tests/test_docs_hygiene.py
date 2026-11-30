@@ -344,11 +344,10 @@ def test_architecture_diagram_cli_routes_resolve() -> None:
 def test_performance_doc_command_counts_match_the_sweeps() -> None:
     """``docs/PERFORMANCE.md`` quotes the size of the two idempotency sweeps.
 
-    ``tools/check_idempotency.py`` grows both lists without anything forcing
-    the prose to follow, and the counts went stale: the doc said 17 read-only
-    commands and nine mutating ones, and named ``catalog`` among the mutators
-    after it had been replaced by ``build-db``.  Only the counts and the named
-    mutators are checked; the prose around them is not a claim about the code.
+    Check the counts and named mutators against ``tools/check_idempotency.py``.
+    The reference once listed 17 read-only commands and nine mutators and
+    still named ``catalog`` after the sweep switched to the exporter then
+    called ``build-db``.
     """
     script = (ROOT / "tools" / "check_idempotency.py").read_text(encoding="utf-8")
     tree = ast.parse(script)
@@ -401,7 +400,7 @@ def test_skill_local_reference_paths_exist() -> None:
 
 
 def test_every_component_main_has_callback_decorator() -> None:
-    """Command modules keep runnable Typer apps for direct module execution."""
+    """Built-in components expose an entry point or declare Typer commands."""
     from rebrew.app.main import cli_components
 
     for component in cli_components()[0]:
@@ -412,8 +411,8 @@ def test_every_component_main_has_callback_decorator() -> None:
         if not mod_path.is_file():
             mod_path = ROOT / "src" / "rebrew" / mod_file / "__init__.py"
         src = mod_path.read_text(encoding="utf-8")
-        # Single-command modules need @app.callback on main(); multi-command
-        # apps register @app.command subcommands and run app() directly.
+        # An explicit component attribute names a callable or Typer app.
+        # The implicit form declares a callback or command in the module.
         if component.attr:
             import importlib
 
@@ -629,7 +628,7 @@ def _imported_modules(pkg: Path) -> set[str]:
         for node in _import_statements(path):
             if isinstance(node, ast.ImportFrom):
                 if node.module == "rebrew":
-                    # `from rebrew import sources` names rebrew.source.discovery; a dunder
+                    # `from rebrew import utils` names rebrew.utils; a dunder
                     # (`__version__`) is a root-package attribute, not a module.
                     found.update(
                         f"rebrew.{a.name}" for a in node.names if not a.name.startswith("__")

@@ -33,36 +33,31 @@ includes a `command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
-If the function already has a source file, open it. For a function without
-source, generate a skeleton:
+Open the source file listed by `todo`. If the function has no source, generate
+a skeleton using its virtual address. The examples below use `0x00401000`.
 
 ```bash
-rebrew skeleton 0x<VA>
-rebrew skeleton 0x<VA> --decomp --decompiler ghidra
-rebrew skeleton 0x<VA> --xrefs
+rebrew skeleton 0x00401000
 ```
 
-The command writes C and a metadata binding, then prints the source path
-and a test command. See [skeleton options](CLI.md#rebrew-skeleton) for backend details.
-
-To add a function to an existing multi-function file:
-
-```bash
-rebrew skeleton 0x<VA> --append existing_file.c
-```
+Choose any options before creating the skeleton. Add `--decomp --decompiler ghidra`
+to include decompilation from a configured Ghidra backend, `--xrefs` for
+cross-references, or `--append existing_file.c` to put the definition in an
+existing source file. Rebrew records the binding and prints the source path
+and test command. See [skeleton options](CLI.md#rebrew-skeleton).
 
 ### 3. Get the decompilation
 
 With Ghidra + ReVa MCP:
 
 ```text
-get-decompilation programPath="/target.dll" functionNameOrAddress="0x<VA>"
+get-decompilation programPath="/target.dll" functionNameOrAddress="0x00401000"
 ```
 
 Without Ghidra, use the built-in disassembler.
 
 ```bash
-rebrew binary asm show 0x<VA> --size <SIZE>
+rebrew binary asm show 0x00401000
 ```
 
 For possible library functions, preview attribution before rewriting them.
@@ -277,9 +272,14 @@ See [annotation syntax and lint diagnostics](ANNOTATIONS.md).
 
 A multi-function file has several stored rows naming that file. `rebrew source
 split` slices the selected C definition, preserves file-scope storage, and
-retargets every row bound to that definition. `rebrew source merge` copies
-selected definitions and file-scope objects into the output and retargets input
-rows. Preview either operation with `--dry-run` and verify affected functions.
+retargets every row bound to that definition. It rewrites the input in place.
+If no functions or file-scope storage remain, it creates a sibling `.bak`
+copy if one does not already exist, then removes the input.
+
+`rebrew source merge` copies selected definitions and file-scope objects into
+the output and retargets input rows. It removes input files only with
+`--delete`. Preview either operation with `--dry-run` and verify affected
+functions.
 
 ---
 

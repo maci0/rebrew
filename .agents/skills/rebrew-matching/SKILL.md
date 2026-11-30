@@ -16,17 +16,6 @@ license: MIT
 Deep dive into diff analysis and the GA engine.
 For the overall reversing workflow, see the `rebrew-workflow` skill.
 
-For SIZE_MISMATCH progress, use `test --json` / `diff --json` alignment fields:
-`aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
-and `similarity` (0–1; twice pairs divided by both instruction counts).
-They reuse climb's normalized instructions and full object bytes. Prefer more
-pairs and fewer hunks while checking size and native behavior; positional
-`match_count` can improve just by shifting code. Alignment folds address operands,
-so it proves neither byte identity nor correct bindings. Promoting test/verify
-stores the aligned percent in function `similarity` and counts in `verification`;
-`--no-promote` leaves metadata alone. STATUS and matched-byte accounting still
-come exclusively from the byte comparison.
-
 ## When NOT to use this skill
 
 - Picking which function to work on → use `rebrew-workflow` (`rebrew todo`)
@@ -40,6 +29,17 @@ come exclusively from the byte comparison.
 > you edit or compile around it.
 
 ## 1. Diff Analysis (Always Start Here)
+
+For SIZE_MISMATCH progress, use `test --json` / `diff --json` alignment fields:
+`aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
+and `similarity` (0–1; twice pairs divided by both instruction counts).
+They reuse climb's normalized instructions and full object bytes. Prefer more
+pairs and fewer hunks while checking size and native behavior; positional
+`match_count` can improve just by shifting code. Alignment folds address operands,
+so it proves neither byte identity nor correct bindings. Promoting test/verify
+stores the aligned percent in function `similarity` and counts in `verification`;
+`--no-promote` leaves metadata alone. STATUS and matched-byte accounting still
+come exclusively from the byte comparison.
 
 ```bash
 rebrew diff src/bench/<file>.c --json         # structured diff + structural similarity
@@ -79,8 +79,9 @@ RELOC to EXACT needs no source change when the linker resolves those slots to th
 reference values: link, and once the raw link places the function with identical
 bytes, `rebrew verify --text --raw-link` records linked EXACT.
 
-Exit codes: `0` = no structural differences, `1` = structural `**` lines
-found (fix them), `2` = build error. With `--json`, read `summary.exact / summary.reloc /
+Exit codes: `0` = no structural or invalid-relocation rows, `1` = `**` or
+`XX` rows, `2` = usage, configuration, or build error. With `--json`, read
+`summary.exact / summary.reloc /
 summary.reg / summary.structural` instead of parsing lines.
 
 Check `target_size` and `candidate_size` too: the latter is the complete emitted
@@ -102,7 +103,7 @@ rebrew blocker set src/bench/<file>.c "needs RE structs -- see rebrew types reco
 rebrew blocker clear src/bench/<file>.c
 ```
 
-BLOCKER/BLOCKER_DELTA land in `rebrew-functions.toml` under `["<MODULE>.0x<VA>"]`.
+`blocker` and `blocker_delta` land in `rebrew-functions.toml` under `["<MODULE>.0x<VA>"]`.
 When no structural diffs remain, `--fix-blocker` clears them.
 `test`/`verify` keep that BLOCKER when the source still has `__asm`, `_asm`, or `__emit` (lint W020). This writer still clears a clean diff; do not use it to drop that note.
 **Never hand-edit `rebrew-functions.toml` for BLOCKER: use `rebrew blocker set/clear` or the `--fix-blocker` writers.**
@@ -178,8 +179,8 @@ every qualifier set on one function and keeps winners. Batch flag/GA details:
 ## 5. Tips
 
 - For library-origin functions (MSVCRT, ZLIB), use `rebrew library crt-match` to identify the reference source first.
-- Common CFLAGS: `/O2 /Gd` (GAME); a library subtree takes its flags from a
-  preset (§8 Library Flag Overrides), not from per-function CFLAGS.
+- Common game CFLAGS are `/O2 /Gd`. Use a library preset for shared defaults
+  and reserve per-function CFLAGS for exceptions (see §8).
 - While iterating on a single function, `--watch` (on `diff`, `prove`, or `match run`) re-runs on every
   file save, faster than re-typing the command. It never exits on its own: start it only when the
   user wants a live loop, and stop it when they are done. `rebrew match run --watch` is single-function only;
@@ -196,13 +197,9 @@ rebrew diagnose near src/bench/<file>.c --json
 rebrew prove src/bench/<file>.c --json
 ```
 
-`REGISTER (N% of delta)` verdicts are prime PROVEN candidates: prefer
-`rebrew prove --all` before more GA. `rebrew prove --all` excludes
-`--start-offset` and `--end-offset`. `--ceiling` and `--max-delta` require
-`--all`. Watch rejects `--json`. Full flags, EDX/`--watch-va` gotchas, and
-angr mechanics: `references/prove.md`. Needs the `[prove]` extra (angr); if
-missing, install it when dependency setup is authorized, otherwise report the
-requirement and continue byte-matching work (see the reference).
+A `REGISTER (N% of delta)` diagnosis suggests trying proof on the selected
+function. See [proof details](references/prove.md) for batch selection, modeled
+outputs, and installing the `[prove]` extra.
 
 ## 7. End-to-End Round-Trip
 
@@ -214,8 +211,7 @@ fallbacks, and `compile_drift` / `catalog_resolution_drift` triage live in
 
 ## 8. Library Flag Overrides
 
-A library subtree compiles as one unit, so its flags come from
-`rebrew-libraries.toml` instead of per-function CFLAGS:
+Use `rebrew-libraries.toml` to set shared defaults for a library subtree:
 
 ```bash
 rebrew library set src/bench/crt --preset msvcrt-static   # /O2 /Gd /MT

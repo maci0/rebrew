@@ -3,6 +3,10 @@
 - **Status**: Amended by [ADR-033](033-consolidated-source-evidence.md)
 - **Date**: 2026-10
 
+> ADR 033 moves source evidence into the format-3 function store, keeps the
+> data store at format 2, and provides explicit migration via
+> `source consolidate`. The decision below records the original policy.
+
 ## Context
 
 Inline identity blocks and partial metadata migration create two authorities for

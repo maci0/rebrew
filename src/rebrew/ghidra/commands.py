@@ -109,8 +109,7 @@ def build_bookmark_commands(
             continue
         va = e.get("va")
         status = str(e.get("status", ""))
-        # ``va is None``, not ``not va``: 16-bit targets legitimately place a
-        # function at VA 0 and its bookmark was silently dropped.
+        # Address zero is valid on 16-bit targets.
         if va is None or status not in _BOOKMARK_STATUSES:
             continue
         out.append(_bookmark_cmd(program_path, f"0x{va:08X}", status))
@@ -488,11 +487,8 @@ def pull_data(
                 continue
 
             request_id += 1
-            # A symbol that was asked for and cannot be turned into a row is a
-            # loss from the generated header, so it counts against the same
-            # tally the HTTP failures use and says which symbol it was.  Counted
-            # silently it produced a run that dropped 50 globals and still
-            # reported every one it wrote.
+            # Count and identify unrenderable symbols in the same tally as
+            # HTTP failures so the report reflects missing declarations.
             if not isinstance(data_info, dict):
                 failed += 1
                 console.print(

@@ -18,10 +18,6 @@ import (
 	jobs "github.com/relumea/rebrew/services/jobs"
 )
 
-// isLoopbackAddr reports whether addr binds a loopback interface only:
-//
-//	127.0.0.1:<port>, [::1]:<port>, localhost:<port>
-//
 // validateManagedUpstream mirrors compile_mediator.go NewCompileMediator's
 // upstream gate (https, or http to 127.0.0.1/::1, no path/query/fragment/
 // credentials) so a typo fails fast at startup, not at first compile.
@@ -36,6 +32,9 @@ func validateManagedUpstream(raw string) bool {
 	return u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "::1")
 }
 
+// isLoopbackAddr reports whether addr binds a loopback interface only:
+//
+//	127.0.0.1:<port>, [::1]:<port>, localhost:<port>
 func isLoopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -134,9 +133,8 @@ func main() {
 		addr = "127.0.0.1:8089"
 	}
 	log.Printf("server_starting addr=%q managed=%v", addr, os.Getenv("REBREW_MANAGED_RECOMPILE_URL") != "")
-	// Graceful shutdown on SIGTERM/SIGINT so Close() drains queued work
-	// instead of killing the process mid-receipt. Unix registers both;
-	// Windows only os.Interrupt (see shutdown_unix.go / shutdown_windows.go).
+	// Stop serving on SIGTERM or SIGINT on Unix, or os.Interrupt on Windows.
+	// Owner.Close cancels active work and waits for the workers.
 	sig := make(chan os.Signal, 1)
 	notifyShutdown(sig)
 	if err := serveJobs(h, addr, sig); err != nil {

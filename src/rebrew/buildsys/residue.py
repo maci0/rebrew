@@ -1,17 +1,10 @@
 """residue.py — how far is the build from byte identity, after postlink?
 
-Applies the postlink fixers to the linked image, diffs the result against
-the reference section by section, and attributes the remaining ``.text``
-bytes to the functions ``rebrew verify`` reports as not byte-matched.
-Read the result as the *remaining work*: everything outside ``.text`` is
-either produced by the link already or copied from the layout package, so
-a difference there means a pipeline bug, while the ``.text`` residue is
-the code that still has to be made to match.
-
-This is the linked truth that object scores (``rebrew test``'s
-``match_count``, ``rebrew diagnose probe``'s ``aligned``) only proxy — a size change
-anywhere moves every byte after it, so only this number decides whether a
-candidate lands.
+When a layout package is present, apply its postlink fixers in memory
+before comparing each section with the reference. With no package, warn
+and compare the unpatched image. In ``.text``, assign differences to spans
+beginning at unmatched functions and report leftover bytes separately.
+Section totals still expose differences outside ``.text``.
 
 Generalized from guild-rebrew's ``scripts/postlink_residual.py`` +
 ``scripts/residue_diff.py`` + ``scripts/linktest.sh`` (MSVC6/x86-32
@@ -151,8 +144,8 @@ def residue_report(
     built_text = np.frombuffer(built, dtype=np.uint8, count=n, offset=p_ptr)
     diffs: list[int] = np.flatnonzero(ref_text != built_text).tolist()
 
-    # Attribute trailing tables to their owner: extend each extent to the
-    # next function start (a body's jump table lives past its size).
+    # Extend each span to the next unmatched start so bytes after its body,
+    # such as a trailing jump table, can contribute to the attribution.
     ordered = sorted(bad, key=lambda row: row[0])
     starts = [lo for lo, _size, _name in ordered]
     extents: list[tuple[int, int, str]] = []
@@ -272,9 +265,8 @@ def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
     """Warning text for a ``map_coverage`` result, or None when it passes.
 
     *cover* is ``(operands_ok, operands_total, calls_ok, calls_total)``.  A
-    total of zero means the layout package carries no ``.text`` map entries,
-    so alignment was never measured: that is reported as unmeasured, not as
-    the 0.00% coverage a ratio over an empty denominator used to produce.
+    A total of zero means the layout package has no map entries, so the
+    alignment check reports coverage as unmeasured.
     """
     from rebrew.buildsys.postlink import MIN_LAYOUT_MAP_COVERAGE
 
@@ -315,7 +307,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Apply postlink fixers to BUILT and report the remaining byte residue."""
+    """Report remaining byte differences after applying any available postlink layout."""
     import json
 
     cfg = require_config(target=target, json_mode=json_output)

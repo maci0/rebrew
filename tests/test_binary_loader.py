@@ -198,7 +198,7 @@ class TestExtractBytesAtVa:
     def test_trim_padding_false_preserves_bytes(self, tmp_path: Path) -> None:
         """trim_padding=False returns exact bytes including trailing padding.
 
-        Regression test for Phase 1 fix: callers doing byte-level scoring
+        Callers doing byte-level scoring
         need exact fidelity, not trimmed output.
         """
         f = tmp_path / "test.bin"
@@ -897,7 +897,7 @@ def test_mz_code_size_clamped_to_truncated_file(tmp_path: Path) -> None:
 
 
 # -------------------------------------------------------------------------
-# LIEF logger silencing (round: tooling sweep)
+# LIEF logger silencing
 # -------------------------------------------------------------------------
 
 

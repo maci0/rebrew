@@ -8,7 +8,8 @@ inter-function gap classes, ``.reloc`` HIGHLOW density per 4K page, IAT slot
 order, export rows, the Rich-header toolchain guess, and the linker version
 plus key header flags.
 
-Output is JSON (default) or a human summary.  ``--output DIR`` additionally
+By default, print a human summary to stderr. Use ``--json`` for the
+machine-readable manifest. ``--output DIR`` additionally
 writes the committed text-map files (``sections.txt``, ``gaps.txt``,
 ``iat.txt``, ``exports.txt``) under ``DIR`` — conventionally
 ``layout/<target>/text-map/`` — mirroring the ``rebrew build layout`` package style

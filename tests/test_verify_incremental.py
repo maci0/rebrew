@@ -2455,8 +2455,7 @@ class TestCompareLogicHashMembership:
             rebrew.matcher.parsers.parse_obj_symbol_and_relocs.__code__.co_filename,
             rebrew.formats.binary_loader.extract_raw_bytes.__code__.co_filename,
         }
-        # Sanity: 6 distinct files (classify_compare_result and
-        # _extract_and_compare live in compiler/compile.py and compiler/result.py), all under src/.
+        # The named entry points cover six distinct source files.
         assert len(names) == 6
         assert all("rebrew" in n for n in names)
         covered = {entry[0] for entry in _package_source_fingerprint()}

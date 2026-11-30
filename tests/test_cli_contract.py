@@ -291,11 +291,8 @@ class TestSharedOptionHelp:
     def test_root_help_is_uniform(self) -> None:
         """``--root`` is the shared :data:`rebrew.cli.RootOption`, so one help string.
 
-        It used to be declared per command and drifted: ``verify``/``catalog``
-        documented the walk-up default they actually had, ``build-db`` and
-        ``dashboard`` said "Project root directory" and silently resolved the
-        current directory instead.  One constant keeps the help and the
-        behaviour tied to the same object.
+        Commands that accept it share help for the same project-root
+        resolution behavior.
         """
         from rebrew.cli import RootOption
 
@@ -409,11 +406,11 @@ class TestVersionFlag:
 
 class TestVerbosityFlags:
     def test_every_command_offers_verbosity_flags(self) -> None:
-        """`-v` / `-q` work after the subcommand, not only before it.
+        """Register `-v` and `-q` on each command so they work after its name.
 
-        The umbrella advertises both, but click parses a group's own options
-        only ahead of the subcommand name, so `rebrew diff -v` and the flat
-        `rebrew-diff -v` used to exit 2 with "No such option: --verbose".
+        Click only parses group-level options before the subcommand name.
+        Before injection, `rebrew diff -v` and the former `rebrew-diff -v`
+        entry point exited 2 with "No such option: --verbose".
         """
         missing: dict[str, list[str]] = {}
         for name, names in _component_option_names():
@@ -715,7 +712,7 @@ class TestScriptDispatch:
         )
 
     def test_load_config_is_not_imported_from_cli(self) -> None:
-        """``load_config`` is private to ``rebrew.config`` (AGENTS.md, CLI conventions).
+        """Import ``load_config`` from ``rebrew.config`` (AGENTS.md, CLI conventions).
 
         ``rebrew.cli`` imports it to serve ``require_config()``, which leaves
         the name importable from the wrong module; nothing should take it.

@@ -1,28 +1,12 @@
 """Read and write TOML coverage documents.
 
-The normalizers live in :mod:`rebrew.coverage.db`, which computed every value in
-pure Python even while it also held a SQLite writer that bound each value to a
-column.  This module imports those normalizers rather than restating them, so
-the document and the catalog snapshot cannot report different facts about the
-same in-process catalog dict: a second implementation of the cell clamp or the
-status sanitizer is exactly the drift this file exists to remove.
+The writer and live reader share the normalizers in :mod:`rebrew.coverage.db`.
+The document stores section geometry and cells. Readers derive section
+buckets, grouped cells, and summaries from those facts.
 
-Only facts are stored.  The retired SQLite writer materialized per-section
-buckets, the per-section cell JSON and the ``summary`` blob because a SQL reader
-wanted them cheaply; a TOML reader re-derives every one of them from ``sections``
-+ ``cells``, and a stored copy is a second place for the two writers to disagree.
-
-Two consequences of writing TOML are load-bearing and stated once here:
-
-* **TOML has no null.**  ``None`` is written as ``""``, so a reader cannot tell
-  a NULL column from an empty one.  Every NULL in this schema is an optional
-  field (``label``, ``parent_function``, a section's ``va``/``fileOffset``, a
-  function's ``size``/``similarity``), and every consumer of those fields
-  already treats missing and empty alike.
-* **A bare key belongs to the table above it.**  The bulk arrays are therefore
-  written BEFORE the first ``[table]`` header, so they land at the document top
-  level; written after ``[sections."…"]`` they would silently nest inside the
-  last section instead of beside it.
+Optional numeric fields use an empty string on disk because TOML has no null.
+Absent text also uses an empty string. The bulk arrays precede all table
+headers so they belong to the document root.
 """
 
 import contextlib
@@ -77,7 +61,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 #: What ``import *`` from this module means.  Everything else below is
-#: coverage_db's helper borrowed for reuse, not this module's to re-export.
+#: coverage.db's helper borrowed for reuse, not this module's to re-export.
 __all__ = [
     "BUCKET_OF_STATE",
     "Cell",
@@ -95,17 +79,10 @@ __all__ = [
     "write_coverage_toml",
 ]
 
-#: Schema version stamped as the top-level ``version``.  A previous file
-#: carrying anything else is not migrated: its history and verify rows are read
-#: by these key names, and a foreign layout would be guessed at rather than
-#: understood.  An unreadable or absent file is the same case (empty history),
-#: which is what replaces the retired writer's version-check / unlink / ``--force``
-#: dance — there is no sidecar to reset and no partial state to recover.
+#: Current document schema version. Only this version supplies retained history
+#: and verification rows.
 _TOML_VERSION = 1
-
-#: Pointer-size fallback for a global whose JSON carries a non-int or missing
-#: ``size``.  The retired SQLite writer used the same literal, so a document
-#: built before the move keeps the size it already reported.
+#: Byte-size fallback for a global with no usable size.
 _GLOBAL_DEFAULT_SIZE = 4
 
 #: Emitted as the file's first line.  No timestamp: a rebuild of unchanged
@@ -116,12 +93,8 @@ _HEADER = (
     "# Rebuilt wholesale on every run: edit the annotations, not this file.\n"
 )
 
-#: ``cells``/``functions``/``globals`` rows, as inline tables inside one array.
-#: Measured on this project: 100k inline-table rows in a single array parse in
-#: 0.81 s under ``tomllib``, against minutes for the array-of-tables
-#: (``[[cells]]``) form of the same 100k rows.  One row per line keeps the file
-#: diffable without giving that up — a newline between array elements costs
-#: nothing, an extra table header per row costs everything.
+#: Bulk rows use one inline table per line inside an array. This keeps the
+#: file diffable and avoids the parsing cost of a table header per row.
 _ROW_INDENT = "  "
 
 #: One normalized cell row, as the file stores it.  ``normalize_cell_row``
@@ -140,14 +113,10 @@ _CELL_COLUMNS: tuple[str, ...] = (
     "parent_function",
 )
 
-#: The retired SQLite writer's ``cells`` column list, less ``target``: the
-#: file's row shape is the shape that writer produced, so an old document and
-#: a new one diff against each other instead of being trusted.
+#: Section fields in serialized order.
 _SECTION_COLUMNS: tuple[str, ...] = ("va", "size", "fileOffset", "unitBytes", "columns")
 
-#: The retired SQLite schema's ``functions`` columns, less ``target``, in
-#: INSERT order.  The list is the parity contract: a column the old database
-#: wrote and this file omits shows up as a missing key, not as a silent omission.
+#: Function fields in serialized order.
 _FUNCTION_COLUMNS: tuple[str, ...] = (
     "va",
     "name",
@@ -176,7 +145,7 @@ _FUNCTION_COLUMNS: tuple[str, ...] = (
     "updated_at",
 )
 
-#: The retired SQLite schema's ``globals`` columns, less ``target``.
+#: Global fields in serialized order.
 _GLOBAL_COLUMNS: tuple[str, ...] = (
     "va",
     "name",
@@ -192,19 +161,13 @@ _GLOBAL_COLUMNS: tuple[str, ...] = (
     "backing",
 )
 
-#: Columns the retired writer stored as a JSON *string* and this file stores as
-#: the real TOML value.  They are decoded, not re-derived from ``data``: the
-#: normalizer already decided what the field holds (a non-list ``functions``
-#: becomes ``[]``, a missing ``size_by_tool`` becomes ``{}``), so decoding the
-#: stored spelling is what keeps the two writers from disagreeing.
+#: Positional normalizers encode these fields as JSON strings. Decode them
+#: to native TOML values before writing.
 _JSON_COLUMNS: frozenset[str] = frozenset(
     {"functions", "files", "detected_by", "size_by_tool", "owners", "referenced_in", "declared_in"}
 )
 
-#: The retired SQLite schema's ``verify_results`` columns, less ``target``, in
-#: INSERT order — which is also the order
-#: :func:`rebrew.coverage.db.import_verify_rows` returns its rows in, so the two
-#: are one list read from both ends.
+#: Verification fields in the order returned by import_verify_rows.
 _VERIFY_RESULTS_COLUMNS: tuple[str, ...] = (
     "va",
     "verified_at",
@@ -233,21 +196,11 @@ _BARE_KEY_CACHE_MAX = 4096
 def _string(value: str) -> str:
     """Render a TOML basic string.
 
-    ``json.dumps`` with the default ``ensure_ascii=True`` is a TOML basic
-    string: its escapes (``\\"``, ``\\\\``, ``\\b``, ``\\f``, ``\\n``, ``\\r``,
-    ``\\t``, ``\\uXXXX``) are exactly TOML's, and every remaining code point
-    either passes through or is escaped to one.  A dedicated escaper would be a
-    second, separately-tested answer to the same question.
-
-    :func:`rebrew.utils.toml_safe` runs first because JSON escapes a lone
-    surrogate (U+DC80-U+DCFF, what ``read_compile_source`` yields for a
-    cp1252 or Shift-JIS byte) as ``\\udc80``, which TOML has no escape for:
-    the document is written and then rejected by every reader, losing the whole
-    coverage file rather than the one bad name.
+    Use JSON quoting for common TOML-compatible escapes. The default ASCII
+    encoding emits surrogate pairs for non-BMP text, which TOML rejects.
+    toml_safe removes invalid input characters before quoting.
     """
-    # Printable ASCII with no quote or backslash is exactly json.dumps, and
-    # it cannot be a lone surrogate. Empty fields are the common row.
-    # 8000 function rows: 188 ms → 105 ms.
+    # Printable ASCII without quotes or backslashes needs no escaping.
     if not value:
         return '""'
     for ch in value:
@@ -310,9 +263,7 @@ def _kv_block(key: str, rows: Sequence[Any]) -> list[str]:
 def _rows_from(columns: tuple[str, ...], row: tuple[Any, ...]) -> dict[str, Any]:
     """Name a positional row's values after *columns*, decoding JSON columns.
 
-    ``row`` is one entry of the list the retired SQLite writer handed
-    ``executemany``; its first element (``target``) is dropped because the file
-    is per-target.
+    Drop the leading target value because the document already identifies it.
     """
     out = dict(zip(columns, row[1:], strict=True))
     for name in _JSON_COLUMNS:
@@ -327,19 +278,14 @@ def _row_va(row: tuple[Any, ...]) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Row builders — the field mapping the SQLite writer used, field for field
+# Row builders
 # ---------------------------------------------------------------------------
 
 
 def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]]:
     """Build the ``functions`` rows, skipping rows with no parseable VA.
 
-    Field-for-field the row the retired SQLite writer inserted, so a document
-    written before the move reads the same as one written after it.  The clamps
-    exist because that writer's CHECK constraints rejected a whole rebuild on
-    one stray negative or bool; a text file has no CHECKs, so they are kept to
-    hold the two spellings of the same catalog value together rather than
-    because the TOML needs them.
+    Normalize field types and ranges before serializing rows.
     """
     rows: list[tuple[Any, ...]] = []
     bad_va = 0
@@ -427,8 +373,7 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
 def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]]:
     """Build the ``globals`` rows, skipping rows with no parseable VA.
 
-    Field-for-field the row the retired SQLite writer inserted; see
-    :func:`_function_rows` for why the clamps stay.
+    Normalize field types and ranges before serializing rows.
     """
     rows: list[tuple[Any, ...]] = []
     bad_va = 0
@@ -483,8 +428,7 @@ def _section_document(target_name: str, sec_name: str, sec: dict[str, Any]) -> d
         clamp_nonneg_int(sec.get("va")),
         clamp_nonneg_int(sec.get("size")),
         clamp_nonneg_int(sec.get("fileOffset")),
-        # The same fallback the sections row uses: a hand-edited 0 aborts the
-        # SQLite rebuild and renders a zero-width grid here.
+        # Use the default geometry when an input would produce a zero-width grid.
         positive_int_or(sec.get("unitBytes"), DEFAULT_GRID_GEOMETRY),
         positive_int_or(sec.get("columns"), DEFAULT_GRID_GEOMETRY),
     )
@@ -523,11 +467,8 @@ def _merge_history(
 ) -> list[dict[str, Any]]:
     """Carry previous history forward and append this build's status deltas.
 
-    The old writer snapshotted the statuses already stored, appended one row
-    per change, and kept the newest ``HISTORY_RETENTION`` per target.  Here
-    the previous file's ``functions`` array is that snapshot and its ``history``
-    array is the table, so the same three steps give the same answer without a
-    transaction.
+    Compare the previous function statuses with the current rows and keep
+    the most recent HISTORY_RETENTION transitions.
 
     *now* fixes the ``changed_at`` of the rows this build appends, so a replay
     of the same scan writes the same history.
@@ -608,11 +549,8 @@ def _measurement(value: Any) -> Any:
 def previous_measurements(previous: dict[str, Any]) -> dict[int, tuple[Any, ...]]:
     """The previous document's ``verify_results`` as :func:`import_verify_rows` wants them.
 
-    The retired SQLite writer read the same mapping from its own query over
-    ``verify_results`` — each VA's five measurement fields beside the stamp it
-    was measured at — because a row whose measurements did not move keeps its
-    earlier ``verified_at``.  A TOML file holds both facts in its
-    ``verify_results`` rows, so the mapping is rebuilt here instead of queried.
+    Map each VA to its measurement fields and timestamp so an unchanged
+    measurement keeps its original verified_at value.
     """
     measured: dict[int, tuple[Any, ...]] = {}
     rows = previous.get("verify_results")
@@ -659,13 +597,8 @@ def _read_previous(path: Path) -> dict[str, Any]:
         return {}
 
 
-#: Thread lock per target name (``target -> [Lock, refcount]``); cross-process
-#: half is the ``flock`` in
-#: :func:`_coverage_write_lock`.  Both dashboards regenerate from WSGI worker
-#: threads, so an in-process lock is not optional.  The entry is refcounted
-#: so the map stays bounded by the live project: a lock per distinct target
-#: name ever written would pin one ``Lock`` object per name for the life of a
-#: long-lived dashboard/verify process, long after that target left the tree.
+#: Per-target thread locks complement the file lock in _coverage_write_lock.
+#: Refcounts discard entries when the final writer releases them.
 _COVERAGE_WRITE_LOCKS: dict[str, list[Any]] = {}
 _COVERAGE_WRITE_LOCKS_LOCK = threading.Lock()
 
@@ -674,11 +607,8 @@ _COVERAGE_WRITE_LOCKS_LOCK = threading.Lock()
 def _coverage_write_lock(root_dir: Path, target_name: str) -> Iterator[None]:
     """Hold the coverage read-modify-write lock for *target_name*.
 
-    Same discipline as :func:`rebrew.verify.cache._verify_cache_write_lock`: a
-    thread lock plus an advisory ``flock`` sidecar, so an in-process dashboard
-    regen and a second process's ``coverage export`` cannot interleave.  The sidecar
-    lives under ``.rebrew/`` beside the verify cache's rather than in ``db/``,
-    which holds the delivered documents and nothing else.
+    Serialize exports in this process and across processes with a thread
+    lock and an advisory flock sidecar. The sidecar lives under .rebrew/.
 
     Separate from the metadata write lock: the coverage document is derived
     output, rewritten whole from the catalog, and shares no file with
@@ -911,23 +841,15 @@ def write_coverage_toml(
 # Reader — the one snapshot type both dashboards import
 # ---------------------------------------------------------------------------
 #
-# The dashboards used to read ``coverage.db`` inside a read transaction, so a
-# page never paired one build's cells with the next build's functions.  A frozen
-# snapshot is that property in the type system: every collection is a tuple or a
-# ``MappingProxyType``, so a caller cannot edit the value it was handed and the
-# next caller sees the same thing.  Every aggregate the writer does not store
-# (per-section buckets, byte coverage, the by-VA index) is computed here once,
-# at load, and never by a consumer.
+# Immutable snapshots keep all collections from one build together.
+# Section buckets, byte coverage and indexes are derived once at load.
 
 
 class CoverageTomlError(RebrewError):
     """A coverage TOML document is missing, malformed, or of another version."""
 
 
-#: The one cell state a section's byte coverage excludes.  This is not a new
-#: definition: it is recoverage's ``server.SECTION_STATS_SQL``
-#: (``CASE WHEN state != 'none'``) and ``potato``'s, restated here because the
-#: sentence has to survive the move off SQLite.
+#: Cell state excluded from covered section bytes.
 _UNCOVERED_CELL_STATE = "none"
 
 #: Filename shape ``write_coverage_toml`` writes and this reader globs for.
@@ -939,10 +861,7 @@ _FILENAME_SUFFIX = ".toml"
 class Cell:
     """One ``cells`` row.
 
-    ``label`` and ``parent_function`` are the two optional columns the retired
-    schema allowed NULL; TOML spells NULL ``""``, so the reader hands back the
-    empty string it stores rather than inventing a distinction the file cannot
-    carry.
+    Optional label and parent_function fields use the empty string.
     """
 
     start: int
@@ -974,10 +893,7 @@ class Section:
     size: int
     #: File offset of the section's raw data, ``None`` when the catalog had
     #: none (``""`` in the file).  A ``.bss`` is uninitialised and has no file
-    #: offset at all; the SQLite row stored NULL for it, and reading that NULL
-    #: back as 0 is what let ``/asm`` and ``/bytes`` serve real bytes from the
-    #: start of the file for a section that has none.  Absent and 0 are
-    #: different answers here, so the file's `""` is not collapsed to 0.
+    #: offset. Preserve the distinction between an absent offset and offset 0.
     file_offset: int | None
     unit_bytes: int
     columns: int
@@ -1009,12 +925,7 @@ class Section:
         object.__setattr__(self, "bucket_counts", MappingProxyType(_bucket_counts(self.cells)))
 
 
-#: What :func:`_bucket_counts` collapses each stored state into.  The database
-#: computed these with recoverage's ``server.SECTION_STATS_SQL`` CASE sums; this
-#: is that SELECT's rule, restated once because both dashboards serve the counts
-#: and a second copy would be a second answer.  ``verified`` is an exact match,
-#: ``near_matching`` is the near-match bucket, and a state with no name of its
-#: own lands in ``other``.
+#: Mapping from cell states to display buckets. Unmapped states land in other.
 BUCKET_OF_STATE: Mapping[str, str] = MappingProxyType(
     {
         "exact": "exact",
@@ -1055,8 +966,7 @@ def _bucket_counts(cells: tuple[Cell, ...]) -> dict[str, int]:
     ``other`` is what makes ``total_cells`` equal the sum of the counted
     buckets: rebrew stores verdict states the named buckets do not cover
     (``compile_error``, ``unknown``, the data drift/unchecked verdicts), and a
-    section holding one of those undercounts without it.  The database computed
-    the same number in SQL, so this is that expression rather than a new rule.
+    a section holding one of those would undercount without it.
     """
     counts = dict.fromkeys(_BUCKET_KEYS, 0)
     counts["total_cells"] = len(cells)
@@ -1073,13 +983,8 @@ class Function:
     class and that tuple are the same list twice: ``tuple(Function.__slots__) ==
     _FUNCTION_COLUMNS`` is asserted by the tests, which makes a column added,
     dropped or renamed in the writer a reader failure instead of a silent
-    omission.  A Python-style rename would be a third spelling of the schema to
-    keep in step with the writer's and the retired schema's.
-
-    ``None`` marks a column the retired schema allowed NULL where NULL means
-    something the empty string cannot say: an unknown size is not size 0.  Text
-    columns keep ``""``, which is what the writer stores and what every consumer
-    of those fields already treats as absent.
+    omission. Unknown numeric values use None. Absent text uses an empty
+    string.
     """
 
     va: int
@@ -1089,9 +994,7 @@ class Function:
     fileOffset: int | None
     status: str
     module: str
-    #: The retired writer stored this column without normalizing it, so a
-    #: catalog may hand it a string or a list; the reader passes through
-    #: whatever was written (frozen) rather than picking one of the two shapes.
+    #: Preserve the input shape: either a string or an immutable sequence.
     cflags: Any
     symbol: str
     markerType: str
@@ -1132,7 +1035,7 @@ class Global:
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class CoverageSnapshot:
-    """One target's coverage document, immutable and fully derived.
+    """Immutable coverage facts and derived indexes for one target.
 
     ``function_stats`` is read, never recomputed: ``total``, ``covered_bytes``,
     ``matched_bytes`` and ``by_status`` are the numbers
@@ -1145,9 +1048,7 @@ class CoverageSnapshot:
     version: int
     sections: Mapping[str, Section]
     functions: tuple[Function, ...]
-    #: The globals table has no matching index here: nothing reads globals by VA
-    #: at request rate (the batch lookup walks 346 rows).  Add one when a caller
-    #: measures that it needs it.
+    #: Globals are accessed in VA order through the ordered rows below.
     globals: tuple[Global, ...]
     verify_results: tuple[Mapping[str, Any], ...]
     history: tuple[Mapping[str, Any], ...]
@@ -1218,9 +1119,7 @@ def _str_tuple(value: Any) -> tuple[str, ...]:
 def _freeze(value: Any) -> Any:
     """Recursively turn a parsed TOML value into an immutable one.
 
-    A nested ``by_status`` dict left mutable would be a hole in the snapshot: one
-    caller's edit would show up in the next caller's read, which is the
-    guarantee the SQLite read transaction used to give.
+    Freeze nested values so one caller cannot change a later caller's view.
     """
     if isinstance(value, dict):
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})
@@ -1330,9 +1229,7 @@ def _derive_function_stats(
 
     It is derived rather than stored because it is a pure function of the rows
     already in the file, and a stored copy is a second thing to keep in step on
-    every rebuild.  A stored copy costs a query to read; here it costs one pass
-    over 600 rows at load.  The two count maps are sorted, so a rebuild that
-    writes the same rows in a different order cannot change the value.
+    rebuild. Sort the count maps for deterministic output.
     """
     rows = [f for f in functions if f.markerType in FUNCTION_KINDS]
     starts = sorted(f.va for f in rows)
@@ -1438,18 +1335,8 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
 
 
 # Memoized directory scan: directory -> ((name, mtime_ns, size, ino, ctime_ns), ...), snapshots.
-# The key is every input the answer has — the directory and the stat of every
-# file in it — so a rebuilt file, an added target and a removed one all
-# invalidate.  load_all_coverage runs on the request path and re-reading and
-# re-parsing a 1.25 MB document per request is pure waste; one stat per
-# candidate file replaces it.
-#
-# One slot for the whole process is not enough.  A second directory's scan
-# used to replace the only entry, and the next request for the first directory
-# returned that second scan's mapping until its own parse finished — a
-# dashboard or a test runner that opens two projects in one process served one
-# project's targets as the other's.  The bound is the number of directories
-# kept, oldest evicted; identity reuse still holds inside one directory.
+# File identity invalidates the cache when a document changes, is added or
+# is removed. Entries are scoped by directory to avoid mixing projects.
 #
 # Callers use the returned object's identity as their own cache key, so an
 # unchanged directory returns THE SAME snapshots, not equal copies.  The
@@ -1471,10 +1358,8 @@ _ALL_CACHE: LRUCache[_CoverageKey, dict[str, CoverageSnapshot]] = LRUCache(maxsi
 #: target tree.  Waiters block on the leader's event and then take the
 #: published snapshots, so one scan serves the burst.
 _ALL_INFLIGHT: dict[_CoverageKey, threading.Event] = {}
-#: Bound on a singleflight wait in :func:`load_all_coverage_from`.  A directory
-#: scan is fast and local; waiting without a deadline parks a dashboard
-#: request thread forever if the leader thread dies before setting its
-#: event.  On timeout the waiter loops and may become the next leader.
+#: Bound each wait before rechecking the cache. A waiter keeps waiting on
+#: the same scan while its claim remains registered.
 _ALL_WAIT_TIMEOUT_S = 30.0
 
 
@@ -1498,9 +1383,7 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     without a visible mtime/size change: inode catches a same-size rename-over
     inside one mtime tick (a ``cp -p`` restore, a git checkout of a restored
     file, a coarse-timestamp filesystem), and change time catches an in-place
-    rewrite that restores the old mtime.  This matches every other per-file
-    memo in the tree (``verify_hash._SOURCE_MEMO``, ``metadata.document``,
-    ``utils.read_source_text``).
+    rewrite that restores the old mtime.
     """
     for _ in range(3):
         try:
@@ -1546,7 +1429,7 @@ def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
     """Read every valid portable snapshot from an explicit directory.
 
     Unreadable documents are logged and skipped. Unchanged directories reuse
-    the same immutable snapshots; normal project readers use coverage_project.
+    the same immutable snapshots. Live project readers use rebrew.coverage.project.
     Concurrent misses for one directory scan it once and share the result.
     """
     db_directory = Path(db_directory)

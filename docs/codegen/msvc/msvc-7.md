@@ -115,7 +115,7 @@ reciprocal division shifts `edx` before moving the result to `eax`.
     bare `jmp [fp]` from VC 7.0 on (VC 2.0–6.0: `call [fp]; add
     esp,4; ret`).  Verified in probe8 (`indirect`).
   - **static-helper inlining at /O2**: small static helpers called
-    once/twice/in a loop are inlined from VC 7.0 on (11–12B callers);
+    once/twice/in a loop are inlined from VC 7.0 on;
     VC 2.0–6.0 keep the call at both /O2 and /O1.  Verified in probe12
     (`f1`/`f2`/`fl`).
   - (Not unique: `imul eax,eax,7` for `x*7`; Watcom shares it; the
@@ -202,8 +202,6 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 - **Probe17 allocator/conventions**: `-1` register form (`83 c8 ff` + `a3`); zero in EAX; 7.0+ inline the 12-byte sret construction (direct register stores).  See RULES.md A8/B5.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (7.0)**: zero-extend becomes `movzx` in every form; C24 uses `sete`+`neg` (register compare); constant-memset 36B unrolls to dword stores, and **7.0 SP1 still emits `rep stosd`** (a J1 SP-difference).  See RULES.md C23/C24/E14/J1.
@@ -238,13 +236,6 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 - **Probe28 (7.0)**: mirrors 6.0 (fadd const, setcc encodings, setne+dec).  See RULES.md D10/C33.
 
-
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:7.0-win32` (`msvc700_{O1,O2}.obj`);
-smoke `msvc-7.0-rtm/t.obj` and `msvc-7.0-sp1/t.obj`.  Census: `lea esp,[esp]`
-= 3 at /O2 (0 for every VC ≤6.0 probe), `8b ff` = 2 (operand noise;
-see [msvc-6.md](msvc-6.md) for the padding caveat).
 ## Probe29: round-29 era markers (7.0)
 
 - **7.0 opens the movzx era**: `bitf_get` `movzx eax,byte ptr [mem]`
@@ -256,6 +247,7 @@ see [msvc-6.md](msvc-6.md) for the padding caveat).
   eax,N; mov ecx,eax; shr ecx,31; add eax,ecx` vs RTM's `sar edx`),
   `fpcmp_eq0` swaps FP operand order; 4 new shapes join the known
   SP1-difference set.  See RULES.md.
+
 ## Probe30: round-30 era markers (7.0)
 
 - **7.0 opens the inline-strlen era** (E26: `8d 50 01 8a 08 40 84 c9
@@ -267,3 +259,12 @@ see [msvc-6.md](msvc-6.md) for the padding caveat).
   diffs** (C41/C44): div3/5/6/9 magic-tail register-role swaps +
   **mul17 `imul eax,eax,17` (`6b c0 11`) where RTM does `shl 4; add`**.
   See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:7.0-win32` (`msvc700_{O1,O2}.obj`);
+smoke `msvc-7.0-rtm/t.obj` and `msvc-7.0-sp1/t.obj`.  Census: `lea esp,[esp]`
+= 3 at /O2 (0 for every VC ≤6.0 probe), `8b ff` = 2 (operand noise;
+see [msvc-6.md](msvc-6.md) for the padding caveat).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

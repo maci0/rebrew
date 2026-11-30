@@ -22,12 +22,10 @@ file version, and original filename.  A value the image does not carry is
 read at all is ``null``; a directory that is genuinely absent is an empty
 list).
 
-ELF and Mach-O inputs return the identity block they share with PE plus a
-note that the PE-only fields are unavailable, rather than an error.  Every
-LIEF attribute access is guarded, since LIEF's Python API moves between
-versions: an unavailable attribute is omitted from the payload instead of
-crashing the command.  The payload carries no timestamp of the run, so two
-runs over the same binary produce identical output.
+ELF and Mach-O reports carry shared identity fields. NE adds segment, entry,
+import and resource facts. Plain DOS MZ reports DOS header identity. LIEF
+attributes that the installed version does not expose are omitted. The
+payload excludes the time of the run.
 
 Usage:
     rebrew binary pe [binary] [--json] [--target NAME]
@@ -282,11 +280,10 @@ def _flag(value: Any) -> bool:
 def pe_info(path: str | Path) -> dict[str, object]:
     """Metadata payload for the binary at *path*.
 
-    Dispatches on the container format: PE gets the full header/section/
-    security/debug/Rich dump; ELF and Mach-O get the shared identity block
-    plus a note that the PE-only fields are unavailable.  Raises
-    ``FileNotFoundError`` for a missing path and ``ValueError`` for an
-    unparseable or unsupported file.
+    PE gets the full header report, ELF and Mach-O get shared identity,
+    NE gets segmented layout and imports, and DOS MZ gets DOS identity.
+    A missing path raises ``FileNotFoundError``. An unparseable or unsupported
+    file raises ``ValueError``.
     """
     target = Path(path)
     if not target.exists():
@@ -1331,8 +1328,7 @@ app = typer.Typer(
         "  rebrew binary pe  # Dump the project's target binary\n\n"
         "  rebrew binary pe game.exe  # Dump a specific binary\n\n"
         "  rebrew binary pe game.exe --json  # Machine-readable payload\n\n"
-        "[dim]ELF and Mach-O inputs report the shared identity fields and a "
-        "note that the PE-only metadata is unavailable.[/dim]"
+        "[dim]Also reports identity for ELF, Mach-O, NE and DOS MZ inputs.[/dim]"
     ),
 )
 

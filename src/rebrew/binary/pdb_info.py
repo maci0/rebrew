@@ -1,14 +1,10 @@
 """rebrew binary pdb show — extract compiler version, flags, and function names from a PDB.
 
-When a target binary ships a sibling ``.pdb``, the PDB's debug info is the
-most authoritative offline source of the *exact* build configuration:
+A sibling PDB can provide compiler versions and flag evidence:
 
-- ``S_COMPILE3`` record — compiler frontend/backend versions and the record's
-  ``flags`` field.  llvm-pdbutil prints that field as *symbolic* switches
-  (``none``, or ``sdl | pgo | ltcg``) — it is a CodeView bitmask
-  (``CompileSym3Flags``), not a command line; only tokens that look like
-  compiler options (``/O1``, ``-MT``) count as CFLAGS candidates, and
-  ``rebrew binary pdb import-cflags`` refuses to write a symbolic switch list into the config.
+- ``S_COMPILE3`` records carry frontend/backend versions and a CodeView
+  bitmask such as ``sdl | pgo | ltcg``. The importer accepts only
+  option-looking tokens (for example ``/O1`` or ``-MT``) as CFLAGS candidates.
 - ``S_GPROC32``/``S_LPROC32`` records — function names (and best-effort
   addresses/sizes) for the discovery inventory.
 - module list — a ``.zig-cache`` path identifies a Zig build.
@@ -21,7 +17,7 @@ both are handled gracefully (reported as unsupported, never an exception).
 Usage::
 
     rebrew binary pdb show original/game.exe
-    rebrew binary pdb import-cflags game.exe # set [compiler] cflags from S_COMPILE3
+    rebrew binary pdb import-cflags game.exe # import candidate flags into project config
 """
 
 from __future__ import annotations
@@ -47,7 +43,7 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Report compiler version, flags, names\n"
     "  rebrew binary pdb show original/game.exe\n\n"
-    "  # Record the flags in the metadata\n"
+    "  # Import candidate flags into the project configuration\n"
     "  rebrew binary pdb import-cflags original/game.exe\n\n"
     "  # Plan the write, change nothing\n"
     "  rebrew binary pdb import-cflags game.exe --dry-run --json\n"
@@ -167,7 +163,7 @@ def show(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary pdb import-cflags original/game.exe --dry-run --json\n\n"
-        "Previews verified PDB command-line flags before recording them in function metadata."
+        "Preview candidate flags before writing [compiler].cflags in rebrew-project.toml."
     ),
 )
 def import_cflags(
@@ -178,7 +174,7 @@ def import_cflags(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Import verified command-line flags from PDB evidence."""
+    """Import candidate command-line flags from PDB evidence."""
     inspect_pdb(binary=binary, dry_run=dry_run, json_output=json_output, write_cflags=True)
 
 

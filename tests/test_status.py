@@ -204,7 +204,7 @@ class TestCollectStatus:
         ]
         (src / "function_structure.json").write_text(json.dumps(funcs), encoding="utf-8")
 
-        # SIZE/CFLAGS stay inline; STATUS lives in rebrew-functions.toml
+        # Source anchors bind addresses. Metadata fields live in rebrew-functions.toml.
         write_source(
             src / "func_a.c",
             "/* ADDRESS: TEST 0x1000 */\nvoid func_a(void) {}\n",

@@ -1,0 +1,246 @@
+route	outcome	scenario	invocation	exit	retired_user_instructions	task_clock_ms
+rebrew	group help	group	rebrew --help	0	2115382343	295.43
+rebrew binary	group help	group	rebrew binary --help	0	1038983491	178.01
+rebrew binary analyze	completed	Guild default target	rebrew binary analyze --json	0	326969539144	29807.99
+rebrew binary asm	group help	group	rebrew binary asm --help	0	896290285	138.12
+rebrew binary asm batch	completed	Guild default target	rebrew binary asm batch --dry-run --json	0	139714820737	16085.21
+rebrew binary asm show	completed	Guild default target	rebrew binary asm show 0x00401000 --dry-run --json	0	16568165372	2300.06
+rebrew binary crypto	completed	Guild default target	rebrew binary crypto --json	0	16580218010	2143.80
+rebrew binary extract	group help	group	rebrew binary extract --help	0	879393237	160.50
+rebrew binary extract batch	completed	Guild default target	rebrew binary extract batch 1 --dry-run --json	0	140955502230	15556.85
+rebrew binary extract list	completed	Guild default target	rebrew binary extract list --json	0	139026295044	14318.10
+rebrew binary extract show	completed	Guild default target	rebrew binary extract show 0x00401000 --dry-run --json	0	14586995648	1530.74
+rebrew binary fingerprints	completed	Guild default target	rebrew binary fingerprints --json	0	16772993594	2005.14
+rebrew binary forms	completed	Guild default target	rebrew binary forms --json	0	14321254783	1717.38
+rebrew binary function	completed	Guild default target	rebrew binary function 0x00401000 --json	0	187053070186	19916.29
+rebrew binary functions	completed	Guild default target	rebrew binary functions --json	0	631838054067	49826.32
+rebrew binary imports	group help	group	rebrew binary imports --help	0	877193159	252.15
+rebrew binary imports list	completed	Guild default target	rebrew binary imports list --json	0	16356025334	2812.02
+rebrew binary imports mark	completed	Guild default target	rebrew binary imports mark --rebind-retired --dry-run	0	124847424228	17241.12
+rebrew binary ne-compare	refused or failed	PE input format rejection	rebrew binary ne-compare original/Europa1400Gold_TL.exe --original original/Europa1400Gold_TL.exe --json	2	852719254	227.29
+rebrew binary pdb	group help	group	rebrew binary pdb --help	0	880929779	267.15
+rebrew binary pdb import-cflags	refused or failed	Guild default target	rebrew binary pdb import-cflags original/Europa1400Gold_TL.exe --dry-run --json	2	845742734	262.09
+rebrew binary pdb show	refused or failed	Guild default target	rebrew binary pdb show original/Europa1400Gold_TL.exe --json	2	845821203	234.80
+rebrew binary pe	completed	Guild default target	rebrew binary pe --json	0	16152280339	2547.97
+rebrew binary relocs	completed	Guild default target	rebrew binary relocs --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --link-map build/consolidation-baseline-pp/Europa1400Gold_TL.map --json	0	17617669810	2646.94
+rebrew binary repair-extents	completed	Guild default target	rebrew binary repair-extents 0x00401000=52 --reason benchmark --dry-run --json	0	16298908754	2206.66
+rebrew binary resource	group help	group	rebrew binary resource --help	0	873601042	224.11
+rebrew binary resource compare	exit 1	Guild default target	rebrew binary resource compare build/consolidation-baseline-pp/Europa1400Gold_TL.exe original/Europa1400Gold_TL.exe --json	1	2700490846	487.21
+rebrew binary resource extract	completed	Guild default target	rebrew binary resource extract original/Europa1400Gold_TL.exe --json	0	2694115415	448.57
+rebrew binary score	completed	Guild default target	rebrew binary score --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	0	16596256771	2127.73
+rebrew binary strings	completed	Guild default target	rebrew binary strings --json	0	16406113583	2314.15
+rebrew binary switches	completed	Guild default target	rebrew binary switches 0x00401000 --json	0	16237681554	2249.59
+rebrew binary unpack-lzexe	refused or failed	PE input format rejection	rebrew binary unpack-lzexe original/Europa1400Gold_TL.exe --output /tmp/game-unpacked.exe --json	2	840078022	205.15
+rebrew binary xrefs	completed	Guild default target	rebrew binary xrefs 0x00401000 --json	0	110696268231	10889.08
+rebrew binsync	group help	group	rebrew binsync --help	0	921321050	207.82
+rebrew binsync diff	exit 1	Guild default target	rebrew binsync diff binsync-goldtl --json	1	447764226902	49482.26
+rebrew binsync export	completed	Guild default target	rebrew binsync export /tmp/state --dry-run --json	0	434635108760	46688.75
+rebrew binsync import	exit 1	Guild default target	rebrew binsync import binsync-goldtl --dry-run --json	1	833535804234	72679.46
+rebrew binsync init	completed	Guild default target	rebrew binsync init /tmp/new-state --dry-run --json	0	14391342619	1912.77
+rebrew binsync overlay	completed	extended CPU budget on Guild default target	rebrew binsync overlay binsync-goldtl --from Europa1400Gold.exe --dry-run --json	0	1913854162307	205032.35
+rebrew binsync pull	exit 1	extended CPU budget on Guild default target	rebrew binsync pull binsync-goldtl --dry-run --json	1	830925303582	121713.11
+rebrew binsync push	completed	Guild default target	rebrew binsync push binsync-goldtl --no-git --dry-run --json	0	450000463516	40472.47
+rebrew binsync summary	completed	extended CPU budget on Guild default target	rebrew binsync summary binsync-goldtl --json	0	1105661535654	138445.16
+rebrew blocker	group help	group	rebrew blocker --help	0	880624732	197.96
+rebrew blocker clear	completed	Guild default target	rebrew blocker clear 0x00401000 --dry-run --json	0	14316757786	1402.50
+rebrew blocker set	completed	Guild default target	rebrew blocker set 0x00401000 layout --dry-run --json	0	14318455869	1298.46
+rebrew blocker show	completed	Guild default target	rebrew blocker show 0x00401000 --json	0	17552917385	1693.65
+rebrew build	group help	group	rebrew build --help	0	1060932226	173.93
+rebrew build anchors	completed	Guild default target	rebrew build anchors --dry-run --json	0	122190630206	9678.30
+rebrew build calibrate-bss	refused or failed	Guild default target	rebrew build calibrate-bss --stub stubs/goldtl/link_scaffold.c --dry-run --json	2	897099921	131.23
+rebrew build check	completed	Guild default target	rebrew build check --json	0	865231266	129.93
+rebrew build check-data-placement	exit 1	Guild default target	rebrew build check-data-placement --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	1	18081135986	1934.44
+rebrew build check-exports	completed	Guild default target	rebrew build check-exports build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	0	16119474310	1544.28
+rebrew build check-text-placement	exit 1	Guild default target	rebrew build check-text-placement --built build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	1	125132074684	11386.76
+rebrew build check-tu-data	completed	Guild default target	rebrew build check-tu-data --link-map build/consolidation-baseline-pp/Europa1400Gold_TL.map --json	0	15249308094	1539.60
+rebrew build cmake-flags	completed	Guild default target	rebrew build cmake-flags --dry-run --json	0	136937565078	12672.72
+rebrew build cmake-sources	completed	Guild default target	rebrew build cmake-sources --dry-run --json	0	134175340872	11500.42
+rebrew build cmake-toolchain	completed	Guild default target	rebrew build cmake-toolchain --dry-run --json	0	14309124923	1458.42
+rebrew build delphi	refused or failed	bundled zlib Pascal source	rebrew build delphi references/zlib-1.1.3/contrib/delphi2/zlib.pas --json	2	14306991787	2707.98
+rebrew build driver	refused or failed	Guild default target	rebrew build driver cl -- '/?'	2	996323267	179.43
+rebrew build layout	completed	Guild default target	rebrew build layout --dry-run --json	0	16738229632	1991.84
+rebrew build layout-map	completed	Guild default target	rebrew build layout-map --json	0	22258618635	2502.60
+rebrew build link-order	completed	Guild default target	rebrew build link-order --dry-run --json	0	126563637593	10778.47
+rebrew build link-stubs	completed	Guild default target	rebrew build link-stubs --dry-run --json	0	1623250911	301.31
+rebrew build objdiff-driver	refused or failed	Guild source compile	rebrew build objdiff-driver Europa1400Gold_TL.exe build/objdiff/current/Develop/Units/vfs/vfs_CalcCrc32.c.o --json	2	18304685804	1607.43
+rebrew build order-sources	completed	Guild default target	rebrew build order-sources src/Develop/Units/vfs/vfs_CalcCrc32.c --json	0	18314980017	2116.59
+rebrew build postlink	refused or failed	Guild default target	rebrew build postlink build/consolidation-baseline-pp/Europa1400Gold_TL.exe original/Europa1400Gold_TL.exe --dry-run --json	2	12628974648	862.50
+rebrew build residue	refused or failed	Guild default target	rebrew build residue build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	2	27475172555	2312.26
+rebrew build round-trip	exit 1	Guild default target	rebrew build round-trip --dry-run --json	1	393638166172	90132.83
+rebrew build sweep-link-flags	refused or failed	Guild default target	rebrew build sweep-link-flags --json	2	22981868671	3088.40
+rebrew build symbol-stubs	refused or failed	Guild default target	rebrew build symbol-stubs --dry-run --json	2	1005236519	171.73
+rebrew build warm-sessions	help only	persistent compiler runtime	rebrew build warm-sessions --help	0	880052705	185.75
+rebrew cache	group help	group	rebrew cache --help	0	871915451	188.26
+rebrew cache clear	completed	Guild default target	rebrew cache clear --json	0	14302956070	1420.85
+rebrew cache stats	completed	Guild default target	rebrew cache stats --json	0	14301690001	1374.51
+rebrew cfg	group help	group	rebrew cfg --help	0	897354291	153.25
+rebrew cfg detect-crt	group help	group	rebrew cfg detect-crt --help	0	888951112	162.67
+rebrew cfg detect-crt apply	completed	Guild default target	rebrew cfg detect-crt apply --dry-run --json	0	858026988	149.82
+rebrew cfg detect-crt show	completed	Guild default target	rebrew cfg detect-crt show --json	0	857302037	153.67
+rebrew cfg effective	completed	Guild default target	rebrew cfg effective --json	0	14335194383	1429.89
+rebrew cfg module	group help	group	rebrew cfg module --help	0	890246547	173.93
+rebrew cfg module add	completed	Guild default target	rebrew cfg module add PERFPROBE --dry-run --json	0	943010797	192.26
+rebrew cfg module remove	completed	Guild default target	rebrew cfg module remove GOLDTL --dry-run --json	0	942418619	160.24
+rebrew cfg module set-cflags	completed	Guild default target	rebrew cfg module set-cflags GOLDTL /O2 --dry-run --json	0	942957453	160.23
+rebrew cfg path	completed	Guild default target	rebrew cfg path --json	0	855331560	143.89
+rebrew cfg raw	completed	Guild default target	rebrew cfg raw --json	0	957129093	162.69
+rebrew cfg set	completed	Guild default target	rebrew cfg set project.jobs 1 --dry-run --json	0	941583071	150.44
+rebrew cfg show	completed	Guild default target	rebrew cfg show --json	0	957781121	170.26
+rebrew cfg target	group help	group	rebrew cfg target --help	0	890992267	160.27
+rebrew cfg target add	completed	Guild default target	rebrew cfg target add probe --binary original/Europa1400Gold_TL.exe --dry-run --json	0	2800770605	444.72
+rebrew cfg target list	completed	Guild default target	rebrew cfg target list --json	0	937347226	151.58
+rebrew cfg target remove	completed	Guild default target	rebrew cfg target remove Europa1400Gold_TL.exe --dry-run --json	0	941616271	168.12
+rebrew cfg target set-compiler	completed	Guild default target	rebrew cfg target set-compiler Europa1400Gold_TL.exe msvc-6.0-sp5 --dry-run --json	0	1007247116	172.06
+rebrew coverage	group help	group	rebrew coverage --help	0	954047291	184.62
+rebrew coverage catalog	completed	Guild default target	rebrew coverage catalog --json	0	138052351090	12748.26
+rebrew coverage export	completed	Guild default target	rebrew coverage export --output /tmp/guild-output --json	0	391658607433	41012.49
+rebrew coverage import-history	completed	preview preceding server.dll export	rebrew coverage import-history --target server.dll --snapshots /tmp/history --dry-run --json	0	35740737232	4675.51
+rebrew coverage report	completed	Guild default target	rebrew coverage report --output /tmp/site --json	0	289931361729	26302.07
+rebrew coverage serve	completed	URL preview without listener	rebrew coverage serve --print-url --json	0	410373053788	65002.22
+rebrew data	group help	group	rebrew data --help	0	916491242	145.62
+rebrew data annotate	completed	Guild default target	rebrew data annotate --dry-run --json	0	71684235006	6019.36
+rebrew data audit-literals	completed	Guild default target	rebrew data audit-literals build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --va 0x00401000 --symbol _vfs_CalcCrc32 --size 52 --json	0	16175314373	1687.29
+rebrew data bss	completed	Guild default target	rebrew data bss --json	0	167675859366	16029.54
+rebrew data dispatch	completed	Guild default target	rebrew data dispatch --json	0	173200425443	17715.87
+rebrew data fix-bss	completed	Guild default target	rebrew data fix-bss --dry-run --json	0	167665403881	17703.34
+rebrew data header	completed	Guild default target	rebrew data header --dry-run --json	0	122227955768	11554.76
+rebrew data layout	group help	group	rebrew data layout --help	0	907128777	251.08
+rebrew data layout audit	refused or failed	Guild default target	rebrew data layout audit --json	2	14997124846	1676.56
+rebrew data layout converge	refused or failed	Guild default target	rebrew data layout converge --dry-run --json	2	16840380603	1977.87
+rebrew data layout fill	completed	Guild default target	rebrew data layout fill --dry-run --json	0	59549653613	5499.36
+rebrew data layout fix-ownership	refused or failed	Guild default target	rebrew data layout fix-ownership --dry-run --json	2	47110927953	4799.75
+rebrew data layout own	completed	Guild default target	rebrew data layout own --stub-file stubs/goldtl/link_scaffold.c --dry-run --json	0	59763108805	7282.41
+rebrew data list	completed	Guild default target	rebrew data list --json	0	171098811982	26078.73
+rebrew data mark-literals	completed	Guild default target	rebrew data mark-literals --dry-run --json	0	15784790992	2204.91
+rebrew data move	completed	Guild default target	rebrew data move 0x00662318 0x00662319 --dry-run --json	0	14869728653	2624.89
+rebrew data pair	refused or failed	Guild default target	rebrew data pair 0x00401000 0x00401000 --from Europa1400Gold.exe --dry-run --json	2	19515066245	3688.42
+rebrew data set	completed	Guild default target	rebrew data set --note 0x00662318=benchmark --dry-run --json	0	14849591675	2498.74
+rebrew decompile	completed	Guild default target	rebrew decompile 0x00401000 --json	0	15694563338	2861.39
+rebrew dev	group help	group	rebrew dev --help	0	870182011	266.30
+rebrew dev refactor	completed	Guild default target	rebrew dev refactor --json	0	879865561	300.82
+rebrew diagnose	group help	group	rebrew diagnose --help	0	898184222	246.72
+rebrew diagnose config	completed	Guild default target	rebrew diagnose config src/Develop/Units/vfs/vfs_CalcCrc32.c --json	0	18188018588	3644.52
+rebrew diagnose drift	refused or failed	Guild default target	rebrew diagnose drift src/Develop/Units/vfs/vfs_CalcCrc32.c --json	2	20217290829	4256.77
+rebrew diagnose gap	refused or failed	Guild default target	rebrew diagnose gap src/Develop/Units/vfs/vfs_CalcCrc32.c --json	2	20570306735	4627.39
+rebrew diagnose near	refused or failed	Guild default target	rebrew diagnose near src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	2	20236520108	4387.75
+rebrew diagnose probe	refused or failed	Guild default target	rebrew diagnose probe src/Develop/Units/vfs/vfs_CalcCrc32.c --json	2	137385575810	21655.08
+rebrew diagnose stack	refused or failed	Guild default target	rebrew diagnose stack src/Develop/Units/vfs/vfs_CalcCrc32.c --json	2	20339804793	4660.63
+rebrew diff	refused or failed	Guild default target	rebrew diff src/Develop/Units/vfs/vfs_CalcCrc32.c --fix-blocker --dry-run --json	2	20345122727	4587.28
+rebrew doctor	refused or failed	Guild default target	rebrew doctor --json	2	145369915236	23750.36
+rebrew export	group help	group	rebrew export --help	0	934138309	333.47
+rebrew export context	completed	Guild default target	rebrew export context --json	0	128908107233	19627.78
+rebrew export decompme	completed	Guild default target	rebrew export decompme src/Develop/Units/vfs/vfs_CalcCrc32.c --compiler vc6 --dry-run --json	0	134592864162	20299.32
+rebrew export objdiff	completed	Guild default target	rebrew export objdiff --json	0	122993106042	21837.20
+rebrew export pdb	completed	Guild default target	rebrew export pdb --json	0	147661476631	25501.24
+rebrew export symbols	completed	Guild default target	rebrew export symbols --json	0	119122598609	20346.84
+rebrew init	exit 1	Guild default target	rebrew init --check --dry-run --json	1	943399423	344.33
+rebrew intake	completed	Guild default target	rebrew intake original/Europa1400Gold_TL.exe --target Europa1400Gold_TL.exe --dry-run --json	0	623531060307	56637.23
+rebrew library	group help	group	rebrew library --help	0	964483318	356.17
+rebrew library adopt	refused or failed	Guild default target	rebrew library adopt 0x00401000 --reason benchmark --dry-run --json	2	17708189312	4690.90
+rebrew library bind-source	refused or failed	Guild default target	rebrew library bind-source 0x00401000 src/Develop/Units/vfs/vfs_CalcCrc32.c --symbol _vfs_CalcCrc32 --dry-run --json	2	18944060610	4757.68
+rebrew library crt-match	refused or failed	Guild default target	rebrew library crt-match --dry-run --json	2	14378529752	3102.33
+rebrew library identify	completed	Guild default target	rebrew library identify --dry-run --json	0	153216016018	19572.61
+rebrew library init-signatures	completed	check local signature source	rebrew library init-signatures --json	0	123857243146	34114.85
+rebrew library inspect	completed	Guild default target	rebrew library inspect build/bss_late.lib --json	0	2790250747	904.52
+rebrew library list	completed	Guild default target	rebrew library list --json	0	14858692097	2668.26
+rebrew library match	completed	Guild default target	rebrew library match --lib build/bss_late.lib --va 0x00401000 --json	0	16474884391	3265.65
+rebrew library presence	completed	Guild default target	rebrew library presence --object build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --json	0	16341670384	3012.85
+rebrew library remove	completed	Guild default target	rebrew library remove --dry-run --json	0	983614901	288.70
+rebrew library review-native	refused or failed	Guild default target	rebrew library review-native 0x00401000 build/consolidation-baseline-pp/CMakeFiles/europa1400gold_tl.dir/src/Develop/Unassigned/vfs_CalcCrc32.c.obj --symbol _vfs_CalcCrc32 --reason benchmark --dry-run --json	2	18005427103	3026.77
+rebrew library scan-signatures	completed	Guild default target	rebrew library scan-signatures flirt_sigs --json	0	19176060369	2825.74
+rebrew library set	completed	Guild default target	rebrew library set src --cflags /O2 --dry-run --json	0	985376050	248.15
+rebrew library show	completed	Guild default target	rebrew library show --json	0	983834971	253.67
+rebrew library signatures	completed	Guild default target	rebrew library signatures build/bss_late.lib --json	0	2723075809	607.47
+rebrew library vendor	completed	verify Guild zlib manifest	rebrew library vendor references/vendor/zlib/vendor.toml --json	0	1064680376	314.78
+rebrew lint	completed	Guild default target	rebrew lint src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	35536978700	5030.44
+rebrew match	group help	group	rebrew match --help	0	948682107	291.34
+rebrew match batch	completed	Guild default target	rebrew match batch --max-stubs 1 --jobs 1 --generations 1 --pop-size 2 --dry-run --json	0	131306475340	15784.51
+rebrew match climb	refused or failed	Guild default target	rebrew match climb src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	2	137285227982	16921.73
+rebrew match flags	exit 1	Guild default target	rebrew match flags src/Develop/Units/vfs/vfs_CalcCrc32.c --json	1	93132818415	22568.78
+rebrew match history	completed	Guild default target	rebrew match history --json	0	14383261505	1883.29
+rebrew match partitions	completed	Guild default target	rebrew match partitions --dry-run --json	0	212492529038	20227.80
+rebrew match qualifiers	completed	Guild default target	rebrew match qualifiers src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	18270705136	2654.56
+rebrew match run	exit 1	Guild default target	rebrew match run src/Develop/Units/vfs/vfs_CalcCrc32.c --generations 1 --pop-size 2 --jobs 1 --json	1	20888577652	3442.83
+rebrew match solutions	completed	Guild default target	rebrew match solutions --json	0	14381726387	1888.06
+rebrew match toolchains	refused or failed	Guild default target	rebrew match toolchains src/Develop/Units/vfs/vfs_CalcCrc32.c --json	2	139311116062	16215.96
+rebrew metadata	group help	group	rebrew metadata --help	0	877501520	252.72
+rebrew metadata backup	completed	Guild TOML-only copy	rebrew metadata backup --dir /tmp/backup --json	0	65529095546	19042.94
+rebrew metadata migrate	completed	Guild TOML-only copy	rebrew metadata migrate sqlite --dry-run --json	0	9380475888	2438.63
+rebrew metadata reconcile	completed	Guild default target	rebrew metadata reconcile --dry-run --json	0	59448257387	5101.36
+rebrew metadata restore	completed	restore preceding Guild TOML backup	rebrew metadata restore --file /tmp/backup/rebrew-metadata.backup.toml --json	0	157558182085	13737.06
+rebrew ops	group help	group	rebrew ops --help	0	1106941878	345.45
+rebrew ops call	completed	Guild default target	rebrew ops call rebrew.release	0	1146644846	329.68
+rebrew ops serve	help only	server	rebrew ops serve --help	0	1141767884	275.56
+rebrew orphans	group help	group	rebrew orphans --help	0	876537691	283.32
+rebrew orphans drop	completed	Guild default target	rebrew orphans drop 0x00401000 --dry-run --json	0	18043953192	3122.57
+rebrew orphans list	completed	Guild default target	rebrew orphans list --json	0	139675192110	13270.49
+rebrew orphans prune	completed	Guild default target	rebrew orphans prune --dry-run --json	0	139749675365	19748.72
+rebrew prove	refused or failed	Guild default target	rebrew prove src/Develop/DieGildeAddOn/game/GOLDTL.fcn_004055a0.c --timeout 1 --dry-run --json	2	143122163992	18801.38
+rebrew recommend	completed	Guild default target	rebrew recommend --dry-run --json	0	324780284816	38430.27
+rebrew schema	completed	Guild default target	rebrew schema	0	2455970962	407.62
+rebrew similarity	group help	group	rebrew similarity --help	0	902613776	179.20
+rebrew similarity binary	completed	Guild default target	rebrew similarity binary --other-target Europa1400Gold.exe --limit 1 --json	0	36268333966	3291.98
+rebrew similarity function	completed	Guild default target	rebrew similarity function 0x00401000 --json	0	24054199926	2405.90
+rebrew skeleton	completed	Guild default target	rebrew skeleton 0x00401000 --dry-run --json	0	122254425068	11943.19
+rebrew skills	group help	group	rebrew skills --help	0	871841335	181.31
+rebrew skills list	completed	Guild default target	rebrew skills list --json	0	841943349	238.29
+rebrew skills show	completed	Guild default target	rebrew skills show rebrew-workflow --json	0	842653458	173.84
+rebrew source	group help	group	rebrew source --help	0	1129074717	250.66
+rebrew source anchors	completed	Guild default target	rebrew source anchors src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	19367354383	2088.49
+rebrew source binding	group help	group	rebrew source binding --help	0	881957497	208.23
+rebrew source binding rebind	refused or failed	Guild default target	rebrew source binding rebind 0x00401000 src/Develop/Units/vfs/vfs_CalcCrc32.c --symbol vfs_CalcCrc32 --name vfs_CalcCrc32 --reason benchmark --dry-run --json	2	135169093357	16051.72
+rebrew source binding retire	completed	Guild default target	rebrew source binding retire 0x00401000 --reason benchmark --dry-run --json	0	20078036381	2272.98
+rebrew source clear-cflags	completed	Guild default target	rebrew source clear-cflags 0x00401000 --dry-run --json	0	17550508976	1923.69
+rebrew source consolidate	refused or failed	Guild default target	rebrew source consolidate --dry-run --json	2	14316571738	1504.87
+rebrew source document-assembly	completed	Guild default target	rebrew source document-assembly src/Develop/Units/vfs/vfs_CalcCrc32.c --symbol vfs_CalcCrc32 --evidence benchmark --dry-run --json	0	17613825601	1983.57
+rebrew source document-unmatched	completed	Guild default target	rebrew source document-unmatched --dry-run --json	0	119217623467	15356.56
+rebrew source findings	completed	Guild default target	rebrew source findings 0x00401000 --json	0	1969802467	274.62
+rebrew source fix	completed	Guild default target	rebrew source fix src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	876078379	236.67
+rebrew source graph	completed	Guild default target	rebrew source graph --json	0	168765241530	24702.90
+rebrew source import-related	refused or failed	Guild default target	rebrew source import-related --from Europa1400Gold.exe --va 0x00401000 --limit 1 --dry-run --json	2	129524265052	18667.09
+rebrew source import-splat	completed	generated Guild PE splat descriptor	rebrew source import-splat .review-splat.yaml --json	0	121632560959	9283.68
+rebrew source inline-strings	completed	Guild default target	rebrew source inline-strings --dry-run --json	0	92444792309	13879.47
+rebrew source merge	completed	Guild default target	rebrew source merge src/Develop/Units/vfs/vfs_CalcCrc32.c src/Develop/Units/vfs/StripPathAndExt.c --output src/Develop/Units/vfs/merged.c --dry-run --json	0	348090923172	53986.92
+rebrew source organize	group help	group	rebrew source organize --help	0	875482158	296.74
+rebrew source organize check	exit 1	Guild default target	rebrew source organize check original/Europa1400Gold_TL.exe build/consolidation-baseline-pp/Europa1400Gold_TL.exe --json	1	4317688878	846.36
+rebrew source organize guards	completed	Guild default target	rebrew source organize guards src/Develop/Units/vfs/vfs_CalcCrc32.c --json	0	431499665313	62518.14
+rebrew source organize review	completed	Guild default target	rebrew source organize review src/Develop/Units/vfs/vfs_CalcCrc32.c --json	0	275106708103	38043.40
+rebrew source register	completed	Guild default target	rebrew source register src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	18164119175	3168.81
+rebrew source rehome	completed	Guild default target	rebrew source rehome 0x00401000=src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	17667867334	3130.98
+rebrew source rename	completed	Guild default target	rebrew source rename GOLDTL.0x00401000 vfs_CalcCrc32_review --shared-definition --dry-run --json	0	136975696087	16482.28
+rebrew source rename-batch	exit 1	Guild default target	rebrew source rename-batch .review-plan --dry-run --json	1	14346118012	2303.60
+rebrew source security	completed	Guild default target	rebrew source security --json	0	48831256106	6316.23
+rebrew source split	completed	Guild default target	rebrew source split src/Develop/Units/vfs/vfs_CalcCrc32.c --va 0x00401000 --dry-run --json	0	18288395970	3172.10
+rebrew source symbolize	completed	Guild default target	rebrew source symbolize src/Develop/Units/vfs/vfs_CalcCrc32.c --dry-run --json	0	21271690208	3746.31
+rebrew source units	completed	Guild default target	rebrew source units --json	0	166116194065	16172.67
+rebrew status	completed	Guild default target	rebrew status --json	0	38990312951	6207.13
+rebrew sync	group help	group	rebrew sync --help	0	890802134	215.81
+rebrew sync bookmarks	completed	Guild default target	rebrew sync bookmarks --dry-run --json	0	135768561518	18582.97
+rebrew sync create-functions	completed	Guild default target	rebrew sync create-functions --dry-run --json	0	16613632356	3008.78
+rebrew sync pull	exit 1	extended CPU budget on Guild default target	rebrew sync pull --state-dir binsync-goldtl --dry-run --json	1	768242765069	52736.82
+rebrew sync pull-data	completed	Guild default target	rebrew sync pull-data --dry-run --json	0	16412054395	3342.25
+rebrew sync push	completed	Guild default target	rebrew sync push --state-dir binsync-goldtl --dry-run --json	0	446629323643	57934.68
+rebrew sync summary	completed	extended CPU budget on Guild default target	rebrew sync summary --state-dir binsync-goldtl --json	0	447011243572	62879.83
+rebrew sync watch	help only	continuous watcher	rebrew sync watch --help	0	890371823	421.24
+rebrew test	refused or failed	Guild default target	rebrew test src/Develop/Units/vfs/vfs_CalcCrc32.c --no-promote --json	2	137632357764	22822.44
+rebrew todo	completed	Guild default target	rebrew todo --json	0	68630683489	12856.85
+rebrew toolchain	group help	group	rebrew toolchain --help	0	895639898	319.02
+rebrew toolchain build	help only	tool install	rebrew toolchain build --help	0	891435353	296.20
+rebrew toolchain check-updates	help only	upstream service	rebrew toolchain check-updates --help	0	888899825	237.70
+rebrew toolchain detect	completed	Guild default target	rebrew toolchain detect original/Europa1400Gold_TL.exe --json	0	21667782033	3250.28
+rebrew toolchain install-wibo	help only	tool install	rebrew toolchain install-wibo --help	0	891741907	199.40
+rebrew toolchain list	completed	Guild default target	rebrew toolchain list --json	0	1324067375	439.16
+rebrew toolchain pull	help only	image download	rebrew toolchain pull --help	0	891103320	184.91
+rebrew toolchain smoke	refused or failed	Guild default target	rebrew toolchain smoke msvc-6.0-sp5 --json	2	973288510	260.41
+rebrew toolchain status	completed	Guild default target	rebrew toolchain status msvc-6.0-sp5 --json	0	1114511621	263.71
+rebrew toolchain update	help only	tool install	rebrew toolchain update --help	0	892988208	239.84
+rebrew toolchain vendor	help only	tool install	rebrew toolchain vendor --help	0	894021754	228.75
+rebrew types	group help	group	rebrew types --help	0	963488389	331.92
+rebrew types apply	completed	Guild default target	rebrew types apply 0x00401000 --param 0 --type int --dry-run --json	0	17891363372	2561.78
+rebrew types bind	refused or failed	Guild default target	rebrew types bind 0x00401000 src/Develop/Units/vfs/vfs_CalcCrc32.c _vfs_CalcCrc32 --size 52 --native-size 52 --evidence 'from Guild source' --dry-run --json	2	14382296381	1626.35
+rebrew types check	completed	Guild default target	rebrew types check --json	0	56610901118	5339.74
+rebrew types contracts	exit 1	Guild default target	rebrew types contracts --json	1	389677514598	64349.13
+rebrew types migrate-context	completed	Guild default target	rebrew types migrate-context --dry-run --json	0	20391669022	2353.62
+rebrew types reconcile	refused or failed	Guild default target	rebrew types reconcile probe src/Develop/rebrew_globals.h --prototype 'int probe(void)' --dry-run --json	2	296849852310	38368.03
+rebrew types recover	completed	Guild default target	rebrew types recover --limit 1 --output /tmp/types.c --dry-run --json	0	164825265662	18144.30
+rebrew verify	refused or failed	Guild default target	rebrew verify src/Develop/Units/vfs/vfs_CalcCrc32.c --no-promote --json	2	14427038247	2074.81

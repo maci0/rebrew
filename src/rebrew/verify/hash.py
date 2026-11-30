@@ -1,4 +1,4 @@
-"""verify_hash.py — cache-invalidation hashes for the verification pipeline.
+"""Cache-invalidation hashes for the verification pipeline.
 
 The compiler-config, external-include, header-tree, per-source, and per-entry
 hashes the verify cache keys on, plus the whole-package logic hash that
@@ -270,13 +270,10 @@ def cflags_equivalent(stored: str, current: str) -> bool:
 def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
     """``(path, mtime_ns, size, ino, ctime_ns)`` for every ``.py`` file in the package.
 
-    The walk is memoized for a short window (``_PACKAGE_FP_TTL_SECONDS``) so a
-    parallel verify run does not re-stat ~300 package files per
-    :func:`compiler_config_hash` call, while a long-lived process
-    (``verify --watch``, the dashboard) still sees an edit within that
-    window rather than for the rest of the process.  Change time catches an
-    in-place rewrite that restores the old mtime and size.  Within one
-    window every entry is stat'ed once per entry, not once per caller.
+    Calls reuse the package-wide stat snapshot within the TTL. Parallel
+    misses can walk the tree concurrently. Long-lived processes see source
+    edits after the snapshot expires. Change time catches in-place rewrites
+    that restore the old mtime and size.
     """
     import rebrew
 
@@ -306,12 +303,8 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int], ...]:
     return fingerprint
 
 
-#: The package-source stat walk costs one lstat per .py file (~6 ms for the
-#: shipped package) and runs on every :func:`compiler_config_hash` call,
-#: i.e. once per verify entry.  Memoize it for a short window so a parallel
-#: run stats each entry once while ``verify --watch`` still picks up an edit
-#: to the comparison logic within seconds.  The memo holds one fingerprint,
-#: so it cannot serve a stale tree after the window expires.
+#: Share the package stat snapshot across calls for one second so long-lived
+#: processes pick up edits without repeating the walk for every cache key.
 _PACKAGE_FP_TTL_SECONDS = 1.0
 _PACKAGE_FP_LOCK = threading.Lock()
 _PACKAGE_FP_MEMO: tuple[tuple[tuple[str, int, int, int, int], ...] | None, float] = (None, 0.0)
@@ -327,26 +320,12 @@ _COMPARE_LOGIC_MEMO: tuple[tuple[tuple[str, int, int, int, int], ...], str] | No
 def _compare_logic_hash() -> str:
     """Hash of the rebrew modules whose logic changes verification RESULTS.
 
-    The version string alone is static during development (editable installs
-    stay "0.1.0" across code changes), so it cannot invalidate a cache written
-    by an earlier build of the same version.  Hashing the source of the
-    comparison pipeline means any code change invalidates cached results —
-    stale EXTRACT_ERROR or wrong RELOC/NEAR_MATCHING entries can never be
-    served as truth after a fix.
+    Editable installs can change without a version bump. Hash the entire
+    package so a change anywhere in the comparison pipeline invalidates
+    older verdicts without a hand-maintained list of modules.
 
-    Memoized on the package source's stat fingerprint rather than for the
-    process lifetime: a process that outlives an edit to the comparison logic
-    (an editable install being worked on under ``verify --watch``, or a
-    dashboard with the cache open) would otherwise keep accepting verdicts the
-    current code would not reach.  An edit preserving mtime_ns, size, and
-    inode still bumps change time and re-keys the memo.
-
-    The hash covers the WHOLE ``rebrew`` package source rather than a
-    hand-maintained module list: result-affecting code lives across
-    ``coff_reloc`` (reloc validation), ``msvc_env`` (compiler env),
-    ``compiler.overrides.resolve_cflags`` (flags), ``binary_loader`` (IAT masking) and
-    others, and a manual list inevitably drifts — a missed module then ships
-    a fix without invalidating caches written by the pre-fix build.
+    The memo uses the package's stat fingerprint so a long-lived process can
+    see edits. Change time catches in-place rewrites that restore mtime and size.
     """
     global _COMPARE_LOGIC_MEMO
 
@@ -463,12 +442,9 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
 def _external_includes_hash(cfg: ProjectConfig) -> str:
     """Digest of headers in the config-level ``-I`` include dirs.
 
-    These live OUTSIDE ``reversed_dir`` (e.g. ``-Ireferences/zlib-1.1.3``),
-    so the reversed-dir walk in :func:`headers_hash` misses them — but an
-    edit to such a header changes every translation unit that includes it,
-    and cached verify entries are served without recompiling.  Reuses the
-    compile cache's ``include_fingerprint`` (name+size+mtime stat walk,
-    memoized per directory) so both caches agree on the same dirs.
+    These directories can sit outside the source tree. The compile cache's
+    ``include_fingerprint`` memoizes their header path lists and reads the
+    header contents each time to detect edits.
     """
     import shlex
 
@@ -489,24 +465,12 @@ def _external_includes_hash(cfg: ProjectConfig) -> str:
 
 
 def headers_hash(cfg: ProjectConfig) -> str:
-    """SHA256 of every header file reachable from the project's source tree.
+    """Digest of source-tree headers and configured external include directories.
 
-    If a shared header changes, every translation unit that includes it must be
-    re-verified.  Returns a stable hash that captures the union of all .h files
-    under cfg.reversed_dir plus the config-level ``-I`` include dirs (see
-    :func:`_external_includes_hash`).  (The compile cache tracks headers
-    independently via ``compiler.cache.include_fingerprint``; this hash guards
-    the verify cache, which also covers include dirs outside ``reversed_dir``.)
-
-    Memoized behind a cheap per-header stat fingerprint (mtime, size, inode,
-    change time, plus the resolved source dir and external-includes digest):
-    when no header changed since the last call, the full content reads are
-    skipped.  The fingerprint is authoritative for the common cases (edit,
-    create, delete); inode catches a same-size rename-over inside one mtime
-    tick, and change time catches an in-place rewrite that restores mtime and
-    size.  Content hashing still runs on the first call per fingerprint, and
-    each fresh process recomputes from content, so cross-run correctness is
-    preserved.
+    Combine the content digest of ``.h`` files under ``cfg.reversed_dir`` with
+    the external-include digest. Reuse the source-tree content digest when
+    its resolved root, header paths and stats, and external digest match.
+    The external digest is recomputed before each lookup.
     """
     src_dir = Path(cfg.reversed_dir)
     if not src_dir.exists():
@@ -515,8 +479,7 @@ def headers_hash(cfg: ProjectConfig) -> str:
     ext_digest = _external_includes_hash(cfg)
     # One walk and one stat per header serves both the cache key and the
     # content digest; the two passes only differed in what they did with the
-    # result.  The entries are sorted by relative name for stable hashing
-    # across runs / platforms, which is also the fingerprint's order.
+    # result. Entries share a stable order by fingerprint name.
     entries = _header_entries(src_dir)
     # The fingerprint holds paths RELATIVE to src_dir, so two project roots
     # with equal-size, equal-mtime header trees hash to the same tuple: the
@@ -564,11 +527,8 @@ def headers_hash(cfg: ProjectConfig) -> str:
     return digest
 
 
-# Stat fingerprint of the header tree: (path, mtime_ns, size, ino, ctime_ns) per
-# header, plus the external-includes digest as the final element.
-# Key for the memoized headers_hash — avoids re-reading every .h when the
-# tree is unchanged across the two calls per verify run.
-# Guarded by :data:`_HEADERS_HASH_CACHE_LOCK` (clear-then-store eviction).
+# Key: resolved source root, per-header name and stat identity, then the
+# external-includes digest. Clear-then-store eviction holds the cache lock.
 _HEADERS_HASH_CACHE: dict[tuple[tuple[str, int, int, int, int] | str, ...], str] = {}
 _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
 
@@ -616,7 +576,7 @@ _HeaderEntry = tuple[Path, str, str, tuple[int, int, int, int]]
 
 
 def _header_entries(src_dir: Path) -> list[_HeaderEntry]:
-    """Walk the header tree once, sorted by relative path.
+    """Walk the header tree once, sorted by fingerprint name.
 
     The stat fingerprint and the content digest need the same headers, so the
     walk and the ``stat`` are shared.  ``fingerprint_name`` is the relative
@@ -865,19 +825,32 @@ def comparison_inputs(
     return inputs
 
 
-def comparison_inputs_current(cfg: Any, source: Path, inputs: dict[str, str] | None) -> bool:
-    """True only while captured source/header/compiler inputs still describe the comparison."""
-    if not inputs:
+def _compiler_inputs_current(cfg: Any, inputs: dict[str, str]) -> bool:
+    try:
+        return compiler_config_hash(cfg) == inputs["compiler_hash"] and defines_fingerprint(
+            getattr(cfg, "defines", None)
+        ) == inputs.get("defines")
+    except OSError, AttributeError, TypeError, ValueError:
         return False
+
+
+def _source_inputs_current(cfg: Any, source: Path, inputs: dict[str, str]) -> bool:
     try:
         return (
             source_hash(source) == inputs["source_hash"]
             and entry_headers_fp(cfg, source, inputs["cflags"]) == inputs["headers_hash"]
-            and compiler_config_hash(cfg) == inputs["compiler_hash"]
-            and defines_fingerprint(getattr(cfg, "defines", None)) == inputs["defines"]
         )
     except OSError, AttributeError, TypeError, ValueError:
         return False
+
+
+def comparison_inputs_current(cfg: Any, source: Path, inputs: dict[str, str] | None) -> bool:
+    """True only while captured source/header/compiler inputs still describe the comparison."""
+    return bool(
+        inputs
+        and _source_inputs_current(cfg, source, inputs)
+        and _compiler_inputs_current(cfg, inputs)
+    )
 
 
 def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
@@ -897,6 +870,10 @@ def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
         validate_metadata_field("similarity", value)
     except ValueError:
         return None
+    if str(entry.get("size")) != evidence.get("reference_size") or not _compiler_inputs_current(
+        cfg, evidence
+    ):
+        return None
     source = cfg.root / entry["file"]
     toolchain, cflags = resolve_compile_overrides_cached(
         cfg,
@@ -909,8 +886,6 @@ def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
         "cflags"
     ):
         return None
-    if str(entry.get("size")) != evidence.get("reference_size"):
-        return None
-    if not comparison_inputs_current(cfg, source, evidence):
+    if not _source_inputs_current(cfg, source, evidence):
         return None
     return float(value)

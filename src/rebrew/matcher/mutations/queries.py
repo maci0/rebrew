@@ -189,10 +189,7 @@ QUERY_DECLARATION = LazyQuery(
 """,
 )
 
-# Anchored "zero in any C spelling" (0, 00, 0x0, 0L, 0UL).  A bare ``^0`` is a
-# Rust-regex alternation ``(^0)|(FALSE$)``: unanchored ``^0`` matches EVERY
-# ``0x…`` literal (0x100 is not false), so the mutations below rewrote non-zero
-# values.
+# Anchor the complete zero literal so a nonzero value such as 0x100 cannot match.
 _RE_C_ZERO_LITERAL = r"^0[xX]?0*[uUlL]*$"
 
 QUERY_IF_FALSE_BITAND = LazyQuery(
@@ -496,7 +493,7 @@ QUERY_RETURN_FALSE = LazyQuery(
 
 
 # ---------------------------------------------------------------------------
-# Queries for structural/code-layout mutations (formerly regex-only)
+# Queries for structural and code-layout mutations
 # ---------------------------------------------------------------------------
 
 QUERY_FOR_LOOP = LazyQuery(

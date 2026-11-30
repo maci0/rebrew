@@ -111,9 +111,7 @@ def _diagnose_one(
     # Mask ONLY the relocation sites that survive the same DIR32/REL32 address
     # validation as `rebrew test` / `rebrew verify` — an invalid reloc (wrong
     # call target or global address) is a REAL byte delta, not reloc noise.
-    # Without this, near-diag reported "RELOC-level" for functions the
-    # canonical status path classifies NEAR_MATCHING (e.g. _CreateListenSocket
-    # in guild: 8 real bytes beyond the validated reloc sites).
+    # A blanket mask could hide byte differences outside validated sites.
     reloc_offsets: set[int] = set()
     coff_relocs = full_relocs if full_relocs else reloc_dict
     if coff_relocs:
@@ -230,11 +228,10 @@ def _print_first_mismatch(
 
 
 def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool = False) -> None:
-    """Classify every NEAR_MATCHING function in the project (--all).
+    """Classify known-size NEAR_MATCHING and SIZE_MISMATCH functions (--all).
 
-    Mirrors ``prove --all`` collection: iterate sources, keep annotations with
-    status NEAR_MATCHING and a known size.  Per-function failures are recorded
-    in the results list instead of aborting the batch.
+    Per-function failures are recorded in the results list so the batch
+    can continue.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import read_source_bindings
@@ -289,7 +286,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         return
 
     if not json_output:
-        console.print(f"\n[bold]Diagnosing {len(candidates)} NEAR_MATCHING function(s)[/bold]\n")
+        console.print(f"\n[bold]Diagnosing {len(candidates)} candidate function(s)[/bold]\n")
 
     from rebrew.compare.coff_reloc import build_name_to_va
 
@@ -398,9 +395,10 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew diagnose near src/game/func.c  # Classify the delta\n\n"
         "  rebrew diagnose near src/game/func.c --json  # Machine-readable\n\n"
-        "  # Classify + document all NEAR_MATCHING\n"
+        "  # Document NEAR_MATCHING and SIZE_MISMATCH functions with known sizes\n"
         "  rebrew diagnose near --all --fix-blocker\n\n"
-        "[dim]Categories: register (same insn, different regs), equivalent (semantically equal instruction selection), reloc (relocation-masked), structural (different layout). The verdict suggests whether the delta is likely solvable via C-level changes.[/dim]"
+        "--all checks known-size functions in NEAR_MATCHING or SIZE_MISMATCH.\n\n"
+        "[dim]Categories include register allocation, instruction encoding, equivalent instruction selection, relocation masks, and structural differences. The verdict suggests what to try next.[/dim]"
     ),
 )
 
@@ -448,8 +446,8 @@ def main(
 
     if not source:
         error_exit(
-            "A SOURCE argument is required (or pass --all to classify every "
-            "NEAR_MATCHING function)",
+            "A SOURCE argument is required (or pass --all to classify functions with known sizes "
+            "in NEAR_MATCHING or SIZE_MISMATCH)",
             json_mode=json_output,
         )
 

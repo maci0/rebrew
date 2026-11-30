@@ -80,7 +80,8 @@ func (w *outputWriter) Write(p []byte) (int, error) {
 // rename, so the owner lock is still held here to serialize against those
 // writers.  The writer lock is never held across it, so lock order stays
 // o.mu -> (no w.mu), matching admit/Cancel/ReconcileDocker.
-// Counters are monotonic, so a stale persist writes a smaller size only.
+// Skip a write when the receipt already has at least this size and the
+// truncation flag agrees.
 // Callers must not hold w.mu.
 func (w *outputWriter) persist(size int, truncated bool) error {
 	w.owner.mu.Lock()

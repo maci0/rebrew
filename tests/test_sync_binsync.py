@@ -600,7 +600,7 @@ class TestMcpApplyFallback:
     def test_partial_application_json_error(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
     ) -> None:
-        """The abort error honors --json with the error/code envelope."""
+        """A partial apply exits 2 and emits the structured JSON error on stderr."""
         import json
 
         from typer import Exit

@@ -13,7 +13,7 @@ mismatching instruction span into a category of compiler choice:
 - ``structural``    — genuinely different instruction layout/blocking
 - ``match``         — identical bytes
 
-The verdict maps the dominant category to an actionable suggestion
+The verdict maps the dominant category to a suggested next step
 (e.g. "register allocation — likely solvable via C-level tweaks").
 
 The library half of the ``rebrew diagnose near`` command: it holds no Typer app
@@ -258,7 +258,7 @@ def align_and_classify(
     return byte_counts, first_mismatch
 
 
-#: Per-category actionable suggestion text — module-level so the symptom
+#: Suggested next steps by category. Keep them at module scope so the symptom
 #: catalog (:func:`catalog_markdown`) can render it alongside the mutations.
 _VERDICT_SUGGESTIONS: dict[str, str] = {
     "register": "Register allocation differs — try reordering expressions, "
@@ -288,7 +288,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     # preference; only the exact compiler version (or PROVEN) closes this.
     # Effective/encoding-only verdicts take priority over the dominant-
     # category logic below (original near-diag semantics, now expressed via
-    # the shared classifier in match_semantics).
+    # the shared classifier in rebrew.matching.semantics).
     encoding = counts.get("encoding", 0)
     structural = counts.get("structural", 0)
     equivalent = counts.get("equivalent", 0)
@@ -308,7 +308,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     # are masked before classification).  reccmp counts this as a 100%
     # effective match; rebrew keeps it a real (non-byte-identical)
     # NEAR_MATCHING with a named cause.  Classification is shared with
-    # verify (match_semantics); encoding-only deltas are handled above.
+    # verify (rebrew.matching.semantics); encoding-only deltas are handled above.
     if is_effective_match(
         structural=structural,
         register=register,
@@ -433,9 +433,8 @@ def mutation_suggestions(dominant_category: str) -> list[str]:
 def catalog_markdown() -> str:
     """Render the diagnose near symptom index (Kuna-style) as Markdown.
 
-    Maps each delta category — the *symptom* a user/agent sees in the
-    verdict — to the actionable suggestion and the GA mutation operators
-    most likely to fix it.  Generated from the same registry the verdict
+    Maps each verdict category to a suggested next step and the GA mutation
+    operators most likely to help.  Generated from the same registry the verdict
     logic uses, so it cannot drift.
     """
     rows: list[str] = []
@@ -454,7 +453,7 @@ def catalog_markdown() -> str:
         "# diagnose near symptom index\n\n"
         "Generated from the verdict registry (`rebrew diagnose near --catalog`).  "
         "When a function is NEAR_MATCHING, the verdict names the dominant "
-        "delta category; the row below gives the actionable suggestion and "
+        "delta category. The row below suggests a next step and "
         "the GA mutation operators most likely to close the gap.\n\n"
         "| Symptom (verdict category) | What it means / what to do | GA mutations to try |\n"
         "|---|---|---|\n" + "\n".join(rows) + "\n"
@@ -466,7 +465,7 @@ def blocker_text(result: dict[str, Any]) -> str:
 
     ``NEAR_MATCHING — <verdict>: <suggestion>`` — with the top GA mutation
     operators inserted between them when present: the mutations are the
-    actionable next step, so they outrank the prose tail of the suggestion
+    first steps to try, so they outrank the rest of the suggestion
     when the 200-char budget runs out (the full suggestion stays visible in
     the diagnose near live output).
     """
@@ -515,7 +514,7 @@ def analyze(
     if dominant == "effective":
         # The EFFECTIVE verdict IS register allocation — reuse the register
         # category's mutation list (reordering expressions, swapping loop
-        # counters) as the actionable next step.
+        # counters) as the suggested next step.
         dominant = "register"
     elif dominant == "encoding-only":
         # ENCODING-ONLY has no fixable mutation list (compiler-version

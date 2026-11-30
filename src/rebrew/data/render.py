@@ -1,4 +1,4 @@
-"""data_render.py — Rich output for the data scanner.
+"""Rich output for the data scanner.
 
 Renders the dispatch tables, the BSS layout report, the global scan, and the
 coverage summary.  Presentation only: it reads the scanner's dataclasses and
@@ -225,12 +225,10 @@ def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = Fa
 def section_summary(scan: ScanResult, sections: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
     """Per-section progress: globals, annotated bytes, and the annotated share.
 
-    Annotated bytes are estimated from each annotated global's declared type
-    (via the shared data_layout type-size model) and reported as the union of
-    those spans, so overlapping names and a size hint that runs past the
-    section do not inflate the count.  ``declared_bytes`` is the raw sum of the
-    type sizes.  A section with no annotatable contribution reports coverage
-    0.0%.
+    Use :func:`rebrew.data.layout.estimate_type_size` for each annotated global,
+    or four bytes when its type is absent. Annotated bytes are the union of addressed spans,
+    clipped when section geometry is known. ``declared_bytes`` sums all size
+    estimates. A section without a known size reports 0.0% coverage.
     """
     from rebrew.data.layout import estimate_type_size
 
@@ -342,8 +340,3 @@ def render_summary(console: Console, scan: ScanResult, sections: dict[str, dict[
             border_style="green",
         )
     )
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------

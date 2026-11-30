@@ -59,16 +59,18 @@ evidence writes unless `--raw-link` acknowledges the built image, or configured
 `raw_link` selects it. Existing stored verdicts remain unchanged without that
 acknowledgment. Compare the raw link to avoid counting postlink-copied bytes.
 
-For an explicitly requested rootless experiment, use
-`rebrew verify --experimental-unshare`, or set `[compiler] execution_backend =
-"unshare"` in the project. `"docker"` and `"podman"` select those frontends.
-Unshare requires unprivileged Linux x86_64, rootless overlayfs, cc/pkg-config/json-c
-and a prepared 32-bit MSVC/Wine image. It has no automatic fallback, persistent
-Wine worker, seccomp policy or cgroup limits. Ordinary projects keep the default
-container backend. CMake CL/LINK/LIB drivers honor the project-level backend;
-per-target backend overrides apply to verification/test/diff/matching compiles.
-Native image preparation seeds a Wine prefix once, while each invocation keeps
-its own writable overlay and private cache directories.
+Select experimental unshare with `rebrew verify --experimental-unshare` or
+set `[compiler] execution_backend = "unshare"`. Ordinary invocations use a
+disposable sandbox. Use `rebrew build warm-sessions` to reuse Wine sessions
+during one build. See the [toolchain guide](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md#experimental-unshare-backend)
+for prerequisites, backend selection, and isolation limits.
+
+For a shared source, `rebrew test FILE --source-targets --json` or
+`rebrew verify FILE --source-targets --json` preflights exact bindings and runs
+only eligible targets, with explicit skip reasons. FILE must be an existing
+current-directory-relative or absolute path, including with `verify --root`.
+Malformed target inputs fail independently; an entirely unbound scope fails.
+Use `--all-targets` when an absent binding should itself be an error.
 
 ## Coverage / interchange
 
@@ -108,6 +110,11 @@ exports, then repeat without `--dry-run`. Keep inventory JSON if configured ther
 Ordinary edit stamps, external origins and verification evidence remain separate
 canonical facts; deleting derived views never deletes them.
 
+`STATUS_HISTORY` is comparison evidence: accepted verdict transitions record it
+atomically. Generic metadata setters cannot edit it. Import older portable events
+with `coverage import-history` before retiring exports; automatic source cleanup
+preserves identities carrying this history.
+
 ## Library origin and the build provider
 
 `LIBRARY` records origin. It does not choose how the bytes are supplied.
@@ -130,17 +137,3 @@ Bind a header to source with
 `rebrew library bind-source 0x<VA> references/library/file.c --symbol _native`.
 The writer records the source and native symbol. Sources may live outside
 `reversed_dir`.
-
-`STATUS_HISTORY` is comparison evidence: accepted verdict transitions record it
-atomically. Generic metadata setters cannot edit it. Import older portable events
-with `coverage import-history` before retiring exports; automatic source cleanup
-preserves identities carrying this history.
-
-For a shared source, `rebrew test FILE --source-targets --json` or
-`rebrew verify FILE --source-targets --json` preflights exact bindings and runs
-only eligible targets, with explicit skip reasons. FILE must be an existing
-current-directory-relative or absolute path, including with `verify --root`.
-Malformed target inputs fail independently; an entirely unbound scope fails.
-Use `--all-targets` when an absent binding should itself be an error.
-`--all-targets` excludes `--target`. `--source-targets` excludes `--target`
-and `--all-targets`.

@@ -135,7 +135,7 @@ _AUTO_INLINE_PRAGMA_RE = re.compile(
 
 
 def mut_add_auto_inline_pragma(s: str, rng: random.Random) -> str | None:
-    """Wrap the function in ``#pragma auto_inline(off)`` … ``("on")``.
+    """Wrap the function in ``#pragma auto_inline(off)`` … ``#pragma auto_inline(on)``.
 
     ``auto_inline(off)`` stops MSVC from automatically inlining functions
     **defined after the pragma** into their callers.  In the usual

@@ -1,9 +1,8 @@
 """Tests for the single module resolver (``rebrew.config.target_module``).
 
-The module is the ``MODULE`` half of every ``MODULE.0xVA`` metadata key.  Before
-this resolver existed, nine call sites derived it differently (raw ``.upper()``,
-lower-case target name, hardcoded ``"SERVER"`` / ``"GAME"``), so one function
-could be written under four different keys.
+The same module spelling must reach every ``MODULE.0xVA`` metadata key.
+Before the shared resolver, nine call sites derived four different keys
+for one function.
 """
 
 from __future__ import annotations

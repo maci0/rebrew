@@ -1,4 +1,4 @@
-"""gen-link-stubs — BSS placeholder TU from the data metadata.
+"""BSS placeholder TU from the data metadata.
 
 A byte-identity build needs the raw link's ``.data`` VirtualSize to reach
 the reference's (the BSS tail lives beyond the raw size).  This command

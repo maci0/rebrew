@@ -19,10 +19,15 @@ are rejected. Extern declarations never establish storage ownership.
 | `kind` | `GLOBAL`, `DATA`, `VTABLE`, or `STRING`. A row without it is read as `DATA` |
 | `name` | Preferred variable label; overrides C stem; imported from BinSync state |
 | `type` | Declared type `data header` uses when the source has none; set with `rebrew data set --type 0xVA=TYPE` |
+| `storage_kind` | Storage relationship, such as an object, alias, literal, span, or import |
+| `backing` | Identifies the allocation behind a view |
+| `link_symbol` | Verified native symbol for the link |
 | `size` | Size in bytes |
 | `section` | PE section (`.data`, `.rdata`, `.bss`) |
 | `note` | Local analysis description; native BinSync globals do not carry notes |
 | `status` | Data verdict written by `rebrew verify --data`: `EXACT` (bytes and placement agree), `VERIFIED` (bytes agree, placement unproven), `DISPLACED` (linked provider is away from its reference VA), `DRIFT` (bytes differ or are missing), `UNCHECKED` (not compared). `rebrew status` counts every verdict; `rebrew todo --category data-drift` lists `DRIFT` and `DISPLACED` |
+
+See [global ownership](global-ownership.md) for storage relationships and evidence.
 
 `rebrew data set` accepts multiple fields atomically. Preview with `--dry-run --json`; apply the same
 request with `--expected-digest HASH` from `input_digest`. Definition, identity and placement edits

@@ -49,7 +49,7 @@ type Receipt struct {
 	CompileSocket         string `json:"compile_socket,omitempty"`
 }
 
-// Owner retains job receipts for one workspace and holds the store's exclusive
+// Owner retains job receipts for one workspace. On Unix it holds the store
 // lock. It refuses a new job while an earlier job has an unresolved outcome.
 type Owner struct {
 	mu                    sync.Mutex
@@ -98,7 +98,7 @@ func readSeed(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 16*1024*1024+1))
 }
 
-// Open reserves a single-owner local store; an interrupted running receipt is never replayed.
+// Open starts a local owner. An interrupted running receipt is never replayed.
 func Open(root, dir, executable string) (*Owner, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {

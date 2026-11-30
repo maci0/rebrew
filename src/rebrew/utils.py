@@ -35,15 +35,10 @@ groups its commonly used helpers by purpose.
   ``retry_backoff_delay``, ``retry_log_detail``
   (plus ``RETRYABLE_HTTP_STATUS``, ``RETRY_LOG_MESSAGE_CHARS``)
 
-``utils`` is not a place for domain logic.  A helper that knows about a
-toolchain, a metadata field, or a rebrew-project layout belongs in the
-module that owns that concept (``toolchain``, ``metadata``, ``workspace``,
-``config``), not here.  The metadata TOML key algebra and document parse/build
-moved out to :mod:`rebrew.metadata.document`, its write transaction to
-:mod:`rebrew.metadata.locking`; the scratch-directory
-placement policy moved out to :mod:`rebrew.compiler.temp_dirs`; ``preset_module_key``
-stays here because it is identifier text normalization that outlives any one
-store.
+Keep domain rules with their owners. Metadata documents and locking live in
+``rebrew.metadata.document`` and ``rebrew.metadata.locking``. Compiler scratch
+placement lives in ``rebrew.compiler.temp_dirs``. Identifier normalization
+is shared here.
 """
 
 import contextlib
@@ -339,23 +334,10 @@ class TerminalTable(Table):
 class _TargetSafeConsole(Console):
     """Console a hostile target string cannot crash or hijack.
 
-    Rich parses every ``[tag]`` in what it prints as markup, and rebrew prints
-    symbol, module, section, and import names read straight out of the target
-    binary. Two consequences a call site can forget to handle:
-
-    - a name carrying ``[/bold]`` or ``[/]`` makes Rich raise
-      :class:`~rich.errors.MarkupError` out of ``print``. No layer above
-      catches it, so one crafted symbol ended any command that printed it
-      with a traceback;
-    - a name carrying ESC (OSC 52 clipboard writes, screen clears) or a
-      right-to-left override reached the terminal verbatim and reordered the
-      column beside it.
-
-    :func:`untrusted_text` is the per-call fix and keeps the intended markup
-    styled. This is the backstop for the calls that do not use it: strings are
-    scrubbed of control and invisible characters (no rebrew-authored output
-    contains one, so styled output is unchanged), and a markup parse failure
-    is re-emitted as literal text instead of propagating.
+    Rich interprets bracketed binary-derived names as markup. Strip terminal
+    controls and invisible formatting before printing. If markup parsing
+    fails, retry with literal text. Use :func:`untrusted_text` at call sites
+    to keep surrounding trusted markup styled.
     """
 
     @override
@@ -650,13 +632,8 @@ SOURCE_CHECKOUT: Path | None = _CHECKOUT if (_CHECKOUT / "pyproject.toml").is_fi
 _SourceMemoKey = tuple[str, int, int, int, int]
 _SourceMemoValue = tuple[str, str, bytes]
 _SOURCE_TEXT_MEMO: OrderedDict[_SourceMemoKey, _SourceMemoValue] = OrderedDict()
-# A game tree is thousands of sources, and verify/status re-read each one.
-# 512 evicted the head of a 4000-file scan before the scan finished, so the
-# second pass re-read every file (78 ms vs 31 ms). 8192 small bodies is the
-# count ceiling; raise it when a scan larger than that shows up in a profile.
-# The byte budget below is what actually bounds the heap: one generated source
-# can be larger than the whole working set, and the memo retains both its text
-# and its raw bytes.
+# The 8192-entry limit fits repeat whole-tree scans.
+# The byte limit also bounds large generated sources, including raw bytes.
 _SOURCE_TEXT_MEMO_MAX = 8192
 _SOURCE_TEXT_MEMO_MAX_BYTES = 64 * BYTES_PER_MIB
 _SOURCE_TEXT_MEMO_BYTES = 0
@@ -854,13 +831,9 @@ CONTAINER_RUNTIMES = ("docker", "podman", "nerdctl")
 
 
 def join_under(root: str, text: str) -> str:
-    """``os.path.normpath(os.path.join(root, text))`` that keeps *root*.
+    """Join a path, treating a single leading foreign separator as relative.
 
-    ``os.path.join`` throws *root* away when *text* starts with ``/`` or
-    ``\\``, on Windows, so ``C:\\proj`` joined with ``\\src\\a.c`` came back
-    as ``\\src\\a.c``.  On POSIX a leading ``/`` is a real absolute path and
-    must still replace the root, which is what the plain join does.  Only a
-    bare separator on a host whose own separator differs is spelling.
+    Host-absolute and drive-qualified paths keep their own location.
     """
     # A drive path is absolute on every host.  normpath does not see it as
     # one where the host separator is "/", and would glue it onto the root.
@@ -891,11 +864,8 @@ def _host_absolute(text: str) -> bool:
 def _is_absolute_runtime_path(runtime: str) -> bool:
     """True when *runtime* is an absolute path on any supported platform.
 
-    ``os.path.isabs`` only understands the host's separator, so a Windows
-    ``C:\\...`` path was refused from POSIX and vice versa.  The runtime is
-    a local binary, so only its own OS matters; accepting both spellings
-    here keeps a Windows admin's ``C:\\tools\\podman.exe`` valid everywhere
-    the check runs (CI matrix, config export) instead of planner-dependent.
+    Recognize both POSIX and Windows absolute spellings so config
+    validation gives the same result on either platform.
     """
     if "/" in runtime and runtime.startswith("/"):
         return True
@@ -910,12 +880,9 @@ def _is_absolute_runtime_path(runtime: str) -> bool:
 def posix_child(text: str, root: str) -> str | None:
     """The part of *text* under *root*, or ``None`` when it is not a child.
 
-    Both spellings are host paths (``os.fspath``).  The separator is the
-    host's, so a Windows drive path (``C:\\proj\\src``) slices the same way a
-    POSIX absolute path does.  A leading ``/`` is not the only absolute
-    spelling the supported hosts produce, and treating it as one made every
-    fast path below fall through on Windows.  ``""`` means *text* is *root*
-    itself; a missing answer means the caller must walk the path.
+    Accept absolute path spellings and return the descendant with forward
+    slashes. An empty string means the paths name the same location.
+    Without a direct prefix match, return None for the caller to resolve.
     """
     # String test, not Path.is_absolute: this runs once per source in the
     # binding and todo loops, and building two Path objects per row was the
@@ -1033,30 +1000,20 @@ def md5_file(path: Path) -> str:
         return hashlib.file_digest(stream, lambda: hashlib.md5(usedforsecurity=False)).hexdigest()
 
 
-# Candidate encodings for C sources, most strict first.  MSVC6-era sources
-# are often CP1252 (Western) or Shift-JIS (Japanese games) — the exact
-# audience this tool targets.  UTF-8 first keeps the common case
-# byte-identical; Shift-JIS second so Japanese sources round-trip (CP1252 is
-# last because it decodes *every* byte sequence, so it must be the catch-all
-# fallback rather than a first guess).
+# Try UTF-8, plausible Shift-JIS, and CP1252 before the Latin-1 fallback.
+# Latin-1 preserves every byte, including bytes undefined in CP1252.
 _SOURCE_ENCODINGS = ("utf-8", "shift_jis", "cp1252")
 
-#: Half-width katakana, the single-byte Shift-JIS range 0xA1-0xDF.  The rest of
-#: Shift-JIS's single-byte set (0x81-0x9F, 0xE0-0xFC) covers currency signs and
-#: the ``\\ | ~ ¬`` block — the same bytes CP1252 spells as ``é è ê ë``.
+#: Unicode half-width katakana, from Shift-JIS single bytes 0xA1–0xDF.
 _SHIFT_JIS_HALFWIDTH_KATAKANA = range(0xFF61, 0xFFA0)
 
 
 def _looks_shift_jis(text: str) -> bool:
-    """True when *text* holds Japanese, not just bytes Shift-JIS accepts.
+    """Check for characters consistent with Japanese after a Shift-JIS decode.
 
-    Every 0xE0-0xFC byte is a valid single-byte Shift-JIS character, so a
-    CP1252 source holding ``café`` (0xE9) decodes as Shift-JIS without error
-    and every accented letter reads as katakana.  The write-back is still
-    byte-identical, so the misdecode is silent: only the text a caller prints,
-    compares, or slices is wrong.  Requiring a CJK or kana character keeps a
-    real Japanese source on Shift-JIS and hands the Latin one to CP1252, which
-    round-trips the same bytes just as well.
+    Some byte pairs decode as both Shift-JIS and CP1252. This heuristic
+    favors Shift-JIS when the decoded text contains Japanese script,
+    punctuation, or width forms.
     """
     return any(
         "぀" <= ch <= "ヿ"  # hiragana, katakana, CJK punctuation
@@ -1392,10 +1349,9 @@ def _fsync_path(path: Path) -> None:
 def _atomic_replace(filepath: Path, *, durable: bool = True) -> Iterator[Path]:
     """Yield a sibling temp path that is published onto *filepath* on a clean exit.
 
-    On any failure the temp file is removed and the original exception is
-    re-raised, so a crash or a full disk never leaves a partial write (or a
-    stray ``.tmp`` sibling) at the target.  A read-only destination directory
-    is reported with the target path instead of a bare errno 13.
+    An exception removes the temp file and propagates. Process death before
+    replacement can leave the sibling temp on disk. A refused replacement
+    reports the target path.
 
     *durable* controls the fsyncs, not the atomic replace: ``False`` is for a
     derived cache that a miss can rebuild, so power loss may drop the new
@@ -1517,12 +1473,8 @@ def atomic_write_text(
     including KeyboardInterrupt — the temp file is cleaned up so we never
     leave partial writes at the target path.
 
-    The temp name carries the writer's pid and thread id so two concurrent
-    writers of the same target (e.g. ``rebrew verify`` and ``rebrew test``
-    both promoting STATUS into ``rebrew-functions.toml``) cannot interleave
-    into one shared scratch file and publish a spliced result.  This makes
-    each write self-contained; it does not serialise read-modify-write
-    cycles, so a genuine last-writer-wins update is still possible.
+    Each writer gets a unique temporary file. Callers that read, change, and
+    rewrite shared state must lock that entire cycle to prevent lost updates.
 
     Encoding up front keeps the caller's line endings byte-exact (no
     ``newline`` translation) and lets the write reuse
@@ -1589,11 +1541,9 @@ def atomic_write_bytes(
 ) -> None:
     """Byte counterpart of :func:`atomic_write_text`.
 
-    Writes to a sibling ``<name>.<pid>.<tid>.<monotonic>.tmp`` then
-    ``os.replace()``s, so a crash or disk-full mid-write never leaves a
-    truncated binary at the target path (e.g. a postlinked or reassembled PE).
-    The temp file is cleaned up on any failure; the original exception is
-    always re-raised.
+    Writes to a sibling ``<name>.<pid>.<tid>.<monotonic>.tmp`` and publishes
+    it with ``os.replace()``. An exception removes the temp file and propagates.
+    Process death before replacement can leave the temp file beside the target.
 
     When the on-disk bytes already match *data*, the replace is skipped so a
     no-op re-run (a second ``postlink`` of an already-converged binary, a
@@ -1644,16 +1594,14 @@ def atomic_write_locked(filepath: Path | str, text: str, encoding: str = "utf-8"
     """Write *text* atomically, leaving the file read-only (mode 0444).
 
     The metadata write-lock discipline for tool-owned files
-    (``rebrew-functions.toml``, ``rebrew-data.toml``, the binsync
-    ``functions/*.toml`` / ``global_vars.toml`` / ``structs/*.toml``
-    exports): **chmod writable before touching, write, chmod read-only
+    (``rebrew-functions.toml``, ``rebrew-data.toml``, BinSync sync baselines): **chmod writable before touching, write, chmod read-only
     after**.  Direct edits by hand fail with
     Permission denied; the only sanctioned path is the CLI, which chmods
     writable, updates, and re-locks.
 
     If the write fails after the chmod-writable step, the existing file is
     re-locked to 0444 before the exception propagates — otherwise a disk-full
-    or interrupt would leave the tool-owned store world-writable.
+    or interrupt would leave the tool-owned store writable by its owner.
     """
     filepath = Path(filepath)
     with contextlib.suppress(OSError):
@@ -1668,7 +1616,7 @@ def atomic_write_locked(filepath: Path | str, text: str, encoding: str = "utf-8"
         raise
     # os.replace installs the temp's 0644 inode, so this chmod is the only
     # thing restoring the 0444 invariant; a silent failure would leave a
-    # tool-owned store world-writable for the rest of the run.
+    # tool-owned store writable by its owner for the rest of the run.
     _relock_quietly(filepath)
 
 
@@ -2235,7 +2183,7 @@ def watch_files(
     path_provider: Callable[[], list[Path]] | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> None:
-    """Poll *paths* and call *retest* whenever any file's mtime changes.
+    """Call *retest* when the watched paths or their file fingerprints change.
 
     Runs until Ctrl+C.  A failed re-run (``BaseException`` other than
     ``KeyboardInterrupt``, e.g. ``typer.Exit`` from ``error_exit``) is
@@ -2307,7 +2255,7 @@ def watch_files(
 
 
 #: Transient HTTP statuses a remote compile service may be retried on after a
-#: backoff.  Shared by ``recompile_client`` and ``decompme`` so the two
+#: backoff.  Shared by ``rebrew.compiler.recompile_client`` and ``decompme`` so the two
 #: clients cannot drift on which failures are worth another attempt.
 RETRYABLE_HTTP_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
@@ -2320,7 +2268,7 @@ RETRY_BACKOFF_CAP = 8.0
 def retry_backoff_delay(attempt: int) -> float:
     """Seconds to wait before retry *attempt* (zero-based) of a retryable call.
 
-    The one backoff policy the service clients share, so ``recompile_client``
+    The one backoff policy the service clients share, so ``rebrew.compiler.recompile_client``
     and ``decompme`` cannot drift on how hard they hammer a recovering
     service: ``delay = min(RETRY_BACKOFF_BASE * 2**attempt, RETRY_BACKOFF_CAP)``.
     A negative *attempt* clamps to the first retry's delay: the exponent
@@ -2339,9 +2287,9 @@ RETRY_LOG_MESSAGE_CHARS = 300
 def retry_log_detail(exc: BaseException) -> str:
     """*exc* as one bounded, terminal-safe line for a retry warning.
 
-    The one way ``recompile_client`` and ``decompme`` quote a failed
+    The one way ``rebrew.compiler.recompile_client`` and ``decompme`` quote a failed
     attempt, so their backoff logs cannot drift on how much of a hostile
-    response body reaches the terminal.  ``llm_seed`` does not use it: that
+    response body reaches the terminal.  ``rebrew.matching.llm_seed`` does not use it: that
     warning has to redact the API key out of the text first.
     """
     return untrusted_literal(exc)[:RETRY_LOG_MESSAGE_CHARS]

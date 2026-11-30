@@ -1,7 +1,4 @@
-"""test_data_metadata.py — Unit tests for rebrew.metadata.data.
-
-Tests the per-directory rebrew-data.toml metadata for DATA/GLOBAL annotation metadata.
-"""
+"""Tests for reading, updating, and validating per-directory data metadata."""
 
 from __future__ import annotations
 
@@ -127,14 +124,11 @@ class TestSetDataField:
         assert entry["size"] == 256
 
     def test_file_left_readonly(self, tmp_path: Path) -> None:
-        """rebrew-data.toml is write-locked (0444) after a tool write —
-        hand edits fail with Permission denied; the CLI chmods, updates,
-        re-locks."""
+        """Repeated updates leave rebrew-data.toml at mode 0444 after each write."""
         set_data_field(tmp_path, 0x10025000, "size", 256, "SERVER")
         path = tmp_path / "rebrew-data.toml"
         assert path.exists()
         assert (path.stat().st_mode & 0o777) == 0o444
-        # The sanctioned path still works (chmod-before + re-lock).
         set_data_field(tmp_path, 0x10025000, "size", 512, "SERVER")
         assert get_data_entry(tmp_path, 0x10025000, "SERVER")["size"] == 512
         assert (path.stat().st_mode & 0o777) == 0o444

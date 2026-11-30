@@ -1,4 +1,4 @@
-"""Tests for the ``rebrew binsync`` umbrella (binsync_cli.py).
+"""Tests for the ``rebrew binsync`` umbrella.
 
 Runs real ``git`` (skipped when git is absent).  Reuses the project fixture
 style from ``tests/test_binsync_init.py``.

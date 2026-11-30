@@ -23,7 +23,10 @@ mkdir -p original && cp <path-to-binary> original/
 rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 ```
 
-Choose a bare binary stem as an explicit target (`server.dll` → `server`). A name becomes a path component, so no separators. Noninteractive `init` defaults to `main`; pass `--target`. The wizard suggests a normalized lowercase ASCII stem when possible; `intake` keeps the binary stem unchanged (`My-Game.dll` → `My-Game`). Use `--target` to match an existing configured target key. Paths are `layout/bench/`, `src/bench/`.
+Choose a bare binary stem as an explicit target (`server.dll` → `server`). A name becomes a path component, so no separators. Noninteractive `init` defaults to `main`; pass `--target`. The wizard suggests a normalized lowercase ASCII stem when possible; `intake` keeps the binary stem unchanged (`My-Game.dll` → `My-Game`). Use `--target` to match an existing configured target key. For that name, the paths are `layout/<name>/` and `src/<name>/`.
+
+Target namespaces use `[targets.<name>].module`. Source comments can anchor
+addresses. Function and data kinds and state belong in metadata.
 
 Starting from a splat YAML instead of a bare binary:
 `rebrew source import-splat <config>` plans names, layout, and dedicated metadata, and writes
@@ -79,6 +82,3 @@ or generating headers; use `rebrew-data-analysis` for consolidation.
 
 Report the target name and profile. For discovery and initial triage, use
 `rebrew-intake`.
-
-Target namespaces use `[targets.<name>].module`. Source comments can anchor
-addresses. Function and data kinds and state belong in metadata.

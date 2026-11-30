@@ -1,12 +1,11 @@
 """decompiler.py - Pluggable decompiler backend for skeleton generation.
 
 Provides a unified interface to fetch pseudo-C decompilation from multiple
-backends (r2ghidra/rz-ghidra, r2dec/rz-dec, Ghidra via ReVa MCP, and m2c for
+backends (r2ghidra/rz-ghidra, r2dec/rz-dec, Ghidra via ReVa MCP, Kuna, and m2c for
 MIPS/PPC/ARM/SH targets).  Used by rebrew skeleton when the ``--decomp``
 flag is set.
 
-Both radare2 (``r2``) and rizin (``rz``) are supported transparently —
-the first one found on PATH is used.  The ``ghidra`` backend connects to a
+The executable search checks ``rz``, then ``r2``, then ``rizin`` on PATH.  The ``ghidra`` backend connects to a
 running Ghidra instance through the ReVa MCP bridge.  The ``m2c`` backend
 decompiles console-era MIPS/PPC/ARM/SH assembly (optional dependency, see
 :func:`fetch_m2c`).
@@ -83,13 +82,12 @@ _ALLOWED_RE_CMDS = frozenset({"pdg", "pdd"})
 #: Wall-clock cap for one ``aaa`` analysis (:func:`_re_init_project`).
 _RE_ANALYSIS_TIMEOUT_S = 300
 #: How long a caller waits on another caller's in-flight analysis before
-#: giving up the wait and trying for the key itself.  Matches the analysis
-#: timeout plus slack so a healthy leader is always awaited to completion.
+#: rechecking the cache. The analysis timeout plus slack bounds each wait.
 _RE_ANALYSIS_WAIT_S = _RE_ANALYSIS_TIMEOUT_S + 30
 
 #: Per-process rizin/radare2 project dirs, keyed by
 #: ``(resolved binary path, tool)``.  The first ``_run_re`` call for a binary
-#: pays the full ``aaa`` analysis (the 120s timeout exists for that), then
+#: pays the full ``aaa`` analysis (bounded by :data:`_RE_ANALYSIS_TIMEOUT_S`), then
 #: stores the analyzed project ``dir``; later calls reopen the project
 #: (``-p``) so analysis runs once per binary per process instead of once per
 #: function.  Entries are removed when the project export fails or the tool
@@ -262,11 +260,8 @@ def _re_cached_digest_ok(
     """True when a cached project's recorded tool digest and target binary are still current.
 
     The marker (``rebrew_tool.sha256``) records the tool name, a hash of the
-    tool binary, and the target binary's stat fingerprint; writing it without
-    ever reading it back meant a tool upgrade or binary rebuild kept serving
-    the old ``aaa`` results.  A marker that predates the binary fingerprint
-    is stale whenever a binary identity is required, so an upgrade cannot
-    keep serving an analysis of the pre-rebuild image from the XDG cache.
+    tool binary and the target binary's stat fingerprint. A marker without
+    the binary fingerprint is stale when the caller requires it.
 
     ``tool_digest`` and ``bin_fp`` are computed by the caller, outside
     :data:`_RE_PROJECT_DIRS_LOCK`: hashing the tool binary is a multi-MB read,
@@ -326,10 +321,6 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
 
     Singleflight per key: the first caller for a binary runs ``aaa`` (up to
     300 s) while the others wait on its event and then take the published dir.
-    Without it every concurrent caller of the same binary — batch skeleton and
-    name-decomp both fan out over worker threads — ran its own full analysis
-    and built its own full rizin database, N times the CPU and disk for one
-    answer.
 
     The returned dir is borrowed for the caller's ``r2 -p`` run and must be
     handed back with :func:`_re_release_project`; eviction and the stale-drop
@@ -364,9 +355,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
 
         if not leader:
             # A leader is already running ``aaa`` for this key.  Wait for it
-            # (bounded by the same 300 s the analysis itself gets) and take
-            # whatever it published; a failed analysis publishes nothing and
-            # the waiter loops round to try for itself.
+            # for up to _RE_ANALYSIS_WAIT_S, then recheck the cache and claim.
             event.wait(_RE_ANALYSIS_WAIT_S)
             continue
 
@@ -804,9 +793,7 @@ def fetch_ghidra(
 #: it, so ``--seed-kuna`` silently contributes nothing.
 _KUNA_LABEL_RE = re.compile(r"\b((?:s|dat|sub)_[0-9a-f]{6,})\b")
 #: Storage-class line up to the semicolon.  Labels inside it are already
-#: declared.  One scan: a per-label ``re.search`` recompiled the name into
-#: the pattern and walked the snippet again, and a greedy ``[^;\n]*``
-#: alternation of every name reports only the last name on the line.
+#: declared. Collect every name before the semicolon in one scan.
 _KUNA_STORAGE_RE = re.compile(r"\b(?:extern|static|typedef)\b[^;\n]*")
 #: A definition or prototype whose declarator is an address label.
 # A parenthesized pointer (``(*dat_…)``, ``(__cdecl *dat_…)``,
@@ -933,7 +920,7 @@ def kuna_seed_source(binary: Path, va: int, root: Path) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# m2c backend (multi-arch P2) — MIPS/PPC/ARM/SH decompilation
+# m2c backend for MIPS/PPC/ARM/SH decompilation
 # ---------------------------------------------------------------------------
 
 #: m2c (github.com/matt-kempster/m2c) decompiles GNU-as assembly into C that
@@ -1062,7 +1049,7 @@ def _render_m2c_asm(info: Any, va: int, raw: bytes) -> str | None:
 
 
 def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
-    """Fetch decompilation from m2c — MIPS/PPC/ARM/SH targets (multi-arch P2).
+    """Fetch m2c decompilation for MIPS/PPC/ARM/SH targets.
 
     The function is disassembled arch-aware, rendered in m2c's GNU-as format
     (``func_<va>``/``loc_<va>`` labels), and piped to m2c on stdin with the
@@ -1156,7 +1143,7 @@ PACKAGED_BACKEND_MAP: dict[str, Callable[..., str | None]] = {
 }
 _BACKEND_MAP: dict[str, Callable[..., str | None]] = dict(PACKAGED_BACKEND_MAP)
 
-#: Selectable backend names for the ``--decompiler`` / ``--decompiler``
+#: Selectable backend names for the ``--decompiler``
 #: help strings, in the order the map declares them.  Derived from the map so a
 #: registered backend cannot go undocumented: ``m2c`` shipped selectable on
 #: every command while three of the four help strings omitted it.
@@ -1165,8 +1152,7 @@ BACKEND_HELP_CHOICES = "auto, " + ", ".join(_BACKEND_MAP)
 #: setuptools entry-point group whose members register extra decompiler
 #: backends.  A member is a callable with the backend signature — ``fn(
 #: binary, va, root, **kwargs) -> str | None`` — keyed by its entry-point
-#: name.  Discovered backends are selectable by name but never join the
-#: ``BACKENDS`` auto-probe order (that is a curated built-in list).
+#: name. Set ``__rebrew_auto_probe__`` on the callable to join automatic probing.
 DECOMPILER_ENTRY_POINT_GROUP = "rebrew.decompiler_backends"
 
 
@@ -1439,7 +1425,7 @@ def fetch_decompilation(
     """Fetch pseudo-C decompilation from the specified backend.
 
     Args:
-        backend: One of ``"r2ghidra"``, ``"r2dec"``, ``"ghidra"``, or ``"auto"``.
+        backend: A registered name (see :func:`complete_backends`) or ``"auto"``.
         binary_path: Absolute path to the target binary.
         va: Virtual address of the function.
         root: Project root directory.
@@ -1452,6 +1438,9 @@ def fetch_decompilation(
         If decompilation failed, ``(None, backend_name)`` is returned — where
         backend_name is ``"auto"`` when no auto-mode backend succeeded, or
         the requested backend name when a specific backend was requested.
+
+    Auto mode re-raises a KunaProcessError if no backend succeeds after Kuna
+    reports a launch or timeout failure.
 
     """
     if backend == "auto":

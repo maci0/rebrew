@@ -1,4 +1,4 @@
-"""data_verify.py - Byte-compare built data sections against the reference.
+"""Byte-compare built data sections against the reference.
 
 Compare per-symbol bytes of a built binary's ``.data`` / ``.rdata`` sections
 against the reference, attributed per metadata symbol. When a link map is
@@ -36,41 +36,25 @@ def verify_data_bytes(
     span_placements: dict[tuple[str, int], int] | None = None,
     image_identical: bool = False,
 ) -> dict[str, Any]:
-    """Compare per-symbol bytes; return ``matched`` / ``mismatched`` / ``missing``.
+    """Compare named data symbols and report their byte and placement verdicts.
 
-    *metadata_path* supplies symbol definitions (``rebrew-data.toml``). *expected*
-    maps VA to reference bytes, *actual* maps VA to built bytes, and *sizes*
-    supplies available extents and a fallback for unsized symbols.
-    Only symbols whose metadata ``section`` is in
-    *sections* are compared.  Symbols absent from *actual* are ``missing``;
-    present-but-different bytes are ``mismatched`` with the first differing
-    offset.  Symbols with no name in metadata are skipped (unnamed inventory
-    cannot be attributed).
-    ``results`` preserves each symbol's ``(module, VA)`` identity and verdict;
-    aliases are compared at their own sizes. *image_identical* states that the built
-    image, acknowledged as the raw link, equals the reference file byte for byte: every
-    record then sits at its reference VA, so a verified record the link map does not
-    name is placed by the image itself (``placement_method`` ``identical-image``). With *cfg*, other targets are
-    excluded from both results and totals. Incomplete reference bytes remain
-    UNCHECKED, and incomplete built bytes are missing rather than matched.
-    **Coverage is reported, because the summary is otherwise misleading.** A
-    symbol is comparable only when its ``section`` is in *sections* *and*
-    ``section_symbol_bytes`` could read bytes for it. A zero-fill span inside
-    the image is supplied as zeros; a span past that image's virtual size never
-    reaches *sizes*. ``total`` counts every named symbol, ``not_comparable``
-    the difference, and ``coverage`` is the fraction compared, so a caller can
-    tell "122 matched" from "122 of 329 matched".
-    **Placement** needs *built_symbols* (link-map name -> built VA, see
-    :func:`link_map_symbols`), including checked COFF-private symbols. Explicit
-    aliases inherit a bounded offset from their placed backing object. Inventory
-    spans can use checked section-relative coordinates without claiming a C
-    storage owner. Bytes compared at the reference VA cannot see a
-    symbol that the build put elsewhere: two zero-filled spans compare equal. A
-    symbol the map places at its reference VA is ``EXACT`` when its bytes match;
-    one placed elsewhere is ``DISPLACED`` (``built_va`` and ``delta`` on the row)
-    whatever its bytes; one the map does not name keeps its byte verdict, so
-    ``VERIFIED`` means "bytes match, placement unchecked". ``exact``,
-    ``displaced`` and ``unplaced`` count those outcomes.
+    Read symbol identities from metadata_path. expected and actual map VAs to
+    reference and built bytes, and sizes gives available extents and a fallback
+    for unsized symbols. sections limits comparison and cfg scopes the target.
+    Results preserve each (module, VA), including aliases at their own sizes.
+
+    Coverage counts compared symbols against all named symbols in scope. A
+    missing or incomplete reference span stays UNCHECKED. An absent or incomplete
+    built span is missing. Different bytes report the first differing offset.
+    Zero-fill spans inside the image supply zero bytes.
+
+    Placement uses built_symbols from the link map and checked private COFF
+    symbols. Aliases inherit a bounded offset from placed backing storage.
+    Inventory spans may use checked section-relative coordinates. A matching
+    symbol placed at its reference VA is EXACT. A symbol placed elsewhere is
+    DISPLACED regardless of its bytes. VERIFIED means matching bytes with
+    placement unchecked. An identical raw link supplies placement evidence
+    when the link map does not name a matching symbol.
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.metadata.data import module_visible_to_target

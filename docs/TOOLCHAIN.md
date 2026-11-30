@@ -94,8 +94,8 @@ The three counts are in the op's reply and in a refusal after a recompile call.
 
 A compiler the registry withdraws (`ToolchainSpec.withdrawn`, its reason; today
 `msvc-9.0-sp1`, whose image compiles for Itanium) is not offered and never run:
-`rebrew toolchain list` shows it with the reason, `rebrew init` / `cfg
-set-compiler` refuse it, toolchain sweeps and their counts leave it out,
+`rebrew toolchain list` shows it with the reason, `rebrew init` and
+`rebrew cfg target set-compiler` refuse it, toolchain sweeps and their counts leave it out,
 `rebrew toolchain build` / `pull` / `vendor` refuse it, `rebrew doctor` names the
 reason, and a compile that names it, local or remote, is refused before anything
 runs (`CompilerNotOffered`, `error_code` `compiler_withdrawn`, `NOT_RUN`). A
@@ -170,10 +170,9 @@ Independent compiles re-inspect the tag before admission, making an external
 retag visible in a long-lived process; a batch keeps one admitted id throughout.
 `--network=none` stays. Toolchain build and pull are separate commands.
 The image tag is display metadata. When that id cannot be read, the
-compile still runs against the tag and the cache is not used. The recompile response has no
-image id, so remote compiles are not cached and a local Docker id is not
-treated as the remote runner. Switching backends therefore cannot serve
-the other's object. The transport lives in `rebrew/compiler/recompile_client.py`.
+compile still runs against the tag and bypasses the cache. Remote compiles
+also bypass the local object cache. Their execution provenance belongs to
+the service runner. The transport lives in `rebrew/compiler/recompile_client.py`.
 
 Local compile and per-entry verification caches hash the contents of reached
 headers, forced (`/FI`, `-include`) headers included. A nonliteral include
@@ -454,24 +453,20 @@ analysis-side support matrix.
 
 ## Per-library overrides (rebrew-libraries.toml)
 
-Most codebases are one codebase: all functions were built with the same
-compiler and flags.  Per-function `TOOLCHAIN`/`CFLAGS` metadata (the
-`rebrew-functions.toml` escape hatch for rare mixed builds) stays, but the
-right abstraction for "some parts of the codebase were built with other
-flags" is a **per-library** override: a `rebrew-libraries.toml` at a library
-root directory (e.g. `references/zlib/`, a shipped runtime, or any source
-subtree) applies to every function under it.  `rebrew library` manages it:
+Use a `rebrew-libraries.toml` file at the root of a source subtree to set its
+compiler profile or flags. Per-function `TOOLCHAIN` and `CFLAGS` metadata can
+override these settings. Manage subtree settings with `rebrew library`:
 
 ```bash
-rebrew library set refs/zlib --preset msvcrt-static   # known shipped lib
-rebrew library set refs/zlib --toolchain msvc-6.0 --cflags "/O2 /Gd /MT"
-rebrew library show refs/zlib/f                       # effective override (walk-up)
-rebrew library remove refs/zlib
+rebrew library set src/game/crt --preset msvcrt-static
+rebrew library set src/game/crt --toolchain msvc-6.0-sp6 --cflags "/O2 /Gd /MT"
+rebrew library show src/game/crt
+rebrew library remove src/game/crt
 ```
 
 ```toml
-# refs/zlib/rebrew-libraries.toml
-library = "msvcrt-static"   # optional: known-library preset fills missing fields
+# src/game/crt/rebrew-libraries.toml before removal
+library = "msvcrt-static"     # preset for fields left unset
 toolchain = "msvc-6.0-sp6"     # optional: compiler profile (docker image)
 cflags = "/O2 /Gd /MT"       # optional: compiler flags
 ```
@@ -488,10 +483,11 @@ project default. `CFLAGS` inserts the matching per-module `cflags_presets` entry
 between the library override and the project default. **Known-library presets**
 cover the shipped runtimes rebrew knows the build settings for. For example,
 `msvcrt-static` expands to
-`msvc-6.0` + `/O2 /Gd /MT` (the MSVC static CRT), `msvcrt-dynamic` to
-`/MD`, `msvc16-runtime` / `borland-runtime` / `watcom-runtime` for the
-16-bit and Borland/Watcom runtimes. The override selects the toolchain image;
-the configured execution backend and its profile restrictions still apply.
+`msvc-6.0` with `/O2 /Gd /MT` (static, multithreaded CRT), and
+`msvcrt-dynamic` uses the same profile with `/O2 /Gd /MD`. Presets also
+include `msvc16-runtime`, `borland-runtime`, and `watcom-runtime`. When the
+override supplies a profile, it selects that profile's toolchain image.
+The configured execution backend and its profile restrictions still apply.
 
 
 ## Toolchain standardization (docker-first)
@@ -726,13 +722,10 @@ declared <arch>/<bits>)` and fails the run, whatever its golden says: an image
 that compiles for another architecture produces objects no target of the profile
 can match (`msvc-9.0-sp1` wrote IA-64 objects under an x86 name). 16-bit x86
 profiles and other object formats are not checked. A withdrawn profile is skipped.
-Every COFF object's TimeDateStamp (build time) is masked, plus the Turbo C
-2.0 / 3.1 per-run COMENT ticks.  The table covers every image-backed profile
-(the MSVC line from `msvc-1.0` to `msvc-11.0`, borland-5.5, watcom-2.0-win32, watcom-2.0-win16,
-borland-3.1, borland-2.0, delphi-1.0, the IDO images, and `gcc-16.2.0`/`gcc-14.2.0`/`gcc-12.3.0`/`clang-23.1.4`/`clang-18.1.8`/`clang-16.0.4`/
-`mingw-16.2.0`/`mingw-14.2.0`); `borland-2.0` is the one known mismatch (its recorded golden
-predates the image built here; regenerate it with `--print-goldens` after
-confirming which tree is canonical).  When a pinned source is bumped (new
+Smoke recipes mask volatile fields such as COFF timestamps and Turbo C
+2.0 / 3.1 COMENT ticks. With no profile argument, the command iterates over
+the built-in smoke recipe table. An earlier local `borland-2.0` image
+differed from its recorded golden. When a pinned source is bumped (new
 tarball/snapshot), `rebrew toolchain smoke --print-goldens`
 regenerates the masked hashes WITHOUT comparing: run it twice, confirm
 the hashes are stable, then paste them into `_SMOKE_GOLDEN`.
@@ -793,8 +786,8 @@ best-first:
    evidence records `Detect It Easy not available` and the other backends
    decide.
 2. **PDB** (`llvm-pdbutil`), when a sibling `.pdb` exists: the `S_COMPILE3`
-   record carries the compiler version and, for MSVC PDBs, the exact
-   compiler flags (auto-surfaced in the doctor report).  A `.zig-cache`
+   record carries the compiler version and can include symbolic CodeView
+   flags, which describe compilation attributes. A `.zig-cache`
    module path identifies Zig builds.
 3. **PE metadata** (Rich header / linker version / CRT imports): the
    strongest **per-version** MSVC fingerprint, no external tool: LINK.EXE's
@@ -831,7 +824,7 @@ best-first:
    the MSVC compiler era.  MSVC 4.x/5.0 hoist a small loop-invariant constant
    into a callee-saved register and store it via that register (mov ebx,imm32
    then mov [mem],ebx); MSVC 6.0 folds the constant and emits mov [mem],imm32
-   immediates instead.  `toolchain_detect.py` counts store-via-reg sites and
+   immediates instead.  `src/rebrew/toolchain_detect/` counts store-via-reg sites and
    appends "(pre-6.0 constant-caching codegen; compiler may be MSVC 4.x/5.0)"
    to the version hint when the signal is strong: even when DIE names the
    era 12.00 (MSVC 6.0), because the compiler and the CRT/linker eras are
@@ -849,7 +842,7 @@ best-first:
    documented per compiler version (with verified byte patterns,
    cross-version deltas and "100% unique" markers) in
    [codegen/](codegen/README.md).  Add new fingerprints to the per-version
-   file there first, then wire them into `toolchain_detect.py`.
+   file there first, then wire them into `src/rebrew/toolchain_detect/`.
 
 
 ### Per-Function Toolchain Override
@@ -860,10 +853,10 @@ matched by any single compiler.  `rebrew test`/`verify`/`diff`/`match` all
 honor a per-function toolchain:
 
 - `rebrew test <va> --toolchain msvc-5.0` compiles that one function with
-  MSVC 5.0 (the `rebrew/msvc:5.0-win32` image) and **persists** the choice
+  MSVC 5.0 (the `rebrew/msvc:5.0-win32` image) and can persist the choice
   to `rebrew-functions.toml` (the `toolchain` field, same lifecycle as
-  `cflags`), so `verify` and batch `test --all` recompile with the same
-  compiler that produced the match.
+  `cflags`). Use `--no-promote` while comparing candidates. A saved
+  override lets `verify` and `test --all` reuse the selected profile.
 - The metadata value is read through the normal annotation pipeline
   (`merge_into_binding` overlays it onto the parsed function), so any
   tool that compiles a function (test, verify, diff, prove, match, the
@@ -882,12 +875,12 @@ honor a per-function toolchain:
   `WINEPATH`/`INCLUDE`/`LIB`/`PATH` per override (`vendored_msvc_env`) is gone.
   ADR-008 records the original Docker standardization.
 
-Pick the toolchain with `rebrew test --toolchain <name> --json` on each
+Compare toolchains with `rebrew test <va> --toolchain <name> --no-promote --json` on each
 function and compare match counts; the vendored names are the registry
 ids (`msvc-5.0`, `msvc-4.2`, `msvc-6.0`, …) from `rebrew toolchain list`.  The
 pre-6.0 constant-caching fingerprint above is the quick triage signal: a
-function whose loop hoists a small constant into ebx/esi/edi was built
-with MSVC 4.x/5.0, not 6.0.
+loop that caches a small constant in ebx, esi, or edi is a reason to try
+MSVC 4.x or 5.0.
 
 The check fails when the detected family has no compatible profile
 (Delphi: document blockers) and passes with a warning for families that may
@@ -899,8 +892,8 @@ compiler); configuring `msvc-6.0` on an NE
 project passes the family check but would silently produce
 `COMPILE_ERROR` for every function, so the arch check catches it with a
 concrete fix hint ("switch to msvc-1.52 / borland-3.1 / borland-2.0 or document as
-blockers").  See
-`src/rebrew/toolchain_detect.py` and `profile_matches_detection`.
+blockers").  See `profile_matches_detection` in
+[`rebrew.toolchain_detect`](../src/rebrew/toolchain_detect/__init__.py).
 
 ### Extending the registry (third-party / project-local toolchains)
 
@@ -1104,8 +1097,8 @@ SP5 12.00.8804 compiler under `/opt/msvc6.0-sp5-pp/VC98/Bin`, while
 `6.0-win9x` ships its own 12.00.8168 build under `/opt/msvc6.0-win9x/Bin`.
 Container roots below are the directory holding the `bin` tree that each
 registry `tool_root` names (`src/rebrew/compiler/toolchain_data.py`), so the `bin`
-casing is the image's own. Measured from the images on this
-workstation:
+casing is the image's own. The table records measurements from local image
+builds.
 
 | Image | CL.EXE | Container toolchain root | Wrapper exports INCLUDE/LIB | LIBCMT.LIB sha256 |
 |---|---|---|---|---|
@@ -1122,7 +1115,7 @@ Two consequences:
 - **A missing `INCLUDE`/`LIB` export made five of the seven builds
   uncompilable.**  Only the base and SP6 wrappers set them; every SP1/SP2/SP3/
   SP4/SP5 compile died with `C1083`, which `rebrew match toolchains SOURCE` reported as a compile failure (`score: Infinity`,
-  `0/0`) rather than a toolchain result.  Each of those specs now declares its
+  `0/0`) rather than a toolchain result.  Each of those specs declares its
   container `tool_root`, and `run_toolchain` exports `INCLUDE`/`LIB` from it
   (`rebrew.compiler.toolchain.image_msvc_env`), the derivation the CMake bridge already
   used.  Confirm with
@@ -1270,10 +1263,8 @@ and the RTL/VCL units (`UNITS.PAK` + `LIB.PAK`).  It compiles real 16-bit
 NE 6.01 GUI executables; the working recipe and the reverse-engineered
 **Quantum archive format**
 (`recompile-toolchains/delphi/1.0-win16/source/pak_extract.py`) are documented
-in `recompile-toolchains/delphi/1.0-win16/source/README.md`.  Delphi's
-Borland ABI has no matchable rebrew compiler profile: functions are
-documented as blockers, but the toolchain is used for verification-style
-research (compile + NE parse).
+in `recompile-toolchains/delphi/1.0-win16/source/README.md`.  For Delphi's whole-program pipeline and per-function comparison limits, see
+[Delphi 1.0 builds](#delphi-10-16-bit-ne-whole-program-builds).
 
 The MSVC layout the vendored trees share is `bin/cl.exe` + `include/` +
 `lib/` (case varies by version).  `msvc-4.2` is backed by the pinned
@@ -1300,10 +1291,9 @@ Layout notes (differ from the local `recompile-toolchains/msvc/6.0-win32/source/
   a full toolchain's Lib, e.g. the master's).
 - msvc-7.0-win32: `Bin/cl.exe` (lowercase!), `Include/`, `MFC/`, **no `Lib/`**.
 
-When the master (`recompile-toolchains/msvc/6.0-win32`) is absent, `rebrew init
---toolchain msvc-6.0` and the config layer resolve the best present layout
-instead (newest mirror first) so a fresh project compiles out of the box
-rather than pointing at a master path that does not exist.
+Image-backed profiles use the compiler in the selected image. Install
+the image with `rebrew toolchain pull msvc-6.0`, or build it from a
+recompile-toolchains checkout with `rebrew toolchain build msvc-6.0`.
 
 `rebrew init --toolchain msvc-6.0-sp3|msvc-6.0-sp6` sets up the profiles (the
 dir names above are the decomp.me mirror names; the registry ids are
@@ -1312,6 +1302,7 @@ dir names above are the decomp.me mirror names; the registry ids are
 EXACT; skipped when that image is not built).  Round-trip validation: compile a snippet with the
 toolchain, link against a full toolchain's Lib, intake the result, and
 `rebrew test` the source; the profile is correct when it classifies EXACT.
+
 ---
 
 ## Disassemblers & Decompilers
@@ -1436,8 +1427,7 @@ long program basenames use SRC.DPR. Current sibling PAS/DCU/DFM/RES/INC files
 are staged with collision checks. Each invocation owns a fresh directory.
 `-B` rebuilds source units and an optional map adds `-GS` to the same invocation.
 An explicit units directory replaces the image's library tree; custom DCC.CFG
-and switches are preserved. `find_dcc` and the separate host-only doctor check
-are removed; use the image inventory and compiler checks.
+and switches are preserved.
 
 ### Rebrew executable selection in generated CMake toolchains
 

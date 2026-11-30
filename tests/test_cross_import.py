@@ -2,9 +2,9 @@
 
 Covers the pure matching core (structural signatures), the two-PE fixture
 scenario (shared functions at different VAs, differing and absent functions),
-the import mechanics (marker strip, identity row, file write, verify + STATUS), and
-the CLI wiring.  The mingw-16.2.0 end-to-end test runs a real compile+verify
-round-trip when the native toolchain is installed (it is on this host).
+the import mechanics (marker removal, identity, file write and verification),
+and the CLI wiring. The end-to-end test compiles and verifies with the
+mingw-16.2.0 Docker image when it is available.
 """
 
 from __future__ import annotations
@@ -140,6 +140,32 @@ class TestCrossMatch:
     def test_empty_sides(self) -> None:
         assert ci.cross_match({0x1000: _sig(F1)}, {}) == {}
         assert ci.cross_match({}, {0x2000: _sig(F1)}) == {}
+
+    def test_candidate_batches_preserve_scores_and_ties(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.binary import similarity
+        from rebrew.compare.similar import similarity_score, similarity_scores
+
+        query = _sig(F1)
+        choices = [_sig(F2), _sig(G), {**query, "size": 0}, {**query, "calls": -1}]
+        candidates = [choices[i % len(choices)] for i in range(257)]
+        candidates[0] = candidates[-1] = query
+        expected = [similarity_score(query, sig) for sig in candidates]
+        matrix = similarity.score_matrix
+        widths = []
+
+        def counted(left: Any, right: Any) -> Any:
+            widths.append(len(right))
+            return matrix(left, right)
+
+        monkeypatch.setattr(similarity, "score_matrix", counted)
+        assert list(similarity_scores(query, candidates)) == expected
+        src = dict(enumerate(candidates))
+        assert ci.cross_match({1: query}, src, min_gap=0) == {1: (256, 100.0)}
+        assert ci.cross_match({1: query}, src, min_gap=0.001) == {}
+        assert len(widths) <= 6
+        assert max(widths) <= 256
 
 
 class TestTwoPEFixture:
@@ -524,11 +550,10 @@ class TestImportMechanics:
         )
 
     def test_annotations_by_va_uses_the_marker_not_the_target_name(self, tmp_path: Path) -> None:
-        """The real parser must be filtered by ``marker``.
+        """Filter anchors by the target's module.
 
-        Annotations carry the marker (``// FUNCTION: FIXT 0x...``), never the
-        target name, so filtering by ``target_name`` finds nothing and every
-        cross-import reports an empty source set.
+        The fixture's anchor uses ``FIXT``. Filtering by the target name
+        ``fixture.dll`` would leave the import with no source bindings.
         """
         cfg = self._cfg(tmp_path, "fixture.dll", tmp_path / "a.exe", module="FIXT")
         write_source(
@@ -1740,8 +1765,7 @@ class TestPromoteToShared:
         assert res["status"] == "NO_SHARED_DIR"
 
     def test_shared_import_auto_promotes(self, tmp_path: Path, monkeypatch) -> None:
-        """--shared on a source still in the per-target tree moves it under
-        src/shared first, so the stacked marker lands on the scanned file."""
+        """A shared import accepts a source that starts in the per-target tree."""
         rev = tmp_path / "src_SRC"
         rev.mkdir(parents=True)
         shared = tmp_path / "src" / "shared"
@@ -1775,8 +1799,7 @@ class TestPromoteToShared:
         assert res["action"] == "imported-shared"
 
     def test_cli_shared_promotes_before_stacking(self, tmp_path: Path, monkeypatch) -> None:
-        """The CLI --shared path moves a per-target source under src/shared
-        first, so the stacked marker lands on the file every target scans."""
+        """The CLI moves a per-target source under src/shared before importing it."""
         from typer.testing import CliRunner
 
         (tmp_path / "rebrew-project.toml").write_text(
@@ -2704,8 +2727,8 @@ class TestImportSize:
 
     A stale destination registry size (an old skeleton's ``// SIZE:``) made
     the import verify only a prefix and report EXACT MATCH; the next
-    ``rebrew verify --no-cache`` then flagged SIZE_MISMATCH (guild-rebrew round
-    1412 — GOLD 0x00449d80 claimed 23 bytes, the body is 25).
+    ``rebrew verify --no-cache`` then flagged SIZE_MISMATCH. In guild-rebrew,
+    GOLD 0x00449d80 claimed 23 bytes for a 25-byte body.
     """
 
     def test_stale_destination_size_is_raised(self) -> None:

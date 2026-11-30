@@ -540,11 +540,8 @@ def libcmt_index(cfg: Any, *, match_helpers: tuple[Any, ...] | None = None) -> A
             return None
         return index_library(cached)
     except typer.Exit:
-        # index_library reports an unparsable archive through error_exit, which
-        # has already written the error envelope to stdout and picked the exit
-        # code. Absorbing the Exit would leave that object inside doctor's
-        # --json document and let the check go on to report a confident result
-        # computed without the library refinement.
+        # index_library reports the failure on stderr and selects the exit
+        # code. Propagate it so doctor cannot report an unrefined verdict.
         raise
     except (OSError, ValueError) as exc:
         raise LibIndexUnavailable(f"cannot read {cached}: {exc}") from exc

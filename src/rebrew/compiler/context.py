@@ -46,9 +46,7 @@ def context_sha256(text: str) -> str:
     Encodes with ``errors="surrogateescape"``, the same scheme
     :func:`load_compile_context` decodes with, so the read/write pair is
     lossless for a legacy-encoded context and the digest names the bytes the
-    compile consumed.  A strict ``encode("utf-8")`` raised
-    ``UnicodeEncodeError`` on the surrogates such a read produces, which
-    callers cannot turn into a stored result.
+    compile consumed. Strict UTF-8 encoding would reject the preserved surrogate bytes.
     """
     return hashlib.sha256(text.encode("utf-8", errors="surrogateescape")).hexdigest()
 

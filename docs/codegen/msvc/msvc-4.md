@@ -1,8 +1,8 @@
 # MSVC 4.x: codegen patterns
 
 MSVC 4.0 / 4.1 / 4.2 (1995–1996, CL 10.00/10.10/10.20).  The last
-real-`div` era; 4.1 is codegen-identical to VC 2.0 for the probe (4.0 and
-4.2 were not recorded).
+real-`div` era. VC 4.1 matched VC 2.0 in the early probe. Later probes
+record differences on specific shapes. Neither corpus records VC 4.0 or 4.2.
 
 **Profiles:** `msvc-4.0` (4.0, linker 3.0), `msvc-4.1` (4.1, linker 3.10),
 `msvc-4.2` (4.2, linker 4.20).  No Rich header: the linker version names
@@ -54,9 +54,8 @@ dense jump tables.
 
 ## 100% unique to this version
 
-- **None proven per minor.**  The 4.0/4.1/4.2 probe objects are
-  byte-for-byte identical to each other **and** to VC 2.0's for every
-  probe function (object sizes match exactly: 4469/4758 bytes).  Shared
+- **4.1 is the measured 4.x minor.** Its early probe matched VC 2.0
+  (object sizes 4469/4758 bytes). Later Probe29 samples distinguish them. Shared
   markers with 2.0: `sub edx,edx` div-zero, real `div`, `cmp
   reg,zeroreg`, `fld1` for FP `+1.0`, and the 3-byte shift-by-1
   encoding (`c1 e8 01`/`c1 f8 01`; see [msvc-2.md](msvc-2.md)).
@@ -67,25 +66,22 @@ dense jump tables.
   frame**: `__try/__except` functions load `mov eax,fs:[0]`
   (`64 a1 00 00 00 00`) BEFORE `push ebp; mov ebp,esp` in VC 2.0/4.x
   (5.0+ loads it after the frame).  Verified in probe7 (`seh1`).
-  No verified codegen separates
-  4.x from 2.0, or one 4.x minor from another: use the linker
-  version (3.0 / 3.10 / 4.20) or PE-era metadata.
+  Use the linker version (3.0 / 3.10 / 4.20) or PE-era metadata to
+  distinguish unmeasured minors.
 
 ## Version deltas
 
-- From VC 2.0: nothing verified in codegen; the compiler line is the
-  same optimizer.  (The runtime/CRT changed; crtdll.dll but that is a
-  linking signal, not codegen.)
+- From VC 2.0: the early probe shares several optimizer patterns. Probe29
+  records codegen differences specific to the tested shapes. CRT changes
+  provide separate linking evidence.
 - To VC 5.0: the big jump; magic-number division arrives, `sub edx,edx`
   becomes `xor edx,edx`, `cmp reg,zeroreg` becomes `test reg,reg`, and
   constant-caching hoists loop-invariant values into `ebx/ebp/esi/edi`.
 
 ## Probe12: static-helper inlining: verified negative
 
-Small static helpers called once/twice/in a loop are NOT inlined: VC
-4.x keeps the `call` at both /O2 and /O1 (30–34B callers), unlike VC
-7.0+ which inline them (11–12B).  Verified in probe12
-(`f1`/`f2`/`fl`); keeping the call is itself the 2.0–6.0 era marker.
+VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
+`/O1` and `/O2`. VC 7.0 inlines all three in Probe12.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -122,15 +118,13 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 ## Probe16: 64-bit division: verified
 
-- **VC 2.0/4.x have no 64-bit integer type**: the probe16 i64
-  functions are absent from their objects (documented negative; the
-  type arrives in 5.0).
+- The corpus has no VC 2.0/4.x i64 rows for Probe16. Probe30 records
+  VC 2.0 and 4.1 64-bit conversions and arithmetic at `/O1` and `/O2`
+  (see RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors
 
 - **Probe17 allocator/conventions**: `-1` stores use the IMMEDIATE `c7 05 <addr> ff ff ff ff` form (2.0/4.x era); no zero register materialized.  Varargs float→double promotion verified.  See RULES.md A5/B5.
-
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
 
 ## Probe22: guild-rule verification (round 19)
 
@@ -166,13 +160,6 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 - **Probe28 (4.x-era)**: mirrors 2.0 (fld1, inc/sbb, branchy cmp, mov ax).  See RULES.md D10/F25.
 
-
-## Verification
-
-Probe compiled with `rebrew/msvc:4.0-win32`, `4.1-win32`, `4.2-win32` at
-`/O1` and `/O2` (`probe_4.0.obj`, `probe_4.1.obj`/`msvc410_O2.obj`,
-`probe_4.2.obj`); smoke `msvc-4.1/t.obj`.  Object sizes and disassembly
-confirmed identical across the three minors and vs VC 2.0.
 ## Probe29: round-29 era markers (4.1)
 
 - **4.1 vs 2.0 within the shared pre-5.0 line**: `bitf_get` uses
@@ -183,8 +170,17 @@ confirmed identical across the three minors and vs VC 2.0.
   `sub eax,min` + a small `movzx`-indexed table (shared 2.0).  Shares
   the 2.0 cdq-abs, fild-dance cvt_i2d, hidden-pointer s8_ret and real
   `%10` idiv.  See RULES.md C35-C40/D12/D13/G7/A11.
+
 ## Probe30: round-30 era markers (4.1)
 
 - **4.1 mirrors 2.0** on the new shapes (real-idiv %, lea-chain mul,
   repne-scasb strlen, fild-stack i64→d, __allmul ×5) with the 4.1
   register-order variants.  See RULES.md C42-C46/E26-E28.
+
+## Verification
+
+The corpora record VC 4.1 at `/O1` and `/O2`, including
+`probe_4.1.obj` / `msvc410_O2.obj`. The smoke object is `msvc-4.1/t.obj`.
+The 4.0 and 4.2 profiles are listed for identification.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

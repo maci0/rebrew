@@ -12,15 +12,25 @@ first function. This guide covers setup choices and recovery from common errors.
 | `rebrew init --no-wizard --target game --binary game.exe --toolchain msvc-6.0` | Scaffold a project with a known target and compiler. Place the binary at `original/game.exe`. |
 | `rebrew cfg target add <name> --binary <path>` | Add a target to an existing project. See the [CLI reference](CLI.md#rebrew-cfg-target-add). |
 
-`intake` uses the binary stem as the target name unless you pass `--target`.
-For a custom target name, the copied binary uses that name with the original
-extension. `intake` needs the target to be configured if the project already
-exists. For a target created by intake, repeat the command from the project
-root with the copy under `original/`. Intake preserves existing source work
-and can remove untouched generated stubs for functions that disappeared.
-Copy any reviewed inventory elsewhere first, since intake replaces
-`function_structure.json` in `reversed_dir`. For custom binary or inventory
-paths, use [manual discovery](#manual-discovery).
+`intake` uses the binary's filename without its extension as the target name.
+Pass `--target` to choose another name. For example,
+`rebrew intake game.exe --target demo` copies the binary to `original/demo.exe`.
+In an existing project, the target must already be configured.
+
+### Repeat discovery
+
+**Back up any reviewed inventory first.** A successful discovery replaces
+`function_structure.json` in the target's `reversed_dir`. From the project
+root, rerun intake with the copied binary, for example
+`rebrew intake original/demo.exe`. If a different binary has the same target
+name and filename suffix, intake overwrites the reference copy before discovery
+runs. The replacement stays on disk if discovery fails. Intake preserves edited
+source files.
+After writing the inventory, intake can remove untouched generated stubs
+and their metadata rows for functions that disappeared. If the previous
+inventory was unreadable or the new one is shorter, it keeps those stubs
+and rows. The new inventory is already on disk in either case.
+For custom paths, use [manual discovery](#manual-discovery).
 
 ### Interactive wizard
 
@@ -44,7 +54,7 @@ when the relevant checks pass.
 | `binary not found` from `intake` | Pass the path to a binary you have. |
 | `no functions discovered` | Install `rizin` or configure a compatible `rebrew.discoverers` plugin. The scaffold remains available for another attempt. |
 | Missing compiler image | Pull the profile image or build it from the toolchain source checkout. See [compile backends](TOOLCHAIN.md#compile-backends). |
-| `Toolchain alignment` fails | Check the binary's compiler and the configured profile. For a project-wide change, use `rebrew cfg set compiler.profile <profile>`. See [per-target compiler overrides](CONFIG.md#per-target-compiler-overrides). |
+| `Toolchain alignment` fails | Check which compiler built the binary. Preview a target preset with `rebrew cfg target set-compiler <target> <profile> --dry-run`. To change the project default, set `compiler.profile` and review existing flags, include paths, and library paths. See [compiler overrides](CONFIG.md#per-target-compiler-overrides). |
 | Host include or library path is absent | For an image-backed profile, check paths inside the image. A host compiler plugin uses host paths. |
 | Binary fails to load | Check the binary path, file integrity, and configured [target format](CONFIG.md#rebrew-projecttoml-project-root). |
 | `Cannot extract DLL bytes` during verification | Check the reported address or range against the current binary and its inventory. Repeat discovery or repair the source binding if the binary changed. |
@@ -66,6 +76,9 @@ discovery backends:
 rebrew binary functions --target game --output src/game/function_structure.json
 rebrew doctor --target game
 ```
+
+For rediscovery, write to a new path such as `discovery-review.json` and
+compare it with the reviewed inventory before replacing it.
 
 For third-party discovery, write a JSON array of objects with integer `va`
 and `size` fields and a string `name`. The default inventory is

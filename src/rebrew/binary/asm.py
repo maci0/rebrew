@@ -5,9 +5,9 @@ Three output formats controlled by ``--format``:
 * ``hex``  (default) — capstone disassembly with hex dump and optional call
   annotation.  Suitable for quick interactive triage.
 
-* ``nasm`` — NASM-reassembleable source with round-trip verification.
-  Round-trip guarantee: ``nasm -f bin output.asm`` → byte-identical to original.
-  Instructions NASM encodes differently are replaced with ``db`` directives.
+* ``nasm`` emits NASM source, replacing instructions NASM encodes differently
+  with ``db`` directives. Use ``--verify`` to assemble and compare the final
+  listing against the original bytes.
 
 * ``cfg`` — the function's basic-block control-flow graph: absolute block
   VAs, byte spans, instruction counts, and edges flagged as back edges.
@@ -448,7 +448,8 @@ def calling_convention(
     """Infer the calling convention from a disassembled function.
 
     Rules (x86/32, MSVC-flavoured):
-    - ends in a plain ``ret`` → cdecl (caller cleans).
+    - ends in a plain ``ret`` → cdecl, or thiscall with no stack arguments
+      when ECX is used as an incoming pointer.
     - ends in ``ret N`` → stdcall or thiscall; if ECX is used as a pointer
       (``[ecx`` memory access) or saved to a callee-saved register early
       (``mov esi, ecx``), before ECX is locally defined or clobbered,
@@ -458,17 +459,9 @@ def calling_convention(
       thunk; otherwise a generic tail-call thunk.
     - no terminator found → unknown.
 
-    The window may bleed past the function into the next one.  Pass
-    *next_va* (the next function's start, when known) to trim the bleed:
-    the LAST ret at or before *next_va* ends the function; rets past it
-    belong to the neighbor.  Pass *end_va* (the function's known end
-    address, exclusive) to drop anything at/after it first.  Without
-    either, the last ret in the whole window is used.
-
-    This is the per-function calling-convention answer that every manual
-    decompilation pass re-derives from the epilogue — surfaced here so the
-    C signature (``__stdcall`` vs ``__fastcall``/``__thiscall`` emulation vs
-    naked asm) is known before writing a single line.
+    Both *next_va* and *end_va* bound the instruction window exclusively.
+    Within the window, use the last return, or the last unconditional jump
+    when there is no return.
     """
     if not insns:
         return "unknown"
@@ -1708,7 +1701,8 @@ def _nasm_on_path() -> bool:
 def listing_renderer() -> str:
     """The renderer the listing ops report: :data:`LISTING_RENDERER` with the
     capstone and nasm versions, which change the text without a code change
-    (without nasm every NASM instruction is ``db`` bytes): ``1+capstone-5.0.7+nasm-2.16.03``,
+    (without nasm every NASM instruction is ``db`` bytes):
+    ``<revision>+capstone-<version>+nasm-<version>``,
     ``nasm-none`` when nasm is not on ``PATH`` or does not answer ``-v``."""
     import capstone
 
@@ -2096,15 +2090,8 @@ def disassemble(
             and effective_size > disasm_extent
             and size is None
         ):
-            # The other direction, and the more damaging one: a function-list
-            # size is a gap to the NEXT entry, so it can run past this
-            # function's end into inter-function padding.  Decoding it is not
-            # harmless -- on guild-rebrew the padding is 0x09, which disassembles
-            # as `or dword ptr [ecx], ecx`, and a dump of
-            # CrashDumpUnhandledExceptionFilter (declared 2128B, real end 116B
-            # earlier) reported 724 instructions against the real 673, making
-            # the function look like it used a different calling convention.
-            # Truncate to the walked extent so the dump is instructions only.
+            # The inventory gap can include padding that decodes as code.
+            # See _cfg_extent for the measured example behind this rule.
             console.print(
                 f"[yellow]warning:[/yellow] function-list size {effective_size}B runs "
                 f"{effective_size - disasm_extent}B past the code (padding); truncating to "

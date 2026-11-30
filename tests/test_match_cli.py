@@ -1,4 +1,4 @@
-"""Tests for rebrew match.py CLI entry point — --watch mode and guards."""
+"""Tests for watch mode and command guards in rebrew.matching.cli."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -484,7 +484,7 @@ class TestSeedKunaHelp:
 
 
 class TestMatchCliDryRun:
-    """Only batch selection and LLM requests support matcher previews."""
+    """Dry-run guards for matching commands and seed previews."""
 
     def test_single_function_dry_run_rejected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -524,7 +524,7 @@ class TestMatchCliDryRun:
 
 
 class TestAllTargetsParallel:
-    """J5: --all-targets splits --jobs across targets when it can."""
+    """Matching splits the job budget across targets when enough jobs are available."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         return SimpleNamespace(

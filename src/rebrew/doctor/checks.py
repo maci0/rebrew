@@ -23,8 +23,7 @@ lazy from rebrew.metadata.storage import metadata_store
 
 logger = logging.getLogger(__name__)
 
-#: Status labels a CheckResult carries.  ``OK`` is spelled without "pass"
-#: so ruff S105 (hardcoded credential) stays on for the tree.
+#: Status labels for CheckResult. The OK constant carries the value "pass".
 OK = "pass"
 FAIL = "fail"
 WARN = "warn"
@@ -249,16 +248,14 @@ def toolchain_download_hint(path_str: str) -> str:
 
     Matches the nested ``toolchain/<family>/<version>-<arch>`` layout and the
     legacy names (old projects may still reference pre-restructure dirs).
-    Order matters: the SP mirrors contain ``msvc/6.0`` and the legacy
-    ``msvc6.3``/``msvc6.6`` contain bare ``msvc-6.0``.  Returns the hint text
-    (with the leading space) or "" when unknown.
+    Check the specific service-pack paths before the generic VC6 path.
+    Returns the hint with a leading space, or "" when no path matches.
     """
     if "6.0-sp3-win32" in path_str or "msvc6.3" in path_str:
         return " Download: " + _MIRROR.format(repo="msvc600-win9x", asset="msvc6.3.tar.gz")
     if "6.0-sp6-win32" in path_str or "msvc6.6" in path_str:
         return " Download: " + _MIRROR.format(repo="msvc600-win9x", asset="msvc6.6.tar.gz")
     if "7.0-win32" in path_str or "msvc-7.0" in path_str:
-        # The decomp.me msvc7.0.tar.gz mirror carries the 7.1 compiler (13.10.3077).
         return " Assemble it: rebrew toolchain vendor msvc-7.0"
     if "5.0-win32" in path_str or "msvc500" in path_str or "msvc-5.0" in path_str:
         return (

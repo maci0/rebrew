@@ -1,4 +1,4 @@
-"""data_layout.py — shared .data/.bss placement model for byte-identity builds.
+"""Shared .data/.bss placement model for byte-identity builds.
 
 The linked ``.data`` section is the concatenation of per-TU contributions in
 link order.  For the layout to converge to the original (byte-identity), the
@@ -107,10 +107,8 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
     ``link.txt`` then picks that target's rsp directory instead of the first by
     name, which silently read another target's objects.  CMake builds are read
     from ``build/CMakeFiles/*/objects*.rsp``, which preserves the link order.
-    Makefile-style builds (no rsp) fall back to
-    the object directory (``out/`` then ``build/``) sorted by name — GNU
-    make expands ``$(wildcard ...)``/``$(SRCS)`` in sorted order, so a plain
-    Makefile links objects in exactly that order.
+    Without response files, approximate link order by sorting object names
+    in out/ or build/. The Makefile may link them in a different order.
     """
     objects = _cmake_rsp_objects(root / "build", target)
     if objects is not None:
@@ -280,8 +278,7 @@ def obj_section_symbols(obj: Path, *sections: str) -> tuple[dict[str, int], dict
 def obj_data_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
     """(obj .data size, {symbol: offset within the obj's .data}).
 
-    The key is the C name. ``__g_foo`` is ``_g_foo`` and ``hook@@12`` is
-    ``hook``; ``lstrip("_")`` stored both underscore symbols as ``g_foo``.
+    The key is the C name. ``__g_foo`` becomes ``_g_foo`` and ``hook@@12`` becomes ``hook``.
     """
     from rebrew.source.rename_ops import c_name_from_symbol
 
@@ -300,8 +297,7 @@ def obj_data_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
 def obj_text_symbol_offsets(obj: Path) -> tuple[int, dict[str, int]]:
     """(obj .text size, {symbol: offset within the obj's .text}).
 
-    The key is the C name. ``__foo`` is ``_foo`` and ``hook@@12`` is
-    ``hook``; ``lstrip("_")`` stored both ``__foo`` and ``_foo`` as ``foo``.
+    The key is the C name. ``__foo`` becomes ``_foo`` and ``hook@@12`` becomes ``hook``.
     Same shape as :func:`obj_data_symbol_offsets`, for the ``.text`` side —
     the primitive ``rebrew build check-text-placement`` walks per TU in link order.
     """
@@ -357,10 +353,7 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     *target* selects the ``layout/<target>/`` package; without it the
     project's ``default_target`` is used, falling back to the first
     ``layout/*/`` package present.  *project_toml* locates the project
-    root (its parent dir).  The old code read ``[targets.*.layout]`` from
-    the TOML itself and always took the FIRST target, so a multi-target
-    project sized ``data layout converge``'s pads against another binary's
-    geometry.
+    root (its parent dir).
     """
     from rebrew.buildsys.layout_meta import read_layout_geometry
 
@@ -1064,10 +1057,9 @@ def _parse_stub_globals(stub_file: Path) -> dict[str, tuple[str, int | None, str
     return out
 
 
-#: Byte sizes for the C base types that appear in stub files and data
-#: metadata (32-bit target: pointers and ``long`` are 4).  The single
-#: authoritative table — data.py's coverage estimator sizes through it too,
-#: so the two size models cannot drift apart again.
+#: C base type sizes for 32-bit stub generation and data metadata.
+#: The coverage estimators in rebrew.data.render and rebrew.data.scan use
+#: the same sizes.
 _TYPE_SIZES: dict[str, int] = {
     "char": 1,
     "unsigned char": 1,
@@ -1265,7 +1257,7 @@ def data_symbol_size(fields: dict[str, Any], *, arch: str = "x86_32") -> int:
     base = " ".join(word for word in base.split() if word not in _NON_TYPE_WORDS)
     if "(" in base or ")" in base:
         return 0
-    # ponytail: existing 32-bit type model; other ABIs need explicit SIZE.
+    # shortcut: type inference uses the 32-bit model. Other ABIs need explicit SIZE.
     width = 4 if base.endswith("*") else _TYPE_SIZES.get(base, 0)
     for bound in dimensions:
         if not isinstance(bound, int) or bound <= 0:
@@ -1918,8 +1910,7 @@ def _converge_target(root: Path, target: str | None) -> str:
     """The build output name for :func:`converge_layout` (``build/<target>``).
 
     *target* wins when given; else the project's ``default_target``; else
-    the first ``[targets.*]`` entry (same fallback ``load_config`` applies
-    when ``--target`` is omitted).
+    the first ``[targets.*]`` entry for this layout helper.
     """
     if target:
         return target

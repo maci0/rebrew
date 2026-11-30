@@ -20,6 +20,28 @@ _RECORD_CHARS_MIN = 230
 _TEST_LAZY_MIN_CHARS = 8 * 1024
 
 
+def test_segment_copies_records_without_materializing_value_lines() -> None:
+    class CountLines(str):
+        __slots__ = ()
+
+        def splitlines(self, keepends: bool = False) -> list[str]:
+            lines = super().splitlines(keepends)
+            materialized.append(len(lines))
+            return lines
+
+    materialized: list[int] = []
+    preamble = "format = 3\r\n"
+    first = '  ["GAME.1"]\r\n' + 'value = "[literal]"\r\n' + "# field\r\n" * 4096
+    nested = '\t[["GAME.1".history]]\rvalue = 2\r'
+    last = "[other]\nname = 'end'\n"
+    split = lazydoc._segment(CountLines(preamble + first + nested + last))
+    assert split is not None
+    head, chunks = split
+    assert head == preamble
+    assert [(c.keys, c.raw) for c in chunks] == [(["GAME.1"], first + nested), (["other"], last)]
+    assert sum(materialized) == 0
+
+
 def _records_over(min_chars: int) -> int:
     """Records a store needs to reach *min_chars* characters."""
     return min_chars // _RECORD_CHARS_MIN + 1

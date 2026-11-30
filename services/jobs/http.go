@@ -21,8 +21,8 @@ import (
 )
 
 // logEscape renders attacker-controlled text as one terminal-safe line:
-// %q alone leaves \n verbatim when the probe sends it, forging a second
-// log record. Escape controls and backslash, then quote.
+// Escape controls and backslashes before quoting so logs expose the exact
+// escaped input on a single line.
 func logEscape(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
@@ -129,12 +129,6 @@ func (m *jobMetrics) perOp() (compileReq, compileErr, jobReq, jobErr, compileTot
 	return float64(m.compileRequests), float64(m.compileErrors), float64(m.jobRequests), float64(m.jobErrors), m.compileLatencyTotal, m.compileLatencyMax
 }
 
-// requestID returns the client's X-Request-ID when it is a well-formed single
-// token, and otherwise mints one. Every admitted request then carries a
-// non-empty correlation id in the access log that an operator can pivot on
-// (a missing header previously logged request_id="" and could not be
-// correlated with anything).
-
 const (
 	zeroTraceID = "00000000000000000000000000000000"
 	zeroSpanID  = "0000000000000000"
@@ -208,6 +202,7 @@ func jobLogFields(ctx context.Context) string {
 	return fmt.Sprintf(" request_id=%q trace_id=%q", requestID, traceID)
 }
 
+// requestID keeps a valid client X-Request-ID or generates one for log correlation.
 func requestID(r *http.Request) string {
 	id := r.Header.Get("X-Request-ID")
 	if id == "" || len(id) > 128 || strings.ContainsAny(id, " \t\r\n") {
@@ -336,8 +331,7 @@ func (o *Owner) Handler(token string) (http.Handler, error) {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Health probes must not require auth: the orchestrator needs a
 		// liveness signal that does not depend on the bearer token.  No
-		// admission or credential is consulted; the owner already holds
-		// the workspace seal and the job directory lock.
+		// admission or credential is consulted.
 		if r.URL.Path == "/healthz" || r.URL.Path == "/health" {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				w.Header().Set("Allow", "GET, HEAD")
@@ -418,9 +412,7 @@ func (o *Owner) Handler(token string) (http.Handler, error) {
 		rec := &statusRecorder{ResponseWriter: w, status: &status, method: r.Method}
 		w = rec
 		defer func() {
-			// http.Error without WriteHeader leaves the implicit 200; handlers
-			// in this file always set a status before writing, but recover the
-			// common cases so the log is never misleading.
+			// With no recorded status, log the implicit HTTP 200.
 			s := status
 			if s == 0 {
 				s = http.StatusOK

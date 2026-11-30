@@ -7,9 +7,9 @@ The ``rebrew`` app is composed from components.  Every built-in tool is a
 :func:`rebrew.app.plugin.activate` call, so built-ins hold no privileged path and a
 component's declared service dependencies decide activation order.
 
-``app`` is composed on first access. :func:`main` mounts only the invoked
-command when argv names a built-in after root options alone, which skips
-importing the other ~130 command modules; anything else runs on ``app``.
+The full app is composed on first access. :func:`main` can mount just the
+invoked built-in or a directly invoked pure-domain subcommand. A root-only
+version request needs no command mounts.
 """
 
 from __future__ import annotations
@@ -110,12 +110,9 @@ _ROOT_EPILOG = (
 def _version_callback(value: bool) -> None:
     """Print version and exit.
 
-    The module's ``__version__`` -- not ``importlib.metadata``.  Packaging reads
-    that attribute too (``[tool.setuptools.dynamic] version = {attr =
-    "rebrew.__version__"}``), but the *installed* metadata is baked when the
-    package is installed, so in an editable checkout it drifts as soon as
-    ``__init__.py`` changes and ``rebrew --version`` starts lying about the code
-    it is running. An explicit ``-o json`` before the version flag selects one
+    Use the package's ``__version__`` attribute so an editable checkout reports
+    its current version even if its installed metadata is stale.
+    An explicit ``-o json`` before the version flag selects one
     JSON document on stdout, like every other command; text stays the default.
     """
     if value:
@@ -396,12 +393,7 @@ def _traced_command() -> Iterator[None]:
 
 
 def main() -> None:
-    """Package entry point for the ``rebrew`` umbrella CLI.
-
-    A run of one built-in command mounts only that command, a version request
-    with root options only mounts none, and every other invocation mounts the
-    whole umbrella.
-    """
+    """Run the selected command or compose the full CLI when needed."""
     component = _invoked_builtin(sys.argv[1:])
     domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
     # _fiber holds the single command's scope until the command returns. The
@@ -415,12 +407,7 @@ def main() -> None:
         if _asks_only_version(sys.argv[1:])
         else (sys.modules[__name__].app, None)
     )
-    # The startup CLI graph (typer options, rich, registries) is live for the
-    # whole process but would be rescanned by every full collection. Move it
-    # to the permanent generation once, before the command allocates:
-    # `rebrew status` on 5,000 functions measured 0.16s of CPU in those scans.
-    # Objects created after this point (including lazy command imports) stay
-    # collectable, so watch and server modes keep collecting their own garbage.
+    # Freeze the startup graph before commands allocate their working data.
     _freeze_startup_objects()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
     with _traced_command():

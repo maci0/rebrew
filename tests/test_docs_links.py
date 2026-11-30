@@ -1,7 +1,7 @@
 """Relative markdown link gate.
 
 Every ``[label](target)`` link in the rule files and ``docs/`` that names a
-repository file must resolve from the repository root.  A link into a
+repository file resolves relative to the document containing it. A link into a
 sibling checkout (``../guild-rebrew/...``) or an external URL is out of scope;
 a link into this tree that no longer exists is drift, because it is how a
 reader finds the evidence behind a claim.

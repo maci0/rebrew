@@ -1,4 +1,4 @@
-"""match_batch.py — batch stub/near-miss discovery and source updates.
+"""Batch stub/near-miss discovery and source updates.
 
 Parses function rows and source bindings into the STUB / NEAR_MATCHING /
 SIZE_MISMATCH work lists and writes the resulting STATUS and CFLAGS back to
@@ -95,11 +95,7 @@ def _parse_annotations(
         if parsed_status not in status_filter:
             continue
 
-        # A GA_CEILING blocker means the GA exhausted its budget on a
-        # register-only (effective-match) delta that portable C cannot
-        # reproduce — further GA runs on it are wasted work.  Only `rebrew
-        # prove` can move it to PROVEN (prove's own selectors do not use
-        # this parse path, so ceiling entries stay prove-eligible).
+        # Leave documented register or encoding residuals eligible for proving.
         if ann.blocker.startswith(GA_CEILING_PREFIX):
             continue
 

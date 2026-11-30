@@ -1,7 +1,7 @@
 """Tests for shared multi-version sources (src/shared + per-target defines).
 
 The isledecomp-style model: one source file serves multiple targets —
-it carries one ``// FUNCTION: <target> <va>`` marker per target (the same
+it carries one ``/* ADDRESS: <target> <va> */`` anchor per target (the same
 function at a different VA in each version) and ``#ifdef`` deltas driven by
 the per-target ``defines``.  rebrew maps this onto its per-target machinery:
 a project-level ``shared_dir`` (default ``src/shared``) scanned for every

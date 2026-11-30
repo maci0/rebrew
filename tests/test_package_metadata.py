@@ -51,10 +51,8 @@ _IMPORT_NAME_TO_DISTRIBUTION = {
 # a declared distribution has to appear under to count as used.
 _DISTRIBUTION_TO_IMPORT_NAME = {v: k for k, v in _IMPORT_NAME_TO_DISTRIBUTION.items()}
 
-# Imported by the shipped package but backed by no requirement of its own.
-# Each import site catches ImportError and degrades, so a wheel installed
-# without the providing extra stays usable.  A new entry needs a one-line
-# reason, and it must name the extra or tool env that does provide it.
+# Imports exempt from the declaration check below. Each reason names the
+# distribution, extra, or tool environment that supplies the module.
 _OPTIONAL_IMPORTS = {
     "angr": "prove extra; prove.py / doctor.py raise a clear error without it",
     "declib": "binsync extra; only rebrew.binsync.serial touches it",
@@ -64,7 +62,7 @@ _OPTIONAL_IMPORTS = {
     "the ssdeep family; fingerprints.py probes it and omits the key when absent",
     "pypcode": "no requirement ships it: a `prove` extra install via angr, or a "
     "kuna tool env; decompiler.py probes uv tool roots and falls back",
-    "rapidfuzz": "similarity dependency group, never in wheel METADATA",
+    "rapidfuzz": "core wheel requirement, also checked by the scoring preflight",
     "resembl": "similarity dependency group, never in wheel METADATA",
     "tlsh": "no requirement ships it: a user-installed PyPI distribution for "
     "TLSH; fingerprints.py probes it and omits the key when absent",
@@ -219,7 +217,7 @@ def _unbounded(specs: list[str]) -> list[str]:
 
     A resolver takes the newest admissible version, so an uncapped floor lets
     the next major of the package land in a user's environment the day it is
-    publishes, with no review step in between.
+    published, with no review step in between.
     """
     # Check only the specifier part: a ``<`` in the environment marker
     # (``python_version < '3.15'``) is not a version ceiling.
@@ -574,9 +572,8 @@ class TestPackagedDataFiles:
 
     def test_packaged_assets_are_present(self) -> None:
         """The three assets ``rebrew init`` copies out of the installed
-        package, pinned by name: they are the whole reason the data files
-        ship, and each one is read through a ``.is_dir()``/``.is_file()``
-        guard that would otherwise skip a broken install quietly."""
+        package, checked by name. Each is read through an existence guard
+        that would otherwise skip a missing scaffold asset quietly."""
         shipped = {str(f) for f in self._data_files()} - {
             str(f) for f in self._excluded(self._data_files())
         }

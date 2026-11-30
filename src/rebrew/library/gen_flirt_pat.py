@@ -1,8 +1,8 @@
 """Generate FLIRT .pat files from COFF .lib and ELF .a archives.
 
-This reads the object files inside an archive, extracts every public
-function symbol with its relocations, and emits a .pat-format line for
-each one with relocation bytes masked as '..'.
+Read archive members and emit patterns for eligible functions. COFF includes
+static functions. ELF signatures use public functions. Relocation bytes are
+masked as '..'.
 
 MSVC COFF objects (``.lib``) are parsed via LIEF's COFF module; console-era
 IDO/MWCC archives (ELF ``.a``) via LIEF's ELF module — ELF objects carry
@@ -36,7 +36,7 @@ app = typer.Typer(
         "  rebrew library signatures source/VC98/Lib/LIBCMT.LIB\n\n"
         "  rebrew library signatures LIBCMT.LIB --output flirt_sigs/libcmt.pat\n\n"
         "  rebrew library signatures libultra.a --output flirt_sigs/libultra.pat\n\n"
-        "[dim]Reads COFF .obj or ELF .o members from an ar archive, extracts public function symbols with relocations, and emits FLIRT .pat-format signatures.[/dim]"
+        "[dim]Reads COFF .obj or ELF .o members from an ar archive, extracts eligible functions with relocations, and emits FLIRT .pat-format signatures.[/dim]"
     ),
 )
 
@@ -176,10 +176,9 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
     case among the 97 objects of the VC98 and MFC libraries this rule
     changes); data in a code section (EXCHSDK.LIB's
     ``rtfpars.obj`` keeps its ``$S`` strings in a ``.text``) is decoded as
-    code, so a string whose bytes run on into the next becomes its label,
-    where it used to be a function of its own; other machines keep every
-    candidate a function.  COMDAT sections need no rule
-    of their own: each section is read on its own.
+    code. If one string decodes into the next, the latter becomes an internal
+    label. Other architectures treat each candidate as a function. COMDAT
+    sections are scanned separately, like other sections.
     """
     import lief
 
@@ -391,11 +390,8 @@ def parse_elf_obj(obj_data: bytes, *, include_local: bool = False) -> Iterator[O
         func_start = int(sym.value)
         if is_arm:
             # An ARM ELF marks a Thumb function by setting bit 0 of st_value.
-            # Slicing from the raw value starts one byte late, so every Thumb
-            # signature came out shifted by a byte and one byte short — it
-            # could never match the linked code.  Verified on devkitARM's
-            # newlib `printf` (st_value 0x1): the correct bytes are
-            # 0fb430b5…, the shifted ones b430b583….
+            # Clear the marker before slicing so the function starts at the
+            # correct byte (devkitARM newlib printf has st_value 0x1).
             func_start &= ~1
         func_end = func_start + sym.size
         if func_start >= func_end or func_end > len(content):
@@ -458,14 +454,8 @@ _COFF_FIXUP_WIDTHS: dict[str, int] = {
 }
 
 
-#: RISC-V fixup widths by relocation type (bytes).  LIEF reports
-#: ``size == -1`` (as unsigned, 2**64-1) for *every* RISC-V relocation, so the
-#: size field cannot be used and every fixup was masked one byte wide — three
-#: bytes of a link-time-varying immediate stayed in each pattern and nothing
-#: matched a linked image (a 33,128-signature set identified 0 functions in a
-#: picolibc RV64 firmware).  Branch and jump offsets live inside a 4-byte
-#: instruction, so masking the whole word is the safe width; the compressed
-#: ``RVC_*`` forms are 2 bytes.
+#: Use relocation types for RISC-V because LIEF reports no usable width.
+#: Standard instruction fields occupy four bytes. Compressed forms use two.
 _RISCV_FIXUP_WIDTHS: dict[str, int] = {
     "RISCV_32": 4,
     "RISCV_64": 8,
@@ -662,10 +652,8 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
     # ships several members defining the same symbol (picolibc's
     # `nano-malloc.c.o` next to its full allocator, newlib's C and assembly
     # `memcpy`, several console SDK libraries) contributes one pattern per
-    # implementation, and the linker may pick any of them.  Keying on the name
-    # kept only whichever member came first and silently threw the rest away —
-    # measured on a picolibc RV32IMAC firmware, where the surviving `malloc`
-    # pattern described a 580-byte function while the linked one was 158 bytes.
+    # implementation, and the linker may pick any of them. For example,
+    # picolibc archives can contain both full and compact malloc bodies.
     seen: set[str] = set()
 
     skipped = 0
@@ -719,7 +707,7 @@ def generate_pat(lib_file: Path, out_path: Path) -> dict[str, int | bool]:
 
 @app.callback(invoke_without_command=True)
 def main(
-    lib_path: str = typer.Argument(..., help="Path to .lib file"),
+    lib_path: str = typer.Argument(..., help="COFF .lib or ELF .a archive"),
     output: str | None = typer.Option(
         None, "--output", "-o", help="Output .pat file path", metavar="<path>"
     ),

@@ -1,6 +1,6 @@
 # AGENTS.md: formats/
 
-Executable, object and archive file parsers: the layer every analysis, compile and coverage tool reads a binary through. No commands live here; `rebrew binary pe` and `rebrew binary unpack-lzexe` stay at the package root (`pe_info.py`, `lzexe_cli.py`) and import these modules.
+Executable, object and archive file parsers: the layer every analysis, compile and coverage tool reads a binary through. The CLI adapters for `rebrew binary pe` and `rebrew binary unpack-lzexe` live in `rebrew.binary.pe_info` and `rebrew.binary.lzexe` and use these parsers.
 
 ## Modules
 

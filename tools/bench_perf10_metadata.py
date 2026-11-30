@@ -320,7 +320,7 @@ def bench_binding_resolution() -> dict[str, Any]:
 
 
 def _scratch_dir() -> str | None:
-    """A disk-backed directory for fixtures; never a tmpfs."""
+    """Use the repository's .scratch directory for benchmark fixtures."""
     scratch = Path(__file__).resolve().parent.parent / ".scratch"
     scratch.mkdir(exist_ok=True)
     return str(scratch)

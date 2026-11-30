@@ -38,7 +38,7 @@ class TestFirstFunctionName:
 
 
 class TestApplyType:
-    """`types apply-type` must write on --json, and not on --dry-run."""
+    """The ``rebrew types apply`` command can write in JSON mode and preview in dry-run mode."""
 
     def _project(self, tmp_path: Path) -> Path:
         (tmp_path / "rebrew-project.toml").write_text(

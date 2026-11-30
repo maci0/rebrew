@@ -9,9 +9,10 @@ See [metadata ownership](METADATA.md).
 ## Prerequisites
 
 Install Rebrew and check the Rust and container runtime requirements in the
-[README](../README.md#quick-start). Install `rizin` for function discovery.
-Other discovery backends can work without it. For compiler detection, `diec`
-is optional. See [compiler detection](TOOLCHAIN.md#toolchain-detection-doctor-alignment-check).
+[README](../README.md#quick-start). Installing `rizin` adds function analysis
+for PE, ELF and Mach-O binaries. Windows NE and DOS MZ binaries use Rebrew's
+16-bit discovery passes. The optional `diec` tool helps
+identify the compiler. See [compiler detection](TOOLCHAIN.md#toolchain-detection-doctor-alignment-check).
 
 ## Walkthrough
 
@@ -65,7 +66,7 @@ disassembly you understand. See [status and queue accounting](CLI.md#rebrew-stat
 
 ### 5. Check library attribution
 
-Check library attribution before writing C:
+Preview which functions Rebrew identifies as library code before writing C.
 
 ```bash
 rebrew library identify --dry-run

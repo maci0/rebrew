@@ -1,16 +1,13 @@
 """gen_dispatch_schema.py — write what the code declares into the dispatch schema.
 
 ``tests/fixtures/dispatch/rebrew.schema.json`` is the dispatch contract the
-backend mirrors byte for byte (``NOTE.txt``).  A request member rebrew refuses
-every value but a closed set of, and a reply member drawn from one, carries that
-set as its ``enum``; a reply :mod:`rebrew.ops.replies` declares is its op's
-``response``, each reply member naming a workspace path
-(``rebrew.ops.replies.WORKSPACE_PATHS``) a string of ``format`` ``workspace-path``;
-the refusal codes and their statuses (``rebrew.ops.PROBLEMS``) are ``errors``, and
-each op's entry carries the ones that op answers as its own ``errors``
-(``rebrew.ops.DISPATCH_PROBLEMS`` and its ``OP_PROBLEMS``).  This script takes each
-from the code, so the schema and the code cannot drift; ``tests/test_ops.py`` fails
-when the checked-in schema is not what this script writes.
+backend mirrors byte for byte (``NOTE.txt``). The generator reads the accepted
+request values and declared reply values into ``enum`` fields. It writes replies
+from :mod:`rebrew.ops.replies` as each operation's ``response`` and marks the
+members in ``WORKSPACE_PATHS`` with the ``workspace-path`` format. It also writes
+the shared refusal codes and statuses to top-level ``errors`` and the applicable
+codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
+schema against the checked-in fixture.
 
 The schema is written the way the backend's generator writes it: two-space
 indent, sorted keys, a final newline.  A frozenset's values are written sorted,
@@ -96,13 +93,7 @@ def enforced_sets() -> Iterator[tuple[str, tuple[str, ...], Collection[str]]]:
 
 
 def render(text: str) -> str:
-    """*text*, a dispatch schema, with what the code declares written into it.
-
-    Every enforced set as its ``enum``, every reply :mod:`rebrew.ops.replies`
-    declares as its op's ``response``, each workspace path member as
-    :data:`WORKSPACE_PATH`, :data:`rebrew.ops.PROBLEMS` as ``errors``, and
-    each op's own codes as the ``errors`` of its entry.
-    """
+    """Update the dispatch schema in *text* from the code declarations."""
     from rebrew import ops
     from rebrew.ops.replies import DECLARED, WORKSPACE_PATHS, SkippedRecords, json_schema
 

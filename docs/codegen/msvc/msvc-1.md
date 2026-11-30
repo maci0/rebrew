@@ -17,9 +17,8 @@ DOSBox.  Emits 16-bit OMF objects.
 ## Epilogue: the `leave` marker
 
 - **Ends with `leave` (`c9`) then `ret` (`c3`)**: verified 25× in the
-  probe.  Turbo C 2.0/3.1 (the only other 16-bit C compiler in this
-  set) never emits `leave`: it uses `pop bp; ret`.  This cleanly
-  separates MSVC 16-bit from Borland 16-bit codegen.
+  probe. The Turbo C 2.0/3.1 samples use `pop bp; ret`. Delphi also
+  emits `leave`, with callee cleanup in the sampled `leave; ret N` sequences.
 
 ## Register conventions
 
@@ -69,13 +68,11 @@ DOSBox.  Emits 16-bit OMF objects.
   `dw`.  No `loop` instruction in the probe (same as TCC at -O1, not
   a discriminator).
 
-## 100% unique to this version
+## Distinguishing patterns
 
-- **`leave` (`c9`) epilogues among the 16-bit compilers in this set.**
-  Verified: 25 `leave`s in the MSVC 1.52 probe, 0 in the TC 2.0 and
-  TC 3.1 probes (which use `pop bp; ret`).  Caveat: any 16-bit
-  compiler *outside* this set could also use `leave`; "unique among
-  rebrew's 16-bit toolchains".
+- **`leave` (`c9`) distinguishes these MSVC and Turbo C samples.**
+  The MSVC 1.52 probe contains 25 occurrences and the TC 2.0 and 3.1
+  probes contain none. Delphi also uses `leave`, typically with `ret N`.
 - **`enter` (`c8`) frame setup**: MSVC 1.52 emits `enter N,0` for
   some functions (verified 1× in the probe3 object: `c8 02 00 00`);
   TC 2.0/3.1 (0×) and Delphi use `push bp; mov bp,sp` instead.
@@ -138,8 +135,6 @@ DOSBox.  Emits 16-bit OMF objects.
 
 - **Probe17 conventions**: 16-bit struct-return (A8); MSVC 1.52's `s12_caller`/`s12_make` decode partially in the /O1 object (recorded partial); `__fastcall` is absent from the 1.5x keyword set (same as TC).  See RULES.md A8.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (16-bit)**: probe22 compiled with `string.h` via `/IZ:\opt\msvc152\INCLUDE`; the memset/memcpy intrinsic shapes (E11/E14) compile; 26 records folded.  See RULES.md E14.
@@ -155,25 +150,26 @@ DOSBox.  Emits 16-bit OMF objects.
 - **Probe24 (16-bit)**: compiled; word ops fold into the 16-bit forms; records folded.  See RULES.md C29.
 
 
-## Probe25: Finding 44 primitives (round 22)
+## Probes 25–28: verification results
 
 - **Probe25 (16-bit)**: compiled; records folded.  See RULES.md C30.
-
-
-## Probe26: Finding 45 early-return placement (round 23)
-
 - **Probe26 (16-bit)**: compiled; records folded.  See RULES.md F25.
-
-
-## Probe27: Findings 46-50 primitives (round 24)
-
 - **Probe27 (16-bit)**: compiled; records folded.  See RULES.md C32.
-
-
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
-
 - **Probe28 (16-bit)**: compiled; records folded.  See RULES.md D10.
 
+## Probe29: round-29 markers (1.0/1.5/1.52, 16-bit)
+
+- The packaged MSVC 1.52 `/O1` rows contain 16-bit code, but some
+  labels disagree with the bodies. For example, `_fpcmp_lt0` contains
+  `b9 e8 03` (`mov cx,1000`), `cwd` and `idiv cx`. Use these rows
+  as raw byte evidence until their function boundaries and labels can
+  be checked against the original objects.
+
+## Probe30: round-30 markers (1.0/1.5/1.52, 16-bit)
+
+- probe30 built for MSVC 1.52: `55 8b ec` frames, real idiv for the
+  new divisors, byte-register zero-extension, `__aNchkstk` staging.
+  See RULES.md C2.
 
 ## Verification
 
@@ -184,17 +180,4 @@ probe3 `out16b/probe3.OBJ` (`enter`, `fld tbyte`, real `div`,
 `tg_msvc16_o1.obj`, `tg_msvc16_far.obj` (near/far models,
 `__aNchkstk`).
 
-## Probe29: round-29 markers (1.0/1.5/1.52, 16-bit)
-
-- probe29 built for MSVC 1.52 (`out29_16/msvc152`): the new shapes
-  stay in the 16-bit byte-op style; `55 8b ec` frames, `f7 f9`
-  real idiv for `/7` `/12` `/1000` with `mov ecx,N` divisors, `and`
-  + byte-register zero-extension, `fild`-staged FP, hidden-pointer
-  struct returns.  The 16-bit rows are the odd ones out in the
-  cross-toolchain sweep (each single-toolchain-unique).  See
-  RULES.md C2/G4.
-## Probe30: round-30 markers (1.0/1.5/1.52, 16-bit)
-
-- probe30 built for MSVC 1.52: `55 8b ec` frames, real idiv for the
-  new divisors, byte-register zero-extension, `__aNchkstk` staging.
-  See RULES.md C2.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

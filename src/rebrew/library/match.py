@@ -1,4 +1,4 @@
-"""lib_match.py — the ``rebrew library match`` command.
+"""The ``rebrew library match`` command.
 
 Statically linked library code sits in the target's .text looking exactly like
 game code, and a decompiler names it ``fcn_XXXX`` like anything else. Reversing
@@ -38,9 +38,9 @@ Usage::
     rebrew library match --lib LIBCMT.LIB --va 0x1001a7f7  # one function
     rebrew library match --lib a.lib --lib b.lib --allow libcode_allowlist.txt
 
-Exit status is 0 when nothing matches, 1 when a reversed function's bytes come
-from one of the given libraries, 2 on config/library errors, so this works as
-a pre-commit or CI gate.
+Exit status is 0 when all comparisons finish without a candidate and 1 when
+a candidate remains. Configuration errors, library errors, and unchecked
+functions take precedence and exit 2.
 """
 
 from __future__ import annotations
@@ -95,7 +95,8 @@ _EPILOG = (
     "  rebrew library match --lib msvcrt.lib\n\n"
     "  rebrew library match --stock-lib libcmt.lib  # Match the stock CRT\n\n"
     "  # One function, machine-readable\n"
-    "  rebrew library match --lib msvcrt.lib --va 0x10009310 --json"
+    "  rebrew library match --lib msvcrt.lib --va 0x10009310 --json\n\n"
+    "A masked-byte match identifies an archive candidate. Confirm its linked provider separately."
 )
 
 app = typer.Typer(
@@ -879,7 +880,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Flag reversed functions whose bytes come from a linked library."""
+    """Find archive function bodies whose fixed bytes match reversed functions."""
     cfg = require_config(target=target, json_mode=json_output)
     va_int = parse_va(va, json_mode=json_output) if va is not None else None
     if resolve_callees and va_int is None:

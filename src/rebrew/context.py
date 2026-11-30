@@ -1,20 +1,18 @@
-"""context — emit a universal C context file for the decompiler backends.
+"""Export C declarations for decompiler context.
 
 m2c's decompilation workflow feeds the decompiler a single "context" file of
-types and prototypes (the ``find include/ src/ -name '*.h' > ctx_includes.c``
-recipe), so decompiled output arrives with real struct/typedef/function names
+types and prototypes, so decompiled output arrives with real struct/typedef/function names
 instead of raw addresses.  Rebrew's decompiler backends (kuna, r2ghidra) and
 the struct-recovery tooling benefit from the same file: every library header
 and reversed source contributes its structs, typedefs, enums, and function
-signatures, deduplicated into one compilable ``ctx.c``.
+signatures, with duplicate declaration text removed.
 
 Usage:
     rebrew export context --output ctx.c
     rebrew export context --target mygame --output include/ctx.c
 
-The output is a plain C translation unit of declarations (no bodies) —
-safe to ``#include`` from a single-purpose TU or to paste into a
-decompiler's context pane.
+The output contains declarations for use as decompiler input. Conflicting
+declarations or missing preprocessor context can prevent it from compiling.
 """
 
 from __future__ import annotations
@@ -43,7 +41,7 @@ _CONTEXT_HEADER = (
     " * Universal decompiler context: structs, typedefs, enums, and\n"
     " * function signatures collected from the project's headers and\n"
     " * reversed sources, deduplicated.  Feed this to a decompiler\n"
-    " * backend (kuna/r2ghidra context) or include it from a stub TU.\n"
+    " * backend as context. Compilation depends on the declarations and includes.\n"
     " * DO NOT hand-edit; regenerate with `rebrew export context`.\n"
     " */\n"
 )
@@ -107,9 +105,7 @@ def collect_context(cfg: Any, include_headers: bool = True) -> tuple[list[str], 
                 + [f"{sig};" for sig in extract_function_prototypes(path)]
             )
         except (OSError, ValueError, UnicodeDecodeError) as exc:
-            # The file still counts in the returned file_count and contributes
-            # no declarations, so a silent skip reports a context built from N
-            # files that is missing one the caller has no way to notice.
+            # Warn because skipped files still count in file_count.
             logger.warning("context: skipping %s: %s", path, exc)
             continue
         for block in candidates:

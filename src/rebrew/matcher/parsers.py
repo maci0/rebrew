@@ -60,10 +60,7 @@ def _collect_relocs(
     record whose symbol is defined in that section carries ``local_offset``:
     the symbol's offset from the function start.
 
-    Both come from the same range filter, and both need the decoded symbol
-    name, so one walk builds them.  Iterating ``section.relocations`` twice ran
-    the filter and the name decode twice per in-range entry on a path the GA
-    walks once per candidate.
+    One walk builds both views from the same range filter and symbol names.
     """
     offsets: dict[int, str] = {}
     records: list[CoffRelocRecord] = []
@@ -91,16 +88,12 @@ def _collect_relocs(
 
 
 # ---------------------------------------------------------------------------
-# Type-aware COFF relocation extraction
+# Type-aware object relocation extraction
 # ---------------------------------------------------------------------------
 
 
 def parse_obj_relocs_full(obj_path: str | Path, symbol: str) -> list[CoffRelocRecord]:
-    """Extract type-aware relocation records for ``symbol`` from a COFF .obj.
-
-    Unlike ``parse_obj_symbol_bytes``, this preserves the IMAGE_REL_I386_*
-    type so callers can apply (not just mask) relocations.
-    """
+    """Return the typed relocations the object parser recovered for ``symbol``."""
     _, _, records = parse_obj_symbol_and_relocs(obj_path, symbol)
     return records
 
@@ -115,13 +108,8 @@ def parse_obj_symbol_and_relocs(
     compile path parses the object once rather than twice.
     """
 
-    # OMF objects (Open Watcom / MSVC 1.52) are converted to COFF via the
-    # vendored objconv first — LIEF cannot parse OMF.  Only the magic prefix
-    # is needed to decide, so read 4 bytes here; LIEF re-reads the file
-    # itself, and a full read_bytes() per parse doubled the object I/O on
-    # every call (``_test_multi`` parses once per function of the file).
-    # The OMF branch needs the whole object anyway, and finishes that read on
-    # the handle already open rather than reopening the path.
+    # Read the magic prefix to select the parser. OMF needs the full object,
+    # so finish reading it from the same handle. LIEF reads other files itself.
     try:
         with open(obj_path, "rb") as handle:
             magic = handle.read(4)
@@ -150,11 +138,8 @@ def parse_obj_symbol_and_relocs(
             code, reloc_dict = parse_obj_omf16(obj_path, symbol, data=data)
             if code is not None:
                 return code, reloc_dict, []
-            # 16-bit MSVC dialect the minimal parser cannot decode (the
-            # /O1 and far-code COMDAT models) — fall through to the
-            # objconv path below, which converts COMDAT records to COFF
-            # sections (requires the fixed objconv; the stock build errors
-            # and the parse yields None, surfacing as a failed match).
+            # The built-in parser handles supported 16-bit MSVC near and far
+            # records. Fall back to objconv when it cannot extract the symbol.
         # Convert via objconv into a TemporaryDirectory so the .coff is
         # cleaned up after each OMF compile.
         import tempfile

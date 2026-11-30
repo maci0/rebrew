@@ -21,10 +21,9 @@ output directory with four pages:
   ``callgraph.mmd`` and the HTML page keeps the opening lines, so the
   document can paint before the rest of the graph is read.
 
-Each file states what it carries that a reader may be refused
-(:data:`SiteDataKind`) where it is generated; the summary's ``kinds`` maps every
-written file, sidecars included, to its kinds, and a file without one fails
-the build.
+Each output declares its data kinds (:data:`SiteDataKind`) for consumers
+that enforce publication policies. The summary maps every output, including
+sidecars, to its kinds. A missing declaration fails the build.
 
 Every HTML/text page also writes max-effort ``.gz`` and ``.zst`` sidecars
 (when smaller) so static servers with precompressed-asset support can skip
@@ -41,15 +40,17 @@ Usage:
 """
 
 import re
+from functools import cache
 from typing import Literal, get_args  # module statement: definition-time use
 lazy import json
 lazy import logging
 lazy import math
+lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
 import typer
-from jinja2 import Environment, PackageLoader, select_autoescape
+lazy from jinja2 import Environment, PackageLoader, select_autoescape
 lazy from markupsafe import Markup
 
 from rebrew.cli import (
@@ -65,7 +66,6 @@ from rebrew.status_style import (
     status_legend_rows,
     status_text_css,
 )
-from rebrew.theme import FAVICON_SVG, inline
 lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
 lazy from rebrew.compression import precompress
 lazy from rebrew.config import ProjectConfig, target_module
@@ -80,6 +80,7 @@ lazy from rebrew.metadata.bindings import (
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
 lazy from rebrew.status import StatusReport, collect_status
+lazy from rebrew.theme import FAVICON_SVG, inline
 lazy from rebrew.utils import (
     atomic_write_bytes,
     atomic_write_text,
@@ -154,27 +155,30 @@ def _status_forced_selectors() -> str:
     return "  .st"
 
 
-# Chrome is the shared token set (rebrew.theme, resolved below) and the status
-# marks are status_style.STATUS_HEX, the same ones the coverage dashboard renders.
-_TEMPLATE_ENV = Environment(
-    loader=PackageLoader("rebrew", "templates/report"),
-    autoescape=select_autoescape(["html", "html.j2", "xml"]),
-    keep_trailing_newline=True,
-)
+@cache
+def _template_env() -> Environment:
+    return Environment(
+        loader=PackageLoader("rebrew", "templates/report"),
+        autoescape=select_autoescape(["html", "html.j2", "xml"]),
+        keep_trailing_newline=True,
+    )
 
 
 def _render_template(name: str, **context: Any) -> str:
     """Render one Jinja2 template from ``rebrew/templates/report/``."""
-    return _TEMPLATE_ENV.get_template(name).render(**context)
+    return _template_env().get_template(name).render(**context)
 
 
-_CSS = inline(
-    _render_template(
-        "report.css.j2",
-        status_text_css=status_text_css(),
-        status_forced=_status_forced_selectors(),
+# The report shares theme tokens and status colors with the dashboard.
+@cache
+def _stylesheet() -> str:
+    return inline(
+        _render_template(
+            "report.css.j2",
+            status_text_css=status_text_css(),
+            status_forced=_status_forced_selectors(),
+        )
     )
-)
 
 
 def _paged_href(stem: str, page: int) -> str:
@@ -292,7 +296,7 @@ def _pager_nav(
     )
 
 
-#: What a report file carries that a reader may be refused, from this closed set.
+#: Closed vocabulary of report content kinds used in publication policies.
 #: Each file the site writes states its kinds where it is generated
 #: (:func:`generate_report`); its sidecars carry the same.  ``none`` stands alone:
 #: the file carries none of the others.
@@ -441,7 +445,7 @@ def _page(title: str, target: str, active: str, body: str) -> str:
         target=target,
         active=active,
         pages=_PAGES,
-        css=_CSS,
+        css=_stylesheet(),
         body=body,
     )
 
@@ -545,7 +549,7 @@ def _collect_functions(cfg: ProjectConfig, *, trusted: Any = None) -> list[dict[
                     "blocker": str(md.get("blocker", "")),
                 }
             )
-    # library_*.h entries (identify-library / crt-match --fix-source) are counted
+    # library_*.h entries (rebrew library identify / rebrew library crt-match --fix-source) are counted
     # by the summary cards (collect_status scans them via naming.load_data) but
     # were missing from this table: iter_sources does not glob library_*.h, and
     # their rows need library_bindings_for_file.
@@ -872,9 +876,7 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
         chunk = strings[start : start + _TABLE_PAGE_SIZE]
-        rows = "".join(
-            _string_row(s, None if refs is None else refs.get(s.va) or []) for s in chunk
-        )
+        rows = _string_rows_html((s, None if refs is None else refs.get(s.va, [])) for s in chunk)
         table = _data_table(
             "Strings from data sections",
             ["VA", "Section", "Kind", "Text", "Refs", "Referenced from"],
@@ -907,8 +909,15 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
     return pages
 
 
-def _string_row(s: StringEntry, xrefs: list[Xref] | None) -> str:
-    """Render one string table row with ref count and first referencing VAs.
+def _string_rows_html(rows: Iterable[tuple[StringEntry, list[Xref] | None]]) -> str:
+    """Render one page of string rows in a shared template context."""
+    return _render_template(
+        "string_rows.html.j2", rows=(_string_cells(s, refs) for s, refs in rows)
+    )
+
+
+def _string_cells(s: StringEntry, xrefs: list[Xref] | None) -> tuple[str | None, ...]:
+    """Prepare one string table row with ref count and first referencing VAs.
 
     *xrefs* is None when the reference scan failed: both cells read ``n/a``
     rather than a count of 0.
@@ -929,17 +938,7 @@ def _string_row(s: StringEntry, xrefs: list[Xref] | None) -> str:
         # Spelled out rather than a dash: the Refs column already reads 0,
         # and an em dash beside it reads like the n/a the failed scan emits.
         refs_full = ", ".join(f"0x{x.from_va:08x}" for x in xrefs) or "none"
-    return _render_template(
-        "string_row.html.j2",
-        va_hex=f"0x{s.va:08x}",
-        section=s.section,
-        kind=s.kind,
-        text_short=text_short,
-        text_full=s.text,
-        count=count,
-        refs_short=refs_short,
-        refs_full=refs_full,
-    )
+    return f"0x{s.va:08x}", s.section, s.kind, text_short, s.text, count, refs_short, refs_full
 
 
 def _paginate_rows(
@@ -949,7 +948,8 @@ def _paginate_rows(
     target: str,
     active: str,
     title: str,
-    rows_html: list[str],
+    rows: Sequence[tuple[int, str] | tuple[int, str, str]],
+    row_template: str,
     caption: str,
     headers: list[str],
     first_heading: str,
@@ -957,25 +957,23 @@ def _paginate_rows(
     continued_heading: str,
     extra_first: str = "",
     extra_all: str = "",
-    row_vas: list[int] | None = None,
 ) -> list[tuple[str, str]]:
-    """One HTML page per ``_TABLE_PAGE_SIZE`` chunk of *rows_html*.
+    """One HTML page per ``_TABLE_PAGE_SIZE`` chunk of import or stub rows.
 
     *extra_first* is appended on page 1 only.  *extra_all* is appended on
-    every page (a link to a table that did not fit here).  *row_vas* is the
-    address of each row in the same order as *rows_html*; when given, each
-    pager names the address range it covers.
+    every page (a link to a table that did not fit here). Each row starts
+    with its address for the pager.
     """
-    total = len(rows_html)
+    total = len(rows)
     if total == 0:
         return []
     total_pages = _total_pages(total)
     pages: list[tuple[str, str]] = []
     for page_num in range(1, total_pages + 1):
         start = (page_num - 1) * _TABLE_PAGE_SIZE
-        chunk = "".join(rows_html[start : start + _TABLE_PAGE_SIZE])
-        table = _data_table(caption, headers, chunk)
-        span = _page_va_span(row_vas[start : start + _TABLE_PAGE_SIZE]) if row_vas else ""
+        chunk = rows[start : start + _TABLE_PAGE_SIZE]
+        table = _data_table(caption, headers, _render_template(row_template, rows=chunk))
+        span = _page_va_span([row[0] for row in chunk])
         pager = _pager_nav(stem, page_num, total_pages, total, noun, span=span)
         pager_end = _pager_nav(
             stem,
@@ -1001,25 +999,6 @@ def _paginate_rows(
         )
         pages.append((_paged_href(stem, page_num), _page(page_title, target, active, body)))
     return pages
-
-
-def _import_rows_html(imports: list[dict[str, Any]]) -> list[str]:
-    """One ``<tr>`` per import, IAT order."""
-    tmpl = _TEMPLATE_ENV.get_template("import_row.html.j2")
-    return [
-        tmpl.render(
-            dll=str(rec["dll"]),
-            name=str(rec["name"]),
-            iat_hex=f"0x{int(rec['iat_va']):08x}",
-        )
-        for rec in sorted(imports, key=lambda r: int(r["iat_va"]))
-    ]
-
-
-def _stub_rows_html(stubs: dict[int, str]) -> list[str]:
-    """One ``<tr>`` per jmp [IAT] stub, VA order."""
-    tmpl = _TEMPLATE_ENV.get_template("stub_row.html.j2")
-    return [tmpl.render(va_hex=f"0x{va:08x}", name=name) for va, name in sorted(stubs.items())]
 
 
 def _imports_note(target: str, message: str) -> list[tuple[str, str]]:
@@ -1061,12 +1040,9 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             "No import table found in the target binary; nothing to report.",
         )
 
-    import_rows = _import_rows_html(imports)
-    stub_rows = _stub_rows_html(stubs)
-    # Same order the two row builders use, so a pager's VA span lines up with
-    # its rows.
-    import_vas = [int(rec["iat_va"]) for rec in sorted(imports, key=lambda r: int(r["iat_va"]))]
-    stub_vas = sorted(stubs)
+    import_rows = [(int(rec["iat_va"]), str(rec["dll"]), str(rec["name"])) for rec in imports]
+    import_rows.sort(key=lambda row: row[0])
+    stub_rows = sorted(stubs.items())
     stubs_inline = (
         bool(stub_rows)
         and len(import_rows) <= _TABLE_PAGE_SIZE
@@ -1077,7 +1053,9 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
     stub_pages: list[tuple[str, str]] = []
     if stubs_inline:
         extra_first = "<h2>Import stubs (jmp [IAT])</h2>" + _data_table(
-            "Import stubs (jmp [IAT])", ["VA", "API"], "".join(stub_rows)
+            "Import stubs (jmp [IAT])",
+            ["VA", "API"],
+            _render_template("stub_rows.html.j2", rows=stub_rows),
         )
     elif stub_rows:
         extra_all = str(
@@ -1092,7 +1070,8 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             target=target,
             active="imports.html",
             title="Import stubs",
-            rows_html=stub_rows,
+            rows=stub_rows,
+            row_template="stub_rows.html.j2",
             caption="Import stubs (jmp [IAT])",
             headers=["VA", "API"],
             first_heading="Import stubs (jmp [IAT])",
@@ -1101,7 +1080,6 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             ),
             continued_heading="Import stubs (continued)",
             extra_all="<p><a href='imports.html'>Back to imported APIs</a>.</p>",
-            row_vas=stub_vas,
         )
 
     if not import_rows:
@@ -1126,7 +1104,8 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         target=target,
         active="imports.html",
         title="Imports",
-        rows_html=import_rows,
+        rows=import_rows,
+        row_template="import_rows.html.j2",
         caption="Imported APIs",
         headers=["DLL", "Function", "IAT slot"],
         first_heading="Imports",
@@ -1134,7 +1113,6 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         continued_heading="Imports (continued)",
         extra_first=extra_first,
         extra_all=extra_all,
-        row_vas=import_vas,
     )
     return pages + stub_pages
 
@@ -1374,7 +1352,7 @@ def generate_report(cfg: ProjectConfig, out: Path, *, trusted: Any = None) -> di
     reversed_dir = getattr(cfg, "reversed_dir", None)
 
     graph_html, adjacency, spilled_mermaid = _render_graph(cfg, trusted=trusted)
-    # Each page states what it carries that a reader may be refused (SiteDataKind),
+    # Each renderer declares its output content kinds (SiteDataKind),
     # read from its renderer: the function index lists names, addresses, files,
     # statuses, flags and blocker notes; the strings pages list each string's
     # referencing addresses; the import pages list the binary's import table; the

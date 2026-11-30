@@ -2,18 +2,14 @@
 
 ``rebrew-functions.toml`` (format 3) and ``rebrew-data.toml`` (format 2)
 are read on nearly every CLI path through :func:`load_metadata_doc` /
-:func:`parse_metadata_doc`.  Arbitrary bytes must surface as a clean
-``ValueError`` / ``UnicodeError`` (the reader swallows parse failures into
-an empty table), never an unhandled exception, and every accepted document
-must satisfy the qualified-identity invariants callers rely on without
-re-checking them.
+:func:`parse_metadata_doc`.  Invalid input must be rejected cleanly. Accepted documents must retain
+their qualified identities across parsing and serialization.
 
     uv run --frozen --group fuzz --group dev python tests/fuzz_metadata_doc.py <corpus_dir> [flags]
     uv run --frozen --group fuzz --group dev python tests/fuzz_metadata_doc.py tests/fixtures/metadata_doc -runs=1000
 
-Seed corpus: tests/fixtures/metadata_doc/rebrew-functions.toml and
-rebrew-data.toml (real committed shapes, never production traffic) plus
-one truncated / hostile variant each.
+Seed corpus: tests/fixtures/metadata_doc/{rebrew-functions.toml,
+rebrew-data.toml,truncated.toml}.
 """
 
 from __future__ import annotations

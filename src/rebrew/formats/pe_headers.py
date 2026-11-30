@@ -17,8 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 lazy import struct
 
-# (offset_from_e_lfanew, size_bytes, label) for each patchable/parable field.
-# Offsets follow the PE32 optional-header layout (see docs/TOOLCHAIN notes).
+# (offset_from_e_lfanew, size_bytes, label) for each field checked or patched.
+# Offsets are relative to the PE signature and cover COFF and PE32 optional-header fields.
 _FIELD_SPECS: list[tuple[int, int, str]] = [
     (0x08, 4, "timestamp"),  # COFF TimeDateStamp
     (0x16, 2, "characteristics"),  # COFF Characteristics (e.g. DEBUG_STRIPPED)
@@ -41,7 +41,7 @@ _FIELD_SPECS: list[tuple[int, int, str]] = [
 
 #: The same fields for a PE32+ (64-bit) optional header.  Everything up to
 #: DllCharacteristics shares the PE32 offsets because the ImageBase widening
-#: is offset by PE32's missing BaseOfData; past it the stack/heap sizes are
+#: is offset by PE32+ omitting BaseOfData; past it the stack/heap sizes are
 #: 8 bytes each, which pushes HeapReserve and HeapCommit eight bytes later.
 _PE32_PLUS_STACK_HEAP: dict[str, tuple[int, int]] = {
     "stack_reserve": (0x60, 8),

@@ -1,4 +1,4 @@
-"""Tests for the ghidra-cli sync backend (IDEAS #24)."""
+"""Tests for the ghidra-cli sync backend."""
 
 import contextlib
 import os

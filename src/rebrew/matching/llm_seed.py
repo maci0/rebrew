@@ -9,12 +9,9 @@ Strictly optional and off by default: with no endpoint configured the flag
 degrades to a warning and the GA runs unchanged.  The endpoint is taken from
 ``[llm] endpoint``/``api_key``/``model`` in ``rebrew-project.toml`` or the
 ``REBREW_LLM_ENDPOINT`` / ``REBREW_LLM_API_KEY`` / ``REBREW_LLM_MODEL``
-environment variables.  The per-request HTTP budget is
-``REBREW_LLM_TIMEOUT`` (default 90s), because a local model can need minutes
-for a capped completion and a timed-out request is billed anyway.  It is a
-ceiling on the whole request, not on each socket read: the transport timeout
-is rearmed per chunk, so the body read also compares the monotonic clock
-against the deadline the request started with.
+environment variables. ``REBREW_LLM_TIMEOUT`` (90 seconds by default) sets the
+transport's per-operation timeout. The response reader also checks a monotonic
+deadline between chunks. An ongoing socket read can finish after that deadline.
 
 Untrusted boundaries: the seed source is project C (may contain adversarial
 fence breakouts, chat-template control tokens, or bare role headers if copied
@@ -50,10 +47,8 @@ re-asking it is not a free retry.  Requests refused before dispatch (budget) or
 proven never to have reached the provider (connect failure) are not cached.
 Identical requests already in flight share one call, so a parallel batch cannot
 buy the same prompt once per worker; a waiter that outlives its bounded wait
-returns no seeds rather than becoming a second sender.  A cache hit is
-re-checked against the same name-and-prototype gate a live response passes,
-because the key carries a source truncated at a fixed length and a collision
-would otherwise hand one function's seeds to another.  Rate limits / overload
+returns no seeds rather than becoming a second sender. Cached snippets pass
+the same validation as fresh ones. Rate limits / overload
 (429/503/529) are never retried, so the GA continues with empty seeds, and
 neither is anything else the provider may have been billed for: a read timeout,
 a body cut mid-stream, a 5xx after generation.  Only a connect-stage failure
@@ -305,19 +300,17 @@ def sanitize_log_value(value: Any, *, max_len: int = 256, secrets: Sequence[str]
 
 @dataclass(frozen=True)
 class SeedUsage:
-    """What the billed LLM requests in this process cost, and what produced them.
+    """Usage for one potentially billed request or the calling thread's accumulated requests.
 
-    A record holds one request until :func:`merge_usage` folds more in, so
-    ``requests`` is 1 for a single call and the run summary reports the whole
-    process: ``rebrew match run --seed-llm --watch`` bills once per file edit, and
-    printing only the last request made a multi-request run read as one.
+    ``merge_usage`` combines individual records so the watch summary covers
+    every request that may have incurred a charge on that thread.
 
     ``model`` is the pinned id that was *requested* (already charset-validated
     by :func:`rebrew.config.validate_llm_model`), never the provider-reported
     one, so ``describe()`` is safe to print unescaped.  A merged record whose
     requests named different models reports ``mixed models`` instead.  Token
     counts are ``None`` when the provider omitted or mangled its ``usage``
-    object; the request was billed either way.  In a merged record the counts
+    object. In a merged record the counts
     sum what *was* reported and ``unreported`` says how many requests reported
     nothing, so a partial total never reads as a whole one.
 
@@ -938,7 +931,7 @@ def valid_c_source(
 ) -> bool:
     """Admit a structurally valid function within the GA seed size budget.
 
-    Full decompiler bodies use c_parser.function_source_error without this
+    Full decompiler bodies use c_syntax.parser.function_source_error without this
     population limit. Check the budget before parsing cached or generated seeds.
     """
     from rebrew.c_syntax.parser import function_source_error
@@ -1110,7 +1103,7 @@ def _count(usage: dict[str, Any], field: str) -> int | None:
 def _cache_key(
     conf: dict[str, str], model: str, source: str, count: int, expect: tuple[str, str]
 ) -> str:
-    """Identity of one seed request: everything the endpoint would see.
+    """Request and local validation inputs used to identify cached seeds.
 
     Endpoint, credential, model, prompt version, seed count, and the
     *sanitized* source (the exact user message). A hit therefore means
@@ -1299,16 +1292,10 @@ def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
     The body is capped while streaming, so a hostile or buggy endpoint cannot
     buffer megabytes before the size check runs.
 
-    *deadline_s* is a :func:`time.monotonic` instant, not a duration, and it
-    closes a hole the httpx timeout leaves open: that timeout is a *per
-    operation* read timeout, rearmed on every chunk, so an endpoint (or a
-    stalled proxy in front of one) that trickles a byte per interval never
-    trips it and the read runs for as long as it likes.  ``--seed-llm --watch``
-    would then sit in a request that ``REBREW_LLM_TIMEOUT`` says is bounded
-    and that keeps billing.  Comparing the monotonic clock between chunks makes
-    the documented per-request budget an actual ceiling, and an NTP step mid-
-    request cannot stretch or shrink it.  Omitted by direct callers that read a
-    body already in hand.
+    *deadline_s* is a :func:`time.monotonic` instant checked after each
+    received chunk. This limits streaming that would otherwise keep resetting
+    the per-operation timeout. A blocking read can overshoot the deadline.
+    Direct callers with a body already in hand may omit it.
     """
     adapter = _CappedStreamAdapter(resp, deadline_s)
     content = read_capped_body(adapter, _MAX_HTTP_BODY_BYTES)  # type: ignore[arg-type]
@@ -1338,10 +1325,8 @@ def _accepts_seed(seed: str, expect: tuple[str, str], seen: set[str]) -> bool:
 
     The single gate every seed passes, whichever route produced it: a fenced
     block out of a live response or an entry read back from the in-process
-    cache.  A cache hit is model output like any other, and a truncated
-    :func:`_cache_key` can collide across functions, so the name and
-    prototype are re-checked rather than trusted to the key.  Adds *seed* to
-    *seen* once accepted, so a repeat spends no second parse.
+    cache. Cached output still passes the name and prototype checks. Adds
+    *seed* to *seen* after validation to avoid parsing the same candidate twice.
     """
     key = " ".join(seed.split())
     if key in seen:
@@ -1393,8 +1378,7 @@ def _request(
         "POST", conf["endpoint"], json=payload, headers=headers, timeout=timeout
     ) as resp:
         resp.raise_for_status()
-        # The httpx timeout is rearmed per chunk, so the monotonic deadline is
-        # what makes the budget a ceiling on the whole request.
+        # Check elapsed time between chunks because each read has its own timeout.
         data = _load_response_json(resp, deadline_s=t0 + timeout)
     duration_s = time.monotonic() - t0
     _warn_on_substituted_model(data.get("model") if isinstance(data, dict) else None, model)
@@ -1599,10 +1583,7 @@ def request_seeds(
     while True:
         cached = _cached_seeds(key)
         if cached is not None:
-            # Re-run the C gate: the cache holds model output, so a hit is no
-            # more trusted than the response it replaces, and a truncated key
-            # can name a different function than the one the entry was gated
-            # against.
+            # Cached provider output still passes the C gate.
             seen: set[str] = set()
             seeds: list[str] = []
             for seed in cached:
@@ -1639,7 +1620,7 @@ def _request_seed_answer(
     key: str,
     client: Any | None,
 ) -> list[str]:
-    """Send the one endpoint request for *key* and cache a non-empty answer."""
+    """Send one request for *key* and cache seeds or an empty, potentially billed terminal outcome."""
     # Reserve an estimated cost before sending; cached prompts never reach here.
     billed_ceiling = _request_token_ceiling(source, count)
     if not _reserve_token_budget(billed_ceiling):

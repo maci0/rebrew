@@ -14,10 +14,9 @@ command chains several strategies and merges the best result:
    PE's ``.pdata`` runtime functions (every non-leaf function), each an exact
    start and size
 
-Candidates are merged by VA (dropping any that land inside a larger span) and
-each size is refined by disassembling to the first ``ret`` — the size that
-actually matches what a compiler emits (the "rizin said 34, real size 36"
-problem).
+Unwind records supply exact extents and ELF function symbols contribute
+candidates. The merged inventory uses disassembly, padding and adjacent
+function starts to refine heuristic extents and recover missed boundaries.
 
 Usage::
 
@@ -495,7 +494,7 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
 
     x86-32/64 uses the full heuristic set (int3/nop padding runs, ``push
     ebp; mov ebp,esp`` prologues, ``e8 rel32`` call targets).  Other arches
-    (multi-arch P0) use a minimal sweep — the .text base plus direct call
+    use a minimal sweep of the .text base plus direct call
     targets (``bl``/``blx``, ``jal``, ``bsr``, including Capstone's ``#0x``
     form) via the arch-aware disassembler — until arch-specific padding
     and prologue patterns land with the first real target.
@@ -634,14 +633,8 @@ def _is_padding(info: Any, va: int, end: int) -> bool:
     return True
 
 
-#: Set once, the first time a prologue test cannot read the binary at all.  Round
-#: 193 shipped a version of this function that called a method the loader does not
-#: have; the `except` turned every call into `False`, the fix compiled, ran, and
-#: changed nothing, and nothing said so.  A read failure is not "not a prologue",
-#: so it is reported once per run rather than logged at DEBUG and forgotten.
-#: Guarded by ``_prologue_lock``: the check-then-set is not atomic, so two
-#: capstone-sweep workers can both see False and both warn (or one reads a
-#: torn flag) without it.
+#: Warn once when a failed read makes a prologue or padding test inconclusive.
+#: The lock protects this flag when sweep workers probe in parallel.
 _prologue_read_failed = False
 _prologue_lock = threading.Lock()
 
@@ -687,7 +680,7 @@ def _function_start(info: Any, va: int) -> int | None:
     while i < len(window) and window[i] in (0x90, 0xCC):
         i += 1
     body = window[i:]
-    # Prologue shapes a function can open with. `verify._looks_like_inventory_merge`
+    # Prologue shapes a function can open with. `rebrew.verify.cli._looks_like_inventory_merge`
     # repeats this list for raw bytes with no loader handle; keep the two in step
     # so they agree about the same bytes.
     if body.startswith(
@@ -831,7 +824,7 @@ def _validate_and_refine(
         # Only the second ends a function; treating the first as the end truncates
         # every function with an early return, and treating the gap as the end
         # swallows the next function.  `_looks_like_inventory_merge` in
-        # verify.py scans for the same openers, so the two agree on what a
+        # rebrew.verify.cli scans for the same openers, so the two agree on what a
         # merge is.
         ret_end = None
         boundary_end = None
@@ -858,12 +851,8 @@ def _validate_and_refine(
                 "instruction sweep failed at candidate 0x%x (size = raw gap)", va, exc_info=True
             )
 
-        # The window IS the gap (`iter_instructions(info, va, gap)`), so the old
-        # `insn.va >= nxt` test could never fire and the phantom candidate was
-        # never dropped.  The real signal is "the predecessor decoded to the
-        # candidate with no boundary": no ret, and nothing that legitimately ends
-        # a function without one (a tail-call `jmp`, int3/hlt/ud2 padding).  An
-        # empty decode stays conservative — nothing is dropped.
+        # Drop an interior candidate only when decoding reaches it without a
+        # return, tail jump or padding boundary. Keep it if decoding finds no instructions.
         # Only code that decodes all the way to the candidate runs into it: a
         # window cut short (the section's file bytes end first, as at the end of
         # an ELF `.plt`) proves nothing.  A prefixed jump (`bnd jmp`, `notrack
@@ -1075,14 +1064,11 @@ def _merge_union(
 def discover_functions(binary: Path, *, min_size: int = 8) -> Discovery:
     """Chain packaged + plugin discoverers and merge into validated functions.
 
-    Format branches keep their size semantics: 16-bit NE binaries use the
-    native NE loader only (rizin output is garbage file-offset
-    "functions" \u2014 the 233-function false enumeration that once polluted
-    the SkiFree intake); plain DOS MZ binaries use the 16-bit sweep with
-    gap-to-next sizing (no symbol table); everything else merges the rizin
-    strategies with the capstone sweep and refines sizes against the binary.
-    Plugin discoverers (``rebrew.discoverers``) join every branch under
-    their entry-point name.
+    For NE, use the native loader because rizin reports file offsets. For DOS
+    MZ, size the 16-bit sweep candidates by the gap to the next start.
+    Other formats merge unwind records, symbols, rizin and a Capstone sweep,
+    then validate heuristic extents. Plugins join each branch under their
+    ``rebrew.discoverers`` entry-point name.
     """
     from rebrew.formats.binary_loader import is_mz, is_ne
 
@@ -1203,7 +1189,7 @@ def _merge_discovered(
         (va, size, name) for va, (size, name) in sorted(kept.items())
     ]
 
-    # Refine sizes against the binary (first-ret).
+    # Refine heuristic extents using decoded boundaries and padding.
     info = None
     try:
         info = load_binary(binary)

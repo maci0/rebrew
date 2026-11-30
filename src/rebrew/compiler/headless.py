@@ -2,12 +2,11 @@
 
 Wine prefixes configured with "Emulate a virtual desktop" (winecfg) pop a
 window on every compiler invocation, and bare ``wine`` fails outright under
-CI with no ``DISPLAY``.  The robust fix is to point ``wine`` at a virtual
-display owned by an ``Xvfb`` server.  ``xvfb-run`` does this per invocation
-but its wrapper script costs ~3 s of overhead each time — worse than the
-compiles it wraps.  Instead we keep **one persistent Xvfb per process**
-(reusing any live Xvfb left by an earlier rebrew run), so the startup cost
-is paid once and amortized across every compile in a verify/GA batch.
+CI with no ``DISPLAY``. Point ``wine`` at a virtual display owned by
+an ``Xvfb`` server. The ``xvfb-run`` wrapper added about 3 seconds per
+compile in local measurements. Rebrew keeps one Xvfb session per process
+and can adopt a live server from an earlier run, amortizing startup across
+a verify or GA batch.
 
 Process lifecycle: the first ``ensure_xvfb_session()`` call spawns ``Xvfb`` on a
 free display (or reuses an existing one), registers an atexit handler to
@@ -402,9 +401,8 @@ def _reap_dead_xvfb() -> None:
     """Retire the generations of Xvfb that have already exited.
 
     ``poll`` is the reap: a server whose process is gone is collected here
-    instead of lingering as a zombie, and its cookie file goes with it.  The
-    file is a per-run temp artefact, not an access-control credential (see the
-    module docstring), so it should not outlive the server it belongs to.
+    instead of lingering as a zombie. Remove its process-owned Xauthority
+    cookie file after the server exits.
     """
     dead = [entry for entry in _owned_xvfb if entry[0].poll() is not None]
     if dead:

@@ -37,16 +37,14 @@ provenance and per-file atomicity.
 
 ## Goals
 
-- One umbrella command (`rebrew binsync`) with explicit `push`, `pull`,
-  `summary`, `init` subcommands. Mirrors `rebrew sync push`'s shape for
-  muscle-memory. (Shipped; umbrella plus flat commands coexist; `diff`
-  and `overlay` also ship under the umbrella.)
+- One `rebrew binsync` command group for Git-backed sync, raw state exchange,
+  initialization, comparison, overlay, and summary.
 - True bidirectional sync via git: `rebrew binsync pull` fetches peer branches before reading (plain repos use `git pull --ff-only`); `push` does `git commit` + optional `git push` after writing. (Shipped: export/`push` commit, peer-branch fetch/import (plain repos: `git pull --ff-only`) unless `--no-git`, `push --git-push`. Open: divergent upstream merge as the primary path.)
 - Real declib-compatible struct fields, enums, typedefs. (Shipped via declib artifacts.)
 - Annotation surface for stack vars / local vars (see "Annotation Surface" below). (Shipped: `LOCALS` metadata ↔ `Function.stack_vars`.)
-- Conflict detection on pull: when both rebrew and BinSync have meaningful (non-generic) names for the same VA, report and let the user pick via `--accept-binsync` / `--accept-local` (same pattern as `rebrew sync push`). (Shipped on umbrella `pull` and flat `binsync import`.)
+- Conflict detection on pull: when both rebrew and BinSync have meaningful (non-generic) names for the same VA, report and let the user pick via `--accept-binsync` / `--accept-local` (same pattern as `rebrew sync pull`). (Shipped on `binsync pull` and `binsync import`.)
 - Per-instruction comments, both directions. (Shipped: dedicated `comments` metadata ↔ BinSync Comment artifacts.)
-- Declib as an optional dependency (under `[project.optional-dependencies].binsync`, `declib>=4.5.0,<5`) so users who don't need this feature aren't forced to install it. (Shipped; this PRD originally named the layer `libbs`.)
+- Declib as an optional dependency (under `[project.optional-dependencies].binsync`, `declib>=4.5.0,<5`) so users who don't need this feature aren't forced to install it. (Shipped.)
 
 ## Non-Goals
 
@@ -91,10 +89,9 @@ All artifact writing goes through declib serializers (struct field, enum,
 typedef, function header, stack frame). Artifact TOML is not serialized by hand.
 Rebrew's `[rebrew:note]` synthetic comment stays: it is orthogonal, and
 BinSync clients ignore it (the write-only `[rebrew] STATUS=… CFLAGS=…`
-comment was removed; see `rebrew/binsync/export.py`). *(This PRD originally
-named the layer `libbs`; the shipped dependency is `declib>=4.5.0,<5`.)*
+comment was removed; see `rebrew/binsync/export.py`).
 
-`push` adds an auto-commit step after writing: `git -C <state-dir> add -A && git commit -m "rebrew binsync export: <target> @ <utc>"` (the message the shipped `binsync export --git` already writes). With `--git-push`, also `git push`. With `--no-git`, skip git entirely. `--no-git` is an umbrella `push` / `pull` flag only: the flat `binsync export` has the opposite default, no commit unless you pass its opt-in `--git`.
+`push` adds an auto-commit step after writing: `git -C <state-dir> add -A && git commit -m "rebrew binsync export: <target> @ <utc>"` (the message the shipped `binsync export --git` already writes). With `--git-push`, also `git push`. With `--no-git`, skip git entirely. `--no-git` is a `binsync push` / `pull` flag. Raw `binsync export` commits only when given `--git`.
 
 ### F3: `pull` reads via declib, applies to rebrew metadata
 
@@ -134,7 +131,7 @@ Keys are the stringified stack offsets from BinSync's `Function.stack_vars`
 
 Informational at v1: rebrew doesn't lint local-var names against the C
 source or use them for matching. Optional future: validate against
-tree-sitter-extracted locals (W020+).
+tree-sitter-extracted locals.
 
 ### F5: Annotation surface: enums + typedefs
 
@@ -172,50 +169,15 @@ Shipped in `pyproject.toml`:
 binsync = ["declib>=4.5.0,<5"]
 ```
 
-Every BinSync state command (flat and umbrella) goes through
+Every BinSync state command goes through
 `rebrew.binsync.serial`; missing declib raises an explicit
-"install rebrew[binsync]" error. *(This PRD originally named the layer
-`libbs>=2.0`.)*
+"install rebrew[binsync]" error.
 
 ## CLI Surface
 
-Shipped today (flat commands):
+See the current command reference for [`rebrew binsync`](../CLI.md#rebrew-binsync).
 
-```bash
-rebrew binsync export <outdir>                   # write BinSync state dir (functions/, global_vars.toml, structs/)
-rebrew binsync export <outdir> --git             # also stage + git commit the state dir
-rebrew binsync export <outdir> --clean           # drop orphan function TOMLs
-rebrew binsync export <outdir> --module SERVER   # one module only
-rebrew binsync import <state-dir>                # apply names/prototypes/globals back to rebrew
-rebrew binsync import <state-dir> --accept-binsync   # accept BinSync on all conflicts
-rebrew binsync import <state-dir> --accept-local     # keep local, record provenance
-rebrew binsync import <state-dir> --module SERVER    # one module only
-rebrew binsync import <state-dir> --create-missing   # STUB files for BinSync functions with no local annotation
-rebrew binsync diff <state-dir>                  # read-only divergence report (exit 1 on divergence)
-```
-
-Common flags on all three: `--target NAME`, `--json`; `--dry-run` on
-export/import (`binsync diff` is read-only and needs no dry-run).
-
-Shipped:
-
-```bash
-rebrew binsync init <state-dir>                  # git init + skeleton
-rebrew binsync summary <state-dir>               # dry-run preview
-rebrew binsync push <state-dir>                  # write + git commit
-rebrew binsync push <state-dir> --git-push       # write + commit + push
-rebrew binsync push <state-dir> --no-git         # write only (no commit; flat binsync export never commits without --git)
-rebrew binsync pull <state-dir>                  # fetch peers + apply
-rebrew binsync pull <state-dir> --accept-binsync # accept all conflicts
-rebrew binsync pull <state-dir> --accept-local   # keep local on all conflicts
-rebrew binsync pull <state-dir> --no-git         # skip Git network steps
-rebrew binsync pull <state-dir> --module MSVCRT  # restrict to one module
-rebrew binsync diff <state-dir>                  # show divergences without writing
-rebrew binsync overlay <state-dir>               # overlay a related target's BinSync data
-```
-
-Common flags across all: `--target NAME`, `--json`; `--dry-run` everywhere except the read-only `summary` and `diff`.
-The existing `binsync export` stays a peer of the umbrella: `binsync push --no-git` is the write-only path, and `binsync export` itself never commits unless given `--git`. Every `state-dir` is a local directory; no command accepts a remote URL in place of that directory (see Story 2).
+Each state directory is a local path. Use `binsync push --no-git` to write without committing, or `binsync export --git` to commit a raw export.
 
 ## User Stories
 
@@ -292,7 +254,7 @@ rebrew binsync diff ./binsync-state --json > diff.json
   emitted or parsed.
 - **Locals annotation discipline.** Without lint validation against
   tree-sitter-extracted locals, the `[locals]` block can drift from the
-  actual C source. Cheap mitigation: pass through. Future: W020.
+  actual C source. The current mitigation is to pass through the imported locals.
 - **Multi-target state directories.** Per-target by default; multi-target
   uses `--target` and separate state dirs (BinSync expects one binary per
   state directory).

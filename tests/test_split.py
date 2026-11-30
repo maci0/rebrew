@@ -218,7 +218,7 @@ class TestSplitBasic:
     def test_derives_name_from_c_definition_without_symbol_annotation(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:
-        """Function name should come from C definition even without // SYMBOL:."""
+        """Function name should come from C definition when metadata omits ``symbol``."""
         content = SourceFixture(
             "/* ADDRESS: SERVER 0x1000ABCD */\n\n\n\n\n\nint first(void) { return 0; }\n\n/* ADDRESS: SERVER 0x10002000 */\n\n\n\n\n\n\nint named(void) { return 0; }\n",
             {

@@ -53,7 +53,7 @@ Adds frame-pointer and floating-point consistency toggles to the `quick` set.
 
 ### `normal`
 Replaces `msvc_fpo`/`msvc_fp_consistency` with the runtime-library and
-inlining axes.  Best general-purpose starting point.
+inlining axes. Try it after `targeted` when those flags might affect the match.
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -114,12 +114,13 @@ rebrew match flags src/game_dll/my_func.c --tier targeted
 rebrew match flags src/game_dll/my_func.c --tier thorough
 rebrew match flags src/game_dll/my_func.c --tier full
 
-# Batch: sweep all NEAR_MATCHING functions and auto-update CFLAGS on hit
+# Sweep eligible NEAR_MATCHING functions and save flags after a validated match
 rebrew match batch --fix-cflags --algorithm flags
 ```
 
-See also [CLI.md](CLI.md) under `rebrew match flags` for the full flag reference,
-and `rebrew-matching/SKILL.md` for the AI-agent workflow that wraps the GA engine.
+See the [flag reference](CLI.md#rebrew-match-flags) for command options and
+the [matching workflow](../src/rebrew/agent-skills/rebrew-matching/SKILL.md)
+for choosing between a flag sweep and a source search.
 
 ## Non-MSVC6 sweep grids
 

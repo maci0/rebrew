@@ -111,7 +111,8 @@ class GACheckpoint:
 
     Captured at the end of each generation: the next generation to run, the
     best result so far, the current population, and the RNG state.  JSON-safe
-    (the ``random`` state is a flat tuple of ints/floats/None).
+    (the RNG stores a version, a nested tuple of integers, and a cached
+    Gaussian value or ``None``).
 
     Mutation provenance, restart budget, and stagnation count are preserved
     so resume retains the adaptive mutation rate and restart schedule.
@@ -148,11 +149,9 @@ class GACheckpoint:
     def from_dict(cls, d: dict[str, Any]) -> GACheckpoint:
         """Deserialize from :meth:`to_dict` output.
 
-        The ``random`` state's inner ``internalstate`` tuple survives JSON as
-        a list; ``setstate`` requires tuples, so nested lists are converted
-        back recursively.  The versioned state tuple is (version, internalstate,
-        gauss_next) where internalstate is a tuple of 625 ints — JSON roundtrip
-        turns it into a list of lists, so we recursively restore tuples.
+        JSON stores the RNG state as a list containing a version, a list of
+        625 integers, and the cached Gaussian value. Convert both lists back
+        to tuples for ``setstate``.
         """
 
         def _to_tuple(v: Any) -> Any:

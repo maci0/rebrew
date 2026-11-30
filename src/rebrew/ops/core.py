@@ -58,7 +58,7 @@ _PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 #: lines that explain it.
 REQUEST_IDS = itertools.count(1)
 #: The request in flight on this thread, for the logger records a library
-#: warning raises inside the request path (see ``dashboard.stamp_request``).
+#: warning raises inside the request path (see ``rebrew.coverage.dashboard._stamp_request``).
 REQUEST_LOCAL = threading.local()
 
 #: Control characters escaped in request-derived log text, plus backslash.
@@ -461,7 +461,8 @@ class OpsError(RebrewError):
     code: str = ENGINE_ERROR
     status: int = 500
     retry_after: int | None = None
-    #: ``{count, wait_ms}`` of a compiling op's recompile calls, which its refusal carries.
+    #: A compiling op's refusal carries ``count``, ``billed_undelivered``,
+    #: ``unsettled`` and ``wait_ms``.
     remote_compile: dict[str, int] | None = None
 
     STRUCTURED_FIELDS = (*RebrewError.STRUCTURED_FIELDS, "code", "status", "retry_after")

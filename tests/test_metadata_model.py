@@ -19,7 +19,7 @@ def test_field_to_attr_covers_exactly_the_routing_table() -> None:
 
     ``METADATA_FIELDS`` and ``FIELD_TO_ATTR`` are maintained by hand on either
     side of the merge. A field added to one and not the other is written to
-    ``rebrew-functions.toml`` and then never overlays an SourceBinding, which is
+    ``rebrew-functions.toml`` and then never overlays a SourceBinding, which is
     silent: the value persists and nothing reads it.
     """
     assert set(FIELD_TO_ATTR) == {f.lower() for f in METADATA_FIELDS}
@@ -327,9 +327,8 @@ def _roundtrip_fields(draw) -> dict[str, object]:
 def test_apply_load_roundtrip_property(data) -> None:
     """apply(**fields) → load() must reproduce every field exactly.
 
-    The facade's reason to exist: routing/typing bugs (the add-module tomlkit
-    copy bug, the lint --fix STATUS crash) are made impossible by construction
-    if every valid field set round-trips losslessly.
+    The round trip covers routing and typing regressions such as the
+    add-module tomlkit copy bug and the lint --fix STATUS crash.
     """
     import tempfile
 

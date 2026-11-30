@@ -18,11 +18,13 @@ ownership rule applies to both.
 
 ## Run the example
 
-From an installed contributor checkout ([setup](DEVELOPMENT.md)), save the following block as
-`/tmp/rebrew_cordis_demo.py`, then run:
+Create the example directory with `mkdir -p .scratch`.
+
+From an installed contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), save the following block as
+`.scratch/rebrew_cordis_demo.py`, then run:
 
 ```bash
-uv run --frozen python /tmp/rebrew_cordis_demo.py
+uv run --frozen python .scratch/rebrew_cordis_demo.py
 ```
 
 ```python
@@ -175,10 +177,10 @@ registering a provider again. See [lifecycle and ownership](CORDIS.md#lifecycle-
 
 ## Compose an owned child
 
-Save this independent example as `/tmp/rebrew_cordis_child.py` and run:
+Save this independent example as `.scratch/rebrew_cordis_child.py` and run:
 
 ```bash
-uv run --frozen python /tmp/rebrew_cordis_child.py
+uv run --frozen python .scratch/rebrew_cordis_child.py
 ```
 
 The parent declares
@@ -239,10 +241,10 @@ activation then waits for the parent to commit that provision. See
 
 ## Recover from activation failure
 
-Save this independent example as `/tmp/rebrew_cordis_failure.py` and run:
+Save this independent example as `.scratch/rebrew_cordis_failure.py` and run:
 
 ```bash
-uv run --frozen python /tmp/rebrew_cordis_failure.py
+uv run --frozen python .scratch/rebrew_cordis_failure.py
 ```
 
 Providing

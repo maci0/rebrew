@@ -1,7 +1,7 @@
 """Property-based fuzzing for the NE loader tables and the LZEXE bitstream.
 
 Both modules parse untrusted, attacker-shaped bytes taken straight from a
-32-bit target file (a Delphi 1.0 ``.exe``, an LZEXE-packed DOS binary), so
+16-bit target file (a Delphi 1.0 ``.exe``, an LZEXE-packed DOS binary), so
 every length, count and offset in the input is forgeable.  The harnesses
 below feed structure-aware blobs (valid field layout, arbitrary table bytes)
 plus pure-random bytes and assert:

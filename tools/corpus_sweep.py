@@ -63,9 +63,9 @@ def is_skipped(project: Path) -> bool:
 
     The corpus sweep must not fail a project that was intaked, documented,
     and explicitly skipped (e.g. an InstallShield installer stub) or blocked
-    on toolchain grounds (e.g. a Delphi/Watcom binary no rebrew profile can
-    byte-match) — its toolchain was intentionally never linked / its
-    alignment mismatch is documented, not a defect.
+    on toolchain grounds, such as a Delphi or Watcom binary that needs an
+    unsupported compiler version. The project records why its toolchain or
+    alignment prevents matching.
     """
     agents = project / "AGENTS.md"
     if not agents.is_file():

@@ -203,10 +203,9 @@ Output `.bin` files land in the configured `bin_dir`.
 
 ### Story 3: Resolving a Ghidra/annotation size disagreement
 
-1. `rebrew coverage catalog --summary` counts `_my_func` in `Size disagree: N`, so the
-   user knows some function has annotation size 42 where Ghidra reports 47
-   (the summary names no functions; the user isolates the VA from the catalog
-   JSON).
+1. `rebrew coverage catalog --summary` reports `Size disagree: N`. The user
+   finds the VA in the catalog JSON and sees that `_my_func` has annotation
+   size 42 where Ghidra reports 47.
 2. User runs `rebrew coverage catalog --fix-sizes` to write the canonical 47 to
    `rebrew-functions.toml`.
 3. Next `rebrew verify` no longer fails the size check.
@@ -218,51 +217,9 @@ Output `.bin` files land in the configured `bin_dir`.
 
 ## CLI Surface
 
-```
-rebrew coverage catalog [OPTIONS]
-      --summary
-      --export-ghidra
-      --export-ghidra-labels
-      --fix-sizes
-      --force
-      --root PATH
-      --json
-  -t, --target TEXT
-
-rebrew binary extract list   [--json] [-t TARGET]
-rebrew binary extract show VA [--size N] [--json] [-t TARGET]
-rebrew binary extract batch [N] [--start M] [--dry-run] [--json] [-t TARGET]
-
-rebrew library scan-signatures [SIG_DIR]
-      --binary PATH
-      --min-size N           (default 16)
-      --va VA
-      --show-ambiguous
-      --json
-  -t, --target TEXT
-
-rebrew library crt-match [VA]
-      --all
-      --fix-source
-      --index
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew library match [OPTIONS]
-      --lib PATH
-      --stock-lib TEXT
-      --compile-commands PATH
-      --va VA
-      --allow PATH
-      --json
-  -t, --target TEXT
-
-rebrew coverage export --output snapshots/
-      --root PATH
-      --json
-  -t, --target TEXT
-```
+See the current command reference for [`rebrew coverage`](../CLI.md#rebrew-coverage),
+[`rebrew binary extract`](../CLI.md#rebrew-binary-extract),
+[`rebrew library`](../CLI.md#rebrew-library).
 
 ## Success Metrics
 
@@ -283,7 +240,7 @@ rebrew coverage export --output snapshots/
 - Rebrew ships no `.sig` files of its own. `rebrew library init-signatures` copies the
   sibling `recondb` checkout into the project's `flirt_sigs/`
   (`--matched-only` copies only the sigs matching the target), and
-  `gen_flirt_pat.py` can build `.pat` files from `.lib` archives. Converting
+  `rebrew library signatures` can build `.pat` files from `.lib` archives. Converting
   `.pat` → `.sig` still requires the upstream `sigmake` tool.
 - CRT matching relies on symbol heuristics; ambiguous names yield multiple
   candidates and require manual disambiguation.

@@ -338,8 +338,10 @@ def _snippet(lines: Sequence[str], row: int) -> str:
 def scan_source(text: str, *, file: str, strict: bool = False) -> list[dict[str, Any]]:
     """Scan one C source *text* and return findings attributed to *file*.
 
-    Findings are sorted by line then rule.  Empty input, a source with a
-    syntax error, and an unavailable tree-sitter runtime all yield ``[]``.
+    Findings are sorted by line then rule. A partially parsed source can
+    still yield findings. Empty input returns an empty list. When the parser
+    is unavailable, *strict* raises :class:`SecurityScanUnavailable`;
+    otherwise the function returns an empty list.
     """
     if not text.strip():
         return []

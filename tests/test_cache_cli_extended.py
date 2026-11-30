@@ -1,4 +1,4 @@
-"""Tests for rebrew cache_cli — stats/clear with a fake CompileCache."""
+"""Tests for ``rebrew cache stats`` and ``rebrew cache clear`` with a fake CompileCache."""
 
 import json
 from contextlib import closing

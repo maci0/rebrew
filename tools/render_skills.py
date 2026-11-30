@@ -3,7 +3,7 @@
 ``src/rebrew/agent-skills/`` is the canonical tree; ``rebrew init`` copies it
 into a project with ``<target>`` replaced by the target name.  This repo's own
 ``.agents/skills/`` is such a rendered copy, and ``tests/test_skills_sync.py``
-pins the two apart.  Regenerating it with a ``cp -r`` + ``sed -i`` pipeline
+keeps the two in sync.  Regenerating it with a ``cp -r`` + ``sed -i`` pipeline
 depends on GNU-only ``sed``, on ``find`` visiting files in a stable order, and
 on nothing failing between the copy and the substitution.
 

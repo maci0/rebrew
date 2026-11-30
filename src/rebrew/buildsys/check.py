@@ -1,45 +1,16 @@
-"""Check whether ``build/`` is still the tree CMake generated.
+"""Check a CMake build tree for drift.
 
-``build/`` is gitignored in every rebrew project, so no tracked-file check, no
-``rebrew lint``, no ``rebrew verify`` and no ``git status`` can see inside it.
-That matters because ``build/`` is load-bearing for the reconstruction:
+Compare generated compile commands with CMake File API or compile database
+records, and check that named sources still exist. A stale source list can
+survive a rename even when the remaining compile flags agree.
 
-* ``scripts/linktest.sh`` recompiles with the exact command ``build.make``
-  records -- that is what makes its deltas comparable to the real build;
-* ``scripts/split_link.sh`` links the objects those commands produced;
-* ``rebrew build postlink`` rewrites the image they link into.
+For legacy Makefiles, compare the compiler prefix with CMake's active
+compiler record and per-file flags with the Custom records in
+``flags.make``. A generated compile rule without custom flags can use the
+global ``C_FLAGS``.
 
-All three therefore treat ``build.make`` as ground truth.  That trust is only
-sound while ``build.make`` still says what CMake wrote.  A hand edit -- a
-per-file flag sweep, a toolchain pin, an ``/O`` option, anything -- changes
-what every later measurement MEANS while the source tree stays clean and
-every other check keeps passing.  Measured on guild-rebrew: a toolchain-pin
-sweep left the tree reporting 58% residue and a 290,816-byte deliverable
-against the correct 286,720 / 8628, with ``cmake --build`` still nominally
-succeeding.
-
-The test is self-contained.  CMake regenerates ``flags.make`` alongside
-``build.make``, and records each object's custom flags there as
-
-    # Custom flags:   ...<obj>_FLAGS = /O2 /Gd /Oa
-    # Custom options: ...<obj>_OPTIONS = /REBREW_TOOLCHAIN:msvc-6.0-sp5-pp
-
-So every codegen flag token in ``build.make``'s compile line must appear in the
-corresponding ``Custom`` comment.  A token in one and not the other was added by
-hand.  Objects with no ``Custom`` comment have no per-file flags -- they compile
-with the global ``C_FLAGS`` -- and are not drift.
-Compiler-prefix arguments are checked against CMake's active compiler record
-before comparing the remaining per-file tokens.
-
-**A flag comparison cannot see a wrong object list.**  ``rebrew source rename`` rewrites
-the source and its cross-references but not the gitignored ``build/``, so
-``build.make`` keeps naming the old ``.obj``.  Every flag still agrees, because
-the stale objects are simply never looked at: the loop skips any object without a
-``Custom`` comment.  Measured on guild-rebrew: a rename left
-``split_link.sh`` dying at exit 157 while this check reported clean.  So the
-check also verifies that every source ``build.make`` compiles still exists, which
-is what a rename or delete breaks.  ``build/`` is generator output and cannot be
-trusted to describe the source tree it was generated from.
+Use --objects to check object and header freshness. The check uses a Make
+query for legacy Makefiles and a Ninja dry run for Ninja trees.
 """
 
 from __future__ import annotations
@@ -110,19 +81,15 @@ _OBJ_IN_LINE = re.compile(r"(CMakeFiles/[^ ]*?\.obj)\b")
 
 #: The source CMake compiles: the path following ``-c``.  Taking a bare ``*.c``
 #: token instead also matches the ``/Fo....c.obj`` output path and the dependency
-#: files, which is how the first version of this check reported 398 missing
-#: sources on a healthy tree.
+#: files, which can look like source paths without the ``-c`` check.
 _SOURCE_IN_LINE = re.compile(r"(?:^|\s)-c\s+(\S+\.(?:c|cc|cpp|cxx))(?:\s|$)")
 
 
 def parse_recorded(flags_text: str) -> dict[str, set[str]]:
     """Map each object to the flag tokens CMake recorded for it.
 
-    ``re.M`` is required: without it ``$`` anchors to end-of-string, so on a
-    ``flags.make`` with hundreds of ``Custom`` comments this matches nothing and
-    the caller reports "clean" while comparing zero objects.  That mistake was
-    made once already; the summary reports the compared count so a zero is
-    visible.
+    Use multiline anchors because each record ends on its own line. The
+    caller reports the number compared so an empty match is visible.
     """
     recorded: dict[str, set[str]] = {}
     for match in _RECORDED.finditer(flags_text):
@@ -919,7 +886,7 @@ app = typer.Typer(
         "  rebrew build check  # Inspect the default build/ tree\n\n"
         "  rebrew build check --json  # Machine-readable result\n\n"
         "  rebrew build check --build-dir out/x64  # Check a non-default tree\n\n"
-        "[dim]build/ is gitignored, so no tracked-file check can see a hand-edited build.make. Drift means every later measurement describes a build no fresh clone can reproduce.[/dim]\n\n"
+        "[dim]Checks generated compile rules against CMake's records and verifies that their sources exist. Use --objects to check object and header freshness with Make or Ninja.[/dim]\n\n"
         "Exit codes: 0 in sync; 1 drift; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
     ),
 )
@@ -937,13 +904,9 @@ def main(
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Verify build/ still matches what CMake generated.
+    """Check generated compile rules and their sources.
 
-    Exits non-zero when build.make has been hand-edited, because every
-    measurement taken from a drifted tree describes a build no fresh clone can
-    reproduce.  Also exits non-zero when there is nothing to check: a mistyped
-    --build-dir must not read as clean, or the command reproduces the very
-    silent-pass failure it exists to catch.
+    Exit 1 on drift or 2 when the build directory cannot be checked.
     """
     result = check(build_dir, objects=objects)
     if json_output:

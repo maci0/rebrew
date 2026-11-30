@@ -1,4 +1,4 @@
-"""Tests for test.py result-dict builders and reloc helpers."""
+"""Tests for rebrew.verify.test result-dict builders and reloc helpers."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -1004,7 +1004,7 @@ class TestCflagsPersistence:
 
 class TestCliSizeLintSuppression:
     """`rebrew test --va --size` must not report "Invalid SIZE: 0" for a
-    fresh function whose annotation lacks a Size: line (CLI size is
+    fresh function whose metadata lacks a size field (CLI size is
     authoritative for the lint pass)."""
 
     def test_cli_size_suppresses_lint_error(self, tmp_path: Path, monkeypatch: Any) -> None:

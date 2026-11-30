@@ -126,24 +126,12 @@ def _payload(
 
 
 def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, Any]:
-    """Inventory every call made *from* one function, resolved per callee.
+    """Group decoded ``call`` instructions in the requested byte window.
 
-    Counting calls is harder than it looks, and this project got it wrong three
-    times in four rounds (guild-rebrew docs/msvc6-c-shapes.md section 112;
-    sibling repo, not under this tree's docs/):
-
-    * grepping disassembly for "call" also matches operands and comments;
-    * counting *relocations* undercounts badly, because a relocation marks
-      where an address is materialised, not where it is called -- msvc6 caches
-      an import in a callee-saved register with ONE `mov reg,[__imp__X]` and
-      then issues any number of `call reg`;
-    * the direct-vs-register encoding ratio is a register-allocation artefact,
-      not a source property.
-
-    So each `call reg` that :func:`rebrew.binary.analysis.scan_references` reports as
-    an ``iat_call`` (the register holds that import slot's pointer on every
-    path) is attributed to the same callee as a direct call.  The result is the
-    inventory that actually reflects the source.
+    Count call sites because one import relocation can feed multiple
+    register-indirect calls. Use scan_references to identify a register-cached
+    import when the observed paths agree on its slot. Group unresolved
+    indirect calls by operand text.
     """
     info = load_binary(binary)
     try:
@@ -251,8 +239,7 @@ def main(
     calls_from: int = typer.Option(
         0,
         "--calls-from",
-        help="Instead of refs TO va, inventory calls FROM the function at va, "
-        "for this many bytes (resolves register-cached imports)",
+        help="List decoded calls in this many bytes starting at VA, including resolved register-cached imports",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

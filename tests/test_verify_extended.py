@@ -1,4 +1,4 @@
-"""Extended tests for rebrew verify.py — verify_entry branches, diff_reports, CLI main."""
+"""Extended tests for rebrew.verify.cli: verify_entry branches, diff_reports, CLI main."""
 
 import contextlib
 import json
@@ -336,7 +336,7 @@ class TestVerifyEntryBranches:
 
     def test_unmatched_populates_diff_lines(self, tmp_path: Path, monkeypatch) -> None:
         """verify_entry must populate diff_lines for UNMATCHED functions so
-        the recovery-consumed verify_results.diff_lines column carries real
+        the verify_results.diff_lines column consumed by the coverage export carries real
         data (it was documented but never produced)."""
         import rebrew.compiler.compile
         import rebrew.formats.binary_loader
@@ -399,8 +399,7 @@ class TestVerifyEntryBranches:
         assert calls["n"] == 0  # diff_functions never invoked
 
     def test_matched_populates_similarity(self, tmp_path: Path, monkeypatch) -> None:
-        """Similarity is computed for MATCHED functions too (user ruling:
-        compute for all), short-circuiting to ~100 for byte-identical code."""
+        """Byte-identical functions also carry a similarity score of 100."""
         import importlib.util
 
         if importlib.util.find_spec("resembl") is None:
@@ -2054,11 +2053,11 @@ class TestRemoteServiceFailureIsNoVerdict:
         stored: str,
         refusal: dict[str, Any],
     ) -> None:
-        """A refusal without a verdict used to overwrite the row with COMPILE_ERROR.
+        """A service refusal preserves the last stored byte verdict.
 
-        The run reports the source as not run, with the structured error, and fails;
-        it reported a capacity refusal as a compile error until the YC server.dll
-        verification, and a refusal that is not retried until the jobs owner's 403.
+        The run emits NOT_RUN with a structured error and exits 1. Capacity
+        refusals and the jobs owner's budget refusal (HTTP 403) previously
+        reached the COMPILE_ERROR path.
         """
         from rebrew.compiler.compile import classify_compare_result
         from rebrew.compiler.recompile_client import RecompileError
@@ -3046,9 +3045,7 @@ class TestVerifySymbolField:
 class TestReportInventory:
     @pytest.mark.parametrize("inventory_count", [9, 0])
     def test_report_summary_inventory_count(self, inventory_count: int) -> None:
-        """verify's report must show the annotation count beside the function
-        inventory count, so a coarser inventor does not read as missing
-        functions (IDEAS: 'verify denominator')."""
+        """Report annotation and inventory counts so a coarse inventory is clear."""
         from rebrew.verify.cli import build_report
 
         cfg = SimpleNamespace(target_name="SERVER", target_binary=Path("/x"))

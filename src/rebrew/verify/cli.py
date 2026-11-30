@@ -1,4 +1,4 @@
-"""verify.py — Batch compile-and-compare for all reversed functions.
+"""Batch compile-and-compare for all reversed functions.
 
 Compiles every annotated ``.c`` file and compares object bytes against the
 target binary.  Results are classified by :class:`~rebrew.compiler.compile.CompareResult`
@@ -455,13 +455,8 @@ def verify_entry(
         if note:
             result.message = f"{result.message} {note}".strip()
     if not result.matched and result.obj_bytes:
-        # Populate diff_lines (number of differing disassembly lines) for
-        # UNMATCHED functions only — matched functions are 0 trivially, and
-        # a full disassembly diff per function is wasted work on the common
-        # exact/reloc path.  Feeds the recovery-consumed
-        # verify_results.diff_lines column (it was documented
-        # but never produced, so every row was NULL).  Best-effort: any
-        # disassembly failure leaves it None.
+        # Coverage export includes diff_lines for unmatched functions.
+        # Leave it unset if disassembly fails.
         try:
             from rebrew.formats.binary_loader import capstone_mode_for_arch
             from rebrew.matcher import diff_functions
@@ -480,7 +475,7 @@ def verify_entry(
                 # churn.  Register masking is x86-32 specific; other arches
                 # fall back to the plain structural diff.
                 register_aware=getattr(cfg, "arch", "") == "x86_32",
-                # Same arch wiring as diff.py / match_sweep: 16-bit targets
+                # Same arch wiring as rebrew.compare.diff / rebrew.matching.sweep: 16-bit targets
                 # need cs_mode + 2-byte reloc slots, not the 32-bit defaults,
                 # and a non-x86 arch needs its own CS_ARCH or the counts come
                 # from a mis-decode.
@@ -491,24 +486,15 @@ def verify_entry(
             if d is not None:
                 result.diff_lines = int(d["summary"]["structural"])
                 result.reg_delta = int(d["summary"]["reg"])
-                # Effective match (reccmp parity): every real delta byte is a
-                # register-allocation difference — same instructions, same
-                # operands, different registers.  Not byte-identical, but the
-                # cause is compiler register allocation, not source logic —
-                # name it so the user does not chase a phantom source bug.
-                # Exposed to recovery via the result row (effective_match).
-                # Classification is shared with diagnose near (match_semantics).
+                # Coverage export carries effective_match from this result row.
+                # diagnose near uses the same register-allocation classification.
                 if is_effective_match(
                     structural=int(d["summary"]["structural"]), register=int(d["summary"]["reg"])
                 ):
                     result.effective_match = True
                     result.message = f"{result.message} {EFFECTIVE_MATCH_NOTE}".strip()
         except Exception as exc:  # diff_lines is best-effort
-            # The logging call itself is inside the guard on purpose: a bad
-            # format argument here would otherwise escape this handler and
-            # fail the whole verify run, which is exactly what a best-effort
-            # block exists to prevent (it once reported 31/283 instead of
-            # 281/283 because this line referenced a missing attribute).
+            # Keep diagnostic logging best-effort so it cannot discard a compare result.
             with contextlib.suppress(Exception):
                 log.debug("diff_lines failed for 0x%x: %s", entry.va, exc)
             result.diff_lines = None
@@ -1122,9 +1108,7 @@ def main(
     # .obj/.o (MSVC 1.x, Borland 2.0/3.1, Watcom wcc, or a plugin that
     # declares the same).  Delphi 1.0 is bits=16 but emits a linked NE
     # (.exe), so it is not this loop.  A 32/64-bit profile short-circuits
-    # too — otherwise every stub would burn the compile loop into
-    # COMPILE_ERROR rows.  (The original skip predated the 16-bit profiles
-    # and, later, named only msvc-1.52, which hid the other object pipelines.)
+    # too, avoiding guaranteed compile failures for the entire target.
     from rebrew.formats.binary_loader import is_ne
 
     if check_functions and getattr(cfg, "target_binary", None) and is_ne(cfg.target_binary):
@@ -1167,10 +1151,7 @@ def main(
         from rebrew.utils import watch_files
 
         def _sources() -> list[Path]:
-            # Re-resolve every poll so a .c created DURING the session (e.g.
-            # `rebrew skeleton` for a newly discovered function) is watched —
-            # the old code captured the list once at startup and silently
-            # stopped covering new files.
+            # Refresh the watched paths so newly created sources are picked up.
             return list(iter_sources(cfg.reversed_dir, cfg))
 
         def _retest() -> None:
@@ -1872,7 +1853,7 @@ def run_batch(
 
 #: Report schema version.  2 = the ``test --all`` and ``verify`` JSON
 #: payloads share one shape (same top-level keys, same result rows —
-#: ``RESULT_FIELDS`` in verify_cache); the writer records which command
+#: ``rebrew.verify.cache.RESULT_FIELDS``); the writer records which command
 #: produced the report in ``provenance``.
 REPORT_SCHEMA_VERSION = 2
 
@@ -2049,14 +2030,8 @@ def _save_report(
     )
     report["functions_checked"] = functions_checked
 
-    # Warn only on ACTIONABLE divergences.  An EXACT/RELOC annotation
-    # size is byte-match evidence that `_partition_size_fixes` deliberately
-    # keeps (rewriting it demotes a real match -- measured on guild-rebrew:
-    # one `--fix-sizes` run took byte-matched 264 -> 252).  A fully-protected
-    # set is the intended state, not a defect, so warning on it fired every run
-    # with nothing to do.  The kept count is mentioned only when some
-    # divergences ARE actionable, so the number matches what `--fix-sizes`
-    # would touch.
+    # Report only sizes that --fix-sizes can change. An earned verdict is
+    # evidence for keeping the size.
     _appl_div, _prot_div = _partition_size_fixes(size_divergences)
     if _appl_div and not json_output:
         _kept = f" ({len(_prot_div)} kept as EXACT/RELOC evidence)" if _prot_div else ""
@@ -2115,9 +2090,8 @@ def _save_report(
             report["size_divergences"] = size_divergences
             report["missing_sizes"] = missing_sizes
 
-    # A failed --compare gate must not record state: the baseline is
-    # preserved below, and the verify cache write below is skipped too so a CI
-    # failure leaves no new entries behind.
+    # A failed --compare gate preserves the baseline and skips the cache write.
+    # Metadata promotion and size fixes can already have been applied.
     diff_result: dict[str, Any] | None = None
     if diff_mode and previous_report is not None:
         # A scope flag leaves the baseline whole-project, so without this the
@@ -2163,15 +2137,9 @@ def _save_report(
             # failures degrade performance invisibly.
             log.warning("Could not write verify cache to %s: %s", cache_path, exc)
 
-    # The --compare baseline lives in .rebrew next to the cache (both are
-    # local, gitignored run state — db/verify_results.json was never
-    # committed either).  A regressed run must not overwrite the last good
-    # baseline, or the gate would self-heal on the next invocation:
-    # --compare advances it only on a passing gate, plain verify always.
-    # A scope-filtered run never writes it: the next full run would then
-    # compare the whole corpus against a one-file baseline and report every
-    # out-of-scope function as `new`.  (The current run's own diff is
-    # scope-filtered above, so it reports no out-of-scope `removed` rows.)
+    # The baseline is local run state next to the cache. A full plain verify
+    # advances it. In compare mode only a passing full run advances it.
+    # A scoped run keeps the whole-project baseline intact.
     if (
         functions_checked
         and not dry_run
@@ -2196,10 +2164,7 @@ def _save_report(
             except (OSError, TypeError, ValueError) as exc:
                 log.warning("Could not write verify baseline: %s", exc)
 
-    # `-o` is an explicit export of the report just computed, independent of
-    # the baseline: it was nested in the baseline guard above, so every
-    # scope-filtered run (`--dir`, `--skip-libraries`, a positional FILE) and a
-    # failing --compare gate silently wrote no file and printed nothing.
+    # An explicit report export is independent of baseline updates.
     if not dry_run and output_path:
         out_file = Path(output_path)
         try:
@@ -2295,8 +2260,7 @@ def _apply_size_fixes(cfg: Any, size_divergences: list[dict[str, Any]], dry_run:
         module = d.get("module") or cfg.module
         updates.append({"module": module, "va": va, "fields": {"size": d["binary_size"]}})
     if not dry_run and updates:
-        # One TOML read-modify-write for the whole batch (per-entry writes
-        # were N full rewrites).
+        # Apply the entire size repair in one metadata transaction.
         set_fields_batch(cfg.metadata_dir, updates)
         return len(updates)
     return 0
@@ -2457,10 +2421,8 @@ def patch_cache_from_results(
         if r.get("status") == "INTERNAL_ERROR" or r.get("error") is not None:
             continue
         # No byte counts: the row carries only a percent, and a percent-scale
-        # total would fill a missing byte delta with 100 - percent (todo.py's
-        # ROI thresholds read it as bytes).  An absent percent is left out
-        # rather than written as 0.0: the writer keeps the last real
-        # measurement when a patch carries neither counts nor percent.
+        # total would turn a percentage into a byte delta for todo ranking.
+        # Omit an absent percent so the writer preserves the last measurement.
         patch: dict[str, Any] = {
             "va": va_int,
             "status": r.get("status", ""),
@@ -2502,15 +2464,12 @@ def scope_entries(
     int,
     set[str],
 ]:
-    """Restrict the batch work list to --skip-libraries/--dir/--module scope.
+    """Filter the batch by --skip-libraries, --dir, --module, or source FILE.
 
-    Shared by ``rebrew verify`` and ``rebrew test --all`` so both batch
-    paths filter identically.  *batch_dir* resolves against
-    ``cfg.reversed_dir`` with real path containment (a raw string prefix
-    also matched sibling directories).  *origin_filter* matches the
-    annotation's module — ORIGIN is derivable from the FUNCTION-binding
-    module, which is also what test's old ``origin`` attribute check meant
-    (it matched nothing since SourceBinding has no such field).
+    Both ``rebrew verify`` and ``rebrew test --all`` use these filters.
+    Absolute directory paths are used directly. Relative paths are resolved
+    from the project root first, with ``cfg.reversed_dir`` as fallback.
+    *origin_filter* matches the binding's module.
 
     Returns ``(entries, total, passed, failed, fail_details, results,
     cached_count, size_divergences, missing_sizes, library_excluded,
@@ -2958,7 +2917,7 @@ def prepare_entries(
         ):
             continue
 
-        # One shared identity check (see verify_hash.entry_fingerprint):
+        # One shared identity check (see rebrew.verify.hash.entry_fingerprint):
         # resolved toolchain/cflags, defines, size, per-entry header closure,
         # and source hash.  Legacy entries ("" / -1 fields) are re-verified
         # once.  Cosmetic-only CFLAGS differences (reorder, dedup) still hit.
@@ -3512,11 +3471,10 @@ def apply_status_updates(
     deferred_fixes: list[tuple[SourceBinding, str, int]],
     cfg: Any,
 ) -> None:
-    """Promote/demote STATUS metadata to match verification results.
+    """Apply eligible verification verdicts when promotion is enabled.
 
-    Called unconditionally after verification — both ``rebrew verify``
-    and ``rebrew test --all`` always keep metadata in sync with the
-    compile-and-compare truth.  Blockers are cleared only on a byte match.
+    Promotion respects parked and protected statuses. Blockers are cleared
+    only on a byte match.
     """
     from functools import partial
 
@@ -3661,7 +3619,7 @@ def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, sp
     # cm_ExTransferCurrencyNoKill's ret is at +141 against an annotated 144.  Start
     # the scan below the annotation size or every merge is missed.
     lo, hi = start_off + max(0, ann_size - 16), start_off + span
-    # The prologue shapes `discover._function_start` accepts, repeated here
+    # The prologue shapes `rebrew.binary.discover._function_start` accepts, repeated here
     # because this detector scans raw bytes and has no loader handle to call it.
     # Keep the two lists in step: they are tested against the same bytes, and a
     # shape missing here reads an inventory merge as a truncated annotation, so

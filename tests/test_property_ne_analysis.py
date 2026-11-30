@@ -4,9 +4,6 @@
 target: the segment table geometry is forgeable (a segment can point past
 EOF or overlap the fixup block), and each segment's fixup block is a
 counted record stream.
-Every sibling parser (NE tables, LZEXE, DFM, OMF16, ar/COFF, PE) already
-has a Hypothesis harness; this layer had only hand-written cases in
-``test_ne_analysis.py``.
 
 The harnesses below feed structure-aware NE images (built with the same
 ``make_ne`` layout the hand-written tests use, plus forged fixup blocks)
@@ -50,12 +47,10 @@ _MODULES = st.lists(
 def _ne_image_bytes(draw: st.DrawFn) -> bytes:
     """A linker-shaped NE image with a forgeable fixup block.
 
-    Built on ``make_ne`` so the header/table geometry is real, then a
-    counted fixup block is appended after the (single) segment and the
-    segment is flagged with the fixup bit (0x0100) most of the time.
-    The fixup records themselves carry arbitrary field values, and the
-    whole blob is occasionally truncated or byte-flipped, so the
-    truncated-block and beyond-EOF branches are reachable.
+    The fixture starts with ``make_ne`` and one segment. When the fixup bit
+    (0x0100) is set, arbitrary record-shaped bytes follow the segment, so
+    the reader can see invalid counts as well as incomplete records.
+    The strategy also draws truncations and byte flips.
     """
     from bin_util import make_ne
 
@@ -72,7 +67,7 @@ def _ne_image_bytes(draw: st.DrawFn) -> bytes:
         count = draw(st.integers(0, 4))
         for _ in range(count):
             blob += struct.pack(
-                "<BBHHH",  # address_type, relocation_type, target, addend — packed below as BB2xHH
+                "<BBHHH",  # source type, flags, source offset, and two target words
                 draw(st.integers(0, 0xFF)),
                 draw(st.integers(0, 0xFF)),
                 draw(st.integers(0, 0xFFFF)),

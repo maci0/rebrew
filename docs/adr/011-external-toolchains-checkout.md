@@ -5,6 +5,8 @@
   media move out of this repo).
 - **Date**: 2026-08
 
+> The path resolver and checkout requirement now live under `rebrew.compiler.toolchain_paths` and `rebrew.compiler.toolchain`, respectively.
+
 ## Context
 
 ADR-006 established in-repo `toolchain/<family>/<version>-<arch>/Dockerfile`

@@ -3,9 +3,8 @@
 Upstream BinSync's ``Client`` requires a git repository whose
 ``binsync/__root__`` branch root commit carries ``.gitignore`` (``.git/*``)
 and ``binary_hash`` (the target binary's MD5), plus a ``binsync/<user>``
-branch created from that root.  rebrew writes BinSync-format files but never
-creates the envelope, so upstream refuses the directory with "not a BinSync
-repo".  This command builds it.
+branch created from that root.  ``rebrew binsync export`` writes the state artifacts.
+This command creates the Git repository and branches upstream requires.
 
 Typical flow::
 

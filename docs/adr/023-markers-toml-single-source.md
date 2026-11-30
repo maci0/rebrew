@@ -4,6 +4,8 @@
   marker lines are no longer the identity source).
 - **Date**: 2026-09
 
+> The interop examples below record the original decision and subsequent amendments. For current portable exports, see [ADR 031](031-live-coverage-views.md).
+
 ## Context
 
 Rebrew's function annotations began as reccmp's inline marker format: every

@@ -236,11 +236,10 @@ class TestFindImportStubs:
         assert stubs == {IMAGE_BASE + TEXT_VA: parse_import_table(path)[iat_va]}
 
     def test_detects_pe32_stub_with_high_image_base(self, tmp_path: Path) -> None:
-        """A PE32 stub above 0x80000000 names its slot with a negative operand.
+        """A PE32 stub can address an IAT slot at or above 0x80000000.
 
-        The ``FF 25`` operand is unpacked signed, so an absolute slot VA with
-        the top bit set used to look up a negative key and the stub vanished
-        from the table with no error.
+        The ``FF 25`` operand is an unsigned absolute slot VA. The old signed
+        decode looked up a negative key and silently missed the stub.
         """
         high_base = 0x80000000
         stub_len = 6
@@ -1180,7 +1179,7 @@ def test_imports_fixture_mutation_no_crash(noise: bytes, n_flips: int) -> None:
 
 
 class TestImportsMarkRebindRetired:
-    """imports --mark --rebind-retired replaces retired claims with LIBRARY rows."""
+    """`rebrew binary imports mark --rebind-retired` replaces retired claims with LIBRARY rows."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         return SimpleNamespace(

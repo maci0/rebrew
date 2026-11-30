@@ -1073,7 +1073,7 @@ def main(
         None,
         "--output",
         "-o",
-        help="Append recovered definitions to this header; required with --dry-run",
+        help="Append recovered definitions to this header. --dry-run requires --output.",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),

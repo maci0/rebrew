@@ -1,15 +1,8 @@
 """layout_meta.py — text-only layout metadata for byte-identical post-linking.
 
-The MSVC6 linker cannot be made to reproduce the reference's import-record
-placement, ``.data`` COMDAT order, ``.reloc`` set, or toolchain-stamped PE
-header, so ``rebrew build postlink`` converges the built binary onto the
-reference after the link.  Those reference bytes used to be snapshotted as
-a binary package (``layout/<target>.zip`` with raw section blobs), which
-cannot be committed to a public repo.
-
-This module defines the replacement: a *text-only* layout package whose
-bytes are the least amount of verbatim content the fixers actually need,
-everything else reconstructed from structured metadata:
+Store the header, import, data and relocation facts that
+``rebrew build postlink`` uses to normalize a linked image. The text-only
+package supersedes the binary archive ``layout/<target>.zip``.
 
 ``layout/<target>/rebrew-layout.toml``
     Structured metadata (TOML): image base, sections (VA/virtual size/raw
@@ -17,32 +10,22 @@ everything else reconstructed from structured metadata:
     reference IAT-slot VAs), link options, export-directory stamp pair.
 
 ``layout/<target>/header.hex``
-    The full reference header block (DOS stub + PE sig + COFF + optional
-    header + section table, ``[0 : e_lfanew + header_size]``).  All of it is
-    linker-stamped and opaque (Rich header, timestamp, checksum, the
-    two-phase SizeOfImage/BaseOfData artifact), so it is stored verbatim —
-    as hex text, 536 bytes.
+    Copy of the reference header block, including the DOS stub, PE headers
+    and section table.
 
 ``layout/<target>/iat.hex``
-    The reference IAT array (``.rdata`` start).  Its slot order is the
-    linker's hash-driven assignment and cannot be forced, so the bytes are
-    stored verbatim (416 bytes) and the slot map per symbol lives in
-    ``rebrew-layout.toml``.
+    Reference IAT bytes. The TOML also records each import's slot VA.
 
 ``layout/<target>/prefix.hex``
-    The reference ``.rdata`` prefix between the IAT and the import
-    directory (hint/name records, OFT arrays, DLL names).  The fixer only
-    *checks* it for drift (a ``/debug`` build shifts everything) — it is
-    never copied — but the check needs the reference bytes (9.3 KB).
+    Reference bytes between the IAT and the import directory. The fixer
+    compares these bytes to detect drift before copying import bookkeeping.
 
 ``layout/<target>/bookkeeping.hex``
-    The reference import bookkeeping region ``[imp_rva : exp_rva)``
-    (descriptors + trailing records, 2 KB) — copied verbatim.
+    Reference import bookkeeping bytes from the import directory to the
+    export directory.
 
 ``layout/<target>/data.hex``
-    The reference ``.data`` raw content (``0xe000`` bytes).  The built
-    ``.data`` carries the same values in the linker's COMDAT order, so the
-    reference order is copied over it.  Stored verbatim as hex text.
+    Raw reference ``.data`` content, used to restore the reference order.
 
 ``layout/<target>/reloc.hex``
     The reference ``.reloc`` *content* (relocation blocks only, not the

@@ -223,7 +223,7 @@ class TestPullDataGlobalsHeader:
         assert len(declared) == len(set(declared)) == 3
 
     def test_regeneration_is_idempotent(self, tmp_path: Any, monkeypatch: Any) -> None:
-        """Re-running --pull-data must not rewrite when only Generated: would change."""
+        """Re-running ``rebrew sync pull-data`` must not rewrite when only Generated: would change."""
         symbols = [
             {"name": "g_playerCount", "address": "0x00403010", "isFunction": False},
         ]

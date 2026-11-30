@@ -1,4 +1,4 @@
-"""bin-score — same-offset byte agreement between the reference and a build.
+"""Same-offset byte agreement between the reference and a build.
 
 The reconstruction score is per-section same-position equality: aligned sections
 in a PE keep the reference file offsets, so a byte that matches at the same file

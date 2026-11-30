@@ -1,4 +1,4 @@
-"""calibrate-bss — size a BSS tail pad so the raw link's .data VirtualSize matches.
+"""Size a BSS tail pad so the raw link's .data VirtualSize matches.
 
 MSVC LINK's ``.data`` VirtualSize from zero-init stub globals + a tail pad
 is not exactly predictable (per-symbol alignment, obj ``.bss`` interleaving,
@@ -42,7 +42,7 @@ lazy from rebrew.workspace import walk_up_to_root
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
-    "  rebrew build calibrate-bss --dry-run  # Show the pad search, write nothing\n\n"
+    "  rebrew build calibrate-bss --dry-run  # Preview symbol and target size\n\n"
     "  # Target the TU the linker compiles\n"
     "  rebrew build calibrate-bss --stub src/link_stubs.c\n\n"
     "  # Pin the reference .data size\n"
@@ -190,7 +190,7 @@ def main(
     link_cwd, cmd_tpl, target_dir = find_link_cmd(root, json_mode=json_output)
     # Unpredictable scratch name in the shared temp dir: a fixed
     # "rebrew-calibrate-bss.dll" would let any local user pre-create/symlink
-    # the path (the linker follows it) or swap the DLL between iterations and
+    # the path or interfere with a later measurement.
     original_stub = stub_text
     fd, scratch_name = tempfile.mkstemp(prefix="rebrew-calibrate-bss-", suffix=".dll")
     os.close(fd)

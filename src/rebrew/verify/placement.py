@@ -1,11 +1,9 @@
-"""verify-placement — post-edit check: compare .data symbol VAs vs the metadata.
+"""Compare the built image's .data symbol addresses with the data metadata.
 
-The linked ``.data`` section is the concatenation of per-TU contributions in
-link order.  After editing sources, this command walks the link's object
-files (objdump on each obj, in link order), computes every symbol's current
-``.data`` VA, and compares it against the data metadata
-(``rebrew-data.toml`` in the configured metadata directory). Misplaced symbols
-mean the object order or a TU's own layout drifted — the reccmp "0 aligned" symptom.
+Read the linked image's .data base and the object symbol tables in link order.
+Compare addresses for symbols present in both the build and the selected
+module's data metadata. Differences can indicate changes in object order or
+in a translation unit's layout.
 
 Usage:
     rebrew build check-data-placement [--data-metadata rebrew-data.toml] [--json]
@@ -38,7 +36,7 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Compare .data symbol VAs against the metadata\n"
     "  rebrew build check-data-placement\n\n"
-    "  # Veto a size edit at this VA\n"
+    "  # Score candidate size shifts after this VA\n"
     "  rebrew build check-data-placement --cut 0x100273e0\n\n"
     "  # Machine-readable result\n"
     "  rebrew build check-data-placement --target win16 --json\n"
@@ -100,7 +98,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Build-then-compare: .data symbol VAs of the current build vs the metadata."""
+    """Compare .data symbol VAs from an existing build with the metadata."""
     limit = require_non_negative(option_default(limit, 15), "--limit", json_mode=json_output)
     offset = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)

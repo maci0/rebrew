@@ -1,4 +1,4 @@
-"""Tests for rename.py — cross-reference rename with dry-run and file renaming."""
+"""Tests for rebrew.source.rename_ops: cross-reference rename with dry-run and file renaming."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -794,12 +794,10 @@ class TestRenameTargetIsolation:
 
 class TestRenameEdgeCases:
     def test_dry_run_unreadable_file_fails(self, tmp_path: Path, monkeypatch: Any) -> None:
-        """A candidate the scan cannot read fails the dry run.
+        """Preview and apply both reject unreadable sources during preflight.
 
-        The write path already raises on an unreadable source (the definition
-        renamed, the call site left behind).  Skipping it in the scan instead
-        made the preview under-report and the run silently leave the tree
-        split, so both now stop.
+        The scan must include unreadable candidates so the plan can report
+        them before the definition or any call site changes.
         """
         from rebrew.source.rename_ops import RenameError, rename_function_everywhere
 
@@ -1876,7 +1874,7 @@ class TestUnderscoreNameDerivation:
         assert count == 1
         text = target.read_text(encoding="utf-8")
         assert "int renamed_fn(void)" in text
-        # The unrelated single-underscore function is untouched.
+        # The unrelated foo definition stays unchanged.
         assert "int foo(void) { return 2; }" in text
 
 

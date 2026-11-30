@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Performance
+
+- Status and todo reject stale similarity scores before reading source files.
+- Todo resolves extern declarations at their token positions.
+- Single-file comparisons reuse the relocation scan's metadata indexes.
+- Metadata replica checks sort table keys before normalizing values, reducing work on large stores while preserving existing digests.
+- BinSync skips type parsing for files without type keywords, reuses collected typedefs on import, and scores cross-target overlay candidates in batches.
+- Large-project status scans reuse built-in metadata handles, and large TOML stores split at record boundaries without copying every line. Catalog and BinSync scans reuse C declaration work.
+- Coverage reports render strings, imports and stubs a page at a time and load templates only when generating a report. Source scans using an explicit module avoid redundant path checks.
+
 ## [6.94.0] - 2026-11-30
 
 ### Fixed

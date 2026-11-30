@@ -60,9 +60,8 @@ class TestLoadCoffFuzz:
     @_SETTINGS
     @given(st.binary(max_size=512))
     def test_names_agree_with_raw_reader(self, data: bytes) -> None:
-        """Pair assertion: when ``load_coff`` succeeds, its canonical names
-        are at least as long as the raw symbol-table read and any raw name
-        LIEF kept appears verbatim in the canonical list."""
+        """On a successful parse, the canonical and raw name lists have the
+        same length, and each nonempty raw name appears in the canonical list."""
         out = _load_coff_or_none(data)
         if out is None:
             return

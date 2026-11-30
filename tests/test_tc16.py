@@ -98,11 +98,12 @@ class TestHeadlessDosbox:
 
 
 class TestDosboxDriverSync:
-    """The host DOSBox driver (rebrew.compiler.dosbox) and the toolchain-image
-    driver (wrapper-common.sh's rebrew_dosbox_run) must generate identical
-    DOSBox configs — they are the docker-less fallback and the
-    containerized path for the same 16-bit compilers, so a headless/driver
-    fix in one must reach the other."""
+    """Keep the host and image DOSBox configurations in sync.
+
+    The host compiler adapters use ``rebrew.compiler.dosbox``. The images
+    use ``rebrew_dosbox_run`` from wrapper-common.sh. Both paths need the
+    same headless settings.
+    """
 
     @pytest.mark.skipif(
         not _WRAPPER_COMMON.is_file(),

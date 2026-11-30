@@ -2,10 +2,10 @@
 
 The uv / Python / resembl pins live once, as the input defaults of the local
 composite action ``.github/actions/uv-env``; the Makefile mirrors them for the
-contributor path.  They drifted before, when each workflow carried its own copy
-(v1.0.0 vs v2.0.0; uv 0.12.2 vs local), so these tests also fail a workflow that
-re-declares them.  Third-party Actions must stay commit-SHA pinned so a
-retargeted major tag cannot silently change CI.
+contributor path. Duplicating the pins in each workflow previously let
+resembl v1.0.0 and v2.0.0 coexist and let CI's uv 0.12.2 diverge from the local
+pin. These tests reject workflow redeclarations. Third-party actions use
+commit SHAs so retargeting a tag cannot change CI.
 """
 
 from __future__ import annotations
@@ -1057,12 +1057,12 @@ class TestCiPins:
         `sdist-check: build` prerequisite rebuilt the tree and dropped the
         SBOM and buildinfo the upload step requires (`if-no-files-found:
         error` then fails, or an upload without them ships).  Depending on
-        the buildinfo file builds only when dist/ is empty.
+        the buildinfo file triggers a rebuild when it is missing or stale.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert _makefile_prereqs("sdist-check") == {"dist/rebrew.buildinfo", "ensure-uv"}
         assert "dist/rebrew.buildinfo:" in text, (
-            "dist/rebrew.buildinfo needs a rule that runs `make build` when dist/ is empty"
+            "dist/rebrew.buildinfo needs a rule that rebuilds it when it is missing or stale"
         )
         # `build` must still clean dist/ itself; that is what makes the file
         # rule above the right trigger.
@@ -1072,12 +1072,11 @@ class TestCiPins:
     def test_pr_check_builds_before_both_dist_consumers(self) -> None:
         """`pr-check` runs the targets itself, so the order is its own doing.
 
-        `build` clears `dist/`, so it has to come first; `sdist-check` and
-        `sbom` both read what it leaves there and neither rebuilds.  The old
-        rule put `sbom` before `sdist-check` because `sdist-check` used to
-        depend on the phony `build` and so deleted `dist/*.cdx.json`; it now
-        depends on `dist/rebrew.buildinfo` and builds only when `dist/` is
-        empty, so `sbom` last survives the run.
+        `build` clears `dist/` and produces the inputs for `sdist-check`
+        and `sbom`. The old phony `build` prerequisite on `sdist-check`
+        deleted the BOM when it ran after `sbom`. The current file
+        prerequisite triggers a rebuild if buildinfo is missing or stale.
+        Running `sbom` last leaves the BOM in `dist/`.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         match = re.search(r"(?m)^pr-check:(?P<deps>[^\n]*)$", text)
@@ -2151,7 +2150,7 @@ unshare() {
     def test_skill_command_validator_runs_in_the_check_gate(self) -> None:
         """The SKILL.md flag validator must run where `make check` and CI run it.
 
-        AGENTS.md names `tools/validate_skill_commands.py` as a drift gate, but
+        docs/STYLE.md names `tools/validate_skill_commands.py` as a drift gate, but
         the hook sat in the `manual` stage, which no documented command
         invokes: `make check`, `make pr-check` and the CI pre-commit job all
         skipped it, so a flag a skill documents and the CLI no longer accepts
@@ -2370,11 +2369,7 @@ unshare() {
 
 
 class TestCiAptInstall:
-    """One retrying helper for every apt step (nasm, shellcheck, yamllint, jq).
-
-    All four come from apt mirrors that flake under load; an inlined
-    retry loop per job is how one of them ends up without a retry.
-    """
+    """CI apt steps share the retry policy in ``tools/ci_apt_install.sh``."""
 
     HELPER = ROOT / "tools" / "ci_apt_install.sh"
 

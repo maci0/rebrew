@@ -37,6 +37,9 @@ def _definition_blocks(
         logger.warning("cannot read %s for type definitions: %s", filepath, exc)
         return
 
+    if b"typedef" not in code_bytes and b"struct" not in code_bytes and b"enum" not in code_bytes:
+        return
+
     encoding = detect_source_encoding(code_bytes)
     tree, _ = parse_c_source(code_bytes)
 

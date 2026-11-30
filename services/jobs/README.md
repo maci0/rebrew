@@ -2,6 +2,8 @@
 
 The experimental jobs service runs matching or catalog jobs in a private
 copy of one workspace. It serves an authenticated loopback API.
+For liveness probes, `GET` and `HEAD` on `/health` and `/healthz` are public
+on that interface. Reading `/metrics` requires the job bearer token.
 
 ## Setup
 

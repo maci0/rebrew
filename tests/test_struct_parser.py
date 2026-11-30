@@ -44,7 +44,12 @@ class TestExtractStructsFromFile:
         assert len(result) == 1
         assert "Foo" in result[0]
 
-    def test_no_struct_in_file(self, tmp_path: Path) -> None:
+    def test_no_struct_in_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.c_syntax import struct_parser
+
+        monkeypatch.setattr(
+            struct_parser, "parse_c_source", lambda *_: pytest.fail("parsed type-free C")
+        )
         f = tmp_path / "funcs.c"
         f.write_text("int add(int a, int b) { return a + b; }\n", encoding="utf-8")
         result = list(extract_structs_from_file(f))

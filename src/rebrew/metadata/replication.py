@@ -19,7 +19,7 @@ lazy from typing import Any
 from cachetools import LRUCache
 lazy import rtoml
 
-from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
+from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError, SqliteStore
 lazy from rebrew.metadata import lazydoc, rendered_toml
 lazy from rebrew.metadata.files import METADATA_FILENAMES, TomlStore
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
@@ -56,8 +56,8 @@ _DIGESTS: LRUCache[tuple[str, bool], str] = LRUCache(maxsize=_DIGEST_MAX)
 
 #: Normalized JSON of one top-level record by the record's exact text.  A write
 #: changes a few records of a store, so the next digest of it normalizes only
-#: those.  Bounded in characters of JSON, above the largest store's (33 MB for
-#: guild-rebrew's functions store).
+#: those. The bound is measured on normalized JSON, which reached 33 MB for
+#: guild-rebrew's functions store.
 _RECORD_JSON_MAX_CHARS = 96 * 1024 * 1024
 _RECORD_JSON: LRUCache[str, str] = LRUCache(maxsize=_RECORD_JSON_MAX_CHARS, getsizeof=len)
 
@@ -69,7 +69,7 @@ def _content_sha256(content: str) -> str:
 
 def _normalized(value: Any) -> Any:
     if isinstance(value, dict):
-        return ["table", sorted((key, _normalized(item)) for key, item in value.items())]
+        return ["table", [(key, _normalized(value[key])) for key in sorted(value)]]
     if isinstance(value, list):
         return ["array", [_normalized(item) for item in value]]
     return [type(value).__name__, str(value)]
@@ -564,9 +564,8 @@ class _Session:
                 self.contexts.pop(name).close()
             except (OSError, MetadataStorageError) as exc:
                 # The journal already holds the commit, so a replica that
-                # refuses publication must not abort the writer.  The cause
-                # used to stop at the backend name, which left a disk-full
-                # replica and a conflict looking the same in the log.
+                # refuses publication does not undo it. Log the replica failure
+                # so the operator can distinguish a storage error from a conflict.
                 logger.warning(
                     "metadata replica %s refused publication (%s: %s); "
                     "the recovery journal holds the commit",
@@ -615,11 +614,20 @@ class RoutedStore:
         self.key = path.relative_to(root).as_posix()
         self.read_backends, self.write_backends = read_backends, write_backends
         self.factories = factories
+        self._handles: dict[tuple[str, str], MetadataStore] = {}
         self.name = read_backends[0]
         self.location = self.store(self.name, self.key).location
 
     def store(self, name: str, key: str) -> MetadataStore:
-        return self.factories[name](self.root / key, self.root)
+        factory = self.factories[name]
+        if key in (self.key, STATE_PATH) and factory in (SqliteStore, TomlStore):
+            # These handles contain paths only. Each probe still reads the current fingerprint.
+            index = (name, key)
+            handle = self._handles.get(index)
+            if handle is None:
+                handle = self._handles[index] = factory(self.root / key, self.root)
+            return handle
+        return factory(self.root / key, self.root)
 
     def state(self, name: str) -> MetadataStore:
         return self.store(name, STATE_PATH)

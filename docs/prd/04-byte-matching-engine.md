@@ -53,7 +53,7 @@ prover that promotes NEAR_MATCHING → PROVEN.
 
 - The GA is not an LLM; mutations are deterministic AST/text transforms
   drawn from the `matcher/mutator.py` library.
-- The flag sweep is bounded to flag presets defined in `flag_data.py`;
+- The flag sweep is bounded to flag presets defined in `rebrew.flag_data`;
   it does not invent flags (non-MSVC axes exist: watcom opt/codegen/pack).
 - `rebrew prove` runs only on an already-admitted lane: NEAR_MATCHING or
   SIZE_MISMATCH (from the metadata STATUS, or from a cached verify verdict when
@@ -185,8 +185,9 @@ Search selection and algorithms have separate operations. See
 | `rebrew match history` | Inspect recorded runs | `--json` |
 
 Single-function searches accept `--symbol`, `--va`, and `--size` to select the
-function, and `--cl`, `--inc`, `--cflags`, `--link`, `--lib`, and `--ldflags`
-for compilation overrides. `--output/-o` names their artifact directory.
+function and `--cl`, `--inc`, and `--cflags` for compilation overrides.
+`match run` also accepts `--link`, `--lib`, and `--ldflags` for linked
+comparisons and `--output/-o` to name its artifact directory.
 GA seed controls belong to `match run` and `match batch`; `--seed-llm` is
 available on `match run` only. Batch `--algorithm` selects `ga`, `flags`, or
 `flags-then-ga`. Use `--dry-run` to preview selection and `--json` for
@@ -226,7 +227,6 @@ subsequent byte comparison determines byte-match status independently.
   64-bit return type (`long long`, `__int64`, `int64_t`, `uint64_t`,
   `long double`).
   Void functions omit return-register comparisons and require watched memory.
-  EDX checking is auto-enabled from a non-void prototype (E9 v1, partially addressed).
   Memory side-effect checking is opt-in per VA via `--watch-va` or metadata
   `prove_constraints.watched_vas` (compares
   4 bytes at each listed VA across state pairs); general tracking of writes to
@@ -235,7 +235,7 @@ subsequent byte comparison determines byte-match status independently.
 - angr is a heavy optional dependency (~500 MB) and must be installed via
   the `prove` extra (`uv pip install -e ".[prove]"`).
 - The flag-sweep tier definitions cover MSVC, Watcom, Borland and GCC-style
-  (posix) profiles only (`flag_data.py`; tier grid, axes and combinations
+  (posix) profiles only (`rebrew.flag_data`; tier grid, axes and combinations
   are documented in `docs/FLAG_SWEEP_TIERS.md`); other families need new
   flag presets.
 - `--no-compare-obj` (full link) is slow; default object-only comparison

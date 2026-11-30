@@ -31,10 +31,6 @@ means byte-exact matching is not expected).
 
 - Probes 24/28/29/30 record SSE FP forms; see the results below.
 
-## Stack probes
-
-- Not verified: see Integer division.
-
 ## Prologue & frame pointer
 
 - Probes 13/15/29/30 record `push ebp; mov ebp,esp` frames.
@@ -96,8 +92,6 @@ zig-vs-gcc byte marker in either dimension.
 
 - **Probe17 verified-negative**: the allocator/convention markers are MSVC-internal; Zig follows the shared conventions; no new zig-vs-gcc marker; corpus pointer.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (Zig/LLVM)**: C24 negation via `cmove` (`0f 44 c1`); switch preamble `movzx`-based (`0f b6 08; 83 c1 fd; 83 f9 66`); flags use dword `test` (`f7 c2`); no AH-slot ops.  See RULES.md F15/C24.
@@ -132,12 +126,6 @@ zig-vs-gcc byte marker in either dimension.
 
 - **Probe28 (Zig/LLVM)**: FP const via SSE; rotates via LLVM's rol; LLVM traits.  See RULES.md D10/D11.
 
-
-## Verification
-
-PDB module scan of a real Zig-built program (`.zig-cache` paths);
-codegen bytes are recorded in [codegen_corpus.json](../../../src/rebrew/codegen_corpus.json). Matching caveat documented in
-[TOOLCHAIN.md](../../TOOLCHAIN.md).
 ## Probe29: round-29 markers (Zig 0.16)
 
 - **zig keeps `ebp` frames at /O2** (`55 89 e5 … 5d c3`) and emits
@@ -146,8 +134,17 @@ codegen bytes are recorded in [codegen_corpus.json](../../../src/rebrew/codegen_
   `imul` staging (`ba 93 24 49 92 89 c8 f7 ea`), `0f 1f` nops.  The
   ebp + SSE2 + imul-staged magic combination is observed in these Zig
   probes; it is not proven unique to Zig.  See RULES.md C39/D12.
+
 ## Probe30: round-30 markers (Zig 0.16)
 
 - **zig**: ebp frames + `jmp strlen` tail-call, branchless cmov
   ternaries (C46), magic division with `imul` staging (`ba … 89 c8
   f7 ea`), SSE2 FP.  See RULES.md.
+
+## Verification
+
+PDB module scan of a real Zig-built program (`.zig-cache` paths);
+codegen bytes are recorded in [codegen_corpus.json](../../../src/rebrew/codegen_corpus.json). Matching caveat documented in
+[TOOLCHAIN.md](../../TOOLCHAIN.md).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

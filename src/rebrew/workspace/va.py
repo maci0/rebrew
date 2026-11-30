@@ -4,10 +4,7 @@ from __future__ import annotations
 
 lazy import contextlib
 
-#: Bounds for client-supplied VA integers: the signed 64-bit range the
-#: retired SQLite writer enforced and ``coverage_db._SQLITE_INT_MAX`` still
-#: clamps to.  No stored va can exceed them, so rejecting outside them can
-#: never hide a real match.
+#: Signed 64-bit VA bounds, matching the coverage normalizer clamp.
 VA_MAX = (1 << 63) - 1
 VA_MIN = -(1 << 63)
 

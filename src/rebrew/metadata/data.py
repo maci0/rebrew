@@ -336,8 +336,7 @@ def validate_data_field(key: str, value: Any) -> Any:
     if key == "file":
         return validate_identity_file(value)
     if key == "kind":
-        # Lazy: annotation synthesizes data rows from this module, so a
-        # module-level import here would cycle at import time.
+        # Import locally because rebrew.metadata.bindings also reads this store.
         from rebrew.metadata.bindings import DATA_KINDS
 
         value = value.strip().upper()
@@ -563,16 +562,15 @@ def set_data_fields_batch(
     changes something.  Same-value short-circuit is preserved per field.
     Returns the number of entries that changed at least one field.
 
-    Changing a symbol's name/type/size/section removes its previous STATUS
-    unless the update includes a fresh verdict. Notes and no-ops preserve it.
+    Changing ``name``, ``type``, ``size``, ``section``, ``storage_kind``, ``backing``
+    or ``link_symbol`` clears the current verdict unless the update supplies one.
+    Notes and no-ops preserve the verdict.
 
     *now* fixes the instant every row the batch stamps records, so a replay
     lands the same bytes (see :func:`rebrew.metadata.functions.stamp_provenance`).
 
     Raises :class:`ValueError` for an update missing ``module`` or ``va``, or
-    naming a negative VA.  A malformed update used to be skipped, so the rest
-    of the batch landed while the caller still believed every row had been
-    written — the function store's twin raises for the same reason.
+    naming a negative VA. A malformed update rejects the entire batch.
     """
     if not updates:
         return 0

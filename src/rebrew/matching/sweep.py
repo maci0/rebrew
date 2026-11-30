@@ -1,4 +1,4 @@
-"""match_sweep.py — build-parameter resolution and compiler/flag sweeps.
+"""Build-parameter resolution and compiler/flag sweeps.
 
 Resolves the build parameters shared across match modes and runs the
 single-function and batch flag/toolchain sweeps.
@@ -66,18 +66,10 @@ def print_structural_similarity(sim: Any) -> None:
 
 
 def compile_cflags(cflags: str, base_cf: str, posix_style: bool = False) -> str:
-    """Build the effective compile flags: base_cflags first (when it carries
-    ``/c``), else the ``/nologo /c`` glue.  ONE definition shared by the
-    single-function, flag-sweep, and batch-GA paths — a divergent copy in the
-    sweep path silently dropped ``base_cflags`` (e.g. ``/MT``), so a
-    sweep-reported exact could demote on the next test/verify.
+    """Combine base and function flags.
 
-    For POSIX-style compilers (mingw-16.2.0, clang-18.1.8) the ``/nologo /c`` glue
-    is omitted — ``-c`` is added by the compile command builders.
-
-    A ``base_cf`` WITHOUT ``/c`` (e.g. a bare ``/MT``) is preserved AND gets
-    the glue inserted: the old code dropped it entirely in that branch — the
-    same silent flag-loss regression class this function consolidates.
+    For MSVC-style compilers, prepend ``/nologo /c`` only when neither flag
+    string supplies ``/c``. POSIX command builders add their own ``-c``.
     """
     if posix_style:
         return f"{base_cf} {cflags}".strip() if base_cf else cflags
@@ -143,7 +135,7 @@ def resolve_arg_params(
 ) -> BuildParams:
     """Resolve a CLI source argument (path, symbol, or VA) into build params.
 
-    Shared by ``diff``, ``stack_cmp``, and ``match`` so the VA/symbol
+    Shared by ``diff``, ``rebrew.compare.stack_cmp``, and ``match`` so the VA/symbol
     threading into ``resolve_build_params`` cannot drift between copies.
     """
     from rebrew.cli import resolve_source_arg
@@ -652,7 +644,7 @@ def _vendored_msvc_toolchains(
                 continue
             out.append((name, "", ""))
     # The configured profile's own compiler joins the sweep as the baseline
-    # under the same filters: "--toolchains msvc4.0" means ONLY that
+    # under the same filters: "--toolchains msvc-4.0" means ONLY that
     # toolchain, so the configured msvc-6.0 must not be silently swept anyway.
     # Drop any loop entry for it first, then prepend: the baseline stays
     # first without being listed twice.

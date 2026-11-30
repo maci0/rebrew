@@ -1,4 +1,4 @@
-"""Tests for stack_cmp.py — stack-frame comparison (reccmp stackcmp adaptation)."""
+"""Stack-frame analysis and the stack comparison command."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path

@@ -135,9 +135,7 @@ def test_update_equivalent_spelling_reports_no_change(base_file: Path) -> None:
 
 
 def test_block_comment_marker_parses(tmp_path: Path) -> None:
-    """C89-strict 16-bit compilers (Turbo C 2.0) reject ``//`` comments, so
-    their skeletons emit ``/* FUNCTION: ... */`` markers — the parser must
-    treat them identically to the ``//`` form."""
+    """Parse block-comment address anchors for C89 compilers such as Turbo C 2.0."""
     from rebrew.metadata.bindings import read_source_bindings
 
     tmp = Path(tmp_path)

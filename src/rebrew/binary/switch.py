@@ -131,9 +131,8 @@ def _dispatch_operand(index_reg: str | None, table_va: int, entry_width: int) ->
 
     The width/scale follow the target arch: a 64-bit target reads a qword
     table with a *8 scale, a 16-bit dispatch has no SIB byte (base-only, no
-    scale; the index is doubled into the base beforehand), everything else is
-    dword with *4.  Printing a fixed ``dword ... *4`` claimed a scale the tool
-    had not read on 64-bit and 16-bit targets.
+    scale; the index is doubled into the base beforehand), and other targets
+    use dword entries with *4.
     """
     if entry_width == 8:
         return f"qword ptr [{index_reg}*8 + 0x{table_va:08x}]"
@@ -147,9 +146,9 @@ def _read_table(
 ) -> list[tuple[int, int]]:
     """Read the dispatch table entries as ``(index, target_va)`` pairs.
 
-    The entry count is the bounds-check max index + 1 when known, else the
-    table is walked until a target lands outside the image (with a safety
-    cap).  Returns ``[]`` when the table cannot be read.
+    With a known bound, scan through the maximum index and skip invalid
+    targets without renumbering cases. Otherwise stop at the first target
+    outside the image or the entry cap. Return ``[]`` for an unreadable table.
     """
     from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
 
@@ -169,7 +168,7 @@ def _read_table(
         return []
 
     # x86 tables are little-endian, but read the image's own byte order (via
-    # arch_byte_order, the same helper data_scan/registry use) so a big-endian
+    # arch_byte_order, the same helper data.scan and catalog.registry use) so a big-endian
     # image is not byte-reversed.  The arch comes from the image; fall back to
     # the cfg arch, then little-endian (x86 default).
     from rebrew.config import arch_byte_order
@@ -186,14 +185,8 @@ def _read_table(
         if off + entry_width > len(raw):
             break
         target = struct.unpack_from(fmt, raw, off)[0]
-        # Every dispatch entry points into the image (a case handler) —
-        # stop at the first that doesn't.  The bounds check is an upper
-        # bound; the real table may be shorter (sparse/misread bounds).
-        # With a known bound, an invalid leading slot is NOT the end of the
-        # table: MSVC's memcpy/memmove byte-tail tables leave slot 0 unused
-        # (the alignment guard makes the index >= 1), so it holds leftover
-        # bytes that overlap the preceding jmp — skip invalid entries and
-        # keep the valid ones at their true indices.
+        # A bounded table can contain an unused slot, as in the MSVC byte-tail
+        # dispatch whose slot 0 overlaps the preceding jump.
         if not _va_in_image(info, target):
             if bounds is not None:
                 continue
@@ -339,9 +332,7 @@ def _scan_all(cfg: Any, window: int, json_output: bool) -> None:
         if va is None:
             continue
         try:
-            # int(x, 0) accepts 0x-prefixed hex AND decimal strings — a
-            # decimal string ("4198400") forced through base 16 scanned the
-            # wrong address (68 MB instead of 0x401000).
+            # Accept both 0x-prefixed hex strings and decimal inventory VAs.
             va_int = parse_int_literal(str(va))
         except ValueError:
             continue

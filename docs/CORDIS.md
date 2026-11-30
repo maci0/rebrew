@@ -261,13 +261,15 @@ checklist lives in [Adding a command](ADDING_A_COMMAND.md).
 
 ### Own a resource
 
+Create the example directory with `mkdir -p .scratch`.
+
 After opening a file, creating a temporary directory, or acquiring a handle,
 record its cleanup on the activation view before doing more work. For a
-temporary report directory, save this example as `/tmp/rebrew_cordis_resource.py`.
-From a contributor checkout ([setup](DEVELOPMENT.md)), run:
+temporary report directory, save this example as `.scratch/rebrew_cordis_resource.py`.
+From a contributor checkout ([setup](../CONTRIBUTING.md#bootstrap-clean-clone)), run:
 
 ```bash
-uv run --frozen python /tmp/rebrew_cordis_resource.py
+uv run --frozen python .scratch/rebrew_cordis_resource.py
 ```
 
 ```python
@@ -377,9 +379,9 @@ into a failed state. Subsequent managed activations, replacements, or withdrawal
 scope are refused with `ComponentError`, traversal halts before subsequent registrations, and
 unconfirmed component entries and provision reservations are retained for diagnostics. Repeated
 `close()` calls on the failed scope report the failure via `ComponentError` without rerunning
-consumed inverses. This boundary acts strictly as a process-local scope fence: it does not claim
-or prove that external background tasks or unmanaged resources have physically stopped. Raw contexts,
-new scopes, and out-of-band handles remain trusted orchestration boundaries.
+consumed inverses. External background tasks and unmanaged resources may still be active. Raw
+contexts, new scopes, and out-of-band handles remain trusted orchestration
+boundaries.
 Isolation realms, service interception, typed event dispatch, asynchronous fibers,
 YAML loaders, configuration reconciliation, and hot module replacement are outside its API.
 The CLI composes on first access of `rebrew.app.main.app` and retains its context and

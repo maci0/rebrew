@@ -1,10 +1,7 @@
-"""match_semantics.py — shared effective-match classification.
+"""Shared effective-match classification.
 
-The "effective match" rule (reccmp's 100% class: every real delta byte is
-register allocation, possibly plus encoding choice — same instructions, not
-byte-identical) was classified independently in ``verify`` (structural-diff
-summary) and ``near_diag`` (byte-count histogram).  This module is the one
-classifier both call: one rule, one note string, no drift.
+The rule requires at least one register delta and zero structural or
+instruction-selection deltas. Verify and near analysis share this predicate.
 """
 
 from __future__ import annotations

@@ -267,6 +267,7 @@ _EPILOG = (
     "  identify-library · · ·  Uncovered library-origin functions\n\n"
     "  run-prover · · · · · ·  Small nearly-matching functions (angr equivalence)\n\n"
     "  documented · · · · · ·  IAT thunks / non-reproducible code. Audit only, hidden from the default list\n\n"
+    "  naked-reconstruction ·  Byte-exact assembly reconstructions awaiting a matching C body\n\n"
     "  data-drift · · · · · ·  Data symbol differs from reference bytes. Run `rebrew verify --data`\n\n"
     "  start-data · · · · · ·  Data symbol never verified. Run `rebrew verify --data`\n\n"
     "  exact-only · · · · · ·  RELOC matches: identical only with relocations masked, not straight out of the toolchain\n\n"
@@ -351,11 +352,8 @@ def main(
         # Switch arms and split bodies inside an annotated function (library
         # rows included) are not functions: the rule `rebrew status` uses.
         pseudo_vas = inside_annotated_vas(ghidra_funcs, existing)
-        # Library rows are NOT work: their bytes come from the linked archive,
-        # so "improve-match / needs implementation" is a false action item.
-        # The server's `library_msvc.h` alone contributed 11 of the top 20
-        # items before this filter (`_ftell`, `__ftell_lk`, `_realloc`, …
-        # all correctly attributed, all unrunnable).
+        # The linker supplies these functions. Before filtering, one server
+        # library header accounted for 11 of the top 20 suggested actions.
         existing = {va: info for va, info in existing.items() if va not in library_vas}
     except (OSError, json.JSONDecodeError, KeyError) as exc:
         error_exit(f"Failed to load project data: {exc}", json_mode=json_output)
@@ -370,7 +368,7 @@ def main(
 
     # Coverage stats (always computed for JSON, optional for terminal)
     # Overlay verify cache on annotation statuses (same logic + target guard
-    # as status.py — a different target's cache must not leak into this
+    # as rebrew.status.collect. A different target's cache must not leak into this
     # project's coverage stats).
     from rebrew.status import collect_status, effective_status, load_verify_statuses
 
@@ -401,15 +399,9 @@ def main(
     ghidra_vas = {f.va for f in ghidra_funcs}
     total_funcs = len(function_vas | (ghidra_vas - library_vas - pseudo_vas))
     covered = len(function_vas)
-    # Denominator mirrors `rebrew status` exactly (the two must not
-    # disagree): covered FUNCTION rows plus the ghidra inventory MINUS
-    # identified library code (CRT/zlib/static libs — "never reverse"
-    # attributions, not pending work).  The older shapes both lied:
-    # `ghidra_funcs` alone went over 100% (library rows outside the
-    # inventory), and `ghidra ∪ covered` counted library attributions as
-    # unfinished functions (28% where status said 42% for the same tree).
-    # When the target binary is on disk, the live status report replaces
-    # these counts so a second loop cannot drift from it.
+    # Follow status accounting: use the union of covered functions and
+    # inventory entries, excluding library attributions. When the binary is
+    # available, use the live status report as the source of these counts.
     text_bytes = 0
     accounted_bytes = 0
     byte_coverage_pct: float | None = None

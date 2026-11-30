@@ -137,11 +137,8 @@ def drop_redundant_presets(
 
     from rebrew.config import project_toml_lock
 
-    # One locked read-modify-write.  This drops whole ``cflags_presets`` keys
-    # from a document it parsed before the lock, so a concurrent writer of
-    # another key in the same file (a splat import patching
-    # ``[targets.<name>].arch``, ``rebrew cfg target add``) had its edit
-    # discarded wholesale by the replace at the end.
+    # Read and write under the same lock to preserve concurrent edits to
+    # other keys in the project config.
     with project_toml_lock(cfg.root) as toml_path:
         try:
             doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))

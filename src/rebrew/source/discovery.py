@@ -301,11 +301,9 @@ def iter_sources(
     everywhere ensures consistent support for both flat and nested directory
     layouts.
 
-    When *cfg* is provided and *directory* is the target's ``reversed_dir``,
-    the project's shared-sources root (``cfg.shared_dir``, e.g.
-    ``src/shared``) is merged in: files there serve **every** target, with
-    one ``/* ADDRESS: <module> <va> */`` anchor per target and ``#ifdef``
-    deltas driven by the per-target ``defines``.
+    With *cfg*, a scan of the target's ``reversed_dir`` also includes the
+    configured ``shared_dir``. Metadata binds shared definitions to each target.
+    Optional ADDRESS anchors can record those bindings beside the definition.
 
     *scanned* is a :func:`scan_files` result for the same directory.
     """

@@ -1,9 +1,7 @@
 """Shared helper: hand-rolled COFF/PE binary builders for tests.
 
-LIEF has no binary builders in this version, so tests that need real COFF
-objects or PE files (relocation parsing, FLIRT .pat generation, round-trip,
-catalog) construct the bytes directly.  The layouts below are the minimum
-LIEF will accept.
+These builders give tests minimal COFF and PE fixtures with controlled byte
+layouts for relocation parsing, FLIRT pattern generation, and catalog tests.
 
 Imports from a tests/ file work because pytest inserts the test directory
 into ``sys.path``.
@@ -55,8 +53,8 @@ def make_pe(
     """Build a minimal PE with one real ``.text`` section containing *code*.
 
     Layout: DOS header + "PE\0\0" + COFF header + optional header +
-    one section table entry + raw section data at 0x200.  LIEF parses this
-    into a ``BinaryInfo`` with ``.text`` at ``image_base + text_va`` whose
+    one section table entry + raw section data at 0x200. Rebrew's binary loader
+    returns a ``BinaryInfo`` with ``.text`` at ``image_base + text_va`` whose
     raw file offset is 0x200.
 
     With *imports* (a list of ``(dll_name, [api_name, ...])``), an import
@@ -140,8 +138,7 @@ def make_pe(
     opt += struct.pack("<I", 16)  # NumberOfRvaAndSizes
     opt += b"\x00" * (16 * 8)  # data directories
     if imports:
-        # Data directory 1 = import table (RVA, size); its offset shifts by
-        # the extra ImageBase word in the PE32+ header.
+        # Data directory 1 holds the import table RVA and size.
         struct.pack_into("<II", opt, dir_offset, import_dir_rva, import_dir_size)
     if codeview is not None:
         # Data directory 6 = debug directory, five entries after the import one.
@@ -177,7 +174,7 @@ def _build_import_directory(
 ) -> tuple[bytes, int, int]:
     """Build the import directory blob; returns (blob, dir_rva, dir_size).
 
-    Blob layout (all RVAs relative to ``text_va + code_len``):
+    The blob starts at RVA ``text_va + code_len``. It holds
     import descriptors (20B each + terminator), then per library:
     INT array, IAT array, hint/name entries, DLL name string.
     *thunk_size* is the INT/IAT entry width (8 for PE32+, else 4).
@@ -394,14 +391,15 @@ def make_elf(
     """Build a minimal ELF32 (ET_EXEC) with one real ``.text`` section.
 
     Layout: ELF header + one PT_LOAD program header + raw code at
-    *text_offset* + ``.shstrtab`` + a 3-entry section header table.  LIEF
-    parses this into a ``BinaryInfo`` with ``.text`` at *text_va* and
-    ``image_base`` = the PT_LOAD vaddr.  *machine* defaults to EM_386 (3) and
-    *endian* to little (``"<"``); pass ``machine=8, endian=">"`` for big-endian
-    MIPS32.
+    *text_offset* + ``.shstrtab`` + a 3-entry section header table. Rebrew's
+    binary loader returns a ``BinaryInfo`` with ``.text`` at *text_va* and
+    ``image_base`` is the PT_LOAD virtual address. For the plain fixture,
+    *machine* defaults to EM_386 (3) and *endian* to little-endian (``"<"``).
+    Pass ``machine=8, endian=">"`` for big-endian MIPS32 in the plain fixture.
 
     *needed_libraries* and *imported_symbols* (``(symbol, library, version)``
-    triples) add the dynamic tables a real image uses: ``.dynstr``,
+    triples) select the dynamic fixture, which uses little-endian EM_386
+    regardless of *machine* and *endian*. Its dynamic tables include ``.dynstr``,
     ``.dynsym``, ``.gnu.version``, ``.gnu.version_r`` with one requirement per
     library, a ``.got.plt`` with one relocation per symbol, ``.dynamic`` with
     the DT_NEEDED/DT_SYMTAB/DT_VERNEED tags and a PT_DYNAMIC segment.  Passing
@@ -877,11 +875,11 @@ def _build_probe_code() -> tuple[bytes, dict[str, int]]:
     patched after the layout is known:
       0x000  e8 rel32      call <lea insn>     (direct call)
       0x005  68 imm32      push <hello>        ("Hello World")
-      0x00a  b8 imm32      mov eax, <game>     ("Game Boy")
+      0x00a  b8 imm32      mov eax, <game>     ("Game Boys")
       0x00f  ff 15 imm32   call [iat_slot]     (IAT call, fixed by caller)
       0x015  8d 05 imm32   lea eax, [<wide>]   ("Wide" utf16)
       0x01b  8b 05 imm32   mov eax, [<wide>]   (data read)
-      0x021  83 25 imm32 00 and [<hello>+4], 0 (generic mem)
+      0x021  83 25 imm32 00 and [<hello>], 0   (generic mem)
       0x028  c3            ret
       <blob> "Hello World\\0" "Game Boys\\0" "\\0" "W\\0i\\0d\\0e\\0\\0\\0"
     """

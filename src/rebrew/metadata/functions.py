@@ -756,9 +756,7 @@ def set_fields_batch(
     a bare table holding nothing but provenance.
 
     Raises :class:`ValueError` for an update missing ``module`` or ``va``, or
-    naming an unknown provenance tag.  A malformed update used to be skipped,
-    so the rest of the batch landed while the caller still believed every row
-    had been written.
+    naming an unknown provenance tag. A malformed update rejects the entire batch.
     """
     if not updates:
         return 0
@@ -1209,10 +1207,7 @@ def delete_entries_batch(metadata_dir: Path | str | Any, targets: list[tuple[str
     if not metadata_store(path).exists():
         return 0
     removed = 0
-    # A blank module used to be skipped while the rest of the batch was
-    # deleted, so the caller saw a count and the nameless row stayed behind
-    # with no signal.  Check every target before opening the store: a raise
-    # after the first deletion would leave the document half-applied.
+    # Validate all targets before deleting any entry.
     for module, va in targets:
         if not module:
             raise ValueError(f"entry delete missing module: {(module, va)!r}")
@@ -1390,10 +1385,7 @@ def remove_field(directory: Path | str | Any, va: int, key: str, module: str) ->
 
 
 #: Canonical STATUS spelling: every persisted/compared status is upper-case.
-#: The validation layer (``metadata.model``) accepts any case via ``.upper()``,
-#: and hand-edited TOML or library-header KV lines may carry lower-case values;
-#: normalizing at every read/write keeps the exact-case consumers (dashboards,
-#: promotion policy) consistent instead of silently dropping such entries.
+#: Normalize store values so the dashboard and promotion policy use the same spelling.
 #: The alias map itself is owned by :mod:`rebrew.workspace.status` so the
 #: writer, the status overlay and the catalog grid share one definition.
 canonical_status = workspace_canonical_status
@@ -1484,12 +1476,10 @@ def update_source_status(
             writes (see :func:`stamp_provenance`).  Unset reads the wall clock.
 
     Returns:
-        ``True`` when the entry was written, ``False`` when the promotion
-        policy refused the change (a parked SKIP, a documented STUB against
-        a placeholder verdict) or the entry already held *new_status* with
-        no blocker to clear.  A caller that pairs this write with another
-        durable artifact must treat ``False`` as "the artifact is not
-        recorded" and roll back, since a refused promotion raises nothing.
+        ``True`` when the entry changed, including verification-only updates
+        and blocker cleanup. ``False`` means the requested status was already
+        current or the policy refused it. Callers coordinating another write
+        can read the stored status to distinguish those cases.
 
     Raises:
         ValueError: If *module* is empty — nothing would be written (the
@@ -1541,11 +1531,9 @@ def update_statuses_batch(
     defaults false). ``publish_if`` optionally rechecks a comparison under
     the store's write lock, before the row can change. Identity, the verdict,
     and fields land in one write.
-    Returns the number of entries
-    written, including a same-status write that stripped a stale blocker or
-    changed associated fields. *now* fixes that
-    one instant for every row the batch stamps, so a replay lands the same
-    bytes (see :func:`stamp_provenance`).
+    Returns the number of entries written, including changes to verification
+    evidence, blockers or other fields at the same status. *now* supplies the
+    timestamp for every row the batch stamps (see :func:`stamp_provenance`).
 
     *status_outcomes*, when supplied, is replaced with one Boolean per input
     row in input order. A true value means that row changed in the store,
@@ -1561,10 +1549,8 @@ def update_statuses_batch(
     (the stale-blocker cleanup path).
 
     Raises :class:`ValueError` for an update missing ``module`` / ``va`` /
-    ``new_status`` or naming a STATUS outside the vocabulary.  A malformed
-    update used to be skipped, which wrote every other entry in the batch
-    and left the caller believing the whole batch landed; raising before
-    the single write keeps the batch all-or-nothing.
+    ``new_status`` or naming a STATUS outside the vocabulary. A malformed
+    update rejects the entire batch before publication.
     """
     if not updates:
         if status_outcomes is not None:
@@ -1857,11 +1843,9 @@ def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
 # import it from there (or ``rebrew.workspace``).  ``metadata.model`` validates
 # against KNOWN_STATUSES.
 
-#: Blocker prefix marking a function whose residual byte delta is
-#: register-only ("effective match") — the GA ceiling.  Written by
-#: ``rebrew match run`` after the GA exhausts on such a delta; GA batch
-#: selectors skip these entries while ``rebrew prove --all --ceiling``
-#: targets exactly them (the sanctioned next step to PROVEN).
+#: Marks a GA run with a register-allocation or instruction-encoding residual.
+#: Matching batches skip these rows. ``rebrew prove --all --ceiling`` selects
+#: otherwise eligible rows carrying this prefix.
 GA_CEILING_PREFIX = "GA_CEILING:"
 
 

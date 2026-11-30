@@ -1,14 +1,13 @@
 """validate_skill_commands.py – Validate that rebrew CLI flags referenced in SKILL.md files exist.
 
-Parses each ``src/rebrew/agent-skills/*/SKILL.md`` and its ``references/*.md``,
-collects every ``rebrew <subcommand>`` invocation from both ``bash`` code
-blocks and inline code spans, and for each unique ``(subcommand, flags)``
-combination renders ``rebrew <subcommand> --help`` on the composed command
-tree (one build, no process per route) to confirm the subcommand resolves,
-then checks every referenced long flag against that command's registered
-option declarations.
+Read each packaged ``SKILL.md`` and its ``references/*.md``. Collect Rebrew
+invocations from Bash blocks, inline code, and Mermaid diagrams. In a table
+row that names one command, also check flags in the other cells.
 
-The script does NOT invoke the actual commands — it only exercises ``--help``.
+Render ``--help`` in process once per distinct route on the composed command
+tree. Check long options against the registered options for each distinct
+command-and-flag combination in a skill. ``--docs`` includes current guides
+and agent templates.
 
 Exit codes:
     0 — all flags resolved
@@ -58,12 +57,8 @@ _FLAG_RE = re.compile(r"(--[a-z][a-z0-9-]+)")
 # Strip terminal styling from help-probe diagnostics.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
-# Flags every Typer command carries regardless of what a skill writes, so
-# citing one proves nothing.  ``--json`` and ``--target`` are deliberately NOT
-# here: they are the two flags the skills cite most, and a blanket exemption
-# meant the one pair a skill is most likely to get wrong went unchecked.  Both
-# are validated like any other flag, so a skill citing ``--target`` on a
-# command that does not surface it now fails the gate.
+# Exempt universal Typer flags. Validate --json and --target for each route
+# because the earlier blanket exemption hid commands that lacked them.
 _SKIP_FLAGS: frozenset[str] = frozenset(
     {
         "--help",
@@ -216,12 +211,7 @@ def _run_help(subcommand: str) -> tuple[bool, str]:
 
 
 def _probe_failure_message(skill_name: str, subcommand: str, output: str) -> str:
-    """Return the error line for a ``--help`` probe that did not succeed.
-
-    A probe that timed out or never spawned is not evidence the skill is
-    stale; saying which it was stops the reader hunting for a renamed
-    subcommand that was there all along.
-    """
+    """Format a help-probe failure for the skill and route being checked."""
     if output.startswith("<"):
         return f"{skill_name}: rebrew {subcommand}: probe {output.strip('<>')}, not a skill defect"
     return f"{skill_name}: rebrew {subcommand} — subcommand not found"
@@ -249,9 +239,7 @@ def validate(*, quiet: bool = False, docs: bool = False) -> bool:
         print(f"[SKIP] agent-skills dir not found: {_SKILLS_DIR}", file=sys.stderr)
         return True
 
-    # Collect (skill_name, subcommand, flags) triples first, deduplicating per
-    # skill, then render each unique subcommand's --help on the one composed
-    # command tree.
+    # Deduplicate combinations per skill and share help results per route.
     combos: list[tuple[str, str, tuple[str, ...]]] = []
     for skill_dir in sorted(_SKILLS_DIR.iterdir()):
         if not skill_dir.is_dir():

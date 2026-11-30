@@ -1,10 +1,9 @@
 """Compile-and-compare for reversed functions (single and batch modes).
 
-By default, after comparing, metadata is written back: STATUS, plus SIZE and any
-explicit --cflags/--toolchain you passed, so that a later `rebrew verify`
-recompiles the way this run did.  Pass --no-promote to measure without writing
-anything — use it whenever the run is a question, not a record, because the
-persisted CFLAGS is what every other tool resolves for that function.
+By default, the command records STATUS and SIZE when promotion is allowed.
+It can also save explicit --cflags and --toolchain overrides for later runs,
+subject to CMake per-file pins. Pass --no-promote to try candidate settings
+without writing metadata.
 
 A repeated single-file run reuses that target's name-to-VA map from
 `.rebrew/name_to_va_cache.json` when the sources, metadata, and target binary
@@ -106,8 +105,7 @@ lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
 lazy from rebrew.utils import floor_pct, untrusted_ident
 
-# At this match ratio, NEAR_MATCHING output is shown in bold steel blue instead of
-# plain steel blue — visually distinguishing "almost there" from "far off".
+# In multi-function output, show NEAR_MATCHING in bold yellow at this ratio.
 _NEAR_MATCHING_BOLD_THRESHOLD = 0.97
 
 # Single-file `rebrew test` is one process per invocation. The name map and
@@ -324,7 +322,9 @@ def main(
         False,
         "--no-promote",
         help=(
-            "Measure without metadata writes. Otherwise records STATUS and explicit --cflags/--toolchain/--size overrides for future runs. Use this when trying candidate settings"
+            "Measure without metadata writes. Use when trying candidate settings. "
+            "By default, eligible verdicts are recorded and CMake per-file pins "
+            "can prevent saving overrides."
         ),
     ),
     force_status: bool = typer.Option(
@@ -339,7 +339,8 @@ def main(
         False,
         "--fix-sizes",
         help=(
-            "Fix stale SIZE metadata when all common bytes match: writes the compiled size into metadata and reclassifies as EXACT/RELOC.  No-op when the mismatch is a real byte difference"
+            "Repair SIZE when the common bytes match and tail or extent checks confirm "
+            "the compiled size. Records the new size and reclassifies as EXACT or RELOC."
         ),
     ),
     linked: bool = typer.Option(
@@ -384,7 +385,8 @@ def main(
     In single-function mode it resolves symbol, va, and size from CLI arguments
     first, then falls back to dedicated metadata and optional address anchors.
     In multi-function mode (when no explicit symbol/va/size is provided), it
-    compiles once and evaluates each annotated function independently.
+    compiles once per distinct toolchain and flags pair and compares each
+    annotated function independently.
 
     Comparison is relocation-aware: COFF relocation records are used to mask
     relocation-dependent byte spans before scoring exactness.  Output status is
@@ -409,7 +411,7 @@ def main(
         no_promote: Measure only; write no STATUS, CFLAGS, TOOLCHAIN, or SIZE.
         force_status: Write STATUS where the promotion policy refuses it (unpark
             a SKIP, replace a STUB with SIZE_MISMATCH); single-function only.
-        fix_sizes: Rewrite a stale SIZE when all common bytes match.
+        fix_sizes: Repair SIZE when the common bytes and additional size evidence agree.
         linked: Linked compare (shell plus a real DLL link, no reloc masking);
             single-function only and needs a VA.
         watch: Re-test the source file on every change (single-file mode only).
@@ -973,8 +975,7 @@ def _print_compare_result(cmp: CompareResult, target_bytes: bytes) -> None:
         )
         and obj_len
     ):
-        # Every common byte matched — only the SIZE annotation is stale.
-        # Same hint as the multi-function path; --fix-sizes automates it.
+        # A matching prefix is a reason to check whether SIZE can be repaired.
         size_hint = (
             f" — all common bytes match; the SIZE annotation is off "
             f"(compiled {obj_len}B vs annotation {len(target_bytes)}B) — "
@@ -1661,12 +1662,8 @@ def _run_test_impl(
             kind="failure" if cmp.error is not None else TOOLCHAIN_REJECTED_KIND,
         )
 
-    # --fix-sizes: a SIZE_MISMATCH where every common byte matched is a stale
-    # SIZE annotation, not a decompilation problem.  Write the compiled size
-    # into metadata and reclassify as a real match.  Requires a VA (metadata
-    # is keyed by (module, va)); --target-bin runs have no VA and are skipped.
-    # The evidence check verifies the region beyond the common prefix before
-    # trusting the compiled size.
+    # A matching prefix makes a SIZE_MISMATCH eligible for repair. Require a
+    # metadata VA and confirmation from the tail or extent before writing SIZE.
     if (
         fix_sizes
         and cmp.status == "SIZE_MISMATCH"
@@ -1881,10 +1878,7 @@ def _run_test_impl(
                     va_int_for_promote,
                     exc,
                 )
-        # An unmarked function reads as STUB, matching the multi-function
-        # path and print_test_summary: an empty status is a placeholder
-        # verdict, not a free pass to write SIZE_MISMATCH over a function
-        # the user never classified.
+        # Single-function promotion treats an unclassified function as STUB.
         old_status = (promote_ann.status if promote_ann else "") or "STUB"
         # CompareResult.status is the one classification point, so
         # SIZE_MISMATCH / COMPILE_ERROR survive unchanged.
@@ -2034,8 +2028,8 @@ def _test_multi(
 ) -> None:
     """Test all functions in a multi-function .c file.
 
-    Compiles the file once, then extracts and compares each annotated
-    symbol independently.
+    Compile once per distinct toolchain and flags pair, then compare each
+    annotated symbol independently.
     """
 
     # Per-function cflags AND toolchains can differ in a multi-function file
@@ -2299,12 +2293,8 @@ def _test_multi(
                         f"[red]EXTRACT_ERROR[/red] {untrusted_ident(sym)} — {untrusted_ident(exc)}"
                     )
                 continue
-            # --fix-sizes: when ALL common bytes match, the SIZE annotation is
-            # stale, not the code — write the compiled size into metadata and
-            # reclassify as a real match (mirrors verify --fix-sizes, but the
-            # compiled size is the definitive evidence at test time instead of
-            # the registry-derived canonical size).  The evidence check
-            # verifies the region beyond the common prefix first.
+            # A matching prefix makes the row eligible for SIZE repair. Confirm
+            # the compiled size from the tail or extent before recording it.
             fixed_size = False
             if (
                 size_mismatch
@@ -2352,8 +2342,7 @@ def _test_multi(
             if size_mismatch:
                 size_hint = ""
                 if total > 0 and total - match_count == 0:
-                    # Every common byte matched — the annotation SIZE is wrong,
-                    # not the decompilation.  Point at the fix directly.
+                    # A matching prefix is a reason to check the recorded SIZE.
                     size_hint = (
                         f" — ALL {total} common bytes match: the SIZE annotation is off; "
                         f"compiled size is {len(obj_bytes)}B (annotation says {ann.size}) — "
@@ -2494,11 +2483,8 @@ def _test_multi(
                     f"{untrusted_ident(sym)} — {match_count}/{total}B"
                 )
 
-            # No STATUS recorded yet is "", not "STUB": should_promote_status
-            # protects a *documented* STUB, and a function the user never
-            # classified has none to protect.  Defaulting to "STUB" here
-            # (the single-function path at _promote_status does not) made the
-            # batch path drop the verdict into no metadata write at all.
+            # Keep an unclassified status empty so the policy reserves STUB
+            # protection for rows explicitly marked STUB in this path.
             old_status = ann.status or ""
 
             # Auto-promote: update STATUS in metadata (mirrors single-function path)

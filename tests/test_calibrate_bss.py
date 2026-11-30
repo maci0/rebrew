@@ -1,7 +1,7 @@
-"""Tests for rebrew.data.calibrate_bss pure helpers (no docker).
+"""BSS layout lookup, PE section reading and calibration rollback.
 
-The calibrate loop itself relinks through the toolchain image, so only the
-layout-metadata lookup and the PE section reader are pinned here.
+The rollback tests stub linking and compilation to exercise source restoration
+and failure reporting without a toolchain image.
 """
 
 from pathlib import Path

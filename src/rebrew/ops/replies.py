@@ -1,4 +1,4 @@
-"""ops_replies.py — the dispatch replies rebrew declares, one TypedDict per closed reply.
+"""The dispatch replies rebrew declares, one TypedDict per closed reply.
 
 Each declared reply is both the code's contract and the published one:
 ``tools/gen_dispatch_schema.py`` writes its JSON schema into the dispatch schema
@@ -304,7 +304,7 @@ class InstructionComparison(TypedDict):
 
 
 class VerifyRow(TypedDict, total=False):
-    """One function's row of ``rebrew verify --json`` (``verify_cache.RESULT_FIELDS`` and the
+    """One function's row of ``rebrew verify --json`` (``rebrew.verify.cache.RESULT_FIELDS`` and the
     report-only members)."""
 
     va: Required[str]
@@ -1680,8 +1680,7 @@ _MEMBERS: dict[Any, tuple[dict[str, Any], frozenset[str]]] = {}
 def _members(declared: Any) -> tuple[dict[str, Any], frozenset[str]]:
     """The member hints and required names of *declared*, resolved on its first use.
 
-    A declaration is fixed when its class is defined; projecting a reply
-    resolved its hints once per projected row. Callers only read the dict.
+    The declaration is fixed at class definition. Callers treat the cached mapping as read-only.
     """
     found = _MEMBERS.get(declared)
     if found is None:

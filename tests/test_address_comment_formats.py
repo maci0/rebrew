@@ -202,6 +202,28 @@ class TestCommentConfiguration:
             assert address_comments_for_file(tmp_path / "src/shared" / name).style == "cpp"
         assert len(parses) == 1
 
+    def test_explicit_module_checks_only_project_identity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from unittest.mock import patch
+
+        from rebrew.config import address_comments
+
+        config = tmp_path / "rebrew-project.toml"
+        config.write_text('[targets.game.address_comments]\nstyle="delphi"\n')
+        source = tmp_path / "outside" / "unit.c"
+
+        def lookup() -> AddressCommentFormat:
+            return address_comments_for_file(source, module="Game", project_root=tmp_path)
+
+        assert lookup().style == "delphi"
+        monkeypatch.setattr(address_comments, "resolved_path", lambda p: pytest.fail(str(p)))
+        with patch.object(
+            type(config), "stat", autospec=True, side_effect=type(config).stat
+        ) as stats:
+            assert lookup().style == "delphi"
+        assert [call.args[0] for call in stats.call_args_list] == [config]
+
     def test_project_parse_cache_drops_stale_documents(self, tmp_path: Path) -> None:
         from rebrew.config import address_comments
 

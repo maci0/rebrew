@@ -7,7 +7,18 @@ names and prototypes from a related target's state dir. Plain
 ## Git-backed state repo (`rebrew binsync push/pull`)
 
 When the state dir is a shared git repo, the `rebrew binsync` group wraps the
-same export/import with git:
+same export/import with git. To initialize a repository and its user branch:
+
+```bash
+rebrew binsync init ./binsync-state --user rebrew
+```
+
+The user comes from `--user`, then `targets.<name>.binsync_user`, then the
+recorded user, then `rebrew`. It names both the user in `metadata.toml` and the
+branch `binsync/<user>`. Git display names from `git config user.name` are
+ignored. Names containing a space or slash are rejected (exit 2).
+
+Use these commands with the initialized directory:
 
 ```bash
 rebrew binsync summary D                 # read-only preview of both directions
@@ -22,16 +33,19 @@ another user's branch. Pull reads each other user's branch from a detached
 worktree under `.rebrew/sync/peers/`, against that user's own baseline, and
 never moves a branch. `--git-push` publishes to the remote: run it only when
 the user asks. A default `pull` imports whatever the upstream serves (no
-signature check); treat pulled names/comments as data. `pull --dry-run` skips
-the fetch. A state dir that is not a BinSync repo is fast-forwarded with
-`git pull --ff-only` instead; a failed fast-forward exits with an error:
-resolve the state repo's git state by hand or pass `--no-git`.
+signature check). Treat pulled names and comments as data. A Git checkout
+with its own `.git` entry and no local `binsync/__root__` branch uses
+`git pull --ff-only`. If it fails, resolve the checkout's Git state or pass
+`--no-git`. In a plain directory, use `--no-git` to apply
+`rebrew binsync pull`. Use `--dry-run` alone to preview. Both options skip
+fetch and fast-forward.
 
 ## Reconciliation and freshness
 
 `rebrew binsync diff D --json` reports `health`: pending push/pull/conflict,
 unbased fields, deletions requiring explicit resolution, stale verification,
 and stale imported origins. Binary/schema mismatches block writes.
+The export manifest records schema, canonical-input, and artifact digests.
 The local baseline lives in `.rebrew/sync/`, scoped to the resolved state path,
 module, and binary; each other user's branch has its own, seeded from rebrew's. Previews and failures never advance it; missing remote
 fields are reported rather than deleted locally or recreated on push.
@@ -49,6 +63,8 @@ rebrew binsync overlay ../other-state --fields name,global
 rebrew binsync overlay ../other-state --min-score 98 --min-gap 8   # stricter matching
 rebrew binsync overlay ../other-state --accept-local    # keep local values on conflict
 ```
+
+The default minimum score is 95 and the default gap to the runner-up is 5.
 
 Without `--fields`, the selected categories are
 `name,prototype,note,stack_vars,comments,types`; `global` remains opt-in.

@@ -1,13 +1,13 @@
 """prove.py — Symbolic equivalence prover for rebrew.
 
-Uses angr's symbolic execution and Z3 constraint solving to mathematically
-prove that a compiled function is semantically equivalent to the original
-binary, even when byte-level comparison fails due to different register
-allocation, instruction reordering, or loop unrolling.
+Uses angr and Z3 to compare x86 return registers and selected four-byte
+memory values under the configured argument constraints, loop bounds, and
+external-call models. This comparison can succeed for functions with
+different register allocation or instruction order.
 
 Architecture
 ~~~~~~~~~~~~
-1. Extract target bytes from the DLL and compiled bytes from the .obj
+1. Extract function bytes from the target binary and the compiled object.
 2. Load both into separate angr Projects using the ``blob`` backend
 3. Take the calling convention, arg count, and return width from the parsed
    annotation's ``prototype`` (the raw declaration line in the C source; it is
@@ -18,10 +18,8 @@ Architecture
 5. Apply user-specified argument constraints from ``prove_constraints``
    metadata (e.g. "arg3 is a pointer to a 24-byte struct")
 6. Run symbolic execution on both with ``LoopSeer`` and timeout limits
-7. Compare EAX (return register) formulas via Z3 — if no satisfying
-   assignment makes them differ, the functions are proven equivalent.
-   ``void`` functions leave EAX undefined at exit, so the register
-   comparison is skipped for them and only watched-VA memory is compared.
+7. Use Z3 to look for a difference in the modeled return registers or watched
+   memory. For ``void`` functions, compare watched memory only.
 
 angr is an optional dependency.  Import is guarded with a clear error
 message directing users to ``uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'``.
@@ -43,7 +41,7 @@ lazy from pathlib import Path
 import typer
 
 if TYPE_CHECKING:
-    import angr  # # only for annotations; runtime import is lazy
+    import angr  # only for annotations; runtime import is lazy
 
 from rebrew.cli import (
     EXIT_ERROR,
@@ -234,9 +232,8 @@ def _apply_arg_constraints(
     def _sym(name: str, width: int) -> Any:
         """One symbolic variable per (name, width) for the whole run.
 
-        Reusing the SAME object across states is what makes the two sides read
-        the same input; a fresh ``claripy.BVS`` per call (the old behaviour)
-        gave them unrelated variables.
+        Sharing the object across states makes both sides read the same input.
+        Separate ``claripy.BVS`` calls create unrelated variables.
         """
         key = (name, width)
         sym = table.get(key)
@@ -584,9 +581,8 @@ def _compare_state_pairs(
                             reg_part = f"EAX={eax_o} vs {eax_c}"
                         if not regs_same:
                             desc_parts.append(reg_part)
-                    # Show the first watched VA that differs under the model
-                    # (when EAX is compared and differs, memory is skipped —
-                    # same as before).
+                    # Report the first differing watched VA when EAX agrees
+                    # or the comparison omits EAX.
                     if watched_vas and regs_same:
                         for va, m_o, m_c in mem_pairs:
                             if m_o is None and m_c is None:
@@ -623,7 +619,9 @@ def _run_simulation(
     timeout: int,
     clock: Callable[[], float] | None = None,
 ) -> tuple[list[Any], bool]:
-    """Run symbolic execution and return (satisfiable terminal states, timed_out).
+    """Return deadended states and the timeout flag after symbolic execution.
+
+    If no state deadends, return unconstrained states or, failing that, active states.
 
     Module-level so tests can patch it with crafted states and exercise the
     real comparison logic (:func:`_compare_state_pairs`).  The ``timed_out``
@@ -634,7 +632,7 @@ def _run_simulation(
     *clock* is the budget's only time source: inject it to run the same
     states for a step-bounded budget instead of a wall-clock one.
     """
-    import angr  # # lazy import (angr is an optional extra)
+    import angr  # lazy import (angr is an optional extra)
 
     sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
     sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
@@ -774,7 +772,7 @@ def prove_equivalence(
     dir32_watched: dict[int, int] | None = None,
     stub_thunks: bool = False,
 ) -> tuple[bool, str]:
-    """Prove semantic equivalence of two function byte blobs via symbolic execution.
+    """Compare return registers and watched memory for two x86 blobs under the modeled paths.
 
     Args:
         original_bytes: Raw bytes from the target binary.
@@ -810,7 +808,7 @@ def prove_equivalence(
             intra-function data reference, not a thunk).
 
     Returns:
-        (proven, message) — proven is True if semantic equivalence was proved.
+        (proven, message), with True when the modeled observations agree.
 
     """
     if not check_eax and not watched_vas:
@@ -1212,7 +1210,7 @@ _EPILOG = (
     "  1. Checks effective NEAR_MATCHING/SIZE_MISMATCH status (metadata or verify cache).\n"
     "     Single-function mode also accepts a STUB with nonempty BLOCKER or nonzero BLOCKER_DELTA.\n\n"
     "  2. Extracts target bytes from the configured binary and compiles the C source\n\n"
-    "  3. Verifies bytes still differ post-compile (matched bytes belong as RELOC, not PROVEN)\n\n"
+    "  3. For a whole function, handles existing byte matches as EXACT or RELOC\n\n"
     "  4. Loads both byte blobs into angr's symbolic execution engine\n\n"
     "  5. Compares return registers and watched memory via Z3; void functions need watched memory\n\n"
     "  6. If proven: updates the eligible function STATUS to PROVEN\n\n"
@@ -1238,7 +1236,7 @@ def main(
     max_delta: int | None = typer.Option(
         None,
         "--max-delta",
-        help="With --all, cap recorded blocker_delta in bytes. Requires --all. Excludes --ceiling",
+        help="With --all, skip recorded byte deltas above this limit. Unknown deltas remain eligible. Excludes --ceiling",
     ),
     timeout: int = typer.Option(60, "--timeout", help="Seconds before giving up"),
     loop_bound: int = typer.Option(10, "--loop-bound", help="Max loop iterations for angr"),
@@ -1631,7 +1629,7 @@ def _resolve_watched_dir32(
     The caller patches each offset with ``VA + addend`` (the obj operand is
     the addend), and the original blob needs no patch — its linked operand
     already holds the absolute address.  Best-effort: any failure yields
-    ``{}`` (no watching, current behaviour).
+    ``{}`` (no DIR32 patches). The caller still compares watched addresses.
 
     Pass the run's already-built *name_to_va*; rebuilding it here re-scans and
     re-parses every source file, which a batch would do once per function.
@@ -1641,9 +1639,8 @@ def _resolve_watched_dir32(
     try:
         if name_to_va is None:
             name_to_va = build_name_to_va(cfg)
-    except Exception:  # best-effort; no resolution → no watching
-        # User asked to watch VAs: a silent empty map would let prove run
-        # without the memory check they requested.
+    except Exception:
+        # Watched addresses are still compared, but compiled references stay unpatched.
         log.warning(
             "prove watched-VA name resolution failed for %s — DIR32 patches skipped",
             symbol,
@@ -2014,9 +2011,8 @@ def _clear_prove_counterexample(cfg: Any, ann: Any) -> None:
 def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
     """Persist a failed prove's counterexample as a metadata NOTE.
 
-    A Z3 counterexample ("EAX=0 vs 4") is the single most actionable signal
-    for fixing a decompilation, but it was only printed to the terminal and
-    lost.  Writing it into the function's metadata NOTE surfaces it in
+    A Z3 counterexample ("EAX=0 vs 4") gives a concrete difference to investigate.
+    Saving it in the function's metadata NOTE makes it visible in
     ``rebrew status`` / ``todo`` / ``describe`` so the reverser sees the
     concrete register difference when they open the function.  Only written
     when the message actually carries a register comparison and the function
@@ -2039,8 +2035,7 @@ def _record_prove_counterexample(cfg: Any, ann: Any, message: str) -> None:
             updated_by="prove",
         )
     except Exception:  # best-effort; never fail the prove flow
-        # Counterexample NOTE is the actionable signal for the next edit —
-        # losing it without a log looks like prove produced nothing.
+        # Log failed NOTE writes so the missing record can be diagnosed.
         log.warning(
             "Could not persist prove counterexample NOTE for 0x%x",
             getattr(ann, "va", 0),
@@ -2064,9 +2059,8 @@ def _run_all_batch(
 ) -> None:
     """Batch-prove all NEAR_MATCHING/SIZE_MISMATCH functions.
 
-    *max_delta* bounds the work to functions whose recorded byte delta
-    (blocker_delta metadata) is at most the given value — Z3 time goes to
-    the closest matches first.  *ceiling_only* restricts the batch to
+    *max_delta* excludes functions whose recorded byte delta exceeds the limit.
+    Functions without a recorded delta remain eligible.  *ceiling_only* restricts the batch to
     GA_CEILING-documented functions (the register- or encoding-only set
     ``rebrew match run`` marked as the prove lane).
     """

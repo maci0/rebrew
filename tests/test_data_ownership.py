@@ -497,12 +497,12 @@ def test_role_cache_publishes_one_record_per_identity(tmp_path: Path, monkeypatc
 
 
 def test_name_cover_flush_serializes_a_concurrent_remember(tmp_path: Path, monkeypatch) -> None:
-    """A flush must not mark a remember clean before it reaches the file.
+    """A flush must keep pending source-fact updates marked dirty until persisted.
 
-    Concurrent scans of one metadata root share the record, and the flush used
-    to build its payload and clear ``dirty`` outside any per-record section: a
-    remember landing in that window was dropped from the file and never
-    written, so the next process re-parsed the file this one had already done.
+    Concurrent scans of one metadata root share the record. When the flush
+    built its payload and cleared ``dirty`` without holding the record lock,
+    an update between those steps could be lost. The next process then
+    parsed the source again.
     """
     import threading
 
@@ -540,8 +540,8 @@ def test_name_cover_flush_serializes_a_concurrent_remember(tmp_path: Path, monke
 
     remember = threading.Thread(target=_remember)
     remember.start()
-    # The record lock makes the remember wait for the flush.  Without it the
-    # remember lands mid-write and the flush then clears dirty over it.
+    # The record lock makes the source-fact update wait for the flush.
+    # Otherwise the flush could clear the dirty flag for an unpersisted update.
     assert not remembered.wait(0.2), "remember ran inside the flush window"
     release.set()
     join_all([flush, remember])

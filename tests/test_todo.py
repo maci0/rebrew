@@ -157,22 +157,20 @@ class TestScoring:
         assert score_15b == 53.0
 
     def test_size_modifiers(self) -> None:
-        tiny = calculate_roi(20, 50.0, None)  # +15 = 65
-        small = calculate_roi(100, 50.0, None)  # +10 = 60
-        medium = calculate_roi(200, 50.0, None)  # +5 = 55
-        large = calculate_roi(500, 50.0, None)  # +0 = 50
-        huge = calculate_roi(1200, 50.0, None)  # -10 = 40
+        tiny = calculate_roi(20, 50.0, None)  # +15 = 60
+        small = calculate_roi(100, 50.0, None)  # +10 = 55
+        medium = calculate_roi(200, 50.0, None)  # +5 = 50
+        large = calculate_roi(500, 50.0, None)  # +0 = 45
+        huge = calculate_roi(1200, 50.0, None)  # -15 = 30
         assert tiny > small > medium > large > huge
 
     def test_stubborn_diff_penalty(self) -> None:
-        # High match, unknown delta: 99%, 200B -> bytes wrong = 2.0
-        # Penalty adds 40.0 -> 42.0. 100 * exp(-42/150) ≈ 75.5.
+        # At 99% with no measured delta, the stubborn-diff adjustment is -15.
         score = calculate_roi(200, 99.0, None)
         assert score < 80.0
 
-        # High match, large delta
+        # A measured 10-byte delta earns +15 and avoids the stubborn-diff adjustment.
         score2 = calculate_roi(200, 96.0, 10)
-        # delta = 10 => halved = 5.0 bytes wrong + penalty 40.0 => 45.0. 100*exp(-45/150) ≈ 74.0
         assert score2 < 80.0
 
     def test_missing_match_defaults_to_zero(self) -> None:
@@ -2200,10 +2198,11 @@ class TestTodoCli:
     def test_pct_matched_never_exceeds_100(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """pct_matched must divide by the COVERED population, not the Ghidra
-        function list — library-header functions are covered but absent from
-        function_structure.json, and the old math produced >100% (regression:
-        guild-rebrew reported 240.6%)."""
+        """The denominator includes function rows missing from discovery.
+
+        Using only the discovery list would count two matches against one
+        function. The union here contains three functions.
+        """
 
         # Covered population (3) is larger than ghidra_funcs (1).
         existing = {

@@ -1,4 +1,4 @@
-"""Tests for near_diag.py — NEAR_MATCHING delta classification."""
+"""Tests for rebrew.compare.near_analysis: NEAR_MATCHING delta classification."""
 
 from pathlib import Path
 from typing import Any
@@ -499,7 +499,7 @@ class TestSecondarySuggestionBoundary:
 
 
 class TestMutationSuggestions:
-    """H6: every verdict category maps to GA mutation operators."""
+    """Check category mappings, operator registration, and suggestion selection."""
 
     def test_every_category_has_suggestions_or_is_reloc(self) -> None:
         from rebrew.compare.near_analysis import MUTATION_SUGGESTIONS
@@ -552,7 +552,7 @@ class TestMutationSuggestions:
 
 
 def _patch_near_diag_cli(monkeypatch: Any, tmp_path: Path, *, size: int) -> Path:
-    """Point the near-diag CLI at one stub; return the source path.
+    """Set up one stub for ``rebrew diagnose near`` and return its source path.
 
     The byte and object-parse boundaries stay with the caller, since each
     scenario matches different bytes.
@@ -967,9 +967,9 @@ class TestAllBatch:
 
 
 class TestValidatedRelocMasking:
-    """near-diag must mask ONLY relocation sites that survive the same
-    DIR32/REL32 address validation as rebrew test/verify (H: near-diag
-    reported "RELOC-level" for functions test classifies NEAR_MATCHING)."""
+    """``rebrew diagnose near`` masks sites that pass the same DIR32/REL32
+    address validation as test and verify. Masking extra sites previously
+    produced "RELOC-level" for functions test classifies as NEAR_MATCHING."""
 
     MOV_EAX_1 = b"\xb8\x01\x00\x00\x00"  # mov eax, 1
     MOV_EAX_2 = b"\xb8\x02\x00\x00\x00"  # mov eax, 2

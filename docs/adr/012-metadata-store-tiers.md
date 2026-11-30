@@ -86,7 +86,7 @@ Single-source rules enforced by code where cheap:
   `metadata_write_lock`, which takes the store transaction.
   `rebrew-libraries.toml` is not qualified-key data, so
   `parse_library_metadata` keeps its own flat-table validation, but it
-  reads through the same `MetadataStore` and `rebrew library set` / `rm`
+  reads through the same `MetadataStore` and `rebrew library set` / `rebrew library remove`
   write under `metadata_write_lock`. [ADR-034](034-metadata-storage-backends.md)
   puts the TOML, SQLite and PostgreSQL backends behind that one store.
 - Writes to canonical stores go through the gated APIs only. STATUS goes

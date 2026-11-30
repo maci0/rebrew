@@ -1,18 +1,17 @@
 """Atheris (libFuzzer) target: coverage TOML document reader.
 
-``coverage-*.toml`` is a portable, hand-editable export that the
-dashboards read on every request through :func:`load_coverage_from` /
-:func:`load_all_coverage_from`.  Arbitrary bytes must surface as a clean
-``CoverageTomlError`` (or ``UnicodeDecodeError`` from the text layer),
+``coverage-*.toml`` is the export read in portable snapshot mode. The
+default dashboard reads live project inputs. Arbitrary bytes must surface as a
+clean ``CoverageTomlError`` (or ``UnicodeDecodeError`` from the text layer),
 never an unhandled exception, and every accepted document must satisfy
 the model invariants the dashboards rely on without re-checking them.
 
     uv run --frozen --group fuzz --group dev python tests/fuzz_coverage_toml.py <corpus_dir> [flags]
     uv run --frozen --group fuzz --group dev python tests/fuzz_coverage_toml.py tests/fixtures/coverage_toml -runs=1000
 
-Seed corpus: tests/fixtures/coverage_toml/coverage-server.dll.toml (a real
-committed shape, never production traffic) plus one truncated / hostile
-variant.
+Seed corpus: tests/fixtures/coverage_toml/coverage-server.dll.toml. This reader
+fixture carries the generated header and includes shapes the current writer
+does not emit, such as uppercase cell states.
 """
 
 from __future__ import annotations

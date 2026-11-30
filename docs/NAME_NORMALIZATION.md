@@ -70,7 +70,7 @@ This design allows:
 | Layer | File | Key fields |
 |-------|------|------------|
 | Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | `ghidra_name`, `list_name`, `detected_by`, `size_by_tool` |
-| REST API | `GET /api/functions?target=` (`rebrew coverage serve`) | Compact arrays under `cols`: `va`, `name`, `symbol`, `size`, `status`, `module`, `files`. Provenance columns (`ghidra_name`, `list_name`) stay in the document only: the dashboard omits them from the wire (same reason it omits `markerType`). `GET /api/globals` and `GET /api/history` use the same array+`cols` shape (`va`/`name`/`decl`/`size`/`module` and `va`/`name`/`old_status`/`new_status`/`changed_at`, with `name` joined from `functions` and `''` once the VA has no function row). There is no per-VA `/api/targets/<t>/functions/<va>` route on this server; the sibling `recovery` API is separate. |
+| Dashboard API | `GET /api/functions?target=` (`rebrew coverage serve`) | Read `ghidra_name` and `list_name` from the coverage document. The dashboard function response omits both. See the [dashboard API contract](dashboard-api.yaml) for routes and columns. |
 
 ---
 
@@ -92,7 +92,7 @@ Other names are treated as **user-assigned**.
 
 `rebrew.naming.normalize_name()` is separate from both ingestion and C-name
 sanitization: it strips import/calling-convention decorations and folds Unicode
-case for cross-source symbol matching (see `crt_match.py`).
+case for cross-source symbol matching (see `library/crt_match.py`).
 
 ### Implications
 
@@ -139,13 +139,3 @@ If source generation needs a prefix rewrite, extend `sanitize_name()` in
 Add a `<tool>_name` field to each row of the `functions` array
 (`coverage/toml.py`'s `_FUNCTION_COLUMNS`, fed by the grid builder in
 `catalog/grid.py`).
-
-### 5. reccmp CSV
-
-There is no CSV emitter today. If one returns, it must check the new tool's
-name field when looking for user-assigned names on unmatched functions, and
-follow the [reccmp CSV format](https://github.com/isledecomp/reccmp/blob/master/docs/csv.md):
-hex `address`, `symbol`, `type`, decimal `size`, and a `name` that carries a
-human-meaningful symbol only, never a `FUN_`/`sub_`/`fcn.` auto-name. reccmp
-reads an address as hex even without the `0x` prefix, and resolves a blank
-`name` from the PDB or its own analysis.

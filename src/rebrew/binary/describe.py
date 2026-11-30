@@ -6,8 +6,8 @@ merging source annotations with whole-binary cross-references:
 * Identity - source annotations (metadata-merged), or native-only managed
   names/notes/extents without implying a source provider or comparison status.
 * Callers  - direct ``call``/``jmp`` sites targeting the function.
-* Callees  - direct calls plus IAT calls/jumps inside the function body,
-  resolved to source names / import names.
+* Callees  - direct calls, direct jumps out of the body, and IAT calls/jumps,
+  resolved to known function or import names when available.
 * Strings  - printable runs referenced from inside the function.
 * Globals  - absolute data references (reads/writes/address-takes) leaving .text.
 * Imports  - IAT slots referenced from inside the function.
@@ -351,7 +351,7 @@ def _compute_callees(
     import_table: dict[int, str],
     index: _FunctionRangeIndex,
 ) -> list[dict[str, Any]]:
-    """Direct calls and IAT calls/jumps inside the function range."""
+    """Direct calls, jumps out of the function, and IAT calls/jumps from the body."""
     out: list[dict[str, Any]] = []
     seen: set[tuple[int, str]] = set()
     for xref in refs:

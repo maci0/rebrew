@@ -41,7 +41,7 @@ class TestFindFuncSize:
         assert size == 100
 
     def test_ret_c2_near_end(self) -> None:
-        """C2 at end-2 still works if there are 2 more bytes."""
+        """A three-byte RET imm16 may end at the buffer boundary."""
         code = b"\x55\xc2\x04\x00"
         size = find_func_size(code, 0)
         assert size == 4
@@ -308,9 +308,7 @@ class TestSmallTextSectionSchema:
         import rebrew.library.flirt as flirt_mod
 
         _patch_flirt(monkeypatch, tmp_path, raw_size=16)
-        # VA 0x1005 is inside the 16-byte .text (0x1000..0x1010) → check runs
-        # (no match expected: find_func_size of cc bytes → 16 ≥ min_size, but
-        # the fake matcher returns no matches).
+        # VA 0x1005 lies inside the tiny .text section, so the single-VA check runs.
         result = CliRunner().invoke(flirt_mod.app, ["--json", "--va", "0x1005"])
         assert result.exit_code == 0
         data = cli_payload(result)

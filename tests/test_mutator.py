@@ -470,9 +470,8 @@ class TestTargetRangeBodyCoordinates:
         assert getattr(runtime_mod._target_range, "range", None) is None
 
     def test_leading_prototype_keeps_range_covering_function(self) -> None:
-        """A prototype above the includes (item: prototypes are preamble)
-        shifts the body offset — the converted range must still cover the
-        function, not point past it into empty body space."""
+        """A prototype before the includes shifts the body offset. The converted
+        range must still cover the definition."""
         import random
 
         from rebrew.matcher.mutations.runtime import set_target_range
@@ -1095,7 +1094,7 @@ class TestEarlyReturn:
 
 
 # -------------------------------------------------------------------------
-# New mutation tests — calling convention, char signedness, comparison boundary
+# Calling conventions, char signedness, and comparison boundaries
 # -------------------------------------------------------------------------
 
 
@@ -1371,7 +1370,7 @@ class TestSinkReturn:
 
 
 # -------------------------
-# Structural codegen mutations (batch 2)
+# Statement and expression mutations
 # -------------------------
 
 
@@ -1574,7 +1573,7 @@ class TestNegateCondition:
 
 
 # -------------------------------------------------------------------------
-# MSVC6-targeted structural mutations (2026-03 batch)
+# Structural mutations for MSVC 6
 # -------------------------------------------------------------------------
 
 

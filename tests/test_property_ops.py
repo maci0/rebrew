@@ -1,21 +1,16 @@
 """Property-based fuzz tests for the ops worker's request decoder.
 
-``rebrew.ops.dispatch`` is the one surface that takes JSON over the wire
-(``rebrew ops call <op>`` on stdin, ``POST /<op>`` over HTTP) and hands the
-decoded object straight to ``parse_request``, which walks a dataclass's
-field hints with ``_decode``.  A malformed body — wrong JSON types, unknown
-or missing fields, bad base64, out-of-range integers, deeply nested arrays —
-must become a refusal (``invalid-request`` with a 400/413 status), never an
-unhandled exception or a crash.  Symmetrically, a well-formed request built
-from the request dataclass's own defaults must decode back to an equal value.
+``rebrew.ops.dispatch`` takes JSON from ``rebrew ops call <op>`` on stdin
+or ``POST /<op>`` over HTTP. It passes the decoded object to
+``parse_request``, which checks the request dataclass's field types.
+Malformed bodies must produce a structured refusal with status 400 or 413.
+A valid request must decode to the same field values.
 
 The harnesses draw raw request bodies, arbitrary JSON payloads, and
 structure-aware requests for one simple and one nested request class, and assert:
 
-* ``dispatch`` on an unconfigured worker never raises: every body either
-  succeeds (only reachable for request classes whose handler refuses with an
-  ``OpsError``) or yields a refusal dict with the shared
-  ``{"error", "detail", "status"}`` shape and a status that is not 200;
+* ``dispatch`` on an unconfigured worker returns a JSON object and a status.
+  A refusal has the shared ``{"error", "detail", "status"}`` shape;
 * no request class raises anything but ``OpsError`` from ``parse_request``
   on arbitrary JSON values, and every accepted value round-trips through
   ``dataclasses.asdict``-style field equality;
@@ -63,10 +58,8 @@ _JSON_VALUE = st.recursive(
     max_leaves=12,
 )
 
-#: Request classes with no required field whose handler cannot succeed
-#: without a workspace or filestore, so dispatch on the bare worker always
-#: refuses.  ``DisassembleBytesRequest.code`` is the only ``bytes`` field
-#: in the ops surface, so it covers the base64 arm of ``_decode``.
+#: Request classes for decoder tests. ``DisassembleBytesRequest.code``
+#: exercises the base64 arm of ``_decode``.
 _SIMPLE_REQUESTS = (DisassembleRequest, DisassembleBytesRequest)
 
 _OPS = (

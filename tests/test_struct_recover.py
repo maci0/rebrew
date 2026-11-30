@@ -1,4 +1,4 @@
-"""Tests for struct_recover.py — struct recovery from decompiler output."""
+"""Tests for rebrew.c_syntax.struct_recover: struct recovery from decompiler output."""
 
 import itertools
 from types import SimpleNamespace
@@ -479,7 +479,7 @@ class TestTypeWidthSharedModel:
 
 class TestFailureEnvelope:
     def test_no_decompilation_json_has_code(self, tmp_path, monkeypatch) -> None:
-        """The failure envelope matches the {"error", "code"} JSON contract."""
+        """No decompilation exits with an error and reports it in JSON on stderr."""
         from types import SimpleNamespace
 
         from typer.testing import CliRunner

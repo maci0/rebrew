@@ -1,4 +1,4 @@
-"""``rebrew diagnose drift`` -- localise byte drift from branch targets, without disassembling.
+"""``rebrew diagnose drift`` localizes byte drift by comparing branch targets.
 
 Compiles one function, compares its branch targets against the reference's, and
 reports the spans whose byte drift those targets measure.  See
@@ -53,7 +53,8 @@ app = typer.Typer(
         "  rebrew diagnose drift src/f.c  # VA and size from metadata\n\n"
         "  # Explicit geometry\n"
         "  rebrew diagnose drift --va 0x401000 --size 512 src/f.c\n\n"
-        "  rebrew diagnose drift --json src/f.c  # Machine-readable windows\n"
+        "  rebrew diagnose drift --json src/f.c  # Machine-readable windows\n\n"
+        "Compares same-length branch encodings at the same offset. Different targets indicate where the layout drifted."
     ),
 )
 
@@ -115,7 +116,9 @@ def main(
 ) -> None:
     """Localize where a function's bytes drift from the reference, using branch targets.
 
-    A jump whose encoding matches the reference but whose target differs measures the drift accumulated between it and its target.  Nested windows subtract, so regions with no branch pair of their own can still be bounded.
+    Branches at the same offset and of the same length measure drift between
+    the branch and its target. Subtract nested windows to isolate the remaining
+    byte drift.
     """
     cfg = require_config(target=target, json_mode=json_output)
 

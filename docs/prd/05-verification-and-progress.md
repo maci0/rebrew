@@ -76,8 +76,8 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   CFLAGS and compares against the target DLL.
 - Optional positional `file.c` restricts the run to one source (ADR-018);
   `--dir` / `--module` compose with file scope.
-- Reports EXACT, RELOC, NEAR_MATCHING (with delta), STUB, or
-  COMPILE_ERROR.
+- Reports byte verdicts such as EXACT, RELOC, NEAR_MATCHING (with delta),
+  SIZE_MISMATCH, and MISSING_SIZE. Reports COMPILE_ERROR on compile failure.
 - Writes no default report file: `--output` is explicit export only.
   The `--compare` baseline lives in `.rebrew/verify_baseline.toml` and needs
   no output flag.
@@ -147,20 +147,24 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 
 ### `rebrew build round-trip`
 
-- Splice every function marked EXACT or RELOC (from `rebrew-functions.toml`
-  metadata) back into a copy of the original PE binary.
-- Apply COFF relocations per the `.obj` relocation records.
+- Attempt to compile and splice functions marked EXACT or RELOC into a copy
+  of the original PE or ELF image. Functions not successfully spliced
+  leave the original bytes in place.
+- Apply supported relocations from the compiled object. An unresolved catalog symbol
+  skips that function. Use `--strict-catalog` to make catalog skips fail the run.
+- Header repair with `--fix-headers` applies only to PE.
 - Skip PROVEN functions (their bytes are semantically equivalent but not
   byte-identical by design).
-- Verify the result is byte-identical to the original PE (sha256 hash match).
-- Writes reassembled PE to disk next to the target binary (suffix
+- Compare the output and input SHA-256 hashes and report splice failures separately.
+  Equal hashes alone do not establish that every function was rebuilt.
+- Writes the reassembled binary to disk next to the target binary (suffix
   `.reasm`), or to a custom path with `-o/--output`.
 - `--dry-run` skips writing the `.reasm` file; report still emitted.
 - `--filter SUBSTR` restricts to functions whose symbol contains the
   substring.
 - `--json` machine-readable report.
-- Exit codes: 0=round-trip clean, 1=byte mismatch (spliced region differs
-  from original), 2=infrastructure failure.
+- Exit codes: 0=round-trip clean, 1=verification failure (including a catalog skip in strict mode),
+  2=usage or infrastructure error.
 
 ## User Stories / Workflows
 
@@ -198,73 +202,22 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 ### Story 5: End-to-end reassembly check before shipping
 
 1. CI bot runs `rebrew build round-trip --json` after `rebrew verify` passes.
-2. The round-trip splices every matched function back into the PE binary
-   and compares the full binary hash against the original.
-3. If any unexpected byte mismatch is found (relocation errors, padding
-   issues, etc.), the job fails and the developer inspects the `.reasm`
-   output with `radare2` or `diffoscope`.
+2. The round-trip attempts to splice each eligible byte match, then compares
+   the full binary hash. CI can require `--strict-catalog` and inspect splice
+   counts to see how much of the image was rebuilt.
+3. A compilation or splice mismatch fails the job even when the original bytes
+   remain in the output. Unresolved catalog symbols fail it only in strict
+   mode. Inspect the per-function report.
 4. This catches bugs that per-function `verify` cannot expose (e.g.
    relocation application errors across section boundaries).
 
 ## CLI Surface
 
-```
-rebrew verify [file.c] [OPTIONS]
-      --root PATH
-  -j, --jobs N
-  -o, --output PATH (explicit export only; no default report file)
-  -s, --summary
-      --compare
-      --no-cache
-      --fix-sizes
-      --dry-run
-      --dir TEXT
-      --module TEXT
-      --no-promote
-      --watch
-      --skip-libraries
-      --prune-orphans
-      --data
-      --built PATH
-      --raw-link
-      --text
-      --whole-binary
-      --context PATH
-      --json
-  -t, --target TEXT
-      --all-targets
-
-rebrew status [OPTIONS]
-      --json
-  -t, --target TEXT
-      --all-targets
-
-rebrew source graph [OPTIONS]
-  -f, --format mermaid|dot|summary (default mermaid)
-      --focus FUNC
-      --depth N (default 1)
-      --cu-map
-      --include-dispatch
-      --min-table-len N (default 3)
-      --max-pointer-stride N (default 4)
-      --from-binary
-  -o, --output PATH
-      --json
-  -t, --target TEXT
-
-rebrew cache stats [--root PATH] [--json]
-rebrew cache clear [--root PATH] [--force] [--json]
-
-rebrew build round-trip [OPTIONS]
-  -o, --output PATH
-      --dry-run
-      --filter SUBSTR
-      --strict-catalog
-      --fix-headers
-      --allow-naked
-      --json
-  -t, --target TEXT
-```
+See the current command reference for [`rebrew verify`](../CLI.md#rebrew-verify),
+[`rebrew status`](../CLI.md#rebrew-status),
+[`rebrew source graph`](../CLI.md#rebrew-source-graph),
+[`rebrew cache`](../CLI.md#rebrew-cache),
+[`rebrew build round-trip`](../CLI.md#rebrew-build-round-trip).
 
 ## Success Metrics
 
@@ -279,7 +232,7 @@ rebrew build round-trip [OPTIONS]
 - `rebrew cache clear` is safe to run at any time and leaves
   `rebrew-project.toml` and source files untouched.
 - `rebrew build round-trip` on a warm compile cache completes in <30 s for a
-  2000-function project (bottleneck: relocation application + PE write).
+  2000-function project (bottleneck: relocation application and binary write).
 - `rebrew build round-trip --json` output is valid JSON with all fields present
   (target, binary, sha256 hashes, match status, spliced/skipped counts,
   mismatch list).
@@ -287,8 +240,8 @@ rebrew build round-trip [OPTIONS]
 ## Open Questions / Known Limitations
 
 - Verify cache entries fingerprint reached headers through
-  `VerifyCacheEntry.headers_fp` (`verify_cache.py`), computed by
-  `verify_hash.entry_headers_fp` and `compiler.cache.header_dependency_hash`.
+  `VerifyCacheEntry.headers_fp` (`rebrew.verify.cache`), computed by
+  `rebrew.verify.hash.entry_headers_fp` and `compiler.cache.header_dependency_hash`.
   Editing a shared header re-verifies the entries whose sources reach it;
   the cache-wide `headers_hash` is informational. `--no-cache` bypasses
   verification results; valid compiler objects can still be reused.
@@ -309,8 +262,7 @@ rebrew build round-trip [OPTIONS]
 - The compile cache is project-local; sharing it across CI runs requires
   caching the `.rebrew/compile_cache/` directory as a build artifact.
 - `round-trip` skips PROVEN functions (semantically equivalent, not
-  byte-identical); pass-fail verdict reflects only EXACT + RELOC
-  functions.
-- `round-trip` does not verify padding regions between functions; alignment
-  regressions detectable by per-function `verify` are not re-checked after
-  splice. (Full padding validation is a follow-up feature.)
+  byte-identical). It also leaves ineligible and filtered-out regions intact.
+- `round-trip` does not verify padding regions between functions; the
+  output preserves original padding and compares the trimmed function spans.
+  It does not test whether a fresh link would regenerate the same padding.

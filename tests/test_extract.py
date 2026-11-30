@@ -84,7 +84,7 @@ class TestLoadFunctions:
 
 
 # ---------------------------------------------------------------------------
-# E1 — --size override through show_candidate (the injection lives there)
+# --size override through show_candidate
 # ---------------------------------------------------------------------------
 
 
@@ -183,7 +183,7 @@ class TestCmdExtractErrors:
 
 
 # -------------------------------------------------------------------------
-# _setup_candidates: function-structure-cache merge (tooling sweep round)
+# _setup_candidates merges the function structure cache
 # -------------------------------------------------------------------------
 
 

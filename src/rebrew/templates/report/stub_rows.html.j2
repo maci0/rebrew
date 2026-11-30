@@ -1,0 +1,3 @@
+{% for va, name in rows -%}
+<tr><td class='mono'>0x{{ '%08x'|format(va) }}</td><td class='mono'>{{ name }}</td></tr>
+{% endfor -%}

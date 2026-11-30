@@ -30,7 +30,7 @@ app = typer.Typer(
     help="Materialize ADDRESS anchors for existing canonical function bindings.",
     epilog=(
         "[bold]Examples:[/bold]\n\n  rebrew source anchors src/unit.c --dry-run --json\n\n"
-        "apply the reviewed preview with --expected-digest DIGEST. "
+        "Apply the reviewed preview with --expected-digest DIGEST. "
         "All modules bound to selected files are included. Ambiguous definitions are refused."
     ),
 )

@@ -1,4 +1,4 @@
-"""Extended tests for rebrew data.py — scan branches, renderers, gen-header, CLI."""
+"""Extended tests for rebrew.data: scanning, rendering, header generation, and CLI behavior."""
 
 import json
 from pathlib import Path
@@ -49,7 +49,7 @@ def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
 
 
 def _set(cfg: SimpleNamespace, field: str, specs: list[str], *, dry_run: bool = False) -> Any:
-    """Rows `rebrew data set --<field>` plans for *specs*."""
+    """Return the rows that `rebrew data set --<field>` plans for *specs*."""
     return patch_data_fields(cfg, {field: specs}, dry_run=dry_run)["set"]
 
 
@@ -369,7 +369,7 @@ class TestSetDataType:
             _set(cfg, "type", ["0x1000"])
 
     def test_empty_type_clears_it(self, tmp_path: Path) -> None:
-        """Clearing the type makes --gen-header omit the global, which is how a
+        """Clearing the type makes `rebrew data header` omit the global, which is how a
         declaration whose sources disagree is left with the TU that owns it."""
         cfg = _cfg(tmp_path)
         self._meta(cfg).write_text(
@@ -617,7 +617,7 @@ class TestGenGlobalsHeader:
         assert "#ifndef REBREW_GLOBALS_H" in out.read_text(encoding="utf-8")
 
     def test_regeneration_is_idempotent(self, tmp_path: Path) -> None:
-        """Re-running --gen-header must not rewrite the file (timestamp churn)."""
+        """Re-running `rebrew data header` preserves the file when only the timestamp differs."""
         cfg = _cfg(tmp_path)
         write_source(
             cfg.reversed_dir / "globals.c",
@@ -634,7 +634,7 @@ class TestGenGlobalsHeader:
         assert out.read_text(encoding="utf-8") == first
 
     def test_regeneration_without_force_is_idempotent(self, tmp_path: Path) -> None:
-        """Re-running --gen-header without --force succeeds when content is unchanged."""
+        """Re-running `rebrew data header` without `--force` succeeds when content is unchanged."""
         cfg = _cfg(tmp_path)
         write_source(
             cfg.reversed_dir / "globals.c",
@@ -910,8 +910,9 @@ class TestDataCli:
     def test_gen_header_json_reports_the_write(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """docs/CLI.md documents `--json` for all modes; `--gen-header` used to
-        print only to the Rich console and emit nothing on stdout."""
+        """`rebrew data header --json` writes its result to stdout.
+
+        The old header generator reported only through the Rich console."""
         cfg = _cfg(tmp_path)
         self._write_global(cfg)
         result = self._invoke(tmp_path, monkeypatch, ["header", "--json"])
@@ -953,7 +954,7 @@ class TestDataCli:
         self._write_global(cfg)
         from types import SimpleNamespace
 
-        # data.py now derives sections from a single load_binary() parse.
+        # Section lookup and enrichment share one load_binary() parse.
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.load_binary",
             lambda p: SimpleNamespace(
@@ -1048,7 +1049,7 @@ class TestDataCli:
     def test_dispatch_parses_binary_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--dispatch must reuse the section-enrichment parse, not re-parse."""
+        """`rebrew data dispatch` reuses the binary parse from section enrichment."""
         (tmp_path / "fake.dll").write_bytes(b"\x00" * 16)
         calls: dict[str, int] = {"n": 0}
 

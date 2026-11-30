@@ -1,4 +1,4 @@
-"""Tests for rebrew doctor.py — check_compiler / check_runner branches."""
+"""Tests for rebrew.doctor.checks: check_compiler / check_runner branches."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,9 +23,7 @@ def _cfg(**overrides: object) -> SimpleNamespace:
 
 class TestCheckCompiler:
     def test_x86_16_target_warns_not_fails(self) -> None:
-        """A 16-bit NE target WITHOUT the msvc-1.52 profile has no usable
-        compile path — a missing toolchain is expected, so the compiler
-        check downgrades to a warning instead of failing the project."""
+        """A 16-bit target without a compatible configured toolchain produces a warning."""
         result = check_compiler(_cfg(arch="x86_16", compiler_command="wine missing/CL.EXE"))
         assert result.status == WARN
         assert "16-bit" in result.message

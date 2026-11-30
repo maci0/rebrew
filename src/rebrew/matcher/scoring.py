@@ -34,8 +34,7 @@ class SimilarityUnavailable(RebrewError, RuntimeError):
     consumer that never asks for a structural score never hits this.  It
     carries the shared :class:`~rebrew.errors.RebrewError` base so an
     embedding program's documented ``except RebrewError`` handler catches a
-    missing extra like any other rebrew failure, instead of the bare
-    ``RuntimeError`` this replaced.
+    missing extra like any other rebrew failure.
     """
 
 
@@ -464,7 +463,7 @@ _OPCODE_MASK = 0xF8
 #: entries made the real limit the heap — 64 plan entries over large
 #: functions is tens of megabytes, and a ``match batch`` over a project of
 #: big functions pinned all of it until exit.  Same discipline as
-#: ``data_layout._OBJDUMP_CACHE`` and ``verify_hash._SOURCE_MEMO``.
+#: ``rebrew.verify.hash._SOURCE_MEMO``.
 _REG_MASK_PLAN_MAX_BYTES = 8 * BYTES_PER_MIB
 #: Charged per retained plan entry on top of the code bytes: the four-tuple
 #: plus the int objects capstone allocates for its fields.  An estimate, not a
@@ -1182,19 +1181,13 @@ def code_similarity(
     ``REG``, immediates → ``IMM``, memory sizes → ``MEM_SIZE``), shingled,
     and compared as a hybrid of weighted Jaccard (over shingles) and a
     text-level ratio — exactly this project's customary
-    ``score_hybrid(jaccard, ratio)`` blend.  The result is robust to register
-    allocation and immediate-value differences that raw byte comparison (and
-    ``match_percent``) are blind to.
+    ``score_hybrid(jaccard, ratio)`` blend.  Normalization makes register and immediate substitutions comparable even
+    when the raw bytes differ.
 
-    100.0 means the normalized structure is identical.  Returns
-    ``None``-eligible via the caller only if the lazier path is unavailable:
-    this function returns a plain float and is ``try/except``-wrapped by
-    callers for best-effort use (import of ``resembl`` is optional).
-
-    Raises :class:`SimilarityUnavailable` when the optional ``resembl``
-    dependency is not installed (guarded import, mirroring ``prove.py``'s
-    optional ``angr``).  That type is a ``RebrewError``, so one
-    ``except RebrewError`` covers a missing extra like any other failure.
+    Byte-identical inputs return 100.0 before importing the scorer. Otherwise
+    the result is a float, with 100.0 representing identical normalized
+    structure. Raise :class:`SimilarityUnavailable` if the optional Resembl
+    scorer cannot be imported.
     """
     if target_bytes == candidate_bytes:
         return 100.0

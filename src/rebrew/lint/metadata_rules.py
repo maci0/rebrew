@@ -474,15 +474,10 @@ def check_W016_section(
 def check_W031_metadata_store(cfg: ProjectConfig) -> list[LintResult]:
     """W031: the metadata TOMLs carry something a reader will not honour.
 
-    The gated writers reject these shapes, so a file that holds one was edited
-    by hand (or written by an older tree): an unknown field, a STATUS outside
-    the store's vocabulary, half a provenance pair, a provenance tag outside
-    :data:`rebrew.metadata.functions.PROVENANCE_TAGS`, a top-level key that is neither the
-    format stamp nor a ``MODULE.0xVA`` entry, or a missing / foreign format
-    stamp, or duplicate spellings of the same identity. A reader drops an
-    unknown key silently and falls back to the
-    default, so the symptom is a flag that "did not apply" with nothing to
-    explain it.  Warn-only, reported per entry: the rest of the store loads.
+    Report unknown fields, invalid statuses or provenance, duplicate identities,
+    and missing or incompatible format stamps. Valid top-level entries are the
+    format stamp, binding rows, and the function store's ``source`` table. An
+    unsupported format can prevent consumers from loading the store.
     """
     from rebrew.metadata.data import (
         DATA_METADATA_FIELDS,

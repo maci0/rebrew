@@ -275,7 +275,7 @@ CANDIDATE_MAX_BYTES = 2_000_000
 
 
 def apply_candidate(config: WorkerConfig, req: ApplyCandidateRequest) -> dict[str, Any]:
-    """Promote an exact candidate in a private snapshot and return the files that changed.
+    """Promote a byte-matched candidate in a private snapshot and return the files that changed.
 
     The candidate takes the function's address anchor, ``rebrew test`` runs in promote mode with the attempt's
     flags, so rebrew's own writers record STATUS, SIZE and CFLAGS, and the function's identity (symbol and

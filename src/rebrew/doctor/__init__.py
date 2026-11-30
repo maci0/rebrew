@@ -209,7 +209,7 @@ _EPILOG = (
     "  rebrew doctor\n\n"
     "  rebrew doctor --target mygame\n\n"
     "  rebrew doctor --json\n\n"
-    "[dim]Checks project configuration, target binary/architecture, toolchain and runner, include/library paths, function inventory, source directories, and metadata files. Use rebrew lint for per-function bindings, metadata fields, flags, and corpus conventions. Returns 0 when checks pass, 2 for failed prerequisites or configuration.[/dim]\n\n"
+    "[dim]Checks project configuration, target binary/architecture, toolchain and runner, include/library paths, function inventory, source directories, and metadata files. Doctor also checks source anchors against stored function identities. Use rebrew lint for the full corpus audit. Returns 0 when checks pass, 2 for failed prerequisites or configuration.[/dim]\n\n"
 )
 
 app = typer.Typer(

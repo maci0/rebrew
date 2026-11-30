@@ -35,7 +35,7 @@ bin_dir = "bin/target_name"
 # source_ext = ".c"                      # Source file extension (default: ".c")
 # ghidra_program_path = ""               # Ghidra program path for ReVa MCP sync
 # origins = ["GAME", "ZLIB"]             # Recorded by `rebrew cfg target add`; informational
-# only; module filters come from the annotations themselves
+# only; module filters use the stored binding modules
 # library_modules = ["MSVCRT", "ZLIB"]   # Modules recorded as LIBRARY
 # raw_link = "bin/target_name/target_name_pre.dll"  # Image as the linker emitted
 # it, before any `rebrew build postlink` fixer rewrote it. Optional; when it is set,
@@ -87,7 +87,7 @@ for the supported combinations, migrations, and backups.
 | `capstone_arch` / `capstone_mode` | Derived from `arch` and the target image header | Capstone disassembly constants. MIPS, PPC, and SH2 set `CS_MODE_BIG_ENDIAN` unless the image header is little-endian; ARM sets it only when the image is big-endian |
 | `padding_bytes` | Derived from `arch` | `(0xCC, 0x90)` for x86_32/x86_64 (see Architecture Presets) |
 | `external_libs` | `[targets.<name>].external_libs` | External `.lib` code: `module = "link-spec"` table (e.g. `LIBCMT = "LIBCMT.lib"`, `D3DX8 = "references/dxsdk8/lib/d3dx8.lib"`, `MSVCRT = ""` for identified-only).  The one flag for "not our work": rows attributed to these modules leave the progress accounting, `rebrew library match` ingests the archives by default, and `rebrew build cmake-sources` emits the non-empty specs as `REBREW_EXTERNAL_LIBS` for `target_link_libraries`; config order is link order (static archives last) |
-| `crt_sources` | `[targets.<name>].crt_sources` | Maps origin names to reference source directories for CRT cross-matching |
+| `crt_sources` | `[targets.<name>].crt_sources` | Maps module names to reference source directories for CRT cross-matching |
 | `external_ranges` | `[targets.<name>].external_ranges` | Inclusive address bands (`["0x5e0000-0x64ffff"]`) the binary fills from a statically linked library rather than project sources; tools that enumerate work left skip them |
 | `defines` | `[targets.<name>].defines` | Per-target compile-time defines (`["CLIENT"]`, `["CLIENT=1"]`) for shared multi-version sources (ADR-010). Each entry is `NAME` or `NAME=value` with no whitespace; anything else fails at load instead of compiling the wrong `#ifdef` side. `NAME=value` is emitted as `/DNAME=value` (or `-DNAME=value`) |
 | `library_modules` | `[targets.<name>].library_modules` | Module names recorded as `LIBRARY` |
@@ -346,9 +346,9 @@ Per-target compiler settings (`rebrew cfg target set-compiler <target> <profile>
 the supported way to vary the toolchain; `[compiler.profiles.*]` is not
 recognized (the loader warns about it as an unrecognized key).
 
-### Origin-Based Flag Presets (`cflags_presets`)
+### Module Flag Presets (`cflags_presets`)
 
-Named flag presets for projects that track common per-origin compiler flags.
+Define compiler flag presets by metadata module.
 `rebrew cfg module set-cflags` edits these tables. Compile and test operations use
 the matching preset when neither function metadata nor a library override
 supplies CFLAGS.
@@ -365,7 +365,7 @@ ZLIB = "/O3"
 
 Per-target presets (`rebrew cfg module set-cflags MODULE FLAGS --target <name>`, stored
 under the target's `[compiler]` sub-table) override global presets for the same
-origin key. A legacy top-level `[targets.<name>.cflags_presets]` table is still
+module key. A legacy top-level `[targets.<name>.cflags_presets]` table is still
 honoured but warns at load: move it to `[targets.<name>.compiler.cflags_presets]`.
 Every preset collection must be a TOML table with string values; malformed tables
 or entries fail at load with the offending field path. An empty table adds no
@@ -437,11 +437,8 @@ backend = "diskcache"   # or any registered rebrew.cache_backends member
 size_limit_mib = 500    # on-disk cap; entries are LRU-evicted past it (0 = 500 MiB)
 ```
 
-`size_limit_mib` is per-project because the packaged 500 MiB default is wrong
-for a project on a small disk, and a cap the project cannot move turns a
-disk-space problem into a `rebrew cache clear`.  It is part of the cache
-instance identity, so two different caps in one process get separate handles
-rather than silently sharing the first one.
+`size_limit_mib` applies to the project and is part of the cache instance
+identity. Different limits in one process use separate handles.
 
 The **keying** is deliberately NOT pluggable: what makes a cache hit valid
 (source/flags/toolchain/include digests) is shared semantics every backend
@@ -502,15 +499,15 @@ max_line_length = 200
 
 ## Environment Variables
 
-Project settings live in ``rebrew-project.toml``. Environment variables are
-namespaced ``REBREW_*`` and act as per-run overrides or secret carriers:
+Project settings live in `rebrew-project.toml`. Environment variables are
+namespaced `REBREW_*` and act as per-run overrides or secret carriers:
 they do **not** all share one global precedence over the TOML.
 
-Only the process environment is read: rebrew never loads a ``.env`` file.
-``.env.example`` lists every variable rebrew itself reads, with its valid values
+Only the process environment is read: rebrew never loads a `.env` file.
+`.env.example` lists every variable rebrew itself reads, with its valid values
 (generated CMake toolchains also read `REBREW_EXECUTABLE`; see
 [TOOLCHAIN.md](TOOLCHAIN.md#rebrew-executable-selection-in-generated-cmake-toolchains)); export them from
-the shell (or let direnv load a private, gitignored ``.env``).
+the shell (or let direnv load a private, gitignored `.env`).
 
 **Per-setting precedence (when both TOML and env apply):**
 
@@ -555,7 +552,7 @@ by the CLI layer and win for that invocation.
   (default `32`, or `[llm] max_requests` when the variable is unset). Stops
   `--watch` / batch seeding from burning a paid
   endpoint. `0` disables further calls for the process. A set-but-non-integer
-  or negative value is a `ValueError` (not silently reset to the default).
+  or negative value is a `ConfigError`.
   Values above `10000` clamp to `10000` with a warning. The resolved ceiling
   is reported as `llm_max_requests` by `rebrew cfg effective`. A prompt this
   process already sent is answered from an in-process cache instead of the
@@ -576,7 +573,7 @@ by the CLI layer and win for that invocation.
   estimate. The reservation prevents concurrent requests from reusing the same
   headroom, but reported usage can exceed the estimate and the configured limit.
   `0` lifts the limit for the process. A
-  set-but-non-integer or negative value is a `ValueError`; above
+  set-but-non-integer or negative value is a `ConfigError`; above
   `100000000` the value clamps with a warning. The resolved ceiling is
   reported as `llm_max_tokens` by `rebrew cfg effective`.
 - `REBREW_LLM_TIMEOUT`: per-request HTTP budget for one LLM seeding call,
@@ -589,9 +586,8 @@ by the CLI layer and win for that invocation.
   `llm_timeout` by `rebrew cfg effective`.
 - `REBREW_RECOMPILE_URL`: base URL of the recompile compile service
   (e.g. `http://localhost:8000`). Same effect as `[compiler] recompile_url`;
-  when the variable is present it wins (empty forces local docker for the
-  run). When set to a non-empty URL, every compile routes through the
-  service instead of local docker images. Must be an `http(s)` URL with a
+  when the variable is present it wins. An empty value selects the configured
+  local backend. A non-empty URL routes compiles through the service. Must be an `http(s)` URL with a
   host (invalid values fail at load / resolve time).
 - `REBREW_RECOMPILE_API_KEY`: bearer key for an authenticated recompile
   service; optional, HTTPS-only, set it in the environment and never commit it.
@@ -634,7 +630,7 @@ by the CLI layer and win for that invocation.
   which runs on the host.
 
 - `REBREW_OPS_TOKEN`: bearer token `rebrew ops serve` requires on every
-  request; the command refuses to start without it. Give the backend the
+  request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
   same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
   (`services/jobs/`) requires on every request except the liveness probes;
@@ -721,7 +717,7 @@ rebrew receives.
 - `REBREW_WINE_HEADLESS`: set to `0` (or `false`/`no`/`off`) to disable
   headless wine (run bare wine, e.g. if you genuinely want the window).
   Any other non-empty value except `1`/`true`/`yes`/`on` is a
-  `ValueError`.  Default: wine compiles
+  `ConfigError`. By default, Wine compiles
   against a persistent `Xvfb` virtual display whenever the `Xvfb` binary
   is on PATH. Shipped image-backed profiles never reach this path; only a
   plugin toolchain registered without an `image` whose command is `wine`
@@ -744,7 +740,8 @@ rebrew receives.
   value is ignored (the server is not reused); do not set it yourself.
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
-  Default: `$XDG_CACHE_HOME/rebrew-<toolchain>-wineprefix`.
+  Default: `rebrew-<toolchain>-wineprefix` under the user cache directory
+  (`XDG_CACHE_HOME`, then `LOCALAPPDATA`, then `~/.cache`).
 - `REBREW_TOOLCHAIN`: cmake bridge pin for the active profile name.  A value
   no toolchain registers is an error, reported by `rebrew cfg effective`
   before the bridge runs.  Unset or blank keeps `[compiler] profile`.
@@ -920,7 +917,7 @@ clamped `REBREW_LLM_MAX_REQUESTS` / `REBREW_LLM_MAX_TOKENS` /
 under is visible in the same dump.
 
 `env_errors` covers every knob `env_knob_errors` parses
-(`_env_knob_parsers` in `src/rebrew/config/__init__.py`), including the ones no command
+(`env_knob_parsers` in `src/rebrew/config/env.py`), including the ones no command
 reads until the moment of use, which a mistyped value would otherwise report
 as a spawn failure from inside a compile,
 or (for the knobs whose consumers skip an unusable value) as silently reduced
@@ -939,8 +936,7 @@ Other knobs (`REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_MAX_TOKENS`,
 loads, so a bad value there fails before the report is printed. `cfg effective`
 still prints it: `config` comes back `null`, the `env_errors` and
 `env_overrides` it gathered are returned alongside the `error`, and the exit
-code is still 2. The command that exists to report a misconfiguration should
-not be the one command that cannot show it.
+code is still 2.
 
 ## Compiler profiles from `rebrew init`
 

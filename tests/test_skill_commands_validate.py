@@ -1,13 +1,8 @@
-"""Tests for tools/validate_skill_commands.py.
+"""Validate command and flag references in packaged skills, guides and templates.
 
-Runs the validator against packaged skills and current guides/templates to confirm
-it doesn't crash and that all commands found in SKILL.md files are actually
-registered in the CLI.  Does NOT invoke real rebrew commands; it only confirms
-``--help`` works and referenced flags are registered on the resolved command.
-
-Note: validation renders ``--help`` on the composed command tree. It does not
-spawn a process per subcommand. The pages come from the session's
-``route_help.composed_route_help`` table, which ``test_cli_contract.py`` also asserts on.
+The validator resolves routes and reads their in-process help from
+``route_help.composed_route_help``. ``test_cli_contract.py`` checks the same
+help pages.
 """
 
 from __future__ import annotations
@@ -30,13 +25,10 @@ class TestValidateSkillCommands:
     @pytest.fixture(scope="session")
     @staticmethod
     def _validate_once(tmp_path_factory: pytest.TempPathFactory) -> bool:
-        """Run the full validation ONCE per session and cache the boolean.
+        """Cache one validation run per session.
 
-        Help is rendered on the composed command tree. Sharing that result
-        keeps the two tests that only need the boolean from rendering twice.
-        ``_run_help`` reads a route's page from ``composed_route_help``, the
-        same render ``test_cli_contract.py`` asserts on; one route is rendered
-        through the real ``_run_help`` and must match its page exactly.
+        Check that the real ``_run_help`` returns the same text as the composed
+        help table for a representative route.
         """
         from route_help import composed_route_help
 
@@ -76,11 +68,7 @@ class TestValidateSkillCommands:
         assert _validate_once is True
 
     def test_no_unknown_subcommands(self, _validate_once: bool) -> None:
-        """All subcommands referenced in current guides/skills must exist in the CLI.
-
-        Reuses the session fixture's in-process run (the same probe set the
-        script entrypoint runs) instead of spawning the script a second time.
-        """
+        """Every referenced command and flag resolves against the composed CLI."""
         assert _validate_once is True
 
     def test_main_exit_code_mapping(self, monkeypatch: pytest.MonkeyPatch) -> None:

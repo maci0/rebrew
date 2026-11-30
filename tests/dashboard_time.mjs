@@ -47,7 +47,7 @@ assert.equal(
 	formatWhen("2026-03-08T02:30:00Z"),
 );
 
-// An offset that is already present is kept.  +02:00 is not rewritten as UTC.
+// An explicit offset identifies the same instant as its UTC equivalent.
 assert.equal(
 	formatWhen("2026-09-26T15:04:05+00:00"),
 	formatWhen("2026-09-26T15:04:05Z"),

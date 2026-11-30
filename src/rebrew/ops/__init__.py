@@ -1,4 +1,4 @@
-"""ops.py – The op worker the relumea backend dispatches rebrew calls to.
+"""The op worker the relumea backend dispatches rebrew calls to.
 
 The backend names each call ``rebrew.<op>`` with a JSON request and reads a
 JSON reply (contract: the backend's ``internal/engines/rebrew`` package and its
@@ -10,9 +10,11 @@ stdout.  A refusal writes ``{"error", "detail", "status"}`` on stdout and exits
 ``EXIT_ERROR``.
 
 ``rebrew ops serve --port N`` answers ``POST /<op>`` with the request as the
-body, the same reply, and the refusal under its HTTP ``status``.  Every request
-needs ``Authorization: Bearer $REBREW_OPS_TOKEN``; at most ``--concurrency``
-calls run at once and the next one is answered 503 with ``Retry-After``.
+body and the same JSON reply. A refusal uses its HTTP ``status``. Operation
+POSTs require ``Authorization: Bearer $REBREW_OPS_TOKEN``. At most
+``--concurrency`` calls run at once. An excess call gets 503 with
+``Retry-After``. The health and metrics GET and HEAD endpoints also require
+the bearer token.
 
 Binaries are referenced, never carried in a request.  A stored binary is
 either a filestore key resolved under ``--filestore`` (the backend's local
@@ -1399,8 +1401,8 @@ def serve_command(
 ) -> None:
     """Serve POST /<op> over HTTP until interrupted.
 
-    Every request needs Authorization: Bearer $REBREW_OPS_TOKEN.  --workspace
-    is required: every project path a request names must lie inside it.
+    Operation, health and metrics requests require the configured bearer
+    token. The required --workspace confines all project paths in requests.
     """
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:

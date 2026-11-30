@@ -1,23 +1,16 @@
 """export.py — Export Rebrew symbols and types to a BinSync state directory.
 
-Writes function metadata, global variables, and struct definitions in
-BinSync's TOML layout so any BinSync-aware decompiler plugin can import the
-project's reverse-engineering artifacts.
+Write function names, types, comments and global data for BinSync-aware
+decompilers. The state directory contains:
 
-Layout produced::
+- ``metadata.toml`` and ``binary_hash`` for the user and target identity
+- ``functions/<hex>.toml`` for source-bound and catalog functions
+- ``global_vars.toml`` for source globals and named data rows
+- ``comments.toml`` for comments and provenance
+- ``structs/<name>.toml``, ``enums.toml`` and ``typedefs.toml`` for types
+- ``manifest.toml`` for export freshness
 
-    <outdir>/
-        functions/
-            <hex>.toml   -- one per function annotation
-        global_vars.toml -- DATA/GLOBAL annotations
-        structs/
-            <name>.toml  -- one per struct definition (with fields when available)
-        enums.toml       -- one table per enum (with member values)
-        typedefs.toml    -- one table per standalone typedef
-
-The export carries only BinSync-native fields — rebrew's STATUS/CFLAGS
-stay in ``rebrew-functions.toml`` (STATUS is verify-earned; an old
-``[rebrew] STATUS=… CFLAGS=…`` comment was write-only and was removed).
+Rebrew keeps STATUS and CFLAGS in ``rebrew-functions.toml``.
 """
 
 from __future__ import annotations
@@ -154,7 +147,7 @@ def _write_function_toml(
 
 
 def _write_comments_toml(path: Path, comments: list[tuple[int, int, str]]) -> None:
-    """Write decib ``Comment`` artifacts keyed by address."""
+    """Write declib ``Comment`` artifacts keyed by address."""
     artifacts = [
         serial.new_comment(addr, func_addr, comment)
         for addr, func_addr, comment in sorted(comments)
@@ -343,11 +336,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Export Rebrew symbols and types to a BinSync state directory.
-
-    Produces a ``functions/`` tree, ``global_vars.toml``, and complete local
-    ``structs/`` definitions compatible with BinSync's TOML state format.
-    """
+    """Export Rebrew symbols and types to a BinSync state directory."""
     serial.require_declib(json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)
 

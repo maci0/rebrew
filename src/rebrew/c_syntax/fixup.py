@@ -9,15 +9,13 @@ principle to rebrew's byte-match loop:
 1. **Token sanitization** — deterministic rewrites of decompiler idioms to
    plain C (pseudo-type → int/char/short/..., qualified symbol names
    stripped, placeholder casts normalized).
-2. **Diagnostic-driven injection** — a bounded self-repair loop over the
-   compiler error output that injects ONLY what the compiler reports
-   missing (typedefs for undeclared type names, prototypes for
-   implicitly-declared functions) and **never redefines what the source
-   already declared**.
+2. **Diagnostic-driven injection.** The library can make one pass over
+   supplied compiler diagnostics to add missing typedefs and prototypes.
+   Existing declarations take precedence.
 
-The result is a C file that compiles under rebrew's toolchain, so raw
-decompiler output can be byte-matched (or used as a GA seed) instead of only
-hand-written C.
+The CLI sanitizes the source and optionally compiles the result with
+``--compile-check``. A failed check writes the fixed source with a diagnostic
+and exits with an error. Use ``--dry-run`` to preview without writing.
 
 Usage::
 
@@ -188,7 +186,8 @@ _EPILOG = (
     "  rebrew source fix raw.c --dry-run  # Report the fixes without writing\n\n"
     "  # Write elsewhere and compile it\n"
     "  rebrew source fix raw.c --output cleaned.c --compile-check\n\n"
-    "  rebrew source fix raw.c --json  # Machine-readable report\n"
+    "  rebrew source fix raw.c --json  # Machine-readable report\n\n"
+    "Use --compile-check to validate the result. A failed check can still write annotated output."
 )
 
 
@@ -202,12 +201,8 @@ app = typer.Typer(
 def _compile_check(cfg: Any, source_text: str, src_hint: Path) -> str | None:
     """Compile *source_text* with the project's default flags.
 
-    Returns the first compile error (or a generic failure message) when the
-    source does not compile, None on success.  This is the honest-fallback
-    gate for :func:`fixup_source`: fixup can leave a file uncompilable and
-    the old CLI silently shipped it (m2c's ``--valid-syntax`` goal is
-    compilable output; the equivalent for rebrew is *proving* the fixed
-    source compiles before writing it).
+    Return None on success, the first compiler diagnostic on rejection, or a
+    fallback message when the compiler provides no diagnostic.
     """
 
     from rebrew.compiler.compile import compile_to_obj
@@ -255,7 +250,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Sanitize a pseudo-C file (and inject missing decls) so it compiles."""
+    """Sanitize decompiler pseudo-C and optionally check compilation."""
     if not source_file.exists():
         error_exit(f"source file not found: {source_file}", json_mode=json_output)
     # Keep the detected encoding: read_source_text decodes a legacy source as
@@ -304,7 +299,7 @@ def main(
     for i in result.injected:
         console.print(f"  [green]inject:[/green] {i}")
     if not result.changes and not result.injected:
-        console.print("  [dim]already compilable — no fixes applied[/dim]")
+        console.print("  [dim]no fixes applied[/dim]")
 
     if compile_check:
         if compile_error:

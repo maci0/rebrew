@@ -474,10 +474,9 @@ _ENTRY_FIELD_TYPES: dict[type, dict[str, tuple[type, ...]]] = {}
 def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
     """Runtime types each field of entry class *cls* accepts, from its annotation.
 
-    A ``float`` field also accepts ``int`` (JSON writes ``1.0`` as ``1``), and
-    every field accepts ``None``: the TOML writer encodes any null with one
-    sentinel, and the readers test fields for truthiness before using them.
-    Computed once per class; two threads racing compute the same table.
+    A ``float`` field also accepts ``int``. Every field accepts ``None`` here;
+    :func:`toml_document` encodes it only for designated nullable fields
+    and omits it elsewhere. The type table is computed once per class.
     """
     import types
     import typing
@@ -583,7 +582,7 @@ class VerifyCacheEntry:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> VerifyCacheEntry:
-        """Reconstruct a VerifyCacheEntry from a JSON dictionary (flat v2 form).
+        """Reconstruct a VerifyCacheEntry from a parsed cache mapping (flat v2 form).
 
         The cache is a hand-editable file, so a field whose value has another
         type than its annotation raises ``TypeError``; every reader treats
@@ -632,7 +631,7 @@ class VerifyCache:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> VerifyCache:
-        """Reconstruct a VerifyCache from a JSON dictionary."""
+        """Reconstruct a VerifyCache from a parsed cache mapping."""
         raw_entries = d.get("entries", {})
         if not isinstance(raw_entries, dict):
             raw_entries = {}
@@ -675,7 +674,7 @@ def binary_id(cfg: ProjectConfig) -> str:
     Guards the verify cache: a rebuilt binary of the same target name must
     invalidate cached results, which the target-name check alone misses.
     Inode covers a same-size rename-over in one mtime tick
-    (``atomic_write_bytes``, ``cp --pop-size`` then ``mv``): mtime and size stay
+    (``atomic_write_bytes``, ``cp -p`` then ``mv``): mtime and size stay
     put, and verdicts earned against the previous image would otherwise
     be served for the new one.  Change time covers the other in-place case:
     a same-size rewrite that restores the old mtime keeps the inode, but not
@@ -786,11 +785,8 @@ def verify_cache_matches_cfg(cache_path: Path, cfg: ProjectConfig) -> bool:
 def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]) -> None:
     """Apply verify-cache patches with ONE read + ONE write, guarded.
 
-    Shared by every STATUS promotion site (``rebrew test``, ``rebrew match run``
-    GA splice, batch flag sweep) so ``rebrew status``/``rebrew todo`` agree
-    with the freshly-promoted metadata immediately — previously only test
-    patched the cache, so a match run's ``STUB → RELOC`` promotion left
-    status/todo reporting the stale cached STUB until the next full verify.
+    STATUS promotion sites update the cache so status and todo immediately
+    reflect the new verdict.
 
     Guards: the cache must belong to THIS project's identity (target +
     compiler_hash — a multi-target `test -t CLIENT` must not patch entries a

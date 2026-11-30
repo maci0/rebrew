@@ -11,6 +11,7 @@ across non-adjacent headers, a record whose own parse fails or names other keys)
 falls back to a full tomlkit parse.
 """
 
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, MutableMapping
@@ -27,6 +28,9 @@ lazy from rebrew.utils import clone_plain
 #: Below this size a full tomlkit parse is cheap and keeps the plain path.
 LAZY_MIN_CHARS = 256 * 1024
 
+# Match the line boundaries recognized by str.splitlines, including CR-only input.
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+_HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
 _BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 
 #: A document split at its top-level records: preamble text, preamble values and
@@ -36,15 +40,16 @@ Split = tuple[str, dict[str, Any], tuple[tuple[str, str, Any], ...]]
 #: Parsed top-level records by their exact text: ``text -> (text, value)``.  A
 #: store write re-renders only the records it touched, so parsing the next
 #: version of a document in the same process parses only those.  The bound is
-#: in characters and must exceed the largest store (guild-rebrew's functions
-#: store is 25 MB), or one pass over it evicts each record before its reuse.
+#: measured in source characters. Keep it larger than the working set, or a
+#: full pass evicts each record before its reuse. One guild-rebrew store
+#: measured 25 MB on disk.
 _RECORDS: OrderedDict[str, tuple[str, Any]] = OrderedDict()
 _RECORDS_CHARS = 0
 _RECORDS_MAX_CHARS = 64 * 1024 * 1024
 _RECORDS_LOCK = threading.Lock()
 #: The last documents split, by their full text: a write splits its new text for
 #: the replication digest, and the reads and the next write of that version
-#: reuse the split instead of segmenting 25 MB again.
+#: reuse the split instead of segmenting the entire document again.
 _SPLITS: OrderedDict[str, Split] = OrderedDict()
 _SPLITS_MAX = 4
 
@@ -200,34 +205,35 @@ def _segment(text: str) -> tuple[str, list[_Chunk]] | None:
     """Split at top-level headers; None when the text cannot be split exactly."""
     if '"""' in text or "'''" in text:
         return None
-    lines = text.splitlines(keepends=True)
-    preamble: list[str] = []
+    preamble = ""
     chunks: list[_Chunk] = []
-    current: list[str] = []
     key = ""
+    start = 0
     seen: set[str] = set()
-    for line in lines:
-        stripped = line.lstrip(" \t")
-        if stripped.startswith("["):
-            body = stripped[2:] if stripped.startswith("[[") else stripped[1:]
-            first = _first_key(body)
-            if first is None:
-                return None
-            if first != key:
-                if key:
-                    chunks.append(_Chunk("".join(current), key))
-                elif current:
-                    preamble = current
-                if first in seen:
-                    return None
-                seen.add(first)
-                key, current = first, []
-        current.append(line)
+    for header in _HEADER_BODY.finditer(text):
+        line = header.start()
+        while line and text[line - 1] in " \t":
+            line -= 1
+        if line and text[line - 1] not in _LINE_BREAKS:
+            continue
+        first = _first_key(header[1])
+        if first is None:
+            return None
+        if first == key:
+            continue
+        if first in seen:
+            return None
+        seen.add(first)
+        if key:
+            chunks.append(_Chunk(text[start:line], key))
+        else:
+            preamble = text[start:line]
+        key, start = first, line
     if key:
-        chunks.append(_Chunk("".join(current), key))
+        chunks.append(_Chunk(text[start:], key))
     else:
-        preamble = current
-    return "".join(preamble), chunks
+        preamble = text[start:]
+    return preamble, chunks
 
 
 def split_records(text: str) -> Split | None:

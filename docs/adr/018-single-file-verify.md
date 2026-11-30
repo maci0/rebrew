@@ -3,6 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-09
 
+> The baseline format is TOML, as specified in the decision. The current flags are `--module` and `--skip-libraries`.
+
 ## Context
 
 `rebrew verify` scopes by module (`--origin`) and subdirectory (`--dir`),

@@ -1,4 +1,4 @@
-"""bench_perf10_formats.py: CPU-time microbenchmarks of two formats/ kernels.
+"""bench_perf10_formats.py: CPU-time microbenchmarks of archive and OMF parsing.
 
 1. ``archive_members``: ``parse_archive`` over a synthetic ``!<arch>`` file
    (symbol index, GNU ``/\\n`` and COFF NUL long names, short names, odd body

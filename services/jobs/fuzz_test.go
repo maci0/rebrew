@@ -10,7 +10,7 @@ import (
 
 // FuzzHostAllowed over attacker-controlled Host headers: the check gates
 // every non-health route, so a bypass is a token-exposed admission surface.
-// Invariants: a true verdict only for loopback/private folios, never a
+// Invariants: a true verdict only for loopback/private addresses, never a
 // panic, and a result independent of a trailing port.
 func FuzzHostAllowed(f *testing.F) {
 	seeds := []string{

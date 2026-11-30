@@ -60,7 +60,7 @@ class TestResolveCanonicalSize:
         # extra (32 bytes) = 8 pointers into .text [0x1000, 0x2000).
         # Function body occupies [0:32]; the extra region is the jump table.
         table = b"".join(struct.pack("<I", 0x1000 + i * 4) for i in range(8))
-        data = b"\x90" * 32 + table + b"\x90" * 30  # 64 bytes total
+        data = b"\x90" * 32 + table + b"\x90" * 30  # 64-byte candidate plus padding
         assert _resolve_canonical_size(sizes, 0x1000, data, 0x1000, 0x1000) == (
             64,
             "list (includes jump table)",
@@ -69,7 +69,7 @@ class TestResolveCanonicalSize:
     def test_extra_back_jump(self) -> None:
         sizes = {"list": 64, "ghidra": 32}
         # E9 rel=-6 → target = base(32) + 0 + 5 - 6 = 31, inside [0, 32).
-        extra = b"\xe9\xfa\xff\xff\xff" + b"\x90" * 27  # 64 bytes total
+        extra = b"\xe9\xfa\xff\xff\xff" + b"\x90" * 27  # 32-byte suffix
         data = b"\x90" * 32 + extra
         assert _resolve_canonical_size(sizes, 0x1000, data, 0x1000, 0x1000) == (
             64,

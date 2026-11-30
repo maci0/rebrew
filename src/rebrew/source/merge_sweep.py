@@ -405,7 +405,7 @@ class _PartitionScorer:
     """Score one partition as total matched bytes over its merged TUs.
 
     Each cluster becomes one merged TU in a temp dir (via
-    :func:`rebrew.source.merge` helpers), compiled **once**; every function in the
+    :mod:`rebrew.source.merge` helpers), compiled **once**; every function in the
     TU is extracted by symbol from that single object and compared, and the
     matched-byte counts are summed.  A cluster with no reversed source
     scores 0 without compiling.  Compile overrides resolve against each

@@ -292,10 +292,8 @@ def splice_preserved_tail(generated: str, output_path: Path) -> str:
 def drifted_lines(committed: str, generated: str) -> list[str]:
     """Diff of a re-sync against the committed file, or ``[]`` when it is current.
 
-    The ``Synced:`` header line is masked on both sides: it records the day a
-    maintainer ran the sync, not what upstream said, and comparing it would
-    report drift on an unchanged upstream every time the check runs on a
-    different date.  Everything else is a real difference.
+    Mask the ``Synced:`` date and ``Commit:`` stamp on both sides. This compares
+    the imported flag data independently of sync date and upstream revision.
     """
     return list(
         difflib.unified_diff(

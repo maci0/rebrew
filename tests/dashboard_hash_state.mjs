@@ -77,7 +77,8 @@ assert.equal(last.get("module"), "GAME");
 assert.equal(last.get("q"), "Win");
 assert.equal(last.get("gq"), "g_");
 
-// Switching target on another tab must not leave the old target's functions.
+// Switch targets while Globals is open. Functions should load the new target
+// when shown.
 el("target").value = "a";
 el("target").onchange();
 await new Promise((resolve) => setTimeout(resolve, 0));

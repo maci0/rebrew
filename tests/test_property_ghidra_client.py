@@ -1,13 +1,8 @@
 """Property-based fuzz tests for ``rebrew.ghidra``'s MCP response parsing.
 
-Every rebrew field-sync op talks to a Ghidra/ReVa MCP server over HTTP, and
-the reply is untrusted: a proxy, a stub server, a mismatched version, or a
-half-flushed stream all land in the same parsers.  ``_parse_sse_response``
-splits a ``text/event-stream`` body on line boundaries and hands each
-``data:`` line to ``json.loads``, and the ``from_dict`` constructors in
-``rebrew.ghidra.models`` read a decoded payload without checking its shape.
-Nothing here had a property test, and a shape these constructors do not
-expect is exactly what a truncated or non-conforming stream produces.
+ReVa MCP replies travel over HTTP and may be truncated or malformed.
+``_parse_sse_response`` decodes the stream's ``data:`` lines as JSON, and the
+``rebrew.ghidra.models`` constructors read decoded reply objects.
 
 The harnesses draw whole SSE bodies (line structure, framing fields, partial
 JSON, oversized bodies, non-object payloads) and assert:
@@ -17,8 +12,8 @@ JSON, oversized bodies, non-object payloads) and assert:
   continues, so a later line can still carry the response;
 * when a response is produced, its ``jsonrpc`` field is always a string and
   its ``id`` is always an ``int``, a ``str``, or ``None``;
-* the declared ``Content-Length`` is honoured before the body is parsed, so a
-  server cannot make rebrew allocate for an oversized answer;
+* an oversized declared ``Content-Length`` fails the response size check
+  before decoding;
 * an idempotent-reapply verdict never names an operation or an address the op
   does not carry, whatever text the server sent back.
 """

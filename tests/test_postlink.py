@@ -296,9 +296,8 @@ class TestImportsFixer:
         assert patched == reference.read_bytes()
 
     def test_rewrite_requires_indirect_call_opcode(self, tmp_path: Path) -> None:
-        """Only FF /2 (call [mem]) and FF /5 (jmp [mem]) operands are IAT
-        references.  A bare dword equal to a moved slot VA (e.g. a
-        mov-imm32 constant) must be left alone, not rewritten."""
+        """Rewrite IAT operands in the absolute-memory forms FF 15 (call)
+        and FF 25 (near jump). A mov-imm32 with the same dword keeps it."""
         import dataclasses
 
         from rebrew.buildsys.layout_meta import extract_layout
@@ -378,14 +377,11 @@ class TestDataFixer:
         and its raw size survived.  guild-rebrew shipped 638 real bytes there
         -- a stub DllMain plus ~100 `ff 25` IAT thunks -- because its link
         overshoots the reference's .text by 0x282.
-        `scripts/postlink_residual.py` normalized that span for its own
-        measurement, so the residue number looked clean while `rebrew build postlink`
-        shipped the bytes: a measure-vs-ship divergence.
+        Guild's `scripts/postlink_residual.py` normalized that span before
+        measuring it, so the measurement missed the bytes postlink shipped.
 
-        The guard matters as much as the fix: when the built .text does NOT
-        overshoot, that span is the reference's own padding, which real linkers
-        fill with 0xCC, and zeroing it would corrupt a matching build.  That
-        case is covered by test_preserves_reference_text_padding.
+        Without an overshoot, the same span is reference padding. See
+        ``test_preserves_reference_text_padding`` for the 0xCC case.
         """
         from rebrew.buildsys.layout_meta import extract_layout
         from rebrew.buildsys.postlink import _fix_data

@@ -2,9 +2,8 @@
 
 Architecture notes:
 
-- Every helper takes a ``BinaryInfo`` (from ``rebrew.formats.binary_model``) so the
-  caller controls when the binary is parsed — the "lazy LIEF" pattern.  Parse
-  once, reuse across tools.
+- Image scans take a parsed ``BinaryInfo`` so callers can reuse the image.
+  Raw-buffer disassembly also works without a binary model.
 - ``scan_references`` walks the code sections once with capstone and classifies
   every absolute reference: direct calls/jumps, IAT calls/jumps (``call
   [slot]`` / ``jmp [slot]``), ``push imm32``, ``mov reg, imm32``, ``cmp``
@@ -279,7 +278,7 @@ class _OperandCarrier(Protocol):
 def normalized_operands(insn: _OperandCarrier) -> str:
     """Operand string with register names stripped — detects register-alloc churn.
 
-    ``mov eax, ebx`` vs ``mov ecx, edx`` both normalise to ``mov R, R``.
+    ``mov eax, ebx`` vs ``mov ecx, edx`` both have normalized operands ``R, R``.
 
     Takes anything with an ``op_str`` (not just ``Insn``) because the codegen
     comparison surfaces share it: ``instruction_clones`` wraps a bare operand
@@ -424,9 +423,8 @@ def section_range(info: BinaryInfo, name: str) -> tuple[int, int] | None:
 def _merged_ranges(info: BinaryInfo) -> tuple[list[int], list[int]]:
     """Sorted, merged ``(starts, ends)`` for every mapped section.
 
-    Built once per scan and shared by the hot loops below: the previous
-    per-reference ``any(...)`` over ``sections.values()`` cost O(sections)
-    per candidate, so a whole-.text scan paid O(instructions × sections).
+    Share one sorted interval index across the scan so each candidate can
+    test membership without walking every section.
     """
     spans = sorted(
         (section.va, section.va + section.size)
@@ -1099,10 +1097,8 @@ class _RegisterImportCalls:
 # Strings
 # ---------------------------------------------------------------------------
 
-#: Whole-section strings scan: one compiled run per section instead of a
-#: per-byte Python loop. Matched runs are exactly the printable stretches the
-#: old loops collected, so results are identical; the regex engine does the
-#: byte walk in C.
+#: Match each section's maximal printable runs with a regex instead of
+#: visiting every byte in Python.
 _ASCII_RUN = re.compile(rb"[\x20-\x7e]{4,}")
 _UTF16_RUN = re.compile(rb"(?:[\x20-\x7e]\x00){4,}")
 _PRINTABLE_RUN = re.compile(rb"[\x20-\x7e]+")
@@ -1120,10 +1116,8 @@ def _utf16_run(min_len: int) -> re.Pattern[bytes]:
     return _UTF16_RUN if min_len == 4 else re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
 
 
-#: Borland/Delphi ``ShortString`` maximum length: the length prefix is one byte,
-#: so a string runs to 255 bytes.  The old cap of 63 silently dropped every
-#: 64..255-byte string, and a long printable run is *stronger* evidence of a
-#: real string than a short one, not weaker.
+#: Borland/Delphi ShortString stores its length in one byte, allowing
+#: bodies of up to 255 bytes.
 _PASCAL_MAX_LEN = 255
 
 

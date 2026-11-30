@@ -305,7 +305,7 @@ def test_cli_data_annotation_uses_the_selected_targets_file_scope(tmp_path, monk
 
 
 def test_gen_header_skips_non_c_identifiers(tmp_path) -> None:
-    """A decorated import symbol is a fine metadata name and a C syntax error.
+    """A decorated import symbol is valid metadata but cannot be used as a C identifier.
 
     `__imp__GetLocalTime@4` names an IAT slot perfectly well, but the generated
     header is compiled, so emitting `extern void* __imp__GetLocalTime@4;` breaks

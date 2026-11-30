@@ -9,7 +9,7 @@ the BinSync names, prototypes, and notes field by field.
 Direction: the target the command runs against is the DESTINATION; the state
 directory names the SOURCE, from ``--from`` or the state ``manifest.toml``
 ``target`` key.  A conflict (both sides carry a meaningful, differing value)
-follows the ``binsync-import`` policy: ``--accept-binsync`` takes the remote
+follows the ``rebrew binsync import`` conflict policy: ``--accept-binsync`` takes the remote
 value, ``--accept-local`` keeps the local one and records the remote value as
 ``GHIDRA`` provenance, and with neither the conflicting field stays local
 (exit 1). Other eligible fields and definitions can still be applied.
@@ -365,9 +365,7 @@ def overlay_state(
     conflicts: list[dict[str, str]] = []
     proposed: list[dict[str, str]] = []
     rows: list[dict[str, Any]] = []
-    # Plain metadata fields are collected and written once at the end.  An
-    # update_field per field re-read and rewrote the whole store, so an
-    # overlay over N matched functions paid N full TOML rewrites per field.
+    # Batch plain metadata fields to avoid rewriting the store for each edit.
     deferred: list[dict[str, Any]] = []
     deferred_effects: list[tuple[dict[str, Any], int, str, int]] = []
 
@@ -615,13 +613,7 @@ def overlay_state(
             # One malformed received value must not lose the fields that
             # would have written, so fall back to the per-field path and
             # report exactly the failures it hits.
-            # Each deferred update carries exactly one field, so one
-            # set_fields per update is the per-field granularity that
-            # isolates the malformed value the batch aborted on.  (An earlier
-            # version passed update["fields"] — a dict of one — to
-            # set_fields, which writes every key at once; that was still
-            # correct per-update, but the misleading name invited a future
-            # caller to merge fields and re-break isolation.)
+            # Apply one field per update so a refused value cannot hide another one.
             log.warning("batched overlay write failed; writing each field", exc_info=True)
             for update, effect in zip(deferred, deferred_effects, strict=True):
                 try:

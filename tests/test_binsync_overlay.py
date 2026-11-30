@@ -674,7 +674,7 @@ class TestLocalsCommentsOverlay:
 class TestMetadataFileContainment:
     """The annotation ``file`` field is a path, so every join is validated.
 
-    ``sources.contained_path`` is the one validator; the overlay must not
+    ``rebrew.source.discovery.contained_path`` is the one validator; the overlay must not
     reintroduce a bare ``reversed_dir / filepath`` join, which would let a
     metadata value (BinSync state, hand-edited TOML, anything upstream of
     ``filepath``) name a read or a write outside the project's source roots.

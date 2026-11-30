@@ -282,9 +282,7 @@ def _convention_stub(
         insns, _kind = disassembled_extent_window(cfg, va)
         if not insns:
             return None, None
-        # ``next_va`` trims a window that bled into the following function —
-        # without it the neighbour's ``ret N`` was read as this function's
-        # epilogue and the stub got the wrong convention/arg count.
+        # Stop at the next function so its return cannot determine this signature.
         conv = calling_convention(insns, next_va=next_function_va(cfg, va))
     except Exception:  # best-effort stub shape
         logger.debug("stub-shape probe failed at 0x%08x", va, exc_info=True)
@@ -617,12 +615,8 @@ def _stale_size_note(cfg: ProjectConfig, va: int, size: int) -> str | None:
 
             md = capstone_handle(CS_ARCH_X86, CS_MODE_32, detail=True)
             insns = list(md.disasm(raw, va))
-            # A ret that is the target of a conditional jump is an early
-            # return (if/switch exit), NOT a function end — counting every
-            # linear ret flagged single functions with early returns as
-            # "merged".  Only rets that are not jcc targets
-            # count as epilogues: a merged discovery entry has >= 2 such
-            # epilogues, a single function with early returns exactly 1.
+            # Exclude returns reached by conditional jumps from the epilogue count.
+            # Multiple remaining returns are evidence of a merged inventory entry.
             jcc_targets: set[int] = set()
             for ins in insns:
                 mnemonic = ins.mnemonic
@@ -665,10 +659,8 @@ def generate_diff_command(filepath: str) -> str:
     return f"rebrew diff {filepath}"
 
 
-#: First-2-byte prefixes that plausibly start a real x86-32 function.  A
-#: discovery entry whose first bytes match NONE of these is likely a data
-#: region or a misaligned fragment (a bad function-list boundary), not
-#: decompilable code — batch skeleton generation can skip those.
+#: First-byte opcodes or prefixes commonly found at x86-32 function starts.
+#: Other bytes can indicate data or a misaligned discovery entry.
 _POSSIBLE_FUNCTION_STARTS: set[int] = {
     0x55,
     0x56,
@@ -793,11 +785,11 @@ _POSSIBLE_FUNCTION_STARTS: set[int] = {
 
 
 def _looks_like_fragment(cfg: ProjectConfig, va: int) -> bool:
-    """True when the entry at *va* likely is NOT real code: its first bytes
-    match none of the common function-start prefixes (a data region or a
-    misaligned discovery fragment).  Best-effort heuristic — a real
-    function with an unusual start is misflagged, which is why this is
-    opt-in.  32-bit PE only."""
+    """Flag an x86-32 entry when its first byte looks unlike a function start.
+
+    Requires a successful two-byte read. This opt-in heuristic can flag
+    real functions with unusual opening bytes.
+    """
     if getattr(cfg, "arch", "") != "x86_32" or not cfg.target_binary.exists():
         return False
     try:
@@ -853,7 +845,7 @@ def list_uncovered(
 ) -> list[tuple[int, int, str]]:
     """List uncovered functions. Returns [(va, size, name)].
 
-    With *skip_fragments*, entries whose first bytes match none of the
+    With *skip_fragments*, entries whose first byte matches none of the
     common function-start prefixes (data regions / misaligned discovery
     fragments) are excluded — batch skeleton slots are not wasted on
     non-code.  Opt-in: the heuristic can misflag an unusual real function.
@@ -1496,8 +1488,7 @@ def main(
     skip_fragments: bool = typer.Option(
         False,
         "--skip-fragments",
-        help="(batch) Exclude entries whose first bytes look like data/fragments "
-        "(no common function-start prefix); don't waste skeleton slots on non-code",
+        help="(batch) Skip entries without a common function-start byte on x86-32",
     ),
     min_size: int = typer.Option(10, "--min-size", help="Minimum function size"),
     max_size: int = typer.Option(NO_MAX_SIZE, "--max-size", help="Maximum function size"),

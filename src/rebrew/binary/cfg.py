@@ -173,9 +173,9 @@ def _resolve_dotted_key(
 ) -> tuple[dict[str, Any], str, list[str]]:
     """Resolve a dotted key path against a TOML document, handling keys with dots.
 
-    Uses greedy matching: at each level, tries the *longest* matching key first.
-    For example, ``targets.mygame.arch`` resolves through the ``mygame``
-    key under ``targets``, not through ``server`` then ``dll``.
+    Try the longest matching key at each level. For example,
+    ``targets.server.dll.arch`` prefers a target key named ``server.dll``
+    over separate nested ``server`` and ``dll`` keys.
 
     Args:
         doc: The TOML document (or nested table) to resolve against.
@@ -255,7 +255,7 @@ def load_toml(
     A caller that goes on to :func:`save_toml` must do both inside one
     :func:`rebrew.config.project_toml_lock` block.  Each of these commands
     parses the whole document, edits its own keys, and serializes its own
-    parse, so two of them interleaving (a ``cfg add-module`` in one terminal,
+    parse, so two of them interleaving (a ``cfg module add`` in one terminal,
     a splat import's ``arch`` patch in another) each publish the other's parse
     plus their own edit and one side's change vanishes with no error — the
     exact hazard ``project_toml_lock`` exists for, and the reason
@@ -304,8 +304,8 @@ def save_toml(
     """Write tomlkit document back, preserving formatting.
 
     With *dry_run*, prints what would change without touching the disk.
-    Write failures honor *json_mode* so ``--json`` callers still get a
-    ``{"error","code"}`` envelope on stdout instead of a bare stderr line.
+    In JSON mode, a write failure emits the standard error object on stderr
+    with ``kind``, ``message``, and ``hint`` fields.
 
     Takes no lock itself: it must be called under the same
     :func:`rebrew.config.project_toml_lock` block as the
@@ -535,12 +535,9 @@ def show(
         print(str(_display_config_value(final_key, current)))
 
 
-#: Prefix every documented runtime knob carries (``.env.example``,
-#: ``docs/CONFIG.md``).  ``cfg effective`` reports the names present in the
-#: environment from the environment itself rather than from a maintained
-#: allowlist, which had drifted behind the knobs ``load_config`` never reads
-#: (``REBREW_TOOLCHAINS_DIR``, ``REBREW_SKILLS_DIR``, ...) while the help
-#: text promised all of them.
+#: Read the REBREW_* names present in the environment directly. Some knobs,
+#: including REBREW_TOOLCHAINS_DIR and REBREW_SKILLS_DIR, are read by tools
+#: outside load_config.
 ENV_VAR_PREFIX = "REBREW_"
 
 
@@ -741,12 +738,8 @@ def add_target(
     written and a warning is emitted).
     """
     root = _find_root(json_mode=json_output)
-    # The lock spans the read, the edit, and the write, as config.py's
-    # project_toml_lock requires: this command parses the whole document,
-    # reads the first target's stanzas to inherit defaults, adds its own, and
-    # serializes its own parse.  A concurrent `cfg add-module`, a splat
-    # import's arch patch or a `doctor --fix` would have its edit dropped by
-    # the replace with no error and no trace.
+    # Hold the project lock across the full read, edit, and write so another
+    # configuration command cannot lose a concurrent update.
     with project_toml_lock(root):
         _add_target_locked(
             root,
@@ -777,7 +770,7 @@ def _add_target_locked(
     dry_run: bool,
     json_output: bool,
 ) -> None:
-    """``add-target``'s body; the caller holds ``project_toml_lock``."""
+    """``cfg target add`` implementation; the caller holds ``project_toml_lock``."""
     doc, toml_path = load_toml(root, json_mode=json_output)
 
     # The name becomes src/<name>/ and bin/<name>/ and a durable TOML key.
@@ -961,7 +954,7 @@ def remove_target(
 
 
 def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: bool) -> None:
-    """``remove-target``'s body; the caller holds ``project_toml_lock``.
+    """``cfg target remove`` implementation; the caller holds ``project_toml_lock``.
 
     Read, edit, and write stay in one critical section: a concurrent writer of
     another target's stanza must not have its edit dropped by the replace here.
@@ -1209,7 +1202,7 @@ def add_module(
 
 
 def _add_module_locked(module: str, *, target: str | None, dry_run: bool, json_mode: bool) -> None:
-    """``add-module``'s body; the caller holds ``project_toml_lock``.
+    """``cfg module add`` implementation; the caller holds ``project_toml_lock``.
 
     The append reads the target's current ``origins`` list, so a concurrent
     append to the same list (or any other edit of this document) is lost
@@ -1307,7 +1300,7 @@ def remove_module(
 def _remove_module_locked(
     module: str, *, target: str | None, force: bool, dry_run: bool, json_mode: bool
 ) -> None:
-    """``remove-module``'s body; the caller holds ``project_toml_lock``.
+    """``cfg module remove`` implementation; the caller holds ``project_toml_lock``.
 
     Reads the target's current ``origins`` to decide presence, then rewrites
     the list: a concurrent append would be dropped by the write without it.
@@ -1413,7 +1406,7 @@ def set_cflags(
 def _set_cflags_locked(
     module: str, flags: str, *, target: str | None, dry_run: bool, json_mode: bool
 ) -> None:
-    """``set-cflags``'s body; the caller holds ``project_toml_lock``.
+    """``cfg module set-cflags`` implementation; the caller holds ``project_toml_lock``.
 
     Which table the preset lands in (target-scoped or global) is decided by
     reading the document, so the decision and the write must be one section.
@@ -1422,9 +1415,7 @@ def _set_cflags_locked(
     preset_key = preset_module_key(module)
 
     if target is not None:
-        # Per-target cflags_presets — written under the target's COMPILER
-        # sub-table, which is where merge_cflags_presets reads them from
-        # (writing [targets.X.cflags_presets] was a silent no-op).
+        # merge_cflags_presets reads per-target presets from the compiler table.
         target = _resolve_target(doc, target, json_mode=json_mode)
         targets_table: Any = doc["targets"]
         tgt: Any = targets_table[target]
@@ -1509,7 +1500,7 @@ def set_compiler(
 def _set_compiler_locked(
     target: str, profile: str, defaults: dict[str, Any], *, dry_run: bool, json_mode: bool
 ) -> None:
-    """``set-compiler``'s body; the caller holds ``project_toml_lock``."""
+    """``cfg target set-compiler`` implementation; the caller holds ``project_toml_lock``."""
     doc, toml_path = load_toml(json_mode=json_mode)
     target_name = _resolve_target(doc, target, json_mode=json_mode)
 
@@ -1525,13 +1516,11 @@ def _set_compiler_locked(
 
     # `profile` is the routing key every tool reads (load_config →
     # posix_style, toolchain branches, 16-bit gate).  Writing only
-    # command/includes/libs would leave `cfg set-compiler T gcc-14.2.0` on
+    # command/includes/libs would leave `cfg target set-compiler T gcc-14.2.0` on
     # MSVC-style /I /Fo flag routing.
     compiler_tbl["profile"] = profile
-    # Docker-only execution: image-backed profiles carry no host wine
-    # command (the image IS the compiler) — blank command/runner like
-    # init does for fresh projects, so set-compiler never writes a stale
-    # "wine toolchain/..." line that doctor/verify might misread.
+    # Image-backed profiles clear the host command and runner. The selected
+    # execution backend invokes the compiler from the image.
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     _spec = TOOLCHAINS.get(profile)

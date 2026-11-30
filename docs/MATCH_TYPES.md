@@ -194,7 +194,7 @@ unmatchable or irrelevant to the decompilation effort:
 
 To park a reviewed function, import `update_source_status` from
 `rebrew.metadata.functions` and call
-`update_source_status(cfg, "SKIP", module, va, clear_blockers=False)`.
+`update_source_status(cfg.metadata_dir, "SKIP", module, va, clear_blockers=False)`.
 It returns `True` when it writes the row and `False` when it leaves it alone.
 Test and verify preserve the parked status by default. A non-library SKIP span
 counts as unmatched in [executable-byte accounting](CLI.md#rebrew-status).
@@ -228,8 +228,9 @@ symbol is rejected. `strict=True` (proof mode) rejects every other slot that
 does not equal its resolved symbol, uncatalogued ones included;
 `check_known_bindings=True` rejects a conflicting mapped operand but keeps the
 tolerant rule for uncatalogued symbols. The IAT exception applies in every mode.
-With no relocation records the comparator falls back to zero-span detection
-(`00 00 00 00` runs in the object aligned with non-zero target bytes).
+When relocation information is unavailable (`coff_relocs is None`), non-strict
+comparison can mask a four-byte-aligned zero word in the object if the target
+word differs. An explicitly empty relocation list masks no bytes.
 
 The GA's candidate scoring uses a separate opcode heuristic, the normalizer
 `_zero_reloc_fields` (driven by `_normalize_and_mnems_x86_32` in

@@ -42,7 +42,7 @@ def TestOneInput(data: bytes) -> None:
     section the loader builds must describe the same code region the
     header parser reported, and the bytes ``extract_bytes_at_va`` hands
     back for that region are the file's own bytes at ``code_offset``.
-    ``is_mz`` must agree with the header parser on what counts as an MZ.
+    ``is_mz`` returns a boolean even when the header parser rejects the input.
     """
     fd, name = tempfile.mkstemp(suffix=".exe")
     try:
@@ -75,7 +75,6 @@ def TestOneInput(data: bytes) -> None:
             probe_len = min(4, header["code_size"])
             probe = data[header["code_offset"] : header["code_offset"] + probe_len]
             assert extract_bytes_at_va(info, 0, probe_len, trim_padding=False) == probe
-            # Pair: a re-read through the loader yields the same header.
             again = parse_mz_header(path)
             assert again == header
     finally:

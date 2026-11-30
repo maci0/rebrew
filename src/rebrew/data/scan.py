@@ -1,4 +1,4 @@
-"""data_scan.py – Global data scanning library behind ``rebrew data list``.
+"""Global data scanning library behind ``rebrew data list``.
 
 Joins dedicated data metadata with optional ADDRESS anchors and AST-derived
 ``extern`` declarations, detects dispatch
@@ -173,7 +173,7 @@ class DispatchEntry:
 
 @dataclass
 class DispatchTable:
-    """A dispatch table (contiguous function pointer array) in a data section."""
+    """A dispatch table (run of function pointers) in a data section."""
 
     va: int
     section: str
@@ -1418,8 +1418,8 @@ def find_dispatch_tables(
 ) -> list[DispatchTable]:
     """Detect dispatch tables / vtables in data sections.
 
-    Scans data sections for contiguous pointer-sized entries that all point
-    into code sections.  Groups consecutive entries into tables.
+    Scan ``.data`` and ``.rdata`` for pointers into ``.text``, or the corresponding
+    NE segments. Group pointers into runs, allowing gaps up to *max_stride*.
 
     Entries are read at the target's own pointer width, so a 64-bit table is
     not mis-strided at 4 bytes.
@@ -1438,7 +1438,7 @@ def find_dispatch_tables(
         known_functions: Map of VA -> {"name": str, "status": str} for reversed funcs.
         ptr_size: Pointer size in bytes.  ``None`` (default) takes it from
             *info* (its ``pointer_size``, else ``arch_pointer_size(info.arch)``)
-            and falls back to 4 when *info* says nothing.
+            and falls back to 4 for NE far pointers or when *info* is absent.
         min_entries: Minimum entries to qualify as a dispatch table.
         max_stride: Maximum byte distance between consecutive pointer-sized slots to still
             be considered part of the same table.  Defaults to ``ptr_size`` (contiguous).
@@ -1665,7 +1665,7 @@ def verify_bss_layout(
 
     bss_end = bss_va + bss_size
 
-    # Shared type-size model (data_layout) — the same table that sizes
+    # The shared type-size model in rebrew.data.layout is the same table that sizes
     # materialized definitions, so coverage estimates cannot drift.
     from rebrew.data.layout import estimate_type_size
 

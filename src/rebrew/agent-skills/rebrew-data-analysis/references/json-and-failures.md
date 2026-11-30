@@ -38,12 +38,8 @@ no source definition found, not a claim that a specific library owns the symbol.
 `library_owners` records `{library, member, symbol, linked_va, map, map_hash,
 evidence}`; evidence is `link-map`, or `link-map+archive` with `archive_hash` for
 COMMON data. `summary.library_owned` counts globals with an established library
-owner. The default map is the configured `raw_link` image with `.map` suffix;
-`--link-map PATH` selects another. Missing automatic maps are optional; explicit
-unreadable maps error. A map and its hashes describe a build snapshot, not proof
-that the reference bytes match. Names must match the C/link spelling; VAs, header
-names, CRT prefixes, and unselected archive definitions establish no owner.
-
+owner. See [global ownership](global-ownership.md) for map selection and
+the evidence required to assign an archive member.
 
 Check `summary.conflicts > 0` to decide whether `--conflicts` needs attention.
 `globals` with `"annotated": false` have no native address binding; they can
@@ -67,8 +63,8 @@ A list of tables:
 `[{"va", "section", "num_entries", "resolved", "coverage", "entries": [{"target_va",
 "name", "status"}]}]`. `coverage` is a floored percent string (`"99%"`). `status`
 is the target's stored function status (any STATUS value) or `""` for a name with
-no source binding. Low `coverage` means the table's targets have no reversed source yet,
-which makes them good next-matching candidates.
+no source binding. Coverage counts named entries, including inventory or Ghidra
+names. Check source bindings or function status for reversing progress.
 
 ## Failure modes
 

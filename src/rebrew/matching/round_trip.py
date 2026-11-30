@@ -1,9 +1,9 @@
-"""``rebrew build round-trip`` — splice matched function bytes back into the target PE.
+"""``rebrew build round-trip`` splices matched function bytes back into the target binary.
 
 Pipeline: enumerate every EXACT/RELOC function from rebrew-functions.toml,
 compile each via the existing compile_and_compare path, apply COFF relocations
 against the active target's function + data catalogs, splice the patched
-bytes into a byte copy of the original PE at each function's file offset,
+bytes into a byte copy of the original image at each function's file offset,
 SHA-256 the result, write ``<binary>.reasm`` next to the original, exit
 non-zero on any unexpected byte mismatch.
 
@@ -18,7 +18,7 @@ post-splice byte compare turns any wrong fallback hit into a visible
 
 PROVEN functions are deliberately skipped — their bytes differ from the
 original by design (semantic equivalence, not byte equivalence) — and are
-reported as ``skipped_proven`` without altering the spliced PE.
+reported as ``skipped_proven`` without altering the rebuilt image.
 """
 
 from __future__ import annotations
@@ -78,7 +78,8 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew build round-trip  # Splice matches back, verify byte equality\n\n"
     "  # Report the result\n"
-    "  rebrew build round-trip --output build/roundtrip.exe --json\n"
+    "  rebrew build round-trip --output build/roundtrip.exe --json\n\n"
+    "Supports PE and ELF binaries. Header fixups apply to PE."
 )
 
 
@@ -98,7 +99,7 @@ def main(
         None,
         "--output",
         "-o",
-        help="Override output PE path (default: <binary>.reasm next to target)",
+        help="Override rebuilt image path (default: <binary>.reasm next to target)",
     ),
     no_write: bool = typer.Option(
         False,
@@ -131,7 +132,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Splice every matched function back into the target PE and verify byte equality."""
+    """Splice every matched function back into the target binary and verify byte equality."""
     cfg = require_config(target=target, json_mode=json_output)
     raise typer.Exit(
         _run_round_trip(
@@ -708,12 +709,9 @@ def _run_round_trip(
             trimmed_size = trim_trailing_padding(
                 original_slice, padding=_trailing_padding_for_cfg(cfg)
             )
-            # The compiled text (padding already stripped by
-            # parse_obj_symbol_bytes) must match the target's real-code span
-            # EXACTLY.  Shorter is a genuine oversize; longer means the
-            # source emits code the target doesn't have — the compiled tail
-            # would be silently dropped by the splice below, so it must fail
-            # the verification too.
+            # Compare the compiled code with the trimmed target span. Either
+            # length mismatch is reported as "oversize"; a longer candidate
+            # would otherwise lose its tail during the splice.
             if trimmed_size <= 0 or len(patched) != trimmed_size:
                 mismatches.append(_mismatch(fn, "oversize", None))
                 continue

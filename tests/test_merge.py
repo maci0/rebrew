@@ -624,9 +624,8 @@ class TestMergeInputScanning:
         )
         assert result.exit_code == 0
         text = out.read_text(encoding="utf-8")
-        # Each source contributes its SYMBOL header and its definition, so a
-        # skipped input would show up as a doubled name, not just a present
-        # one.
+        # Each merged definition contributes one name occurrence. A skipped
+        # input contributes zero and a duplicated input contributes two.
         assert text.count("fn_a") == 1
         assert text.count("fn_b") == 1
 
@@ -662,7 +661,7 @@ class TestMergeInputScanning:
         )
         assert result.exit_code == 0
         text = out.read_text(encoding="utf-8")
-        assert text.count("fn_a") == 1  # once in the marker, once in the body
+        assert text.count("fn_a") == 1  # once in the definition
 
     def test_delete_skips_output_itself(self, tmp_path: Path, monkeypatch: Any) -> None:
         _write(tmp_path / "a.c", _single(0x1000, "_fn_a"))

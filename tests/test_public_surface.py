@@ -1,11 +1,9 @@
 """Public import surface — the unfrozen half of the release contract.
 
-CONTRIBUTING.md keeps the Python import surface unfrozen but requires a
-``**Breaking:**`` entry for a removal, move, or signature change.  Nothing
-checked that, so a moved helper reached a release whenever its author forgot
-the prefix.  These tests diff the surface against the last tag and hold the
-notes to it.  ``TestDashboardRoutes`` does the same for the dashboard's route
-table, the other half CONTRIBUTING holds unfrozen.
+CONTRIBUTING.md permits changes to public imports and requires a
+``**Breaking:**`` entry for a removal, move, or signature change. These
+tests compare imports and dashboard routes against the last reachable tag
+and check the changelog for the differences that require a note.
 """
 
 from __future__ import annotations
@@ -143,8 +141,8 @@ class TestSurfaceGate:
         assert BREAKING_PREFIX in notes, (
             "the public import surface changed but CHANGELOG.md has no "
             f"{BREAKING_PREFIX} entry under [Unreleased]: {sorted(broken)}\n"
-            "CONTRIBUTING.md: a removal, move, or signature change there ships in "
-            "a minor with a **Breaking:** entry naming the old and new import path."
+            "CONTRIBUTING.md requires at least a minor release for a Python API break. "
+            "Name the affected symbol and describe the migration in a **Breaking:** entry."
         )
         leaves: dict[str, set[str]] = {}
         for module, names in added.items():
@@ -196,15 +194,14 @@ def _named(
     (`` `ProjectConfig.to_dict` ``), or the module holding it.  2.14.0 removed
     ``ProjectConfig.to_dict`` and wrote `` `ProjectConfig.to_dict()` ``, which
     the bare-name test below missed, so a correctly documented break scored as
-    undocumented; a gate that cries wolf on a correct note is one an author
-    learns to route around.
+    undocumented.
 
     A move is named by its destination, so the new module counts too.  The
-    notes are required to give "the old and new import path" (CONTRIBUTING),
-    and the destination is the half a reader needs.  A move therefore drops
-    the origin module: a note about a different symbol that happens to say
-    `` `utils` `` did not name the five names that left it, and 2.17.0's
-    `rebrew.temp_dirs` split sailed through the gate on that mention.
+    notes must name the affected symbol and describe the migration
+    (CONTRIBUTING.md). The destination tells readers where to import it.
+    The matcher excludes the origin module for a move. In 2.17.0, an unrelated
+    mention of ``utils`` had satisfied the gate for five symbols moved to
+    ``rebrew.temp_dirs``.
 
     A module names a symbol that vanished from it only when nothing public is
     left in the module (``module_emptied``), which is the one note the module
@@ -531,7 +528,7 @@ class TestBreakClassification:
         """Naming a constant is not a signature change; moving its value is.
 
         ``max_size: int = 9999`` written as ``max_size: int = NO_MAX_SIZE``
-        accepts the same calls, so the gate must not demand a ``**Breaking:``**
+        accepts the same calls, so the gate must not demand a ``**Breaking:**``
         note for it.  A constant whose value moved is a real break and still
         reads as one.
         """
@@ -745,24 +742,34 @@ class TestSurfaceWork:
         assert [command[1] for command in calls] == ["ls-tree", "cat-file"]
         assert got == public_surface(pkg)
 
-    def test_each_module_is_parsed_once(
+    def test_each_module_is_parsed_once_and_bodies_are_released(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         pkg = tmp_path / "pkg"
         pkg.mkdir()
         (pkg / "a.py").write_text(
-            "VALUE = 1\n\ndef public(n: int = VALUE) -> int:\n    return n\n",
+            "VALUE = 1\n\ndef public(n: int = VALUE) -> int:\n    return n\n"
+            "class Box:\n    async def get(self):\n        return 1\n",
             encoding="utf-8",
         )
         (pkg / "b.py").write_text("OTHER = 2\n", encoding="utf-8")
         parsed: list[str] = []
+        functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         real_parse = ast.parse
 
         def _count(source: str, filename: str = "<unknown>", *args: Any, **kwargs: Any) -> ast.AST:
+            if filename == str(pkg / "b.py"):
+                assert len(functions) == 2
+                assert sum(len(fn.body) for fn in functions) == 0
             parsed.append(filename)
             tree = real_parse(source, filename, *args, **kwargs)
             if not isinstance(tree, ast.AST):
                 raise TypeError("ast.parse must return a tree")
+            functions.extend(
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            )
             return tree
 
         monkeypatch.setattr("tools.public_surface.ast.parse", _count)

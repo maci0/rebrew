@@ -1,4 +1,4 @@
-"""Tests for objdiff_project.py — COFF target-object synthesis + objdiff config."""
+"""Tests for rebrew.buildsys.objdiff: COFF target-object synthesis + objdiff config."""
 
 import json
 import struct

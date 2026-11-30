@@ -1,4 +1,4 @@
-"""Tests for cfg_ged.py — CFG structural similarity (DecBench GED-inspired)."""
+"""Tests for rebrew.binary.cfg_ged: CFG structural similarity (DecBench GED-inspired)."""
 
 import tracemalloc
 from typing import Any

@@ -214,7 +214,7 @@ def coordinated_transaction(
     kinds needed by the calling operation.
     Metadata writes must use their normal owner APIs. SQL backends use a shared
     transaction; TOML fragments are journaled byte-for-byte while the store locks
-    are held. This is exception rollback, not a crash recovery journal.
+    are held.
     """
     directory = directory.resolve()
     if any(".." in p.parts for p in sources):

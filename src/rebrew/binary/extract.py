@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 
 
 def detect_reversed_vas(src_dir: Path, cfg: ProjectConfig | None = None) -> set[int]:
-    """Scan the reversed source directory for annotation headers and return set of VAs."""
+    """Return function VAs bound to sources, excluding STUB-kind placeholders."""
     if not src_dir.exists():
         return set()
     return {
@@ -356,7 +356,7 @@ def list_candidates(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary extract show 0x401000 --json\n\n"
         "  rebrew binary extract show 0x401000 --dry-run\n\n"
-        " --dry-run previews the .bin path and size without extracting bytes or writing files."
+        "--dry-run previews the .bin path and size without extracting bytes or writing files."
     ),
 )
 def show_candidate(

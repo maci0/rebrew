@@ -56,7 +56,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Repair selected inventory extents; source metadata and verdicts stay separate."""
+    """Repair native extents and optionally sync them to function rows with --sync-rows."""
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.utils import parse_int_literal
 

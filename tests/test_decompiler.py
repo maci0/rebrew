@@ -84,7 +84,7 @@ class TestBackendDispatch:
     def test_backends_list(self) -> None:
         assert "r2ghidra" in BACKENDS
         assert "r2dec" in BACKENDS
-        # ghidra backend excluded from auto-probe (not yet implemented)
+        # Ghidra is excluded from auto-probe because it needs a running ReVa server.
         assert "ghidra" not in BACKENDS
         assert "ghidra" in _BACKEND_MAP  # still registered for explicit use
 
@@ -1590,7 +1590,7 @@ class TestReSessionReuse:
     def test_eviction_leaves_a_borrowed_project_dir_alone(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """A project dir being queried is not a dir eviction may delete.
+        """Eviction must keep a project directory alive while a query uses it.
 
         Batch decomp runs ``r2 -p <dir>`` on one thread while another
         binary's analysis lands and hits the LRU cap; rmtree-ing the first

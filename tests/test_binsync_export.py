@@ -1,4 +1,4 @@
-"""Tests for binsync_export.py."""
+"""Tests for rebrew.binsync.export."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ class TestSerialBom:
         from rebrew.binsync.serial import load_artifact
 
         path = tmp_path / "fn.toml"
-        # Write unlocked: dump_artifact locks 0444; we need to prefix a BOM.
+        # Write the bytes directly to prefix a UTF-8 BOM.
         body = Function(addr=0x1000, name="foo").dumps()
         path.write_bytes(b"\xef\xbb\xbf" + body.encode("utf-8"))
         loaded = load_artifact(path, "function")
@@ -852,9 +852,7 @@ class TestBinsyncCatalogSync:
     def test_module_filter_still_works_with_catalog(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Catalog VAs have module="" so --module SERVER should filter them out?  Export
-        # module filter applies to annotation entries; catalog entries are module-less
-        # and should still export when no filter is set.
+        # Export catalog-only entries when no module filter is set.
         write_source(tmp_path / "rebrew-project.toml", _TOML_WITH_SERVER, encoding="utf-8")
         (tmp_path / "src" / "server").mkdir(parents=True)
         import json as _json

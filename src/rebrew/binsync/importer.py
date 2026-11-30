@@ -11,13 +11,13 @@ extra).  Conflict handling mirrors :mod:`rebrew.ghidra.commands`
 
 Typical flow::
 
-    rebrew binsync export ./state          # team member renames in IDA
+    rebrew binsync export ./state          # export before a teammate renames in IDA
     rebrew binsync import ./state --dry-run
     rebrew binsync import ./state --accept-binsync
 
-Functions whose local name is generic (``func_…``, ``FUN_…``) are updated
-without conflict; when both sides have meaningful names a conflict is reported
-and no write occurs unless ``--accept-binsync`` or ``--accept-local`` is given.
+Resolve conflicts field by field. For example, a meaningful incoming name
+can replace a generic local name. Conflicting fields stay local until a
+resolution flag is supplied. Other eligible changes can still apply.
 """
 
 from __future__ import annotations
@@ -313,9 +313,7 @@ def same_function_name(bs_name: str, local_name: str) -> bool:
 def _inside_project(fp: Path, cfg: Any) -> bool:
     """True when *fp* is a project source (reversed dir or shared tree).
 
-    Pull writes renames/prototypes/markers into source files; the old
-    reversed-only containment silently skipped every shared file
-    (``../shared/f.c`` resolves outside ``reversed_dir``).
+    Both roots are eligible for source edits during pull.
     """
     try:
         resolved = fp.resolve()
@@ -335,8 +333,7 @@ def _inside_project(fp: Path, cfg: Any) -> bool:
 #: Ghidra's size-only placeholder types (``undefined``, ``undefined4``).
 _PLACEHOLDER_TYPE_RE = re.compile(r"\bundefined\d*\b")
 
-#: Hot-path patterns compiled once at module load; previously raw string
-#: patterns recompiled per member/prototype inside loops.
+#: Reused patterns for validating member and prototype text.
 _MEMBER_PUNCT_RE = re.compile(r"\s*([*\[\]()])\s*")
 _KEY_PUNCT_RE = re.compile(r"\s*([(),*\[\]])\s*")
 
@@ -575,10 +572,10 @@ def main(
         None, "--module", help="Only import this module (e.g. SERVER)"
     ),
     accept_binsync: bool = typer.Option(
-        False, "--accept-binsync", help="Accept BinSync names for all conflicts"
+        False, "--accept-binsync", help="Accept BinSync values for all conflicts"
     ),
     accept_local: bool = typer.Option(
-        False, "--accept-local", help="Keep local names for all conflicts (records provenance)"
+        False, "--accept-local", help="Keep local values for all conflicts (records provenance)"
     ),
     create_missing: bool = typer.Option(
         False,
@@ -672,7 +669,7 @@ def import_state(
     function_fields: dict[tuple[str, int], dict[str, Any]] = {}
     global_updates: list[dict[str, Any]] = []
     origin = sync_origin(state_dir)
-    aliases = type_aliases(cfg)
+    aliases = type_aliases(cfg, local_records=before_sync)
     settled_prototypes: set[int] = set()
 
     # Also collect scan for module routing of globals that have no direct annotation
@@ -877,8 +874,7 @@ def import_state(
                     }
                 )
                 if not json_output:
-                    # Was an `elif` to the dry_run branch — real runs printed
-                    # "(dry-run)" while actually writing.
+                    # Preview output belongs only to the dry-run path.
                     console.print(f"  Would update prototype 0x{va:08x} (dry-run)")
             elif not json_output:
                 console.print(f"  Updating prototype 0x{va:08x}")
@@ -1416,8 +1412,8 @@ def import_from_repo(
     ``<remote>`` tracking ref when fetched) is checked out detached into a
     project-local snapshot and imported against that peer's own baseline,
     seeded from rebrew's.  Peers are imported in name order; one with no
-    artifacts is skipped.  The state repo's branches and working tree are
-    not changed.
+    artifacts is skipped. With no importable peers, use the working tree.
+    The state repo's branches and working tree stay in place.
 
     The result has :func:`import_state`'s shape with counts summed and lists
     concatenated, plus ``peers`` (the users imported).
@@ -1798,10 +1794,8 @@ def import_type_definitions(
             # must not reach the header verbatim even as a comment.
             inert = c_comment_safe(definition).encode("ascii", "backslashreplace").decode("ascii")
             definition = f"/* UNPARSED from BinSync (no known layout):\n{inert}\n*/"
-        # The BinSync key is not a safe dedup token: an UNPARSED comment and a
-        # definition whose declared name differs from the key never contain it,
-        # so a key search appended a fresh copy on every import.  The
-        # definition text is what actually lands in the header.
+        # Deduplicate the emitted text. It can be an UNPARSED comment or a
+        # declaration whose name differs from its BinSync key.
         if name in existing or definition.strip() in landed:
             continue
         block = definition + "\n\n"

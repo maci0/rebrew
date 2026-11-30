@@ -291,13 +291,11 @@ def _write_config(root_dir: Path, *targets: str) -> Path:
 
 
 def _write_document(db_dir: Path, target: str, body: str = "") -> Path:
-    """Hand-write one ``db/coverage-<target>.toml`` from literal TOML.
+    """Write one ``coverage-<target>.toml`` in ``db_dir`` from literal TOML.
 
-    ``coverage export`` writes the shapes a real catalog produces; a test that
-    needs a row the writer never emits (an absent ``old_status``, an aggregate
-    past its section size) writes the document itself rather than a database
-    the reader no longer opens.  ``version`` and ``target`` are the two keys every
-    document has to carry (``rebrew.coverage.toml._snapshot``).
+    This lets tests supply rows the writer never emits, such as an absent
+    ``old_status`` or an aggregate past its section size. The reader requires
+    both ``version`` and ``target`` in ``snapshot_from_document``.
     """
     db_dir.mkdir(parents=True, exist_ok=True)
     path = db_dir / f"coverage-{target}.toml"
@@ -316,10 +314,8 @@ def dashboard(tmp_path: Path, catalog: FakeCatalog) -> Dashboard:
 def empty_dashboard(tmp_path: Path) -> Dashboard:
     """A coverage DIRECTORY holding no readable document.
 
-    That is the state ``/api/health`` answers 500 ``database_error`` for; every
-    other route still answers 200 with zero targets, because a project that has
-    not run ``coverage export`` yet is not an error (see the module docstring of
-    ``rebrew.coverage.dashboard``).
+    The target list is empty, and ``/api/health`` returns 500
+    ``database_error``. See ``rebrew coverage serve --help``.
     """
     return Dashboard(tmp_path / "db", snapshots=True)
 
@@ -438,10 +434,10 @@ class TestQueryLayer:
             assert calls["n"] == 1
 
     def test_missing_directory_serves_an_empty_target_list(self, tmp_path: Path) -> None:
-        """A directory that does not exist yet is an empty project, not a fault.
+        """An absent snapshot directory yields an empty target list and bootstrap.
 
-        Every route but ``/api/health`` answers 200: the probe is the one
-        caller that must refuse (``_readable_snapshots``).
+        Target-scoped lookups return 404. The health probe requires a readable
+        snapshot.
         """
         dashboard = Dashboard(tmp_path / "db", snapshots=True)
         status, _, body = dashboard.handle("GET", "/api/targets", {})
@@ -577,9 +573,8 @@ size = 64
     def test_files_display_joins_the_decoded_names(self) -> None:
         """``_files_display`` gets the ``files`` tuple the reader decoded.
 
-        The JSON-string cases the SQLite reader needed (``None``, ``'["a.c"]'``)
-        are gone with the column that stored JSON: the document stores a TOML
-        array and ``coverage_toml`` hands over a tuple of ``str``.
+        The document stores a TOML array. The reader decodes it as a tuple
+        of strings for display.
         """
         assert _files_display(()) == ""
         assert _files_display(("a.c",)) == "a.c"
@@ -733,7 +728,7 @@ size = 64
         The document stores history oldest-first (the writer appends deltas),
         so the dashboard's reversal is what makes the view read newest-first.
         The lookup is ``snapshot.functions_by_va``: a VA removed since the
-        transition keeps an empty name, the LEFT JOIN the SQLite reader ran.
+        transition keeps an empty name.
         """
         import tomllib
 
@@ -794,10 +789,8 @@ changed_at = "2026-01-01T00:00:00Z"
     def test_rows_come_back_in_va_order_not_document_order(self, tmp_path: Path) -> None:
         """A hand-edited document's row order is not a fact.
 
-        The SQLite list query carried an ``ORDER BY va``, which is why the
-        reader's order never had to be trusted.  With the rows in memory the
-        sort is explicit here instead of inherited from the file: the writer
-        sorts, a document a human edited need not.
+        The dashboard sorts rows by VA even when a hand-edited file lists
+        them out of order.
         """
         db_dir = tmp_path / "db"
         _write_document(
@@ -1782,7 +1775,7 @@ changed_at = "2026-01-01T00:00:00Z"
     ) -> None:
         """Every list route ships positional rows, and ``cols`` names each cell.
 
-        The one row shape a client can rely on: a SELECT that grows a column
+        The one row shape a client can rely on: a projection that adds a column
         without growing ``cols`` would silently shift every cell after it.
         """
         status, _, body = dashboard.handle("GET", path, {"target": ["server_dll"]})
@@ -1893,10 +1886,7 @@ changed_at = "2026-01-01T00:00:00Z"
     def test_a_directory_that_is_only_a_readme_is_an_empty_project(self, tmp_path: Path) -> None:
         """Only ``coverage-*.toml`` is a target; the directory is never mutated.
 
-        The SQLite reader opened a ``mode=ro`` URI so a rogue query could not
-        write to the workspace.  There is no connection any more: the reader
-        globs documents and parses them, so the equivalent fact is that a
-        directory holding something else entirely reads as no targets.
+        Unrelated files in the directory leave the target list empty.
         """
         db_dir = tmp_path / "db"
         db_dir.mkdir()
@@ -1906,8 +1896,7 @@ changed_at = "2026-01-01T00:00:00Z"
     def test_directory_name_with_reserved_characters_still_reads(self, tmp_path: Path) -> None:
         """A coverage directory whose path holds ``?``/``#`` is opened, not a URI.
 
-        The SQLite reader had to percent-encode those into a ``file:`` URI;
-        the document path is a plain filesystem path and needs no encoding.
+        The reader opens the directory through a plain filesystem path.
         """
         weird = tmp_path / "cov erage?#"
         _write_document(
@@ -2008,7 +1997,7 @@ class TestCli:
     def test_print_url_json_exits_without_serving(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """``--print-url --json`` prints URL + db path and exits
+        """``--print-url --json`` prints the URL and coverage source, then exits
         (never ``serve_forever``)."""
 
         from rebrew.coverage.dashboard import app
@@ -2175,11 +2164,8 @@ class TestOffsetParam:
 class TestLiteralSearch:
     """A search term is matched literally.
 
-    The term ran through SQL ``LIKE '%term%' ESCAPE '\\'`` with its own ``%``,
-    ``_`` and ``\\`` escaped first, so a wildcard in a term never was one.  The
-    comparison is now a folded substring test over the in-memory rows, so
-    there is no pattern to unwind and no spelling that means anything but the
-    literal text.  These names carry every character the old escaper handled.
+    The dashboard uses a folded substring match. Percent signs, underscores,
+    and backslashes are literal characters.
     """
 
     @pytest.fixture
@@ -2213,12 +2199,11 @@ class TestLiteralSearch:
         assert dashboard.functions("t", q="f%a")["total"] == 0
         assert dashboard.functions("t", q="100%")["total"] == 1
         assert dashboard.functions("t", q=r"a\b")["total"] == 1
-        # An absent symbol folds as the empty string, which no non-empty term
-        # hits -- the answer ``COALESCE(symbol, '')`` gave a nullable column.
+        # An absent symbol folds to the empty string and matches no non-empty term.
         assert dashboard.functions("t", q="_no_symbol")["total"] == 0
 
     def test_search_folds_ascii_only(self, literal_dashboard: Dashboard) -> None:
-        """The fold is SQLite's ASCII one, so ``ß`` is not ``ss``."""
+        """Search folds ASCII case. The query ``ss`` leaves ``ß`` unmatched."""
         dashboard = literal_dashboard
         assert dashboard.functions("t", q="FUNC_A")["total"] == 1
         # ``str.casefold`` would match this; the ASCII fold must not.
@@ -2817,25 +2802,14 @@ class TestEncodingNegotiation:
     def test_hidden_wins_over_every_author_display_rule(self) -> None:
         """``hidden`` must hide, on every element the client toggles it on.
 
-        The user-agent sheet's ``[hidden] { display: none }`` is a plain type
-        selector, so any author ``display`` on the same element outranks it.
-        ``.filters``, ``.filters > div`` and ``.views`` are flex containers and
-        every filter control, the tab strip, and the filter bar ship
-        ``hidden``: without a reset, Status, Module and both search boxes stayed
-        painted and stayed in the tab order on the Sections, Globals and History
-        views, where none of them applies (WCAG 2.4.3).  On Globals that put two
-        search boxes side by side when only one of them works there.
-
-        ``!important`` is load-bearing, not defensive: without it the reset is
-        (0,1,0) and loses to ``.filters > div`` at (0,1,1).  One reset also
-        replaces the per-element ``[hidden]`` rules, so a new author ``display``
-        stays covered by construction.
+        The dashboard lays out its filter controls with ``display: flex``.
+        Its ``[hidden]`` rule needs ``!important`` to override that more
+        specific selector and keep hidden controls out of the tab order.
         """
         from rebrew.coverage.dashboard import _INDEX_HTML
 
         assert "[hidden] { display: none !important; }" in _INDEX_HTML
-        # No per-element one-off: the reset is the only mechanism, so an author
-        # `display` added later cannot reopen the gap.
+        # Keep the shared reset important so it beats normal author display rules.
         assert not re.search(r"\[hidden\]\s*\{\s*display:\s*none;\s*\}", _INDEX_HTML)
 
     def test_selected_card_and_tab_do_not_resize(self) -> None:
@@ -2959,12 +2933,8 @@ class TestEncodingNegotiation:
         )
 
     def test_bootstrap_paginates_past_its_first_page(self, dashboard: Dashboard) -> None:
-        """A short first page still reports the real total, so Show more works.
-
-        ``Dashboard.functions`` skips its COUNT only when the page comes back
-        genuinely short.  ``offset == 0`` at a page size below the row count
-        has to take that branch, or the client reads a full page as the whole
-        list and never offers Show more.
+        """Bootstrap uses its configured limit. The function page reports its
+        row count and a total at least as large.
         """
         payload = dashboard.bootstrap()
         assert payload["functions"]["limit"] == _BOOTSTRAP_FUNCTION_LIMIT
@@ -3004,8 +2974,7 @@ class TestServerTiming:
 
         timing = self._headers(dashboard, "/api/targets")["Server-Timing"]
         assert timing.startswith("route;dur=")
-        # A finite, non-negative duration. `>= 0.0` alone would pass on nan,
-        # and on a header the strip below never actually parsed.
+        # Positive infinity passes the lower-bound check, so check finiteness too.
         duration = float(timing.removeprefix("route;dur="))
         assert math.isfinite(duration)
         assert duration >= 0.0
@@ -3098,7 +3067,7 @@ class TestHostValidation:
             assert _host_allowed(f"{display}:8000", allowed), ip
 
     def test_handler_rejects_foreign_host(self) -> None:
-        """A request whose Host is not the bound host gets 403 without touching the DB."""
+        """A request whose Host is not the bound host gets 403 before reading coverage data."""
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for
 
         handler = _Handler.__new__(_Handler)  # bypass __init__: no socket needed
@@ -3379,7 +3348,7 @@ class TestHostValidation:
         assert [v for k, v in sent if k == "status"] == [304]
 
         # An unknown target has no representation: its 404 beats "*" and a
-        # replayed DB-wide ETag.
+        # replayed snapshot-wide ETag.
         for inm in ("*", etag):
             sent.clear()
             handler.path = "/api/summary?target=nope"
@@ -3388,7 +3357,7 @@ class TestHostValidation:
             assert [v for k, v in sent if k == "status"] == [404]
 
     def test_handler_etag_read_before_query(self, dashboard: Dashboard) -> None:
-        """A DB rebuilt mid-query must not tag the old body with the new ETag."""
+        """Coverage rebuilt mid-query must not tag the old body with the new ETag."""
         import os
 
         from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
@@ -3859,9 +3828,8 @@ class TestHostValidation:
     def test_handler_database_error_hides_details(self, caplog: pytest.LogCaptureFixture) -> None:
         """An unreadable coverage directory answers a generic 500.
 
-        No path or loader detail goes on the wire: the detail stays on the log
-        stream, which is the only place the operator needs it.  This is the
-        shape the removed ``except sqlite3.Error`` had, and it keeps the code.
+        Loader details and paths stay in the server log. The client receives
+        the stable ``database_error`` code.
         """
         from rebrew.coverage.dashboard import Dashboard, _Handler, allowed_hosts_for
         from rebrew.coverage.toml import CoverageTomlError
@@ -4009,10 +3977,8 @@ class TestHostValidation:
     ) -> None:
         """A route that answers 500 on its own still names the failing request.
 
-        No route does that any more — ``function_stats`` is derived, so the one
-        caller that raised its own 500 is gone — but the handler still has to
-        report a 5xx that arrives without an exception, so the branch is driven
-        from a stubbed route rather than left unexercised.
+        A stubbed route returns a 500 directly to exercise the handler's
+        logging path for responses produced without an exception.
         """
         from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
 
@@ -4474,11 +4440,8 @@ class TestConnectionTimeoutLine:
 class TestRouteWarningCorrelation:
     """A route's own warning names the request whose response it explains.
 
-    The warning a route raises about its own data reports a 200 the page
-    silently rounded (a byte count past the section size), so an operator
-    pivots from it by grepping one id.  The SQLite corrupt-row warning that
-    reported a 500 the same way is gone: the aggregate is derived now and
-    cannot be unreadable.
+    A route can return 200 after clamping a byte count to the section size.
+    The request ID connects that response to the warning.
     """
 
     @staticmethod
@@ -4903,7 +4866,7 @@ class TestHealthRoute:
         assert "requests" not in payload
 
     def test_health_is_not_an_etag_route(self) -> None:
-        """A 304 on the probe would report a stale 'healthy' for a dead db."""
+        """A 304 on the probe would report a stale 'healthy' for unreadable coverage."""
         from rebrew.coverage.dashboard import _ROUTES
 
         assert "/api/health" not in _ROUTES
@@ -5333,7 +5296,7 @@ class TestOpenApiSpec:
             assert item["get"].get("parameters") == item["head"].get("parameters"), path
 
     def test_status_vocabulary_matches(self) -> None:
-        """The documented filter set is the DB column's own vocabulary, so a
+        """The documented filter set is the coverage status vocabulary, so a
         status the summary renders as a card can always be filtered on."""
         from rebrew.workspace.status import COVERAGE_DB_STATUSES
 
@@ -5343,7 +5306,7 @@ class TestOpenApiSpec:
     def test_documented_status_alias_is_the_one_the_route_accepts(self) -> None:
         """A legacy spelling the route folds in has to be in the schema.
 
-        The enum is the DB column's own vocabulary, so the alias is declared
+        The enum is the coverage status vocabulary, so the alias is declared
         beside it.  A client generated from a schema that omits it can neither
         send the value nor recognise it as valid, and a client that does send
         it gets 200 while its own validator says the request was impossible.
@@ -5526,15 +5489,7 @@ new_status = "EXACT"
         assert '"db"' not in row
 
     def test_documented_byte_counts_match_the_validated_ones(self) -> None:
-        """A byte count the handler validates is a byte count the spec names.
-
-        ``_summary_lookup`` reads all three of ``_FUNCTION_STAT_BYTE_COUNTS``
-        through the same guard, so a ``total_bytes`` the schema leaves free is
-        one a client may send and the server then answers 500
-        ``corrupt_function_stats`` for.  The published contract would promise a
-        request the route rejects, and a generated client would never null-check
-        the field it was never told about.
-        """
+        """The summary response schema describes every byte count the handler validates."""
         from rebrew.coverage import dashboard as module
 
         description = _spec()["components"]["schemas"]["Summary"]["properties"]["function_stats"][

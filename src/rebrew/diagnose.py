@@ -12,9 +12,7 @@ and validates the declarations along the chain — an unknown toolchain name,
 a library preset contradicted by the resolved toolchain, or a per-function
 toolchain whose family disagrees with the enclosing library's.  The chain is
 acyclic by construction (a function resolves toward the project root; no
-declaration references another), so "cycle" failures cannot arise; what the
-paper's model calls a dependency conflict appears here as a declaration
-warning instead.
+declaration references another). Incompatible declarations produce warnings.
 
 This mirrors :func:`rebrew.compiler.overrides.resolve_compile_overrides` step for step via
 its ``resolve_overrides_steps`` core, so the trace can never drift from

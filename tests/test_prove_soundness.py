@@ -1,6 +1,6 @@
 """test_prove_soundness.py — Soundness regression tests for rebrew.matching.prove.
 
-Covers the prove.py P0 soundness fixes with the optional prove extra:
+The optional prove extra is used to check these soundness cases:
 
 1. Timeout fail-closed: ``prove_equivalence`` must never report PROVEN when
    either side's symbolic execution timed out with incomplete path cover.

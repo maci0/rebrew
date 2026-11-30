@@ -418,9 +418,8 @@ class Context:
         self._record(effect)
         return child
 
-    # ponytail: no isolation realms or service interception (paper Def 24-27);
-    # fork() shares the parent's table. Add isolate()/intercept() when a
-    # component needs a private service view or a proxied dependency.
+    # shortcut: forks share the parent table. Add isolation or interception
+    # when a component needs a private service view or a proxied dependency.
 
     @property
     def disposed(self) -> bool:

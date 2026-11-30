@@ -1,10 +1,8 @@
-"""Tests for coverage_toml.py — the clear-text TOML coverage writer.
+"""Tests for rebrew.coverage.toml: the clear-text TOML coverage writer.
 
-The load-bearing test is :class:`TestParityWithBuildDb`: it feeds one synthetic
-catalog through both this writer and the pure normalization ``build_db`` uses,
-and requires the file to say the same thing about every field.  A field the TOML
-adds, drops or re-spells shows up there as a diff, which is the whole point of
-reusing those helpers instead of transcribing them.
+The tests compare written TOML with catalog data and the shared normalizers
+in :mod:`rebrew.coverage.db`. Literal assertions also check values where the
+writer and the reference use the same normalizer.
 """
 
 import copy
@@ -156,8 +154,7 @@ SAMPLE_DATA: dict[str, Any] = {
         # ("0xdead" would not do — it is a valid hex address.)
         "not_a_va": {"name": "no_va", "size": 4},
         "0x10001200": {"name": "a_lib", "size": 4, "status": "RELOC", "markerType": "LIBRARY"},
-        # A data row: build_db's marker filter must keep it out of
-        # function_stats even though the file still stores it.
+        # Store the data row, then exclude it when deriving function statistics.
         "0x10001300": {"name": "a_data", "size": 8, "status": "EXACT", "markerType": "DATA"},
         # An unknown markerType sanitizes to FUNCTION rather than being kept.
         "0x10001400": {"name": "a_nope", "size": 2, "status": "STUB", "markerType": "NOPE"},
@@ -178,11 +175,8 @@ def write(
 ) -> Callable[[dict[str, Any]], list[Path]]:
     """Return a writer that runs the real entry point over a faked catalog read.
 
-    Only ``load_coverage_datasets`` is replaced, so the db_dir resolution, the
-    previous-file read, the atomic write and every normalization stay on the
-    path under test.  The seam is patched where it is used: the module imports
-    the helper by name, so patching ``rebrew.coverage.build_db`` would leave this
-    module's binding alone.
+    Patch the writer's own ``load_coverage_datasets`` binding so output path
+    resolution, previous-document reads, normalization and atomic writes still run.
     """
     (tmp_path / "db").mkdir()
 
@@ -255,8 +249,7 @@ class TestParityWithBuildDb:
             assert row["end"] == want[3]
             assert row["span"] == want[4]
             assert row["state"] == want[5]
-            # The DB stores functions as a JSON string; the file stores the
-            # array build_db serialized.
+            # The normalizer returns a JSON string. The TOML stores its array.
             assert row["functions"] == json.loads(want[6])
             assert row["label"] == (want[7] or "")
             assert row["parent_function"] == (want[8] or "")
@@ -306,8 +299,7 @@ class TestParityWithBuildDb:
         assert adler["similarity"] == 1.0
         assert adler["updated_by"] == "tester"
         assert adler["updated_at"] == "2026-01-01T00:00:00+00:00"
-        # A missing key falls back to vaStart, exactly as the DB row does; an
-        # unknown markerType sanitizes to FUNCTION rather than being kept.
+        # Fall back to vaStart when the key is missing. Normalize unknown kinds to FUNCTION.
         assert got[0x10001100]["name"] == "crc32"
         assert got[0x10001100]["vaStart"] == "0x10001100"
         assert got[0x10001100]["status"] == "STUB"
@@ -450,7 +442,7 @@ class TestHistory:
         }
         doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
         history = doc["history"]
-        # 10050 carried + 1 new, capped at the same retention the DB uses.
+        # 10050 carried + 1 new, capped at HISTORY_RETENTION.
         assert len(history) == HISTORY_RETENTION
         # Oldest 51 carried rows dropped; this build's delta is the newest.
         assert history[0]["changed_at"] == _minute_stamp(51)
@@ -493,12 +485,7 @@ class TestHistory:
 
 
 def _write_cache(root: Path, target: str, entries: Any, *, mtime_ns: int | None = None) -> Path:
-    """Seed ``.rebrew/verify_cache.toml`` — the verify_results import source.
-
-    Same document shape ``tests/test_build_db.py`` seeds, because this file's
-    rows have to be the rows that writer imports: one implementation, two
-    destinations.
-    """
+    """Seed the verify cache that supplies the target's ``verify_results``."""
     cache_dir = root / ".rebrew"
     cache_dir.mkdir(exist_ok=True)
     from cache_util import cache_text
@@ -544,8 +531,7 @@ class TestVerifyResults:
 
         assert len(doc["verify_results"]) == 1
         row = doc["verify_results"][0]
-        # The file's row shape IS the database's row shape, less `target`: the
-        # same column names the dashboard's `last_verify` payload reads.
+        # The row fields match what the dashboard reads for last_verify.
         assert set(row) == set(_VERIFY_RESULTS_COLUMNS)
         assert row["va"] == 0x10001000
         assert row["byte_delta"] == 3
@@ -676,7 +662,7 @@ class TestVerifyResults:
 
 
 # ---------------------------------------------------------------------------
-# 6. Determinism
+# 7. Determinism
 # ---------------------------------------------------------------------------
 
 
@@ -725,7 +711,7 @@ class TestDeterminism:
 
 
 # ---------------------------------------------------------------------------
-# 7. Atomicity
+# 8. Atomicity
 # ---------------------------------------------------------------------------
 
 
@@ -779,19 +765,17 @@ def _reference_cell_rows(cells: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
 
 
 def test_parse_int_is_not_reimplemented() -> None:
-    """The writer borrows build_db's integer parsing, including its 64-bit cap."""
+    """The writer uses coverage.db's integer parser and its signed 64-bit bounds."""
     assert parse_int("0x10") == 16
     assert parse_int(2**63, default=-1) == -1
 
 
 # ---------------------------------------------------------------------------
-# 8. The reader: round-trip, derived values, immutability, memo, failures
+# 9. The reader: round-trip, derived values, immutability, memo, failures
 # ---------------------------------------------------------------------------
 
-#: ``_FUNCTION_COLUMNS`` entries build_db allows NULL.  A NULL reaches the file
-#: as ``""``, and the reader's contract is that those read back as ``None``
-#: (an unknown size is not size 0) while text columns keep the empty string.
-#: Taken from build_db's ``functions`` DDL, not from the reader.
+#: Optional numeric function fields use ``""`` on disk and ``None`` in the
+#: snapshot. Text fields retain the empty string.
 _NULLABLE_FUNCTION_COLUMNS = frozenset(
     {"size", "fileOffset", "textOffset", "blockerDelta", "similarity"}
 )
@@ -831,7 +815,7 @@ class TestRoundTrip:
             assert section.file_offset == (table["fileOffset"] or None)
             assert section.unit_bytes == table["unitBytes"]
             assert section.columns == table["columns"]
-            # NULL va: the file spells it "", the reader reads it as None.
+            # A missing VA is stored as "" and read back as None.
             assert section.va == (table["va"] or None)
             assert len(section.cells) == len(table["cells"])
             for cell, row in zip(section.cells, table["cells"], strict=True):
@@ -886,7 +870,7 @@ class TestRoundTrip:
                 )
                 assert getattr(fn, column) == expected, (column, row["va"])
 
-        # One row written out in full: types, and both halves of the NULL rule.
+        # Check every field's type and both representations of absent fields.
         assert snap.functions_by_va[0x10001000] == Function(
             va=0x10001000,
             name="adler32",

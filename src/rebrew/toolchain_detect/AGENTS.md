@@ -11,10 +11,10 @@ Heuristic compiler-family, era, CRT-linkage, and codegen-signal detection for ta
 | `diec.py` | Detect It Easy (`diec`) discovery, execution, and version-hint backend |
 | `codegen.py` | Byte/string/MZ/PDB/PE-metadata scanning and codegen fingerprint helpers |
 
-Externals (the only packages this one may import): `compiler.toolchain`, `formats.binary_loader`, `formats.import_table`, `formats.lzexe`, `formats.ne_loader`, `formats.pdb`, `registry`, `utils`.
+Externals (the only packages this one may import): `compiler.toolchain`, `formats.binary_loader`, `formats.import_table`, `formats.lzexe`, `formats.ne_loader`, `formats.pdb`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 
 - **Hints, not verdicts.** Detection signals are heuristic evidence; keep `detect_toolchain` non-raising on unreadable or unrecognized inputs.
 - **Snapshot coherence.** Readers consume `detection_tables()` as a single generation; writers republish through `refresh_detection_tables()` under its lock.
-- **No CLI surface here.** Commands stay in `toolchain_cli/` and `doctor.py`.
+- **CLI ownership.** This package provides detection helpers. The toolchain and doctor commands that use them live in `toolchain_cli/` and `doctor/`.

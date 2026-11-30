@@ -1,7 +1,7 @@
 """Shared coverage normalizers, catalog inputs and stored comparison imports.
 
 There is no database. Live views and optional portable exports reuse these
-normalizers and the same immutable schema in coverage_toml. Output directories
+normalizers and the same immutable schema in coverage.toml. Output directories
 are explicit export arguments; project configuration contains no coverage path.
 """
 
@@ -66,11 +66,7 @@ HISTORY_RETENTION = 10_000
 #: cell is not a cell).
 DEFAULT_GRID_GEOMETRY = 64
 
-#: SQLite stores INTEGERs in 8 bytes and the driver raised ``OverflowError``
-#: for anything wider, so a JSON number past this range is a malformed row, not
-#: a storable one.  A TOML integer is unbounded, but the range is kept: the
-#: clamps below are what the two writers agree a catalog value means, and
-#: widening it now would silently change which rows the file accepts.
+#: Retain the signed 64-bit range for normalized coverage fields.
 _SQLITE_INT_MAX = 2**63 - 1
 _SQLITE_INT_MIN = -(2**63)
 
@@ -85,8 +81,7 @@ def _coerce_int(value: Any) -> int | None:
     a delta.  Non-integral floats (``12.9``, ``-1.5``) are rejected too:
     ``int()`` truncates toward zero and would store a wrong byte_delta (``12``
     for ``12.9``, or ``0`` after clamping a truncated ``-1``).  A value outside
-    the signed 64-bit range the retired SQLite writer enforced (see
-    :data:`_SQLITE_INT_MAX`) is out of range for every field it feeds.
+    the signed 64-bit range is out of range for every field it feeds.
     Underscore and non-ASCII digit spellings are rejected too: ``int()``
     reads ``1_0`` as ten and any Unicode decimal digit as its value, which
     is what :func:`rebrew.utils.parse_int_literal` refuses, so a string
@@ -140,14 +135,9 @@ def positive_int_or(value: Any, default: int) -> int:
 
 
 def _as_finite_float(value: Any) -> float | None:
-    """Read a stored cell as a finite float, or ``None`` when it is not one.
+    """Read a finite float from a coverage value, or None on invalid input.
 
-    The one reader every numeric column shares: SQLite hands back ``int``,
-    ``float`` or the text a hand-edited document wrote, and ``bool`` reads as
-    1/0 unless refused here.  Non-finite results are rejected because
-    ``max(0.0, min(1.0, nan))`` returns ``1.0`` on Python 3.13+ (unordered
-    comparison keeps the finite bound), which would store a perfect score
-    for a corrupt value.
+    Reject booleans and non-finite values before any score is clamped.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -236,7 +226,7 @@ KNOWN_CELL_STATES: frozenset[str] = (
 )
 
 
-#: One normalized ``cells`` insert row:
+#: Positional cell row returned by the normalizer:
 #: ``(target, section_name, start, end, span, state, functions_json, label, parent)``.
 _CellRow = tuple[str, str, int, int, int, str, str, str | None, str | None]
 
@@ -257,7 +247,7 @@ def _canonical_cell_state(value: Any) -> str | None:
 
 
 def normalize_cell_row(target_name: str, sec_name: str, cell: dict[str, Any]) -> _CellRow:
-    """Return a DB-safe cell row from generated coverage JSON."""
+    """Normalize one cell row from generated coverage data."""
     start = max(0, parse_int(cell.get("start"), 0))
     end = max(start, parse_int(cell.get("end"), start))
     span = max(1, parse_int(cell.get("span"), 1))
@@ -294,14 +284,7 @@ def dedupe_cell_rows(
     target_name: str,
     sec_name: str,
 ) -> list[_CellRow]:
-    """Collapse rows that share ``start`` after normalization.
-
-    ``cells`` is keyed ``PRIMARY KEY (target, section_name, start)``.  Hand-
-    edited JSON (or a negative ``start`` clamped to 0 next to a real
-    ``start: 0`` cell) would otherwise abort the whole rebuild.  Last row wins
-    so a later real cell overrides a clamped collision; results are sorted by
-    ``start`` for stable inserts.
-    """
+    """Keep the last cell at each normalized start, in ascending start order."""
     if len(rows) < 2:
         return rows
     by_start: dict[int, _CellRow] = {}
@@ -323,12 +306,7 @@ def dedupe_cell_rows(
 def dedupe_by_va(
     rows: list[tuple[Any, ...]], *, target_name: str, table: str
 ) -> list[tuple[Any, ...]]:
-    """Collapse rows sharing ``va`` (index 1) so the ``(target, va)`` PK holds.
-
-    Two JSON keys can spell one VA (``"0x401000"`` and ``"4198400"``, or a bad
-    key recovered from ``vaStart``); inserting both would abort the whole
-    rebuild.  Last row wins, matching :func:`dedupe_cell_rows`.
-    """
+    """Keep the last row at each normalized VA, stored at index 1."""
     by_va = {row[1]: row for row in rows}
     dropped = len(rows) - len(by_va)
     if dropped:
@@ -359,10 +337,7 @@ def load_coverage_datasets(
 
     base_cfg = load_config(root_dir)
     targets = [target] if target else (base_cfg.all_targets or [base_cfg.target_name])
-    # A target repeated in all_targets would be built twice, and the second
-    # pass aborts the whole rebuild on the (target, key) and (target, name)
-    # primary keys.  Build it once, in first-seen order, rather than losing
-    # every target to one repeat.
+    # Generate each target once, in first-seen order.
     if len(set(targets)) != len(targets):
         log.warning(
             "build_db: duplicate target(s) in all_targets: %s; building each once",
@@ -396,9 +371,7 @@ def write_coverage(
     from rebrew.coverage.toml import write_coverage_toml
 
     written = write_coverage_toml(root_dir, output_dir, target=target, json_output=json_output)
-    # The filename IS the target name (coverage_toml resolves one from the
-    # other in both directions), so the stem is the only place a caller of the
-    # writer can read back which datasets it wrote.
+    # coverage.toml derives each dataset's filename from its target name.
     targets = [path.stem.removeprefix("coverage-") for path in written]
     if json_output:
         json_print(

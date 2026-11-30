@@ -1,15 +1,5 @@
-# yamllint rules for the tracked YAML (CI workflows, .pre-commit-config.yaml,
-# docs/dashboard-api.yaml).  Syntax alone is already gated by the pre-commit
-# `check-yaml` hook; this config adds the defect classes that parse as valid
-# YAML but break a run: a tab indent, a trailing space, a duplicate key, a
-# step whose `run:` block is malformed.
-#
-# Every setting below matches a convention the tracked files already follow.
-# Raise a threshold only after the tree passes it, and record why here.
-#
-# The hook runs with --strict, so a warning fails like an error.  The one
-# file that cannot pass is excluded below rather than demoting the severity
-# for the whole tree.
+# Apply formatting and duplicate-key checks after the check-yaml syntax gate.
+# The hook uses --strict, so warnings also fail the check.
 extends: default
 
 ignore: |
@@ -31,8 +21,7 @@ rules:
     allowed-values: ["true", "false", "on"]
     check-keys: false
 
-  # Longest tracked line is 119 characters; 120 leaves headroom without
-  # exempting a run of unreadable single-line shell in a `run:` block.
+  # Limit YAML lines to 120 columns, with exceptions for unbreakable content.
   line-length:
     max: 120
     allow-non-breakable-words: true

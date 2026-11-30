@@ -67,7 +67,7 @@ def _coerce(key: str, value: Any) -> Any:
     if key in _JSON_FIELDS and not isinstance(value, dict):
         raise MetadataValidationError(f"{key} must be a table, got {value!r}")
     if key == "globals":
-        # Store accepts list | str (metadata._FIELD_TYPES); SourceBinding merge
+        # Store accepts list | str (rebrew.metadata.functions.METADATA_FIELD_TYPES); SourceBinding merge
         # turns lists into globals_list.  Normalize to the comma-string form
         # so set_binding_field idempotency compares like-for-like.
         if isinstance(value, list):

@@ -1,13 +1,9 @@
 """Property-based fuzz tests for the matcher object-symbol dispatch.
 
-``matcher.parsers.parse_obj_symbol_bytes`` / ``list_obj_symbols`` are the
-highest-risk untrusted-input surface with no prior fuzz harness: they sniff
-magic bytes (COFF / ELF / Mach-O / OMF) and hand the file to LIEF.  Every
-sibling parser already had a Hypothesis harness (OMF, DFM, NE, LZEXE, PE,
-archives) — this dispatcher had none.  The harness below is also the
-libFuzzer/Atheris target body (see ``tests/fuzz_obj_symbol.py``): when Atheris
-is installed it drives the same ``_run`` over mutated inputs with native
-coverage guidance; Hypothesis drives it here in CI.
+``matcher.parsers.parse_obj_symbol_bytes`` and ``list_obj_symbols`` route
+objects by format (COFF, ELF, Mach-O, or OMF). Hypothesis and the Atheris
+target in ``tests/fuzz_obj_symbol.py`` share the same ``_run`` for checking
+malformed inputs and the shape of successful results.
 """
 
 from __future__ import annotations

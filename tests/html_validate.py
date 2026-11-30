@@ -1,17 +1,8 @@
-"""Shared helper: W3C Nu validation of the generated HTML surfaces.
+"""Validate the dashboard shell and generated reports with W3C Nu.
 
-The dashboard shell and the report pages are read by a screen reader, which
-parses the same tree the browser does.  Invalid nesting is therefore not
-cosmetic: a misnested table, a stray attribute or an unclosed element changes
-the accessibility tree, and no assertion on the source string can see it.  The
-strings are correct-looking by construction here, so the check has to come
-from a real parser — ``vnu`` is the offline validator the project rules name.
-
-``vnu`` is a jar, not a declared dependency, so callers skip when it is not on
-PATH, the way the dashboard interaction tests skip without node.
-
-Imports from a tests/ file work because pytest inserts the test directory
-into ``sys.path``.
+Invalid nesting can change the document tree browsers expose to assistive
+technology.
+Tests skip when the ``vnu`` launcher is absent from PATH.
 """
 
 from __future__ import annotations
@@ -51,9 +42,7 @@ def assert_valid(paths: Sequence[Path]) -> None:
         check=False,
     )
     report = result.stdout + result.stderr
-    # ``--format text`` prints one finding per block, headed ``Error:`` or
-    # ``Warning:``.  Only errors set the exit status, so the warning pass is
-    # what keeps deprecated and borderline constructs from piling up.
+    # The text formatter emits both block headings and file-prefixed diagnostics.
     findings = [
         line
         for line in report.splitlines()

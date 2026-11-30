@@ -1,6 +1,6 @@
-"""Tests for compiler/compile.py _extract_and_compare — the post-compile compare stage.
+"""Tests for the post-compile comparison in rebrew.compiler.compile._extract_and_compare.
 
-_exctract_and_compare is the shared compile→extract→compare pipeline used by
+_extract_and_compare is the shared compile→extract→compare pipeline used by
 rebrew test / verify / diff.  These tests exercise the truncation,
 classification and error-labeling logic with a monkeypatched
 parse_obj_symbol_and_relocs — no MSVC/Wine required.

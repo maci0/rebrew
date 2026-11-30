@@ -1,11 +1,11 @@
-# Codegen Hints (MSVC6 Flag Direction + Unreproducible Patterns)
+# MSVC6 codegen hints
 
 Load this only when picking flags by hand or deciding a blocker is cheaper than more GA.
 
 ## Read the codegen before sweeping
 
-Validated on a fresh MSVC6 C++ project. Try `/O2` or `/O1` manually first when the
-target's instruction choices reveal the original optimization level:
+These observations came from an MSVC6 C++ project. Try `/O2` or `/O1` by hand
+when the target shows one of these instruction patterns:
 
 - `mov eax, [mem]` + `push eax` (or first global load into ECX/EDX instead of EAX) → **/O2-style**; `/O1` would emit `push [mem]` or `mov eax`.
 - `push dword ptr [mem]`, `inc word ptr [mem]` (direct memory inc) → **/O1**.
@@ -21,17 +21,22 @@ target's instruction choices reveal the original optimization level:
 - **`test ax, imm16` / `and al, imm8` on a 32-bit field**: MSVC6 mask-size optimization; try `unsigned short` field types before giving up.
 - **Param-slot spills**: `mov [esp+X], al` then reload + `and eax, 0xff`: parameter reassignment or MSVC reusing a dead param slot for an out-local.
 
+For direct-memory increments such as `inc word ptr [abs]`, try a named global.
+A raw address cast can generate a load, increment, and store. Compare the object
+with `rebrew test` and verify the raw link when checking for linked EXACT.
+
 When the manual flag guess lands within a few bytes, remaining diffs are usually expression shape (member in a local vs re-read global, control-flow placement); iterate those before the GA.
 
-## Known unreproducible codegen
+## Patterns that resisted the tested C forms
 
-Document a blocker instead of burning attempts (validated across smygb.exe + e2e_32.exe):
+These observations came from MSVC6 x86 targets, including `smygb.exe` and
+`e2e_32.exe`. Use them to guide experiments and document a blocker when the
+tested forms still differ from the reference.
 
 - CRT assembly: `strlen`/`strcpy` word-at-a-time (`0x7efefeff`), `strrchr` (repne scasb + `std`), `_chkstk` probe loop, `_aulldiv`/`_aullrem`. MSVC6 *calls* the library from C, so inline forms are asm.
 - SEH prologues (`push -1; push handler; …; mov reg, fs:[0]`) and RtlUnwind helpers: compiler-generated.
 - Caller-ebp helpers: `mov reg, [ebp+8]` with no own frame + `ret 4`.
-- Direct-memory increments `inc word/dword ptr [abs]` from a cast-deref: MSVC6 always emits load-inc-store for `(*(T*)0xADDR)++`; needs a declared global, which can't be byte-matched.
-- HeapCreate-style arg push order vs MSVC6's `cmp/sete/push` shape: unreproducible from C.
+- HeapCreate-style argument push order: the tested C forms produced MSVC6's `cmp/sete/push` sequence instead of the observed order.
 - `memset` intrinsic expansion variant: build-specific.
 - Register-scheduling class: first-global load register, callee-saved cache vs stack reload, `movzx` vs `xor;mov al`, `and`-before-`sar` ordering, branch layout, frame elimination. Try 2–3 C formulations, then document.
 
@@ -43,7 +48,7 @@ For each: write the STUB `.c` (SIZE from the function list) and
 | Component | Weight | Measures |
 |-----------|--------|----------|
 | Length penalty | 3.0 | `abs(candidate_size - target_size)` |
-| Weighted byte similarity | 1000.0 | Position-weighted, prologue 3x |
-| Relocation-aware similarity | 500.0 | After masking relocatable fields |
-| Mnemonic similarity | 200.0 | Via capstone disassembly |
+| Weighted byte differences | 1000.0 | Position-weighted, prologue 3x |
+| Relocation-normalized byte differences | 500.0 | After masking relocatable fields |
+| Mnemonic differences | 200.0 | Via capstone disassembly |
 | Prologue bonus | -100.0 | If first 20 bytes match |

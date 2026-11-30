@@ -17,8 +17,6 @@ from rebrew.utils import console as utils_console
 
 
 class TestExtractBytes:
-    """Tests for extract_bytes_at_va() behind the extract tooling."""
-
     def _make_binary_info(
         self, data: bytes, tmp_path: Path, va_start: int = 0x10001000
     ) -> BinaryInfo:
@@ -42,14 +40,12 @@ class TestExtractBytes:
         return bi
 
     def test_basic_extraction(self, tmp_path: Path) -> None:
-        """Extracts bytes at the given VA."""
         data = b"\x55\x8b\xec\x83\xec\x08\xc3"
         bi = self._make_binary_info(data, tmp_path)
         result = extract_bytes_at_va(bi, 0x10001000, 4)
         assert result == b"\x55\x8b\xec\x83"
 
     def test_full_size(self, tmp_path: Path) -> None:
-        """Extracts full function bytes."""
         data = b"\x55\x8b\xec\xc3"
         bi = self._make_binary_info(data, tmp_path)
         result = extract_bytes_at_va(bi, 0x10001000, len(data))
@@ -154,7 +150,7 @@ class TestDetectReversedVas:
         assert 0x10002000 in result
 
     def test_skips_data_markers(self, tmp_path: Path) -> None:
-        """DATA and GLOBAL markers are excluded from the result set."""
+        """Data bindings are excluded from the result set."""
         src = tmp_path / "data.c"
         write_source(
             src,
@@ -171,10 +167,11 @@ class TestDetectReversedVas:
         assert 0x10005000 not in result
 
     def test_stub_marker_not_reversed(self, tmp_path: Path) -> None:
-        """A bare `// STUB:` pre-skeleton placeholder is not a reversed
-        function — it stays an extract candidate.  Regression: stub-heavy
-        projects (win2k-*, test_*) reported zero extract candidates even
-        though every function was an unreversed pre-skeleton."""
+        """A binding with kind STUB stays eligible for extraction.
+
+        Counting placeholders as reversed hid every candidate in projects
+        populated entirely with pre-skeletons.
+        """
         src = tmp_path / "stub.c"
         write_source(
             src,
@@ -185,9 +182,7 @@ class TestDetectReversedVas:
         assert detect_reversed_vas(tmp_path) == set()
 
     def test_function_marker_stub_status_still_reversed(self, tmp_path: Path) -> None:
-        """A `// FUNCTION:` file whose metadata STATUS is STUB is a real
-        (incomplete) attempt and stays reversed — only the bare STUB marker
-        form is a pre-skeleton."""
+        """A sized FUNCTION binding without an explicit status counts as reversed."""
         src = tmp_path / "func.c"
         write_source(
             src,

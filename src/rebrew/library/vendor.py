@@ -20,7 +20,7 @@ lazy from rebrew.utils import atomic_write_bytes, run_process_group
 #: Bounded wait for the ``patch`` subprocess: without it a hung ``patch`` (e.g.
 #: waiting on stdin despite ``--batch``, or a wedged filesystem) hangs the
 #: whole vendor sync indefinitely.  Sibling subprocess calls in this codebase
-#: use 30–60 s bounds (``pdb_info._run_pdbutil`` 30 s, ``matcher.parsers``
+#: use 30–60 s bounds (``rebrew.formats.pdb._run_pdbutil`` 30 s, ``matcher.parsers``
 #: objconv 60 s); a patch application is smaller work, so 60 s is generous.
 _PATCH_TIMEOUT_S = 60
 

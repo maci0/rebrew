@@ -158,9 +158,8 @@ def collect(
             detail = "; ".join(f"{n} = '{f}'" for n, f in seen)
             problems.append(f"{src.relative_to(cfg.root)}: {detail}")
             continue
-        # Defines are NOT emitted: the ones in this project's metadata are the
-        # naked-reconstruction guard, which the shipped build must not compile.
-        # Dropping is made visible rather than silent.
+        # Drop and report per-function flag defines. The selected target's
+        # configured defines are emitted separately as COMPILE_DEFINITIONS.
         dropped = set().union(*(_defines(f) for _, f in seen))
         if dropped:
             notes.append(

@@ -1,14 +1,9 @@
-"""link-order — enforce VA-ordered sources into CMakeLists.txt SOURCES.
+"""Preview, check, or apply VA order to the CMake source list.
 
-``rebrew build order-sources`` prints the VA link order; this command writes that
-order into the project's ``CMakeLists.txt`` so the link actually builds TUs
-in position-aligned order, and ``--check`` gates drift in CI.
-
-The ``set(SOURCES ...)`` block wins when present, else the first
-``add_library``/``add_executable`` file list with source entries.  Only the
-source entries inside the block are replaced in place — the target name,
-keywords (``STATIC``, ``WIN32``, ...), generator expressions, quoting, and
-every line outside the entries are preserved verbatim.
+The default prints the ordered paths. Use ``--apply`` to rewrite the source
+list in ``CMakeLists.txt`` or ``--check`` to fail when it is out of order.
+The command prefers ``set(SOURCES ...)``, then uses the first
+``add_library`` or ``add_executable`` list with source entries.
 
 Usage:
     rebrew build link-order [--apply] [--dry-run] [--check] [--json]
@@ -34,7 +29,8 @@ _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  rebrew build link-order --check  # Fail if CMakeLists.txt drifts (CI gate)\n\n"
     "  rebrew build link-order --dry-run  # Show the reordering, write nothing\n\n"
-    "  rebrew build link-order --apply  # Rewrite CMakeLists.txt in VA order\n"
+    "  rebrew build link-order --apply  # Rewrite CMakeLists.txt in VA order\n\n"
+    "By default, print the ordered paths. Use --apply to rewrite the CMake source list."
 )
 
 
@@ -421,7 +417,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Enforce the VA link order into CMakeLists.txt SOURCES (preview by default)."""
+    """Preview, check, or apply VA order to the CMake source list."""
     if check and apply:
         error_exit("--check cannot be combined with --apply", json_mode=json_output)
     cfg = require_config(target=target, json_mode=json_output)

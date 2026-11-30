@@ -16,7 +16,7 @@ pin what a caller may rely on:
   different number;
 * the base rules hold: a ``0x`` prefix is hex in both parsers, ``010`` is
   ten for :func:`parse_int_literal` and eight for
-  :func:`parse_c_integer_literal``, and a ``u``/``l`` suffix is inert.
+  :func:`parse_c_integer_literal`, and a ``u``/``l`` suffix is inert.
 """
 
 from __future__ import annotations
@@ -224,7 +224,7 @@ class TestParseCIntegerLiteral:
     @given(digits=st.text(alphabet="89", min_size=1, max_size=8))
     @settings(max_examples=200)
     def test_non_octal_leading_zero_falls_back_to_decimal(self, digits: str) -> None:
-        """``08`` is the padded decimal, the value C's own bound would take."""
+        """``08`` is the padded decimal, Rebrew's fallback for invalid octal."""
         assert parse_c_integer_literal("0" + digits) == int(digits)
 
     @given(digits=_HEX_DIGITS, sign=_SIGN, suffix=_SUFFIX)

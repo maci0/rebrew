@@ -1,9 +1,8 @@
 """Layout-package header facts (layout_meta.read_layout_header) — LIEF-free.
 
-The committed ``layout/<target>/rebrew-layout.toml`` answers
-image_base/text_va/text_size for status/lint/config without importing
-LIEF (~0.11 s per command).  Freshness is the contract: a layout older
-than the binary must fall back to a real parse, never serve stale VAs.
+The committed ``layout/<target>/rebrew-layout.toml`` provides the image base
+and text range to status, lint, and config without importing LIEF. A binary
+newer than the layout is parsed directly.
 """
 
 lazy from pathlib import Path

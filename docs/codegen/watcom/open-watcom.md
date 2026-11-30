@@ -23,11 +23,10 @@ fixture.
 - **Register convention**: the first args arrive in `eax/edx` (and
   `ebx/ecx`), not on the stack; `loop_const_store` starts
   `push ebx; push ecx; mov ebx,eax; mov ecx,edx`.
-- **`ret N` callee cleanup for FP-arg functions**: the unique
-  Watcom trait: `double fdiv(double)` ends `ret 8` (`c2 08 00`),
+- **`ret N` callee cleanup for FP-arg functions**: `double fdiv(double)` ends `ret 8` (`c2 08 00`),
   `float fmul3(float)` ends `ret 4` (`c2 04 00`); the callee pops
   its own args, where MSVC cdecl emits plain `ret` and leaves cleanup
-  to the caller.
+  to the caller. Delphi 1.0 also uses callee cleanup for FP args.
 
 ## Integer division
 
@@ -84,8 +83,6 @@ fixture.
 
 ## 100% unique to this version (family level)
 
-- **`ret N` callee cleanup** (`c2 04 00`/`c2 08 00`): verified:
-  no other compiler in this set cleans FP args in the callee.
 - **`push ecx; push edx` prologue saves** (`51 52`): verified:
   absent in every MSVC/Borland/GCC object probed.
 - **`__CHK` stack probe**: verified in the OMF fixture.
@@ -174,11 +171,9 @@ entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
 
 - **Probe17 conventions (A2/A8)**: 16-bit `wcc` `__fastcall` = **`ax,dx,bx` (3 register args, 4th on the stack)**; AF table 5's "4 registers" claim is NOT reproduced by Open Watcom 2.0 (may be commercial-10.x-specific); struct returns use **PSI** (`lea si,[bp-6]` + `movsw` copy, ptr in SI).  See RULES.md A2/A8.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (Watcom)**: 16-bit `wcc` compiles with `-I/tmp/cur_wc/h`; 32-bit object resists symbol listing (raw fold).  See RULES.md E14.
+- **Probe22 (Watcom)**: 16-bit `wcc` compiles with `-I<watcom>/h`; 32-bit object resists symbol listing (raw fold).  See RULES.md E14.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)
@@ -191,23 +186,11 @@ entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
 - **Probe24 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md C29.
 
 
-## Probe25: Finding 44 primitives (round 22)
+## Probes 25–28: verification results
 
 - **Probe25 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md C30.
-
-
-## Probe26: Finding 45 early-return placement (round 23)
-
 - **Probe26 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md F25.
-
-
-## Probe27: Findings 46-50 primitives (round 24)
-
 - **Probe27 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md F25.
-
-
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
-
 - **Probe28 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md D10.
 
 ## Probe26-r: commercial Watcom 10.5 (fleet-gap round)
@@ -241,17 +224,6 @@ Key findings:
   `binw/wcc.exe` in this tarball (recorded; the 16-bit line needs the
   other release tarballs).
 
-## Verification
-
-Probe via `rebrew/watcom:2.0-win32` (wcc386 entrypoint) `-fo=` `-zq`
-`-otexan` / `-oneatx` (`watcom_O1.o`, `out3/watcomotexan.o`,
-`out3/watcomoneatx.o`; byte-identical); probe3 (`out3/watcomotexan.o`)
-for the 13-divisor table, `__I8*` helpers and `ldadd`; probe4
-(`out4/watcom.o`) for the `__CHP` FP-conversion helper; **16-bit `wcc`
-probed via the image's `/opt/watcom/binl/wcc`** (`out4/wcc16_p3.o`;
-`push bx; push dx; div bx` saves); fixture `tests/fixtures/tg_watcom.o`
-(`push 4; call __CHK`).  Disassembly via
-objconv (OMF-386).
 ## Probe29: round-29 markers (Watcom 2.0, 32-bit + 16-bit)
 
 - **Watcom 2.0 keeps real `idiv` for every new divisor** (`51 52 b9 07
@@ -264,9 +236,24 @@ objconv (OMF-386).
   byte combines (`52 0f b6 50 01 c1 e2 08`).  The 16-bit wcc forms
   (stack-arg `50 b8 N e8 …` staging) are distinct corpus rows.  See
   RULES.md C2/D16.
+
 ## Probe30: round-30 markers (Watcom 2.0)
 
 - **Watcom 2.0 real-idiv for every new divisor** (the `51 52 b9 N 99
   f7 f9 5a 59` push-staging signature), lea-based muls, `movzx`-heavy
   byte handling, `ret 8` FP self-cleanup; 64-bit via `__I8` helpers.
   See RULES.md C2.
+
+## Verification
+
+Probe via `rebrew/watcom:2.0-win32` (wcc386 entrypoint) `-fo=` `-zq`
+`-otexan` / `-oneatx` (`watcom_O1.o`, `out3/watcomotexan.o`,
+`out3/watcomoneatx.o`; byte-identical); probe3 (`out3/watcomotexan.o`)
+for the 13-divisor table, `__I8*` helpers and `ldadd`; probe4
+(`out4/watcom.o`) for the `__CHP` FP-conversion helper; **16-bit `wcc`
+probed via the image's `/opt/watcom/binl/wcc`** (`out4/wcc16_p3.o`;
+`push bx; push dx; div bx` saves); fixture `tests/fixtures/tg_watcom.o`
+(`push 4; call __CHK`).  Disassembly via
+objconv (OMF-386).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

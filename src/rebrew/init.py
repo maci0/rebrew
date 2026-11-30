@@ -189,10 +189,9 @@ def _guess_compiler_profile(tc: ToolchainInfo, binary: Path | None) -> str | Non
 def _detect_binary_format(path: Path) -> tuple[str, str] | None:
     """Detect ``(format, arch)`` from a binary already placed in original/.
 
-    Uses the shared LIEF-based ``detect_format_and_arch`` (PE/ELF/Mach-O)
-    plus the native NE loader for 16-bit Windows targets.  Returns ``None``
-    when the format cannot be determined (the caller then keeps the profile
-    defaults).
+    The shared detector handles PE, ELF, Mach-O, NE, and MZ. The explicit
+    NE/MZ probes provide a fallback. Return ``None`` to keep profile defaults
+    when the binary format is unknown.
     """
     from rebrew.formats.binary_loader import detect_format_and_arch, is_mz, is_ne
 
@@ -202,7 +201,7 @@ def _detect_binary_format(path: Path) -> tuple[str, str] | None:
             return fmt, arch
     except Exception:
         logger.debug("PE/ELF/Mach-O detection failed for %s", path, exc_info=True)
-    # not PE/ELF/Mach-O — try NE next
+    # Fall back to the direct NE and MZ probes.
     try:
         if is_ne(path):
             return "ne", "x86_16"
@@ -477,9 +476,9 @@ def _link_toolchain(
     master: Path,
     json_output: bool,
 ) -> Path | None:
-    """Symlink the profile's toolchain into ``tools/`` from a master dir.
+    """Link the profile's toolchain into ``toolchain/`` from a shared installation.
 
-    The profile's ``compiler.command`` references ``tools/<name>/...``
+    The profile's ``compiler.command`` references ``toolchain/<rel>/...``
     relative to the project root; one symlink makes that resolve to the
     master installation (e.g. ``~/zine/tools``).  Returns the linked path,
     or None when the profile has no vendored toolchain dir.
@@ -1129,7 +1128,7 @@ def main(
         None,
         "--link-tools-from",
         help=(
-            "Master toolchain directory to symlink tools/<profile> from (e.g. /opt/toolchains). Skips profiles with no host tree to link (GCC, MinGW, and Clang run inside their Docker images)"
+            "Shared installation to link into toolchain/. Applies to profiles with a known toolchain directory."
         ),
     ),
     refresh_agents: bool = typer.Option(

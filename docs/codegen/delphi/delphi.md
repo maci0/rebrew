@@ -88,9 +88,8 @@ plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
 - **`longmul` (LongInt multiply)**: a single **far call to the RTL
   helper**: `lcall 0,0xffff` (the `@LDmul` runtime entry), operands in
   register pairs `ax:dx` (a) and `cx:bx` (b), 32-bit result back in
-  `ax:dx`, `leave; ret 8`.  NOT inlined: Delphi 1.0 delegates
-  32×32→64 multiply to the RTL (contrast: `longadd` above is inlined
-  as `add; adc`).  Verified in probe3.dpr (`probe3.EXE` seg0 @ 0xb6).
+  `ax:dx`, `leave; ret 8`. Delphi delegates this LongInt multiplication
+  to the RTL and inlines `longadd` above as `add; adc`.  Verified in probe3.dpr (`probe3.EXE` seg0 @ 0xb6).
 
 ## RTL / startup (segment 1)
 
@@ -162,42 +161,25 @@ plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
 
 - **Probe17 verified-negative**: the C-convention triggers (fastcall, varargs) have no Delphi 1.0 Pascal counterpart; no new marker; corpus pointer.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
+## Probes 22–28: applicability
 
-## Probe22: guild-rule verification (round 19)
+These C probes have no Delphi 1.0 Pascal counterpart. Probe22 had no
+Pascal source.
 
-- **Probe22**: not applicable (Pascal; no probe22 source).
+## Probe29: round-29 markers (Delphi 1.0)
 
+- First probe29 Pascal build (`delphi29/probe29.dpr`, via
+  `rebrew/delphi:1.0-win16`): integer div/mod, abs, min/max, FP
+  neg/×2, bitfield; NE user-segment row folded (fn_0000, `55 89 e5`
+  push-bp frames + the `9a` far-call staging).  Delphi 1.0 16-bit
+  LongInt codegen keeps the documented 16-bit style; the corpus
+  delphi rows stay heuristic (ret-boundary split).
 
-## Probe23: Findings 23-36 shapes (round 20)
+## Probe30: round-30 markers (Delphi 1.0)
 
-- **Probe23**: not applicable (Pascal).
-
-
-## Probe24: Findings 37-43 primitives (round 21)
-
-- **Probe24**: not applicable (Pascal).
-
-
-## Probe25: Finding 44 primitives (round 22)
-
-- **Probe25**: not applicable (Pascal).
-
-
-## Probe26: Finding 45 early-return placement (round 23)
-
-- **Probe26**: not applicable (Pascal).
-
-
-## Probe27: Findings 46-50 primitives (round 24)
-
-- **Probe27**: not applicable (Pascal).
-
-
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
-
-- **Probe28**: not applicable (Pascal).
-
+- probe30.dpr built (div3/div5, mod7, mul7, g_inc, bf1_get): NE
+  user-segment row folded; 16-bit LongInt codegen keeps the push-bp
+  frames + real idiv.
 
 ## Verification
 
@@ -208,16 +190,4 @@ The five user functions were located by their `push bp; mov bp,sp`
 prologues without the RTL's `push ds`; `begin..end` references retain
 them (unreferenced functions are dead-stripped by the linker).
 
-## Probe29: round-29 markers (Delphi 1.0)
-
-- First probe29 Pascal build (`delphi29/probe29.dpr`, via
-  `rebrew/delphi:1.0-win16`): integer div/mod, abs, min/max, FP
-  neg/×2, bitfield; NE user-segment row folded (fn_0000, `55 89 e5`
-  push-bp frames + the `9a` far-call staging).  Delphi 1.0 16-bit
-  LongInt codegen keeps the documented 16-bit style; the corpus
-  delphi rows stay heuristic (ret-boundary split).
-## Probe30: round-30 markers (Delphi 1.0)
-
-- probe30.dpr built (div3/div5, mod7, mul7, g_inc, bf1_get): NE
-  user-segment row folded; 16-bit LongInt codegen keeps the push-bp
-  frames + real idiv.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

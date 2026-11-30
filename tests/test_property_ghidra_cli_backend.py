@@ -4,10 +4,8 @@
 sync: it turns each op dict into a subprocess argv and runs it.  The op list
 normally comes from ``rebrew.ghidra.commands`` in-tree, but the function is
 public -- a library consumer drives it with ops it built itself -- so ``tool``
-and ``args`` are untrusted values, not a closed schema.  Nothing pinned that:
-``args`` was read with a bare ``op.get("args", {}).get(...)``, so a ``None``,
-a list, a string or a number in that slot raised ``AttributeError`` out of a
-loop whose whole job is to count failures and carry on.
+and ``args`` can be malformed. A nonmapping ``args`` previously raised
+``AttributeError`` and interrupted the loop that counts rejected operations.
 
 The harnesses draw op dicts over every JSON value and assert:
 

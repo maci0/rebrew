@@ -1,4 +1,4 @@
-"""Tests for rebrew-cfg (programmatic config editor)."""
+"""Tests for ``rebrew cfg`` (programmatic config editor)."""
 
 import json
 import os
@@ -668,7 +668,7 @@ class TestCLIAddRemoveTarget:
         assert "already removed" in result.output
 
     def test_add_target_json_missing_binary(self, tmp_path: Path, monkeypatch) -> None:
-        """--json missing-binary path must be pure JSON on stdout with exit 2."""
+        """A missing binary exits 2 with a JSON error envelope on stderr."""
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(
@@ -1185,7 +1185,7 @@ class TestResolveDottedKey:
 
 
 # ---------------------------------------------------------------------------
-# CLI tests for new commands
+# Config CLI tests
 # ---------------------------------------------------------------------------
 
 
@@ -1278,7 +1278,7 @@ from rebrew.config import detect_crt_sources  # noqa: E402
 
 class TestDetectCrtSources:
     def test_no_tools_dir(self, tmp_path: Path) -> None:
-        """No tools/ directory → empty result."""
+        """An absent toolchain directory yields an empty result."""
         assert detect_crt_sources(tmp_path) == {}
 
     def test_empty_tools_dir(self, tmp_path: Path) -> None:
@@ -1390,7 +1390,7 @@ class TestCLIDetectCrt:
 
 
 # ---------------------------------------------------------------------------
-# E2: add-target refuses/warns on missing binary
+# add-target handling of missing binaries
 # ---------------------------------------------------------------------------
 
 
@@ -1444,7 +1444,7 @@ class TestCLIAddTargetMissingBinary:
 
 
 # ---------------------------------------------------------------------------
-# E3: set-compiler shortcut
+# set-compiler
 # ---------------------------------------------------------------------------
 
 

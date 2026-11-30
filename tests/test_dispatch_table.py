@@ -1,4 +1,4 @@
-"""Tests for rebrew.matching.cli near-miss NEAR_MATCHING mode and rebrew.data.cli dispatch table detection."""
+"""Tests for near-miss selection in rebrew.matching.batch and dispatch scanning in rebrew.data.scan."""
 
 import re
 import struct
@@ -29,7 +29,7 @@ def _make_c(d, name, va, status, blocker="", skip=False) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Tests for rebrew.matching.cli near-miss mode (#6)
+# Near-miss selection
 # ---------------------------------------------------------------------------
 
 
@@ -59,7 +59,7 @@ class TestFindNearMiss:
 
 
 # ---------------------------------------------------------------------------
-# Tests for data.py dispatch table detection (#13)
+# Dispatch table detection
 # ---------------------------------------------------------------------------
 
 

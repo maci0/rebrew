@@ -1,4 +1,4 @@
-"""data_annotate.py — data-row binding and header generation.
+"""Data-row binding and header generation.
 
 Binds a data row's ``file`` to the declaration that owns it, applies declared
 global types, and generates ``rebrew_globals.h`` from the data metadata and
@@ -381,8 +381,8 @@ def _source_decls_by_va(
     compiles to matching bytes, while the metadata type is a guess that can
     be wrong (e.g. ``float`` for a ``double`` constant).  Only lines carrying
     an explicit VA comment participate, so unanchored decls never leak across
-    globals.  Tree-sitter parses each declaration line; the regex fallback
-    covers spellings the grammar rejects.
+    globals. Tree-sitter parses each declaration; declarations it cannot
+    parse contribute no type.
 
     *extra_files* are scanned in addition to *src_dir* (e.g. the stub TU,
     which lives outside the reversed tree but holds real bindings).
@@ -437,10 +437,8 @@ def gen_globals_header(
 ) -> dict[str, Any]:
     """Generate rebrew_globals.h from ADDRESS-bound declarations and data metadata.
 
-    Writes ``{out_path}`` (default: ``{src_dir}/rebrew_globals.h``) with
-    ``extern`` declarations for every known global, grouped by section
-    (``.data``, ``.rdata``, ``.bss``).  Does not require Ghidra: it uses local
-    source declarations and metadata only.
+    Write extern declarations for globals with usable names and types,
+    grouped by section. Uses local declarations and metadata.
 
     Args:
         cfg: Project configuration.

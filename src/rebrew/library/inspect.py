@@ -1,4 +1,4 @@
-"""lib-inspect: list what each member of a COFF archive defines, references, and allocates.
+"""List what each member of a COFF archive defines, references, and allocates.
 
 Reproducing a link order needs facts LINK only implies.  A member is pulled
 in by the first unresolved symbol it defines, and ``/OPT:REF`` later drops its
@@ -55,7 +55,7 @@ _EPILOG = (
     "  rebrew library inspect LIBCMT.LIB --refs __imp__GetCPInfo@8\n\n"
     "  # Configured archive by name\n"
     "  rebrew library inspect KERNEL32 --defines __imp__GetCPInfo@8 --json\n\n"
-    "[dim]LIBRARY is a path, or a targets.<name>.external_libs key or spec from rebrew-project.toml; a bare spec resolves to the stock archive cached under .scratch/ (extracted from the toolchain image when missing).[/dim]"
+    "[dim]LIBRARY is a path, or a targets.<name>.external_libs key or spec from rebrew-project.toml; a bare spec resolves to the stock archive cached under .scratch/ (extracted from the toolchain image when missing or invalid).[/dim]"
 )
 
 app = typer.Typer(
@@ -204,8 +204,9 @@ def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Pat
     """A path as given, else the configured ``external_libs`` archive named *library*.
 
     A key (``LIBCMT``) or spec (``LIBCMT.lib``) selects the entry.  A spec with
-    a directory is a project-relative path; a bare spec is the stock archive
-    cached under ``.scratch/``, extracted from the toolchain image when absent.
+    a directory is absolute or relative to the project root. A bare spec uses
+    the stock archive under ``.scratch/``. A missing or invalid cache entry is
+    extracted from the toolchain image.
     """
     from rebrew.compiler.toolchain import ToolchainError
     from rebrew.library.match import ensure_stock_lib, stock_lib_valid

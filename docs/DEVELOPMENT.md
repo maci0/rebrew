@@ -39,7 +39,7 @@ must never replace the Git dependency.
    can break presence checks and path conversion.
    - Callbacks that unit tests invoke directly must guard every new option
      with `option_default(x, None)` from `rebrew.cli` (see `init.py`).
-   - Closures that re-enter a callback (e.g. `match._retest` in watch mode)
+   - Closures that re-enter a callback (e.g. `rebrew.matching.cli._retest` in watch mode)
      must forward **every** CLI param explicitly: a missing one leaks as a
      truthy `OptionInfo` instead of its default.
 3. **Console capture follows the selected stream.** The shared console from
@@ -67,7 +67,7 @@ must never replace the Git dependency.
   NOT the real metadata root (`cfg.metadata_dir`).  Always pass
   `metadata_dir=cfg.metadata_dir` explicitly (this bit `library crt-match
   --fix-source`, which created a stray rebrew-functions.toml next to the
-  header).  Same trap in `match_batch._parse_annotations`: pass cfg.metadata_dir
+  header).  Same trap in `matching/batch.py`’s `_parse_annotations`: pass cfg.metadata_dir
   through.
 - **Compile paths search the actual source file's directory first.**
   `compile_to_obj` adds `source.parent` automatically, so relative includes
@@ -149,13 +149,13 @@ published globals around every test in that module.
 - Matching helper and CLI tests can stub compile dependencies. Toolchain
   round-trip tests exercise the real compile and comparison when the required
   image is available and skip otherwise.
-- `prove.py` needs `angr` (the `prove` extra).  `make setup` (the documented
+- `src/rebrew/matching/prove.py` needs `angr` (the `prove` extra).  `make setup` (the documented
   dev install: `uv sync --locked --all-extras --group similarity`) enables the
   full prove test classes for real (the angr-gated tests in
   `tests/test_prove.py` are skipped when angr is absent).  The
   module-level `_run_simulation` is patchable so tests can inject crafted
   states and still exercise the real `_compare_state_pairs` logic.
-- The FLIRT pipeline (`flirt.py`, `gen_flirt_pat.py`) needs real `.sig`/`.pat`
+- The FLIRT pipeline (`src/rebrew/library/flirt.py`, `src/rebrew/library/gen_flirt_pat.py`) needs real `.sig`/`.pat`
   files and COFF `.lib` archives; `tests/bin_util.py` now covers the COFF
   parsing side without MSVC, and `tests/test_property_parsers.py` fuzzes the
   round-trip `.obj` extraction helpers (`_extract_string_symbols`,

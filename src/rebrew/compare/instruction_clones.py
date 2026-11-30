@@ -207,12 +207,11 @@ def find_common_runs(
     right: list[NormalizedInsn],
     min_run: int = MIN_RUN_INSTRUCTIONS,
 ) -> list[MatchRun]:
-    """Maximal common runs of normalized instructions between two streams.
+    """Ordered runs of matching normalized instructions between two streams.
 
-    Runs come from a longest-common-subsequence alignment of the normalized
-    keys, so a run is reported only where the two functions genuinely agree in
-    order.  Runs shorter than *min_run* are dropped; no agreement yields an
-    empty list (never an exception).
+    SequenceMatcher selects contiguous matching blocks of normalized keys.
+    Only blocks of at least *min_run* instructions are reported. When no
+    block qualifies, the result is empty.
 
     Raises:
         ValueError: either side exceeds :data:`MAX_SUBMATCH_INSTRUCTIONS`.

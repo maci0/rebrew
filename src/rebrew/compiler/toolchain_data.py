@@ -1,6 +1,6 @@
 """compiler/toolchain_data.py — the packaged toolchain registry and source pins.
 
-Profiles in config.py map to these by name; the runner builds the public
+Profiles in rebrew.config map to these by name; the runner builds the public
 TOOLCHAINS from BUILTIN_TOOLCHAINS plus entry-point providers and the
 project overlay.  Source pins are read from the vendored recompile-toolchains
 manifest, the one copy the images build from.
@@ -3924,7 +3924,7 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         else None,
         host_bin="bin",
         description="MSVC 9.0 SP1 (32-bit PE, C89, 15.00.30729) — docker image (wine inside)",
-        # The manifest's row's `withdrawn`, which tests/test_toolchain.py holds it to.
+        # The manifest row's `withdrawn`, which tests/test_toolchain.py holds it to.
         withdrawn=(
             "its compiler targets Itanium, not x86: `VC/bin/cl.exe` reports "
             "15.00.30729.01 for Itanium and writes IA-64 objects (COFF machine "

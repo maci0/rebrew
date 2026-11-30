@@ -1,4 +1,4 @@
-"""Tests for binary_similarity.py — whole-binary structural similarity."""
+"""Tests for rebrew.binary.similarity: whole-binary structural similarity."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path
@@ -36,18 +36,15 @@ class TestScoreMatrix:
         assert m[0][0] < 60.0
 
     def test_call_agreement_weighting(self) -> None:
-        # Same histogram, call count 1 vs 10 → ratio 0.1 → 20% of 10 points lost.
+        # The 1:10 call ratio earns 2 of the 20 call-agreement points.
         a = _sig(MOV_RET, calls=1, branches=2)
         b = _sig(MOV_RET, calls=10, branches=2)
         m = score_matrix([a], [b])
         assert m[0][0] == 0.6 * 100.0 + 0.2 * (1 / 10) * 100.0 + 0.2 * 100.0
 
     def test_score_keeps_precision_below_the_bucket_edges(self) -> None:
-        # A true 94.96 must not round up to 95.0 and land in
-        # ">= 95 (near-identical)": the aggregate buckets cut on the score.
-        # 60 (identical histogram) + 0.2*0.749 (call agreement) + 20
-        # (identical branches) = 94.98, which rounds up to 95.0 and would
-        # report as ">= 95 (near-identical)".
+        # The aggregate must classify 60 + 20 * 0.749 + 20 = 94.98 using
+        # the unrounded score. Rounding to 95.0 would place it in the top bucket.
         m = score_matrix(
             [_sig(MOV_RET, calls=749, branches=1000)], [_sig(MOV_RET, calls=1000, branches=1000)]
         )

@@ -1,4 +1,4 @@
-"""Tests for c_parser.py — tree-sitter C parsing helpers."""
+"""Tests for rebrew.c_syntax.parser: tree-sitter C parsing helpers."""
 
 from typing import Any, ClassVar
 
@@ -238,6 +238,30 @@ class TestFindFunctionDefinitions:
 
 
 class TestFindExternFunctionNames:
+    def test_large_function_body_leaves_extern_work_bounded(self) -> None:
+        """Keep Python traversal proportional to the declarations of interest."""
+        from cProfile import Profile
+
+        expression = "+".join(["1"] * 512)
+        source = (
+            '/* café: extern int bogus(void); */ const char *s = "extern";\n'
+            "extern int first(void), second(void);\n"
+            f"int body(void) {{ extern int local(void); return {expression}; }}\n"
+            "int value = ({ extern int nested(void); 1; });\n"
+            "extern int last(void);\n"
+        )
+        expected = ["first", "local", "last"]
+        assert find_extern_function_names(source) == expected
+        profile = Profile()
+        assert profile.runcall(find_extern_function_names, source) == expected
+        parser_file = find_extern_function_names.__code__.co_filename
+        calls = sum(
+            entry.callcount
+            for entry in profile.getstats()
+            if getattr(entry.code, "co_filename", None) == parser_file
+        )
+        assert calls <= 100
+
     def test_simple_extern(self) -> None:
         names = find_extern_function_names("extern int printf(const char *fmt, ...);")
         assert "printf" in names
@@ -865,6 +889,7 @@ def test_function_signatures_walk_each_source_once(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(parser, "_function_trees", counted)
     parser.function_signatures(source).clear()
     assert parser.function_signatures(source) == {"sig_once": "int sig_once(int a)"}
+    assert parser.find_c_function_definitions(source) == [("sig_once", 1)]
     assert calls == [source]
 
 

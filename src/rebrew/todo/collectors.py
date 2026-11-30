@@ -214,10 +214,7 @@ def collect_active_functions(
         if status == "SKIP":
             continue
 
-        # Skip finished functions — except naked reconstructions: byte-exact
-        # via a generated skeleton (`source = "naked"`) is reproduced, not
-        # decompiled, so it stays actionable until the real C body matches
-        # (ct-recomp's NAKED_REQUIRED vs PURE_C_EXACT distinction).
+        # Byte-exact assembly still needs a C reconstruction, so keep it queued.
         matched = status in MATCHED_STATUSES
         naked = matched and info.get("source") == "naked"
         if matched and not naked and status != "RELOC":
@@ -382,11 +379,8 @@ def collect_active_functions(
             cmd = f"rebrew diff 0x{va:08x}"
 
         elif blocker.startswith(GA_CEILING_PREFIX):
-            # The GA exhausted on a register-only delta — byte-exact is not
-            # reproducible from portable C, so no flag sweep / GA item helps.
-            # The prover lane needs angr: without it, there is nothing to
-            # run, so classify as improve-match with a match/near-diag
-            # command instead of routing to a prover that cannot execute.
+            # A register-only result is a candidate for symbolic verification.
+            # Without angr, keep the item in the matching queue.
             if prover_available is None:
                 prover_available = probe_angr()
             if prover_available:
@@ -507,9 +501,7 @@ def collect_prover_candidates(
             continue
         if cached and cached.delta == 0:
             continue  # Retest the contradictory verdict before offering proof.
-        # Metadata SIZE is authoritative (the real function extent — Ghidra's
-        # can be stale, e.g. 340 vs the actual 752 for GetCommandPayloadSize);
-        # prefer it so the size cap below uses the true extent.
+        # Prefer measured metadata sizes for the prover cap; discovery can undercount.
         try:
             size = int(info.get("size") or 0) or size_by_va.get(va) or 0
         except TypeError, ValueError:
@@ -517,7 +509,7 @@ def collect_prover_candidates(
         # A negative SIZE is truthy, so it survives the `or` chain above and
         # then fails `size == 0` below, which also makes est_diff negative and
         # disarms the too-far-apart gate.  Clamp to 0 so a nonsense extent is
-        # treated as the unknown it is, the way status.py / coverage/toml.py
+        # treated as the unknown it is, the way rebrew.status.collect / coverage/toml.py
         # treat it.
         size = max(size, 0)
         if size > PROVE_MAX_FUNC_BYTES or size == 0:
@@ -628,26 +620,10 @@ def collect_new_functions(
     iat_set: set[int] = set(getattr(cfg, "iat_thunks", None) or [])
     sorted_covered = sorted(covered_vas)
 
-    # `va in existing` only catches an EXACT start match, so a VA that falls
-    # *inside* an already-annotated function was recommended as new work.  That
-    # is never actionable: the enclosing function may already be EXACT, and
-    # "reverse this" would duplicate matched code.  It happens constantly
-    # because heuristic discovery emits switch arms as pseudo-functions
-    # (`case.0x1000ad61.*`) and splits bodies it cannot walk — on guild-rebrew
-    # 18 of 20 start-function actions were such artifacts, 17 of them switch
-    # arms and one 420 bytes inside an EXACT function.  Build real spans from
-    # the annotated sizes and skip anything they contain.
-    # Built from the annotated sizes, shared with `rebrew status`.
+    # Use annotated extents, as status does, to exclude interior starts.
     pseudo_vas = inside_annotated_vas(ghidra_funcs, existing) | set(skip_vas)
 
-    # Statically linked library code sits in .text looking exactly like game
-    # code, and reversing it is wasted work -- the linker supplies those bytes
-    # anyway.  Identify it before reversing anything (68 functions were once
-    # reversed by mistake and matched for weeks).
-    # Recommending it as new work is therefore actively harmful, and it was
-    # happening: all three surviving start-function actions on guild-rebrew
-    # were LIBCMT (`_ftell`, `_strncnt`, `___ld12mul`).  Reuse lib_match's own
-    # index so `todo` and `library match` cannot disagree.
+    # Reuse the library match index to identify code supplied by archives.
     lib_index = None
     match_bytes_fn = None
     if stock_lib_fns is not None:
@@ -961,20 +937,14 @@ def collect_start_data(
     a zero-fill span as zeros when the built image covers it. A raw link's
     import-name RVAs may differ, and that drift is not a source edit.
 
-    * Import slots (``__imp__`` / ``section = ".idata"``) are supplied by the
-      linker from the import directory.  One project carried 84 of them, every
-      IAT dword, and the image has no .idata section at all; the IAT sits at
-      the head of .rdata.
+    * Skip import slots identified by the ``__imp_`` prefix, including
+      ``__imp_Name`` and ``__imp__Name@N``, or by ``section = ".idata"``.
+      The name check also covers imports stored in ``.rdata``.
     * BSS slots have no file bytes. The loader zero-fills them, and so does
       the built image where its virtual size covers the span. Symbols declared
       ``.bss`` are the obvious case; so are symbols declared ``.data`` that sit
       beyond that section's raw extent. A span past the built virtual size
       stays UNCHECKED.
-
-    Measured on the project that motivated this: of 207 UNCHECKED entries, all
-    207 were un-clearable, and independent byte comparison found every one of
-    them already correct (5 with file bytes byte-identical, 111 in the zero-fill
-    tail, 84 import slots, 7 without a size).
     """
     from rebrew.data.layout import data_symbol_size
     from rebrew.metadata.data import (
@@ -988,11 +958,7 @@ def collect_start_data(
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     for (module, va), fields in data_entries.items():
-        # One metadata file serves every target in a unified tree, so a row's
-        # module decides whether THIS target still owes work.  Without the
-        # filter the server's todo listed 20 GOLDTL data symbols (0x6624a0,
-        # 0x773d80, …): VAs no server row can ever clear. Library modules
-        # stay; they are linked into this binary.
+        # Scope the shared store to modules visible to the selected target.
         if not module_visible_to_target(module, cfg):
             continue
         # Same unchecked bucket as ``rebrew status``, including a hand-edited
@@ -1214,11 +1180,8 @@ def collect_all(
 ) -> list[TodoItem]:
     """Collect and rank actions by affected bytes, using effort to break ties.
 
-    *exclude_vas* holds VA rows that are linked library code (``external_vas``:
-    ``LIBRARY`` rows plus configured external modules).  They are not work:
-    the bytes come from the archive, so neither "improve this match" nor
-    "start this function" is a runnable action — the server's ``library_msvc.h``
-    rows alone filled 11 of the top 20 slots before this filter.
+    *exclude_vas* holds linked library functions supplied by archives.
+    These addresses do not enter the implementation or matching queues.
     """
     items: list[TodoItem] = []
 

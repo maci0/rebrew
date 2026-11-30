@@ -1,4 +1,4 @@
-"""Tests for catalog/grid.build_coverage_data — absorption, gap classification, cells."""
+"""Tests for rebrew.catalog.grid.build_coverage_data: absorption, gap classification, cells."""
 
 import hashlib
 import struct
@@ -322,7 +322,7 @@ class TestGenerateDataJsonGrid:
 
     def test_global_outside_sections_warns(self, monkeypatch, tmp_path: Path, caplog) -> None:
         """A data global whose VA falls outside every section must be surfaced
-        (R4): silently dropping it makes the catalog look complete while the
+        because silently dropping it makes the catalog look complete while the
         global is missing from the coverage document."""
         import logging
 

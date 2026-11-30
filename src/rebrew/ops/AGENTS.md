@@ -21,4 +21,4 @@ Externals (the only packages this one may import): `binary.analysis`, `binary.an
 
 ## Contracts
 
-- Wire request and reply schemas stay aligned with `rebrew.schema.json` and `tools/gen_dispatch_schema.py`.
+- Keep wire request and reply schemas aligned with `tools/gen_dispatch_schema.py`, the packaged `src/rebrew/rebrew.schema.json`, and the matching `tests/fixtures/dispatch/rebrew.schema.json`.

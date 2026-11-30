@@ -1,4 +1,4 @@
-"""Tests for rebrew config.py — parse-helper branches and warnings."""
+"""Tests for rebrew.config: parse-helper branches and warnings."""
 
 from pathlib import Path
 

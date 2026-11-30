@@ -1,4 +1,4 @@
-"""Tests for splat_config.py: reading a splat config and `rebrew source import-splat`.
+"""Tests for rebrew.buildsys.splat_config: reading a splat config and `rebrew source import-splat`.
 
 The fixture under ``fixtures/splat_config/`` is a hand-written splat config for
 a minimal PE built here (``_build_pe``), so these tests exercise the real path:

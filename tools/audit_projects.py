@@ -1,5 +1,8 @@
-"""Audit every rebrew-* project: config validation, toolchain resolution,
-metadata syntax, function inventory, and annotation parseability."""
+"""Audit Rebrew project configurations, toolchains, inventories, and sources.
+
+Scan the immediate children of the supplied root for rebrew-project.toml.
+The rebrew repository itself is skipped.
+"""
 
 from __future__ import annotations
 
@@ -32,7 +35,7 @@ lazy from rebrew.workspace.status import KNOWN_STATUSES
 
 
 def _default_root() -> Path:
-    """Projects root: --root / REBREW_PROJECTS_ROOT, else the repo's parent dir.
+    """Default projects root from REBREW_PROJECTS_ROOT or the repo parent.
 
     A whitespace-only value is "unset": ``Path(" ")`` would otherwise audit
     a directory named after a space, silently.  Read per call, not at import,

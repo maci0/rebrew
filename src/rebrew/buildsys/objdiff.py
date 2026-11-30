@@ -1,4 +1,4 @@
-"""objdiff-project — generate an objdiff project for GUI byte-diffing.
+"""Generate an objdiff project for GUI byte-diffing.
 
 objdiff (https://github.com/encounter/objdiff) is the decomp-scene's diffing
 GUI: it shows per-function byte diffs between a *target* object (from the
@@ -8,11 +8,10 @@ so rebrew's MSVC/mingw-16.2.0 targets fit natively.
 
 This module provides two entry points:
 
-- ``rebrew export objdiff --output objdiff.json`` — synthesize one target COFF object
-  per annotated source file (the functions' bytes from the reference binary
-  at their original VAs, with the annotation symbols) and emit an objdiff
-  project configuration with one unit per file.  Opening ``objdiff.json`` in
-  the objdiff GUI shows the project's match state immediately.
+- ``rebrew export objdiff --output objdiff.json`` synthesizes one COFF or
+  ELF target object per eligible source file, using the source bindings
+  for names and reference byte ranges. A file with no extractable
+  function bytes contributes no unit.
 - ``rebrew build objdiff-driver <target> <base-object>`` — the ``custom_make``
   shim objdiff invokes to rebuild a base object: maps the object path back
   to its source file and compiles it with the project's per-file toolchain
@@ -289,9 +288,8 @@ def write_coff_object(
         return struct.pack("<II", 0, 4 + sum(len(n) for n in long_names[:-1]))
 
     for name, offset in symbols:
-        # COFF symbol: Name[8] Value(4) Section(2) Type(2) Class(1) Aux(1) = 18
-        # bytes.  Type is a 2-byte field — packing it as 1 shifted every
-        # subsequent symbol and corrupted the string-table offset.
+        # COFF symbol: Name[8] Value(4) Section(2) Type(2) Class(1) Aux(1).
+        # The 18-byte width determines the string-table offset.
         sym_entries.append(
             _name_field(name) + struct.pack("<IHHBB", offset, 1, 0x20, _IMAGE_SYM_CLASS_EXTERNAL, 0)
         )
@@ -313,7 +311,7 @@ def write_coff_object(
 
 
 def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
-    """Write one target COFF object per annotated source file.
+    """Write target objects for sources with extractable function bytes.
 
     Returns the unit descriptors (name, target_path, base_path).
     """
@@ -437,11 +435,7 @@ def _build_one_object(cfg: Any, base_object: Path, *, json_mode: bool = False) -
             json_mode=json_mode,
         )
 
-    # Per-file override resolution — the same inputs test/verify use, from the
-    # file's own annotation.  Passing empty strings dropped a persisted
-    # per-function TOOLCHAIN/CFLAGS (and the per-module cflags preset), so
-    # objdiff rebuilt the base object with different flags and showed a
-    # mismatch for a function rebrew reports EXACT.
+    # Resolve the annotation's toolchain and flags just as test and verify do.
     from rebrew.compiler.compile import compile_to_obj
     from rebrew.compiler.overrides import resolve_compile_overrides
     from rebrew.metadata.bindings import read_source_bindings
@@ -480,10 +474,8 @@ def _build_one_object(cfg: Any, base_object: Path, *, json_mode: bool = False) -
 def _watch_patterns(cfg: Any) -> list[str]:
     """objdiff watch globs for the project's source tree.
 
-    Derived from ``cfg.reversed_dir`` (the tree the units come from), not a
-    literal ``src/``: a project whose reversed_dir is ``reversed/`` (or whose
-    sources live anywhere else) would never trigger a rebuild on edit, so the
-    GUI kept showing stale diffs.
+    Derive watch patterns from ``cfg.reversed_dir`` so edits trigger rebuilds
+    even when the project uses a source root outside ``src/``.
     """
     from rebrew.utils import rel_display_path
 

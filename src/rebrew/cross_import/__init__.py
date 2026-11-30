@@ -14,8 +14,9 @@ best source match above ``--min-score``, clearly ahead of the runner-up
 (``--min-gap``), is imported: the .c binding is rewritten to the destination
 VA/SIZE in metadata, the source is written into the destination's ``reversed_dir``, then
 the function is compiled + verified against the destination binary and
-STATUS is promoted through the standard verify flow — so a wrong match
-simply fails verification and stays untouched (reported as skipped).
+STATUS is recorded through the standard verify flow. A copied body that
+fails verification is reported as ``imported-unverified``. Shared imports
+leave failed new bindings unpublished.
 
 Functions that differ between the targets, or that have no counterpart,
 are left untouched and reported.
@@ -60,7 +61,7 @@ from rebrew.cross_import.matching import (
     unmatched_dest_bytes,
 )
 lazy from rebrew.cli import console
-lazy from rebrew.compare.similar import disasm_signature, similarity_score
+lazy from rebrew.compare.similar import disasm_signature, similarity_score, similarity_scores
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import TerminalTable
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -120,6 +121,7 @@ def cross_match(
         min_score=min_score,
         min_gap=min_gap,
         similarity_score_fn=similarity_score,
+        similarity_scores_fn=similarity_scores,
     )
 
 

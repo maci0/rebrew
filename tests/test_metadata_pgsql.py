@@ -142,8 +142,7 @@ class TestPgsqlConfig:
         for pk_columns, check_defs in (
             ([], ok_checks),
             (["content"], ok_checks),
-            # Index order, not table order: ON CONFLICT (project, path) does
-            # not infer PRIMARY KEY (path, project).
+            # Rebrew requires the primary-key index columns in project, path order.
             (["path", "project"], ok_checks),
             (ok_pk, []),
             (ok_pk, ["CHECK ((revision < 0))"]),

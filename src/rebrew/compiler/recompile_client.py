@@ -892,9 +892,9 @@ def accepts_include_bundles(base_url: str, *, client: HttpClient) -> bool:
     A service older than include bundles answers 404 there, or a list without
     the feature; it would refuse the fields with a bare 422, so the caller
     refuses the compile instead.  The route needs no credential, so none is
-    sent.  A transport failure or another reply raises :class:`RecompileError`
-    (``network`` and transient HTTP codes are retryable).  Support is
-    remembered per base URL for the life of the process.
+    sent. A transport failure or another reply raises :class:`RecompileError`
+    (``network`` and transient HTTP codes are retryable). A bounded process
+    cache remembers positive results by base URL.
     """
     url = base_url.rstrip("/")
     with _bundle_services_lock:
@@ -1053,12 +1053,8 @@ def compile_source(
     ``error_code``: ``toolchain_failure`` (the compiler rejected the source)
     maps to ``ok=False`` with the service log; the service's own failures
     raise :class:`RecompileError` with ``kind="service"`` and that
-    ``error_code``, retryable for ``capacity``, ``runner_unavailable`` and
-    ``publish_failed`` and final for ``timeout``, ``provenance_unavailable``,
-    ``missing_artifact`` and ``replay_rejected``; a missing or unknown code is a
-    protocol error.  Unreachable service / non-2xx /
-    malformed replies raise :class:`RecompileError` — callers decide whether
-    that is fatal or a local-docker fallback.
+    ``error_code``. Missing or unknown codes are protocol errors. Transport,
+    HTTP and malformed-reply failures also raise :class:`RecompileError`.
 
     *client*, when given, must be an ``httpx.Client`` (or compatible stand-in
     with ``.post`` / ``.get``).  The caller owns its lifetime and its timeout
@@ -1070,37 +1066,19 @@ def compile_source(
     same-origin artifact endpoint. Job-socket compiles use their own capability and
     never forward this credential.
 
-    Every call is one logical attempt with its own random ``Idempotency-Key``.
-    Each answer is read by :data:`_ANSWERS`, which says what the key cost
-    (:attr:`RecompileError.cost`) and what comes next.  A retry after a lost reply,
-    the edge's ``520`` to ``524``, a 5xx or ``409 admission_conflict`` resends that
-    key, so the service reconciles the attempt it may already have run instead of
-    running another; a retry after a ``capacity``, ``runner_unavailable`` or
-    ``publish_failed`` refusal, or a refusal whose ``code`` says the key can never
-    yield a result and billed nothing in any recompile release
-    (``admission_abandoned``, ``admission_expired``), is a new attempt with a new
-    key, because a hosted service keeps the refusal under the old one (recompile's
-    client rules, rule 5).  Every other refusal is final and never resent:
-    ``timeout``, ``provenance_unavailable``, ``admission_unrecoverable``,
-    ``result_unavailable``, ``delivery_denied`` and a refused credential among them,
-    the last three unknown because recompile 12.0.0 sends them after billing.  A
-    later call, including one after a failure or an image update, sends a new key
-    and never replays an earlier call. Neither key nor request is persisted.
+    Each call starts with a fresh random ``Idempotency-Key``. The response
+    policy (:data:`_ANSWERS`) determines billing and whether a retry reuses
+    the key or needs a new one. A lost reply can be replayed under the same
+    key. Unlisted 5xx replies are final with unknown billing. Neither the
+    key nor the request persists across calls.
 
-    A refusal that says the service has no room for the compile now (a
-    ``capacity`` or ``runner_unavailable`` refusal, a 429, a 503), and the edge's
-    ``520`` to ``524``, are waited out
-    and tried again until *deadline*, a :func:`time.monotonic` value; without
-    one, for :data:`NO_DEADLINE_WAIT_SECONDS` from the call's start.  *retries*
-    re-attempts after any other :class:`RecompileError` with
-    ``retryable=True`` (a 5xx other than 503, a lost reply, an unreadable
-    artifact download); non-retryable errors (validation, 4xx other than the
-    transient set) fail immediately, and ``retries=0`` (default) sends those
-    once.  Before each attempt after the first, sleeps with exponential
-    backoff (``0.25 * 2**n`` seconds, capped at 8s, *n* counting the waits or
-    the retries so far) so a recovering service is not immediately
-    re-hammered, or the reply's ``Retry-After`` when that is longer.  A wait
-    that would end past *deadline* raises the last error now.
+    Wait-class responses retry without spending *retries*, up to *deadline*
+    (a monotonic timestamp) or :data:`NO_DEADLINE_WAIT_SECONDS` from the call's
+    start. Other retryable failures spend *retries*, which defaults to zero.
+    Backoff is exponential (``0.25 * 2**n`` seconds, capped at 8s, with
+    *n* counting the waits or retries so far). A longer ``Retry-After``
+    takes precedence. If the wait would exceed *deadline*, raise the last
+    error immediately.
 
     *gate*, a :class:`ServiceGate` shared by the compiles of a process, runs
     each attempt in one of its slots after its hold-off, and a retryable
@@ -1153,11 +1131,8 @@ def compile_source(
             kind="validation",
         )
     for index, flag in enumerate(flags_list):
-        # The service normalizes to NFC before it counts and before it
-        # stores, so measure and send that form.  Counting characters let a
-        # flag of 200 two-byte code points through and the service answered
-        # 422; a decomposed spelling of a flag that composes under the cap
-        # must still be sent, in the form the service fingerprints.
+        # Match the service's flag cap and fingerprint by measuring and
+        # sending each flag in NFC-normalized UTF-8 form.
         flag = unicodedata.normalize("NFC", flag)
         flags_list[index] = flag
         _require_utf8(flag, "flag")
@@ -1221,9 +1196,8 @@ def compile_source(
         )
     safe_url = url.replace(api_key, "[redacted]") if api_key else url
     auth_headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
-    # The service replays the first outcome of a key (recompile docs/API.md),
-    # so the key names this attempt, never its input: a digest of the input
-    # made every later compile of an unchanged source a replay of the first.
+    # A fresh key identifies this attempt. An input digest would replay
+    # an earlier compile of identical source and flags.
     post_headers: dict[str, str] = {
         **(auth_headers or {}),
         "Idempotency-Key": secrets.token_hex(_IDEMPOTENCY_KEY_BYTES),
@@ -1452,16 +1426,7 @@ def compile_source(
         else:
             failures += 1
         if not exc.retryable or (not no_room and failures > retries):
-            # The last word on a dependency that is down: the retries
-            # above logged each attempt that would be retried, so a run
-            # with ``retries=0`` (the default, and what a batch compile of
-            # many sources sends) logged nothing at all.  Its caller turns
-            # the raise into a per-source compile error, so on the log
-            # stream — the one a batch or GA run is grepped through — a
-            # recompile backend that is unreachable, down, or rejecting
-            # reads as a compiler that dislikes the source.  One record
-            # per terminal failure, naming the service and the elapsed
-            # time, is what makes "which dependency failed" answerable.
+            # Log the service and elapsed time even when no retries were allowed.
             log.warning(
                 "recompile %s gave up after %d attempt(s) over %.1fs (%s%s): %s",
                 safe_url,

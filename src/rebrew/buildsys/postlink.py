@@ -5,8 +5,7 @@ assembler for every section: the IAT slot order, the import hint/name record
 placement, and the ``.data`` COMDAT order are all determined by the linker's
 internal hash-driven processing, so a recompiled binary whose *content* is
 correct can still differ from the reference in *placement*.  This module
-provides a small fixer framework that converges a built DLL/EXE onto the
-reference's layout, byte-for-byte, without re-linking:
+normalizes selected parts of the built PE to the reference layout:
 
 * ``imports`` — verify the import set matches, rewrite ``.text`` IAT slot
   operands, and copy the reference's import bookkeeping (IAT arrays,
@@ -22,29 +21,19 @@ reference's layout, byte-for-byte, without re-linking:
   ``e_lfanew``, ``TimeDateStamp``, ``.data`` VirtualSize (BSS tail),
   ``.reloc`` VA, ``SizeOfImage``, export ``Characteristics``, and CheckSum.
 
-The reference is supplied as **text-only layout metadata** (see
-``rebrew.buildsys.layout_meta`` — the ``layout/<target>/`` package written by
-``rebrew build layout``), never as a binary snapshot or the original DLL, so
-the fixers run on a public checkout with zero binary blobs at rest.  A raw
-reference binary may still be passed directly for development/tests; it is
-reduced to the same metadata in memory.
+Supply the text-only layout package from ``rebrew build layout`` to run
+without the original DLL. If a reference binary is supplied instead, the
+fixers extract the same metadata in memory.
 
 Architecture notes:
 
-- Each fixer operates on the raw file bytes (``bytearray``) so the output is
-  byte-identical; LIEF is used only for parsing the *built* binary (imports,
-  sections, data directories).  ``lief.PE.Binary.write()`` re-serializes and
-  would change bytes, so header fields are patched at their computed offsets
-  instead.
-- Fixers run in dependency order: ``imports`` → ``data`` → ``pe-metadata``
-  (the operand rewrites assume the import bookkeeping is already converged).
-- ``data`` and ``pe-metadata`` assume the built ``.text`` is position-aligned
-  with the reference (functions at the same VAs) — the normal state for a
-  decompilation that has passed ``rebrew test``.  ``check_text_alignment``
-  enforces that assumption up front: it validates the layout package's sparse
-  maps against the built bytes and refuses to patch when they do not line up,
-  because a wrong-offset patch is skipped silently by both the operand and the
-  call rewrite.
+- Fixers patch a bytearray in place. LIEF parses the built image;
+  reserializing it through LIEF would also change unrelated bytes.
+- Fixers run in dependency order: imports, data, then PE metadata.
+- Data and PE metadata fixes need position-aligned code.
+  ``check_text_alignment`` validates the sparse operand and branch maps
+  against the built image before patching. Whole-file comparison measures
+  any differences left by normalization.
 
 Usage:
     rebrew build postlink <built.dll> [<reference.dll> | --layout layout/<target>]
@@ -336,9 +325,8 @@ def _fix_imports(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> 
             slot = v - info_b.image_base
             if slot not in remap:
                 continue
-            # Only indirect call/jump slots (FF /2, FF /5 with a disp32
-            # modrm) are IAT references.  A bare dword equal to a moved
-            # slot VA (e.g. a mov-imm32 constant) is left alone.
+            # Rewrite only remapped slot addresses preceded by FF 15 (indirect
+            # call) or FF 25 (indirect jump) in the x86 byte stream.
             if built[off - 2] != 0xFF or built[off - 1] not in (0x15, 0x25):
                 skipped += 1
                 continue
@@ -515,9 +503,7 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     report.changed = report.changed or rel32 > 0
 
     # ---- 3. trim the extra .text tail + fix .text VirtualSize ----
-    # The reference's own padding beyond VirtualSize (real linkers emit INT3
-    # 0xCC in the .text tail — cpubench: vs 0x29d11 < raw 0x29e00) is part
-    # of the reference and must be preserved: `postlink X X` reproduces X
+    # Preserve reference padding between VirtualSize and the raw section end: `postlink X X` reproduces X
     # byte-for-byte.  Only bytes BEYOND the reference's raw extent are
     # trimmed.  (The fixer deliberately carries no reference .text bytes —
     # operands/calls are sparse maps — so the reference's tail region is
@@ -536,8 +522,8 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     # The header must carry the REFERENCE's geometry whether or not there was
     # a tail to trim: a link whose .text raw size already matches still reports
     # its own VirtualSize (guild-rebrew: 0x22ad8 against the reference's
-    # 0x22846 after the overshoot was zeroed), and `verify_objective` checks
-    # that field.
+    # 0x22846 after the overshoot was zeroed). Guild's downstream
+    # `verify_objective` script checks that field.
     _text_hdr = _section_header_offset(info_b, ".text")
     struct.pack_into("<I", built, _text_hdr + 16, text_m.raw)
     struct.pack_into("<I", built, _text_hdr + 8, text_m.vs)
@@ -575,9 +561,8 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     built[data_b.file_offset : data_b.file_offset + len(meta.data)] = meta.data
     _data_hdr = _section_header_offset(info_b, ".data")
     struct.pack_into("<I", built, _data_hdr + 16, len(meta.data))
-    # .data's VirtualSize is the reference's (24 MB: the section's zero-fill
-    # tail), not the built link's — the raw copy above only fills the raw
-    # extent, so the header value has to come from the layout package.
+    # Copy VirtualSize from the layout package. The raw copy above excludes
+    # zero-fill tail bytes.
     struct.pack_into("<I", built, _data_hdr + 8, _meta_section(meta, ".data").vs)
 
     # ---- 5. replace .reloc (at the built file's own .reloc offset) ----
@@ -949,9 +934,7 @@ def main(
     layout: Path | None = typer.Option(
         None,
         "--layout",
-        help="Text-only layout package directory (layout/<target>/) from "
-        "'rebrew build layout'. Reconstruct the reference from metadata instead "
-        "of a reference binary",
+        help="Read reference layout metadata from the directory written by rebrew build layout",
     ),
     fix: str = typer.Option(
         "all",

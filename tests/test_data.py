@@ -552,7 +552,7 @@ class TestBssFix:
         assert "// SECTION:" not in content
         assert "// NOTE:" not in content
 
-        # Verify metadata was written to rebrew-data.toml metadata
+        # Verify the write to rebrew-data.toml
         from rebrew.metadata.data import get_data_entry
 
         entry_1 = get_data_entry(tmp_path, 0x1010, "GAME")
@@ -571,7 +571,7 @@ class TestBssFix:
         assert entry_2["file"] == "bss_padding.c"
 
     def test_rerun_preserves_existing_declarations(self, tmp_path: Path) -> None:
-        """Re-running --fix-bss must NOT delete the arrays written by the
+        """Re-running `rebrew data fix-bss` must preserve the arrays written by the
         first run: the generated file's own DATA annotations close the gaps
         they fill, so a second scan reports FEWER gaps — regenerating from
         scratch would empty bss_padding.c while rebrew-data.toml still
@@ -759,11 +759,11 @@ class TestFindDispatchTables:
             assert dt.entries == nt.entries
 
     def test_larger_max_stride_merges_split_tables(self) -> None:
-        """With a larger stride, a gap between two pointer runs can be bridged.
+        """The scanner checks every four-byte slot, including the non-pointer word.
 
-        Layout: [ptr ptr ptr] [non-ptr (8-byte gap)] [ptr ptr ptr]
-        Default stride=4 flushes after the gap → 2 separate tables.
-        max_stride=8 steps over the gap → detected as a single run of 6.
+        The pointers on either side of that word are eight bytes apart. The
+        default max_stride of four splits the runs. Eight keeps all six
+        pointers in one table.
         """
         text_ptrs = self._ptrs_in_text(6)
         # Insert a non-text-pointer word in between to create a gap at index 3
@@ -775,10 +775,7 @@ class TestFindDispatchTables:
         default_tables = find_dispatch_tables(binary, sections, {})
         assert len(default_tables) == 2
 
-        # Larger stride: the non-pointer slot is skipped over
         wide_tables = find_dispatch_tables(binary, sections, {}, max_stride=8)
-        # stride=8 consumes the gap slot in one step, so the two runs come
-        # back as a single 6-entry table rather than a first-run-only result.
         assert len(wide_tables) == 1, wide_tables
         assert wide_tables[0].num_entries == 6
 
@@ -1187,7 +1184,7 @@ class TestBuildDispatchKnownFunctions:
         known = build_dispatch_known_functions(cfg, cfg.reversed_dir)  # type: ignore[arg-type]
         # Source annotation wins over the function list for 0x1000.
         assert known[0x1000]["name"] == "fcn_a"
-        assert known[0x1000]["status"] == "STUB"  # no STATUS line in the block
+        assert known[0x1000]["status"] == "STUB"  # Default for a binding without stored status.
 
     def test_registry_names_merged(self, tmp_path: Path) -> None:
         from rebrew.data.scan import build_dispatch_known_functions
@@ -1209,7 +1206,7 @@ class TestBuildDispatchKnownFunctions:
 
 
 class TestBssFixMessage:
-    """--fix-bss must not claim "layout perfect" when there is nothing to
+    """`rebrew data fix-bss` must not claim "layout perfect" when there is nothing to
     verify (zero annotated BSS globals)."""
 
     def test_no_gaps_with_known_entries_perfect(self, tmp_path: Path, capsys) -> None:

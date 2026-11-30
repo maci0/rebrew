@@ -32,12 +32,12 @@ overridden; the layout package in ``layout/<target>/`` under the project root):
       emitted as comments next to their ordinal.
 
   ``crt_region/data_restore.c``
-      The .data restore translation unit (globals declared in original VA
-      order, initial values copied from the binary) — generated only when
-      ``rebrew-data.toml`` has entries for this target's module.
+      With ``--data-gap``, emit a translation unit containing raw reference
+      ``.data`` bytes from the selected section-relative offset to the end
+      of the raw section. The generator copies the range without inferring
+      which globals or relocations belong to it.
 
-This command covers everything readable from the binary itself, so it can
-run immediately after ``rebrew intake``; it never reads a catalog artifact.
+The generator reads the binary and can run immediately after intake.
 
 Usage::
 
@@ -88,13 +88,9 @@ log = logging.getLogger(__name__)
 #: small stable ordinal tables let the generator still emit usable seeds.
 #: WS2_32 ordinals are fixed by the Winsock spec.
 _WS2_32_ORDINALS: dict[int, str] = {
-    # Ordinals fixed by the Winsock spec (verified against the export table
-    # of the classic ws2_32.dll — Wine 1.8's ws2_32.spec matches the Windows
-    # 2000/XP-era DLL, and the 1-23 / 51-57 / 101-116 / 151 ranges stayed
-    # stable through Windows 10).  The previous table was a garbled blend of
-    # Win95-era guesses and modern ordinals: WSAStartup appeared at FOUR
-    # ordinals (48/112/116/301) and the 51-57 block claimed internal WSAp*
-    # helpers where the real DLL exports gethostbyaddr & co.
+    # These Winsock ordinals match the Windows 2000/XP export table and
+    # Wine 1.8's ws2_32.spec. The 1–23, 51–57, 101–116 and 151 ranges
+    # were observed to remain stable through Windows 10.
     1: "accept",
     2: "bind",
     3: "closesocket",
@@ -226,9 +222,8 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
     if spec is None or spec.image is None or spec.tool_root is None:
         return set()
     lib_dir = str(Path(spec.tool_root).parent / "Lib")
-    # Unique name: a fixed ``rebrew-libgrep-{dll}`` collided when two
-    # rebrew build layout runs hit the same DLL, and a timed-out orphan blocked the
-    # next attempt until manual ``docker rm``.
+    # Use a unique container name so concurrent runs and timed-out
+    # containers cannot claim each other's names.
     # The stem comes from the target's import table, so it stays out of the
     # container name (docker rejects most punctuation) and out of the script
     # body: it travels as a positional arg, matched case-insensitively
@@ -525,10 +520,8 @@ def main(
 
     link_options, link_toml = derive_link_options(pe)
 
-    # resolve import lib symbols for @N suffixes (readable list + the
-    # crt_imports.c /include seed).  Host lib dir first (legacy); fall back
-    # to the toolchain image's own Lib dir (container-only setups have no host
-    # MSVC tree anymore).
+    # Resolve decorated import names from the configured host import
+    # libraries first, then from the image's Lib directory.
     lib_symbols: set[str] = set()
     libs_dir = Path(compiler_dir(cfg.compiler_libs))
     # Path("") is the "no lib dir" config and reports is_dir() for the current

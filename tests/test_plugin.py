@@ -1602,11 +1602,8 @@ class TestEntryPointComponents:
     def test_third_party_mounts_and_disposer_removes_it(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Entry-point-provided component: full mount → dispose → unmounted.
-
-        DSH testing.md requires one dispose test per registration repaired or
-        added; builtins have theirs (TestCliComponent), third-party plugins
-        did not until now.
+        """Activating an entry-point component mounts its command.
+        Disposing the context removes the command.
         """
         from types import SimpleNamespace
 

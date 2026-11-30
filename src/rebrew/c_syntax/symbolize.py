@@ -239,7 +239,7 @@ def main(
         [],
         "--declare",
         metavar="NAME",
-        help="Append 'extern char NAME[];' to the first top-level extern line (repeatable)",
+        help="Declare NAME on an existing extern line or a blank line before the first function (repeatable)",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),

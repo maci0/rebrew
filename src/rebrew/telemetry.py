@@ -117,10 +117,10 @@ def child_environment() -> dict[str, str]:
 
 @contextmanager
 def span(name: str, *, kind: int = KIND_INTERNAL, traceparent: str | None = None) -> Iterator[Span]:
-    """Open a span under ``traceparent`` (a valid inbound header) or the current span.
+    """Open a span beneath a valid inbound ``traceparent`` or the current span.
 
-    An invalid inbound header is ignored and starts a new trace.  An exception marks the
-    span failed and propagates.
+    Without a valid inbound header, use the active span when present or
+    start a new trace. An exception marks the span failed and propagates.
     """
     parent = current()
     inbound = _TRACEPARENT.match(traceparent or "")

@@ -4,13 +4,9 @@ Coverage-guided sibling of tests/test_property_signature_parser.py and
 tests/test_property_c_parser.py (Hypothesis drives those harnesses in CI;
 this file is the libFuzzer entry point for local/OSSFuzz runs).
 
-``rebrew.c_syntax.signature_parser`` and ``rebrew.c_syntax.struct_parser`` read untrusted C
-source — decompiler and LLM output that mixes MSVC extensions,
-function-pointer parameters, and non-UTF-8 bytes — and re-emit text that
-Ghidra's ``CParser`` / ``parse-c-structure`` must accept.  Arbitrary bytes
-must never raise, and every emitted signature / definition must satisfy
-the postcondition the normalizers promise: Ghidra-safe, balanced, and
-round-trippable through the tree-sitter parser.
+The signature and struct scanners process arbitrary C source bytes without
+raising. Emitted signatures are single-line and NUL-free, with the targeted
+MSVC constructs removed. Emitted definition spans are balanced and NUL-free.
 
     uv run --frozen --group fuzz --group dev python tests/fuzz_signature_parser.py <corpus_dir> [flags]
     uv run --frozen --group fuzz --group dev python tests/fuzz_signature_parser.py tests/fixtures/signature_parser -runs=1000
@@ -98,7 +94,7 @@ def _assert_definition_invariants(text: str) -> None:
 
 
 def TestOneInput(data: bytes) -> None:
-    """Scanners must never raise on arbitrary bytes; emitted text is Ghidra-safe.
+    """Check scanner output invariants on arbitrary bytes.
 
     Pair assertion across the trust boundary: the file-path scanners and the
     single-walk ``extract_type_blocks`` must agree on exactly the same bytes

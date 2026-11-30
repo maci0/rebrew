@@ -611,7 +611,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
 
     # 16-bit Windows NE executables are parsed natively (Borland Delphi /
     # Turbo Pascal Windows targets) — segments become sections with synthetic
-    # flat VAs of (segment_index << 16).
+    # flat section starts of ((segment_index - 1) << 16).
     if is_ne(path):
         from rebrew.formats.ne_loader import load_ne_binary
 
@@ -619,8 +619,8 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         result.arch = "x86_16"
     elif is_mz(path):
         # Plain DOS MZ executables: one pseudo code section spanning the
-        # code region, VAs as linear segment*16+offset addresses starting
-        # at the CS segment base (the entry's segment).
+        # load module, with a base of zero and entry at CS * 16 + IP
+        # in the real-mode linear address space.
         result = _load_mz(path)
         result.arch = "x86_16"
     else:
@@ -987,12 +987,10 @@ def function_extent_from_disasm(
 ) -> int | tuple[int, str] | None:
     """Disassembly-derived function extent (size in bytes), or ``None``.
 
-    Walks instructions from *va* until a terminator — ``ret``/``ret N``/
+    Walks instructions from *va* until a terminator such as ``ret``/``ret N``/
     ``iret``, an unconditional ``jmp`` (tail call / thunk end), or ``int3``
-    padding — and returns the byte offset just past it.  This is the
-    *authoritative* function end, independent of any discovery-derived
-    annotation size (which often merges the next function or includes
-    padding).
+    padding. Returns the byte offset just past it. The result is an
+    estimate based on the decoded instruction stream.
 
     With ``with_kind=True``, returns ``(extent, kind)`` where ``kind`` is
     ``"ret"``, ``"jmp"``, ``"padding"`` (int3), or ``"ud2"`` (ud2/hlt).
@@ -1062,7 +1060,7 @@ def function_extent_from_bytes(
             cache[key] = md
         return md
 
-    # Per-arch walker config (multi-arch P0): the disassembler arch/mode
+    # The disassembler arch/mode
     # comes from the shared arch/endianness table; the function-end
     # terminators follow the arch.  Unconditional-jump mnemonics are treated
     # as tail calls (like x86 `jmp`); conditional branches (x86 `j*`, MIPS
@@ -1180,7 +1178,7 @@ def parse_exports(binary_path: Path) -> list[str]:
     :class:`ExportParseError`.  An empty list is the legitimate answer for an
     export-less binary, so swallowing the failure here made a truncated or
     corrupt image indistinguishable from one that exports nothing: two such
-    binaries compared equal, and ``binary_gate``'s ``except`` around this call
+    binaries compared equal, and ``rebrew.binary.gate``'s ``except`` around this call
     never saw the error it exists to record.
     """
     import lief
@@ -1217,8 +1215,7 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
     Shared by ``rebrew.compare.coff_reloc.build_iat_region`` (reloc masking) and the
     catalog registry (function filtering) — one LIEF scan, two consumers.
 
-    The memo hands back its stored ``frozenset`` unshared, so the per-call
-    cost of a hit is one dict lookup plus an LRU reorder.
+    A cache hit returns the stored immutable ``frozenset`` directly.
 
     Memoized per ``(resolved path, mtime_ns, change time, size, inode)``
     (bounded dict + lock, mirroring ``_load_binary_cache``):
@@ -1542,8 +1539,8 @@ def capstone_mode_for_arch(arch: str, fmt: str = "") -> int:
 def capstone_config_for(info: BinaryInfo) -> tuple[int, int]:
     """Capstone ``(cs_arch, mode)`` for the binary's detected arch/endianness.
 
-    Shared by the arch-aware extent walker and the m2c decompiler backend
-    (multi-arch P0).  MIPS, PPC, and SH2 follow the file's endianness and
+    Shared by the arch-aware extent walker and the m2c decompiler backend.
+    MIPS, PPC, and SH2 follow the file's endianness and
     default to big-endian (N64/IDO, GameCube/Wii, Saturn).  ARM defaults to
     little-endian and sets ``CS_MODE_BIG_ENDIAN`` only when the image says
     so.  x86 picks 16/32/64-bit by arch and container format (NE/MZ → 16-bit)

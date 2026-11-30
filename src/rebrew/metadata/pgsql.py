@@ -182,12 +182,7 @@ class PgsqlStore:
             return str(row[0]), int(row[1])
 
     def _revision(self) -> int | None:
-        """The stored revision, without transferring the document body.
-
-        Cache lookups call this on every read.  The body is what ``read`` and
-        ``digest`` need; pulling it here made every fingerprint hash the whole
-        document over the network.
-        """
+        """Read the revision alone for cache lookups that do not need the body."""
         with self._connection() as connection:
             if not self._present(connection):
                 return None
@@ -260,14 +255,11 @@ class PgsqlStore:
         return hashlib.sha256(content).hexdigest() if content is not None else None
 
     def fingerprint(self) -> tuple[tuple[str, int, int, int, int], ...]:
-        """Detect remote edits and delete/recreate cycles without local file changes.
+        """Fingerprint the observed revision within this connection and project.
 
-        The revision is the change token.  ``write`` advances it exactly when
-        the stored content changes, and a delete/recreate starts again at 1,
-        so hashing the document here only repeated work every cache lookup
-        already paid for by reading the row.  The connection identity stays in
-        the key: two projects must not share a fingerprint just because their
-        revisions happen to match.
+        Content changes advance the revision. A deletion observed between reads
+        yields an empty fingerprint. A delete and recreate between reads can
+        reuse revision 1.
         """
         row = self._revision()
         if row is None:
@@ -292,9 +284,7 @@ class PgsqlStore:
                     # Serialize first-use DDL across projects sharing the same database.
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
                     connection.execute(_DDL)
-                    # The table now exists, but _present cached False for this
-                    # connection; drop the stale verdict so reads in this
-                    # transaction see the table they just created.
+                    # Clear any connection-local schema validation after DDL.
                     try:
                         cache = getattr(connection, "_rebrew_present_cache", None)
                         if isinstance(cache, dict):

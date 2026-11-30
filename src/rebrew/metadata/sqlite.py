@@ -633,9 +633,7 @@ _PROJECT_CONFIG_NAME = "rebrew-project.toml"
 
 #: Manifest written into every backup bundle: the source-relative path of
 #: every file backed up with its byte count and sha256, so a later reader
-#: can confirm the bundle is complete and uncorrupted before restoring
-#: (a backup never re-opened is a hypothesis, not a backup).  The
-#: manifest is generated data, not durable state; restores ignore it.
+#: can verify the bundle before restoring it. Restore requires this manifest.
 BACKUP_MANIFEST_FILENAME = "rebrew-backup.manifest.json"
 BACKUP_MANIFEST_VERSION = 1
 
@@ -739,9 +737,8 @@ def _validate_extra(source: Path) -> None:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         return
     elif source.suffix == ".json":
-        # The uploads ledger validates as one JSON object with claim-token
-        # entries; the Ghidra sync state is a plain dedup hash map where only
-        # JSON-object parseability is required to block a corrupt install.
+        # Both files must parse as JSON objects. The uploads ledger reader
+        # validates claim-token entries when it reads the ledger.
         if source.name == "decompme-uploads.json":
             _validate_uploads_ledger(source)
         else:
@@ -790,10 +787,8 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
 
     A restore or transfer keeps the bytes it is about to replace under
     ``<name>.before-restore`` / ``<name>.before-transfer``.  Re-running the
-    same operation finds those bytes already recorded and does nothing;
-    running it again against different bytes used to overwrite the sidecar,
-    which is the only copy of what the first run displaced.  Numbered
-    siblings (``<name>.1``, ``<name>.2``, …) hold the earlier copies.  An
+    same operation finds those bytes already recorded and does nothing.
+    Numbered siblings (``<name>.1``, ``<name>.2``, …) hold earlier copies. An
     identical sibling is reused, so oscillating between two states does not
     grow the set without bound.
 
@@ -913,43 +908,22 @@ def _kept(path: Path) -> bool:
 
 
 def extra_durable_sources(root: Path) -> list[Path]:
-    """GA log, BinSync baselines, upload ledger, journal, replication
-    sidecar, verify cache/baseline, Ghidra sync state, the root
-    scan caches (``name-map-cover.json``, ``data-scan-roles.json``),
-    the extern-name cache (``extern-names.json``) and the name-to-VA cache
-    (``name_to_va_cache.json``), the metadata-doc parsed-document caches,
-    and coverage snapshots, when present.
+    """List project state and caches shared by backup and restore.
 
-    All live under the gitignored ``.rebrew/`` directory, so a backup
-    that only walks the TOML store trees silently drops them: the
-    GA wins have no regenerating command, losing the baselines
-    loses the three-way decisions a later push/pull relied on, and
-    losing the upload ledger re-uploads scratches already claimed on
-    decomp.me.  The verify cache and ``--compare`` baseline ride
-    along so a restored tree resumes verification without a full
-    re-verify (they carry compiler/binary identity guards, so a
-    stale copy degrades to a re-measure, not a wrong verdict).
-    ``ghidra_sync_state.json`` is the pushed-op dedup map; loss
-    re-pushes.  Backing up and restoring call this one function on
-    the live tree and on the backup bundle respectively, so the two
-    lists cannot drift.  Peer worktrees under ``.rebrew/sync/peers/``
-    are transient snapshots and stay out.  The ``pgsql-before-transfer``
-    snapshots are the only copy of the destination a ``metadata migrate
-    pgsql`` replaced, so they ride along too; they are ``.toml`` only
-    (nested paths are possible via ``metadata_dir``).  Coverage
-    snapshots (``snapshots/coverage-*.toml``) carry the durable
-    ``history[]`` status-transition log that ``coverage
-    import-history`` imports; losing them loses the audit trail that
-    cannot be regenerated without re-running every verification.
-    The root scan caches (``name-map-cover.json``,
-    ``data-scan-roles.json``) carry store-fingerprint-guarded parse
-    facts; a stale copy degrades to a re-parse, never a wrong verdict,
-    but losing them on restore forces a full re-scan.
-    ``extern-names.json`` (``rebrew todo`` caller counts) and
-    ``name_to_va_cache.json`` (single-file ``rebrew test`` name map)
-    are the same kind: fingerprint-guarded, regenerable with a full
-    re-scan, but that scan is a whole-tree parse, so they ride along
-    to avoid paying it after a restore.
+    - The GA run log preserves winning fingerprints and attempt history.
+    - BinSync baselines and Ghidra sync state preserve reconciliation and
+      deduplication history. Transient peer worktrees are excluded.
+    - The decomp.me ledger preserves existing uploads and their claim tokens.
+    - The journal and replication sidecar preserve pending metadata writes.
+    - Verify caches and comparison baselines avoid a full re-verification
+      when their source, compiler and binary identities still match.
+    - Root scan, extern-name, name-to-VA and parsed-document caches avoid
+      expensive rescans. Readers recheck the relevant fingerprints.
+    - PostgreSQL transfer snapshots preserve displaced TOML documents,
+      including numbered older copies and nested metadata paths.
+    - Retained coverage snapshots can supply original status transitions to
+      ``rebrew coverage import-history``.
+    - Kept source backups preserve pre-edit bytes missing from the live tree.
     """
     sources = []
     ga_runs = root / _GA_RUNS_REL
@@ -979,7 +953,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.append(candidate)
     doc_cache_dir = root / ".rebrew" / "metadata-doc"
     if doc_cache_dir.is_dir():
-        # Parsed-document caches carry hand-reviewed fingerprints; a
+        # Parsed-document caches carry input fingerprints; a
         # stale copy degrades to a re-parse, never a wrong verdict.
         sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL

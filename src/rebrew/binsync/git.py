@@ -1,12 +1,9 @@
-"""git.py — sandboxed git invocations against a BinSync state directory.
+"""Git invocations for BinSync state directories.
 
-The BinSync envelope commands (``init``, ``export``, ``cli``) and the state
-serializer (:mod:`rebrew.binsync.serial`) all drive git the same way, and all
-of them must: every invocation goes through :func:`run_git`, which runs the
-argv from :func:`git_argv` (neutralizing the repo-local settings that execute a
-program) in its own process group and kills the group on timeout.  Those
-helpers live here, below the command modules, so :mod:`rebrew.binsync.serial`
-can reach them without importing a Typer command.
+Build argv with :func:`git_argv` to override selected repo-local execution
+settings. :func:`run_git` runs the command in a dedicated process group and
+ends the group on timeout. The serializer shares these helpers with the
+CLI commands.
 """
 
 from __future__ import annotations
@@ -23,10 +20,8 @@ log = logging.getLogger(__name__)
 #: Seconds any single git invocation may run.
 _GIT_TIMEOUT = 30
 
-#: Seconds a git invocation that talks to a remote may run. The default
-#: ``_GIT_TIMEOUT`` is sized for local config probes and is short enough to
-#: group-kill a ``push``/``pull`` mid-transfer on a slow link, which leaves a
-#: half-written remote ref and an error the operator reads as a refusal.
+#: Remote transfers get a longer timeout than local Git probes. A timed-out
+#: transfer may have reached the remote before the client received its result.
 GIT_NETWORK_TIMEOUT = 600
 
 #: Repo-local git settings that execute a program. Command-line ``-c`` outranks

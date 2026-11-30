@@ -165,8 +165,7 @@ class TestMakeFilename:
 class TestMakeFilenameWindowsReserved:
     """Windows reserves device basenames on every directory: ``aux.c`` etc.
     cannot be created there, so generated filenames get a trailing underscore
-    (README claims analysis tooling has no host-OS requirement).  Symbol names
-    from sanitize_name are untouched — byte matching needs binary fidelity."""
+    for portability. Symbol names retain the spelling needed for byte matching."""
 
     def test_aux_gets_underscore(self) -> None:
         assert make_filename("aux") == "aux_.c"

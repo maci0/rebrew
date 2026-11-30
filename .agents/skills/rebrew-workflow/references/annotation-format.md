@@ -65,9 +65,9 @@ purposes (`source.files.FILE.MODULE`). These records never invent a native VA. F
 
 Never hand-edit these stores. Writers use their owning metadata APIs, locks,
 and backend persistence. TOML files and SQLite databases use mode 0444 at rest;
-PostgreSQL uses database permissions. STATUS is earned only by comparison through
-`rebrew test` / `rebrew verify`; an address or registration is no match evidence.
-`PROVEN` is not a byte match. Library origin and actual linked provider remain
+PostgreSQL uses database permissions. `rebrew test` and `rebrew verify` record
+byte verdicts. `rebrew prove` records semantic evidence as `PROVEN`.
+Registration preserves stored state. Library origin and actual linked provider remain
 separate; a signature candidate is not a verified provider.
 
 Function and data verification have separate denominators. Data aliases are
@@ -75,4 +75,4 @@ views into one backing allocation, externs are users or declarations, and BSS
 is not initialized file data. Preserve canonical provenance and stored comparison
 inputs when moving or renaming identities.
 
-See the project AGENTS.md and the metadata owner API documentation.
+See the project AGENTS.md and the [metadata guide](https://github.com/maci0/rebrew/blob/main/docs/METADATA.md).

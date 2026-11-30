@@ -92,9 +92,9 @@ class BinaryInfo:
     """Format-agnostic representation of a parsed binary."""
 
     path: Path
-    format: str  # "pe", "elf", "macho"
-    arch: str = ""  # "x86_32", "mips32", "ppc32", ... (multi-arch P0)
-    endian: str = ""  # "little" / "big" / "" = unknown (multi-arch P0)
+    format: str
+    arch: str = ""  # "x86_32", "mips32", "ppc32", ...
+    endian: str = ""  # "little" / "big" / "" = unknown
     # Bytes per target pointer (4 or 8), 0 when the format's loader did not
     # fill it in. ELF uses EI_CLASS; PE uses the optional-header magic.
     pointer_size: int = 0

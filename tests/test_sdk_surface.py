@@ -844,12 +844,9 @@ class TestGhidraClientInjection:
 
 
 class TestDocumentedLibrarySurface:
-    """Every import a doc shows must resolve against the shipped package.
+    """Check public imports documented in README.md and the top-level guides.
 
-    The Python API guide and the ``rebrew`` package docstring describe
-    the import surface.  A module move or a
-    rename that leaves them behind is a broken quickstart, not a stale
-    sentence, so the docs are walked the way a reader would.
+    The module-name check covers README.md and the package docstring.
     """
 
     _IMPORT_RE = re.compile(r"(?m)^[ \t]*from[ \t]+(rebrew[\w.]*)[ \t]+import[ \t]+([^\n#]+)")
@@ -931,19 +928,17 @@ class TestDocumentedToolchainRegistryViews:
         assert payload["toolchains"] == toolchain_mod.list_toolchains()
 
     def test_the_two_views_cover_the_same_profiles(self) -> None:
-        """A profile is either reachable by name from TOOLCHAINS or in a row."""
+        """Both registry views expose the same profiles in the same order."""
         from rebrew.compiler.toolchain import TOOLCHAINS, list_toolchains
 
         assert [row["name"] for row in list_toolchains()] == list(TOOLCHAINS)
 
 
 class TestPublicFailuresAreRecoverable:
-    """Every public failure a consumer can hit is a ``RebrewError``.
+    """The handler in docs/PYTHON_API.md catches both public failures here.
 
-    The README tells an embedding program that one ``except RebrewError``
-    clause covers whatever rebrew raises.  A bare ``RuntimeError`` /
-    ``ValueError`` from a public entry point escapes that handler, so both
-    are pinned here.
+    Invalid comparison results and missing optional scoring support raise
+    ``RebrewError`` subclasses, so one exception clause can handle both.
     """
 
     def test_contradictory_compare_result_raises_a_rebrew_error(self) -> None:
@@ -1117,13 +1112,10 @@ class TestGhidraLazyExportsStayTyped:
 
 
 class TestDocumentedTransportInjection:
-    """The README's fake-service snippet must work as written.
+    """Exercise the HTTP test doubles documented in docs/PYTHON_API.md.
 
-    The library-usage section tells a consumer that a stand-in taking
-    ``**kwargs`` satisfies both ``HttpClient`` protocols and drives a remote
-    compile with no live service.  A protocol that grew a required keyword,
-    or a call that stopped passing the payload as ``json=``, would leave the
-    documented quickstart broken, so the snippet's own shape is pinned here.
+    The compile and decomp.me clients accept a stand-in with ``post`` and
+    ``get`` accepting ``**kwargs``. ReVa uses ``post`` and ``delete``.
     """
 
     def test_kwargs_fake_satisfies_both_client_protocols(self) -> None:
@@ -1165,7 +1157,7 @@ class TestDocumentedTransportInjection:
         assert result.obj_bytes == b"\x90" * 8
 
     def test_one_reply_satisfies_both_response_protocols(self) -> None:
-        """The same reply covers both HTTP transports, as the README says.
+        """One reply shape satisfies both compile and decomp.me response protocols.
 
         ``rebrew.compiler.recompile_client`` additionally reads ``content`` (the
         artifact bytes) and ``headers`` (the Content-Length bound); ``rebrew.decompme``
@@ -1207,13 +1199,7 @@ class TestDocumentedTransportInjection:
         assert not isinstance(_NoContent(), DecompmeHttpResponse)
 
     def test_kwargs_fake_satisfies_the_mcp_client_protocol(self) -> None:
-        """The same stand-in shape also drives the ReVa MCP client.
-
-        The README says one ``**kwargs`` fake covers rebrew's HTTP clients.
-        The MCP one also terminates its session with ``DELETE``, so the
-        stand-in needs that method too — a consumer reading the quickstart
-        should not have to discover it from a traceback.
-        """
+        """The ReVa stand-in needs ``delete`` for session teardown."""
         from rebrew.ghidra.client import McpHttpClient
 
         class _McpFake:

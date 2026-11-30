@@ -35,9 +35,8 @@ dest="${1:-../resembl}"
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 
-# Refuse callers that would rm -rf something other than a resembl checkout
-# (e.g. dest=/ or dest=.).  Before the git preflight below: a bad dest is
-# refused whatever the host has installed.
+# Require a destination named resembl before attempting replacement.
+# This checks the path spelling, not the contents of an existing directory.
 if [[ "$(basename "${dest}")" != "resembl" ]]; then
   echo "refusing dest whose basename is not 'resembl': ${dest}" >&2
   exit 1

@@ -1,4 +1,4 @@
-"""binary_similarity.py — whole-binary structural similarity between two binaries.
+"""Whole-binary structural similarity between two binaries.
 
 The binary-level analog of the per-function diff metrics: instead of scoring
 ONE function against the target (``rebrew similarity function``,
@@ -13,11 +13,10 @@ found by the same structural signature ``rebrew similarity function`` and
 agreement, 0-100), then the
 per-function scores are aggregated:
 
-- ``overall`` — byte-weighted mean of the best-match scores (what fraction of
-  A's code is replicated in B)
+- ``overall`` is the byte-weighted mean of A's best-match scores.
 - ``mean`` / ``median`` — unweighted per-function stats
 - threshold buckets (>=95 near-identical, 85-95, 60-85, <60) with byte shares
-- the lowest-scoring functions — the "what changed between versions" list
+- the lowest-scoring functions and their best counterparts
 
 Matching is one-to-many best-per-A-function (a duplicated function in A may
 both match the same B function) — a similarity metric, not an alignment.
@@ -402,7 +401,7 @@ app = typer.Typer(
         "  rebrew similarity binary other.exe --other-list functions.json\n\n"
         "  rebrew similarity binary --other-target CLIENT --json\n\n"
         "  rebrew similarity binary other.dll --other-list other.json --limit 20\n\n"
-        "[dim]Matches every function of the current target against the other binary's function list by structural signature (mnemonic histogram + call/branch agreement) and aggregates the best matches into a byte-weighted binary similarity.  The lowest-scoring functions are the version deltas.  Same-arch binaries only.[/dim]"
+        "[dim]Finds each function's best structural match by mnemonic histogram and call/branch counts. Reports byte-weighted similarity and the lowest-scoring matches. Requires the same architecture.[/dim]"
     ),
 )
 

@@ -32,7 +32,9 @@ Changing that setting manually selects storage without importing existing data;
 inactive metadata is never used as a fallback. Previews create no storage files.
 The report lists inactive destination documents that will be removed because
 they are absent from the active source. Source files remain available after a
-transfer. A failed transfer leaves the source selected; retry to replace any
+transfer. Before overwriting an inactive local store, migration saves its
+pre-image as `.before-transfer` and rotates older copies when their bytes differ.
+A failed transfer leaves the source selected. Retry to replace any
 incomplete inactive destination.
 
 SQLite uses the canonical project-root `rebrew-metadata.sqlite3` database,
@@ -280,8 +282,8 @@ Preview and ordinary reads do not create storage or perform repair writes.
 Reconciliation validates document schemas, catches up reachable writers and
 reports unavailable ones as `pending`; it does not change the configured lists.
 Each item also lists `diverged` documents, those whose replica text differs from the
-reconciled state. A replica edited outside rebrew (a `git checkout` of the TOML file)
-wins over the others, and reads keep using the first read backend until reconcile runs.
+reconciled state. When a tracked replica changed outside Rebrew, reconciliation uses the same
+single-change and conflict rules as an ordinary read.
 `metadata restore` publishes the restored backend to the other replicas.
 There is no background retry daemon. Use `metadata migrate` to prepare a single
 backend before enabling the lists; use `metadata reconcile` after enabling them.
@@ -317,8 +319,9 @@ the legacy root `verify_cache.json`, name maps, scan roles, extern names,
 and parsed metadata under `.rebrew/metadata-doc/`. Use the manual copy
 procedure below for the equivalent recovery set.
 
-Compile caches, `.rebrew/include-closures.json`, generated `output/` and
-`bin/` files, and toolchain images can also be regenerated.
+Compile caches, `.rebrew/include-closures.json`, build outputs, and toolchain
+images can be regenerated. Copy the GA run directory separately if you need
+to resume a search or keep its candidates.
 The include-closure sidecar lets `rebrew status` reuse header search results
 across processes for absolute search paths. It checks the source and search
 configuration, re-reads reached headers, and rechecks missing includes and
@@ -361,9 +364,8 @@ reports a win. Metadata backup bundles also retain source pre-images.
 copy of bytes the live tree no longer holds: a shared import that
 stripped a claim, and `rebrew skeleton --force` (`*.pre-skeleton.*.orig`).
 `rebrew metadata backup` copies those `*.orig` files and restore puts
-them back. An in-flight climb or qualifier copy is removed when that run
-finishes, so a bundle taken mid-run may also hold one; it is the same
-pre-image, not a second store. `*.before-restore` sidecars plus their
+them back. Climb and qualifier sweeps remove the pre-run copy after a clean return.
+A copy can survive a failure, and a bundle taken mid-run can also capture it. `*.before-restore` sidecars plus their
 numbered siblings (what each restore displaced, rotated aside rather than
 overwritten) and `*.before-transfer` snapshots plus theirs
 (`.before-transfer.1`, …, what each backend migrate replaced) stay out of
@@ -460,11 +462,6 @@ recoverable only from the previous one). There is no point-in-time
 recovery here either: logical corruption is recovered by restoring
 the whole dump, not by replay.
 
-Assembly evidence on definitions without a VA and target-scoped support-file
-purposes live under `[source]` in format-3 `rebrew-functions.toml`, including
-function drop-ins. They share the function store and its storage transaction;
-there is no separate active source store.
-
 ## Metadata drop-in directories (TOML backend)
 
 Each managed store may be split between its optional main TOML and TOML files
@@ -503,28 +500,22 @@ control, with the same ownership and earned-STATUS rules as the main stores.
 
 ## The four tiers
 
-The canonical managed filenames below are logical document names. With SQLite
-selected, their durable contents live in `rebrew-metadata.sqlite3` instead.
-The database uses the default `delete` journal (no WAL): its rollback
-journal beside it is part of the file set, and a torn file copy is not a
-backup.  `rebrew.metadata.sqlite.backup_metadata_database` copies it
-transactionally with the SQLite online backup API and verifies the copy
-before reporting it; `restore_metadata_database` installs it back,
-rolling back a killed writer's journal, then
-preserving the current database as `.before-restore` and rotating an
-older sidecar to a numbered sibling when a later restore displaces
-different bytes.  A backend transfer
-(`rebrew metadata migrate`) snapshots the inactive destination
-(`.before-transfer`) before overwriting it, rotating an older snapshot
-aside to a numbered sibling when the bytes differ, so the pre-transfer
-bytes survive the switch and a later one.
+The managed names in this table identify logical documents. SQLite stores them
+in `rebrew-metadata.sqlite3`. See [backup and restore](#backup-and-restore)
+for consistent database copies and recovery sidecars.
 
 | Tier | Stores | Contract |
 |---|---|---|
 | **Canonical (durable)** | pure C sources, `rebrew-functions.toml`, `rebrew-data.toml`, `rebrew-types.toml`, `rebrew-libraries.toml`, `rebrew-project.toml` | Source/config are editable; identity and other non-derivable evidence are CLI/API-managed. Optional ADDRESS anchors bind declarations; old inline blocks and earlier schemas are rejected. Derived views are rebuilt from these plus the binary; recorded history is identified separately below. |
-| **Derived, VCS-intended** | `src/<target>/function_structure.json` (discovery inventory), `<target>.def`, `crt_region/*.c`, `src/link_stubs.c`, `src/<target>/bss_padding.c`, `src/<target>/rebrew_globals.h`, `layout/<target>/`, `[link]` config blocks, `flirt_sigs/*.pat`, `cmake/toolchain-*.cmake` | Build scaffolding generated from the binary / binary-derived facts (`rebrew build layout`, `rebrew binary functions`, `rebrew coverage catalog`, `rebrew build link-stubs`, `rebrew data fix-bss`, `rebrew data header`, signature tools).  Committed to git so a rebuild never needs `original/` around; regenerable via the generating command.  Never hand-edit. |
-| **Derived, gitignored (build output)** | `snapshots/coverage-<target>.toml`, `bin/<target>/*.bin`, `output/report/` | Rebuildable via `rebrew coverage export --output snapshots/` / `rebrew verify` / `rebrew binary extract` / `rebrew coverage report`.  Treat as build output.  `rebrew verify` writes a report file only with an explicit `--output` path; the `--compare` baseline lives beside the selected verify cache (see [`rebrew verify`](CLI.md#rebrew-verify)). The `--compare` baseline is loaded via `verify_cache.load_baseline` and written only on a passing gate. |
-| **Cache (delete-safe)** | `.rebrew/verify_cache.toml` (and its legacy JSON sidecar `.rebrew/verify_cache.json`) (or under `.rebrew/targets/<sha256-of-exact-target-name>/` once the project keeps per-target verification state), `.rebrew/compile_cache/`, `output/ga_runs/*/checkpoints/*.json`, `output/ga_runs/*/best.c`, `output/ga_runs/*/<symbol>.best.c`, in-flight `.rebrew/source-backups/*.orig` (removed on clean finish), in-memory mtime caches | Regenerated on demand.  Deleting costs a recompile/re-verify/resync at most.  Durable exceptions: `.rebrew/ga_runs.jsonl` is *history*, not cache; it accumulates GA outcomes (including winning fingerprints) re-running would not reproduce, each record is fsynced before `rebrew match run` reports the run so a host that loses power does not take the win with it, and only the non-winning lines are capped (newest `_LOSS_RECORD_RETENTION`, wins kept forever).  `.rebrew/source-backups/` holds a copy of a `.c` that `rebrew match climb` / `rebrew match qualifiers` is about to rewrite in place: it exists only while that run is in flight, is removed when the run finishes, and is the way back to the pre-run bytes after a kill that runs no cleanup (SIGKILL, OOM, power cut).  Two rewrites keep their copy after a clean run, because the live file no longer holds the old bytes: `rebrew skeleton --force` (`*.pre-skeleton.*.orig`) and a shared import that strips a claim (`*.shared-import.*.orig`).  Those retained pre-images are durable, carried by `rebrew metadata backup` and restored with the bundle.  They accumulate one file per rewrite; prune the directory when the migration or the overwrite is confirmed good.  There is no per-run build diskcache: same-run compiles memoize in memory, and only native (image-less) candidates reuse the shared compile cache across runs. |
+| **Derived, VCS-intended** | `src/<target>/function_structure.json` (discovery inventory), `<target>.def`, `crt_region/*.c`, `src/link_stubs.c`, `src/<target>/bss_padding.c`, `src/<target>/rebrew_globals.h`, `layout/<target>/`, `flirt_sigs/*.pat`, `cmake/toolchain-*.cmake` | Build scaffolding generated from the binary / binary-derived facts (`rebrew build layout`, `rebrew binary functions`, `rebrew coverage catalog`, `rebrew build link-stubs`, `rebrew data fix-bss`, `rebrew data header`, signature tools).  Keep generated inputs required by the build in version control. Regenerate them with their owning commands. |
+| **Derived, gitignored (build output)** | `snapshots/coverage-<target>.toml`, `bin/<target>/*.bin`, `output/report/` | Rebuildable via `rebrew coverage export --output snapshots/` / `rebrew verify` / `rebrew binary extract` / `rebrew coverage report`.  Treat as build output.  `rebrew verify` writes a report file only with an explicit `--output` path; the `--compare` baseline lives beside the selected verify cache (see [`rebrew verify`](CLI.md#rebrew-verify)). The `--compare` baseline is loaded via `rebrew.verify.cache.load_baseline`. A scoped run or a failed comparison gate leaves it unchanged. |
+| **Cache** | `.rebrew/compile_cache/`, `.rebrew/verify_cache.toml` and its legacy JSON sidecar, in-memory file caches | Rebrew can recompile or reverify after eviction. Per-target verify caches live under `.rebrew/targets/<sha256-of-exact-target-name>/`. GA search caches candidate results in memory. Its native compiler path can also reuse candidate objects across runs. |
+
+Keep the following when cleaning build output:
+
+- **Search progress.** Keep `checkpoints/*.json` in the GA run directory for `rebrew match batch --resume`. Candidate files (`best.c` and `<symbol>.best.c`) let you inspect the best sources. Runs default to `output/ga_runs/` and follow `[project].output_dir` when configured. The separate `.rebrew/ga_runs.jsonl` log preserves winning fingerprints and the most recent non-winning records.
+- **Source recovery.** After an interrupted climb or qualifier search, look for the logged pre-run copy under `.rebrew/source-backups/`. If the copy was created, it may hold the only original C source. A forced skeleton rewrite or shared import can retain a copy even after success. Keep it until you verify the rewrite. See [backup and restore](#backup-and-restore).
+- **Historical coverage.** An older export may hold status transitions absent from the live project. Use `rebrew coverage import-history` before discarding such a snapshot.
 
 ## Who owns which fact
 
@@ -634,7 +625,7 @@ supplies its own tag.
   renamed global, `data` from operations such as `rebrew data set`, `move`,
   `fix-bss`, and `mark-literals`, and `lint` when it fills a missing section.
   The separate `verification` table keeps the measurement's producer, input
-  digest and time alive after deleting `db/` and after later label/note edits.
+  digest and time alive after removing portable coverage exports and after later label/note edits.
   The coverage document's `verify_results[]` row
   (`verified_at`, `byte_delta`, `diff_lines`, `similarity`, `reg_delta`,
   `effective_match`) is derived and a rebuild only carries it forward.
@@ -699,7 +690,7 @@ for inspection. Sync health reports stale measurement evidence independently.
 2. **STATUS display precedence**: metadata `PROVEN`/`SKIP` (and `STUB` over
    the cache's `SIZE_MISMATCH`/`MISSING_SIZE`/`STUB`) > the selected verify cache's
    measured result (the cache holds byte verdicts only, never PROVEN)
-   > grid/DB snapshot.
+   > portable coverage document.
 3. **Per-function > per-library > per-module preset > project** for CFLAGS;
    toolchain resolves per-function > per-library > project
    (`resolve_compile_overrides`).
@@ -743,9 +734,11 @@ for inspection. Sync health reports stale measurement evidence independently.
 
 ## Layout package lifecycle
 
-`rebrew build layout` derives `layout/<target>/` (text-only: `rebrew-layout.toml` +
-`*.hex` byte files) and the `[link]` config block
-from the reference binary.  The package is committed to git;
+`rebrew build layout` writes the reference-derived package under
+`layout/<target>/`, including `rebrew-layout.toml` and the `*.hex` byte files.
+`--layout-config` prints the standalone layout document. `--link-config` prints
+reference-derived values for the project's `[link]` table. Commit the layout
+package to git.
 `rebrew build postlink --layout <dir>` consumes it to normalize a built binary onto the
 reference **without the original DLL present**.  Regenerate the package
 whenever the reference binary changes: the layout files carry
@@ -765,7 +758,8 @@ verification baselines use TOML files. Other artifacts have their own formats.
 | `objdiff.json` | objdiff's project file |
 | `sigs/index.json` (FLIRT pack) | the signature pack that ships it |
 | `src/<target>/function_structure.json`, `ghidra_data_labels.json`, `ghidra_switchdata.json` | the Ghidra scripts that export and re-import them |
-| `.rebrew/ga_runs.jsonl` (+ `.rebrew/sync/*.toml` BinSync baselines) | rebrew's own append-only GA log: one line per event, so a TOML document would have to be rewritten per event.  Derived in that nothing reads it as authoritative, but *not* regenerable: a win record is the fingerprint (cflags, size, source hash, mutations) of a run that took hours, and re-running does not reproduce it.  Winning lines are kept for good; non-winning ones are capped at the newest `_LOSS_RECORD_RETENTION` so the log stays bounded.  It lives under the gitignored run directory, so copy it out of the project (or commit it) if the solved history is worth keeping.  `rebrew match solutions --backup <dir>` makes the off-tree copy and verifies it byte-for-byte; `--restore <file>` installs it back, preserving the current log as `.before-restore`; `rebrew metadata backup --dir <dir>` also carries the GA log and the BinSync baselines inside its bundle (TOML: in `rebrew-metadata.backup.toml/`; SQLite: beside `rebrew-metadata.backup.sqlite3`) and `rebrew metadata restore --file` installs them back |
+| `.rebrew/ga_runs.jsonl` | Append-only GA history maintained by `rebrew.matcher.solutions`. Winning fingerprints are retained and older non-winning records are pruned. See [backup and restore](#backup-and-restore). |
+| `.rebrew/sync/*.toml` | Binary-scoped integration baselines. See [baseline and freshness](#integration-baseline-and-freshness). |
 | declib BinSync state files | declib |
 
 "One source of truth" is about rebrew-owned state: one store per fact, no cache
@@ -792,10 +786,10 @@ until that program changes with it.
    `rebrew-data.toml`, `rebrew-types.toml`, or `rebrew-libraries.toml`**:
    every write goes through `metadata_write_lock`, and the two function/data
    stores use `atomic_write_locked` on top (see `rebrew/metadata/functions.py`,
-   `rebrew/metadata/data.py`, `rebrew/library.py`).
+   `rebrew/metadata/data.py`, `rebrew/library/cli.py`).
    `rebrew-project.toml` is a store too: every writer (`lint --fix` dropping a
    `cflags_presets` key, a splat import patching `[targets.<name>].arch`, the
-   intake arch rewrite, the doctor wibo fixup) takes
+   intake arch rewrite, `rebrew toolchain install-wibo`) takes
    `rebrew.config.project_toml_lock` around the whole read, edit, and write,
    not just the write.  Each edits one key in a document it parsed wholesale,
    so an unlocked writer drops a concurrent writer's key silently.
@@ -906,7 +900,7 @@ time. Resolver reads validate the receipt and current binary/claim/size/dependen
 stale receipts remain historical evidence but contribute no trusted name. Library
 attribution and selected build providers do not establish this identity themselves.
 
-The callee map retains conflicting function names as `coff_reloc.AMBIGUOUS_VA`
+The callee map retains conflicting function names as `rebrew.compare.coff_reloc.AMBIGUOUS_VA`
 (a negative non-address). This is separate from an absent/unidentified symbol.
 An ambiguous operand fails both tolerant and strict comparison and reports
 `AMBIGUOUS`; it does not fail construction of the entire target catalog. The

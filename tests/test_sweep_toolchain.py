@@ -1,4 +1,4 @@
-"""Tests for rebrew.matching.cli — the --sweep-toolchain toolchain-version sweep."""
+"""Tests for the ``rebrew match toolchains`` compiler profile sweep."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def test_sweep_filter_matches() -> None:
 
 
 def test_vendored_enumeration_respects_only_exclude() -> None:
-    """--sweep-toolchains / --sweep-exclude-toolchains narrow the registry enumeration."""
+    """--toolchains / --exclude-toolchains narrow the registry enumeration."""
     from rebrew.matching.sweep import _vendored_msvc_toolchains
 
     all_ = _vendored_msvc_toolchains(SimpleNamespace(compiler_profile="msvc-6.0"))
@@ -92,8 +92,7 @@ def test_vendored_enumeration_respects_only_exclude() -> None:
     )
     assert only_sp6[0][0] == "msvc-6.0-sp6"
 
-    # "--sweep-toolchains 4.0" means ONLY 4.0: the configured msvc-6.0 baseline
-    # must not be swept anyway (help: "Sweep only these toolchains").
+    # The 4.0 filter selects matching profiles and excludes the configured msvc-6.0 baseline.
     only_400 = _vendored_msvc_toolchains(SimpleNamespace(compiler_profile="msvc-6.0"), only="4.0")
     only_400_p = [p for p, _cl, _inc in only_400]
     assert only_400_p and all(p.startswith("msvc-4") for p in only_400_p), only_400_p

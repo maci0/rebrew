@@ -5,7 +5,7 @@ module+VA string* (``SERVER.0x01006364``).  The key spelling, the parse to
 ``{(module, va): fields}`` and the stat-fingerprinted read cache are one
 concern shared by :mod:`rebrew.metadata.functions` (function store) and
 :mod:`rebrew.metadata.data` (data store); they live here so neither store
-hands-rolls a second copy.  The write transaction that serializes a
+hand-rolls a second copy.  The write transaction that serializes a
 read-modify-write over these documents lives in :mod:`rebrew.metadata.locking`,
 behind the storage API in :mod:`rebrew.metadata.storage`.
 
@@ -66,11 +66,7 @@ def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
 def parse_stamp(value: str, *, field: str) -> datetime:
     """Parse an ISO 8601 stamp that must name its zone, as an aware datetime.
 
-    One trailing ``Z``/``z`` is normalized to ``+00:00`` before
-    :func:`datetime.fromisoformat`: the ``Z`` spelling is what the run log
-    and ``pe_info`` write, and ``fromisoformat`` rejects a lowercase ``z``
-    on every Python version, so a ``z``-stamped row would otherwise fail
-    here while :func:`rebrew.matcher.solutions._normalise_ts` accepts it.
+    Normalize a trailing ``Z`` or ``z`` to ``+00:00`` for consistent parsing.
     A parse failure and a zone-less stamp raise the same ``ValueError``
     naming *field*, so callers never surface the raw ``Invalid isoformat
     string`` for a stamp that simply lacks its zone.
@@ -265,11 +261,8 @@ def load_metadata_doc(
     """Parse a qualified-key metadata TOML (``rebrew-functions.toml`` /
     ``rebrew-data.toml``) into ``{(module, va): fields}``.
 
-    Shared by ``rebrew.metadata.functions.load_metadata`` and
-    ``rebrew.metadata.data.load_data_metadata``, so one load→parse→mtime-cache
-    path and one parser choice serve both.  Reads
-    use tomllib (strict, ~10x faster than tomlkit); round-trip preservation is
-    only needed for WRITES, which still use tomlkit.
+    Function and data stores share the validation and fingerprinted cache.
+    The selected storage backend reads and parses the document.
 
     *path* is resolved for stable cache keys unless the caller already did
     (``resolved=True``; a whole-tree scan calls this once per source file).
@@ -345,7 +338,7 @@ def load_metadata_doc(
 
 
 def qualified_key(module: str | None, va: int) -> str:
-    """Return the canonical TOML key for *(module, va)*.
+    """Return the canonical TOML key for *(module, va)*. An empty module raises ValueError.
 
     Used by both ``metadata/functions.py`` and ``metadata/data.py`` for consistent
     key encoding in ``rebrew-functions.toml`` / ``rebrew-data.toml``.

@@ -134,7 +134,7 @@ def _collect_strings(
 
 
 def _collect_imports(binary: Path) -> dict[str, Any]:
-    """Import table + IAT stub summary (PE only; empty otherwise)."""
+    """Summarize imported APIs and stubs, or imported module counts for NE."""
     from rebrew.formats.binary_loader import is_ne, load_binary
     from rebrew.formats.import_table import find_import_stubs, parse_imports
 
@@ -261,7 +261,7 @@ def _function_list_stats(cfg: Any) -> tuple[int, int]:
 
 
 def _collect_functions(cfg: Any) -> dict[str, Any] | None:
-    """Reversed-function coverage from the project's function data."""
+    """Report coverage against the Ghidra inventory, or discovery totals and source counts."""
     from rebrew.naming import load_data
 
     try:
@@ -272,14 +272,11 @@ def _collect_functions(cfg: Any) -> dict[str, Any] | None:
     if ghidra_funcs:
         total = len(ghidra_funcs)
         total_bytes = sum(getattr(f, "size", 0) or 0 for f in ghidra_funcs)
-        # Annotations outside the inventory (a hand-added VA, a library header
-        # for a function the export missed) are not functions the target has, so
-        # counting them printed "1187/1180 functions covered". The numerator is
-        # the intersection, matching `rebrew status`.
+        # Count only bindings present in the Ghidra inventory, as status does.
+        # An omitted address may still correspond to a real function.
         covered = len(existing.keys() & {f.va for f in ghidra_funcs})
     else:
-        # No Ghidra export — fall back to the project's own function list so
-        # functions.total reflects the real target size instead of 0.
+        # The discovery inventory supplies the totals when Ghidra is unavailable.
         total, total_bytes = _function_list_stats(cfg)
         covered = len(existing)
     return {
@@ -294,7 +291,7 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
 
     The blocker text (written by ``rebrew diagnose near --fix-blocker`` / ``diff
     --fix-blocker``) carries the dominant verdict + the GA mutation
-    operators to try — the actionable next step per function.
+    operators to try.
     """
     metadata_dir = getattr(cfg, "metadata_dir", None)
     if metadata_dir is None:
@@ -349,7 +346,7 @@ def _collect_dispatch(info: Any, cfg: Any, *, strict: bool = False) -> list[dict
         tables = find_dispatch_tables(
             info.data, sections, known, ptr_size=None, min_entries=3, info=info
         )
-    except Exception:  # best-effort for the legacy dossier
+    except Exception:  # best-effort dossier section
         if strict:
             raise
         logger.debug("dispatch-table scan failed", exc_info=True)

@@ -9,7 +9,8 @@ Usage:
     rebrew source graph --format dot             # DOT output
     rebrew source graph --focus FuncName         # Show only neighbours of FuncName
     rebrew source graph --output graph.md        # Write to file
-    rebrew source graph --include-dispatch       # Fold dispatch-table edges into the graph
+    rebrew source graph --include-dispatch       # Add dispatch-table edges
+    rebrew source graph --from-binary            # Add call edges from binary xrefs
 """
 
 import json
@@ -339,7 +340,7 @@ def build_graph(
                 callees = externs
             file_callers.append((key, callees))
 
-    # library_*.h entries (identify-library / crt-match --fix-source) are
+    # library_*.h entries (rebrew library identify / rebrew library crt-match --fix-source) are
     # counted by the summary and now listed in the function table, so the graph
     # must show them too.  Library rows need library_bindings_for_file with no
     # target filter (the source binding reader scopes rows to the active
@@ -449,7 +450,7 @@ def _focus_graph(
     # (`fn_0x<hex>`) must not shadow the real function at the VA.
     #
     # fold_ident (NFC + casefold), not str.lower, matching every other
-    # symbol-name lookup (cli.select_annotation, match_sweep, naming): a
+    # symbol-name lookup (cli.select_annotation, rebrew.matching.sweep, naming): a
     # symbol stored NFD ("café") and typed NFC must resolve, and
     # "STRASSE" must match "straße".
     focus_folded = fold_ident(focus.strip())
@@ -776,9 +777,7 @@ def main(
         False,
         "--from-binary",
         help=(
-            "Build call edges from the target binary's xrefs instead of the reversed "
-            "C sources. 16-bit NE support is included. The source graph is empty "
-            "for stub-only projects"
+            "Add call edges from the target binary's xrefs to source-derived edges. Supports 16-bit NE."
         ),
     ),
     output: str | None = typer.Option(

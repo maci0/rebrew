@@ -1,4 +1,4 @@
-"""Tests for extract.py CLI paths (list/show) with mocked pipeline."""
+"""Tests for rebrew.binary.extract CLI paths (list/show) with mocked pipeline."""
 
 from pathlib import Path
 from types import SimpleNamespace

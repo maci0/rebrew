@@ -1,4 +1,4 @@
-"""Additional deep tests for mutator.py — mutate_code, loop conversions, ALL_MUTATIONS."""
+"""Additional deep tests for rebrew.matcher.mutator: mutate_code, loop conversions, ALL_MUTATIONS."""
 
 import random
 

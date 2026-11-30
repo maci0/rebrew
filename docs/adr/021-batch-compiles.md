@@ -1,6 +1,6 @@
 # ADR-021: Batch container compiles
 
-- **Status**: Accepted
+- **Status**: Accepted (amended 2026-10-11 for nested sources)
 - **Date**: 2026-09
 
 ## Context

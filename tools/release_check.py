@@ -64,9 +64,8 @@ def _last_tag() -> str:
 def _is_bumped_past(version: str, last: str) -> bool:
     """True when ``version`` sorts strictly after the last tag's version.
 
-    Compares numeric release segments, not strings: 0.10.0 must outrank 0.9.0.
-    A segment that is not a number (a pre-release suffix, say) sorts as 0 and
-    loses, which fails the gate rather than passing a malformed version.
+    Compare tuples of leading numeric segments, so 0.10.0 outranks 0.9.0.
+    The parser stops at the first nonnumeric dot-separated segment.
     """
     last_parts = _release_segments(last.removeprefix("v"))
     new_parts = _release_segments(version)

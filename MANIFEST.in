@@ -1,8 +1,5 @@
-# sdist manifest — ship only what a source build needs.
-# setuptools' default sdist filelist pulls in every .py under the project,
-# including tests/ (185 files of test-only code).  Prune the dev-only trees
-# so the release sdist stays small and clean; the wheel is unaffected (its
-# contents come from package-data, not this manifest).
+# Prune tests and other development trees from the source distribution.
+# Wheel contents are configured separately in pyproject.toml.
 #
 # egg-info: with a src/ layout, setuptools defaults to ``src/rebrew.egg-info/``.
 # ``[tool.distutils.egg_info] egg_base = "."`` parks it at the project root;

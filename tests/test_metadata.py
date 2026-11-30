@@ -92,7 +92,7 @@ class TestIsMetadataKey:
         assert is_metadata_key("GHIDRA") is True
 
     def test_origin_not_metadata(self) -> None:
-        # ORIGIN stays in the .c file
+        # ORIGIN is outside the function metadata field set.
         assert is_metadata_key("ORIGIN") is False
 
     def test_marker_not_metadata(self) -> None:
@@ -574,9 +574,7 @@ class TestRemoveField:
 
 
 class TestRecordMigratedMarkers:
-    """`rebrew source register` moves an inline marker block into the TOML
-    through this one writer, so the identity keys it owns are only ever
-    written here."""
+    """The function row writer records new identities and updates existing rows."""
 
     def test_writes_identity_and_fields_for_a_new_entry(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_rows
@@ -1498,8 +1496,8 @@ class TestSetFieldsBatchTomlSafe:
 
 
 class TestUpdateFieldTomlSafe:
-    """The single-field writers sanitize too, so the ``rebrew blocker`` /
-    ``rebrew note`` path cannot poison the file for every other entry."""
+    """Single-field writes such as ``rebrew blocker`` sanitize strings so
+    the entire metadata file stays readable."""
 
     def test_nested_values_and_keys_still_round_trip(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import update_field

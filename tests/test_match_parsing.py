@@ -1,4 +1,4 @@
-"""Tests for match.py annotation parsing filters."""
+"""Tests for rebrew.matching.batch annotation parsing filters."""
 
 lazy from pathlib import Path
 

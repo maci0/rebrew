@@ -5,7 +5,7 @@
 turns the target's raw ``.data`` bytes into the initializer written into the
 source tree and handed to the compiler.  Their input is a type string out of
 ``rebrew-functions.toml`` / ``rebrew-data.toml`` and a byte span out of the
-target binary, so a mis-sized or mis-formatted result is a wrong VAd entry in
+target binary, so a mis-sized or mis-formatted result is a wrong VA entry in
 the catalog, a coverage cell that is off by an element, or a source file that
 no longer compiles.
 

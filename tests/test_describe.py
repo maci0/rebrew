@@ -393,7 +393,7 @@ class TestDescribeCli:
         assert "Hello World" in result.output
 
     def test_explicit_target_option(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """--target selects the same target as the project default."""
+        """Explicitly selecting the configured default target succeeds."""
         result = self._invoke(
             tmp_path, monkeypatch, "--json", "--target", "game", f"0x{PROBE_VA:x}"
         )

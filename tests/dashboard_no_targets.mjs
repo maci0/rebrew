@@ -78,9 +78,8 @@ for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// The empty state must offer the Reload it names: previously the note said
-// "choose Reload" while Reload sat below, hidden behind the unrevealed
-// retry bar, leaving the reader with no visible way to act on it.
+// Keep Reload visible when the empty state appears, so the reader can
+// try again after fixing the coverage inputs.
 assert.equal(elements.get("no-targets").hidden, false);
 assert.equal(
 	elements.get("reload").hidden,

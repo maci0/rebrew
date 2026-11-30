@@ -63,10 +63,9 @@ def _replace_atomically(path: Path, write: Callable[[Path], None]) -> None:
     mkstemp: a predictable "<name>.norm" would be followed when it already
     exists as a symlink, truncating whatever it points at.
 
-    The result is chmod-ed to _FILE_MODE because mkstemp creates 0600 and
-    replace() carries that mode onto the artifact.  Left alone the wheel
-    shipped 0600 while the sdist followed the caller's umask, contradicting the
-    umask 022 `make build` pins and the umask=022 line in dist/rebrew.buildinfo.
+    Set _FILE_MODE before replacement. This avoids the earlier mismatch where
+    the wheel kept mkstemp's 0600 mode and the sdist followed the caller's umask,
+    despite the buildinfo recording umask 022.
     """
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".norm")
     os.close(fd)

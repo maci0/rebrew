@@ -6,8 +6,8 @@ diagnose near``; for *where length drifts*, ``rebrew diagnose gap``.
 
 Unlike ``rebrew test`` this never writes STATUS metadata — it is the
 no-side-effect ruler.  Reports the strict masked match, the generous
-reloc count (``matched-reloc``, the historical number still quoted in old
-headers), the aligned instruction count (the gradient to climb on large
+reloc count (``matched-reloc``, which accepts either side's relocation),
+the aligned instruction count (the gradient to climb on large
 functions), and the COMDAT span vs trimmed code length (two different
 rulers — never compare them across tools).
 

@@ -350,7 +350,7 @@ _PE_SECTION_CHARS: dict[str, int] = {
 
 #: splat segment/subsegment name -> PE section name.  ``create_config`` strips
 #: the leading dot from a section name (``.text`` -> ``text``), and rebrew's
-#: readers (``layout_geometry``, ``data_layout``) look sections up by their PE
+#: readers (``rebrew.data.layout``) look sections up by their PE
 #: name, so the dot goes back on for the known stems.
 _PE_SECTION_STEMS: frozenset[str] = frozenset(
     {
@@ -1226,7 +1226,7 @@ def _plan_annotations(
 
         # The section decides the metadata kind (code vs data); the splat type and the
         # provenance detail only refine it.  Code the config attributes to a DLL
-        # import is LIBRARY, the same classification identify_library's import
+        # import is LIBRARY, the same classification rebrew.library.identify's import
         # backend makes for `jmp [IAT]` thunks.
         declaration = ""
         if section_kind == "text":
@@ -1365,7 +1365,7 @@ def _plan_library_annotations(
     image: code that lives in a library, which is what a ``LIBRARY``
     row records.  The module is inferred with
     :func:`rebrew.library.identify.infer_module` (the CRT/zlib name tables,
-    the same inference ``identify_library``'s import backend uses) and falls
+    the same inference ``rebrew.library.identify``'s import backend uses) and falls
     back to the target's own marker.  The VA has to land inside the image,
     else there is no address to anchor an annotation to and the row is
     reported as skipped.
@@ -1712,7 +1712,7 @@ def _write_data(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -> lis
 
 
 def _write_libraries(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -> list[str]:
-    """Record LIBRARY rows through ``identify_library.write_candidates``."""
+    """Record LIBRARY rows through ``rebrew.library.identify.write_candidates``."""
     from rebrew.library.identify import LibCandidate, write_candidates
     from rebrew.naming import sanitize_name
 
@@ -1723,7 +1723,7 @@ def _write_libraries(cfg: Any, plan: ImportPlan, planned: list[SourceBinding]) -
             module=ann.module,
             kind="import",
             # An import backend candidate carries no CRT reference match, the
-            # same confidence `identify_library` uses for its own import stubs.
+            # same confidence `rebrew.library.identify` uses for its own import stubs.
             confidence=0.3,
         )
         for ann in planned
@@ -1748,10 +1748,9 @@ _MAX_YAML_DEPTH = 64
 class _StrictLoader(yaml.SafeLoader):  # type: ignore[misc]
     """SafeLoader with the subset's scalar rules and duplicate-key refusal.
 
-    Keys are always strings (splat keys never coerce). Values keep the old
-    subset's coercion: only true/false (any case), null/~, ints and hex ints
-    coerce; the YAML 1.1 ``yes``/``no``/``on``/``off`` booleans, floats and
-    dates would turn a config's string into a type the importer must reject.
+    Keys stay strings. Values coerce only for null, ``~``, true/false (any case),
+    decimal integers and hexadecimal integers. YAML 1.1 boolean aliases,
+    floats and dates stay strings.
     """
 
     def construct_mapping(self, node: Any, deep: bool = False) -> dict[str, Any]:
@@ -1766,7 +1765,7 @@ class _StrictLoader(yaml.SafeLoader):  # type: ignore[misc]
 
 
 # Subset implicit resolvers: drop the 1.1 ``yes``/``no``/``on``/``off`` bools,
-# timestamps and floats; keep null/int/bool only in the old subset's spellings.
+# timestamps and floats; keep null, integer and boolean forms only.
 def _subset_implicit_resolvers() -> dict[str, list[tuple[str, Any]]]:
     bool_re = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$", re.VERBOSE)
     null_re = re.compile(r"^(?: ~|null|Null|NULL| )$", re.VERBOSE)
@@ -1784,8 +1783,7 @@ def _subset_implicit_resolvers() -> dict[str, list[tuple[str, Any]]]:
             elif tag == "tag:yaml.org,2002:null":
                 keep.append((tag, null_re))
             elif tag == "tag:yaml.org,2002:int":
-                # Old subset: leading-zero octal stays decimal (010 is ten);
-                # drop the sexagesimal form the stock int regex carries.
+                # Interpret leading zeros as decimal and omit sexagesimal integers.
                 keep.append((tag, int_re))
             elif tag in ("tag:yaml.org,2002:float", "tag:yaml.org,2002:timestamp"):
                 continue
@@ -1847,11 +1845,7 @@ def parse_yaml_subset(text: str) -> Any:
 
 
 def _check_yaml_text_before_doc(text: str) -> None:
-    """Refuse ``...``/trailing-marker misuse before the root check.
-
-    ``---`` opens one document; ``...`` anywhere in a file the importer reads
-    means the file holds more than one document, which it refuses.
-    """
+    """Reject the optional YAML document-end marker in this config subset."""
     for number, raw in enumerate(text.splitlines(), start=1):
         stripped = raw.strip()
         if stripped == "...":
@@ -1917,7 +1911,9 @@ def main(
         False, "--apply", help="Apply the plan (default: dry run, nothing is written)"
     ),
     force: bool = typer.Option(
-        False, "--force", help="Replace metadata entries that conflict with the splat config"
+        False,
+        "--force",
+        help="Replace overridable conflicts; a VA claimed by another file stays bound",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

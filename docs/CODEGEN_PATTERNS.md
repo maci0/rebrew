@@ -78,19 +78,18 @@ disassembly with `rebrew binary asm show` or `rebrew diff` to determine which ap
 |---------|--------|----------|
 | Variable declaration order | Changes register allocation | Match Ghidra's variable order |
 | `for` vs `do-while` loops | Different loop peeling behavior | Try both |
-| `>=` vs `>` comparisons | `>=5` generates `jl`, `>4` generates `jle` | Check target's comparison opcodes |
 | `char` vs `int` return type | `char` uses `mov al,N` (2B), `int` uses `mov eax,N` (5B) | Match target's return instruction size |
 | Store ordering | Controls parameter load scheduling | Match Ghidra's assignment order |
-| FPU operand order | `fld [a]; fmul [b]` vs `fld [b]; fmul [a]`, both mathematically equal but produce different bytes | NOT controllable from C |
+| FPU operand order | `fld [a]; fmul [b]` vs `fld [b]; fmul [a]`, both mathematically equal but produce different bytes | Try swapping the source operands and compare the x87 sequence under the target flags |
 | `BOOL retcode = TRUE` | Extends live range, affects register pressure | Initialization at declaration matters |
 | Frame pointer (`push ebp; mov ebp,esp`) | Indicates `/Oy-` flag needed | Check prologue for `push ebp` |
 | Switch with jump table | Table may follow the function body | Compare the stored function extent; table bytes within that span are not automatically ignored. Audit tables outside it separately |
 | `signed` vs `unsigned` shift | `(int)x >> n` = `sar`, `(unsigned)x >> n` = `shr` | Check target's shift instructions |
-| `>= N` vs `> N-1` constants | `x >= 1` → `cmp ecx,1; jl` (exact constant); `0 < x` → `test ecx,ecx; jle` (optimized away) | Always use `>=`/`<=` with the EXACT constant from the target binary |
+| `>= N` vs `> N-1` constants | `x >= 1` → `cmp ecx,1; jl` (exact constant); `0 < x` → `test ecx,ecx; jle` (optimized away) | Compare the emitted threshold and branch opcode under the target flags |
 | `<= 0` vs `< 1` encoding | `<= 0` → `test reg,reg; setle` (2B test); `< 1` → `cmp reg,1; setl` (3B cmp) | `<= 0` saves 1 byte; check target for `test` vs `cmp ,1` |
 | Byte param zero-extend | `mov dl,[reg+off]` vs `xor edx,edx; mov dl,[reg+off]`: compiler decides based on register liveness | Liveness-dependent: try the measured C shapes first ([codegen/RULES.md](codegen/RULES.md) C23 and E21, the `mut_preinit_byte_load` and `mut_call_prototype_view` mutations); an unresolved gap is a limit of the shapes tried on that function |
 | `if/else` nesting order | First checked condition becomes the fallthrough path; reversing nesting changes branch targets | Match the original nesting order exactly: `if (ptr != NULL)` first, not `if (ptr == NULL) { } else` |
-| `unsigned char *` vs `char *` | `char *` → `MOVSX` (sign-extend), `unsigned char *` → `AND reg, 0xFF` (zero-extend) | Check target for `movsx` vs `and 0xff` to determine signedness |
+| `unsigned char *` vs `char *` | Signedness affects sign or zero extension. Register liveness affects the instruction sequence | Compare the target sequence and see C23 in the [codegen rules](codegen/RULES.md) |
 | Short vs far branch encoding | Small target offsets (≤127B) use `jne rel8` (2B); larger use `je rel32` (6B): 4B diff per branch | Opposite condition with far jump is 4B larger; reorder blocks to minimize branch distance |
 | `if (x == -1) return -1;` idiom | MSVC 2.0/4.1 use the `inc/sbb` family. The MSVC6 `probe28` corpus emits identical bytes for this form and `(x != -1) - 1`: 12B with `/O1`, 14B with `/O2` | Neither spelling is inherently shorter; compare the actual function and surrounding context. See [codegen/RULES.md](codegen/RULES.md) F25 |
 | `memcpy()` inlining | `memcpy()` inlines to `rep movsd/movsw/movsb`; explicit loops do NOT | Use `memcpy()` when target has `rep movs`; never hand-roll byte loops |
@@ -105,7 +104,7 @@ disassembly with `rebrew binary asm show` or `rebrew diff` to determine which ap
 When the pattern table doesn't explain the mismatch, try these flag combinations
 with `rebrew match run`:
 
-| Origin | CFLAGS | Notes |
+| Module | CFLAGS | Notes |
 |--------|--------|-------|
 | GAME | `/O2 /Gd` | Full optimization, cdecl calling convention |
 | MSVCRT | `/O1` | Size optimization. Some need `/O1 /Oy-` (frame pointer) or `/O1 /Oi` (intrinsics) |
@@ -184,13 +183,16 @@ These are clues to check against the runtime code and calling convention.
 
 ## Reference Sources for CRT / Library Functions
 
-| Source | Location | Use for |
+| Source | Example location | Use for |
 |--------|----------|---------|
-| MSVC6 CRT source | `toolchain/msvc/6.0-win32/source/VC98/CRT/SRC/` | Heap, I/O, startup functions |
+| MSVC6 CRT source | `toolchain/msvc/6.0-win32/VC98/CRT/SRC/` under the project root | Heap, I/O, startup functions |
 | CRT source (extended) | github.com/shihyu/learn_c/tree/master/vc_lib_src/src | Missing CRT files |
 | zlib 1.1.3 | `references/zlib-1.1.3/` | All zlib functions |
 
-For library-origin functions, use `rebrew library crt-match` to find the reference source:
+`rebrew cfg detect-crt show` recognizes the project layout above. For CRT
+sources kept elsewhere, set the target's
+[`crt_sources`](CONFIG.md#what-the-config-loader-provides) explicitly.
+Use `rebrew library crt-match` to find the reference source:
 
 ```bash
 rebrew library crt-match 0x<VA>

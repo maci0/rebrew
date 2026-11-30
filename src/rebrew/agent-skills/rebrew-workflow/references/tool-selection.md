@@ -44,6 +44,11 @@ backing extents and provenance remain project evidence. Do not infer ownership
 from an extern declaration, turn a prefix/template hit into a provider claim, or
 paste reference bytes into objects to make a verification gate green.
 
+Delphi public mechanics are `compiler.delphi16.compile_ne`, `formats.dfm`, and
+`formats.ne_analysis.NeImage`. Form encoding preserves property order and wire
+types; unsupported candidates are errors. NE fixup inventories reject truncated
+blocks. Content-window overlap is an exploratory metric, never source recovery.
+
 ## Keep Experiments Small and Retire Them
 
 A one-off binary-specific experiment is legitimate. Put it in ignored scratch,
@@ -59,6 +64,7 @@ implementation. Otherwise record the precise gap for follow-up. Local work does
 not authorize publishing or starting live sync/watch loops. Repair the packaged
 AGENTS template/skill when the cause was poor discovery, then refresh generated
 copies with `rebrew init --refresh-agents`; preserve project-specific rules.
+
 ## Masked library wrappers
 
 Whole relocation-masked bodies can resemble unrelated code. Check known direct
@@ -88,50 +94,14 @@ to rename all rows bound to one source definition while preserving independent
 twins. `--all-modules` deliberately has wider scope. Ambiguous users still need
 explicit binding.
 
-For many renames, write one `rebrew source rename` argument list per line to a
-file and run `rebrew source rename-batch FILE --json`. One process reads the
-sources once, a refused line is reported and the rest still run, and each line
-sees the lines before it.
+See [file organization](file-organization.md) for reviewed renames.
 
-For independent definitions in the same target, review every reference in a file
-and preview `source rename MODULE.0xVA NEW --shared-definition --reference-owner
-FILE=OWNER_MODULE.0xVA --dry-run --json`. Repeat the owner option for each ambiguous
-file, then apply with its `--expected-digest`. Ownership is a reviewed claim, not
-native call proof. A file with mixed owners or ambiguous linker references needs
-a finer repair; reverify every affected target after the rename.
-
-For a reviewed file whose references have unresolved ownership,
-`--preserve-reference FILE` leaves its text unchanged without asserting an
-owner. Preview with `--dry-run --json` and apply with `--expected-digest`; the
-file and decision are included in the digest. Check its linked provider after
-the rename: unchanged text can still bind to a different definition.
-
-`--pending-owner FILE=MODULE.0xVA` pairs a selected reference owner with a
-reviewed, retired and unbound native identity in another caller target. The
-preview pins inventories and marks the claim prospective; rebind and verify the
-identity before linking. It does not establish native call or provider proof.
-
-Delphi public mechanics are `compiler.delphi16.compile_ne`, `formats.dfm`, and
-`formats.ne_analysis.NeImage`. Form encoding preserves property order and wire
-types; unsupported candidates are errors. NE fixup inventories reject truncated
-blocks. Content-window overlap is an exploratory metric, never source recovery.
+## Concurrent work
 
 For concurrent work, agree on explicit ownership of source/header/layout edits.
 Metadata locks protect store writes, not simultaneous C edits or links in one
 build directory. Give measurements separate build directories or one linker
 writer, and stage only named, reviewed paths.
 
-`rebrew skeleton --decomp --decomp-body` validates the complete implementation
-without the extra-seed population limit. Rejected bodies name the specific C gate
-and stay as comments. Additional GA seeds retain their separate 8K-character
-budget; it never truncates the user's translation unit.
-
-Reviewed identity retirement/replacement: `rebrew source binding retire` /
-`rebrew source binding rebind`. Selected native inventory boundary repairs:
-`rebrew binary repair-extents`. See the file-organization reference for previews,
-guarded apply, historical evidence and fresh-verdict requirements.
-
-Before merging/splitting source, use `rebrew source organize review a.c b.c --json`
-for all-target providers, original TU context and native-order conflicts. Preserve
-raw baselines and compare rebuilt PE artifacts with `rebrew source organize check`
-afterward; object matches do not verify initialized data or linked placement.
+See [file organization](file-organization.md) for native identity retirement,
+inventory boundary repairs, and all-target organization reviews.

@@ -1,32 +1,11 @@
 #!/usr/bin/env bash
-# Install the W3C Nu HTML validator for a CI job, retrying transient
-# download failures.
-#
-# tests/html_validate.py drives `vnu` over the dashboard shell and the
-# generated report pages and skips when it is absent, so without this
-# helper the two tests that assert the markup parses never run in CI:
-# a job goes green having never opened the HTML. Same posture as
-# tools/ci_apt_install.sh (retry a flaky mirror) and
-# tools/ci_clone_resembl.sh (verify a fetched artifact against a pin).
-#
-# The validator comes from the `vnu-jar` npm package, whose registry
-# tarball for a version is immutable and carries the self-contained vnu.jar.
-# Upstream (validator/validator) publishes only a rolling `latest` release
-# and deleted the version-pinned assets, so a release URL cannot be pinned.
-# The pin is both the version in the URL and the tarball's sha256: a
-# republished or tampered tarball fails the check instead of changing what
-# the gate validates. `VNU_VERSION` is a second assertion on the same
-# bytes, so the failure names the version the pin expects rather than a
-# digest mismatch with nothing to compare it against.
-#
-# The jar needs `java` on PATH (the CI test job installs a JDK for the
-# JPype build). The helper writes a `vnu` launcher beside the jar so
-# callers keep invoking `vnu`.
+# Install the W3C Nu HTML validator for CI, retrying transient download failures.
+# Report and dashboard HTML tests skip validation when `vnu` is absent.
+# The installer checks the npm tarball's SHA-256 before extraction and checks
+# the installed launcher's reported version. The launcher requires Java on PATH.
 #
 # Usage: bin_dir="$(bash tools/ci_install_vnu.sh [dest])"
-# Prints the directory holding the `vnu` launcher for the caller to put
-# on PATH. Exits 1 when the download or either pin check fails, naming
-# what was expected.
+# Prints the directory containing the `vnu` launcher.
 set -euo pipefail
 
 VNU_VERSION="26.10.12"
@@ -72,9 +51,7 @@ sha256_of() {
   fi
 }
 
-# Download into a sibling of dest and rename over it only after both pin
-# checks pass, so a failed run leaves the previous install (if any) and
-# never a half-extracted tree that a later job would treat as installed.
+# Extract into a sibling directory, move it into place, then check the version.
 staging="${dest}.incoming.$$"
 archive="${staging}.tgz"
 mkdir -p -- "$(dirname -- "${dest}")"

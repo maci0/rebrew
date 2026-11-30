@@ -192,7 +192,7 @@ class TestIterSources:
 
 
 # ---------------------------------------------------------------------------
-# 3. load_existing_vas (skeleton.py) — stores relative paths
+# 3. rebrew.naming.load_existing_vas stores relative paths
 # ---------------------------------------------------------------------------
 
 
@@ -225,7 +225,7 @@ class TestLoadExistingVasNested:
 
 
 # ---------------------------------------------------------------------------
-# 4. find_all_stubs (match.py) — discovers nested stubs
+# 4. rebrew.matching.batch.find_all_stubs discovers nested stubs
 # ---------------------------------------------------------------------------
 
 
@@ -253,7 +253,7 @@ class TestFindAllStubsNested:
 
 
 # ---------------------------------------------------------------------------
-# 5. find_near_miss (match.py) — discovers nested NEAR_MATCHING files
+# 5. rebrew.matching.batch.find_near_miss discovers nested NEAR_MATCHING files
 # ---------------------------------------------------------------------------
 
 
@@ -307,7 +307,7 @@ class TestLintNestedDuplicateVA:
 
 
 # ---------------------------------------------------------------------------
-# 7. scan_globals (data.py) — nested directory support
+# 7. rebrew.data.scan.scan_globals and nested directories
 # ---------------------------------------------------------------------------
 
 
@@ -332,7 +332,7 @@ class TestScanGlobalsNested:
 
 
 # ---------------------------------------------------------------------------
-# 8. scan_data_annotations (data.py) — nested directory support
+# 8. rebrew.data.scan.scan_data_annotations and nested directories
 # ---------------------------------------------------------------------------
 
 

@@ -1,9 +1,8 @@
 """compiler.py – the GA compilation backend.
 
-build_candidate_obj_only(), build_candidate(), flag_sweep(), and
-generate_flag_combinations() compile C source through the profile's toolchain
-(the profile's docker image for a Windows/DOS compiler, native for a Linux
-one) and extract function bytes from the resulting object/executable.
+Build candidates and sweep flags through the configured toolchain. Image-backed
+profiles use the shared compile backend. Image-less toolchains use the host
+subprocess path. ``generate_flag_combinations`` enumerates flags for a sweep.
 """
 
 import functools
@@ -58,11 +57,9 @@ log = logging.getLogger(__name__)
 def _sweep_scoring_params(cfg: Any) -> tuple[int, int]:
     """Capstone mode and pointer size for sweep scoring, from config.
 
-    Shared by ``flag_sweep`` so the sweep scores in the same mode the match.py
-    GA path uses (``binary_loader.capstone_mode_for_arch``): 16-bit for x86_16,
-    64-bit for x86_64, 32-bit otherwise.  The mode used to be hardcoded to
-    32-bit for everything but x86_16, so an x86_64 sweep decoded REX-prefixed
-    instructions as 32-bit and ranked flags differently from ``rebrew match run``.
+    Shared by ``flag_sweep`` so the sweep scores in the same mode the GA in
+    ``rebrew.matching.ga`` uses (``binary_loader.capstone_mode_for_arch``): 16-bit for x86_16,
+    64-bit for x86_64, 32-bit otherwise.
     ``capstone`` and ``rebrew.formats.binary_loader`` import lazily: compiler.py loads
     early, and binary_loader must not be pulled in at import time.
     """
@@ -97,7 +94,7 @@ def _maybe_headless_wine(
 # heuristics fail to determine the actual size.  1000 bytes is a conservative
 # upper bound that covers most MSVC6 game functions without reading too far
 # past the function boundary — excess bytes are trimmed later by
-# trim_trailing_padding() in sections.py.
+# ``rebrew.binary.sections.trim_trailing_padding``.
 _DEFAULT_SYMBOL_SIZE = 1000
 
 # Warn when flag sweep produces more than this many combinations
@@ -545,20 +542,12 @@ def generate_flag_combinations(tier: str = "targeted", profile: str = "msvc-6.0"
     tier_ids = tiers[tier]  # None = all axes
     axes = _flags_to_axes(flags, tier_ids)
 
-    # The Cartesian product of all axes can be enormous (MSVC6 full ≈ 6.2M
-    # combos, ~400MB materialized as a set).  Deterministically stride-sample
-    # the product stream down to the cap instead of building the whole set
-    # first; under the cap the behavior is identical to before (full set +
-    # sort).
+    # Sample large products deterministically without materializing them.
     total = math.prod(len(a) for a in axes)
     if total > _MAX_SWEEP_COMBOS:
         step = max(1, math.ceil(total / _MAX_SWEEP_COMBOS))
-        # A fixed stride over the lexicographic product is biased: with an
-        # even stride, a 2-option trailing axis (e.g. /Op on/off) is only
-        # ever sampled at one parity, silently dropping one of its values
-        # (e.g. MSVC6 `full`: total ≈ 6.19M → step 62 → /Op never tried).
-        # Adjust the step to be coprime to every axis length so all values
-        # of every axis appear in the sample.
+        # A stride coprime to every axis length avoids sampling a single
+        # parity of a toggle such as /Op.
         axis_lcm = 1
         for _axis in axes:
             axis_lcm = axis_lcm * len(_axis) // math.gcd(axis_lcm, len(_axis))
@@ -945,9 +934,8 @@ def flag_sweep(
         timeout: Subprocess timeout in seconds.
         extra_include_dirs: Extra include roots (the source's own directory,
             so relative ``#include "..."`` resolves) passed to every compile.
-        posix_style: Force ``-``-style flag emission for a profile the registry
-            has no entry for.  A posix profile with no registered flag set is
-            refused rather than swept with the MSVC fallback axes.
+        posix_style: Require a registered sweep flag set, as for POSIX profiles.
+            Flag axes still come from the selected profile.
         profile: Compiler profile id ("msvc-6.0", "watcom-2.0-win32", "msvc-1.52", ...) —
             selects the flag set and (for toolchain-backed profiles) the
             compile runner.
@@ -989,12 +977,7 @@ def flag_sweep(
     n_jobs = max(1, n_jobs)
 
     # Pre-compute target normalization and mnemonics once for all workers.
-    # The arch comes from config: 16-bit DOS/NE targets (x86_16) must score
-    # in 16-bit mode with 2-byte reloc slots, matching the match.py GA path
-    # (which derives both from the same config fields).  The old code left
-    # both at their 32-bit defaults, so a 16-bit sweep compared 16-bit
-    # candidate bytes with 32-bit mnemonics and masked two bytes past every
-    # reloc slot.
+    # Match the GA's disassembly mode and relocation width, including 16-bit targets.
     sweep_cs_mode, sweep_ptr_size = _sweep_scoring_params(cfg)
     mips_bindings: dict[str, int] | None = None
     if cfg is not None and getattr(cfg, "arch", "") in {"mips32", "mips64"}:
@@ -1055,11 +1038,7 @@ def flag_sweep(
         return float("inf"), flags
 
     with interruptible_pool(n_jobs) as executor:
-        # Bounded submission: submitting every combo up front (thorough =
-        # 258k before the cap, ~100k after, full = 6.2M before the cap)
-        # builds one Future + one queued task per combo — hundreds of MB to
-        # GBs of memory before the first compile.
-        # Submit n_jobs batches and drain via as_completed.
+        # Keep at most n_jobs combinations in flight to bound the queue.
         results = []
         worker_errors = 0
         pending = set()
@@ -1087,13 +1066,7 @@ def flag_sweep(
                 else:
                     if score < float("inf"):
                         results.append((score, flags))
-                # Cooperative deadline: stop feeding the pool once the budget is
-                # spent, and let the in-flight compiles drain.  Without this the
-                # single-function sweep ignored its budget -- it was only applied
-                # around the GA run -- so a thorough tier (258k combos, sampled
-                # to the cap) ran unbounded.  Measured on guild-rebrew: a
-                # configured 6-minute budget was still going after 13 minutes and
-                # had to be killed.
+                # Stop submitting at the deadline and drain in-flight compiles.
                 if deadline is not None and now() >= deadline:
                     combo_iter = iter(())
                 with contextlib.suppress(StopIteration):

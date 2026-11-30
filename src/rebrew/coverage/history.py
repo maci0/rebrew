@@ -53,9 +53,7 @@ def main(
             try:
                 documents[name] = load_coverage_from(snapshots, name)
             except (OSError, ValueError, CoverageTomlError) as exc:
-                # One damaged snapshot used to raise out of the dict
-                # comprehension and refuse every other target in the same
-                # directory, with the message "no readable coverage snapshots".
+                # Keep importing healthy snapshots when one file is unreadable.
                 unreadable.append(f"{path.name}: {exc}")
         if not documents:
             detail = "; ".join(unreadable)

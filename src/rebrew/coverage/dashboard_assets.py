@@ -1176,20 +1176,9 @@ BOOT_GUARD_JS = (
 #: rules belong here, not in the ``<style>`` block, which ships on the cold
 #: flight.
 #:
-#: The ``[hidden]`` reset is load-bearing and needs ``!important`` to be.  The
-#: user-agent sheet's ``[hidden] { display: none }`` is a plain type selector, so
-#: any author ``display`` on the same element outranks it -- and ``.filters``,
-#: ``.filters > div`` and ``.views`` are flex containers, while every filter
-#: control plus the tab strip and the filter bar ship ``hidden``.  Without the
-#: reset Status, Module and both search boxes stayed painted and stayed in the
-#: tab order on the Sections, Globals and History views, where none of them
-#: applies (WCAG 2.4.3): a keyboard user tabbed through four dead controls per
-#: view, and ``#filter-q`` and ``#filter-gq`` sat side by side on Globals as two
-#: search boxes when only one of them works there.  The reset also carries the
-#: no-JS path, since the client is what reveals ``#views``/``#controls``/
-#: ``#summary``: a client that never runs leaves them hidden instead of painting
-#: an empty filter bar over the boot status.  It replaces the ``.view-panel
-#: [hidden]`` one-off, which guarded one element of the same kind.
+#: The author rule ``[hidden] { display: none !important }`` takes precedence
+#: over the shell's normal flex layout rules. Hidden filters and tabs therefore
+#: stay out of the layout and keyboard tab order until the client reveals them.
 #:
 #: The reset has to fit the cold flight, so ``overflow-wrap: anywhere`` moved
 #: onto the shared ``th, td`` rule to pay for it: it is inert on ``th``, which is

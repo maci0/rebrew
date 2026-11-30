@@ -1,20 +1,13 @@
 """errors.py — the common base of every error rebrew raises at library callers.
 
-Rebrew's error types carry structured fields (``kind``, ``name``,
-``retryable``, ``status_code``) so a consumer branches on data instead of
-matching message substrings.  What they lacked was a single base: embedding
-code had to enumerate ``ToolchainError``, ``RecompileError``, ``McpError``,
-``RegistryError`` and the rest in every ``except`` clause, and a rebrew
-release that added a new error type escaped those handlers silently.
-
-:class:`RebrewError` is that base.  Every public error type below inherits it
-*in addition to* its original base, so ``except RuntimeError`` /
-``except ValueError`` in existing consumer code keeps working unchanged:
+RebrewError is the common base for public Rebrew exceptions. Subclasses retain
+their original exception bases and expose structured fields such as ``kind``,
+``retryable``, and ``status_code`` for callers to inspect. For example:
 
     from rebrew.errors import RebrewError
 
     try:
-        result = compile_and_compare(cfg, path, symbol, target, cflags)
+        result = compile_and_compare(cfg, path, symbol, target_bytes, cflags)
     except RebrewError as exc:
         if exc.retryable:
             ...
@@ -131,13 +124,10 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
 
 
 def _json_safe(value: Any) -> Any:
-    """*value* reduced to what :func:`json.dumps` accepts.
+    """Convert paths, mapping keys, and nested containers to JSON-friendly values.
 
-    A structured field is whatever the raising module found useful, and a
-    ``Path`` or a list of them is common (the sources a rename could not
-    rewrite).  :mod:`json` refuses both, which would make
-    :meth:`RebrewError.to_dict` a dict that cannot be persisted, the one job
-    it exists for.  Anything else passes through unchanged.
+    Paths and mapping keys become strings. Lists, tuples, sets, and frozen sets
+    become lists of converted values. Other values pass through unchanged.
     """
     if isinstance(value, PurePath):
         return str(value)
@@ -192,11 +182,8 @@ class RebrewError(Exception):
         ``kind`` / ``retryable`` / ``status_code`` without a consumer
         re-implementing this mapping.
 
-        A field's value is coerced on the way out, so the promise of a
-        JSON-safe dict holds for a subclass that carries a ``Path`` (a
-        ``RenameError`` names the sources it could not rewrite).  A ``Path``
-        reads back from JSON as its ``str``, which is the one asymmetry in the
-        round trip.
+        The round trip retains values in their JSON form. Paths and mapping keys
+        become strings, and tuples and sets become lists.
         """
         payload: dict[str, Any] = {
             "type": type(self).__name__,

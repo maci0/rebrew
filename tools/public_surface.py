@@ -1,12 +1,10 @@
 """public_surface.py — the public import surface of ``rebrew``, read from the AST.
 
 CONTRIBUTING.md keeps the import surface unfrozen: a removal, move, or
-signature change there ships in a minor with a ``**Breaking:**`` entry.  Nothing
-in the tree could check that, so a moved helper reached a release unflagged
-whenever the author forgot the prefix.  This module makes the surface
-comparable, so ``tests/test_public_surface.py`` can diff two trees without
-importing either (an import would need the optional extras, and would run the
-package's own import-time work).
+signature change there ships in a minor with a ``**Breaking:**`` entry.
+``tests/test_public_surface.py`` checks for moved helpers that previously
+went unflagged. It compares two trees without loading optional extras or
+running package code.
 
 A name is part of the surface when it is
 
@@ -35,8 +33,8 @@ constant that only appends entries (a command added at the end of its
 
 Run from the repo root::
 
-    python tools/public_surface.py > /tmp/surface.json
-    python tools/public_surface.py --diff v2.14.0        # delta against a tag
+    python tools/public_surface.py > surface.json
+    python tools/public_surface.py --diff v6.94.0        # delta against a tag
 
 The same module reads the dashboard's route table (:func:`dashboard_routes`),
 which the note contract below covers the same way: a path the browser's
@@ -105,11 +103,7 @@ _UNRESOLVED = object()
 
 
 def _render_annotation(arg: ast.arg) -> str:
-    """The declared type, except for a Typer option, which is a help string.
-
-    ``typer.Option(False, '--flag', help=...)`` puts prose in the signature, and
-    a help-text edit would then read as a signature change.
-    """
+    """Render the declared type, using a Typer marker for option or argument calls."""
     ann = arg.annotation
     if isinstance(ann, ast.Call) and _called_name(ann.func).rsplit(".", 1)[-1] in {
         "Option",
@@ -134,8 +128,8 @@ def _render_arg(arg: ast.arg, default: ast.expr | None = None) -> str:
     typer_call = _as_typer_call(default)
     if typer_call is None:
         return f"{text}={_render_expr(default)}"
-    # `typer.Option(False, '--flag', help=...)` hides the default in a call and
-    # spends most of its text on help prose; keep the value and the flag names.
+    # Retain positional literals such as defaults and flag names. Help text
+    # lives in a keyword argument and stays out of the signature descriptor.
     literals = [a for a in typer_call.args if isinstance(a, ast.Constant)]
     required = (
         bool(literals) and isinstance(literals[0], ast.Constant) and (literals[0].value is Ellipsis)
@@ -569,6 +563,19 @@ def _surface_from_tree(
     return _module_names(scored, module, is_package, defaults)
 
 
+def _parse_surface_module(body: str, path: Path) -> ast.Module:
+    """Parse *body* and clear function bodies, keeping signatures and class fields."""
+    tree = ast.parse(body, filename=str(path))
+    pending = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            node.body.clear()
+        elif isinstance(node, ast.ClassDef):
+            pending.extend(node.body)
+    return tree
+
+
 def public_surface(
     root: Path = PKG_ROOT, source: Mapping[Path, str] | None = None
 ) -> dict[str, dict[str, tuple[str, ...]]]:
@@ -590,7 +597,7 @@ def public_surface(
         entries.append((_module_name(path, root), path, body))
     if len({module for module, _path, _body in entries}) != len(entries):
         raise ValueError("two paths resolved to one module name")
-    trees = {module: ast.parse(body, filename=str(path)) for module, path, body in entries}
+    trees = {module: _parse_surface_module(body, path) for module, path, body in entries}
     constants = _constant_values(trees)
     defaults = _class_field_defaults(trees)
     surface = {
@@ -626,11 +633,9 @@ _OPTIONAL = " | None"
 def _appends_only_optional(before: tuple[str, ...], after: tuple[str, ...]) -> bool:
     """True when ``after`` only adds parameters, each carrying a default.
 
-    A new keyword with a default is how a function grows: every existing call
-    still resolves, wherever in the list it lands (a Typer callback takes its
-    options in declaration order, so a flag added mid-list is normal).  Anything
-    else — a dropped or reordered parameter, a changed default, a narrowed
-    return type, a new required argument — can break the caller.
+    Compare parameter descriptors by membership so Typer flags can move or
+    appear mid-list. This heuristic does not check positional call compatibility.
+    With existing **kwargs, require the entire parameter list to match.
     """
     if before[0] != after[0] or before[-1] != after[-1]:
         return False

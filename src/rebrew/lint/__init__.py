@@ -209,7 +209,9 @@ def main(
     files: list[Path] | None = typer.Argument(
         None, help="Specific files to check (defaults to all *.c in project)"
     ),
-    summary: bool = typer.Option(False, "--summary", help="Print status/origin breakdown"),
+    summary: bool = typer.Option(
+        False, "--summary", help="Print status and binding-kind breakdown"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,

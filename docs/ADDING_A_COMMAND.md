@@ -6,7 +6,8 @@ run tells you which step you skipped.
 
 ## 1. Module
 
-Create `src/rebrew/<name>.py` following the CLI conventions in
+Put the module in its owning subpackage under `src/rebrew/`, or at the
+package root for a standalone workflow. Follow the CLI conventions in
 [AGENTS.md](../AGENTS.md#cli-conventions): a module docstring, the shared
 `console` from `rebrew.utils`, `app = typer.Typer(..., epilog=...)` with an
 `Examples:` section in the epilog, and `main_entry()` with the docstring
@@ -97,8 +98,8 @@ ignored with a warning: built-ins win.
 ```bash
 uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py"
-uv run --frozen ruff check src/rebrew/<name>.py tests/test_<name>.py
-uv run --frozen mypy src/rebrew/<name>.py
+uv run --frozen ruff check <module-path> tests/test_<name>.py
+uv run --frozen mypy <module-path>
 ```
 
 Bare `uv run` (no `--frozen`) can rewrite `uv.lock`. `make test-one` is the

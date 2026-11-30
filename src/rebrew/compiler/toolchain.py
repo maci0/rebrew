@@ -11,10 +11,9 @@ dosbox-runtime specs, via the configured docker/podman backend or the
 experimental unshare backend): the host never calls CL.EXE / DCC.EXE / TCC.EXE /
 bcc32.exe directly, and there is no wine/wibo host fallback.  The docker
 build source (Dockerfiles, wrapper scripts, the shared ``base``) lives in
-the standalone **recompile-toolchains** checkout — the sibling repo
-(overridable via ``REBREW_TOOLCHAINS_DIR``) — so rebrew no longer vendors
-build files in-repo; ``rebrew toolchain build``/``vendor`` read them from
-there, and the smoke gate verifies the image output is byte-reproducible.
+the sibling **recompile-toolchains** checkout, overridable via
+``REBREW_TOOLCHAINS_DIR``. The ``build`` and ``vendor`` commands read it,
+and the smoke gate checks image output for byte reproducibility.
 A toolchain registered without an image (a plugin/overlay spec) execs its
 vendored binary directly; every shipped profile compiles through its
 docker image, so no host wine/dosbox glue is involved.
@@ -408,7 +407,7 @@ def build_toolchain_registry() -> Mapping[str, ToolchainSpec]:
     return TOOLCHAINS
 
 
-#: The canonical toolchain registry.  Profiles in config.py map to these by
+#: The canonical toolchain registry.  Profiles in rebrew.config map to these by
 #: name; ``rebrew toolchain list`` shows them.  Built from
 #: :func:`build_toolchain_registry` so entry-point providers and the
 #: project-level TOML overlay extend it without touching host source.
@@ -1241,9 +1240,8 @@ def vendored_binary(spec: ToolchainSpec) -> Path | None:
 
     Case-insensitive on both the ``host_bin`` subdir (``Bin`` vs ``BIN`` —
     MSVC400's tree is all-caps, MSVC 4.2/5.0's is lowercase) and the binary
-    name (``cl`` matches ``CL.EXE``).  Returns ``None`` when the spec has
-    no ``host_path`` or nothing matches — the PATH fallback is the caller's
-    decision (``_resolve_binary`` uses it; the vendor guard must not).
+    name (``cl`` matches ``CL.EXE``). Returns ``None`` when the spec has
+    no ``host_path`` or nothing matches. The native runner requires a match.
     """
     if spec.host_path is None:
         return None
@@ -1389,9 +1387,9 @@ def docker_hardening_args(
     and resource bounds the Go jobs service already enforces.  ``--read-only``
     is deliberately absent: toolchain images write a wineprefix under
     ``/opt/wineprefix`` and ``$HOME`` on every compile, and a read-only rootfs
-    would need a per-image tmpfs exception for each.  The writable surface is
-    the bind mounts (workdir, wineprefix, include trees); the cap drop and
-    ``no-new-privileges`` keep the rest of the image from escalating.  No
+    would need a per-image tmpfs exception for each. The container root and work
+    directory are writable. Additional include mounts are read-only. The
+    capability drop and ``no-new-privileges`` limit privilege escalation.  No
     ``--user``: the images run as their own unprivileged user, which owns the
     baked wineprefix, and Wine refuses a prefix another uid owns.
 
@@ -1795,10 +1793,8 @@ def run_toolchain(
 def list_toolchains() -> list[dict[str, Any]]:
     """Registry view for `rebrew toolchain list --json`.
 
-    The docker answer is probed once for the whole table, not once per row:
-    ``docker_available`` memoizes only a positive result, so with the CLI
-    present and the daemon unresponsive every row used to pay another
-    ``docker info`` up to its 15 s timeout.
+    Probe runtime availability once for the table. A failed probe is uncached
+    and can take up to the 15-second ``docker info`` timeout.
 
     The registry and the origins come from one :func:`registry_snapshot` read
     because a row pairs a profile with its provenance.  Reading the two

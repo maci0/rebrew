@@ -958,8 +958,8 @@ def run_rebrew(
     share).  The child gets the call's deadline (or
     *timeout*, when sooner) less :data:`CHILD_REPORT_SECONDS` in
     ``REBREW_CALL_DEADLINE``, so its remote compiles stop retrying in time.
-    The function records the child's reads skipped (their source's anchor names
-    another function) join the call's ones (:func:`_skipped_records`).
+    The worker merges keys for records the child skipped because of
+    conflicting source anchors into the call's skipped-record set.
     """
     override = ops_binding("run_rebrew", run_rebrew)
     if override is not run_rebrew:
@@ -1952,10 +1952,11 @@ def metadata_diff(config: WorkerConfig, req: MetadataDiffRequest) -> dict[str, A
 def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str, Any]:
     """Carry a retained target's published function registry onto a fresh capture.
 
-    The new metadata holds the capture's documents with every function registry
-    document taken from the target's published metadata, imported through the
-    reviewed migration into the capture's backend; its logical documents must equal
-    those inputs. Without published metadata the target reads the capture's own.
+    The result keeps published function rows and adds newly discovered rows
+    from the capture. New rows with conflicting names get address-derived
+    placeholders. Other documents come from the capture, whose backend is
+    used for the result. With no published metadata, the target reads the
+    capture's own metadata.
     """
     from rebrew.metadata_sets import carry_metadata, describe_metadata, published_backend
 

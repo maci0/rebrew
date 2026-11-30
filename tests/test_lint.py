@@ -500,7 +500,7 @@ class TestNoConfig:
     def test_bare_lint_without_config_json_envelope(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--json keeps the {"error", "code"} contract on this path too."""
+        """Bare lint outside a project exits 2 with the JSON error envelope on stderr."""
         from typer.testing import CliRunner
 
         from rebrew.lint import app
@@ -2128,12 +2128,7 @@ class TestAnnotationStaleness:
         assert len(self._w028(result)) == 1
 
     def test_inline_exact_status_suppresses_w028(self, tmp_path: Path) -> None:
-        """Inline STATUS (pre-migration) must suppress W028 like metadata.
-
-        Regression: W028 read only the store entry, so an inline
-        ``// STATUS: EXACT`` on a byte-matched VA inside another span still
-        warned even though the merged found_keys view already claimed EXACT.
-        """
+        """A stored EXACT verdict suppresses W028 for an interior VA."""
         f = _write_c(
             tmp_path,
             "inline_exact.c",
@@ -2825,9 +2820,7 @@ class TestE008SizeValue:
 
 class TestBlockCommentMarkers:
     def test_block_comment_marker_is_valid(self, tmp_path: Path) -> None:
-        """`/* STUB: MAIN 0x1000 */` is the form intake emits for C89-strict
-        profiles (borland-2.0/msvc-1.52) and annotation.NEW_FUNC_CAPTURE_RE reads it,
-        so lint must not report E001/E002 on it."""
+        """Lint accepts the block-comment address anchor used with C89 profiles."""
         f = _write_c(
             tmp_path,
             "stub.c",

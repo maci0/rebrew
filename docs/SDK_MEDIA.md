@@ -148,8 +148,8 @@ The two mirrors it uses are header-only, with no declared license:
 | `ifarbod/dxsdk9` | `master` | `c9cb2823cd1fc7d3b7c09b14e827cedf42d00400` | DirectX 9 (June 2010) headers, no `.lib` |
 
 `libraries.yaml` labels these `5.0`, `8.0`, and `9.0`.  No 6.0 or 7.0 entry
-exists.  Both repos are unpinned upstream forks of SDK headers; verify
-against the original media before relying on byte equality.
+exists.  The table records the reviewed commits of these header-only forks. Verify
+the headers against the original media before relying on byte equality.
 
 ## 6. License-clean compile-only headers
 

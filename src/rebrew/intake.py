@@ -280,13 +280,12 @@ def classify_all(
     hint: str,
     metadata_dir: Path | None = None,
 ) -> int:
-    """Write a STUB .c + blocker for every function (document-unmatched step).
+    """Write source stubs and blockers for eligible unmatched functions.
 
-    Shared by ``rebrew intake`` (fresh onboarding) and ``rebrew source
-    document-unmatched`` (existing projects).  *metadata_dir* defaults to
-    ``project/src`` (the standard layout); pass ``cfg.metadata_dir`` to
-    honor a custom layout. Existing address annotations anywhere under
-    *src_dir* prevent duplicate stubs after a source is renamed or moved.
+    Intake and ``rebrew source document-unmatched`` share this step. Without
+    *metadata_dir*, use the project root unless an existing store under
+    ``src/`` is the only store. Existing bindings prevent duplicate stubs
+    after a source is renamed or moved.
     """
     from rebrew.metadata.functions import (
         METADATA_FILENAME,
@@ -607,11 +606,7 @@ def _native_format_and_arch(bin_path: Path) -> tuple[str, str] | None:
 
 
 def _set_target_arch(project: Path, target_name: str, arch: str, fmt: str) -> None:
-    """Patch ``[targets.<name>].arch`` / ``format`` in ``rebrew-project.toml``
-    (format-preserving tomlkit round-trip).  Used to set ``x86_16`` for NE
-    targets — init defaults every profile to x86_32, which mis-disassembles
-    16-bit code — and ``format = "ne"`` so the config does not claim PE for a
-    16-bit Windows 3.x binary."""
+    """Record the detected architecture and format for the selected target."""
     import tomlkit
 
     from rebrew.config import project_toml_lock
@@ -820,9 +815,7 @@ def main(
             error_exit(msg, json_mode=json_output)
 
     project = Path(".")
-    # 16-bit DOS/NE targets must disassemble as x86-16 — init defaults every
-    # profile to x86_32, which misdecodes segmented 16-bit code — and the
-    # config must not claim PE for them.
+    # Record the detected format and architecture before discovery.
     from rebrew.formats.binary_loader import is_mz, is_ne
 
     if is_ne(bin_path):

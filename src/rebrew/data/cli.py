@@ -77,9 +77,8 @@ def _generate_bss_fix(
     With *dry_run*, prints what would be written without touching the disk.
 
     *src_dir* is where ``bss_padding.c`` is written (``cfg.reversed_dir``);
-    *metadata_dir* is the ``rebrew-data.toml`` root (``cfg.metadata_dir`` —
-    the reversed_dir's *parent*).  These differ, and routing the metadata
-    writes to src_dir orphans them (reads use metadata_dir everywhere).
+    *metadata_dir* is the configured store root (``cfg.metadata_dir``). Use
+    it for metadata writes so that subsequent reads find the records.
 
     Idempotent on re-run: the generated file's OWN ``char gap_`` arrays
     close the gaps they fill, so a second run's gap scan reports fewer gaps —
@@ -608,10 +607,8 @@ def execute_data(
             sections = {}
         enrich_with_sections(scan, sections)
 
-        # R4 (np-rebrew TOOLCHAIN_BUGS): cross-check annotated global VAs
-        # against the real PE section ranges.  A typo'd or stale VA silently
-        # no-ops in the grid/catalog and shows up as an unexplained coverage
-        # gap — surface it instead.
+        # Warn about global addresses outside the target section ranges. These
+        # bindings would otherwise leave unexplained gaps in coverage.
         section_ranges = [
             (s["va"], s["va"] + s["size"])
             for s in sections.values()

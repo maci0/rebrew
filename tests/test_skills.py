@@ -281,7 +281,7 @@ class TestSkillNameNormalization:
         (d / "SKILL.md").write_bytes(body.encode("utf-8"))
 
     def test_frontmatter_values_normalized_to_nfc(self) -> None:
-        nfd = "re\u0065\u0301sum\u00e9"  # NFD "reésumé"
+        nfd = "re\u0065\u0301sum\u00e9"  # First accent decomposed, second precomposed
         fm = parse_frontmatter(f"---\nname: {nfd}\n---\nbody\n")
         assert fm["name"] == unicodedata.normalize("NFC", nfd)
 

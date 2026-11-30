@@ -4,9 +4,8 @@ Derives the hashes and layout signatures that identify a binary build:
 streamed file digests (MD5 / SHA1 / SHA256 / SHA512 / SHA3-224 / SHA3-256 /
 SHA3-384 / SHA3-512 / CRC32), the Mandiant import hash, the PE export hash,
 the MSVC Rich-header hash, per-section Shannon entropy, and, when a backend
-is importable, TLSH / ssdeep fuzzy hashes.  Everything comes from the raw
-file plus LIEF's PE import and export tables, so the same binary yields the
-same bundle on any machine.
+is importable, TLSH or ssdeep fuzzy hashes. The available optional backends
+determine which fuzzy hash fields appear.
 
 LIEF's ``RichHeader`` splits the comp-id dword into ``id`` / ``build_id``
 and does not expose the on-disk XORed pair, so the Rich header is decoded
@@ -64,9 +63,8 @@ _DANS = int.from_bytes(b"DanS", "little")
 class FingerprintError(RebrewError, RuntimeError):
     """A binary carries a PE header that no backend could parse.
 
-    Distinct from "this file is not a PE" (a legitimate ``None`` / ``[]``
-    answer): a truncated or corrupt PE used to report an empty import list
-    and no sections, which reads as a real property of the binary.
+    A non-PE returns no PE facts. A recognized but unparseable PE raises
+    this exception so callers can report the parse failure.
     """
 
 
@@ -444,10 +442,10 @@ def fingerprint_bundle(path: str | Path) -> dict[str, object]:
     :func:`rebrew.formats.binary_loader.detect_format_and_arch`), ``size``,
     ``imphash``, ``export_hash``, ``rich_header_hash``, and
     ``section_entropies``.  The ``tlsh`` / ``ssdeep`` keys appear only when
-    their backend is importable.  A field that cannot be derived (unknown
-    format, no imports, no exports, no Rich header) is ``None``.  A missing
-    path raises :class:`FileNotFoundError`; a PE that no backend can parse
-    raises :class:`FingerprintError` instead of reporting empty fields.
+    their backend is importable. Unavailable values are ``None``. A readable
+    PE with no exports gets the SHA-256 of the empty string. A missing path
+    raises :class:`FileNotFoundError`; an unparseable PE raises
+    :class:`FingerprintError`.
     """
     p = Path(path)
     if not p.exists():

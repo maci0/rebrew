@@ -76,7 +76,7 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
 ## 100% unique to this version
 
 - **FP constant adds via `fsub`/`fsubr` with NEGATED `.rdata` constants**:
-  verified, and the only 5.0-vs-6.0 codegen difference found: `a+1.0` →
+  one observed difference from VC 6.0: `a+1.0` →
   `fld [esp+4]; fsub qword [−1.0]` (`dc 25`), `a*3.0+2.0` → `fmul [−3.0];
   fsubr [+2.0]` (`dc 0d`/`dc 2d`), with −1.0/−3.0 in .rdata.  VC 6.0+
   emits `fadd`/`fmul` with positive constants; VC 2.0/4.x use `fld1`.
@@ -109,15 +109,15 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
 - From VC 4.x: magic division replaces real `div`; `xor edx,edx` replaces
   `sub edx,edx`; `test reg,reg` replaces `cmp reg,zeroreg`; constant
   caching into callee-saved registers.
-- To VC 6.0: nothing verified in codegen; the two are the same optimizer
-  for the probe.  (VC 6.0's identity is the Rich header + linker 6.0.)
+- To VC 6.0: later probes record differences, including caller code for small static helpers (Probe12). Both versions keep the calls. The Rich header and linker version provide
+  separate identity evidence.
 
 ## Probe12: static-helper inlining: verified negative
 
-Small static helpers called once/twice/in a loop are NOT inlined: VC
-5.0 keeps the `call` at both /O2 and /O1 (30–34B callers), unlike VC
-7.0+ which inline them (11–12B).  Verified in probe12
-(`f1`/`f2`/`fl`); keeping the call is itself the 2.0–6.0 era marker.
+VC 5.0 and 6.0 both retain the helper calls in `f1`, `f2` and `fl`
+at `/O1` and `/O2`. The caller bodies can differ: at `/O2`, VC 5.0
+emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
+52. VC 7.0 inlines the helper in all three shapes at both settings.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -179,8 +179,6 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 - **Probe17 allocator/conventions**: `-1` stores use the REGISTER form `or eax,-1` (`83 c8 ff`) + `a3` store (5.0–10.0 era); varargs float→double via `fld; sub esp,8; fstp qword [esp]` (`dd 1c 24`).  See RULES.md A5/B5.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (5.0)**: C23 and/xor liveness split begins here (`and eax,0xff` live, `xor;mov` dead); C24 fused negation byte-exact (`sub al,0xe; neg al; sbb eax,eax`); C25 `or dl,0xff` hoisted materialization (5.0-only); F17 live-switch and-mask preamble.  See RULES.md C23-C25/F17.
@@ -188,7 +186,7 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (5.0)**: idx7 = `mov; shl 3; sub` (mov-based ×8−1); `idx24` double-scales (`lea*3; shl 3` + ×4 SIB); division magic begins (0x88888889/0xaaaaaaab); **arg-slot reuse begins (no frame)**; branchless if-conversion = the `dec/neg/sbb/and al,0xfc` marker form.  See RULES.md C27/C28/E16/F19.
+- **Probe23 (5.0)**: idx7 = `mov; shl 3; sub` (mov-based ×8−1); `idx24` double-scales (`lea*3; shl 3` + ×4 SIB); division magic begins (signed /60: 0x88888889; signed /24: 0x2AAAAAAB; unsigned /24: 0xAAAAAAAB); **arg-slot reuse begins (no frame)**; branchless if-conversion = the `dec/neg/sbb/and al,0xfc` marker form.  See RULES.md C27/C28/E16/F19.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
@@ -215,15 +213,6 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 - **Probe28 (5.0)**: **the FP-const quirk; `a+1.0` → `fsub qword [−1.0]` (`dc 25`) with negated const in .rdata (5.0-only)**; setne+dec -1 compare; setcc cmp encodings.  See RULES.md D10/F25/C33.
 
-
-## Verification
-
-Probe at `/O1`/`/O2` via `rebrew/msvc:5.0-win32`
-(`msvc500_{O1,O2}.obj`); probe2 (`msvc500_O2.obj`; division tails, FP
-constants) disassembled and diffed against every other version; smoke
-`msvc-5.0-sp1/sp2/sp3/t.obj`; corpus:
-win2k-* binaries (linker 5.12, VC 5.0; `rep movs/stos` counts, frame
-prologues, magic `0x66666667`/`0xCCCCCCCD` hits).
 ## Probe29: round-29 era markers (5.0)
 
 - **5.0/6.0 open the branchy-abs era**: `abs_i` `test eax,eax; jns;
@@ -235,13 +224,25 @@ prologues, magic `0x66666667`/`0xCCCCCCCD` hits).
   eax,2`, C37); `d*2.0` folds to `fadd st0,st0` (`dc c0`, D16);
   `s8_ret` returns in `eax:edx` (`8d 50 01 c3`; the 5.0+ ABI, G7);
   `bitf_get` `xor; mov al`.  See RULES.md.
+
 ## Probe30: round-30 era markers (5.0)
 
 - **5.0/6.0 open the magic-division era on the new divisors**: `/3 /5
-  /6 /9` → magic from 5.0 (`0x55555556`/`0x66666667`/`0xAAAAAAAB`/
+  /6 /9` → magic from 5.0 (`0x55555556`/`0x66666667`/`0x2AAAAAAB`/
   `0x38E38E39`) with the 5.0/6.0 mul-then-sar-eax tail (C42); `%7
   %360 %1000` STILL real idiv (the % boundary is 8.0, C43); strlen
   still `repne scasb` (E26); `mul11/13/100` lea-chains (C44);
   `mul17_` shl4-add; `(double)i64` direct `fild qword [esp+4]` (H5);
   `a*5` __allmul (H6); thiscall 5.0/6.0 register-pair member-body
   (I9).  See RULES.md.
+
+## Verification
+
+Probe at `/O1`/`/O2` via `rebrew/msvc:5.0-win32`
+(`msvc500_{O1,O2}.obj`); probe2 (`msvc500_O2.obj`; division tails, FP
+constants) disassembled and diffed against every other version; smoke
+`msvc-5.0-sp1/sp2/sp3/t.obj`; corpus:
+win2k-* binaries (linker 5.12, VC 5.0; `rep movs/stos` counts, frame
+prologues, magic `0x66666667`/`0xCCCCCCCD` hits).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

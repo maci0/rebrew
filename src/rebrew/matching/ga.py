@@ -1,4 +1,4 @@
-"""match_ga.py — the genetic-algorithm matching engine.
+"""The genetic-algorithm matching engine.
 
 The BinaryMatchingGA engine, its mutation-focus weighting, the GA cache key
 and argument hash, and the checkpoint reader.
@@ -129,11 +129,7 @@ def _scan_pair_keys(path: Path) -> set[str]:
 def ga_runs_dir(cfg: ProjectConfig, rel: Path | None = None) -> Path:
     """Resolve the GA run output directory, honoring ``[project].output_dir``.
 
-    ``cfg.output_dir`` defaults to ``output`` (config.py), so the default
-    path is unchanged — but a project setting ``output_dir = "artifacts"``
-    must route GA runs there too.  The old code hardcoded ``cfg.root /
-    "output"`` while ``rebrew coverage report`` used the config value, so the same
-    documented option behaved differently per tool.
+    Uses ``<project>/output`` when there is no configured output directory.
     """
     base = getattr(cfg, "output_dir", None) or (cfg.root / "output")
     if rel is None:
@@ -579,8 +575,9 @@ class BinaryMatchingGA:
             self._init_population()
 
     def _mutate(self, src: str) -> str:
-        """Apply one weighted mutation, recording the operator for solution
-        provenance (SolutionEntry.mutations — see match.py win sites).
+        """Apply one weighted mutation and log its operator for solution provenance.
+
+        matching.run._save_solution records winning operators in SolutionEntry.mutations.
 
         Mutation queries are scoped to the target function's byte range in
         *src*: only its compiled bytes are scored, so mutating siblings in a
@@ -693,7 +690,7 @@ class BinaryMatchingGA:
         return value
 
     def _lru_put(self, table: dict[str, Any], key: str, value: Any) -> None:
-        """Insert *key*→*value* with FIFO eviction past ``_memo_max``.
+        """Insert *key*→*value* with LRU eviction past ``_memo_max``.
 
         Caller holds ``_memo_lock``.  Re-inserting an existing key refreshes
         its LRU position so elites that keep scoring are not aged out by

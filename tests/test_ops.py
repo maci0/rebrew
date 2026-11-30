@@ -1,4 +1,4 @@
-"""Tests for ops.py: the relumea backend's rebrew op worker.
+"""Tests for rebrew.ops: the relumea backend's rebrew op worker.
 
 Every request and reply is checked against the backend's generated contract
 (``tests/fixtures/dispatch/rebrew.schema.json``, provenance in ``NOTE.txt``
@@ -317,7 +317,7 @@ def _analyse_fresh(root: Path) -> dict[str, Any]:
 def fresh_analysis(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
     """A worker root with one ``analyse`` into its empty workspace, and the reply.
 
-    Built once per session for every xdist worker. Tests never change it: one
+    Built once per session and shared by all xdist workers. Tests never change it: one
     that writes works on :func:`_copy_analysed`.
     """
     root, reply = build_once(tmp_path_factory, "ops-fresh-analysis", _analyse_fresh)
@@ -651,7 +651,7 @@ def import_call_analysis(
 ) -> tuple[Path, dict[str, Any], int]:
     """A worker root with the ``_lstrlen_calls`` PE analysed, the reply and the lstrlenW slot.
 
-    Built once per session for every xdist worker; tests work on
+    Built once per session and shared by all xdist workers. Tests work on
     :func:`_import_call_project` copies.
     """
     root, built = build_once(tmp_path_factory, "ops-import-call-analysis", _analyse_import_calls)
@@ -991,7 +991,7 @@ def _analyse_switch(root: Path) -> dict[str, Any]:
 def switch_analysis(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
     """A worker root with SWITCH's PE analysed, and the reply.
 
-    Built once per session for every xdist worker; tests work on
+    Built once per session and shared by all xdist workers. Tests work on
     :func:`_switch_project` copies.
     """
     root, reply = build_once(tmp_path_factory, "ops-switch-analysis", _analyse_switch)
@@ -1475,7 +1475,7 @@ def _self_signed_certificate(directory: Path) -> None:
 def https_origin(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Any:
     """An HTTPS server with a self-signed certificate the worker trusts.
 
-    The certificate is made once per session for every xdist worker; servers
+    The test session generates one certificate for all xdist workers. Servers
     only read it.
     """
     if shutil.which("openssl") is None:
@@ -2208,7 +2208,7 @@ def _analyse_thunk_calls(root: Path) -> dict[str, Any]:
 def thunk_analysis(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
     """A worker root with the ``_thunk_calls`` PE analysed, and the reply.
 
-    Built once per session for every xdist worker. Tests never change it: one
+    Built once per session and shared by all xdist workers. Tests never change it: one
     that writes works on :func:`_copy_analysed`.
     """
     root, reply = build_once(tmp_path_factory, "ops-thunk-analysis", _analyse_thunk_calls)
@@ -2891,7 +2891,7 @@ class TestReconstructionOps:
         self, fresh_analysis: tuple[Path, dict[str, Any]]
     ) -> None:
         """The backend parses ``.relumea/analysis-report.json`` from the capture, so
-        its path and shape are rebrew's contract, published beside the ops (R4-022).
+        its path and shape are rebrew's contract, published beside the ops.
         They lived only in code on both sides."""
         capture = fresh_analysis[1]["analysis_capture"]
         documents = _CONTRACT["documents"]
@@ -2919,7 +2919,7 @@ class TestReconstructionOps:
         ],
     )
     def test_ops_without_a_caller_are_not_served(self, op: str) -> None:
-        """No backend code, client or engine calls these (R4-017), yet they wrote
+        """No backend code, client or engine calls these, yet they wrote
         project files, the workspace or a decomp.me scratch against a live project.
         ``rebrew.retained_source_operation`` does the source work on snapshots."""
         assert op not in _CONTRACT["ops"]
@@ -3795,7 +3795,7 @@ class TestFailureDetails:
 
 
 class TestOpDeadlines:
-    """Every op runs under the deadline the dispatch schema publishes for it (R4-001).
+    """Every op runs under the deadline the dispatch schema publishes for it.
 
     The backend bounded every call with one 5-minute dispatch timeout while
     rebrew bounded its child commands at 10 minutes to an hour and its own
@@ -4079,7 +4079,7 @@ _MEASURED_COMPILE_SECONDS = 0.585
 
 
 class TestVariantSearchBounds:
-    """A retained variant search is capped to what fits its op's deadline (R4-001).
+    """A retained variant search is capped to what fits its op's deadline.
 
     ``generations`` and ``population`` had only a lower bound, so a request
     for 10**6 generations was accepted and ran until the deadline killed it.
@@ -4181,7 +4181,7 @@ class TestRetainedSnapshotApi:
 
     recoverage staged retained snapshots with ``FlagSearchFile``,
     ``retained_target_snapshot``, ``confined_snapshot_config``, ``WorkerConfig``
-    and ``OpsError`` from ``rebrew.ops`` while no document published them (R7-005).
+    and ``OpsError`` from ``rebrew.ops`` while no document published them.
     """
 
     def test_documented_names_snapshot(self) -> None:
@@ -5306,7 +5306,7 @@ class TestImportArchive:
     ) -> None:
         """A library row may bind a reference source outside the reversed directory (guild's
         references/zlib/*.c): every source the report names is a captured source, or the backend
-        refuses the import (YC job 1589)."""
+        refuses the import."""
         config, filestore, project = analysed_project
         moved = "references/lib/fcn_00401000.c"
         members = []
@@ -5753,7 +5753,7 @@ class TestDecompilersOffered:
         assert fields["reason"]["enum"] == list(get_args(DecompilerReason))
 
 
-#: Inputs that crashed a parser (sixth review's fuzzing): a ``.sig`` whose library
+#: Inputs that crashed a parser during fuzzing: a ``.sig`` whose library
 #: name is not UTF-8, on which python-flirt panics; a PE and an MZ cut short.
 MALFORMED = FIXTURES / "malformed"
 

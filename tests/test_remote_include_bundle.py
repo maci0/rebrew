@@ -2,11 +2,11 @@
 
 The local and remote backends compile the same source, flags and headers to the
 same object bytes.  The remote side here is a stand-in for the recompile
-service that applies its published include-bundle contract (recompile
-``docs/API.md``, "Include bundles": headers at their paths, the source at
-``source_dir/filename``, the compiler run in ``source_dir``); recompile's own
-``tests/test_include_bundles.py`` proves the service compiles a bundle as the
-project tree compiles in place.  Both sides run the host C compiler.
+service. It follows the include-bundle contract in the sibling recompile
+checkout's ``docs/API.md``: headers keep their paths, the source goes at
+``source_dir/filename``, and the compiler runs in ``source_dir``. That checkout's
+``tests/test_include_bundles.py`` exercises the service itself. Both sides of
+this test run the host C compiler.
 """
 
 from __future__ import annotations

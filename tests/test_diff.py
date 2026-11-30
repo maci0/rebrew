@@ -1,4 +1,4 @@
-"""Tests for diff.py — blocker classification and similarity printing."""
+"""Tests for rebrew.compare.diff: blocker classification and similarity printing."""
 
 from io import StringIO
 from types import SimpleNamespace
@@ -190,9 +190,8 @@ class TestDiffSourceResolution:
 
 
 def test_cs_mode_for_16bit_target() -> None:
-    """rebrew diff must disassemble 16-bit DOS code in 16-bit mode — a
-    32-bit disasm renders `4a` (dec dx) as `dec edx` and mis-aligns the
-    whole byte diff."""
+    """Diff uses the target's x86 decoding mode. Byte 0x4A is `dec dx` in
+    16-bit mode and `dec edx` in 32-bit mode."""
     import capstone
 
     from rebrew.formats.binary_loader import capstone_mode_for_arch

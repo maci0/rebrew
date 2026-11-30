@@ -2,12 +2,12 @@
 
 The Genetic Algorithm (GA) matching engine uses **128 C source mutation operators** to
 explore the MSVC6 code generation space.  Each mutation transforms syntactically valid
-C89 source into a semantically plausible variant, compiles it with MSVC6 (inside the toolchain's docker image),
-and scores the resulting binary against the target function's bytes.
+C89 source into a candidate. The GA compiles the candidate with the configured
+backend and scores its function bytes against the target.
 
 Operators live in [`mutations/`](../src/rebrew/matcher/mutations/) (`basic`,
 `structural`, `advanced`, `enhancements`, `pragmas`) and are assembled into
-`ALL_MUTATIONS` by [`mutator.py`](../src/rebrew/matcher/mutator.py); they are
+`ALL_MUTATIONS` by [`matcher/mutator.py`](../src/rebrew/matcher/mutator.py); they are
 driven by [tree-sitter](https://tree-sitter.github.io/) AST queries (new
 operators must stay tree-sitter-only); a few older ops still use regex for
 multi-statement patterns that predate the query migration.
@@ -25,8 +25,8 @@ Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
                         │
                         ▼
                   build_candidate_obj_only(source, ...)   # default; linked-exe uses build_candidate
-                  ├─ SHA-256 hash → in-memory same-run memo, then shared compile cache
-                  ├─ Run CL.EXE inside the docker image (60s timeout)
+                  ├─ Check in-memory same-run memo and, for image-less profiles, the shared compile cache
+                  ├─ Compile through the configured backend, such as CL.EXE in an MSVC image
                   ├─ parse_obj_symbol_bytes() → extract function bytes + relocs
                   └─ Return BuildResult {ok, obj_bytes, reloc_offsets}
                         │
@@ -61,7 +61,10 @@ Measured for the 2.7.0 scope, crossover, elite, and operator fixes (guild-rebrew
 
 ## Mutation Categories
 
-Mutations are grouped by the code generation aspect they target.
+The tables group search operators by the code generation they target.
+A byte score measures agreement with the target. Review candidate behavior
+before using a transform as a source refactor. For example, replacing a
+conditional assignment with `&=` can change which bits survive.
 
 ### 1. Commutative & Logic Rewriting
 
@@ -323,7 +326,7 @@ Structural transforms on compound boolean conditions.
 | `mut_memcpy_to_loop` | `memcpy(d, s, N)` → explicit byte-copy loop | Inline loop vs library call: completely different codegen |
 | `mut_loop_to_memcpy` | Explicit byte-copy loop → `memcpy()` | Inverse: library call may be more compact |
 
-### 20. MSVC6 Codegen Quirks (Phase 6)
+### 20. MSVC6 Codegen Quirks
 
 Targeted mutations for specific MSVC6 code generation behaviors: De Morgan branch
 inversion, stack frame padding, and argument evaluation order.
@@ -441,7 +444,7 @@ inspired it.
 | **HandleSetupFlag** | `push ebp` frame not suppressed | `mut_register_param`: `register LPCWSTR` forced param into ESI | Frame omission → EXACT |
 | **HandleCommDlgError** | Wrong branch layout in loop | `mut_remove_loop_break`: removed `break` to match fall-through | 0 structural diffs → EXACT |
 | **NpPrintDlgProc** | `hwnd` enregistered into ESI | `mut_if_else_call_to_ternary_arg`: ternary arg reduced AST use-count | Register allocation fixed → EXACT |
-| **GetPrinterDC** | Return paths not merged | `mut_hoist_common_tail`: hoisted `MessageBoxW` out of branches | Compiler merged returns → NEAR_MATCH |
+| **GetPrinterDC** | Return paths not merged | `mut_hoist_common_tail`: hoisted `MessageBoxW` out of branches | Compiler merged returns → NEAR_MATCHING |
 | **SwapBytes** | Register allocation wrong for `(w >> 8) + (w << 8)` | `mut_commute_add_general`: swapped to `(w << 8) + (w >> 8)` to match eval order | Correct register assignment → EXACT |
 
 ---
@@ -469,10 +472,8 @@ mutated, name = mutate_code(source, rng, track_mutation=True, mutation_weights=w
 
 ### Multi-Mutation
 
-Children have a 35% chance of undergoing 2–3 **chained mutations** in a
-single generation step.  This enables larger jumps in the search space
-that single mutations cannot reach.  (Bumped from 30% after expanding
-to 128 operators.)
+When a child is selected for mutation, it has a 35% chance of receiving
+two or three chained mutations. Otherwise it receives one.
 
 ---
 
@@ -481,17 +482,9 @@ to 128 operators.)
 See the Mutations section of [`src/rebrew/matcher/AGENTS.md`](../src/rebrew/matcher/AGENTS.md#mutations).
 
 
-> Consolidation note (2026-08-08): `mut_commute_simple_add`/`mut_commute_simple_mul`
-> (identifier-only subsets of `mut_commute_add_general`/`mut_commute_mul_general`),
-> `mut_extract_args_to_temps` (subset of `mut_extract_complex_args`), and
-> `mut_split_cmp_chain`/`mut_merge_cmp_chain`/`mut_flatten_nested_if` (duplicates
-> of the Phase-3 `mut_split_and_condition`/`mut_merge_nested_ifs`) were removed;
-> they double/triple-weighted identical transforms in the GA.  Use the survivor
-> in each family.
-
 ### Revertible-effect tracking (inverse machinery)
 
-Beyond the operators, `mutator.py` exposes framework-level inverse support
+Beyond the operators, `matcher/mutator.py` exposes framework-level inverse support
 (`MutationLog`, `mutate_chain`) implementing the revertible-effects model of
 the Cordis paper ("A Programming Paradigm for Spatiotemporal Composability",
 §3.1): every applied mutation records its inverse (the pre-mutation source,
@@ -510,8 +503,8 @@ followed by `log.undo_all()` restores the source **byte-identically**.
 
 The inverse is generic (framework-level) rather than per-operator: it
 restores the exact pre-mutation text, which satisfies the witness condition
-of the paper's Definition 8 for every operator without touching the 120+
-`mut_*` signatures.  The GA's evolution loop builds each child from immutable
+of the paper's Definition 8 for every operator without changing any
+`mut_*` signature.  The GA's evolution loop builds each child from immutable
 parent strings (a tournament pick, or a crossover of two), so rollback there
 is equivalent to keeping the parent; the log machinery is for code that chains mutations on a
 live buffer and needs to unwind them.

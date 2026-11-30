@@ -1,4 +1,4 @@
-"""climb -- deterministic single-statement hill-climb over one function body.
+"""Deterministic hill climb over adjacent statements in one function.
 
 ``rebrew match run`` searches with a genetic algorithm.  When a residual is statement
 *order* rather than expression shape, the GA can stall: on
@@ -8,12 +8,10 @@ are complementary -- the GA explores expression and control-flow rewrites, the
 climb exhausts the cheap adjacent relocations.
 
 Each candidate is one adjacent swap of two top-level statements in the function
-body, scored with the same compile->compare path as ``rebrew test``.  Candidates
-are written to the source itself (the compile mounts the project root, so a copy
-outside it would be invisible to the container) and the original text is
-restored unless a move wins.  A hard kill can therefore leave an accepted
-candidate in place -- two statements of the same function exchanged, still valid
-C -- and ``git diff`` shows it.
+body, scored with the same compile-and-compare path as ``rebrew test``. Ordinary runs
+write candidates to the source and save a pre-run backup before scoring.
+An uncatchable kill can leave the last scored candidate in place, even if
+the search would have rejected it. Dry runs score a scratch copy.
 
 A candidate is rejected when its object diverges further from the target's
 length than the function already does (``_within_size_budget``).  Matched bytes
@@ -262,7 +260,8 @@ def _score(
 
     The arguments and the arithmetic mirror ``rebrew test`` exactly, including
     ``name_to_va``/``section_va`` (DIR32 absolute validation) and the
-    match_percent → match_count reconstruction via :func:`matched_byte_count`.
+    integer match count, with percentage reconstruction as a fallback via
+    :func:`matched_byte_count`.
     Scoring a differently computed percentage once made a move look like an
     improvement while ``rebrew test`` reported one byte fewer.
 
@@ -324,7 +323,7 @@ def _score_aligned(
     so re-disassembling them here would repeat constant work per scored swap.
 
     The compile path is :func:`_score`'s; the comparison is the mnemonic
-    alignment ``.scratch/ndiff.py`` reports instead of the positional byte
+    alignment of the instruction texts instead of the positional byte
     count.  On a function whose byte stream is out of step with the target's
     the positional count rewards a candidate that merely shifts code into a
     better offset: measured on gm_AllocSpieler, ten accepted swaps raised it
@@ -487,7 +486,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Relocate one top-level statement at a time and keep every move that matches more bytes."""
+    """Swap adjacent top-level statements and keep moves that improve the selected score."""
     cfg = require_config(target=target, json_mode=json_output)
     path = require_source_arg(cfg, source, json_mode=json_output)
     if objective not in ("positional", "aligned"):
@@ -518,7 +517,7 @@ def main(
             # A VA the file does not annotate must not fall back to the first
             # annotation: that compiles one function's symbol and diffs it
             # against another function's bytes, the same rule test/prove/
-            # near-diag follow (see match_sweep.resolve_build_params).
+            # near-diag follow (see rebrew.matching.sweep.resolve_build_params).
             error_exit(
                 f"No annotation for VA {va} in {source} — the resolved "
                 "file covers different functions (pass --symbol to override)",

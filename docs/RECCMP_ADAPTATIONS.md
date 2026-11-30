@@ -9,10 +9,10 @@ without adding a reccmp dependency.
 
 | Module | Adapted from | What it adds |
 |---|---|---|
-| `pinned_diff.py` | `compare/pinned_sequences.py` | difflib-compatible matcher seeded with known line pins |
-| `near_analysis.py` (`jump_swap_ok`) | `compare/asm/fixes.py` | mirrored-jump check for a swapped `cmp` operand order |
-| `vtordisp.py` | `analysis/vtordisp.py` | multiple-inheritance thunk (vtordisp) detection |
-| `float_const.py` | `analysis/float_const.py` | float-constant pool discovery from code references |
+| `compare/pinned_diff.py` | `compare/pinned_sequences.py` | difflib-compatible matcher seeded with known line pins |
+| `compare/near_analysis.py` (`jump_swap_ok`) | `compare/asm/fixes.py` | mirrored-jump check for a swapped `cmp` operand order |
+| `c_syntax/vtordisp.py` | `analysis/vtordisp.py` | multiple-inheritance thunk (vtordisp) detection |
+| `c_syntax/float_const.py` | `analysis/float_const.py` | float-constant pool discovery from code references |
 
 ---
 

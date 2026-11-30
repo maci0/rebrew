@@ -1,4 +1,4 @@
-"""Tests for verify.py diff_reports function."""
+"""Tests for rebrew.verify.cli diff_reports function."""
 
 import pytest
 

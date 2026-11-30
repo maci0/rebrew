@@ -1,7 +1,6 @@
 # MSVC 10.0: codegen patterns
 
-MSVC 10.0 (VS 2010, CL 16.00.30319; SP1 = 16.00.40219).  Codegen-wise a
-clone of VC 9.0 in the probe.
+MSVC 10.0 (VS 2010, CL 16.00.30319; SP1 = 16.00.40219).  The early probe shared many patterns with VC 9.0. Later probes distinguish specific shapes.
 
 **Profiles:** `msvc-10.0`, `msvc-10.0-sp1`; Rich builds 30319, 40219;
 linker 10.0.
@@ -64,13 +63,13 @@ linker 10.0.
 
 ## Version deltas
 
-- From VC 9.0: nothing verified in codegen.
+- From VC 9.0: shared early probe patterns, with differences in later probes.
 - To VC 11.0: SSE2 FP ops appear (addsd/mulsd/divsd/addss alongside
   x87).
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1 (11–12B callers), matching
+Small static helpers inline at /O2 and /O1, matching
 the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
@@ -123,8 +122,6 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 - **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**; the most aggressive of any version.  See RULES.md B7.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (10.0)**: C24 `sete`+`neg` memory-compare era; 36B memset unrolled + GS cookie (`a1 <cookie> 33 c4`); SP1 byte-identical.  See RULES.md C24/E14/J1.
@@ -159,6 +156,19 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 - **Probe28 (10.0)**: mirrors 9.0 (mov eax short return, memory compares).  See RULES.md C34.
 
+## Probe29: round-29 era markers (10.0)
+
+- **10.0 returns to the branchless cdq-abs** (`99 33 c2 2b c2`; the
+  U-shape, C38, sharing with 2.0/4.1 and 11.0); `fp_f2d` roundtrip;
+  fldz-jne fpcmp; %10 magic; `movzx`-chain ld24; memory-add fastcall.
+  See RULES.md.
+
+## Probe30: round-30 era markers (10.0)
+
+- **10.0 opens the inline shld era**: `a*5` → `shld`-decomposition
+  (`0f a4 ce 02 …`, H6; the __allmul→inline boundary), while keeping
+  the 8.0-era lines (% magic, memory-add 64-bit add, movzx bitfield).
+  See RULES.md.
 
 ## Verification
 
@@ -166,15 +176,5 @@ Probe `/O1`/`/O2` via `rebrew/msvc:10.0-win32`
 (`msvc1000_{O1,O2}.obj`); probe2 (`msvc1000_O2.obj`; memory-imul div
 magic, cdq-abs, `jns` clamp) diffed against 9.0 and 11.0; smoke
 `msvc-10.0/t.obj`, `msvc-10.0-sp1/t.obj`.
-## Probe29: round-29 era markers (10.0)
 
-- **10.0 returns to the branchless cdq-abs** (`99 33 c2 2b c2`; the
-  U-shape, C38, sharing with 2.0/4.1 and 11.0); `fp_f2d` roundtrip;
-  fldz-jne fpcmp; %10 magic; `movzx`-chain ld24; memory-add fastcall.
-  See RULES.md.
-## Probe30: round-30 era markers (10.0)
-
-- **10.0 opens the inline shld era**: `a*5` → `shld`-decomposition
-  (`0f a4 ce 02 …`, H6; the __allmul→inline boundary), while keeping
-  the 8.0-era lines (% magic, memory-add 64-bit add, movzx bitfield).
-  See RULES.md.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

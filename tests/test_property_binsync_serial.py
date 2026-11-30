@@ -2,12 +2,8 @@
 
 ``binsync.serial.load_artifact`` / ``load_many`` parse TOML written by a
 remote BinSync peer (git state repo): attacker-controlled bytes reach
-declib's TOML decoder plus the artifact constructors.  No prior
-Hypothesis harness covered this surface; every sibling file-format
-parser (OMF, DFM, NE, LZEXE, PE, archives, COFF, obj-symbol dispatch)
-already had one.  This is also the Atheris target body (see
-``tests/fuzz_binsync_serial.py``): Hypothesis drives it in CI, libFuzzer
-drives the same ``_run`` locally / on OSS-Fuzz.
+declib's TOML decoder and the artifact constructors. Hypothesis and the
+Atheris target in ``tests/fuzz_binsync_serial.py`` share the same ``_run``.
 
 Contract under test (from ``serial.load_artifact`` / ``load_many``):
 missing file -> ``None`` / ``[]``; unreadable or unparseable input ->

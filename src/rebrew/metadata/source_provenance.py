@@ -137,8 +137,7 @@ def _resolved_store_path(directory: Path) -> Path:
     The path is absolute but not symlink-resolved: reads follow the current
     link target, so a project symlink retargeted during a long-lived process
     reaches the new store, and a relative spelling after a ``chdir`` cannot
-    keep the previous working directory.  Resolving eagerly cached the first
-    target for the process.
+    keep the previous working directory.
     """
     # abspath normalizes dot segments without following symlinks; resolve()
     # would pin the current target, which is what this function avoids.

@@ -1,10 +1,8 @@
 """Tests for rebrew.buildsys.layout_meta — PE layout extraction.
 
-Regression for the tooling-sweep round: ``extract_layout`` used bare
-``next()`` over the section table, so a PE missing one of
-.text/.data/.rdata/.reloc (e.g. notepad.exe — relocations stripped, only
-.text/.data/.rsrc present) crashed ``rebrew build layout`` with an
-unhandled ``StopIteration`` traceback instead of a clean error.
+Layout extraction handles missing PE sections according to their role. An
+older section lookup raised StopIteration on stripped images such as Notepad,
+whose section table contained only .text, .data, and .rsrc.
 """
 
 from __future__ import annotations
@@ -297,7 +295,7 @@ class TestExportNameOffsets:
         assert [ex["va"] for ex in unterm.exports] == [_IMAGE_BASE + 0x1000]
 
     def test_gen_layout_unterminated_export_name_read_to_eof(self) -> None:
-        """pe_image.parse_pe matches layout_meta on export names."""
+        """Both layout parsers agree on a NUL-terminated export name and its VA."""
         from rebrew.formats.pe_image import parse_pe
 
         _sections, exports, _imports, pe = parse_pe(

@@ -2,9 +2,9 @@
 
 This ledger records the Guild, Holidaydecomp, and `rebrew-test-projects`
 audit and its migration decisions. Counts describe those checkouts at the time
-of the audit. See [Guild findings](IDEAS-GUILD.md) for follow-up work. The canonical local checkouts are the sibling
-`rebrew`, `recoverage`, and `recompile-toolchains` repositories under
-`relumea/repos`. Project-specific reconstruction facts and independent
+of the audit. See [Guild findings](IDEAS-GUILD.md) for follow-up work. The audit used sibling `rebrew`, `recoverage`, and
+`recompile-toolchains` checkouts under `relumea/repos`. See the
+[contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone) for setup. Project-specific reconstruction facts and independent
 acceptance checks stay with their projects. Reusable operations belong here.
 
 ## Audit and migration ledger

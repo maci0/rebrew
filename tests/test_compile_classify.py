@@ -169,7 +169,7 @@ class TestClassifyCompareResult:
         assert r.delta == 5
 
     def test_reloc_slots_masked_in_percent(self) -> None:
-        # 2 mismatches, one at a reloc slot (offset 1) → masked → 1 real mismatch.
+        # Masking the differing byte at relocation offset 1 leaves a zero delta.
         r = classify_compare_result(
             False, "diff", b"\x55\xaa\xcc\xdd\xee", b"\x55\xbb\xcc\xdd\xee", [1]
         )

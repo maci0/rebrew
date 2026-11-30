@@ -74,7 +74,7 @@ def test_order_sources_exclude_matches_basename(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# gen-link-stubs
+# rebrew build link-stubs
 # ---------------------------------------------------------------------------
 
 

@@ -430,7 +430,7 @@ class TestPackagingMetadata:
         assert f"Rebrew is {major}.x." in text
 
     def test_console_script_dropped_since_last_tag_is_breaking(self) -> None:
-        """CONTRIBUTING: the script names are frozen from 1.0.0.
+        """Dropping an installed command requires a breaking-change note.
 
         A ``[project.scripts]`` key that disappears (a rename writes a new key
         and drops the old) is a rename for whoever calls the script, so each
@@ -505,8 +505,7 @@ class TestPackagingMetadata:
         ``coverage-<target>.toml`` per target, versioned by
         :data:`rebrew.coverage.toml._TOML_VERSION`; the policy is unchanged,
         because a reader that cannot read yesterday's file still has to be told
-        so in the notes.  ``coverage_toml.py`` is newer than the last tag, so
-        this skips until a tag carries the format it guards.
+        so in the notes. Older tags without ``_TOML_VERSION`` are skipped.
         """
         from rebrew.coverage.toml import _TOML_VERSION
 
@@ -577,7 +576,7 @@ class TestPackagingMetadata:
         assert "python" in target_block.lower()
 
     def test_removed_install_extra_since_last_tag_is_breaking_in_unreleased(self) -> None:
-        """CONTRIBUTING: a removed install extra is a ``**Breaking:`` change.
+        """Removing an install extra requires a ``**Breaking:**`` entry.
 
         An extra is how a consumer asks for an optional dependency, so
         dropping its name fails ``pip install rebrew[<extra>]`` outright.
@@ -662,12 +661,10 @@ class TestPackagingMetadata:
         assert _NOTICE_EXPRESSIONS["lmdb"] == "OLDAP-2.8"
 
     def test_classifiers_declare_typed_console_package(self) -> None:
-        """Wheel METADATA must advertise PEP 561 + CLI audience honestly.
+        """The wheel advertises a typed console tool for developers.
 
-        ``py.typed`` already ships via package-data; without ``Typing :: Typed``
-        PyPI / type-checkers treat the distribution as untyped at the index
-        level.  Console + Developers match the installed artifact (73 console
-        scripts, no GUI).
+        The ``Typing :: Typed`` classifier describes the distribution. The
+        separately packaged ``py.typed`` marker signals typing to consumers.
         """
         classifiers = set(_project()["classifiers"])
         assert "Typing :: Typed" in classifiers
@@ -1328,17 +1325,13 @@ class TestPackagedDataFiles:
         assert urls["Security"].endswith("/SECURITY.md")
 
     def test_readme_long_description_links_are_absolute(self) -> None:
-        """PyPI renders README.md as the long description; relative links 404.
-
-        Keep markdown hrefs absolute (``https://github.com/maci0/rebrew/...``)
-        so the wheel METADATA description stays navigable off-repo.
-        """
+        """The README used for the wheel description contains no relative file links."""
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         relative = re.findall(r"\[[^\]]*\]\((?!https?://|mailto:|#)([^)]+)\)", text)
         assert relative == [], f"README has relative markdown links: {relative}"
 
     def test_exclude_package_data_drops_subpackage_agents(self) -> None:
-        """matcher/catalog AGENTS.md are contributor docs, not runtime assets."""
+        """Subpackage AGENTS.md files guide contributors."""
         data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
         excluded = data["tool"]["setuptools"]["exclude-package-data"]["rebrew"]
         assert "**/AGENTS.md" in excluded

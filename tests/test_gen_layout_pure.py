@@ -1,4 +1,4 @@
-"""Tests for gen_layout.py / link_sweep.py pure helpers (no docker).
+"""Tests for rebrew.buildsys.gen_layout and rebrew.buildsys.link_sweep pure helpers (no docker).
 
 gen_layout's import-lib grep and link_sweep's link loop need the toolchain
 image; the PE parser, def/import emitters, option derivation, candidate

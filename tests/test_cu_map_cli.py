@@ -1,4 +1,4 @@
-"""CLI tests for rebrew cu_map — main() with stubbed registry/clustering."""
+"""Tests for ``rebrew source graph --cu-map`` with stubbed registry and clustering."""
 
 import json
 from types import SimpleNamespace

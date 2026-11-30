@@ -23,7 +23,7 @@ flowchart LR
 
     C --> ANNOT["metadata/bindings.py<br/>read_source_bindings"]
     META --> FACADE["metadata/functions.py + metadata/model.py<br/>store, typed facade, merge_into_binding"]
-    TOML --> CFG["config.py<br/>ProjectConfig"]
+    TOML --> CFG["config/project.py<br/>ProjectConfig"]
 
     ANNOT --> MERGED["SourceBinding"]
     FACADE --> MERGED
@@ -40,7 +40,7 @@ flowchart LR
 
     CMP --> STATUS["test / verify<br/>metadata verdict writers"]
     MERGED --> CANDIDATE["matcher/compiler.py<br/>candidate build"]
-    CANDIDATE --> DIFF["diff.py<br/>byte + structural scoring"]
+    CANDIDATE --> DIFF["compare/diff.py<br/>byte + structural scoring"]
     LOAD --> DIFF
 
     LOAD --> CATALOG["catalog/ (LIEF section/label data)"]
@@ -77,29 +77,20 @@ points and exception types, see the [Python API](PYTHON_API.md).
 
 ## Which similarity tool
 
-The seven surfaces below answer different similarity questions. The last
-row identifies libraries rather than scoring similarity. Check these
-boundaries before adding another surface.
+Choose the tool by the unit you want to compare.
 
-| Surface | Answers | Input and cost |
-|---|---|---|
-| `similar.py` | which functions in this target rank closest to this one | mnemonic histogram, call and branch counts, byte size, linear work per candidate |
-| `similar.py --submatch` (`instruction_clones.find_common_runs`) | where inside these two functions do they correspond | two functions, exact longest common runs, quadratic in the pair |
-| `similar.py --cluster` (`instruction_clones.cluster_units`) | which functions are identical after normalization | this target, one hash per function, linear in total instructions |
-| `binary_similarity.py` | how alike are two whole binaries (versions, DLL vs EXE) | two images, section and structural summary |
-| `cfg_ged.py` | how alike are two control-flow graphs | per function pair, block-graph edit distance |
-| `matcher/scoring.py` → `resembl.scoring` | how structurally alike are these two compiled function byte buffers | two buffers, normalized-token MinHash/Jaccard plus text ratio, no persisted index |
-| `crt_match.py` / `flirt.py` / `identify_library.py` | is this function library code, and from which archive | signature and archive matching, not a similarity score |
+| Question | Command or implementation | What it compares |
+| --- | --- | --- |
+| Which functions resemble this one? | `rebrew similarity function` | Mnemonic histogram, call and branch counts, and byte size for each candidate in the target. |
+| Where do two functions agree? | `rebrew similarity function --submatch` | Ordered runs of matching normalized instructions. Worst-case work is quadratic in the lengths of the two instruction streams. |
+| Which functions have identical normalized instructions? | `rebrew similarity function --cluster` | One sequence digest per candidate in the target. |
+| How similar are two binaries? | `rebrew similarity binary` | Section and structural summaries across two images. |
+| How similar are two control-flow graphs? | `binary/cfg_ged.py` | A bounded graph-edit approximation over basic blocks and edges. |
+| How similar are these compiled buffers? | `matcher/scoring.py` | An optional pairwise structural score from Resembl. |
+| Which libraries are candidate matches? | `library/identify.py`, `library/crt_match.py`, `library/flirt.py`, `library/match.py` | Compare functions with reference sources, signatures, or archive member bodies. |
 
-The boundary that matters is the last two rows against `instruction_clones`: in-process,
-exact, no persistence, one target (`instruction_clones`), pairwise structural scoring
-(`resembl`), and signature/archive identification (library tools). Rebrew's
-resembl integration scores two supplied buffers and stores no corpus or index.
-A request for cross-project duplicate detection, a fragment query against a
-snippet library, or near-duplicate clustering belongs on `resembl`, which rebrew
-already reuses for the whole-function score; growing an index or a MinHash inside
-rebrew would be a second answer to that question. See
-[ECOSYSTEM.md](ECOSYSTEM.md#resembl-assembly-similarity-search).
+For searches across a persistent corpus, see
+[Resembl integration](ECOSYSTEM.md#resembl-assembly-similarity-search).
 
 ## The compile → compare → STATUS/BLOCKER loop
 

@@ -82,13 +82,7 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
 def stock_lib_cache(root: Path, name: str, profile: str) -> Path:
     """Where a stock archive is cached: ``.scratch/<profile>_<stem>_stock<suffix>``.
 
-    The profile is part of the path because the archive's bytes come out of
-    that toolchain's image, and nothing downstream can tell one image's
-    ``LIBCMT.LIB`` from another's: a path keyed on the name alone kept the
-    first profile's extraction forever, so a later profile read the wrong
-    archive — ``todo`` filtered its work list against another toolchain's
-    library code, and ``assert_library_is_stock`` compared the image's copy
-    against a file from a different image.
+    The profile keeps each image's stock archive in a separate cache entry.
 
     The stem is folded with :func:`rebrew.utils.fold_ident` (NFC + casefold),
     not ``str.lower``: NFD and NFC spellings of one library, and ``straße`` vs
@@ -99,15 +93,7 @@ def stock_lib_cache(root: Path, name: str, profile: str) -> Path:
 
 
 def stock_lib_valid(path: Path) -> bool:
-    """True when *path* is a structurally complete ``ar`` archive.
-
-    A cached extraction is reused by every later run, so a copy interrupted
-    mid-transfer, a truncated file, or a hand-edited archive must not be
-    treated as the toolchain's library: indexing a short archive drops the
-    members that identify library code, and those functions are then
-    recommended as game code.  Walk the member headers without reading the
-    members and reject a file that ends inside one.
-    """
+    """Check ar magic, member headers, and declared extents without reading member data."""
     try:
         file_size = path.stat().st_size
         with path.open("rb") as stream:

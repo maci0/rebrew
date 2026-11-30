@@ -3,6 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-08
 
+> The NE loader now lives in `rebrew.formats.ne_loader`.
+
 ## Context
 
 rebrew's target space includes 1990s Windows 3.x games and apps, many of

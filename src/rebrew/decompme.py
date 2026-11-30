@@ -127,8 +127,7 @@ _SCRATCH_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 #: rebrew profile → decomp.me compiler id (closest match).  decomp.me's
 #: registry mirrors the MSVC line; anything else (mingw-16.2.0, console
-#: compilers) must be passed explicitly with ``--compiler``.  msvc-7.0 maps to
-#: the 7.1 id because its "7.0-win32" image carries the 7.1 compiler build.
+#: compilers) must be passed explicitly with ``--compiler``.
 _COMPILER_MAP: dict[str, str] = {
     "msvc4": "msvc4.0",
     "msvc-4.0": "msvc4.0",
@@ -182,10 +181,10 @@ def extract_function_text(text: str, name: str) -> str | None:
     """Isolate one function definition plus the file preamble from *text*.
 
     The preamble is everything before the first function definition
-    (includes, typedefs, globals, prototypes) — what the snippet needs to
-    compile standalone.  Returns None when the function cannot be isolated
-    (no tree-sitter, no definitions, ambiguous name); the caller then falls
-    back to the whole file.
+    (includes, typedefs, globals and prototypes). Copy from the selected
+    definition to the next definition or end of file. A lone definition is
+    used if the name does not match. With no suitable definition, return
+    None so the caller can use the whole file.
     """
     from rebrew.c_syntax.parser import find_c_function_definitions
 
@@ -532,12 +531,9 @@ def _uploads_transaction(root: Path) -> Iterator[None]:
 def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str:
     """Content digest of a scratch payload, the ledger's idempotency key.
 
-    Covers every field the service receives (form data plus each uploaded
-    file's name and bytes) and the service it goes to, so two runs of
-    ``rebrew export decompme`` share a digest exactly when decomp.me would receive
-    the identical request.  *scope* names the durable ledger's project/user
-    namespace without changing the request; retained ops set it so a shared
-    worker ledger cannot replay another project's claim token.
+    Hashes the API URL, form field names and values, and attachment keys,
+    filenames and bytes. The ledger scope separates projects and users
+    without changing the request.
 
     ``surrogateescape`` on the text fields, as everywhere else a path or a
     name off disk is hashed (``rebrew.compiler.cache``,

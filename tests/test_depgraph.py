@@ -378,11 +378,7 @@ class TestRenderers:
         assert 'evil", shape' not in result
 
     def test_hostile_status_cannot_close_a_label(self) -> None:
-        """STATUS is metadata too, so it gets the same gate as the symbol.
-
-        A hand-edited ``rebrew-functions.toml`` can carry any STATUS string,
-        and it lands in the label beside the symbol in both renderers.
-        """
+        """Both renderers escape status text inside the node label."""
         nodes = {
             "FuncA": {
                 "status": 'EXACT", URL="javascript:alert(1)',
@@ -609,11 +605,11 @@ class TestBinaryCallEdges:
         from rebrew.formats.binary_loader import load_binary
         from rebrew.formats.ne_loader import enumerate_ne_functions
 
-        # Two functions: fn1 calls fn2 (near call), fn1 jumps to itself region.
+        # Two function bodies after the segment marker. A near call in fn1 targets fn2.
         code = bytes.fromhex(
-            "55 8b ec e8 0a 00 5d c3"  # fn1 @ marker+0: push bp; mov bp,sp; call +0x0a; pop bp; ret
+            "55 8b ec e8 0a 00 5d c3"  # fn1 @ code+0: push bp; mov bp,sp; call +0x0a; pop bp; ret
             "90 90 90 90"  # padding
-            "55 8b ec 33 c0 5d c3"  # fn2 @ marker+0x10: push bp; mov bp,sp; xor ax,ax; pop bp; ret
+            "55 8b ec 33 c0 5d c3"  # fn2 @ code+0x0C: push bp; mov bp,sp; xor ax,ax; pop bp; ret
         )
         raw = make_ne(segments=[(b"\x01\x00" + code, 0x01)])
         p = tmp_path / "app.ne"

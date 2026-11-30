@@ -51,8 +51,8 @@ const secondPage = {
 	functions: [["0x10", "second", "second", 1, "EXACT", "", "f.c"]],
 };
 
-// 0: no coverage document yet, the state a first run lands in before coverage export.
-// 1 and 2: populated, so the reload path still has rows to replace.
+// Boots 0 and 3 have no readable targets. Boots 1 and 2 return different rows
+// so the test can check that Reload replaces them.
 let boot = 0;
 const bootCalls = [];
 globalThis.fetch = (path) => {
@@ -96,8 +96,7 @@ assert.equal(typeof start, "function");
 assert.equal(elements.get("reload").hidden, false);
 const booted = bootCalls.length;
 assert.equal(booted, 1);
-// An empty database is the state a first run lands in: the page says so and
-// offers the one control that can change it.
+// With no readable targets, show the empty state and keep Reload available.
 assert.equal(elements.get("no-targets").hidden, false);
 assert.equal(document.getElementById("controls").hidden, true);
 
@@ -110,8 +109,8 @@ assert.equal(elements.get("no-targets").hidden, true);
 assert.equal(elements.get("controls").hidden, false);
 assert.match(elements.get("rows").innerHTML, /first/);
 
-// The project inputs moved on (the source files changed in another terminal): Reload re-reads
-// them without a browser reload, so the rows on screen follow.
+// The next bootstrap returns updated coverage. Reload should show those rows
+// without a browser reload.
 boot = 2;
 const pending = elements.get("reload").onclick();
 assert.equal(elements.get("reload").textContent, "Reloading…");

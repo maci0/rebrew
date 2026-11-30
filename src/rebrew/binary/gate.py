@@ -1,10 +1,10 @@
-"""binary_gate.py - Whole-binary parity primitives for the CI gate.
+"""Whole-binary parity primitives for the CI gate.
 
-Track 2 of the gap-analysis goal: a project can be 100% EXACT on functions
+A project can be 100% EXACT on functions
 and still ship a non-identical PE.  Pure comparison logic (dicts/bytes in,
 report out) plus a thin binary-reading layer that snapshots one binary's
 gate-relevant facts.  The ``verify --whole-binary`` wiring lives in
-``verify.py``.
+``rebrew.verify.cli``.
 """
 
 lazy import io

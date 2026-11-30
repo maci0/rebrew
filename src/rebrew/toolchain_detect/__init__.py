@@ -1,7 +1,7 @@
 """Toolchain detection for target binaries.
 
 Heuristically identifies which compiler family (and roughly which era) built
-a target PE, so tools can warn when the configured compiler profile does not
+a target binary, so tools can warn when the configured compiler profile does not
 align with what the binary actually is.  Detection is evidence-based: each
 signal contributes evidence strings, and the family with the strongest
 signals wins.  Nothing here is authoritative — every heuristic can be fooled —
@@ -320,7 +320,7 @@ def _detect_toolchain_core(
     # --- packer detection: LZEXE-compressed DOS executables ---
     # A packed MZ reveals nothing about the compiler (the visible code is
     # the decompressor stub); the detection must say so, or the family
-    # gets misread from stub strings.  ``unpack-lzexe`` restores the image.
+    # gets misread from stub strings.  ``rebrew binary unpack-lzexe`` restores the image.
     lz_scanned = True
     try:
         from rebrew.formats.lzexe import lzexe_version
@@ -809,9 +809,9 @@ def detect_toolchain(
 
     Backends run best-first and their evidence merges:
     DIE (``diec``) -> PDB (``llvm-pdbutil``) -> PE metadata -> structural
-    heuristics.  A backend that fails or is unavailable is skipped silently;
-    the family decision uses the first backend that identifies one, enriched
-    by the version/flags evidence of the others.
+    heuristics. The first backend to identify the family supplies that decision.
+    Later backends add version and flag evidence. An unavailable DIE backend
+    is recorded in the evidence.
 
     When every packaged backend leaves the family unknown, the
     ``rebrew.binary_detectors`` plugin detectors run in discovery order; the
@@ -878,11 +878,8 @@ def profile_matches_detection(profile: str, info: ToolchainInfo) -> tuple[bool, 
             f"({', '.join(sorted(compatible))} would fit); see the rebrew repo's"
             " docs/TOOLCHAIN.md",
         )
-    # Version-exact check: when the PE metadata pinned the exact MSVC build
-    # (Rich header / linker), a different-compiler profile cannot byte-match
-    # every MSVC version is a different codegen.  This catches e.g. an
-    # msvc-6.0 profile on a VC 8.0 binary (silent COMPILE_ERROR for every
-    # function) before the first compile.
+    # When PE metadata identifies an exact MSVC build, check the profile
+    # against that build before accepting a family match.
     if info.family == "msvc" and info.suggested_profiles and profile not in info.suggested_profiles:
         return (
             False,

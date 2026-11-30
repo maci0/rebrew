@@ -3,6 +3,8 @@
 Read when consolidating headers, investigating multiple files per global, separating
 CRT/game data, or repairing inventory gaps.
 
+## Owners, declarations, and users
+
 A definition allocates storage and is its owner. An `extern` declaration lets a
 translation unit refer to it; the declaration site and functions that use the symbol
 are separate facts. A DATA/GLOBAL annotation identifies an address, not an owner.
@@ -14,6 +16,8 @@ Use three questions per object:
 1. Where are its bytes defined: one game translation unit or a stock library member?
 2. Which header supplies the canonical type and address declaration?
 3. Which translation units actually reference it, and which only redeclare it?
+
+## Game storage, CRT storage, and views
 
 Keep game declarations in game/subsystem headers and CRT declarations in a single
 CRT header, all with `extern`. Keep initialized game constants with their subsystem.
@@ -39,6 +43,8 @@ owned objects. Keep these inventory facts separate from canonical game and CRT
 headers. Check existing spans, complete array bounds, stock objects, and the PE
 zero-filled virtual tail before emitting padding for a gap.
 
+## Consolidate headers
+
 Consolidate redundant externs by including the canonical header. Preserve C types,
 array bounds, constness, and calling conventions. On compilers such as VC6, even an
 unused declaration can affect code generation: stage the header change and compare
@@ -51,6 +57,8 @@ with their logical owners. Update managed metadata through CLI/locked APIs. Afte
 consolidation, inventory and lint again, reverify affected functions, and compare
 the raw link/import table if definitions or link inputs changed. Distinguish an
 unknown source owner from a library owner established by map/archive evidence.
+
+## Record ownership
 
 `rebrew data list` separates source `defined_in` from `library_owners`. Its default
 library evidence is the MSVC map beside configured `raw_link`; select another with
@@ -72,5 +80,5 @@ archive symbols still require a unique provider in a selected archive member.
 PE import slots are linker-owned function pointers in data, not function bodies.
 Layout spans have no independent storage owner; do not add definitions to fill
 that field. Coverage documents and dashboards use the same source/header scan
-and keep owners, users and declaration sites separate. Legacy `files` describes
+and keep owners, users and declaration sites separate. The legacy coverage-document `files` field describes
 declaration sites and must never be promoted to ownership.

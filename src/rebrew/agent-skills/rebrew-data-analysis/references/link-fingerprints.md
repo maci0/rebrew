@@ -52,7 +52,6 @@ this repository.
   objects per tool and build: game objects (C compiler), library C members,
   weak-alias objects, import members. Comparing the reference's counts with the
   build's gives the exact number of missing objects, members, and imports.
-
 - **Inverting the IAT.** Because the sort compares only the DLL name, the slot
   permutation depends only on the DLL-key sequence of the array, not on which
   entries are dropped. Model the array as blocks (each DLL's live imports in
@@ -80,7 +79,6 @@ this repository.
   functions survives therefore depends on every executable COMDAT in the link;
   adding discarded code or loading a member in another pass can flip it and
   move all code after it.
-
 - **Third-party sources are compiled whole.** A vendored library (zlib, minizip)
   was built from its complete files; functions the target never calls are
   discarded but still count. A copy trimmed to the kept functions misses their

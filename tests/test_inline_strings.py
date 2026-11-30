@@ -22,7 +22,8 @@ class TestCLiteral:
         assert c_literal(b"\x01\xff") == '"\\001\\377"'
 
     def test_question_mark_is_not_a_trigraph(self) -> None:
-        # ``??/`` is ``\`` in phase 1, which would escape the closing quote.
+        # C trigraph processing turns a raw ??/ into a backslash before
+        # string parsing, which would escape the closing quote.
         assert c_literal(b"??/") == '"\\077\\077/"'
         assert "??" not in c_literal(b"??/0")
 

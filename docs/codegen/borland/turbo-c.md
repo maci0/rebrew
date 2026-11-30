@@ -6,12 +6,10 @@ Turbo C 2.0 (1988) and Turbo C++ 3.1 (1992): 16-bit DOS compilers
 **Profiles:** `borland-3.1` (3.1), `borland-2.0` (2.0); images
 `rebrew/borland:{3.1,2.0}-win16` (tcc wrapper).
 
-**Toolchain caveat:** the borland-2.0 image's wrapper runs `TCC.EXE` without
-`PATH=C:\BIN`, so the preprocessor `CPP.EXE` is never found and **any
-source containing `#` fails** ("Illegal character '#'"); a packaging
-bug in the recompile-toolchains wrapper, not the compiler.  Probe3 for
-borland-2.0 was compiled from a pre-resolved `#`-free source variant; real
-borland-2.0 use needs the wrapper fixed first.
+**Probe3 workaround:** the Turbo C 2.0 run used a pre-resolved,
+directive-free source variant after preprocessor errors. The wrapper invokes
+`TCC.EXE` without setting `PATH=C:\BIN`. The later Probe16 investigation
+confirmed that numeric `#if 1` works and that `#if defined(...)` fails.
 
 ## Prologue & frame pointer
 
@@ -173,8 +171,6 @@ MSVC-1.5x-specific (see README).
 
 - **Probe17 conventions (A2/A8)**: TC 2.0/3.1 LACK the `__fastcall` keyword (declaration-syntax error; documented negative); struct returns pass the hidden pointer as a far stack arg (I-style).  See RULES.md A2/A8.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (TC 3.1)**: compiles with `-IZ:\opt\tc31\INCLUDE`; 26 records folded (objconv path).  See RULES.md E14.
@@ -190,34 +186,13 @@ MSVC-1.5x-specific (see README).
 - **Probe24 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C29.
 
 
-## Probe25: Finding 44 primitives (round 22)
+## Probes 25–28: verification results
 
 - **Probe25 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C30.
-
-
-## Probe26: Finding 45 early-return placement (round 23)
-
 - **Probe26 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md F25.
-
-
-## Probe27: Findings 46-50 primitives (round 24)
-
 - **Probe27 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C32.
-
-
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
-
 - **Probe28 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md D10.
 
-
-## Verification
-
-Probes via `rebrew/borland:{3.1,2.0}-win16`: probe1 (`-O1`:
-`probe.OBJ`, `borland-2.0/probe.OBJ`) and probe3 (default flags, `#`-free
-source: `out3/tc31/probe3_notc.OBJ`, `out3/borland-2.0/probe3_notc.OBJ`; TC
-3.1 also at `-O2`), disassembled with objconv and diffed
-instruction-by-instruction; census compared against the MSVC 1.52
-probe (`leave` counts: 0 vs 25).
 ## Probe29: round-29 markers (TC 2.0/3.1, 16-bit)
 
 - **TC keeps the `idiv`-with-`bx` divisor on the new shapes**
@@ -227,9 +202,21 @@ probe (`leave` counts: 0 vs 25).
   `fld; …; ret` with x87 staging, branchy min/max/ternary, byte ops
   via `8a` loads.  TC 2.0 vs 3.1 differ on `arr_fwd` loop staging and
   `mul5_` imul sign: consistent with the C16 finding.  See RULES.md.
+
 ## Probe30: round-30 markers (TC 2.0/3.1, 16-bit)
 
 - **TC real-idiv for the new divisors** (`bb N 99 f7 fb`), `f7 e2`/
   `f7 ea` unsigned imul for ×11/×13 (the 2.0-mul vs 3.1-imul
   signedness split again), byte ops via `8a` loads, branchy
   everything.  See RULES.md.
+
+## Verification
+
+Probes via `rebrew/borland:{3.1,2.0}-win16`: probe1 (`-O1`:
+`probe.OBJ`, `borland-2.0/probe.OBJ`) and probe3 (default flags, `#`-free
+source: `out3/tc31/probe3_notc.OBJ`, `out3/borland-2.0/probe3_notc.OBJ`; TC
+3.1 also at `-O2`), disassembled with objconv and diffed
+instruction-by-instruction; census compared against the MSVC 1.52
+probe (`leave` counts: 0 vs 25).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

@@ -590,7 +590,7 @@ def profile_defaults() -> dict[str, dict[str, str]]:
     Any ``TOOLCHAINS`` name without a hand-written entry (a plugin
     toolchain, or a future packaged profile) is synthesized from its spec —
     flags style drives cflags, ``bits = 16`` drives the arch — so every
-    ``toolchain list`` name is accepted by ``init``/``cfg set-compiler``.
+    ``toolchain list`` name is accepted by ``init``/``cfg target set-compiler``.
     The binary is detection-corrected at write time when it is in place, so
     the synthesized format/arch only matter for empty projects.
     """

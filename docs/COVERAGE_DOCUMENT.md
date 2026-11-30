@@ -155,7 +155,7 @@ document never holds a function no reader can key.
 | `va` | integer | Virtual address. |
 | `name` | string | Variable name. |
 | `decl` | string | C declaration (`int g_counter;`). |
-| `files` | array of strings | Declaration sites, copied from the catalog `files` list. Kept alongside `declared_in` for older readers. |
+| `files` | array of strings | Declaration sites, copied from the catalog `files` list. |
 | `owners` | array of strings | Source definition, `library:object`, linker import, or backing owner. Empty means unknown. |
 | `referenced_in` | array of strings | Syntactic users. |
 | `declared_in` | array of strings | Declaration sites, including headers. |
@@ -164,6 +164,11 @@ document never holds a function no reader can key.
 | `module` | string | Origin module. |
 | `size` | integer | Bytes; display fallback `4` when the catalog gives no usable size. This is not a verification extent. |
 | `status` | string | Data verdict: `EXACT`, `VERIFIED`, `DISPLACED`, `DRIFT`, `UNCHECKED`, or `""` when no verdict is stored. |
+
+Global ownership fields are optional additions to version 1. Readers of older
+documents leave owners empty and retain `files` as declaration sites; they never
+guess ownership from those files. Regenerate with `rebrew coverage export --output snapshots/` to populate
+the roles from the shared scanner.
 
 #### `verify_results`
 
@@ -238,17 +243,14 @@ One `cells` row:
 | `label` | string | Display label (a Ghidra data label, for instance); `""` when none. |
 | `parent_function` | string | Name of the cell's parent function; `""` when none. |
 
-`section` repeats the table's own name in every row because the row is
-the retired SQLite writer's `cells` row less its `target` column; the reader
-takes the section from the table the row is in.  Cells sharing a `start` collapse
-to the last one with a warning: a text file's row order is the key order a
-primary key would have given it.
+The enclosing table determines the section. If several cells share a `start`,
+the reader keeps the last row and logs a warning.
 
 #### Cell States
 
 The storable vocabulary is derived, not hand-listed: `KNOWN_STATUSES` lowercased,
 unioned with the gap/label states and the data-metadata verdicts
-(`KNOWN_CELL_STATES` in `coverage/db.py`).  Adding an annotation `STATUS` therefore
+(`KNOWN_CELL_STATES` in `coverage/db.py`).  Adding a function `STATUS` therefore
 widens the set without a format change.  The table below is the full set;
 `tests/test_build_db.py::TestCellStateVocabulary` fails if it and the code drift
 apart.
@@ -306,15 +308,6 @@ Nothing below is stored.  The writer writes facts, and
 | `Section.bucket_counts` | the section's cells | Cell count per served bucket, `total_cells` and the `other` catch-all included. |
 | `CoverageSnapshot.function_stats` | the stored code rows (`FUNCTION` / `LIBRARY` / `STUB`) and the `.text` size | `total`, `covered_bytes`, `matched_bytes`, `total_bytes`, `by_status`, `by_module_counts`. |
 | `CoverageSnapshot.functions_by_va` | the `functions` array | VA to function index. |
-
-A stored aggregate is a second place for two writers to disagree.  The number
-would have to be computed on the way in and trusted on the way out, and every
-change to the rule: what counts as covered, what counts as matched, how a
-function's size is clipped at the next function's start: would have to be
-applied to the stored copy as well or the file and the reader would report
-different coverage for the same rows.  Each number here is a pure function of
-rows already in the document, so one pass at load is the whole cost, and no file
-can hold a figure that contradicts its own cells.
 
 Two rules inside those aggregates are worth naming, because they decide what the
 dashboard headlines mean:
@@ -476,55 +469,20 @@ Malformed is anything but ASCII digits under an optional minus sign, so
 `limit=1_0` falls back too rather than answering a page of ten.
 Clients read the applied values back from the envelope.
 
+See the [OpenAPI contract](dashboard-api.yaml) for row envelopes, errors,
+revalidation, and response headers. Advance pagination by the returned
+`count`.
+
 > [!NOTE]
-> Every row list is compact arrays under `cols`, never per-row objects, and
-> every text column in those rows is a JSON string: a value the document stores
-> as `""` (a history row's `old_status`/`new_status` for a VA's first recorded
-> transition, a function with no module) is sent as `""`, so a client never
-> has to null-check one route and not the next.
-> List envelopes carry `count` (this page), `total`, the applied
-> `limit`/`offset`, and `paged`; `true` on
-> `/api/functions`, `/api/globals`, `/api/history`; `false` on
-> `/api/sections`, `/api/targets`, and the top level of `/api/bootstrap`,
-> which have no page (so `limit` there is the row count, not a page size).
-> A client that pages steps by `count`, not by `limit`.
-> Missing `target` → 400; a target with no readable coverage view → 404
-> `unknown_target`; a `status` filter outside the STATUS vocabulary → 400 (an
-> empty page would read as "no functions in that status").  A corrupt
-> `function_stats` is not a case: it is derived from the stored function rows, so
-> a target either has a readable coverage view (200) or answers 404 `unknown_target`.
-> Every error body is
-> `{"error": "<message>", "code": "<machine-readable code>"}`; branch on
-> `code` (`missing_target`, `unknown_target`, `invalid_status`, `not_found`,
-> `method_not_allowed`, `host_not_allowed`, `database_error` (unreadable coverage
-> inputs, including no readable target on `/api/health`),
-> `internal_error`, `server_busy` (a connection refused
-> because the 64-connection cap was full, answered before routing with
-> `Retry-After: 1`), plus `bad_request` / `uri_too_long` /
-> `header_fields_too_large` / `http_version_not_supported` for requests
-> rejected before routing, and `request_error` for any other status raised
-> there). Every response, error included, carries `X-Request-Id: r<N>`, the id
-> its access and error log lines carry.
-> A successful 200 carries an `ETag`: the content hash for `/` and the two
-> hashed assets (`/app.js`, `/favicon.svg`),
-> and the live coverage input version (or, in portable mode, every document's
-> mtime, change time, size and inode, hashed together so one target's rebuild
-> invalidates the tag for all of them) plus a hash of the request's path and
-> query for the JSON routes, so one validator never stands for two different
-> routes, targets, or filters. `Cache-Control` is `private, no-cache`
-> (revalidate, never serve stale after a coverage rebuild) except on `/api/health`
-> (`no-store`, no `ETag`) and on `/app.js` or `/favicon.svg` at its `?v=` URL
-> (`private, max-age=31536000, immutable`). JSON and the shell negotiate
-> `zstd` then `gzip` by `Accept-Encoding` quality.
+> A successful response for `/`, `/app.js`, or `/favicon.svg` carries an `ETag`
+> derived from the asset's bytes. `Cache-Control` is
+> `private, max-age=31536000, immutable` for the versioned `/app.js` and
+> `/favicon.svg` URLs. Cacheable JSON responses use a weak ETag derived from
+> the coverage version. A nonempty query also scopes that tag to the path and query.
+>
 > Access and error logs share stderr. They use UTC timestamps, the request
 > ID, and a trace ID when available. Access entries include the status,
 > response size, and elapsed time. Use the request ID from the response to
 > find related errors. A disconnected client is logged at INFO. An unhandled
 > server failure is logged at ERROR and counts toward server errors. The
 > server prints totals on shutdown. See [dashboard.py](../src/rebrew/coverage/dashboard.py).
-
-
-Global ownership fields are optional additions to version 1. Readers of older
-documents leave owners empty and retain `files` as declaration sites; they never
-guess ownership from those files. Regenerate with `rebrew coverage export --output snapshots/` to populate
-the roles from the shared scanner.

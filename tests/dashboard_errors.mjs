@@ -62,10 +62,8 @@ syncError();
 assert.equal(writes, 0, "the same alert is not rewritten");
 assert.equal(box.scrolled, 2, "the same alert does not scroll again");
 
-// Reload re-reads every input, so it is the way out of any load failure, not
-// just the summary one: previously it stayed hidden behind the unrevealed
-// retry bar on a functions-only failure, stranding the reader on a dead
-// "Retry functions" with no way to re-read the project.
+// Reload stays reachable alongside the retry buttons and can restart a
+// failed bootstrap before the normal controls have been bound.
 assert.equal(
 	el("reload").hidden,
 	false,

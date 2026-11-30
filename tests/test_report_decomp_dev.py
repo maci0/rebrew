@@ -1,4 +1,4 @@
-"""Tests for report.generate_decomp_dev_report — objdiff-format report.json."""
+"""Tests for ``rebrew.coverage.report.generate_decomp_dev_report`` and its objdiff JSON."""
 
 import json
 from types import SimpleNamespace
@@ -282,7 +282,7 @@ class TestDecompDevDataMeasure:
         )
         monkeypatch.setattr("rebrew.binary.sections.get_text_section_size", lambda _p: 0x1000)
         monkeypatch.setattr("rebrew.verify.cache.load_verify_cache", lambda _p, _c: None)
-        # report.py imports load_binary inside the function, so patch the source.
+        # The report renderer imports load_binary locally, so patch the defining module.
         monkeypatch.setattr(
             "rebrew.formats.binary_loader.load_binary",
             lambda _p: SimpleNamespace(

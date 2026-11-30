@@ -2,7 +2,7 @@
 
 A toolkit for binary-matching game reversing, providing a genetic algorithm
 engine, annotation pipeline, verification framework, and CLI tools for
-reconstructing exact C source from compiled binaries.
+reconstructing C that compiles to matching machine code.
 
 Library consumers typically import submodules directly, for example:
 
@@ -18,9 +18,8 @@ Library consumers typically import submodules directly, for example:
 * ``rebrew.matcher`` — GA mutations and scoring
 * ``rebrew.ghidra`` — ``McpError``, ``McpErrorKind``, structural ReVa ops
 
-Importing any ``rebrew`` submodule also caps the OpenBLAS/OMP thread pool
-at one thread unless ``OPENBLAS_NUM_THREADS`` / ``OMP_NUM_THREADS`` are
-already set — see the block below.
+Importing Rebrew defaults ``OPENBLAS_NUM_THREADS`` and ``OMP_NUM_THREADS``
+to ``1`` when unset.
 """
 
 import os
@@ -84,12 +83,8 @@ def __dir__() -> list[str]:
     return sorted(list(globals().keys()) + list(_LAZY_EXPORTS.keys()))
 
 
-# The lazy names are part of the package's public surface, so a star-import
-# has to bind them; naming only ``__version__`` made `from rebrew import *`
-# silently drop every name the module docstring advertises.  Written out
-# rather than derived from _LAZY_EXPORTS: ruff's PLE0604 wants string
-# literals, and tests/test_package_metadata.py fails when the two lists
-# disagree.
+# Keep the lazy package aliases visible to star imports. Ruff requires literal
+# entries, and tests/test_package_metadata.py checks them against _LAZY_EXPORTS.
 __all__ = [
     "CompareResult",
     "CompareStatus",

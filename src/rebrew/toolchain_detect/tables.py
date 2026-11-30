@@ -338,8 +338,8 @@ def backend_display_name(detected_by: str) -> str:
 #: member is a callable ``(path: Path) -> ToolchainInfo | None``; the first
 #: non-None result supplies the family when the packaged pipeline left it
 #: unknown, so a genuinely novel compiler becomes detectable end-to-end:
-#: its family flows into ``PROFILE_COMPAT_ALL`` (extensible via
-#: ``rebrew.toolchain_detectors``) for doctor/init profile alignment.
+#: its family is checked against the ``DetectionTables.profile_compat``
+#: snapshot for doctor and init alignment.
 BINARY_DETECTOR_ENTRY_POINT_GROUP = "rebrew.binary_detectors"
 
 

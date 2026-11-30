@@ -64,7 +64,7 @@ era).
 
 | Idiom | C shape | VC 6.0 /O2 signature | Look for |
 |---|---|---|---|
-| Round-half-up `(x+0x8000)>>16` | `(x + 0x8000) >> 16` | `8b 44 24 04 05 00 00 80 00 c1 f8 10` | `add reg,0x8000` + `sar 16`: uniform 2.0-8.0 (version-agnostic) |
+| Round-half-up `(x+0x8000)>>16` | `(x + 0x8000) >> 16` | `8b 44 24 04 05 00 80 00 00 c1 f8 10 c3` | Probe21 `round16` is identical at `/O2` from VC 2.0 through 11.0 in the corpus. `round8` switches from `add eax,0x80` in 2.0–8.0 to `sub eax,-0x80` in 9.0–11.0 |
 | Centering `(w-h)>>1` | `(w - h) >> 1` | `8b 44 24 04 2b 44 24 08 d1 f8` | **VC 2.0/4.x encode `sar eax,1` as `c1 f8 01` (3B), 5.0+ as `d1 f8` (2B)**: an era encoding marker |
 | 4x4 transform `m[0]*x+m[4]*y+m[8]*z+m[12]` | the multiply-add chain | `8b 41 10 0f af 44 24 0c 8b 51 20 0f af 54 24 10 …` | four `imul` + `add` in per-version order: the chain itself is the look-for |
 | AABB overlap `a.x < b.x+b.w && …` | the comparison chain | `8b 02 8b 52 08 03 d0 3b ca …` | add-then-compare pair per axis; 11.0 uses memory-operand compares |
@@ -161,7 +161,12 @@ rebrew-test-projects win2k set or guild's server.dll (either the idiom is
 unused there or the surrounding context changes the bytes): recorded
 as corpus validation negatives, not claims of absence elsewhere.
 
-## Validation summary (idiom_sweep.py, VC 6.0 /O2 signatures × 27 binaries)
+## Validation summary (VC 6.0 /O2 signatures × 27 binaries)
+
+These are recorded results from `idiom_sweep.py`, an external script
+absent from this checkout. The entries follow probe number through
+Probe28, then list the later commercial Watcom Probe26-r rerun and
+Probes 29 and 30.
 
 - Present in the wild: `array2d` (guild 33-49×/EXE, 8 win2k binaries),
   `lerp` (33-49×, 8 win2k), `bit_pack` (34-41×, 5 win2k),
@@ -207,6 +212,19 @@ as corpus validation negatives, not claims of absence elsewhere.
   (counts inflated, 29-53×).  **Negatives**: `sz_disp` (the dec-chain
   exact bytes), `wand`, `bmask3` and the field-store fold do not appear
   byte-exact in the scanned set; recorded as validation negatives.
+- Probe25 additions: `clamp_le0`/`clamp_lt0`/`clamp_gt0` (the branchless
+  setle clamp; guild 1× + sndrec32 1×), `mul589`/`mul589u` (the
+  5.0/6.0 lea-chain form; guild 2×), `sum_load` (byte-first sum;
+  guild 11-18× + server.dll 1×) and `bpush`/`bpush2` (34-41×, shared
+  prefix inflated) all hit.  **Negatives**: `bpush3` (the memory-source
+  raw-byte push exact bytes) and the 7.0+ `imul` ×589 form do not
+  appear byte-exact in the scanned set; recorded as validation
+  negatives.
+- Probe26 additions: `er1` (the inline early-return signature; guild
+  2× + CLIPBRD 1×), `er2`/`er4` (guild 14-19× + server.dll 4×) all
+  hit; the inline early-return placement is the default shape in the
+  wild.  **Negative**: `er3` (the `jns`-based variant) does not appear
+  byte-exact; recorded as a validation negative.
 - Probe27 additions: `fail_epi` (the shared fail epilogue; guild 6×/5×),
   `callee_defer` (entry-push + fail-pop; guild 1-4× + explorer 1× +
   winmine 1×), `fill_iv` (countdown fill loop; TL 1× + np_recompiled
@@ -222,19 +240,6 @@ as corpus validation negatives, not claims of absence elsewhere.
   the rel32 const address differs per binary, so byte-exact misses)
   and `ret_char`/`ret_short` are not byte-exact in the scanned set;
   recorded as validation negatives.
-- Probe26 additions: `er1` (the inline early-return signature; guild
-  2× + CLIPBRD 1×), `er2`/`er4` (guild 14-19× + server.dll 4×) all
-  hit; the inline early-return placement is the default shape in the
-  wild.  **Negative**: `er3` (the `jns`-based variant) does not appear
-  byte-exact; recorded as a validation negative.
-- Probe25 additions: `clamp_le0`/`clamp_lt0`/`clamp_gt0` (the branchless
-  setle clamp; guild 1× + sndrec32 1×), `mul589`/`mul589u` (the
-  5.0/6.0 lea-chain form; guild 2×), `sum_load` (byte-first sum;
-  guild 11-18× + server.dll 1×) and `bpush`/`bpush2` (34-41×, shared
-  prefix inflated) all hit.  **Negatives**: `bpush3` (the memory-source
-  raw-byte push exact bytes) and the 7.0+ `imul` ×589 form do not
-  appear byte-exact in the scanned set; recorded as validation
-  negatives.
 - Probe26-r additions (round 26/27; commercial Watcom 10.0a/10.5/
   10.5a/10.6/11.0 `-otexan` rows): all 35 signatures (`add`, `mul`,
   `div10`, `udiv10`, `fmul`, `idx7`, `callit`) swept against the same

@@ -6,10 +6,7 @@ document per target, ``<output>/coverage-<target>.toml``. The writer itself is
 ``test_coverage_toml.py``; what this file pins is the COMMAND: which files it
 writes, target selection, JSON reporting, removed options, and malformed inputs.
 
-The SQLite storage engine these tests used to drive is gone, so every schema
-DDL / PRAGMA / sqlite_master assertion went with it.  What replaced them is a
-parse of the written document: the file IS the artifact now, so a test that
-reads it back is the strongest available check.
+The tests parse the emitted TOML to check the artifact callers receive.
 """
 
 import copy
@@ -31,7 +28,7 @@ from rebrew.coverage.db import KNOWN_CELL_STATES
 # Fixtures
 # ---------------------------------------------------------------------------
 
-#: One catalog snapshot, in the shape ``rebrew coverage catalog --data-json`` writes.
+#: One catalog snapshot, in the shape ``build_catalog_data`` returns.
 #: The section carries one cell in every state a bucket is served for, so a
 #: state the writer drops or re-spells shows up as a missing key.
 _CELL_STATES = ("exact", "none", "stub", "reloc", "near_match", "near_matching")
@@ -178,8 +175,8 @@ def _document(root_dir: Path, target: str) -> dict[str, Any]:
 def _json_payload(output: str) -> dict[str, Any]:
     """The ``--json`` envelope out of a CliRunner result.
 
-    ``--json`` silences the ``Wrote`` lines but not the reader's per-target
-    ``Processing <target>...`` progress line, which lands on stdout first.
+    The progress line goes to stderr. CliRunner's combined output places it
+    before the JSON payload.
     """
     start = output.index("{")
     return json.loads(output[start:])

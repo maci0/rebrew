@@ -11,6 +11,7 @@ from cli_json import cli_payload
 from source_util import SourceFixture, write_source, write_store_fixture
 from typer.testing import CliRunner
 
+from rebrew.binary.analysis import StringEntry, Xref
 from rebrew.coverage.report import app
 from rebrew.formats.import_table import parse_import_table
 from rebrew.status_style import (
@@ -61,7 +62,7 @@ def _write_project(tmp_path: Path, pe_bytes: bytes | None = None) -> None:
 
 
 def _write_library_header_project(tmp_path: Path) -> Any:
-    """A game function plus a library_*.h row, as identify-library writes them."""
+    """A game function plus a library_*.h row, as ``rebrew library identify`` writes it."""
     from types import SimpleNamespace
 
     src = tmp_path / "src"
@@ -100,6 +101,20 @@ def _write_library_header_project(tmp_path: Path) -> Any:
 
 
 class TestReportCli:
+    def test_report_help_leaves_templates_unloaded(self) -> None:
+        import subprocess
+        import sys
+
+        code = (
+            "import sys\n"
+            "from typer.testing import CliRunner\n"
+            "from rebrew.coverage.report import app\n"
+            "help_page = CliRunner().invoke(app, ['--help'])\n"
+            "assert help_page.exit_code == 0, help_page.output\n"
+            "assert 'jinja2' not in sys.modules\n"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
     def test_generates_all_four_pages(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -152,7 +167,7 @@ class TestReportCli:
         rule = ".card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }"
         assert rule in index
         assert rule in _INDEX_HTML
-        assert "content-visibility: auto" in index  # virtualize off-screen table rows
+        assert "content-visibility: auto" in index  # defer rendering off-screen rows
         from rebrew.theme import FAVICON_SVG
 
         # Prevent per-load /favicon.ico 404, and ship the mark rather than a
@@ -312,20 +327,19 @@ class TestReportCli:
         assert "Import stubs" in imports_html
 
 
+def _ascii_string(va: int, text: str) -> StringEntry:
+    return StringEntry(va, len(text), text, "ascii", ".rdata")
+
+
 class TestAdjacencyListLabels:
     def test_truncated_string_cells_expose_full_text(self) -> None:
         """Long strings and xref lists truncate into a keyboard-operable <details>,
         not a title tooltip that keyboard and touch users cannot open."""
-        from types import SimpleNamespace
-
-        from rebrew.coverage.report import _string_row
+        from rebrew.coverage.report import _string_rows_html
 
         long_text = "A" * 100
-        xrefs = [SimpleNamespace(from_va=0x1000 + i) for i in range(7)]
-        row = _string_row(
-            SimpleNamespace(va=0x2000, section=".rdata", kind="ascii", text=long_text),
-            xrefs,
-        )
+        xrefs = [Xref("push", 0x1000 + i, 0x2000) for i in range(7)]
+        row = _string_rows_html([(_ascii_string(0x2000, long_text), xrefs)])
         assert "title=" not in row
         assert f"<details><summary>{'A' * 80}…</summary>{long_text}</details>" in row
         assert (
@@ -335,14 +349,9 @@ class TestAdjacencyListLabels:
         )
 
     def test_short_string_cells_stay_plain(self) -> None:
-        from types import SimpleNamespace
+        from rebrew.coverage.report import _string_rows_html
 
-        from rebrew.coverage.report import _string_row
-
-        row = _string_row(
-            SimpleNamespace(va=0x2000, section=".rdata", kind="ascii", text="a<b"),
-            [],
-        )
+        row = _string_rows_html([(_ascii_string(0x2000, "a<b"), [])])
         assert "<details>" not in row
         assert "<td class='mono'>a&lt;b</td>" in row
         assert "<td class='mono'>none</td>" in row
@@ -384,6 +393,9 @@ class TestAdjacencyListLabels:
         from a link or the pager met the n/a with nothing explaining it.
         """
         from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from jinja2 import Template
 
         import rebrew.coverage.report as report_mod
 
@@ -403,7 +415,11 @@ class TestAdjacencyListLabels:
 
         monkeypatch.setattr(report_mod, "string_refs", _boom)
         cfg = SimpleNamespace(target_name="T", target_binary=tmp_path / "game.exe")
-        pages = dict(report_mod._render_strings(cfg))
+        with patch.object(
+            Template, "new_context", autospec=True, side_effect=Template.new_context
+        ) as contexts:
+            pages = dict(report_mod._render_strings(cfg))
+        assert contexts.call_count <= 8 * len(pages)
         assert "strings-p2.html" in pages
         for name in ("strings.html", "strings-p2.html"):
             assert "could not be scanned" in pages[name], name
@@ -511,7 +527,7 @@ class TestDecompDevUnitNames:
 
 class TestLibraryHeaderRows:
     def test_library_header_entries_appear_in_the_table(self, tmp_path: Path) -> None:
-        """`identify-library` writes library_*.h entries that the summary cards
+        """``rebrew library identify`` writes library_*.h entries that the summary cards
         count (collect_status scans the headers), but the function table only
         scanned iter_sources, so they were missing from it."""
         from rebrew.coverage.report import _collect_functions
@@ -713,6 +729,9 @@ class TestReportPayloadShape:
     def test_imports_table_paginates(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """A long import table does not land entirely on imports.html."""
         from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from jinja2 import Template
 
         import rebrew.coverage.report as report_mod
         from rebrew.coverage.report import _TABLE_PAGE_SIZE
@@ -726,7 +745,11 @@ class TestReportPayloadShape:
         monkeypatch.setattr(report_mod, "parse_imports", lambda path: imports)
         monkeypatch.setattr(report_mod, "find_import_stubs", lambda path: {})
         cfg = SimpleNamespace(target_name="T", target_binary=binary)
-        pages = report_mod._render_imports(cfg)
+        with patch.object(
+            Template, "new_context", autospec=True, side_effect=Template.new_context
+        ) as contexts:
+            pages = report_mod._render_imports(cfg)
+        assert contexts.call_count <= 8 * len(pages)
         names = [name for name, _ in pages]
         assert names == ["imports.html", "imports-p2.html"]
         first = pages[0][1]
@@ -773,6 +796,9 @@ class TestReportPayloadShape:
     ) -> None:
         """Stubs past the row budget move to import-stubs.html."""
         from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from jinja2 import Template
 
         import rebrew.coverage.report as report_mod
         from rebrew.coverage.report import _TABLE_PAGE_SIZE
@@ -784,7 +810,11 @@ class TestReportPayloadShape:
         monkeypatch.setattr(report_mod, "parse_imports", lambda path: imports)
         monkeypatch.setattr(report_mod, "find_import_stubs", lambda path: stubs)
         cfg = SimpleNamespace(target_name="T", target_binary=binary)
-        pages = dict(report_mod._render_imports(cfg))
+        with patch.object(
+            Template, "new_context", autospec=True, side_effect=Template.new_context
+        ) as contexts:
+            pages = dict(report_mod._render_imports(cfg))
+        assert contexts.call_count <= 8 * len(pages)
         assert "MessageBoxA" in pages["imports.html"]
         assert "Stub0000" not in pages["imports.html"]
         assert "import-stubs.html" in pages["imports.html"]
@@ -1147,21 +1177,21 @@ class TestChromeTokens:
         the 14px cell font its line box sat on the 24px threshold
         (WCAG 2.2 SC 2.5.8), so the minimum is pinned rather than incidental.
         """
-        from rebrew.coverage.report import _CSS
+        from rebrew.coverage.report import _stylesheet
 
         assert (
             "td summary { cursor: pointer; padding: 0.35rem 0; min-height: 2.75rem; display: flex;"
-            in (_CSS)
+            in _stylesheet()
         )
 
     def test_tokens_resolve_in_the_report_css(self) -> None:
         from rebrew.coverage.dashboard import _INDEX_HTML
-        from rebrew.coverage.report import _CSS
+        from rebrew.coverage.report import _stylesheet
         from rebrew.theme import TOKENS
 
-        for shell in (_CSS, _INDEX_HTML):
+        for shell in (_stylesheet(), _INDEX_HTML):
             assert "var(--rb-" not in shell
-        both = _CSS + _INDEX_HTML
+        both = _stylesheet() + _INDEX_HTML
         for value in TOKENS.values():
             assert value in both, f"{value} is declared but never rendered"
 
@@ -1176,12 +1206,12 @@ class TestChromeTokens:
         import re
 
         from rebrew.coverage.dashboard import _INDEX_HTML
-        from rebrew.coverage.report import _CSS
+        from rebrew.coverage.report import _stylesheet
         from rebrew.status_style import STATUS_HEX
         from rebrew.theme import TOKENS
 
         allowed = set(TOKENS.values()) | set(STATUS_HEX.values())
-        for name, shell in (("report", _CSS), ("dashboard", _INDEX_HTML)):
+        for name, shell in (("report", _stylesheet()), ("dashboard", _INDEX_HTML)):
             literals = set(re.findall(r"#[0-9a-fA-F]{3,8}\b", shell)) | set(
                 re.findall(r"font-size: ([0-9][0-9a-z.]*)", shell)
             )
@@ -1225,22 +1255,17 @@ def _strings_page() -> str:
     text, a long cell collapsed into a ``<details>`` disclosure, a ref list
     long enough to collapse, and the ``n/a`` the failed ref scan emits.
     """
-    from types import SimpleNamespace
+    from rebrew.coverage.report import _data_table, _page, _string_rows_html
 
-    from rebrew.coverage.report import _data_table, _page, _string_row
-
-    def entry(va: int, text: str) -> SimpleNamespace:
-        return SimpleNamespace(va=va, section=".rdata", kind="ascii", text=text)
-
-    xrefs = [SimpleNamespace(from_va=0x1000 + i) for i in range(7)]
-    rows = "".join(
-        (
-            _string_row(entry(0x2000, "short"), []),
-            _string_row(entry(0x2010, "a<b"), []),
-            _string_row(entry(0x2020, "A" * 100), []),
-            _string_row(entry(0x2030, "referenced"), xrefs),
-            _string_row(entry(0x2040, "unscanned"), None),
-        )
+    xrefs = [Xref("push", 0x1000 + i, 0x2030) for i in range(7)]
+    rows = _string_rows_html(
+        [
+            (_ascii_string(0x2000, "short"), []),
+            (_ascii_string(0x2010, "a<b"), []),
+            (_ascii_string(0x2020, "A" * 100), []),
+            (_ascii_string(0x2030, "referenced"), xrefs),
+            (_ascii_string(0x2040, "unscanned"), None),
+        ]
     )
     table = _data_table(
         "Strings from data sections",

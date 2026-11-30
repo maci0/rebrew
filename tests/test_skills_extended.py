@@ -1,4 +1,4 @@
-"""Tests for rebrew skills.py — discovery, frontmatter matching, CLI fallbacks."""
+"""Tests for rebrew.skills: discovery, frontmatter matching, CLI fallbacks."""
 
 from pathlib import Path
 from typing import NoReturn

@@ -260,7 +260,7 @@ class TestProbeIsCode:
         assert 8 <= decoded <= PROBE_DECODE_INSTRUCTIONS
 
     def test_code_segment(self) -> None:
-        # Real NE segments carry a 2-byte index marker before their content.
+        # Borland-style NE segments carry a 2-byte index marker before their content.
         assert probe_is_code(b"\x01\x00" + _CODE, 0, len(_CODE) + 2) is True
 
     def test_data_segment(self) -> None:

@@ -1,6 +1,6 @@
 """basic.py — the core mutation operators.
 
-The general-purpose C mutation set (Phase 1/2): operator/operand swaps,
+The general-purpose C mutation set: operator/operand swaps,
 comparison rewrites, declaration and statement reordering, loop/branch
 reshaping, and expression-level rewrites.
 """
@@ -1635,7 +1635,7 @@ def mut_ternary_to_if(s: str, rng: random.Random) -> str | None:
 
 
 def mut_hoist_return(s: str, rng: random.Random) -> str | None:
-    """Extract branch returns to a labeled goto accumulator.
+    """Rewrite the final return in the function body as an assignment and goto.
 
     Changes:  return expr;  ->  ret = expr; goto end;
     (and adds 'end: return ret;' before the function's closing brace)
@@ -1650,9 +1650,7 @@ def mut_hoist_return(s: str, rng: random.Random) -> str | None:
     val = b_source[caps["val"].start_byte : caps["val"].end_byte]
     stmt = caps["stmt"]
 
-    # Only safe when the return is the FINAL statement of the function body —
-    # `goto end` placed before the function's closing brace would otherwise
-    # skip any code that follows the return's enclosing block.
+    # Restrict the rewrite to the final statement in the outer function body.
     parent = stmt.parent
     if parent is None or parent.type != "compound_statement":
         return None

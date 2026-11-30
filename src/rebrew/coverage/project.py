@@ -224,9 +224,9 @@ def trusted_project_coverage(cfg: ProjectConfig, trusted: Any) -> CoverageSnapsh
 
 
 def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCoverageView:
-    """Read live project coverage; changes are detected within 250 milliseconds.
+    """Read live project coverage, reusing the cached view for 250 milliseconds.
 
-    ``refresh`` bypasses the polling delay. Failed targets are retried on each
+    The next call after that window checks inputs. ``refresh`` forces a check. Failed targets are retried on each
     poll, without replacing successful siblings with a stale whole-project export.
     The view remains immutable and is reused by identity when nothing changed.
     """

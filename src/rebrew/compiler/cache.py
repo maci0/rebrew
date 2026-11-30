@@ -17,12 +17,10 @@ Cache location
 
 Cache key
 ~~~~~~~~~
-SHA-256 of ``(schema_version, source_content, source_filename, source_ext,
-cflags, include_dirs, header_dependencies, toolchain_id, source_dir,
-source_date_epoch)``.  Flags are
-hashed exactly as given: cl's option switches interact (``/Ox /Os`` is not
-``/Os``), so no reorder or repeat is assumed harmless.  Include dirs are hashed
-in **order** because order affects search semantics.
+SHA-256 over the schema version, source digest, filename, extension, flags,
+include paths, reached and forced header digests, toolchain identity, and
+build epoch. The source directory anchors header resolution. Flags and
+include paths are hashed in order because ordering affects compilation.
 
 Invalidation
 ~~~~~~~~~~~~
@@ -36,15 +34,12 @@ header in the same include dir is a cache hit.  Headers that cannot be
 resolved on the host (e.g. the MSVC CRT headers inside the immutable
 toolchain image) are not tracked: their content is pinned by the full image
 id (``sha256:`` plus 64 hex) in the key.  A compile that cannot admit that
-id is not cached.  Remote recompile results are not cached.  An include carrying
-``..`` or an absolute path is resolved against the same search dirs (the
-compiler resolves it), and one that resolves nowhere on the host also falls
-back.  When the closure cannot be
-resolved statically
-(a non-literal ``#include MACRO``), the key falls
-back to per-directory fingerprints of the source dir and every include dir (the conservative
-ccache-style mode, via :func:`include_fingerprint`).  Resolution is
-memoized with search-directory mtimes: a header *created*
+id skips the cache, as do remote compiles. Absolute and
+parent-relative includes use the same search directories as the compiler.
+An unresolved include of either kind, or a nonliteral directive such as
+``#include MACRO``, triggers conservative per-directory fingerprints of
+the source and include directories (see :func:`include_fingerprint`).
+Resolution is memoized with search-directory mtimes. A header created
 while a long GA run is in flight bumps the parent directory's mtime and is
 picked up on the next key computation (content edits to already resolved
 headers are still picked up, because each reached file is re-read
@@ -624,7 +619,7 @@ include_fingerprint.cache_clear = _clear_include_fingerprint_cache  # type: igno
 #: entry pins a whole source body, so an entry-count cap made the real limit
 #: the heap: a full-tree verify keys every compile in the tree, and 1024
 #: multi-hundred-KB sources stayed resident until exit.  Same discipline as
-#: ``verify_hash._SOURCE_MEMO``.  The value carries its own byte cost so
+#: ``rebrew.verify.hash._SOURCE_MEMO``.  The value carries its own byte cost so
 #: eviction never re-encodes the key it is dropping.
 _SOURCE_DIGEST_MAX_BYTES = 64 * BYTES_PER_MIB
 _SOURCE_DIGEST_LOCK = threading.Lock()
@@ -892,11 +887,9 @@ def _walk_include_path(
 
 
 #: Folded child names per include directory: ``path -> (identity, folded -> paths)``.
-#: Each lookup used to list the directory and fold every entry name, so a
-#: header tree of a few hundred entries cost hundreds of normalizations per
-#: include. Directory identity includes ctime so restoring mtime after a
-#: membership change still retires the index. Bounded by retained child names;
-#: shared by verify -j workers.
+#: Index folded names once per directory revision. Change time invalidates
+#: the index even when a membership change preserves mtime. Verify workers
+#: share this cache, bounded by the number of retained child names.
 _DIR_INDEX: dict[str, tuple[tuple[int, int, int, int], dict[str, tuple[str, ...]]]] = {}
 _DIR_INDEX_MAX_NAMES = 1_000_000
 _dir_index_names = 0
@@ -1021,7 +1014,7 @@ type _Closure = tuple[
 # The bound is on retained source CHARACTERS, not entries: the key carries
 # the whole translation unit, so an entry count left the real limit the heap
 # (a full-tree verify pins every source it ever keyed).  Same discipline as
-# the source-digest memo below and ``verify_hash._SOURCE_MEMO``.  The value
+# the source-digest memo below and ``rebrew.verify.hash._SOURCE_MEMO``.  The value
 # carries its own cost so eviction never re-measures the key it is dropping.
 _INCLUDE_CLOSURE_MEMO: dict[
     tuple[str, str | None, tuple[str, ...], tuple[int, ...]],
@@ -1274,12 +1267,11 @@ def _resolve_include_paths(
 ) -> tuple[tuple[str, ...], bool]:
     """Resolve the transitive ``#include`` closure of one translation unit.
 
-    Returns ``(sorted absolute header paths, fallback)``.  *fallback* is
-    True when any include was non-literal (``#include MACRO``) and callers
-    must use conservative per-directory fingerprints instead.  Includes that
-    resolve nowhere on the host are left untracked: either they resolve
-    inside the immutable toolchain image (pinned by the toolchain digest in
-    the key) or the compile errors and nothing is cached.
+    Returns ``(sorted absolute header paths, fallback)``. *fallback* is True
+    when static resolution is incomplete, for example with a nonliteral
+    include or an unresolved absolute or parent-relative include. Callers
+    then fingerprint search directories. Ordinary host misses can refer to
+    the immutable image's own headers and are tracked for later rechecks.
 
     Memoized on ``(source, dirs, dir_mtimes)`` and reused only while every
     reached header keeps its metadata and content digest and every missed include
@@ -1687,14 +1679,12 @@ def _header_key_entries(
 ) -> list[tuple[int, str, str]]:
     """Map resolved header paths to sorted ``(anchor, rel_path, content_sha256)``.
 
-    *anchor* is the index of the search dir the header lives under — 0 for
-    the source directory, ``i + 1`` for ``include_dirs[i]`` — so the key is
-    stable across runs, clones and machines.  Paths unreachable from any
-    anchor fall back to their basename.  Entries are read fresh (an edit to
-    an already-resolved header is picked up within a process).  Only bytes
-    feed the entry: the digest is stored as ``headers_hash`` in committed
-    metadata, where mtime, inode and change time are machine-local.  A file
-    that vanished mid-run gets the ``"unreadable"`` sentinel, so its key
+    *anchor* is the zero-based index of the first matching search directory.
+    The source directory, if given, precedes the include directories. An
+    unanchored header uses its basename and anchor 0. The stored digest hashes
+    the anchors, relative paths and freshly read content digests. File stats
+    revalidate reads without entering the portable ``headers_hash``.
+    A file that vanishes mid-run gets the ``"unreadable"`` sentinel, so its key
     differs from both a present and a never-existing file and the compile
     misses.
     """
@@ -1809,9 +1799,8 @@ def header_dependency_hash(
     digest in sorted order.  An edit to a reached header changes the digest;
     an edit to an unreached header does not, and neither do mtime, inode or
     change time, so the value stored as ``headers_hash`` in committed metadata
-    is the same on every clone.  Falls back to conservative per-directory
-    fingerprints when the closure cannot be resolved statically (a non-literal
-    ``#include``).
+    is the same on every clone. Falls back to directory fingerprints for
+    nonliteral directives and unresolved absolute or parent-relative includes.
     Returns :data:`_NO_DEPS_HASH` for a unit with no header dependencies
     (never ``""`` — the verify cache reserves ``""`` for legacy entries).
 
@@ -2061,7 +2050,8 @@ def get_compile_cache(
             if failed:
                 with _caches_lock:
                     _unclosed_caches.extend(failed)
-                    # A close that keeps failing pins the pool handle; above the bound the oldest unclosed handles are dropped instead of retained for the process lifetime.
+                    # A failed close leaves the handle queued for retry. Drop the oldest
+                    # unclosed handles at the cap to bound process-lifetime retention.
                     while len(_unclosed_caches) > _UNCLOSED_CACHES_MAX:
                         _unclosed_caches.pop(0)
         return candidate

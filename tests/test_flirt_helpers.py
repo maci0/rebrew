@@ -1,4 +1,4 @@
-"""Tests for flirt.py — pure helpers (signature scanning needs real .sig files)."""
+"""Tests for rebrew.library.flirt: pure helpers (signature scanning needs real .sig files)."""
 
 lazy from pathlib import Path
 
@@ -102,8 +102,8 @@ class TestRiscFunctionSizing:
     ``find_func_size`` takes a rebrew arch string ("mips32"), while the CLI's
     signature-loading path uses the family ("mips").  Passing the family
     silently decoded MIPS as x86 and returned the whole 4096-byte scan window
-    for every function.  MIPS ships little-endian (PSP/PS1) and big-endian
-    (N64/PS2), so the order is a parameter too.
+    for every function.  MIPS targets include little-endian PS1 and big-endian N64, so
+    byte order is a parameter too.
     """
 
     # addiu sp,sp,-8 ; li v0,0 ; jr $ra ; nop

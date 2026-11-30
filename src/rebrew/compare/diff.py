@@ -40,7 +40,7 @@ lazy from rebrew.formats.binary_loader import capstone_mode_for_arch
 lazy from rebrew.matching.sweep import print_structural_similarity
 
 # ---------------------------------------------------------------------------
-# Shared: blocker classification (used by match.py)
+# Blocker classification
 # ---------------------------------------------------------------------------
 
 
@@ -102,7 +102,7 @@ def classify_blockers(diff_summary: dict[str, Any]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Core diff logic (used by both diff.py CLI and match.py GA mode)
+# Core diff logic
 # ---------------------------------------------------------------------------
 
 
@@ -300,12 +300,12 @@ def run_diff(
     csv_output: bool,
     fix_blocker: bool,
     json_output: bool,
-    # resolved build params from match.resolve_build_params
+    # Build parameters from rebrew.matching.sweep.resolve_arg_params.
     p: Any,
     *,
     dry_run: bool = False,
 ) -> None:
-    """Compile seed and show byte diff vs target. Shared with match.py."""
+    """Compile the source and report its byte differences against the target."""
     from rebrew.matcher import compiler as compile_seam
     from rebrew.matcher import (
         diff_functions,
@@ -323,9 +323,7 @@ def run_diff(
         timeout=p.cfg.compile_timeout,
         extra_include_dirs=[str(p.seed_c.parent.resolve())],
         posix_style=bool(getattr(p.cfg, "posix_style", False)),
-        # Toolchain-backed profiles (watcom-2.0-win32, msvc-1.52) route through the
-        # shared compile_to_obj runner — without this, diff compiled them
-        # via the raw subprocess path and failed on the relative command.
+        # Use the shared runner to resolve and execute the configured toolchain.
         profile=getattr(p.cfg, "compiler_profile", ""),
         cfg=p.cfg,
     )

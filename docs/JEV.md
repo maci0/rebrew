@@ -2,7 +2,7 @@
 
 Research captured **2026-09-18** from TypeSafe's public docs and the
 guild-rebrew campaign. Complements [PRINCIPLES.md](PRINCIPLES.md) §9–10
-(RAG over hallucination; AI as a baseline, not a finisher),
+(native evidence and the role of automated drafts),
 [`llm_seed.py`](../src/rebrew/matching/llm_seed.py), and the guild catalogs in the
 sibling `guild-rebrew` checkout.
 
@@ -439,12 +439,9 @@ than 13 calls, answers unchanged.
 
 ### 5.9 What still never fits
 
-- Any stage whose output is C, ASM, a fresh identifier, a comment,
-  a commit, or a VA / offset / CFLAGS literal. A small LLM may
-  *propose* identifiers; Jev only *picks* among a closed candidate
-  list: [§5.10](#510-naming-and-folders-llm-proposes-jev-picks).
-- Any stage whose output is already a number from the compiler
-  (`test`, `build residue`, `diagnose near` category, FLIRT hit, ROI).
+Apply the exclusions in [§2](#2-hard-no) throughout this map. For naming,
+use the closed candidate list described in [§5.10](#510-naming-and-folders-llm-proposes-jev-picks).
+
 - Autoresearch-style "let an LLM invent new questions, train
   CatBoost on Jev answers": interesting once there is a labeled
   NEAR_MATCHING slice, not before. YAGNI until §6 has data.
@@ -532,7 +529,7 @@ attested relative path. Do not create directories that
 
 The LLM never sees a blank "name this function" prompt. Every
 guess is grounded in a retrieved string or an attested prefix.
-That is [PRINCIPLES.md](PRINCIPLES.md) §9 (RAG over hallucination)
+That is [PRINCIPLES.md](PRINCIPLES.md) §9 (Use Native Evidence)
 applied to identifiers. Jev is the verifier that the guess is in
 the closed set and fits the CU.
 
@@ -561,9 +558,9 @@ the way the legal re-rank cookbook re-ranks BM25.
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
 | `same_family` | Score: `clone` / `cousin` / `unrelated` | `clone` → copy the solved `.c` and retarget VAs; `cousin` → skeleton + steal helpers; `unrelated` → ignore `similarity function` |
-| `seed_from` | Choice of those 10 + `none` | `--seed-file` / `--seed-solved` for GA; do not copy if `none` |
+| `seed_from` | Choice of those 10 + `none` | `match run --seed-file` for a selected source, or `match batch --seed-solved` for automatic selection; do not copy if `none` |
 
-State = solved source header + STUB `describe --json` (callers,
+State = solved source header + STUB dossier from `rebrew binary function VA --json` (callers,
 callees, strings). Pairwise, not all-vs-all.
 
 #### Statement order vs spelling (the guild win pattern)
@@ -590,7 +587,7 @@ GA generations or a volatile sweep.
 | `wall` | Choice: `gra` / `epilogue_merge` / `volatile_site` / `add_vs_lea` / `flag_inert` / `none` | not `none` → `blocker set` with that wall, skip GA |
 | `epilogue_fold` | Noul: N ref rets vs 1 obj ret, bodies identical | shapes §74 / walls §2: stop |
 
-State = `diagnose near` category + ret-count from `asm --json` +
+State = `diagnose near` category + ret-count from `rebrew binary asm show --json` +
 blocker text. Deterministic ret-count first; Jev only when the
 counts are messy.
 
@@ -646,7 +643,7 @@ hopeless.
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
 | `decomp_backend` | Choice: `auto` / `r2ghidra` / `r2dec` / `ghidra` / `kuna` / `m2c` | `rebrew decompile --decompiler …` |
-| `seed_policy` | Choice: `none` / `seed_solved` / `seed_llm` / `both` | flags on `rebrew match run` |
+| `seed_policy` | Choice: `none` / `seed_solved` / `seed_llm` / `both` | `match run` uses solved seeds by default and supports `--no-seeds` and `--seed-llm`; `match batch` controls solved seeds with `--seed-solved/--no-seed-solved` |
 
 State = size, `diagnose near`, whether a solved sibling exists,
 whether `[llm]` is configured. Skip `seed_llm` when
@@ -730,7 +727,7 @@ Only when `rebrew binary switches` / `diagnose stack` did not already label it.
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
 | `dispatch` | Choice: `jump_table` / `if_cascade` / `call_table` / `unknown` | jump_table → `rebrew binary switches`; unknown → human |
-| `conv` | Choice: `cdecl` / `stdcall` / `fastcall` / `thiscall` / `unknown` | write `CALLING` only on high confidence; stack-cmp remains the check |
+| `conv` | Choice: `cdecl` / `stdcall` / `fastcall` / `thiscall` / `unknown` | propose a calling convention for the C declaration and check it with `rebrew diagnose stack` |
 
 ### 5.12 Shared envelope
 
@@ -958,9 +955,11 @@ guild-rebrew already measured the detector limit
 (`general-knowledge.md`): `rebrew toolchain detect` on
 `server.dll` returns `"confidence": "high"` while `version_hint`
 says "may be MSVC 4.x/5.0" and evidence includes **5 pre-6.0
-constant-hoist sites**. It cannot split SP0–SP6. Nine local
-MSVC6 images collapse to **three real generators** (base /
-`sp5-pp` / `sp6`). A Jev Choice over `{msvc-6.0, msvc-6.0-sp6,
+constant-hoist sites**. That detector result cannot split SP0–SP6. Guild reported three observed
+groups across nine local MSVC 6 images for its workload (base, `sp5-pp`,
+and `sp6`). The Rebrew probe corpus does not reproduce that split. Its
+VC 6.0 SP1–SP6 rows match RTM, and [the VC 6.0 dossier](codegen/msvc/msvc-6.md)
+records `sp5-pp` as matching SP5. A Jev Choice over `{msvc-6.0, msvc-6.0-sp6,
 msvc-6.0-sp5-pp, unknown}` on that *evidence JSON* is the
 leftover. Sending the `.text` listing will not invent the Rich
 header (`C1 9782` = SP6) that `detect` already reads.
@@ -1066,7 +1065,7 @@ script, not in rebrew):
       "addressing": "scale, ptr vs array, folded offset",
       "live_range": "GRA / first-use order / flag in dl vs bl",
       "volatile_order": "load/store pinning, folded cmp hiding a load",
-      "opt_flags": "/O1 vs /O2 / /Oi / Oy",
+      "opt_flags": "/O1 vs /O2 / /Oi /Oy",
       "fpu": "fimul vs fild+fmulp, _ftol vs (int)",
       "memcpy_loop": "inline memset/memcpy vs C loop",
       "ceiling": "unreproducible from C; document and stop"
@@ -1089,7 +1088,7 @@ script, not in rebrew):
 - Index: <https://docs.typesafe.ai/llms.txt>
 - Sitemap (18 cookbooks + patterns + demo, 2026-09-18): <https://docs.typesafe.ai/sitemap.xml>
 - Announce: <https://typesafe.ai/blog/introducing-system-one-models-and-jev>
-- Models: <https://docs.typesafe.ai/models.md> (`jev-1.13.0`, alias `jev-latest`)
+- Model availability and aliases: <https://docs.typesafe.ai/models.md>
 - Use-case map (harness engineering): <https://docs.typesafe.ai/concepts/use-case-map.md>
 - Patterns: <https://docs.typesafe.ai/patterns.md>
 - Cookbooks used in [§5](#5-end-to-end-decomp-map): skill suggestion, intent routing, hierarchical classification, classification+confidence, re-rank, semantic find, RAG passages, function calling, SDE cascade, LLM guardrails, citation check, entity alignment, pre-parsed extraction, structure recovery, parallel questions, composite scoring, consistency, smart-home demo
@@ -1097,6 +1096,6 @@ script, not in rebrew):
 - Structured criteria: <https://docs.typesafe.ai/primitives/advanced.md>
 - Consistency Noul σ ≈ 0.01: <https://docs.typesafe.ai/cookbooks/consistency_noul_cookbook.md>
 - API: `POST https://api.typesafe.ai/v1/systemone`, pin `jev-1.13.0`
-- SDK: `uv add typesafe-sdk` / `pip install typesafe-sdk`
+- SDK: `uv add typesafe-sdk`
 - Playground: <https://console.typesafe.ai/playground>
 - Agent skill: <https://docs.typesafe.ai/agent-skill.md>

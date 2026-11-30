@@ -1,4 +1,4 @@
-"""Tests for batch GA checkpoint/resume (H4)."""
+"""Tests for saving and resuming batch GA checkpoints."""
 
 from __future__ import annotations
 

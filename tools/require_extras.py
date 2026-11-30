@@ -1,38 +1,19 @@
-"""require_extras.py — fail with the fix before the gates report a green that is not.
+"""Check the dependencies used by CI's type checks and full test suite.
 
-``mypy`` type-checks the ``prove`` and ``similarity`` paths, whose imports only
-resolve when those optional distributions are installed.  A bare ``uv sync``
-venv therefore produces import-not-found and unused-ignore noise that has
-nothing to do with the code under review.  The same venv makes the prove and
-similarity *tests* skip, so the whole-suite gate reports coverage CI does not
-have.  The preflight turns both into one message naming the missing group and
-the command that installs it.
-
-This lives in ``tools/`` rather than in a Makefile recipe because a Makefile
-recipe is one shell string: a probe written there is an inline interpreter
-call, and inline Python has no traceback when it breaks.  One language per
-command, one file to read, one line to run.
-
-Usage::
+Run from the project root, using the selected environment::
 
     uv run --frozen --no-sync python tools/require_extras.py [--context CONTEXT] [--soft] [RESEMBL_DIR]
 
-``--context`` picks the consequence the message names, because the two gates
-fail differently from the same gap: ``mypy`` (the default) reports phantom
-type errors, ``test`` reports a green suite that skipped the affected tests.
-``--soft`` downgrades the failure to a warning and exits 0, for the
-single-file edit-test loop where an unrelated file must stay runnable.
+The probe checks import availability without loading the packages. It reports
+the first incomplete dependency set and how to install it. Use ``--context test``
+for test-specific guidance and ``--soft`` to warn without failing a focused run.
+The default context is ``mypy``.
 
-``--no-sync`` matters: the probe must report what is installed, never install
-what is missing.  It also matters that the probe never *creates* ``.venv``:
-``make doctor`` is documented as read-only, and ``uv run`` builds the venv on
-first use, so when the selected environment is absent the Makefile runs this
-file with the system python3 instead. ``UV_PROJECT_ENVIRONMENT`` selects an
-existing environment; relative paths resolve from the project root, as in uv.
-The missing-venv case is reported here rather than inferred
-from a probe of the wrong interpreter.  ``RESEMBL_DIR`` (default
-``../resembl``) is the sibling path dependency the ``similarity`` group's
-message points at; the Makefile passes its resolved absolute path.
+``UV_PROJECT_ENVIRONMENT`` selects the environment (default ``.venv``).
+Relative paths resolve from the project root. Make checks that the directory
+exists before invoking uv so a prerequisite check cannot create an environment.
+``RESEMBL_DIR`` supplies the sibling checkout path for the diagnostic and
+defaults to ``../resembl``.
 """
 
 from __future__ import annotations
@@ -52,7 +33,7 @@ CONTEXTS = ("mypy", "test")
 
 
 class _Group(NamedTuple):
-    """One optional dependency group a gate needs before it can be trusted."""
+    """Modules checked together and the instructions for installing them."""
 
     modules: tuple[str, ...]
     label: str
@@ -81,18 +62,15 @@ _GROUPS: tuple[_Group, ...] = (
     ),
     _Group(
         modules=("rapidfuzz", "resembl"),
-        label="'similarity' group (rapidfuzz, resembl)",
+        label="scoring environment (core rapidfuzz and resembl from the 'similarity' group)",
         why={
-            "mypy": (
-                "mypy reports import-not-found in src/rebrew/matcher/scoring.py without it"
-                " (CI's lint job syncs --group similarity)"
-            ),
+            "mypy": "mypy permits a missing resembl import, but CI installs the similarity group for lint",
             "test": (
                 "the similarity tests skip without it, so a green run here is not the"
                 " coverage CI's test job runs (CI syncs --group similarity)"
             ),
         },
-        fix="Run 'make setup', or 'uv sync --frozen --all-extras --group similarity', then re-run.",
+        fix="Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run.",
         sibling_hint=" 'make clone-resembl' fetches the pinned ref.",
     ),
 )
@@ -147,23 +125,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     level = "WARNING" if soft else "ERROR"
     rc = 0 if soft else 1
 
-    # A venv that does not exist has neither group, whatever interpreter this
-    # probe happens to run under.  `make doctor` runs the probe with the
-    # system python3 precisely so a clean clone stays untouched, and a system
-    # interpreter carrying angr would otherwise report the extra as installed
-    # and let `make mypy` run into the phantom errors this exists to name.
+    # A direct invocation can use an interpreter with angr installed even
+    # when the selected project environment is missing.
     venv = _venv_dir()
     if not venv.is_dir():
         print(f"{level}: {venv} does not exist, so no optional group is installed.")
-        print("mypy reports phantom type errors without the 'prove' extra and")
-        print("import-not-found without the 'similarity' group (CI's lint job syncs both).")
+        print("CI installs the 'prove' extra and the 'similarity' group for lint and tests.")
         print(_GROUPS[0].fix)
         return rc
 
     for group in _GROUPS:
         if _satisfied(group.modules):
             continue
-        print(f"{level}: the {group.label} is not installed in {venv}.")
+        print(f"{level}: {venv} is missing dependencies for the {group.label}.")
         print(f"{group.why[context]}.")
         print(group.fix)
         if group.sibling_hint:

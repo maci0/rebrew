@@ -1,4 +1,4 @@
-"""Tests for instruction_diff.py and ``rebrew test --json --instructions``.
+"""Tests for rebrew.compare.instruction_diff and ``rebrew test --json --instructions``.
 
 The fixtures are real bytes of rebrew-test-projects' bench-rebrew (bench.exe,
 msvc-6.0-sp6): each target slice from the binary and each rebuilt slice from

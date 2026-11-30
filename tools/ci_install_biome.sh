@@ -8,24 +8,8 @@
 # tools/ci_install_vnu.sh (retry a flaky mirror, verify a fetched artifact
 # against a pin).
 #
-# The pin is both the version in the URL and the binary's sha256: a
-# republished or tampered binary fails the check instead of changing what
-# the gate validates. `BIOME_VERSION` is a second assertion on the same
-# bytes, so the failure names the version the pin expects rather than a
-# digest mismatch with nothing to compare it against. The URL itself is
-# version-pinned (not the moving `latest` tag): a digest pin alone still
-# lets a republished asset under a new version silently swap the tool the
-# gate runs, and a `latest` download is not reproducible — two runs on
-# different days can fetch different bytes and neither names which.
-#
-# Biome ships as a standalone single-file binary (biome-linux-x64); no
-# Node.js or npm is needed. The previous `npm install -g
-# @biomejs/biome@<version>` resolved the version-only pin fresh on every
-# run: npm fetched the JS wrapper plus every platform's binary package
-# (~800 MB) with no integrity check and no lockfile, so a republished or
-# compromised platform package changed what the gate ran without any pin
-# moving. This helper fetches exactly one binary and verifies it.
-#
+# Download the standalone binary from the pinned release. Verify its SHA-256
+# and reported version before installing the staged copy.
 #
 # Usage: bin_dir="$(bash tools/ci_install_biome.sh [dest])"
 # Prints the directory holding the `biome` binary for the caller to put
@@ -73,9 +57,8 @@ sha256_of() {
   fi
 }
 
-# Download into a sibling of dest and rename over it only after both pin
-# checks pass, so a failed run leaves the previous install (if any) and
-# never a half-written binary that a later job would treat as installed.
+# A version-mismatched install was removed above. Stage its replacement
+# beside dest and move it into place only after both checks pass.
 staging="${dest}.incoming.$$"
 archive="${staging}.bin"
 mkdir -p -- "$(dirname -- "${dest}")"

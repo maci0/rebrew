@@ -3,8 +3,8 @@
 ``src/rebrew/agent-skills/`` is the canonical, packaged skill tree (served by
 ``rebrew skills``); ``rebrew init`` renders it into a project's
 ``.agents/skills/`` directory with ``<target>`` replaced by the target name.
-This repo's own ``.agents/skills/`` is such a rendered copy (target
-``bench``).  The two trees have drifted before — this test pins them.
+This repo checks the rendered copy in ``.agents/skills/`` using ``bench``
+as the target name.
 
 Fix on failure (from repo root)::
 

@@ -153,7 +153,7 @@ def normalize_name(name: str) -> str:
     a stdcall ``@N`` suffix, a fastcall ``@name@N`` spelling, and a
     vectorcall ``name@@N`` spelling.
 
-    Matches the stripping logic used in ``crt_match.py``.
+    Used by ``rebrew.library.crt_match`` for symbol lookup.
     """
     # fold_ident (NFC + casefold), not str.lower: "straße" and "STRASSE"
     # are one symbol, and an NFD spelling matches the NFC one.
@@ -256,7 +256,7 @@ def load_data(
     *,
     tree: Sequence[Path] | None = None,
 ) -> tuple[list[FunctionEntry], dict[int, dict[str, str]], dict[int, str]]:
-    """Load all project data.
+    """Load the active target's function inventory, existing rows, and covered addresses.
 
     Returns (ghidra_funcs, existing, covered_vas) where:
     - ghidra_funcs: list of FunctionEntry objects
@@ -264,9 +264,8 @@ def load_data(
     - covered_vas: dict mapping VA -> filename (for find_neighbor_file)
 
     *tree* is a :func:`rebrew.source.discovery.scan_files` result for ``cfg.reversed_dir``.
-    Both the source pass and the library-header pass below are whole-tree
-    walks, so a caller that already holds the traversal passes it here instead
-    of paying for both walks again.
+    Pass it to reuse source and library header discovery. Stored rows can also
+    contribute bindings for sources outside the scanned tree.
     """
     from rebrew.catalog import load_function_structure
 
@@ -393,7 +392,7 @@ def load_data(
             filtered = []
             for func in ghidra_funcs:
                 raw = None
-                # ponytail: short single-byte x86 fill only; decode other padding if needed.
+                # shortcut: checks short single-byte x86 fill. Decode other padding if needed.
                 if (
                     func.va not in protected
                     and func.name in ("", f"fcn.{func.va:08x}")

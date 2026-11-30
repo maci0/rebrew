@@ -7,7 +7,7 @@ with regex fallback for complex multi-statement patterns.
 Public API: ``mutate_code(source, rng, track_mutation=False,
 mutation_weights=None)`` applies a random mutation.  When ``track_mutation=True``,
 returns ``(mutated_source, mutation_name)`` instead of just str.  Returns original
-source unchanged if all attempts fail.
+source unchanged if all attempts fail, paired with ``"none"`` when tracking.
 """
 
 import logging
@@ -241,7 +241,7 @@ _BUILTIN_MUTATIONS = [
     mut_postpre_increment,
     mut_xor_zero_toggle,
     mut_negate_condition,
-    # --- MSVC6-targeted structural mutations (2026-03 batch) ---
+    # --- MSVC6 structural mutations ---
     mut_while_to_goto_loop,
     mut_inject_dummy_var,
     mut_inject_dummy_array,
@@ -264,19 +264,19 @@ _BUILTIN_MUTATIONS = [
     mut_switch_add_explicit_default,
     mut_wrap_in_else,
     mut_switch_break_to_return,
-    # --- Phase 3: Advanced Logical & Evaluation Mutations ---
+    # --- Logical and evaluation mutations ---
     mut_split_and_condition,
     mut_merge_nested_ifs,
     mut_split_or_condition,
     mut_extract_condition_to_var,
     mut_loop_condition_extraction,
-    # --- MSVC6 type width & codegen mutations (2026-03 GA improvements) ---
+    # --- MSVC6 type-width and code-generation mutations ---
     mut_widen_local_type,
     mut_toggle_dllimport,
     mut_memcpy_to_loop,
     mut_loop_to_memcpy,
     mut_commute_float_operands,
-    # --- Phase 4: Manual decomp insight mutations ---
+    # --- Parameter register and loop-break mutations ---
     mut_register_param,
     mut_unregister_param,
     mut_remove_loop_break,
@@ -285,7 +285,7 @@ _BUILTIN_MUTATIONS = [
     mut_ternary_arg_to_if_else_call,
     mut_hoist_common_tail,
     mut_sink_common_tail,
-    # --- Phase 5: MSVC6 codegen insights (commutative, block registers, type retyping, bitand) ---
+    # --- Operand order, block registers, local types, and bitwise clearing ---
     mut_commute_bit_or,
     mut_commute_bit_and,
     mut_commute_bit_xor,
@@ -294,7 +294,7 @@ _BUILTIN_MUTATIONS = [
     mut_inject_block_register,
     mut_retype_local_equiv,
     mut_zero_to_bitand,
-    # --- Phase 6: MSVC6 codegen quirks (branch layout, stack padding, inversion) ---
+    # --- Branch layout, stack padding, and inversion ---
     mut_invert_if_else,
     mut_dummy_stack_vars,
     mut_inject_dummy_registers,
@@ -448,8 +448,8 @@ def mutate_code(
     When *mutation_weights* is provided, it maps mutation function names
     (e.g. ``"mut_swap_if_else"``) to relative weights.  Mutations not
     listed default to weight 1.0.  With ``track_mutation=True``, a
-    successful call returns ``(mutated_source, mutation_name)``; otherwise
-    it returns the source string.
+    call returns ``(mutated_source, mutation_name)`` or ``(source, "none")``
+    when no change succeeds. Without tracking, it returns the source string.
     """
     preamble, body = split_preamble_body(source)
 
@@ -518,15 +518,10 @@ def mutate_code(
 
 
 class MutationLog:
-    """Tracks applied mutations as revertible effects (paper §3.1).
+    """Track each successful mutation by saving the source it replaced.
 
-    Each :meth:`apply` records the pre-mutation source — the inverse,
-    captured at the point of application (the witness of Definition 8: the
-    inverse reverts the effect where it was applied).  Inverses accumulate
-    in reverse order (the paper's twisted composition), so :meth:`undo_all`
-    restores the original source byte-identically, LIFO.  An inverse fires
-    at most once — :meth:`undo` pops it off the stack, so a second undo can
-    never re-apply it (the ``armed`` flag of the paper's Algorithm 1).
+    Undo consumes one saved source at a time, newest first. Undoing all
+    mutations restores the original bytes.
     """
 
     def __init__(self) -> None:
@@ -590,9 +585,8 @@ def mutate_chain(
     """Apply up to *max_steps* mutations to *source*, recording inverses.
 
     Each step mutates the current source; a *guard* (checked before each
-    step) can stop the chain at a step boundary — the step-boundary
-    interruption of the paper's Section 4.3.2: once the guard trips,
-    iteration stops and only the inverses accumulated so far remain.
+    step) can stop the chain at a step boundary. The log retains the inverses
+    recorded before the guard stopped the chain.
 
     Returns ``(final_source, log)``; ``log.undo_all()`` restores *source*
     byte-identically (LIFO).  ``max_steps`` caps the chain, not the log.

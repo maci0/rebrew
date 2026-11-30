@@ -6,7 +6,7 @@ guesswork:
 
 1. annotation parsing   — ``read_source_bindings`` over a synthetic multi-function .c
 2. metadata loading     — ``load_metadata`` over a generated rebrew-functions.toml
-3. catalog grid build   — the real ``catalog --json`` pipeline on the fixture binary
+3. catalog grid build runs the real ``rebrew coverage catalog --json`` pipeline on the fixture binary
 4. verify-cache I/O     — save + load of a large VerifyCache
 5. near-diag classify   — ``analyze()`` on synthetic byte pairs
 6. binary-similarity    — ``score_matrix`` over synthetic signature sets
@@ -119,7 +119,7 @@ def bench_metadata_load() -> dict[str, Any]:
 
 
 def bench_catalog_grid() -> dict[str, Any]:
-    """The real catalog --data-json pipeline on the fixture binary (once)."""
+    """The real rebrew coverage catalog --json pipeline on the fixture binary (once)."""
     from typer.testing import CliRunner
 
     from rebrew.app.main import app

@@ -312,7 +312,7 @@ class TestMutDummyStackVars:
 
 
 class TestMutHoistRepeatedDeref:
-    """L2: hoist repeated absolute-pointer derefs into a kept-live local."""
+    """Hoist repeated absolute-pointer dereferences into a kept-live local."""
 
     def test_hoists_repeated_address(self) -> None:
         import random

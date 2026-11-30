@@ -7,7 +7,7 @@ and adds the git-automation trio (``push`` / ``pull`` wrap export / import):
   optional ``--git-push`` of the root and current branches.
 * ``pull`` optionally fast-forwards the state directory's git repo, then
   imports the state into the project.
-* ``summary`` previews both directions read-only.
+* ``summary`` previews both directions from local refs and can initialize peer baselines.
 
 The raw ``rebrew binsync export`` / ``rebrew binsync import`` commands keep
 their own option sets, which differ from the ``push`` / ``pull`` wrappers
@@ -75,7 +75,7 @@ app = typer.Typer(
         "  rebrew binsync push .binsync\n\n"
         "  rebrew binsync pull .binsync\n\n"
         "  rebrew binsync diff .binsync\n\n"
-        "[dim]push exports into Rebrew's own Git-backed user branch and commits. pull imports peer branches; summary and diff preview without writing. export/import exchange raw state directories. Ghidra function creation and bookmarks use rebrew sync.[/dim]\n\n"
+        "[dim]push exports and commits Rebrew's own branch. pull imports peer branches. summary previews changes and may initialize a peer baseline. diff is read-only. export/import exchange raw state. Use rebrew sync for Ghidra function creation and bookmarks.[/dim]\n\n"
     ),
 )
 
@@ -164,7 +164,7 @@ def push(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binsync pull .binsync --dry-run --json\n\n"
-        "Dry runs preview local state without pulling Git; accepted fields retain provenance."
+        "Dry runs use local refs and may initialize peer baseline fields. Accepted fields retain provenance."
     )
 )
 def pull(

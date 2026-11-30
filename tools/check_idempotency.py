@@ -130,12 +130,8 @@ def write_fixture_project(project_dir: Path) -> Path:
     a rebrew-project.toml, a function inventory, and one STUB source — enough
     for every offline ``--json`` command to run against real files.
 
-    The inventory is what makes the write sweep mean anything.  A command
-    whose work is derived from the function list (``document-unmatched``,
-    ``skeleton``) found nothing to do against a project without one, exited
-    0, and passed every re-run comparison while proving nothing; see
-    :func:`check_write_idempotency`, which now rejects that outcome.  One
-    function is left uncovered on purpose so those commands have work.
+    Leave one function uncovered so ``document-unmatched`` and ``skeleton``
+    have work. Require a first-run change so identical no-op runs cannot pass.
     """
     _clear_scratch(project_dir)
     project_dir.mkdir(parents=True, exist_ok=True)
@@ -393,12 +389,10 @@ WRITE_COMMANDS = [
     # ``--append`` splices a block into an existing source, and ``--force``
     # waives the "this VA is already here" refusal, so it is the one skeleton
     # form where a retry used to write a second copy of the same block.  The
-    # uncovered VA lands in the fixture's own ``fcn.c``, which the appended
-    # block then makes a duplicate of on every later run.
+    # uncovered VA lands in the fixture's own ``fcn.c`` so the sweep catches
+    # a repeated append to that same file.
     "skeleton --append fcn.c --force 0x00401010",
-    # Renders db/coverage-<target>.toml by scanning the tree in-process.
-    # `rebrew coverage catalog` left this list when it stopped writing: it reports the
-    # catalog and nothing else, so it is a read-only command now.
+    # Scans the tree and writes snapshots/coverage-<target>.toml.
     "coverage export --output snapshots/",
     # Imports portable history into function metadata without changing verdicts.
     # The fixture setup in _write_sweep_dir seeds one history row, so a second

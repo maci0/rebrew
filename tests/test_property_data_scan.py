@@ -5,9 +5,9 @@ declared-type size model.
 bytes with ``struct.unpack_from`` at the image's pointer width, so every slot
 in the input is attacker-shaped: a packed executable from a download folder
 reaches this loop before anyone has looked at a single byte of it. The scan
-also decodes pointers at a stride the caller chooses and clamps each section
-against the file length, both of which are trust boundaries the harness below
-crosses with an explicit before/after assertion.
+uses the caller's stride to bound the gap between matching slots and skips
+sections extending past EOF. The tests check the scan against the same bytes
+with the truncated section omitted.
 
 ``verify_bss_layout`` and the ``data_layout`` size model that feeds it consume
 declaration *text* lifted out of reversed sources (``extern short g_tbl[4];``),

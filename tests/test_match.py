@@ -1,4 +1,4 @@
-"""Tests for rebrew.matching.cli — BinaryMatchingGA initialization and population logic."""
+"""Tests for rebrew.matching.ga: BinaryMatchingGA initialization and population logic."""
 
 import os
 import subprocess
@@ -1419,8 +1419,7 @@ class TestFlagSweepMatchValidation:
         )
         monkeypatch.setattr("rebrew.verify.cache.patch_verify_cache_entries", lambda *a, **k: None)
         monkeypatch.setattr("rebrew.matcher.save_solutions", lambda *a, **k: None)
-        # update_cflags_annotation is a module-level function in match.py —
-        # bypass it so the test asserts promotion behavior, not the cflags write.
+        # Stub out the CFLAGS write to isolate promotion behavior.
         monkeypatch.setattr("rebrew.matching.run.update_cflags_annotation", lambda *a, **k: True)
 
         exact, not_exact = _run_batch_flag_sweep(
@@ -1624,7 +1623,7 @@ class TestFlagSweepMatchValidation:
 class TestFindSizeMismatch:
     """SIZE_MISMATCH functions were unreachable by any batch mode — the GA
     could only target STUBs (--all), NEAR_MATCHING (--improve/--near-miss).
-    --size-mismatch closes that gap (np-rebrew TOOLCHAIN_BUGS)."""
+    --size-mismatch closes that gap."""
 
     def _write(self, tmp_path: Path, name: str, va: str, status: str) -> Path:
         from rebrew.metadata.functions import load_metadata, save_metadata
@@ -1961,7 +1960,7 @@ class TestMutationFocusWeights:
 
 
 # ---------------------------------------------------------------------------
-# GA ceiling — register-only terminal blocker (item: ceiling documentation)
+# GA ceiling for register-only differences
 # ---------------------------------------------------------------------------
 
 

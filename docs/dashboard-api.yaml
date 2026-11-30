@@ -4,23 +4,19 @@ info:
   version: "1.0.0"
   summary: Read-only coverage data served by `rebrew coverage serve`.
   description: |
-    Every route is read-only: by default the server derives rows from the
-    live project coverage view; with `--snapshots` it reads the portable
-    `coverage-<target>.toml` documents `rebrew coverage export` writes, one
-    per target. Non-`GET`/`HEAD` methods answer 405 with `Allow: GET, HEAD`.
-    A path the server does not serve answers 404 `not_found` whatever the method, so a
-    404 body carries `not_found` on any path and `unknown_target` on the
-    target-scoped ones; branch on `code`.
+    The dashboard reads coverage from the live project by default. With
+    `--snapshots`, it reads one exported `coverage-<target>.toml` per target.
+    Routes accept GET and HEAD. An unknown path returns 404 `not_found` for
+    any method. On a known path an unsupported method returns 405 with
+    `Allow: GET, HEAD`.
 
-    The server has no authentication.  It binds `127.0.0.1:8000` by default
-    and rejects a `Host` header that is not the bound host or a loopback
-    alias, with 403 `host_not_allowed`.  See
-    [THREAT_MODEL.md](THREAT_MODEL.md).
+    The server has no authentication. It binds to `127.0.0.1:8000` by
+    default and checks the HTTP Host authority before routing. See the
+    [threat model](THREAT_MODEL.md).
 
     Row lists are compact JSON arrays positioned by `cols`, never per-row
     objects.  Every text column in a row is a JSON string: an absent text
-    column (the document stores `""` where the SQLite schema stored NULL) is
-    sent as `""`.
+    column is sent as `""`.
 
     Every route can answer 500, in the same `Error` envelope:
     `database_error` for unreadable coverage inputs, including a source with
@@ -166,9 +162,9 @@ paths:
         revalidated into a stale "healthy" for coverage inputs that have
         since gone unreadable. `coverage_source` is the absolute live project
         root, or the snapshot directory selected by `--snapshots`. It is present
-        only when the bound host is a loopback address. Healthy targets remain
-        readable when a live sibling fails; health reports `degraded` and its
-        `failures` map in that case.
+        only when `--host` is `127.0.0.1`, `localhost`, or `::1`. When one
+        live target fails, healthy targets remain readable. The health response
+        reports `degraded` and includes a `failures` map.
       responses:
         "200":
           description: The coverage source was read.
@@ -872,10 +868,9 @@ components:
         coverage_source:
           type: string
           description: >-
-            Absolute live project root or portable snapshot directory. Absent when
-            the bound host is not a loopback address: the path names the
-            analyst's own disk layout and a LAN client has no use for it, so it
-            is withheld exactly where exposing it would be a disclosure.
+            Absolute live project root or portable snapshot directory. The server
+            exposes this local path only for the three loopback host settings
+            listed under GET /api/health.
         targets: { type: integer, minimum: 0, description: Readable targets from the selected coverage source. }
         requests:
           type: integer
@@ -1245,12 +1240,13 @@ components:
 
     HostNotAllowed:
       description: |
-        The request's `Host` header is neither the bound host nor one of its
-        loopback aliases, so it is refused with `host_not_allowed` before it
-        is routed.  This is the DNS-rebinding guard: it is what keeps a page
-        the analyst is visiting from reaching the dashboard.
+        The dashboard rejects an unrecognized HTTP Host authority before routing
+        the request. A loopback bind accepts its loopback aliases. A wildcard
+        bind also accepts local addresses resolved from the machine's hostname.
+        The port must match and may be omitted for port 80.
       headers:
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
         application/json:
@@ -1309,14 +1305,12 @@ components:
   headers:
     ETag:
       description: |
-        Validator for this exact representation.  `/` and the two scripts
-        carry a strong content hash; the JSON routes carry a weak tag over the
-        live coverage input version (or, in portable mode, every coverage
-        document's name, mtime, change time, size and inode) and the request's
-        path and
-        query, so a validator held for one route, target, or filter never
-        stands for another, and a coverage rebuild of any target moves it.
-        Absent on `/api/health`.
+        The dashboard page, `/app.js`, and `/favicon.svg` use strong content
+        hashes. Cacheable JSON responses use a weak tag based on the input
+        version. Requests with a query string also include the path and query
+        in that tag. In snapshot mode, the input version tracks each document's
+        name, modification time, change time, size, and inode. Health responses
+        omit this header.
       schema: { type: string }
     CacheControl:
       description: |

@@ -43,9 +43,8 @@ span's trace id, and ``REBREW_OTLP_ENDPOINT`` exports the spans over OTLP/HTTP
 Successful responses negotiate zstd then gzip with quality weights. ETags key
 on the live input version or portable file state plus the exact route/query;
 health is no-store. Static assets are content-hashed and precompressed. The
-served client drops its full-line comments (they stay in the source). The
-entry checkpoint measured 12157 B zstd / 12785 B gzip against a 13600 B budget;
-host zlib versions can change gzip size. Tests enforce the wire budget.
+served client drops its full-line comments (they stay in the source).
+See PERFORMANCE.md for measured wire sizes. Tests enforce the wire budget.
 Reload re-reads the live view; view/target/filter navigation is stored in the
 URL hash. Details, API schema and transfer measurements live in
 COVERAGE_DOCUMENT.md, dashboard-api.yaml and PERFORMANCE.md.
@@ -155,14 +154,21 @@ _index_html_zstd = index_html_zstd
 _REQUEST_ID_VALUE = 0
 _DEFAULT_LIMIT = 100
 _MAX_LIMIT = 5000
+#: Maximum function rows in the bootstrap response. Pagination resumes at loadedCount.
 _BOOTSTRAP_FUNCTION_LIMIT = 40
+#: Bound the number of open handler threads and their sockets.
 _MAX_ACTIVE_CONNECTIONS = 64
+#: Retry-After delay in seconds for a server_busy response.
 _BUSY_RETRY_AFTER_S = 1
+#: Minimum response size in bytes for compression.
 _MIN_COMPRESS_BYTES = 256
+#: Gzip compression effort for dynamic JSON responses.
 _GZIP_LEVEL = 5
+#: Zstandard compression effort for dynamic JSON responses.
 _ZSTD_LEVEL = 5
 _BOOTSTRAP_WIRE_BUDGET_BYTES = 1024
 _WireEncoding = WireEncoding
+#: Handle longer paging values by sign and limit without converting them to integers.
 _PAGING_DIGIT_LIMIT = 64
 _ACTIVE_CONNECTIONS = 0
 
@@ -200,13 +206,7 @@ def _stamp_request(request_id: str, line: str) -> None:
 
 
 def _trace_id() -> str:
-    """Trace id of the open span, so logs join the MELT investigative path.
-
-    Mirrors ``ops.trace_id``: the access line and every error line of one
-    request carry it, so an operator can pivot from a log line to the trace
-    that explains it (and back) when the OTLP exporter is configured; ``"-"``
-    off the HTTP transport or before the span is opened.
-    """
+    """Trace ID of the current request span, or "-" outside a span."""
     opened = telemetry.current()
     return opened.trace_id if opened is not None else "-"
 
@@ -253,13 +253,6 @@ _PACKAGE_HANDLER_NAME = "rebrew-dashboard-package"
 #: library code raises (see :func:`_attach_server_log_handler`).
 _PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 
-#: Rows the preloaded cold-start payload carries.  The shell paints its first
-#: frame from ``/`` alone, but the first *useful* frame needs this body too, and
-#: it shares the initial congestion window with the shell and ``/app.js``.  A
-#: first page is not a page: Show more continues from ``loadedCount`` against the
-#: payload's real ``total``, so sizing this for paint rather than for browsing
-#: costs no reach.  A full default page costs 377 B more on the wire (706 -> 1083
-#: zstd at 40 rows) and 60 more rows of innerHTML before the page is interactive.
 #: The ``function_stats`` byte counts the summary percentages divide by.  All
 #: three are validated the same way, so they are read as one set: a count the
 #: summary ignores is still a count that can make the row unreadable.
@@ -321,51 +314,17 @@ _HTTP_ERROR_CODES: dict[int, str] = {
 }
 # Seconds a keep-alive connection may sit idle before its handler thread exits.
 _KEEPALIVE_IDLE_TIMEOUT_S = 30.0
-# Concurrent connections the server admits.  Each one costs a handler thread and a
-# descriptor until the peer closes or the idle timeout fires, so the cap bounds
-# both.  A browser holds a handful; 64 leaves room for parallel reloads.
-# Handler time past which a request is reported as a slow outlier.  Every
-# access line already carries its milliseconds; this names the ones no one
-# would scroll back for, so a route that started costing a second says so on
-# the stream instead of only showing up as the worst case in the shutdown
-# totals.  Well above a served route (one stat per document plus an in-memory
-# filter), so
-# an ordinary load never reaches it.
+# Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
-# Seconds a refused connection is told to wait, in the ``Retry-After`` header of
-# the 503 ``server_busy`` it is answered with.  One second is a slot that is
-# about to free: a keep-alive handler is capped by ``_KEEPALIVE_IDLE_TIMEOUT_S``
-# and by the client's own close, so a client that backs off this long almost
-# always gets in on the first retry.
-# Below this size framing usually costs more than it saves on a LAN.
-# Per-request dynamic JSON: mid effort (bodies are rebuilt every request).
-# The static HTML shell and the cold-start body take their max effort from
-# rebrew.compression, which the report sidecars share.
-# JSON the cold start cannot paint without, compressed at that same max effort.
-# The entry assets are precompressed because they are fixed for the process;
-# this body is rebuilt per request, but a client sends it about once per load
-# and revalidates every one after that (ETag -> 304, no body).  Mid effort
-# there spends 12.6% of the preloaded bootstrap body for ~1.1 ms of CPU, and
-# that body shares the initial congestion window with the shell and /app.js.
+# The bootstrap JSON shares the initial congestion window with the HTML shell
+# and client script, so it uses the same compression settings as those assets.
 _BOOTSTRAP_PATH = "/api/bootstrap"
-#: Ceiling on the compressed cold-start body, over both negotiated encodings.
-#: The preloaded bootstrap rides the same cold connection as the shell and
-#: ``/app.js``, so it is bounded on its own: the shell and the client already
-#: spend most of ``_ENTRY_WIRE_BUDGET_BYTES`` before any data is counted, which
-#: leaves this payload no room to grow into.  A first page of
-#: ``_BOOTSTRAP_FUNCTION_LIMIT`` rows measures 711 B (zstd) / 776 B (gzip);
-#: the full interactive page measured 1083 / 1305 and is over this ceiling.
-#: RFC 6928 initial send window: 10 segments of 1460 B.  The entry assets have
-#: to fit it on a cold connection or first paint waits an extra round trip.
+#: RFC 6928 initial send window of 10 segments of 1460 bytes. The shell,
+#: client script and compressed bootstrap share this budget.
 _INITCWND_BYTES = 10 * 1460
-#: Header bytes held back from that window for the entry responses.  Each
-#: carries ~530 B as served, dominated by the shared security-header set; 500 B
-#: per response leaves room for a longer CSP or Cache-Control value.  Two
-#: static entry responses take part: the shell and ``/app.js``; the boot guard
-#: is inline in the shell, so it costs none of its own.  The reserve is a
-#: proxy for the served headers (measured 560 + 592 = 1152 B); the binding
-#: check is ``test_cold_flight_fits_the_window_against_measured_headers``,
-#: which measures the real header block against the full window.
+#: Reserve for the two static entry response headers. The boot guard is inline.
+#: test_cold_flight_fits_the_window_against_measured_headers checks the full
+#: window using actual response headers.
 _ENTRY_HEADER_RESERVE_BYTES = 2 * 500
 _ENTRY_WIRE_BUDGET_BYTES = _INITCWND_BYTES - _ENTRY_HEADER_RESERVE_BYTES
 # Preference when several encodings share the same positive q-value.
@@ -377,9 +336,6 @@ _ENCODING_PREFERENCE: tuple[_WireEncoding, ...] = ("zstd", "gzip")
 #: served response names a coverage file.
 _COVERAGE_GLOB = "coverage-*.toml"
 
-#: Digits past this are past every ceiling a paging parameter clamps to
-#: (``VA_MAX`` is twenty), so the answer is the ceiling without parsing, which
-#: also keeps ``int`` from refusing a long enough string outright.
 #: The only spelling a paging parameter accepts: ASCII digits, optionally under
 #: a minus sign.  ``int`` reads more than that — an underscore group (``1_0`` is
 #: 10), a ``+`` a client never sent, and any Unicode decimal digit — so a value
@@ -511,10 +467,7 @@ def _byte_count(value: Any) -> int:
     return value
 
 
-#: ASCII A-Z to a-z: the whole of SQLite's default LIKE folding, which is the
-#: folding the search used to run inside.  ``str.lower`` would also fold
-#: non-ASCII and ``str.casefold`` more so (``ß`` to ``ss``), matching rows the
-#: SQL query never returned; keeping the table keeps the served rows identical.
+#: Fold ASCII letters only so search preserves distinctions in non-ASCII text.
 _ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
@@ -649,10 +602,7 @@ def _readable_snapshots(dashboard: Dashboard) -> Mapping[str, CoverageSnapshot]:
 def _history_va(row: Mapping[str, Any]) -> int:
     """A history row's VA, 0 for a document that stores nothing usable there.
 
-    The column was ``INTEGER NOT NULL CHECK (va >= 0)``, so the SQLite reader
-    had no absent case to render (that is why its ``if va is not None`` arm
-    never fired).  Only a hand-edited document reaches the fallback, and 0 is
-    the value the same CHECK would have allowed.
+    Missing, malformed and negative addresses use the zero fallback.
     """
     va = row.get("va")
     # bool is an int subclass; ``va = true`` is not an address.
@@ -670,26 +620,10 @@ def _history_text(value: Any) -> str:
 
 
 def _coverage_etag(source: Path) -> str:
-    """A short tag for the coverage documents' current bytes.
+    """Hash the sorted snapshot names and stat tuples for a portable ETag.
 
-    The old validator was ``mtime_ns``-``size`` of ``coverage.db``.  The
-    documents are one per target, so the tag has to cover all of them: tagging
-    from the newest file would leave a validator held for target A looking
-    current after target B was rebuilt.  The per-file stats are hashed rather
-    than concatenated so the header stays a fixed size however many targets a
-    project grows.  An absent or unreadable directory hashes to the same value
-    every time, which never matches a tag from a readable one.
-
-    The inode and change time are part of the tag because the documents are
-    written by rename-over or in-place rewrite: a rebuild that lands inside one
-    timestamp tick and preserves the byte length (a status swapped for another
-    of equal width) leaves mtime and size untouched.  The inode catches the
-    rename-over and change time catches a rewrite that restores the old mtime,
-    so the ETag still moves; without them a browser revalidating against the
-    stale tag would be answered 304 with the pre-rebuild rows.  Every other
-    stat-keyed memo in the tree already carries the same fields
-    (``coverage_toml._ALL_CACHE``, ``verify_cache.binary_id``,
-    ``catalog.loaders._inventory_fingerprint``).
+    The inode catches replacement and ctime catches an in-place rewrite
+    that restores mtime. The hash keeps the tag size fixed across target counts.
     """
     parts: list[str] = []
     for path in sorted(source.glob(_COVERAGE_GLOB)):
@@ -783,12 +717,7 @@ class Dashboard:
         }
 
     def targets(self) -> list[str]:
-        """The readable targets, in the order the SQL ``ORDER BY target`` gave.
-
-        ``targets()`` served the SQLite dashboard from ``SELECT DISTINCT target
-        FROM metadata``; a target is now a document, so it is the set of files
-        that parsed.  Sorted because a directory listing's order is not a fact.
-        """
+        """Return readable target names in sorted order."""
         return sorted(self.snapshots())
 
     def bootstrap(self) -> dict[str, Any]:
@@ -832,14 +761,9 @@ class Dashboard:
             return scrubbed
 
     def _summary_lookup(self, target: str) -> dict[str, Any] | None:
-        """The summary payload for *target*, or ``None`` when it has no document.
+        """Return the target summary, or None if there is no readable snapshot.
 
-        Two answers, not three: ``function_stats`` is DERIVED from the stored
-        function rows (``coverage_toml._derive_function_stats``), so the
-        unreadable-metadata-row case the SQLite reader answered with a 500
-        cannot happen — the aggregates are integers by construction.  A
-        document that does not parse at all is not a target here (the loader
-        skips it and logs), which is the same 404 an unknown target gets.
+        The snapshot derives function_stats from the validated function rows.
         """
         snapshot = self.snapshots().get(target)
         if snapshot is None:
@@ -1062,15 +986,10 @@ class Dashboard:
         return True
 
     def response_etag(self, path: str) -> str:
-        """Strong shell/asset etag; weak coverage+request etag so rebuilds invalidate JSON caches.
+        """Return a strong tag for static assets or a weak tag for the coverage version.
 
-        The weak tag covers the path and query as well as the coverage
-        documents: a validator identifies one representation, and two routes on
-        the same target answer different bodies.  Tagging everything with the
-        documents alone let a validator held from
-        ``/api/functions?target=a`` answer 304 for ``/api/summary?target=a``,
-        and the client then rendered one endpoint's cached rows under the
-        other's labels.
+        A nonempty query scopes the weak tag to both the path and the query.
+        Queryless JSON routes share the coverage version's tag.
         """
         parsed = urlparse(path)
         if parsed.path == "/":
@@ -1211,12 +1130,7 @@ class Dashboard:
                         offset=_offset_param(query),
                     ),
                 )
-            # Named, not a fall-through: a path that reaches here is in
-            # ``_KNOWN_ROUTES`` and not one of the branches above, so the
-            # unguarded tail this replaces would have served ``/api/history``'s
-            # rows under whatever path the client asked for.  That is a silent
-            # wrong answer rather than a visible failure, and the only way it
-            # happens is a new entry in ``_TARGET_ROUTES`` with no branch.
+            # Guard against registering a target route without a handler.
             if parsed.path == "/api/history":
                 return self._json(
                     200,
@@ -1290,26 +1204,15 @@ def _scrub_invisible(value: Any) -> Any:
 
 
 def _files_display(files: Sequence[str]) -> str:
-    """Join a function's file list for the table cell.
-
-    The database stored ``json.dumps(files)`` and the old reader decoded it
-    back, with a fast path for the common ``["a.c"]``-shaped payloads; the TOML
-    reader hands the list over already decoded, so the decode and its fast path
-    are gone and only the join is left.  Each item is ``str``-ed because the
-    writer stringifies whatever the catalog put in the list, so a number in
-    there still renders.
-    """
+    """Join the stored function file list for a table cell."""
     return ", ".join(str(name) for name in files)
 
 
 def _local_interface_ips() -> set[str]:
     """The host's own addresses, for a wildcard bind's Host allow-list.
 
-    A wildcard bind (``--host 0.0.0.0``) has no single expected Host: users
-    reach it as ``localhost``, ``127.0.0.1``, or one of the machine's own
-    addresses, and the previous allow-list held only the literal wildcard, so
-    every real request was 403'd.  Resolver-based (no netlink walk): an
-    unresolvable hostname just yields an empty set.
+    Resolve the local hostname for addresses used on wildcard binds.
+    An unresolvable hostname yields an empty set.
     """
     # getaddrinfo blocks with no timeout: a hung resolver would pin server
     # startup for the kernel timeout, so resolve on a thread with a bound join.
@@ -1351,10 +1254,8 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     rebinding against ``127.0.0.1``, cross-site reads of the JSON APIs)
     from reaching the dashboard.
 
-    A wildcard bind (``0.0.0.0`` / ``::`` / empty) listens on every interface,
-    so its aliases also cover loopback and the machine's own addresses —
-    without them the documented ``--host 0.0.0.0`` produced a server that
-    answered only a literal ``Host: 0.0.0.0``.
+    Wildcard binds also accept loopback aliases and IP addresses resolved
+    for the local host.
     """
     wildcard = host in ("0.0.0.0", "::", "")
     loopback = wildcard or host in ("127.0.0.1", "localhost", "::1")
@@ -1451,10 +1352,6 @@ def _maybe_compress(
     if encoding is None:
         return body, None
     if cold_start:
-        # Same levels the lazily cached static blobs use, and the same
-        # "did it shrink" rule: this body goes out once per load and is a 304
-        # on every load after, so the extra effort is paid about once and buys
-        # bytes inside the initial congestion window.
         compressed = precompress(body, encoding)
         return (body, None) if compressed is None else (compressed, encoding)
     compressed = _compress(body, encoding)
@@ -1661,27 +1558,14 @@ class _CorrelatedFormatter(logging.Formatter):
 
 
 def _attach_server_log_handler() -> Callable[[], None]:
-    """Send this module's and the package's ERROR/WARNING lines to the access-log console.
+    """Route dashboard and library records to the access-log console.
 
-    Without a handler, ``logging`` falls back to ``lastResort``: bare messages
-    on stderr with no timestamp, interleaved with stamped access lines.  The
-    formatter below gives the errors the same leading stamp and a level column,
-    so the server's whole output is one greppable stream.
+    Both handlers use UTC timestamps. The package handler adds the active
+    request ID and available trace ID to library records and escapes the
+    rendered message. The package logger keeps its configured level.
 
-    The ``rebrew`` package logger gets its own handler because a request runs
-    library code, and that code's warnings are the only record of a document
-    the loader dropped.  Left to the root handler (``configure_logging``'
-    ``basicConfig``) they land on the same terminal in a different format with
-    no request id, so an operator grepping one request's id never sees why its
-    page was short a target.  Its level is left alone: NOTSET, so the root
-    level a run configured still decides what is emitted.
-
-    Returns a disposer.  Attaching mutates two loggers (a handler each, plus
-    the module's level and ``propagate``), and the run that installs them ends
-    without restoring: a long-lived process that serves the dashboard and then
-    logs again keeps a handler writing to the finished run's console, and
-    ``propagate = False`` silences the root logger besides.  The disposer
-    restores all of it, once.
+    Return an idempotent disposer that restores the replaced handlers,
+    propagation settings, and dashboard log level.
     """
     handler = logging.StreamHandler(console.file)
     handler_formatter = logging.Formatter(
@@ -1751,16 +1635,10 @@ def _attach_server_log_handler() -> Callable[[], None]:
 
 
 def _log_failed_request(reason: str, path: str, exc: BaseException, request_id: str) -> None:
-    """One ERROR line per failed request: id, reason, path, and a scrubbed traceback.
+    """Log an ERROR record with the reason, path, and escaped traceback.
 
-    The traceback used to ride along on a ``log.debug(..., exc_info=True)``,
-    which Python drops without a DEBUG-configured handler: a handler bug
-    reached the client as a bare 500 and the operator got nothing but
-    ``repr(exc)``.  It is formatted here rather than passed as ``exc_info``
-    because an exception raised on a request carries remote-controlled text
-    (a route's query value, a DB row) into its frames, and that must be
-    escaped before it reaches a terminal, exactly as ``log_message`` escapes
-    the request line.  ``request_id`` is the id on the request's access line.
+    For request failures, the request ID matches the access log. A server
+    failure outside a request uses ``"-"``.
     """
     frames = "".join(traceback.format_exception(exc)).rstrip()
     log.error(
@@ -1900,14 +1778,9 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 status, content_type, body = self.dashboard.handle(method, self.path, query)
         except CoverageTomlError as exc:
-            # An unreadable coverage directory must answer 500 JSON instead of
-            # killing the handler thread with no response at all.  This is the
-            # shape the removed SQLite read-error handler had and keeps its
-            # ``database_error`` code: the loader skips one unreadable DOCUMENT
-            # (a target the user can still see the others beside), while this
-            # covers the whole directory yielding nothing, which only
-            # ``/api/health`` asks about.  The detail stays on the log stream
-            # only — LAN clients must not learn paths from the wire body.
+            # An empty or unreadable coverage source returns 500 database_error.
+            # Individual unreadable targets can be skipped. Log details
+            # locally so LAN clients do not receive host paths.
             _log_failed_request("dashboard query failed", self.path, exc, self._request_id)
             logged_error = True
             status, content_type, body = self.dashboard._error(
@@ -2053,10 +1926,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _traced_respond(self, method: str) -> None:
         """Answer under one span per request, continuing the caller's trace.
 
-        The dashboard is the second long-running server beside ``ops serve``;
-        without a span its access and error lines carry a correlation id but
-        no trace id, so the MELT investigative path breaks at the dashboard
-        (a metric anomaly cannot pivot to the trace).  Mirrors ``ops``:
+        The trace ID links access and error logs to the request span. Use
         a ``KIND_SERVER`` span named ``<method> <route>`` (the route is
         bounded by the served set, never the raw path), carrying the request
         id and the response status, and failing the span on a 5xx.  The span
@@ -2315,18 +2185,10 @@ def served_totals() -> dict[str, Any]:
 class _DashboardServer(ThreadingHTTPServer):
     """Server that reports a fault on the same stream as the access log.
 
-    ``socketserver.BaseServer.handle_error`` prints a bare rule-bracketed
-    traceback straight to stderr: no stamp, no level, no correlation id, and
-    no counter.  A client that closed the connection between our status line and
-    its body (routine on a keep-alive server) therefore dumped a stack trace an
-    operator could neither read as part of the request stream nor pivot back
-    to.  The override sends every case through ``log`` with the stamped request
-    id, and keeps a vanished client out of the server-error total that the
-    shutdown line reports.  A peer that went away is one of three shapes, and
-    the level and the counter follow which: any ``ConnectionError`` (reset,
-    broken pipe, or abort) is an INFO with no count, a ``TimeoutError`` on a
-    write is a WARNING counted as a timeout, and anything else is the ERROR
-    with a traceback that counts as a server error.
+    Log socket failures with the request ID. Log disconnects at INFO without
+    counting them as server errors. Count timeouts separately and log them
+    at WARNING. Other failures count as server errors and log a traceback
+    at ERROR.
     """
 
     #: Connections allowed to hold a handler thread at once; see

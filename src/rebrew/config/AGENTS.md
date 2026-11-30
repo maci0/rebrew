@@ -18,4 +18,4 @@ Externals (the only packages this one may import): `buildsys.layout_meta`, `comp
 ## Contracts
 
 - Public configuration symbols remain re-exported at `rebrew.config`.
-- Every boolean key parsed in loader logic stays covered by `_BOOL_CONFIG_KEYS`.
+- `rebrew.binary.cfg._BOOL_CONFIG_KEYS` names the keys for which `rebrew cfg set` explicitly requires boolean values.

@@ -23,16 +23,9 @@ SHELL := /bin/sh
 
 .DEFAULT_GOAL := help
 
-# Several targets here write the same output dir and some of them delete it.
-# `build` opens by removing dist/*.whl, dist/*.tar.gz, dist/*.buildinfo and
-# dist/*.cdx.json; `sbom` writes dist/rebrew.cdx.json; `sdist-check` and
-# `smoke-wheel` read the wheel `build` produced.  Prerequisites are not
-# ordered, so `make -j pr-check` ran `build`, `sdist-check` and `sbom`
-# concurrently: one `build` deleted the BOM the other had just written (the
-# exact failure the `sbom`-last comment below describes), and the phony
-# `build` and the recursive `make build` behind dist/rebrew.buildinfo raced
-# over the same dist/ files.  Sequencing the whole file is the one-line fix;
-# none of these recipes parallelize internally.
+# Serialize make targets because build removes dist/ artifacts that sbom writes
+# and sdist-check and smoke-wheel read. Test and coverage runners manage their
+# own workers.
 .NOTPARALLEL:
 
 # Prefer lockfile-pinned deps. Override with `make setup UV_SYNC_FLAGS=` if needed.
@@ -77,10 +70,8 @@ MATURIN_VERSION ?= 1.15.0
 # rather than hard-failing, mirroring the Rust/uv drift posture.
 JDK_VERSION ?= 17
 
-# Biome pin for the dashboard-JS gate (.pre-commit-config.yaml biome hook).
-# Must match the CI pre-commit job install (@biomejs/biome@<version> in
-# .github/workflows/ci.yml) and biome.json's $schema pin. warn-biome prints
-# this version so a contributor installs the same release CI validates with.
+# tests/test_ci_pins.py checks this version against the CI installer and the
+# schema in biome.json. Both CI and make biome use tools/ci_install_biome.sh.
 BIOME_VERSION ?= 2.6.6
 
 # Single-file / nodeid override for the edit-test loop:
@@ -108,14 +99,10 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # excluded: a test run or a bare `uv build` writes them and neither changes a
 # byte of the package.  tools/normalize_sdist.py is here because it rewrites
 # both archives after the build, and .python-version because it selects the
-# interpreter uv builds with: neither lives under src/, and omitting them let
-# an edit to either leave dist/ describing the previous tree.  The sdist's
-# top-level docs are here for the same reason from the other side:
-# README.md / CHANGELOG.md / SECURITY.md / LICENSE / NOTICE are sdist members
-# (MANIFEST.in includes the first three, [project] license-files pulls in the
-# last two, setuptools auto-ships the README) and the license files also land
-# in the wheel's dist-info, so editing one changes what ships while every
-# listed prerequisite stayed untouched.
+# interpreter uv builds with. Changes to shipped docs also require a rebuild.
+# Setuptools includes README.md in the sdist, and MANIFEST.in adds CHANGELOG.md
+# and SECURITY.md. The project's license-files setting puts LICENSE and NOTICE
+# in both archives.
 #
 # uv.lock is here for the manifest, not for the bytes: the archives come from
 # build-constraints.txt, but dist/rebrew.buildinfo records uv-lock-sha256 (and
@@ -151,10 +138,8 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # the non-executable bits from umask.  Every `uv build` / normalizer line also
 # sets PYTHONDONTWRITEBYTECODE=1: with .pyc files already beside the sources
 # (a prior test run) setuptools would ship host-compiled bytecode a clean
-# checkout never produces.  `?=` alone would leave SOURCE_DATE_EPOCH a recursively expanded variable, so
-# every $(SOURCE_DATE_EPOCH) below re-ran git.  `override :=` collapses the
-# result to a simple variable: one git call, and an empty commit date (a
-# non-git tree) becomes 0.
+# checkout never produces. Resolve the timestamp once so repeated expansions
+# reuse the same value throughout the build.
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --pretty=%ct 2>/dev/null)
 override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 
@@ -361,12 +346,8 @@ ensure-jpype-build:
 	  echo "WARNING: javac $$jdk_ver is below the JPype build floor JDK_VERSION=$(JDK_VERSION) (CI installs default-jdk on ubuntu-24.04). JPype 1.7.1 usually still builds on older JDKs; upgrade when you can."; \
 	fi
 
-# Go jobs service (CI jobs-service job).  jobs-check used to check this
-# inline; as a named preflight `make doctor` can report it alongside the
-# other host prerequisites instead of failing only at the last gate of
-# `make all`.  CI pins GO_VERSION via a SHA-256 verified tarball; presence
-# is hard, version drift only warns (like uv/bun/rust above), so a newer Go
-# still runs the checks while the drift stays visible.
+# warn-go reports a missing executable. Doctor uses ensure-go, which requires
+# Go and also checks the installed and module versions against the CI pin.
 warn-go:
 	@set -eu; \
 	if ! command -v go >/dev/null 2>&1; then \
@@ -485,10 +466,7 @@ warn-yamllint:
 	  echo "  apt install yamllint / pacman -S yamllint / dnf install yamllint"; \
 	fi
 
-# Same skip-if-absent shape for the dashboard-JS biome gate (.pre-commit-config.yaml).
-# The pin (archive digest + version) lives in tools/ci_install_biome.sh, so
-# `make biome` installs the same bytes CI validates with instead of naming a
-# second source (the old `npm install -g` trusted the registry response).
+# The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
 	if ! command -v biome >/dev/null 2>&1; then \
@@ -497,11 +475,7 @@ warn-biome:
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
 
-# Install the pinned Biome CLI into the local cache and print the PATH line
-# that picks it up.  A thin wrapper over the CI helper: the version and
-# sha256 pins are asserted there, and a second copy of them here is the drift
-# the pin exists to prevent.  Nothing is installed implicitly — a contributor
-# opts in by running the target.
+# Install the same verified Biome binary as CI and print its PATH setup.
 biome: ensure-bash
 	@set -eu; \
 	dir=$$(bash tools/ci_install_biome.sh); \
@@ -589,11 +563,9 @@ add-dep: warn-uv-version
 # (unknown SimProcedure, import-not-found, unused-ignore) whose real cause is
 # the missing extra.  Name it before the run instead of after.
 #
-# The `similarity` group is the same class of gap: scoring.py imports
-# rapidfuzz and resembl lazily, so mypy reports one import-not-found there
-# when the group is absent.  rapidfuzz and resembl ship type information and
-# [[tool.mypy.overrides]] deliberately does not silence them, so the fix is
-# installing the group, not muting the checker.
+# Scoring uses rapidfuzz from the base install and resembl from the similarity
+# group. CI installs both. The similarity tests skip without resembl, and mypy
+# permits its import to be missing.
 #
 # `uv run` creates .venv on first use, so the probe cannot go through it on a
 # clean clone: `make doctor` is documented as read-only, and a venv it built
@@ -745,8 +717,9 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-e
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.
-# tools/coverage_shards.py runs four serial slipcover shards, CI's split on
-# every host, and merges them; slipcover's own xdist mode undercounts.
+# tools/coverage_shards.py runs the shards concurrently, with one serial
+# pytest process per shard, and merges the results. Slipcover undercounts
+# coverage when pytest uses xdist inside a shard.
 coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR)
@@ -1121,9 +1094,9 @@ sbom: warn-uv-version
 # dist/*.cdx.json, so a `make sdist-check` of its own (the CI package job runs
 # it as a separate invocation, and so does anyone following the help text)
 # would wipe the SBOM and buildinfo `make build` / `make sbom` had just
-# produced.  The file rule below builds only when dist/ is empty or a build
-# input (file or directory) is newer, and it carries the ordering under
-# `make -j`, where a bare prerequisite list would not.
+# produced. The file rule rebuilds if dist/rebrew.buildinfo is missing or
+# an input file or directory is newer. It also orders the build before the
+# archive check under `make -j`.
 dist/rebrew.buildinfo: $(BUILD_INPUTS) $(BUILD_INPUT_DIRS)
 	@$(MAKE) --no-print-directory build
 
@@ -1220,7 +1193,7 @@ smoke-wheel: require-dist ensure-uv
 # second party, which loses the build-and-compare verification the
 # rebrew-jobs owner (an authenticated loopback service) is deployed with.
 #
-# Go 1.27.3 builds a position-independent executable with the internal
+# The pinned Go toolchain builds a position-independent executable with the internal
 # linker under CGO_ENABLED=0 (-buildmode=pie): the binary stays statically
 # linked, with no cgo runtime and no external linker, and the same flag is
 # accepted for the Windows cross-compile.  Full RELRO needs a dynamic
@@ -1360,9 +1333,7 @@ audit: ensure-resembl ensure-uv
 # push except the release commit, since __version__ stays equal to the last
 # tag during normal development. Run `make release-check` before tagging.
 #
-# The checks live in tools/release_check.py: the version comes out of the
-# package and the changelog sections are parsed, which a POSIX-sh recipe could
-# only reach with an inline interpreter call and a chain of awk/grep.  One
-# language per command. The checker reports the reason for each failure.
+# tools/release_check.py reads the package version and changelog and reports
+# the reason for each failed check.
 release-check: ensure-uv
 	uv run --frozen python tools/release_check.py

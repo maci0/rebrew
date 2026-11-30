@@ -353,12 +353,35 @@ class TestDefinitionFileScan:
     def test_type_records_walk_the_tree_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from rebrew.binsync.state import type_sync_records
+        from rebrew.binsync import state
+        from rebrew.c_syntax import struct_parser
 
         cfg = self._cfg(tmp_path)
         walks = self._count_walks(monkeypatch)
-        records = type_sync_records(cfg)  # type: ignore[arg-type]
+        plain = "int increment(int value) { return value + 1; }\n"
+        (cfg.reversed_dir / "increment.c").write_text(plain)
+        checked: list[str] = []
+        check_scope = state._unsafe_type_names
+        scans: list[Path] = []
+        blocks = struct_parser._definition_blocks
+
+        def counted_blocks(path: Path, *, strict: bool = False) -> Any:
+            scans.append(path)
+            return blocks(path, strict=strict)
+
+        def counted(source: str) -> set[str]:
+            checked.append(source)
+            return check_scope(source)
+
+        monkeypatch.setattr(state, "_unsafe_type_names", counted)
+        monkeypatch.setattr(struct_parser, "_definition_blocks", counted_blocks)
+        records = state.type_sync_records(cfg)  # type: ignore[arg-type]
+        aliases = state.type_aliases(cfg, local_records=records)  # type: ignore[arg-type]
+        assert aliases["uint_alias"] == "unsigned int"
+        assert aliases["WORD"] == "unsigned short"
         assert walks == [(cfg.reversed_dir,)]
+        assert checked and plain not in checked
+        assert scans.count(cfg.reversed_dir / "point.h") <= 3
         assert "struct.Point" in records
         assert "enum.Color" in records
         assert "typedef.uint_alias" in records

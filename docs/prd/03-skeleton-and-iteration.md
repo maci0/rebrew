@@ -230,106 +230,12 @@ you what to attack next.
 
 ## CLI Surface
 
-```
-rebrew skeleton [VA]
-      --name TEXT
-  -o, --output TEXT
-      --batch N
-      --skip-fragments
-      --min-size N (default 10)
-      --max-size N (default 9999)
-      --force
-      --append PATH
-      --decomp
-      --decomp-body
-      --decompiler auto|r2ghidra|r2dec|ghidra|kuna|m2c (default auto)
-      --xrefs
-      --endpoint URL  (default http://localhost:8080/mcp/message)
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew test [SOURCE]
-      --va TEXT
-      --symbol TEXT
-      --target-bin TEXT
-      --size N
-      --cflags TEXT
-      --toolchain TEXT
-      --all
-      --dir TEXT
-      --module GAME|MSVCRT|ZLIB|...
-      --dry-run
-  -j, --jobs N
-      --no-promote
-      --force-status
-      --fix-sizes
-      --linked
-      --watch
-      --context PATH
-      --json
-  -t, --target TEXT
-      --all-targets
-
-rebrew diff [SOURCE]
-  -m, --mismatches-only
-  -r, --register-aware
-      --fix-blocker
-      --dry-run
-  -f, --format terminal|csv (default terminal)
-      --ignore-lint
-      --watch
-      --json
-  -t, --target TEXT
-
-rebrew lint [FILES...]
-      --fix
-      --dry-run
-  -q, --quiet
-      --pedantic
-      --summary
-      --json
-  -t, --target TEXT
-      --all-targets
-
-rebrew source register
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew source split [SOURCE]
-      --va TEXT
-  -o, --output TEXT
-      --dry-run
-      --force
-      --json
-  -t, --target TEXT
-
-rebrew source merge [SOURCES...]
-  -o, --output TEXT (required)
-      --consolidate
-      --shared
-      --dry-run
-      --force
-      --delete
-      --json
-  -t, --target TEXT
-
-rebrew source rename TARGET_IDENT NEW_NAME
-      --file TEXT
-      --data
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew todo
-  -n, --limit N (default 20)
-  -c, --category TEXT
-  -s, --stats
-      --json
-  -t, --target TEXT
-      --all-targets
-```
+See the current command reference for [`rebrew skeleton`](../CLI.md#rebrew-skeleton),
+[`rebrew test`](../CLI.md#rebrew-test),
+[`rebrew diff`](../CLI.md#rebrew-diff),
+[`rebrew lint`](../CLI.md#rebrew-lint),
+[`rebrew source`](../CLI.md#rebrew-source),
+[`rebrew todo`](../CLI.md#rebrew-todo).
 
 ## Success Metrics
 
@@ -347,7 +253,7 @@ rebrew todo
 ## Open Questions / Known Limitations
 
 - `rebrew test` only auto-promotes for files inside the project root; tests
-  run on external paths skip promotion silently.
+  run on external paths skip promotion and report the reason.
 - `rebrew diff` only classifies systemic compiler differences (register
   allocation, branch layout, frame choice). It does not classify
   algorithmic or type-level differences.

@@ -101,10 +101,10 @@ The linker's `.data` COMDAT order is also hash-driven (not source-orderable),
 and the built `.text`'s absolute data operands point at *our* global
 addresses while the reference's point at *its* layout.  The fixer:
 
-1. rewrites `.text` absolute data operands to the reference's values,
-   scanning **every byte offset** (x86 operands are misaligned; a
-   4-byte-aligned scan misses most of them) and covering the **full `.data`
-   VirtualSize**, not just the raw size;
+1. checks the built `.text` at offsets recorded in `operands.txt` and rewrites
+   eligible absolute data operands to their reference values. The layout
+   generator scans every byte offset to find potentially unaligned operands.
+   The rewrite range covers the full `.data` VirtualSize, including BSS;
 2. rewrites `E8`/`E9` relative call/jump targets where the local byte-context
    check passes. This check is a layout heuristic, not proof that the target
    change preserves behavior;
@@ -148,16 +148,13 @@ reusable across any decompilation that hits the same wall:
 - **`.data` raw vs VirtualSize.**  BSS globals live beyond the raw size: the
   operand-rewrite ranges must cover the full VirtualSize, or references into
   the BSS tail are silently missed.
-- **Every-offset operand scan.**  Scan the `.text` at every byte offset, not
-  4-aligned positions; x86 instruction operands are misaligned.
 - **Context-matched rel32 rewrite.** A local byte-context check reduces
   wrong-offset rewrites; it does not establish callee identity or equivalent
   control flow. Review the raw link and reconstruction evidence before
   treating a rewritten target as a placement-only difference.
 - **The debug-directory trap.**  A `/debug` link emits an extra 0x1c-byte
   debug directory at the start of `.rdata` that shifts *everything* after it.
-  Build the byte-identity artifact without debug info (`/Z7` + `/debug` off),
-  or nothing below it will ever align.
+  Link the byte-identity artifact without `/debug` to avoid the extra directory.
 
 ---
 
@@ -191,7 +188,7 @@ splits matching the original build. Use the following checks and search:
    LINK emits objects in command-line order, so this fixes function order
    for non-`/Gy` links.
 3. `rebrew build check-text-placement`: verify built .text function VAs against the
-   markers before postlink. You can also use `rebrew verify --text`, which
+   metadata VAs before postlink. You can also use `rebrew verify --text`, which
    exits 1 for missing or misplaced functions and includes their count in
    the JSON report's `text` block.
 4. `rebrew match partitions`: deterministic TU-partition search over

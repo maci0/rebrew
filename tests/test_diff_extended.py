@@ -1,4 +1,4 @@
-"""Tests for rebrew diff.py — run_diff branches and CLI main."""
+"""Tests for rebrew.compare.diff: run_diff branches and CLI main."""
 
 import json
 from pathlib import Path

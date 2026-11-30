@@ -1,4 +1,4 @@
-"""Tests for asm.py — NASM conversion and disassembly helpers (no nasm/r2 needed)."""
+"""Tests for rebrew.binary.asm: NASM conversion and disassembly helpers (no nasm/r2 needed)."""
 
 from types import SimpleNamespace
 from typing import Any

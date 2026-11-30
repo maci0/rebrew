@@ -1,4 +1,4 @@
-"""Tests for prove watched-VA memory comparison (#25.2).
+"""Watched-address memory comparisons in the prover.
 
 The comparison loop is exercised two ways:
 1. A minimal fake ``claripy`` module (no dependency): with concrete int

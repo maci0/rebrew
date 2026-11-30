@@ -1,7 +1,6 @@
-"""Tests for multi-arch Phase 0 — arch presets, detection, the arch-aware
-extent walker, per-arch reloc tables, and the non-x86 discovery/jump-table
-gates.  Synthetic bytes only (no cross compilers in CI); the first real
-MIPS/PPC fixtures land with Phase 1's gcc-mips target.
+"""Tests for architecture presets, detection, function extents, relocation tables,
+and non-x86 discovery and jump-table gates. Cases use synthetic bytes and a
+checked-in MIPS ELF fixture.
 
 These tests assert public behavior (load_config values, detect/discover
 results, reloc application), never private table contents.

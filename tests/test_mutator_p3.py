@@ -1,8 +1,7 @@
 """C89 hoisting and Phase 3 mutation operators in rebrew.matcher.mutator.
 
-The operators themselves are covered in ``test_mutator.py``; what is unique
-here is that every mutation that introduces a declaration puts it at the top
-of the function body, which C89 requires.
+These tests check that mutations hoist new declarations to the function
+body. In C89, declarations must precede statements in their block.
 """
 
 import random
@@ -33,20 +32,16 @@ def _decl_before_first_stmt(result: str, decl_pattern: str) -> bool:
     """Check that a declaration matching *decl_pattern* appears inside the
     function body before the first non-declaration statement.
 
-    This validates C89 compliance: all declarations must precede statements.
+    Only whitespace and earlier declarations may precede the match.
     """
-    # Find function body opening brace
     brace_idx = result.find("{")
     if brace_idx == -1:
         return False
     body = result[brace_idx + 1 :]
-    # The hoisted decl should be near the top of the body
     m = re.search(decl_pattern, body)
     if m is None:
         return False
-    # Everything before the decl should be whitespace or other declarations
     before = body[: m.start()].strip()
-    # Allow empty or other declarations before it
     return before == "" or all(
         line.strip() == "" or line.strip().startswith(("int ", "BOOL ", "volatile ", "char "))
         for line in before.split("\n")
@@ -141,7 +136,7 @@ class TestC89VolatileIntermediate:
 
 
 # -------------------------------------------------------------------------
-# New mutators (2026-03 GA improvements batch)
+# Loop, qualifier, and expression mutations
 # -------------------------------------------------------------------------
 
 
@@ -238,7 +233,7 @@ class TestAllMutationsNoDuplicates:
         )
 
     def test_new_mutators_registered(self) -> None:
-        """All 5 new mutators should be in ALL_MUTATIONS."""
+        """The five operators covered here must be registered in ALL_MUTATIONS."""
         names = {m.__name__ for m in ALL_MUTATIONS}
         expected = {
             "mut_widen_local_type",

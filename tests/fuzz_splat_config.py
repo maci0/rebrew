@@ -12,8 +12,8 @@ relies on without re-checking them.
     uv run --frozen --group fuzz python tests/fuzz_splat_config.py <corpus_dir> [flags]
     uv run --frozen --group fuzz python tests/fuzz_splat_config.py tests/fixtures/splat_config -runs=1000
 
-Seed corpus: tests/fixtures/splat_config/win32_app.yaml (a real committed
-shape, never production traffic) plus one truncated / hostile variant.
+Seed corpus: tests/fixtures/splat_config/win32_app.yaml, a hand-written config
+that includes a key Rebrew's importer reports as unknown.
 """
 
 from __future__ import annotations

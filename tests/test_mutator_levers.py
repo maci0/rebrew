@@ -1,4 +1,4 @@
-"""Tests for the MSVC6 C-shape lever operators (structural.py).
+"""Tests for the MSVC6 C-shape lever operators (rebrew.matcher.mutations.structural).
 
 Each lever comes from a measured finding in a real 2002 MSVC6 reconstruction:
 the shape changes codegen without changing what the C computes.

@@ -1,7 +1,8 @@
 """Tests for --json output across CLI tools.
 
 Validates JSON structure and content for diff_functions(as_dict=True),
-rebrew-next JSON modes, rebrew-test result dicts, and rebrew-asm JSON.
+result dictionaries from ``rebrew test`` and JSON from ``rebrew binary asm``
+and ``rebrew library scan-signatures``.
 """
 
 import json
@@ -150,12 +151,12 @@ class TestDiffFunctionsAsDict:
 
 
 # ---------------------------------------------------------------------------
-# build_result_dict (rebrew-test)
+# build_result_dict (rebrew test)
 # ---------------------------------------------------------------------------
 
 
 class TestBuildResultDict:
-    """Test the rebrew-test JSON result dict builder (via the canonical
+    """Test the rebrew test JSON result dict builder (via the canonical
     CompareResult-based entry point)."""
 
     def _cmp(
@@ -458,7 +459,7 @@ class TestRebrewTestBatchJson:
 
 
 # ---------------------------------------------------------------------------
-# rebrew-asm / rebrew-flirt --json schema
+# JSON schemas for rebrew binary asm and rebrew library scan-signatures
 # ---------------------------------------------------------------------------
 
 

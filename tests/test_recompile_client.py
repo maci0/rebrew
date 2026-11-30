@@ -1464,9 +1464,11 @@ _COMPILED = {"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"}
 
 
 class TestServicePacing:
-    """Retries wait what the service asks, never past the call's deadline, and one
-    process's compiles share the service's limits (the YC server.dll verification
-    sent 316 compiles into capacity, runner_unavailable, 503 and then 429 replies)."""
+    """Retries honor the call deadline and share service limits within the process.
+
+    A 316-function server.dll verification encountered capacity,
+    runner_unavailable, 503 and then 429 replies.
+    """
 
     @staticmethod
     def _client(replies: list[_Resp]) -> _FakeClient:
@@ -1773,7 +1775,7 @@ class TestCapacityWaits:
     """A remote compile waits out the service's capacity and throttle refusals until
     its call's deadline, not for ``recompile_retries`` attempts.
 
-    YC verification job 1631 lost 46 of 316 functions to "managed engine at physical
+    A server.dll verification lost 46 of 316 functions to "managed engine at physical
     capacity" while a target build ran in the same deployment account: each function
     gave up after three attempts, though the capacity came free within seconds.
     """

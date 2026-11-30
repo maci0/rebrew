@@ -1,8 +1,7 @@
 """Property-based fuzzing for the recompile service protocol.
 
-``rebrew.compiler.recompile_client`` is the one module in rebrew that parses input it
-does not control: a remote compile service's JSON reply and the
-``artifact_url`` it hands back.  The service is a network peer, so every field
+``rebrew.compiler.recompile_client`` reads a remote compiler's JSON reply
+and the ``artifact_url`` it supplies. Every field
 in the body is forgeable, and a hostile or broken reply must never be able to
 (a) escape as an untyped crash (``KeyError``/``AttributeError``/``TypeError``
 out of a ``dict.get`` on a body that is not a dict), (b) redirect the artifact

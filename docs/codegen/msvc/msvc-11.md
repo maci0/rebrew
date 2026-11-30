@@ -1,8 +1,8 @@
 # MSVC 11.0: codegen patterns
 
 MSVC 11.0 (VS 2012, CL 17.00.50522).  The newest preserved MSVC; the
-first to emit **SSE2 FP instructions** in the probe: the only verified
-codegen marker unique to a single 32-bit MSVC version.
+first to emit **SSE2 FP instructions** in the probe. This is one of the
+markers for VC 11.0 in the tested fleet.
 
 **Profiles:** `msvc-11.0`; Rich build 50522; linker 11.0.
 
@@ -58,7 +58,7 @@ codegen marker unique to a single 32-bit MSVC version.
   4f 44 24 04` / `0f 4c`) and `clamp`'s upper bound to `cmp eax,ecx;
   cmovg eax,ecx` (`0f 4f c1`).  **No version before 11.0 emits a
   conditional move** for these (2.0–10.0 all use branches): verified
-  in probe2.  The only VC 11.0-unique marker among the line.
+  in probe2. The marker is specific to VC 11.0 in that probe.
 - **SSE `movq` for 16/32-byte memcpy**: `memcpy(d,s,16)`/`(,32)`
   compile to `movq xmm0,[s]` (`f3 0f 7e`) + `movq [d],xmm0` (`66 0f
   d6`) pairs by default from VC 11.0; VC 2.0–10.0 use integer mov
@@ -102,7 +102,7 @@ codegen marker unique to a single 32-bit MSVC version.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1 (11–12B callers), matching
+Small static helpers inline at /O2 and /O1, matching
 the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + promotion: verified
@@ -166,8 +166,6 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe17 allocator/conventions**: varargs float→double via SSE (`movss; cvtss2sd; movsd [esp]`); `-1` stores emit the immediate form PLUS a dead `or eax,-1`; 12-byte sret built with SSE `movq`.  See RULES.md A5/A8/B5.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (11.0)**: C24 `sete`+`neg` with `push`-immediate constant staging; F15 pure dword forms (`f7 c1` test); 36B memset via SSE `movq` pairs; opaque memset libcall with memory-push args (`ff 74 24 …`).  See RULES.md C24/F15/E11/E14.
@@ -202,17 +200,6 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe28 (11.0)**: FP const via SSE (`movsd; addsd; movsd`); short return `mov eax`; memory compares.  See RULES.md D10/C34.
 
-
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:11.0-win32` (`msvc1100_{O1,O2}.obj`);
-probe2 (`msvc1100_O2.obj`; `cmov` in `imax/imin/clamp`, SSE2 `addsd`
-handoff in `fadd1`) and probe3 (`msvc1100.obj`; `movq` copies,
-`xorps` memset, z128 libcall, push-memory i64 args) diffed against
-10.0; probe4 (`msvc1100_{O1,O2}.obj`; `cvttsd2si`, the struct-return
-verified negative) at both opt levels; smoke `msvc-11.0/t.obj`.  Census:
-`f2 0f 58`=1, `f2 0f 59`=1, `f3 0f
-58`=1 at /O2; vs 0 for every other MSVC object.
 ## Probe29: round-29 era markers (11.0)
 
 - **11.0 is the SSE2 boundary on the new shapes: every FP shape flips
@@ -225,9 +212,23 @@ verified negative) at both opt levels; smoke `msvc-11.0/t.obj`.  Census:
   `udiv7_` lea-tail; `mod10_` stages via esi (`56 8b 74 24 08`);
   `s16_ret` register staging; `cvt_i2d` stays x87 roundtrip
   (`fild; fstp; fld`; D13).  See RULES.md.
+
 ## Probe30: round-30 era markers (11.0)
 
 - **11.0**: magic-division staging via esi (`56 8b 74 24 08`, C43);
   `(double)i64` x87 roundtrip `fild; fstp; fld` (H5); `a*5` inline
   shld (H6); `tern_nest` **cmov** (C46); 64-bit add memory-operand.
   See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:11.0-win32` (`msvc1100_{O1,O2}.obj`);
+probe2 (`msvc1100_O2.obj`; `cmov` in `imax/imin/clamp`, SSE2 `addsd`
+handoff in `fadd1`) and probe3 (`msvc1100.obj`; `movq` copies,
+`xorps` memset, z128 libcall, push-memory i64 args) diffed against
+10.0; probe4 (`msvc1100_{O1,O2}.obj`; `cvttsd2si`, the struct-return
+verified negative) at both opt levels; smoke `msvc-11.0/t.obj`.  Census:
+`f2 0f 58`=1, `f2 0f 59`=1, `f3 0f
+58`=1 at /O2; vs 0 for every other MSVC object.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

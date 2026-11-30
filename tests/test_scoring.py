@@ -949,7 +949,7 @@ class TestCodeSimilarity:
 
 
 # -------------------------------------------------------------------------
-# diff_functions: register-aware + reloc offsets (tooling sweep round)
+# diff_functions with register masking and relocation offsets
 # -------------------------------------------------------------------------
 
 

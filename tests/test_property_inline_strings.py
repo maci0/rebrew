@@ -21,8 +21,8 @@ from hypothesis import strategies as st
 from rebrew.c_syntax.parser import get_ts_parser
 from rebrew.source.inline_strings import c_literal, define_remaining_strings, inline_string_uses
 
-#: Bytes a C string literal must never carry raw: ``"`` and ```` \ ```` end or
-#: continue the literal, the rest are whitespace or bytes a compiler folds.
+#: Bytes the encoder must escape, including double quotes, backslashes,
+#: and control characters.
 _ILLEGAL_RAW = frozenset({0x00, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x1A, 0x1B, 0x22, 0x5C})
 
 _OCTAL = frozenset("01234567")
@@ -68,7 +68,7 @@ def _decode_literal(literal: str) -> bytes:
         esc = body[i]
         if esc in _OCTAL:
             digits = ""
-            # A C octal escape is at most three digits; more is a syntax error.
+            # A C octal escape consumes at most three digits. Any following digit is literal.
             while i < len(body) and len(digits) < 3 and body[i] in _OCTAL:
                 digits += body[i]
                 i += 1
@@ -97,7 +97,7 @@ def test_c_literal_roundtrips_arbitrary_bytes(data: bytes) -> None:
 def test_c_literal_octal_escape_is_not_greedy(data: bytes) -> None:
     """A leading-zero escape must not absorb a following octal digit.
 
-    ``b"\\x01" + b"1"`` decodes as ``\\017`` (0x0F) under a one-or-two digit
+    ``b"\\x01" + b"1"`` decodes as ``\\011`` (0x09) under a one-or-two digit
     octal escape; ``c_literal`` emits fixed three-digit octal, so the byte
     after the escape is unambiguous no matter what follows.
     """

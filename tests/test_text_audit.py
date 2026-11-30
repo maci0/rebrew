@@ -1,4 +1,4 @@
-"""Tests for rebrew text_audit — .text VA comparison against source markers.
+"""Tests for ``rebrew.text_audit`` and .text placement against source anchors.
 
 The link pipeline is faked at the ``rebrew.data.layout`` boundary (link
 objects + per-object symbol offsets) so the tests exercise the placement

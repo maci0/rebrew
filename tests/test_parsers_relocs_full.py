@@ -54,11 +54,8 @@ def _make_coff_blob(code: bytes, reloc_offset: int, reloc_type: int, sym: str) -
     pad_len = (4 - len(code) % 4) % 4
     padded_code = code + b"\x00" * pad_len
 
-    # String table: holds long symbol names (> 8 chars)
-    # Both "_myfunc" (7) and "_extern_var" (11) — _myfunc fits in 8 bytes, but
-    # "_extern_var" is 11 chars so it must go in the string table.
-    # COFF inline name: if len <= 8, pad with NUL; else first 4 bytes = 0, next 4 = offset into strtab.
-    # String table layout: 4-byte total-size, then null-terminated strings.
+    # _myfunc fits inline. _extern_var uses the string table, which starts
+    # with its total size and stores NUL-terminated names.
     strtab_strings = b"_extern_var\x00"
     strtab_size = 4 + len(strtab_strings)
     strtab = struct.pack("<I", strtab_size) + strtab_strings
@@ -74,13 +71,6 @@ def _make_coff_blob(code: bytes, reloc_offset: int, reloc_type: int, sym: str) -
     off_symtab = off_relocs + reloc_bytes
 
     # --- File Header (IMAGE_FILE_HEADER, 20 bytes) ---
-    # Machine           2   0x014C = I386
-    # NumberOfSections  2
-    # TimeDateStamp     4
-    # PointerToSymbolTable 4
-    # NumberOfSymbols   4
-    # SizeOfOptionalHeader 2   (0 for .obj)
-    # Characteristics   2
     file_hdr = struct.pack(
         "<HHIIIHH",
         0x014C,  # Machine: IMAGE_FILE_MACHINE_I386
@@ -94,16 +84,6 @@ def _make_coff_blob(code: bytes, reloc_offset: int, reloc_type: int, sym: str) -
     assert len(file_hdr) == 20
 
     # --- Section Header (.text, 40 bytes) ---
-    # Name              8   (null-padded)
-    # VirtualSize       4   (0 for COFF obj)
-    # VirtualAddress    4   (0 for COFF obj)
-    # SizeOfRawData     4
-    # PointerToRawData  4
-    # PointerToRelocations 4
-    # PointerToLinenumbers 4
-    # NumberOfRelocations 2
-    # NumberOfLinenumbers 2
-    # Characteristics   4
     TEXT_CHARS = 0x60000020  # CODE | EXECUTE | READ | CNT_CODE
     sec_hdr = struct.pack(
         "<8sIIIIIIHHI",
@@ -121,9 +101,6 @@ def _make_coff_blob(code: bytes, reloc_offset: int, reloc_type: int, sym: str) -
     assert len(sec_hdr) == 40
 
     # --- Relocation Record (10 bytes) ---
-    # VirtualAddress    4   (offset within section)
-    # SymbolTableIndex  4   (index of target symbol; symbol 1 = _extern_var)
-    # Type              2   (IMAGE_REL_I386_DIR32 = 0x0006)
     reloc_rec = struct.pack(
         "<IIH",
         reloc_offset,  # VirtualAddress = byte offset inside section
@@ -133,12 +110,6 @@ def _make_coff_blob(code: bytes, reloc_offset: int, reloc_type: int, sym: str) -
     assert len(reloc_rec) == 10
 
     # --- Symbol Table Records (18 bytes each, COFF symbol record) ---
-    # Name              8   (inline if <= 8 chars, else 0x00000000 + strtab offset)
-    # Value             4
-    # SectionNumber     2   (1-based; 0 = undefined external)
-    # Type              2   (0x20 = function)
-    # StorageClass      1   (2 = IMAGE_SYM_CLASS_EXTERNAL)
-    # NumberOfAuxSymbols 1
 
     # Symbol 0: _myfunc (7 chars, fits inline)
     sym0_name = b"_myfunc\x00"  # exactly 8 bytes

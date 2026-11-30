@@ -46,12 +46,12 @@ def rewrite_casts(
 
 
 def declare_externs(text: str, names: list[str]) -> tuple[str, list[str]]:
-    """Append ``extern char NAME[];`` to the file's first one-line top-level extern.
+    """Declare missing names as ``extern char NAME[];`` without shifting line numbers.
 
-    A new line would shift every later line number, which was measured to
-    change MSVC6 code generation in some translation units. A name already
-    declared or defined at file scope is left out. Returns the new text and
-    the names declared.
+    Append to the first one-line top-level variable extern, or use a blank
+    line before the first function. Raise ValueError if neither site exists.
+    MSVC 6.0 can generate different code when source line numbers shift.
+    Return the new text and the names declared.
     """
     from rebrew.c_syntax.parser import find_extern_variables, mask_msvc_syntax, parse_c_source
 

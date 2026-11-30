@@ -2,9 +2,7 @@
 
 Both ``formats.archives.parse_archive`` and ``formats.coff._coff_symbol_names``
 walk raw, attacker-controlled bytes: static archives span untrusted ``.lib`` /
-``.a`` files and COFF symbol tables are read verbatim from object files.  No
-prior Hypothesis harness covered these two parsers while every sibling
-parser (OMF, DFM, NE, LZEXE, PE) already had one.
+``.a`` files and COFF symbol tables are read verbatim from object files.
 """
 
 from __future__ import annotations

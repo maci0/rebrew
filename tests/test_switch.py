@@ -210,9 +210,7 @@ class TestScanAll:
         assert "0x0x" not in out
 
     def test_stops_at_non_image_entry_despite_bounds(self, tmp_path: Path) -> None:
-        """A bounds check that is an over-estimate (sparse table / misread
-        bounds) must not drag garbage entries into the case list — the walk
-        stops at the first entry that is not a code address in the image."""
+        """A bounded table omits slots whose targets fall outside the image."""
         # bounds=5 but only 2 real handlers; entries 2-5 are out-of-image.
         handlers = [TEXT_VA + 0x30, TEXT_VA + 0x31, 0x00000100, 0xDEADBEEF, 0, 0]
         pe = tmp_path / "switch.exe"

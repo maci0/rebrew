@@ -1,9 +1,5 @@
-"""Edge-case tests added during the deep code audit.
-
-Covers:
-- smart_reloc_compare: empty inputs, single-byte, all-zero patterns
-- parse_new_format_multi: orphaned KV warning
-- annotation __all__: export completeness
+"""Edge cases for relocation matching, IAT construction, binding exports,
+and catalog scan failures.
 """
 
 lazy from pathlib import Path
@@ -294,12 +290,7 @@ class TestSmartRelocCompareEdgeCases:
 
 
 # ---------------------------------------------------------------------------
-# parse_new_format_multi: orphaned KV warning
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# annotation __all__ completeness
+# rebrew.metadata.bindings export completeness
 # ---------------------------------------------------------------------------
 
 

@@ -13,18 +13,10 @@ Two public entry points:
 - :func:`pe_symbols` turns them into named :class:`PeSymbol` records, which
   :mod:`rebrew.symbol_addrs` folds into its splat-style export.
 
-Sources, in order of preference:
-
-- LIEF through :func:`rebrew.formats.binary_loader.load_binary` for the structures it
-  parses (entry point, exports, TLS callbacks, the load config).
-- :func:`rebrew.formats.import_table.parse_imports` for the import table, which already
-  covers PE, ELF and 16-bit NE and names ordinal-only slots.
-- The documented byte layout for three structures LIEF parses but does not
-  enumerate.  The SafeSEH handler table and the ``/guard:cf`` target table are
-  flat RVA arrays whose address and count come from LIEF; the delay-import
-  directory is read from bytes because LIEF 0.17 misreads descriptors whose
-  ``Attributes`` word is 0, where the PE spec says the fields are VAs rather
-  than RVAs.  Each such reader is commented at its definition.
+LIEF supplies the entry point, exports, imports, TLS callbacks, and load
+configuration, including SafeSEH handlers and Control Flow Guard targets.
+The delay-import reader handles VA-based descriptors directly because LIEF
+0.17 interpreted those descriptor fields as RVAs.
 
 Every reader is guarded: a directory that is present but unreadable
 contributes no record and appends a note to ``PeDirectories.notes`` instead of

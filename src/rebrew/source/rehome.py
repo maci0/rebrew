@@ -3,7 +3,7 @@
 Moving a function's definition between multi-function files (restoring the
 original translation-unit layout) leaves its row's ``file`` naming the old
 file, and ``rebrew test`` then looks for the symbol in the wrong object.
-``merge`` and ``split`` retarget the rows they move; a hand move had no writer.
+Use this command to retarget rows after moving definitions by hand.
 A renamed or moved file (``git mv``) leaves every function and data row that
 names it stale; ``--from OLD --to NEW`` retargets them all at once.
 """

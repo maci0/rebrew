@@ -1,7 +1,9 @@
 # ADR-013: Byte-level library detection against linked archives
 
-- **Status**: Accepted
+- **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md)
 - **Date**: 2026-09
+
+> [ADR 028](028-cli-domains-and-explicit-operations.md) moved the command to `rebrew library match`. The current `--va` path requires a native extent from inventory or metadata.
 
 ## Context
 

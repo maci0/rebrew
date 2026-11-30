@@ -7,9 +7,8 @@ back; the BinSync Ghidra plugin (or a collaborator's tool) relays the state
 to and from Ghidra.  Structural Ghidra operations BinSync cannot express stay
 on ReVa MCP: ``sync create-functions``, ``sync bookmarks``, ``sync pull-data``.
 
-``sync pull --create-functions`` chains the two: functions imported from the
-state dir are created in Ghidra via MCP, so "add a function to the state →
-it appears in Ghidra" works with no external plugin.
+``sync pull --create-functions`` chains the two: the configured structural
+backend creates functions accepted from the state directory.
 """
 
 import io
@@ -448,7 +447,7 @@ def pull(
     create_functions: bool = typer.Option(
         False,
         "--create-functions",
-        help="Create the imported functions in Ghidra through MCP",
+        help="Create the imported functions through the configured Ghidra backend",
     ),
     endpoint: str = typer.Option(DEFAULT_MCP_ENDPOINT, "--endpoint", help="ReVa MCP endpoint URL"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),

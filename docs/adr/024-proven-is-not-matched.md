@@ -1,6 +1,6 @@
 # ADR-024: PROVEN is not matched and not sticky
 
-- **Status**: Accepted. Amends [ADR-009](009-cross-target-import.md)
+- **Status**: Accepted (amended for lint W028). Amends [ADR-009](009-cross-target-import.md)
   (cross-import: a PROVEN source is not a donor, a PROVEN destination is
   importable).
 - **Date**: 2026-09

@@ -1,4 +1,4 @@
-"""Tests for rebrew layout_map — reference-side binary measurement dump.
+"""Tests for reference binary measurements from `rebrew build layout-map`.
 
 Builds synthetic LIEF-parseable PEs with ``bin_util`` (code with two
 functions, imports, an export table, a wired ``.reloc``), drives the real

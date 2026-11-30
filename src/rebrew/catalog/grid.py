@@ -207,10 +207,10 @@ def _find_ghidra_data_label(
     va: int,
     _label_index: tuple[list[int], list[tuple[int, GhidraDataLabel]], list[int]] | None,
 ) -> tuple[int, GhidraDataLabel] | None:
-    """Return (label_va, label_dict) if *va* falls inside a known Ghidra data label region.
+    """Return ``(label_va, label)`` when *va* falls inside a known Ghidra data label region.
 
-    Uses O(log n) bisect lookup against a pre-built sorted index
-    (see :func:`_build_label_index`).  Pass ``None`` when no labels exist.
+    Bisect the sorted starts, then scan backward while the prefix maximum
+    end can still cover *va*. Pass ``None`` when no labels exist.
     """
     if _label_index is None:
         return None
@@ -829,9 +829,9 @@ def build_coverage_data(
         except ValueError:
             original_dll_path = f"/{bin_path.name}"
 
-    # Project-relative reversed-source root; recovery uses it to resolve .c
-    # file paths for the detail panels.  Falls back to "/src/<target>" only
-    # when root_dir is unavailable (path-less invocation).
+    # Publish the project-relative reversed-source root as sourceRoot.
+    # A source directory outside the project uses its basename.
+    # Without both directories, sourceRoot is empty.
     source_root = ""
     if src_dir and root_dir:
         try:

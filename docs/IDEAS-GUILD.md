@@ -1,8 +1,7 @@
 # Rebrew ideas: features the guild-rebrew effort needed but lacked
 
 This ledger records proposals, shipped fixes, and evidence from the
-Guild `server.dll` byte-matching campaign. Use each entry's date and status
-to interpret it and the [CLI reference](CLI.md) for executable commands.
+Guild `server.dll` byte-matching campaign. Entries with dates and status notes give their disposition. Use the [CLI reference](CLI.md) for executable commands.
 
 - [October 24 follow-up audit](#october-24-follow-up-audit) summarizes the
   confirmed fixes and open library-provider work as of that pass.
@@ -10,6 +9,9 @@ to interpret it and the [CLI reference](CLI.md) for executable commands.
   records earlier dispositions and migrations.
 - [Tooling follow-up](#source-consolidation-tooling-follow-up-2026-11-05)
   tracks source-consolidation findings and subsequent work.
+- [November 12 alignment findings](#november-12-shifted-instruction-streams)
+  and [batch status writes](#batch-status-writes-for-multi-function-test-promotion)
+  record later comparison and verification changes.
 
 ## October 24 follow-up audit
 
@@ -202,7 +204,7 @@ workflow failures without an additional authority or storage system.
 
 ## Measure truth, not proxies
 
-- [ ] **Link-residue as first-class metric (`rebrew build residue --json`).**
+- [x] **Link-residue as first-class metric (`rebrew build residue --json`).**
   Pain: object metrics (`matched`, `aligned`) pointed the wrong way ≥6 times;
   only `scripts/linktest.sh` + `split_link.sh` + `postlink_residual.py` told
   the truth, all out-of-tree. Feature: built-in command that relinks, applies
@@ -311,9 +313,12 @@ workflow failures without an additional authority or storage system.
   --measured` staging only link-tested files. Evidence: workflow-traps §1.
 
 - [ ] **`test`/`verify` must honour the CMake per-file toolchain pin.**
-  Current: `rebrew test` reads the pin when metadata names no toolchain
-  (`_cmake_pin_for` in `src/rebrew/test.py`); `rebrew verify` still does not.
-  Pain: `CMakeLists.txt` pins three files to `/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp`
+  Current: `rebrew test` reads the build-tree pin from `flags.make`
+  (`_cmake_pin_for` in `src/rebrew/verify/test.py`). It uses the pinned
+  toolchain when no override supplies one, and the pinned flags when no
+  explicit or metadata flags are supplied. `rebrew verify` resolves its
+  compiler inputs without the CMake pin.
+  Original Guild report: `CMakeLists.txt` pins three files to `/REBREW_TOOLCHAIN:msvc-6.0-sp5-pp`
   and the real link applies it (confirmed in `build.make`), but `rebrew test`
   and `rebrew verify` compile those files with the project default (sp6) and
   never read the pin. So every per-function number for a pinned file in
@@ -329,9 +334,10 @@ workflow failures without an additional authority or storage system.
 
 - [ ] **`test`/`verify` must read the CMake per-file flags, not just the metadata.**
   Current: `rebrew test` copies the pin's flags when metadata `cflags` are
-  empty and refuses `--cflags` that differ from a pin; `rebrew verify` still
-  compiles from metadata only.
-  Pain: `CMakeLists.txt` sets per-file options for pinned files
+  empty. A promoting run with explicit `--cflags` refuses to persist them if
+  the CMake pin differs from the resolved metadata flags. Edit the CMake pin
+  in that case. `rebrew verify` still resolves flags without the CMake pin.
+  Original Guild report: `CMakeLists.txt` sets per-file options for pinned files
   (`set_source_files_properties(... COMPILE_OPTIONS ...)`) and the real link honours
   them, but `rebrew test`/`verify` compile with the metadata's `cflags` only. For
   `ls_LoadBuildingEntityState` (`0x100128f0`) `build.make` shows
@@ -339,17 +345,15 @@ workflow failures without an additional authority or storage system.
   `cflags` field at all**, so every `test`/`verify` figure for that file describes a
   compile the build never performs. Round 842 found the same for the toolchain pin;
   round 877 confirmed it extends to the flags.
-  **Worse, "fixing" it by persisting the flags breaks the build.** Running
-  `rebrew test <file> --cflags "/O2 /Gd /Oa /Ow"` writes the field into
-  `rebrew-functions.toml` (the tool owns that file and does this itself), after which
-  `scripts/gate.sh` goes FAIL with **`fatal error C1001: INTERNAL COMPILER ERROR`**
+  **Persisting the flags broke the Guild build.** At the time, running
+  `rebrew test <file> --cflags "/O2 /Gd /Oa /Ow"` wrote the field into
+  `rebrew-functions.toml`, after which
+  `scripts/gate.sh` failed with **`fatal error C1001: INTERNAL COMPILER ERROR`**
   plus a C1083. The identical flag pair appended to the identical defaults compiles
   fine through the CMake path, so the two paths do not construct the same command
   line and only one works. That is a trap for anyone following the documented rule
   that the metadata is the source of truth for flags.
-  Feature: have `test`/`verify` read the CMake per-file options (or refuse and say
-  so), and make `--cflags` on a CMake-pinned file a loud error rather than a silent
-  metadata write. Evidence: guild-rebrew `docs/measure-traps.md` §6e,
+  Remaining request: read CMake per-file options during `verify`. Evidence: guild-rebrew `docs/measure-traps.md` §6e,
   `docs/TODO.md` rounds 842 / 877.
 
 ## Build hygiene
@@ -484,6 +488,7 @@ workflow failures without an additional authority or storage system.
   means. `rebrew build postlink` and `rebrew build cmake-flags` both read that tree. A round
   sweeping per-file toolchain pins hit this and left a tree reporting 58% residue
   with a 290,816-byte deliverable against the correct 286,720 / 8628.
+  `cmake --build` still reported success.
   Feature: `rebrew build check` (and a `rebrew doctor` clause) comparing
   `build.make`'s compile lines against CMake's own `flags.make` records;
   shipped as `src/rebrew/build_check.py`.
@@ -647,6 +652,8 @@ reordered directly as ordinary source-tree repair; no warning is suppressed.
 
 ## Retire an erroneously reversed game body after a stock-library match
 
+**Current workflow:** `rebrew source binding retire` can retire the source claim and retain historical evidence. Archive attribution and build-provider selection are separate steps.
+
 Pain: library identify deliberately never touches annotated functions; a later
 whole-body archive hit therefore leaves an erroneous Game C implementation
 and its failed verification history in the tree. Correcting classification
@@ -662,10 +669,12 @@ Evidence: guild-rebrew GOLD0x5e3d3d, stock ___sbh_find_block in sbheap.obj;
 
 ## Explicit related-import donor for evidenced structural twins (2026-10-04)
 
-Pain: source import-related can restrict a destination (--va) but cannot name an
-evidenced donor. TL mouse4117c0 and keyboard4117f0 share the same42-byte structural
-shape. Native GUID/CreateDevice output proof identifies Gold410710 and410740, but
-default gap refuses both and gap0 chooses the same source for both. Lowering a
+**Implemented:** `rebrew source import-related --source-va` selects a matched donor while retaining the ordinary score, gap and verification checks.
+
+At the time, source import-related could restrict a destination (--va) but could not name an
+evidenced donor. TL mouse4117c0 and keyboard4117f0 share the same 42-byte structural
+shape. Native GUID/CreateDevice output proof identified Gold410710 and 410740, but
+the default gap refused both and gap0 chose the same source for both. Lowering a
 threshold cannot communicate the proven identity.
 Proposal: --source-va filters the EXACT/RELOC donor set before ordinary score/gap
 matching and verification; invalid/unmatched donor addresses must be errors. Keep
@@ -675,11 +684,15 @@ Evidence: guild-rebrew .scratch/goal-input-types/ambiguous-donors.json, bindings
 
 ### Consolidate an already-matched related destination
 
+**Still proposed:** Donor selection alone does not combine two already-matched definitions. Keep the original evidence and use reviewed binding operations where appropriate.
+
 Pain: import-related --shared only considers unmatched destination functions. Native-proven TL420b70/Gold4247e0 reset has duplicate existing implementations; Gold EXACT37 is excluded before source-va matching, so normal import refuses with no unmatched functions. Proposed feature: explicit --consolidate-matched, preview both source owners and native binding proof, verify the shared replacement in both targets, and retire the superseded file atomically while preserving managed VA metadata/history. Existing unmatched import default should remain conservative. Evidence: guild-rebrew/.scratch/goal-net-stats/import-dryrun.json, native-bindings.json, before-GOLD.fcn_004247e0.c.
 
 ### Report native comparison scope in library-match output
 
-Pain: library match --va chooses managed SIZE or a32-byte prefix, not the existing native inventory span. Un-sized LIBRARY markers for TL66080a/Gold5eaad6 therefore produce both strlwr/strupr candidates, while complete native308/158-byte comparisons uniquely identify strupr.obj (strlwr has7/4 fixed mismatches). Current JSON does not expose compared byte count or prefix-vs-complete provenance. Proposed --size and explicit compared_bytes/comparison_scope fields, with previewed inventory-size fallback. Keep prefix hits visibly provisional; report whole-body only after proving the extent. Evidence guild-rebrew/.scratch/goal-vfs-casefold/full-runtime-attribution.json and .scratch/goal-net-stats/next-helper*-library.json.
+**Current behavior:** The explicit-VA path requires a native extent from inventory or metadata. The short-prefix comparison described below is historical.
+
+At the time, library match --va chose managed SIZE or a 32-byte prefix instead of the native inventory span. Un-sized LIBRARY markers for TL66080a/Gold5eaad6 therefore produced both strlwr/strupr candidates, while complete native 308/158-byte comparisons uniquely identified strupr.obj (strlwr had 7/4 fixed mismatches). Current JSON does not expose compared byte count or prefix-vs-complete provenance. Future request: report explicit `compared_bytes` and `comparison_scope` fields in library-match JSON. The original proposal also requested `--size` and a previewed inventory-size fallback. Keep prefix hits visibly provisional; report whole-body only after proving the extent. Evidence guild-rebrew/.scratch/goal-vfs-casefold/full-runtime-attribution.json and .scratch/goal-net-stats/next-helper*-library.json.
 
 ### 2026-10-04 — Native bindings for declaration-only game callees across targets
 
@@ -692,7 +705,7 @@ Pain: TL full gate57178 reports322 shorter SIZE_MISMATCH bodies with zero common
 
 Additional evidence (2026-10-11): TL `ahm_SlotClearMatch` at `0x4ee9c0`
 and GOLD at `0x4ecbc0` both have 110 reachable bytes plus two alignment NOPs,
-but managed SIZE112 makes the unchanged shared C appear mismatched. Complete
+but the managed `SIZE` of 112 makes the unchanged shared C appear mismatched. Complete
 CFG, both call operands, numeric native helper identities, library exclusion
 and wrong-target controls prove all 220 code bytes. The canonical client
 callee names are still unbound, so operand evidence must remain explicit.
@@ -788,7 +801,7 @@ Evidence: guild-rebrew/.scratch/goal-tl-callee-identities/{resolver-binding-conf
 - [ ] **`build order-sources --exclude` matches a basename.**
   Pain: `--exclude gzio.c` meant the zlib reference file and also dropped a
   game file named `gzio.c` in another directory. Feature: match the path.
-- [ ] **`migrate-markers` refuses a file for a comment that looks like a marker.**
+- **Historical migration issue:** `migrate-markers` refused a file for a comment that looked like a marker.
   Pain: `/* DATA: SERVER 0x1002944c..0x100294a0` inside a block comment counts
   as a marker line, so the file is skipped as `unrecorded-markers` with no line
   number. Feature: name the line, and ignore marker text inside comments.
@@ -818,8 +831,8 @@ Evidence: guild-rebrew/.scratch/goal-tl-callee-identities/{resolver-binding-conf
   import-thunk records per input against the reference's `12 * N`. Evidence:
   guild `.scratch/measure/dir32_count.py`, `discarded_dir32.py`.
   Current evidence (2026-10-11): guild-rebrew/.scratch/goal21/server-header-fix/
-  current-input-census.json counts5,506 actual records vs5,535 reference-required;
-  all3,499 runtime sites/types match. Census archive hashes match the pinned
+  current-input-census.json counts 5,506 actual records against 5,535 required
+  by the reference. All 3,499 runtime sites/types match. Census archive hashes match the pinned
   Docker libraries. Report this as discarded-input debt, not missing runtime fixups.
 
 ## Assembly provenance for definitions without a target VA (2026-10-09)
@@ -1298,7 +1311,9 @@ no game source, accepted types or inventory was changed by them.
 
 ## Separate full decompiler bodies from the GA seed character budget
 
-Kuna 1.160 successfully decompiles TL he_RunProduktion at0x00571870 in
+**Implemented:** `rebrew skeleton --decomp-body` validates the complete definition outside the GA seed budget and reports why a body could not be embedded.
+
+Kuna 1.160 successfully decompiles TL he_RunProduktion at 0x00571870 in
 default, reliable and aggressive modes (21,684/21,685/22,166 characters).
 Each output parses without recovery as one C function. Nevertheless,
 `skeleton --decomp --decomp-body --decompiler kuna --dry-run` rejects it
@@ -1475,6 +1490,8 @@ returned code 2 with "Cannot resolve function" before those writes.
 
 ## Select eligible targets for a source-file comparison
 
+**Implemented:** Use `--source-targets` with the source file for `rebrew test` or `rebrew verify` to limit the run to targets with bindings.
+
 Pain: `test FILE --all-targets` tests every client definition in a shared client
 unit but also reports a symbol-resolution error for server.dll, which has no
 binding in that file. This makes the combined exit code unsuitable for checking
@@ -1555,9 +1572,10 @@ receipt `.scratch/goal29/corpus-current.json`, Gold's `summary`/`libraries` fiel
 
 ## Preview atomic multi-field declaration-view edits from the CLI
 
-Pain: reconciling seven Guild lighting declaration views needs kind, section,
-access size, alias role and evidence notes together. `data set` correctly rejects
-multiple setter kinds in one call, so the CLI cannot preview that atomic change.
+**Implemented:** `rebrew data set` accepts multiple non-verdict field options in one atomic patch. Use `--dry-run` to preview it and `--expected-digest` to guard the apply.
+
+At the time of the report, reconciling seven Guild lighting declaration views needed kind, section,
+access size, alias role and evidence notes together. `data set` rejected multiple setter kinds in one call, so the CLI could not preview that atomic change.
 The public `metadata.data.set_data_fields_batch` already performs the validated,
 locked composition; Guild uses it instead of a separate metadata writer.
 
@@ -1565,7 +1583,7 @@ Proposed capability: a bounded batch input for non-verdict data fields, with
 dry-run and atomic validation of the entire patch. Keep status/verification
 exclusive to the verifier; never infer allocation ownership from declarations.
 Replay: `data set --storage-kind 0x6b86d4=alias --size 0x6b86d4=4 --dry-run --json`
-rejects multiple setters. Guild receipts:
+previously rejected multiple setters. Guild receipts:
 `.scratch/goal31/lighting-data-tl-views-preview.json` and
 `lighting-data-view-updates.json`.
 
@@ -1592,11 +1610,13 @@ Receipt: `.scratch/goal32/transition-trace-proof.json`.
 
 ## Retire an incorrect target binding without losing native inventory or history
 
+**Implemented:** `rebrew source binding retire` and `rebrew source binding rebind` provide reviewed retirement and rebinding while preserving native inventory and historical evidence.
+
 Pain: three legacy Guild TL bindings passed coarse structural similarity but
 identified unrelated routines as cm_ExDestroyBuilding, gm_AllocGebaeude and
 InitNewDynastyEntity. Native argument use, calls, constants and allocation labels
 establish the real counterparts; two already have matched numeric implementations.
-The current source CLI has no detach/rebind operation. The public locked
+At the time of this report, the source CLI had no detach/rebind operation. The public locked
 clear_identity_fields and record_function_identity APIs can perform the repair,
 but callers must compose its history, collision and related-reference checks.
 
@@ -1607,7 +1627,7 @@ from current source claims. Adopting an existing counterpart must preserve its
 verdict and refuse drifting duplicate definitions or guessed call bindings.
 
 Evidence: Guild `.scratch/goal34/identity-retirement.json` and native Kuna/dossier
-receipts. Coarse related-import scores were95–97 for the false identities; replay
+receipts. Coarse related-import scores were 95–97 for the false identities; replay
 `rebrew source import-related --from server.dll --source-va 0x1000f680
 --target Europa1400Gold_TL.exe --dry-run --candidates-only --json` and inspect the
 reported TL0x57c7b0 against its one-argument daily-update body.
@@ -1667,7 +1687,7 @@ identify which definition an otherwise ambiguous caller uses. Existing
 `source rename PLACEHOLDER MODULE.0xVA` deliberately handles unbound names only;
 `--all-modules` would rename both independent definitions and retain the collision.
 
-Concrete case: guild-rebrew has `fcn_0047dd60` for TL47d220/Gold47dd60 (a32-byte
+Concrete case: guild-rebrew has `fcn_0047dd60` for TL47d220/Gold47dd60 (a 32-byte
 kind predicate) and TL47dd60/Gold47e8a0 (a137-byte entity-link helper). Previewing
 `rebrew source rename GOLD.0x0047dd60 gm_IsEntityKind2To5 --shared-definition
 --dry-run --json` refuses the shared caller `src/GOLDTL.fcn_0047de50.c` as
@@ -1807,30 +1827,32 @@ remain separate evidence. Receipt: `.scratch/goal48/types-all-targets.json`.
 
 ## Add reviewed native entries when splitting coalesced discovery (2026-10-15)
 
-Problem: `binary repair-extents` safely repairs existing starts but explicitly
-rejects starts absent from the native inventory. A reviewed split can therefore
+Original problem: `binary repair-extents` could repair existing starts and
+rejected starts absent from the native inventory. A reviewed split could
 shorten the first function while leaving the second native function absent.
-`source register` can bind a reconstructed body there and earn a comparison,
-but source identity and native discovery inventory remain separate facts.
-Rerunning whole-binary discovery is not a selective, history-preserving repair.
+Source registration and byte comparisons establish source identity and
+verdicts independently of the native discovery inventory.
 
 Guild Gold example: discovery recorded0x00504e00 with size120. Complete native
 instructions and compiled C prove a29-byte integer wrapper ending in a tail
 jump at0x00504e18, three NOPs, then a distinct88-byte paired wrapper at0x00504e20
 ending with RET0x00504e77. The former already had a29-byte RELOC source binding;
 the latter now has its own shared-source identity. The reviewed existing extent
-repair120→29 preserves history. Native inventory still lacks0x00504e20.
+repair from 120 to 29 bytes preserved history. At the time, the native
+inventory still lacked `0x00504e20`.
 
-Proposed capability: preview/apply selected reviewed native-entry insertions or
-splits through the inventory owner, with current binary/inventory digests,
-complete executable-span validation, explicit overlap/neighbor handling and
-provenance/history. Preserve unrelated rows and all source verdicts; adding a
-native boundary must not award a byte match or infer source/library ownership.
-Keep heuristic discovery separate from acceptance of explicit native evidence.
+Shipped: `rebrew binary repair-extents --add-missing` can preview or apply
+reviewed entries at missing starts. The inventory writer requires complete
+file-backed executable spans and checks for overlap with existing extents.
+Admission records native inventory evidence. Source ownership and byte
+verdicts remain separate. See the [CLI option](../src/rebrew/binary/inventory_repair.py)
+and the [inventory writer](../src/rebrew/catalog/inventory.py).
 
-Replay in guild-rebrew: `rebrew binary repair-extents 0x504e20=88 --reason
-reviewed-split --target Europa1400Gold.exe --dry-run --json` currently rejects
-`selected addresses are absent from inventory: [5262880]`. Evidence:
+The original guild-rebrew preview, `rebrew binary repair-extents 0x504e20=88
+--reason reviewed-split --target Europa1400Gold.exe --dry-run --json`, returned
+`selected addresses are absent from inventory: [5262880]`. The current CLI
+still refuses missing starts by default. Add `--add-missing` to preview
+admission against the current inventory. Original evidence:
 `.scratch/goal49/skill-wrappers-gold-native.json`, `wrapper-proof.json`,
 `wrapper-extent-{preview,applied}.json` and `missing-native-entry-preview.stderr`.
 The five complete wrapper/caller bodies agree across321 bytes, with18 rejecting
@@ -3078,6 +3100,7 @@ cover default/custom temporary paths and an inner fixture project. Affected
 catalog rows were restored from their prior records through the locked owner;
 no replacement verdict was earned. Replay:
 `make test-one T=tests/test_source_fixture_writes.py`.
+
 ### Temporary layout probes conflict with unshare's private /tmp (2026-10-19)
 
 `rebrew types bind d3.animation-options ... --target Europa1400Gold_TL.exe`
@@ -3088,6 +3111,7 @@ Keep the generated source and object workdir separate; its absolute project
 header remains served by the existing project mount. Preserve the runner's
 mount restrictions. The type-probe regression checks this boundary, and the
 real replay validates sizeof 12 and offsets 0/1/2/9 in both client profiles.
+
 ### Paging property model accepted non-API numeric syntax (2026-10-19)
 
 The full suite found `raw='1\x85'`: Python `int` accepts the C1 whitespace,
@@ -3649,8 +3673,7 @@ residual.
 
 Proposed: accept `--size` on `rebrew diff` (same meaning as on `rebrew test`), and warn
 when the stored size differs from the inventory extent so the stderr message names which
-extent was compared. `rebrew test` already has both behaviours, so this is parity rather
-than new semantics.
+extent was compared. `rebrew test` already accepts `--size`.
 
 ## `data layout converge` can overshoot the byte match on a second cycle (2026-10-28)
 
@@ -4072,9 +4095,8 @@ Guild with `source rename g_9b0820 cut_RandomSeed --data --all-modules
 The data path now previews a guarded digest and accepts explicit
 `--include-data-row MODULE.0xVA` and `--include-scaffold FILE` selections.
 Selected scaffolds must define the old name without a new-name collision;
-their selection does not assert ownership. This is implemented in the
-checkout and is not yet in Guild's installed release. Focused tests pass;
-the final full-suite run is in progress.
+their selection does not assert ownership. At the time of this entry, the checkout had the implementation and focused
+tests had passed. Guild's installed release predated the change.
 
 The ordinary single-definition function path also omits `input_digest` in
 some `--shared-definition` previews (for example the reviewed video helpers
@@ -4145,8 +4167,7 @@ that header, must be absent, empty, or a single identifier. `#define local
 static +` stays unbounded. Original bytes are still the digest. A prototype,
 a comment, a following bare block, a variable, a duplicate definition, or a
 broken declarator or body still produces no hash. Rebind keeps the current kind;
-this does not turn a FUNCTION row into LIBRARY. The released 6.9 wheel is
-unchanged until a release is cut from this tree.
+this does not turn a FUNCTION row into LIBRARY. The released 6.9 wheel predated this repair.
 
 Replay: `pytest tests/test_source_provenance.py::test_kr_header_macros_hash_the_definition_bytes tests/test_source_provenance.py::test_kr_hash_refuses_non_definitions tests/test_source_binding.py::test_kr_export_rebind_preview_accepts_the_named_definition tests/test_source_binding.py::test_kr_rebind_refuses_unbounded_or_mismatched_names`.
 
@@ -4367,7 +4388,7 @@ re-measures the same build; rebuild and re-run for a new fixed point".
 
 ## Scope `orphans prune` to a store, module or VA
 
-Problem: a mistaken `rebrew test <file> --va <VA> --force-status` for a VA the
+Original report: a mistaken `rebrew test <file> --va <VA> --force-status` for a VA the
 target does not define creates a metadata row bound to that file, and the only
 removal path is `orphans prune`, which acts on every orphan in every store at
 once. In guild-rebrew that is 1340 rows, and most are legitimate identity-only
@@ -4375,6 +4396,9 @@ data rows whose definitions live in generated stub files outside `src/`, so
 pruning everything would destroy them. There is no way to remove the one bogus
 function row through the locked writer, and `rebrew --help` exposes no other
 removal command.
+
+Current: `rebrew orphans drop <VA> --dry-run` previews removal for a single
+VA. Bulk prune selectors remain a separate request.
 
 Proposed capability: accept repeatable `--store`, `--module` and `--va` filters
 on `orphans list` and `orphans prune`, with the same digest-guarded
@@ -4470,13 +4494,16 @@ Replay: `rebrew diagnose gap 0x0048cdb0 --json` in guild-rebrew, against the sto
 
 ## Orphan pruning needs a selector, and test should refuse a non-entry VA
 
-Problem: `rebrew test <file> --va 0xADDR` accepts an address that is not an inventory
+Original report: `rebrew test <file> --va 0xADDR` accepts an address that is not an inventory
 entry start. It compiles, writes a row for that address, and reports a comparison whose
 window begins mid-instruction, so the numbers are meaningless. The row it writes has no
 file, symbol or name, which makes it an orphan. Removing that one row is not possible:
 `rebrew orphans prune` only has `--include-matched` and `--dry-run`, so on a project
 with a long history it would remove over thirteen hundred rows at once instead of the
 one just created.
+
+Current: `rebrew orphans drop <VA> --dry-run` previews removal for a single
+VA. The entry-start check and bulk prune selectors are separate requests.
 
 Proposed capability, in two parts. First, `rebrew test --va` should warn or refuse when
 the address is not an entry start in the configured inventory, naming the owning entry
@@ -4767,7 +4794,7 @@ rg -c '"category": "a_extent_merge_library_band"' .scratch/consolidation-2026-11
 
 Status: shipped. `rebrew build symbol-stubs --update-data-symbol NAME` (repeatable) appends a zero-init definition derived from the unique managed data row via `build_data_definition`; alias, literal, span and import rows refuse, and a name the scaffold already defines refuses ("already defined"). Preview is digest-bound (`--expected-digest` now also applies to this option); the digest covers the original bytes, specials spec, both symbol lists and the sorted (name, type, size, storage_kind) row tuples. Existing file bytes are preserved.
 
-Remaining: rows whose name collides across modules with no file distinction still refuse as ambiguous (the refusal lists candidate keys); literal rows still have no scaffold path by design; data definitions are not yet generated in the default (non-selected) `symbol-stubs` flow. Rows bound to another stub file are ignored: `--update-data-symbol` skips any row whose `file` fields resolves to a different scaffold than `--output`, while rows without a file remain candidates.
+Remaining: rows whose name collides across modules with no file distinction still refuse as ambiguous (the refusal lists candidate keys); literal rows still have no scaffold path by design; data definitions are not yet generated in the default (non-selected) `symbol-stubs` flow. Rows bound to another stub file are ignored: `--update-data-symbol` skips any row whose `file` field resolves to a different scaffold than `--output`, while rows without a file remain candidates.
 
 ### inline-strings g_ literal rows (2026-11-06)
 
@@ -4920,6 +4947,9 @@ steps in sequence (rebind, delete orphaned file, rename) for 97 Gold rows.
 
 ## import-related --va is slow for a single pair
 
+Shipped in 6.93.2: when both addresses are given, the preview sizes and reads
+only the selected donor and destination. The masked-hash pre-pass remains a proposal.
+
 `rebrew source import-related --from Europa1400Gold_TL.exe --target Europa1400Gold.exe --va
 0x... --source-va 0x... --shared --dry-run` takes 5 to 20 minutes per call on guild-rebrew
 (5,165 GoldTL and 2,180 Gold rows), because it scores the whole donor side each time; a
@@ -4928,6 +4958,9 @@ masked-byte hash of equal-size functions found 127 exact Gold/GoldTL twins in un
 pair; and an exact masked-hash pre-pass before similarity scoring.
 
 ## Per-invocation compile timeout for diagnostic test calls
+
+Shipped in 6.93.2: `rebrew test` and `rebrew verify` accept
+`--compile-timeout SECONDS` for one invocation.
 
 2026-11-12, guild-rebrew cast review: a shell/slot budget of 900 seconds does not extend the configured compiler timeout, which defaults to 60 seconds. Repeated `rebrew test src/Develop/DieGildeAddOn/game/spiel.c --target server.dll --no-promote --json` calls fail inside the experimental unshare runner after 60 seconds under host load. Final artifacts are in `.scratch/review/src-globals/batch41-80/header10.final.stderr`. The existing public `verify_entry` API accepts a config with only `compile_timeout` replaced, so the verification experiment can extend the invocation without changing shared project configuration, compiler flags, metadata, or source. Wanted: a test/verify CLI timeout option or documented per-process setting that overrides only this runtime budget, including multi-function files, without changing shared configuration. No backend defect is established by the timeout alone.
 

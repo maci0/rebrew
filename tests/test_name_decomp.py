@@ -1,4 +1,4 @@
-"""Tests for name_decomp.py — applying known struct names to decompiler output."""
+"""Tests for rebrew.c_syntax.name_decomp: applying known struct names to decompiler output."""
 
 import json
 from typing import ClassVar

@@ -1,4 +1,4 @@
-"""Tests for fixup.py — compilability fixup for raw decompiler output."""
+"""Tests for rebrew.c_syntax.fixup: compilability fixup for raw decompiler output."""
 
 from pathlib import Path
 from types import SimpleNamespace

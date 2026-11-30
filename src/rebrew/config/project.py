@@ -121,7 +121,7 @@ class ProjectConfig:
     disables shared sources.
     """
     bin_dir: Path = field(default_factory=lambda: Path())
-    module: str = ""  # prefix in /* ADDRESS: SERVER 0x... */ (default: target_name.upper())
+    module: str = ""  # Address module, derived from the target name (server.dll → SERVERDLL).
     address_comments: AddressCommentFormat = field(default_factory=AddressCommentFormat)
     r2_bogus_vas: list[int] = field(default_factory=list)  # VAs with known-bad r2 size data
     check_known_bindings: bool = False  # reject contradictory mapped native operands
@@ -147,7 +147,6 @@ class ProjectConfig:
     cflags: str = ""  # Default compiler flags (from [compiler] or per-target override)
     # True when `cflags` was EXPLICITLY present in the TOML — an empty
     # string then means "no default flags", not "fall back to /O2 /Gd".
-    # (`cflags = ""` silently compiled with /O2 /Gd.)
     cflags_explicit: bool = False
     cflags_presets: dict[str, str] = field(default_factory=dict)
     """Per-module compiler flag overrides (``rebrew cfg module set-cflags``).
@@ -218,23 +217,11 @@ class ProjectConfig:
     llm_api_key: str = field(default="", repr=False)
     llm_model: str = ""
     llm_max_requests: int = DEFAULT_LLM_MAX_REQUESTS
-    """``REBREW_LLM_MAX_REQUESTS`` after clamping, the process call budget.
-
-    Env-only (no ``[llm]`` counterpart).  Resolved here so ``rebrew cfg
-    effective`` reports the ceiling in force: it decides whether seeding runs
-    at all and how much it can bill, and the two knobs that say so are
-    otherwise invisible outside a debug log.
-    """
+    """Process call budget from the environment or ``[llm].max_requests``."""
     llm_max_tokens: int = DEFAULT_LLM_MAX_TOKENS
-    """``REBREW_LLM_MAX_TOKENS`` after clamping, the process token budget.
-
-    Env-only (no ``[llm]`` counterpart), and the second half of the spend
-    ceiling: ``llm_max_requests`` bounds how many times the endpoint is asked,
-    this bounds what the answers cost.  Resolved at load so ``rebrew cfg
-    effective`` reports the budget in force.
-    """
+    """Process token budget from the environment or ``[llm].max_tokens``."""
     llm_timeout: int = DEFAULT_LLM_TIMEOUT
-    """``REBREW_LLM_TIMEOUT`` after clamping, the per-request budget in seconds."""
+    """Per-request timeout in seconds from the environment or ``[llm].timeout``."""
     cache_backend: str = "diskcache"  # compile-cache store ([cache] backend)
     cache_size_limit_mib: int = 0  # compile-cache cap in MiB; 0 = built-in default
 
@@ -263,7 +250,7 @@ class ProjectConfig:
         Read from the registry spec's ``flags_style``: gcc/clang/mingw/watcom
         take dash flags and ship their own headers, MSVC profiles use
         ``/I``/``/Fo``/``/c``.  Single source of truth for compile/flag routing
-        across compiler/compile.py, diff.py, match.py, and matcher/compiler.py.
+        across compiler/compile.py, compare/diff.py, matching/, and matcher/compiler.py.
         """
         return profile_flags_style(self.compiler_profile) == "posix"
 
@@ -378,14 +365,9 @@ class ProjectConfig:
     def metadata_dir(self) -> Path:
         """Directory for function, data and source-provenance metadata.
 
-        The store sits one level above the source tree — the project root
-        when ``reversed_dir`` is ``src/<target>`` or ``src`` itself.  A
-        project that still keeps the TOMLs inside ``src/`` resolves there
-        until they move.  The search walks every ancestor up to ``root``,
-        so a project whose store sits at the root still resolves there for
-        a nested target instead of silently picking a per-target directory.
-        All metadata reads/writes must go through this property so the
-        location is centralized.
+        Use the outermost existing store from the source directory up to the
+        project root. If no store exists, use the project root when the
+        sources are below it, or derive the metadata directory from the source path.
         """
         parent = self.reversed_dir.parent
         # No store one level above the source tree: the project may still
@@ -988,7 +970,7 @@ def load_config(
     # A typo'd profile fails too: substituting msvc-6.0 would compile with the
     # wrong toolchain and let `rebrew test` demote earned STATUS.  A name is
     # valid when it is a registered toolchain (plugins add toolchains via
-    # rebrew.registry without editing config.py).  `rebrew cfg target set-compiler`
+    # rebrew.registry without editing rebrew.config).  `rebrew cfg target set-compiler`
     # edits the TOML without loading it, so a bad profile stays repairable.
     from rebrew.compiler.toolchain import TOOLCHAINS
 
@@ -1032,9 +1014,8 @@ def load_config(
     )
 
     # An explicitly empty includes/libs is valid and means "no extra dir" —
-    # needed by mingw/mingw (own headers) and by decomp.me MSVC tarballs
-    # (msvc-6.0-sp3-win32/6.6/7.0 ship Bin+Include but no Lib).  A *missing* key still
-    # falls back to the conventional default path.
+    # used by MinGW, which ships its own headers, and MSVC repacks without Lib.
+    # A missing key falls back to the conventional default path.
     def _explicit_empty(key: str) -> bool:
         raw = compiler.get(key)
         if raw is not None and not isinstance(raw, str):
@@ -1315,9 +1296,8 @@ def load_config(
         )
 
     # --- [llm] section: optional LLM-assisted GA seeding ---
-    # Documented in CONFIG.md; keys populate cfg.llm_*; env vars are the
-    # fallback when a TOML field is empty (see llm_seed.llm_config /
-    # _resolve_model).  ``match --seed-llm`` points users at ``[llm]``.
+    # Nonempty project endpoint and model values take precedence. An explicitly
+    # set environment variable takes precedence for the API key and budgets.
     llm_raw = as_table(raw.get("llm", {}), "llm")
     unknown_llm = set(llm_raw) - KNOWN_LLM_KEYS
     if unknown_llm:
@@ -1400,12 +1380,9 @@ def compiler_dir(value: Path | str | None) -> str:
     """A configured compiler directory as a flag or env value, ``""`` if unset.
 
     ``compiler.includes`` and ``compiler.libs`` may be explicitly empty
-    ("no extra dir", for a toolchain that ships its own headers), which the
-    loader stores as :class:`pathlib.Path` ``""``.  That stringifies to ``"."``,
-    so ``str(cfg.compiler_includes)`` looked like a real directory to every
-    consumer that tested it for truth: ``-I.`` on the compile line, ``INCLUDE=.``
-    for CL.EXE, a cwd bind-mount into the container, and a header count globbed
-    out of the project root.  A path with no parts carries no directory.
+    ("no extra dir"). The loader stores that as a Path with no parts. Return
+    an empty string so callers do not add the current directory as an include
+    or library path.
     """
     if value is None:
         return ""

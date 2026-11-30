@@ -624,11 +624,11 @@ app = typer.Typer(
 def main(
     sig_dir: Path | None = typer.Argument(None, help="Directory containing .sig/.pat files"),
     binary: Path | None = typer.Option(
-        None, "--binary", help="Target PE file (default: from config)"
+        None, "--binary", help="Target binary (default: from config)"
     ),
     min_size: int = typer.Option(16, "--min-size", help="Minimum function size in bytes to report"),
     va_filter: str | None = typer.Option(
-        None, "--va", help="Check a single function VA (hex) instead of the whole .text"
+        None, "--va", help="Check one function VA (hex) instead of scanning executable sections"
     ),
     show_ambiguous: bool = typer.Option(
         False,

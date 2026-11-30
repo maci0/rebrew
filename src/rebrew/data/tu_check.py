@@ -1,4 +1,4 @@
-"""check-tu-data — flag linked objects whose data breaks the MSVC6 one-TU shape.
+"""Flag linked objects whose data breaks the MSVC6 one-TU shape.
 
 MSVC 6 emits one translation unit's initialized data as its plain ``.data`` /
 ``.rdata`` contribution followed by the string-literal COMDATs it references

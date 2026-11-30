@@ -10,7 +10,7 @@ still above it, so a regression fails here and so does an improvement left off
 the list, which can only shrink.  Files opened have no floor: :data:`OPENS`
 holds each op's ceiling at this fixture, and :data:`CONNECTIONS` the SQLite
 connections each op may open (``rebrew.analyse`` keeps a project's metadata in
-SQLite).  Instructions are measured by a script outside the gate, never
+SQLite). :data:`BINDINGS` caps source binding scans. Instructions are measured by a script outside the gate, never
 asserted.
 """
 

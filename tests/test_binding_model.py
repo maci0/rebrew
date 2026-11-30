@@ -265,36 +265,6 @@ class TestAnnotationValidation:
         assert any("SOURCE" in w for w in warnings)
 
 
-# ---------------------------------------------------------------------------
-# Parser tests
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Multi-function parsing tests
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Shared helper tests
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# library_bindings_for_file
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Regression tests
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# split_address_sections
-# ---------------------------------------------------------------------------
-
-
 def test_update_annotation_key_multiple_funcs(tmp_path: Path) -> None:
     cfile = tmp_path / "test.c"
     write_source(
@@ -348,7 +318,7 @@ class TestAnnotationValidateBranches:
 
 class TestStdcallParamSizeDeclspec:
     """__declspec(...) groups contain parens — the param-list must not be
-    confused with the declspec group (np-rebrew TOOLCHAIN_BUGS naked gap)."""
+    confused with the declspec group."""
 
     def test_naked_void_is_zero(self) -> None:
         from rebrew.metadata.bindings import _calc_stdcall_param_size

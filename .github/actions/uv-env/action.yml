@@ -1,8 +1,7 @@
 name: uv environment
 description: >-
-  Pin the uv installer and Python patch, and (optionally) clone the sibling
-  resembl path dependency that every `uv sync` needs. Single source of truth
-  for the pins both workflows share.
+  Pin uv and Python for both workflows. Clone the sibling Resembl checkout
+  when the job needs it.
 
 # Keep RESEMBL_REF in step with the `resembl` version recorded in uv.lock, and
 # UV_VERSION / python-version with the Makefile (`make setup`) and
@@ -52,12 +51,10 @@ inputs:
 runs:
   using: composite
   steps:
-    # [tool.uv.sources] resolves `resembl` from ../resembl, so every uv sync
-    # needs the sibling present even when the `similarity` group is not
-    # installed.  actions/checkout refuses to write outside the workspace, so
-    # clone into the parent directory instead — the same layout a developer's
-    # checkout has.  The script retries on network flake and passes the token
-    # as a git http header (never on argv or in the remote URL).
+    # The locked project sync resolves Resembl from ../resembl even when it
+    # does not install the similarity group. The helper clones outside the
+    # workspace, retries transient failures, and keeps the token out of argv
+    # and the remote URL.
     - name: Check out sibling resembl (path dependency of the `similarity` group)
       if: inputs.clone-resembl == 'true'
       shell: bash

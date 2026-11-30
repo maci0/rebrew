@@ -206,7 +206,7 @@ def test_generate_flag_combinations_full_axes() -> None:
 
 
 # -------------------------
-# Checkpoint tests
+# diff_functions tests
 # -------------------------
 
 
@@ -358,7 +358,7 @@ class TestDiffFunctionsEdges:
         mask = _build_invalid_reloc_mask(b"abcd", [100])
         assert mask == [False, False, False, False]
 
-        # Partial overlap at the tail: offset 2 in a 5-byte buffer marks 2-5.
+        # Partial overlap at the tail: offset 2 in a five-byte buffer marks offsets 2 through 4.
         mask = _build_invalid_reloc_mask(b"abcde", [2])
         assert mask == [False, False, True, True, True]
 

@@ -103,7 +103,7 @@ class TestStaleSizeNote:
 
 class TestGenerateDiffCommand:
     def test_basic(self) -> None:
-        # rebrew diff takes no --symbol/--cflags; it reads them from the file's marker.
+        # rebrew diff takes no --symbol/--cflags; it resolves them from source bindings and metadata.
         assert generate_diff_command("src/game_func.c") == "rebrew diff src/game_func.c"
 
 
@@ -240,7 +240,7 @@ class TestListUncovered:
 
 
 class TestGenerateSkeletonModules:
-    """Verify generate_skeleton and generate_skeleton use library_modules."""
+    """Verify generate_skeleton uses library_modules."""
 
     def _make_cfg(self, **overrides: Any) -> ProjectConfig:
         defaults: dict[str, Any] = {
@@ -771,7 +771,7 @@ class TestSkeletonDryRun:
 
 
 class TestDecompBody:
-    """K2: skeleton --decomp-body writes decompiled C as the function body."""
+    """``rebrew skeleton --decomp-body`` writes decompiled C as the function body."""
 
     def _cfg(self, tmp_path: Path) -> SimpleNamespace:
         return SimpleNamespace(

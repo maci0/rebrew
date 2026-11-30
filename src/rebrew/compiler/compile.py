@@ -1,11 +1,10 @@
 """Unified compilation helper for rebrew.
 
-Provides a single, consistent interface for compiling C source to .obj files
-through the configured toolchain (its docker image — the runtime, be it
-wine, DOSBox or a native Linux binary, lives inside that image). All tools
-(rebrew test, rebrew match run, rebrew
-verify) use these functions instead of building compile commands
-independently.
+The configured backend compiles C source to an object. Image-backed profiles
+run through Docker, Podman, or experimental unshare, or through a configured
+remote service. Image-less plugin toolchains can run vendored native binaries.
+Commands such as ``rebrew test``, ``rebrew match run`` and ``rebrew verify``
+share this interface.
 
 Architecture
 ~~~~~~~~~~~~
@@ -17,9 +16,8 @@ Entry points in order of abstraction:
     (empty host command; the image is the compiler).
 
 ``compile_to_obj(cfg, source_path, cflags, workdir)``
-    Mid-level - compiles a source file inside the toolchain's docker image
-    (or as a host binary for image-less plugin toolchains) and produces a ``.obj`` file.
-    Returns ``(obj_path, error_msg)``.
+    Compile a source file through the configured backend and return
+    ``(obj_path, error_msg)``.
 
 ``compile_and_compare(cfg, source_path, symbol, target_bytes, cflags)``
     High-level - compile, extract symbol bytes, compare to *target_bytes*,
@@ -233,14 +231,9 @@ def _is_compiler_error_line(line: str) -> bool:
 def _compiler_error_excerpt(err: str, limit: int = 200) -> str:
     """Wine-stripped compiler diagnostic, capped at *limit* characters.
 
-    A head slice let a leading ``wine:`` prefix notice fill the budget, so
-    ``rebrew test`` reported ``error: /nologo: link`` and dropped
-    ``er input file not found``. A raw tail slice then started mid-line
-    (``file or directory``) once gcc complained about every MSVC flag.
-    Keeping only ``error:`` lines then dropped MSVC ``error C2065`` once
-    later ``warning C4101`` lines filled the budget. Keep complete error
-    lines (``error:``, ``error C``, ``fatal error``), and the last ones
-    that fit.
+    Prefer the last complete compiler error lines that fit, including MSVC
+    ``error C####``, so Wine notices and trailing warnings leave room for the
+    diagnostic. A raw tail slice can start in the middle of a line.
     """
     text = filter_wine_stderr(err)
     if not text:
@@ -505,10 +498,8 @@ def _merged_include_tokens(flags: list[str]) -> Iterator[str]:
     ``("/I", "../Units")`` becomes ``"/I../Units"``; every other flag passes
     through unchanged.  A lone trailing ``/I`` stays a separate token, and a
     following token starting with ``-`` is another flag rather than a path, so
-    a bare ``/I`` consumes only a path token.  That differs from the old
-    ``len(nxt) <= 4`` heuristic, which read ``/opt``, ``/usr`` and ``/tmp`` as
-    flags, so a header reached only through ``/I /opt`` was never fingerprinted
-    (a stale cache hit after editing it).
+    a bare ``/I`` consumes only a path token. Short absolute paths such as
+    ``/opt`` qualify and their headers must participate in the cache key.
     """
     i = 0
     while i < len(flags):
@@ -663,11 +654,8 @@ def _docker_include_rewrite(
 # while building cache keys; the eviction path is a multi-step mutation.
 # A missing or unreadable binary is not stored: that is not an identity.
 #
-# Keyed by the resolved path, not the binary's basename.  Two plugin
-# toolchains can both be named ``cc`` and resolve to different files; a
-# name-only slot served the first file's digest for the second, and the
-# compile cache then stored the second compiler's objects under the first
-# compiler's id.
+# Key by resolved path so binaries with the same basename in different
+# toolchain trees keep distinct cache identities.
 _native_binary_cache: dict[str, tuple[str, int, int, int, int, str]] = {}
 _NATIVE_BINARY_CACHE_MAX = 32
 _NATIVE_BINARY_CACHE_LOCK = threading.Lock()
@@ -688,11 +676,8 @@ def _native_toolchain_id(spec: ToolchainSpec) -> str | None:
     upgrade invalidates without a full restart.
     """
     name = spec.binary
-    # Resolve the binary the runner will actually execute, in the same
-    # order as toolchain._resolve_binary: the VENDORED tree first, then
-    # PATH.  Hashing only `shutil.which` misses a spec whose binary
-    # resolves out of a vendored tree, so replacing that tree kept
-    # serving objects built by the old compiler.
+    # Prefer the vendored compiler, the only path the native runner accepts.
+    # This identity helper can also fingerprint a PATH hit.
     from rebrew.compiler.toolchain import vendored_binary
 
     resolved = vendored_binary(spec)
@@ -818,10 +803,8 @@ def recompile_url(cfg: ProjectConfig) -> str | None:
 _recompile_client_lock = threading.Lock()
 #: One pooled client per request timeout, in LRU order.
 _recompile_clients: dict[float, Any] = {}
-#: Cap on live clients.  One per distinct timeout was treated as self-bounding,
-#: but the timeout is a project config value, so a long-lived process walking
-#: many project roots grew one keep-alive connection pool per root, which is
-#: the socket exhaustion this map exists to prevent.
+#: Cap live clients so a process that visits many configured timeouts does
+#: not retain a keep-alive pool for each one indefinitely.
 _RECOMPILE_CLIENTS_MAX = 4
 #: Requests currently running per pooled client, keyed by ``id(client)``.
 #: An evicted client cannot be closed while a thread is mid-request on it, so
@@ -1185,7 +1168,7 @@ def local_include_order(
     compiler run in the source's directory searches it; the configured
     ``[compiler] includes`` directory comes last unless the toolchain image
     already carries it.  :func:`remote_include_bundle`, the compile cache key and
-    ``verify_hash.entry_headers_fp`` keep the same order.
+    ``rebrew.verify.hash.entry_headers_fp`` keep the same order.
     """
     lead = [str(src_parent), *(d for d in extra_include_dirs or [] if d)]
     inc_path = compiler_dir(getattr(cfg, "compiler_includes", None))
@@ -1725,11 +1708,10 @@ def publish_obj_cache(
 ) -> None:
     """Store *obj_bytes* under *key* only when *fresh_key* is still *key*.
 
-    The key is computed before the compiler runs.  Header stats are part of
-    it and the compiler reads those headers live, so a header saved during
-    the run produces an object the original key does not name.  Publishing
-    that object would make a later lookup of the old key serve it.  Callers
-    recompute the key after the compiler returns and pass it as *fresh_key*.
+    The key is computed before the compiler runs. It hashes header contents
+    and uses file stats to revalidate cached reads. The compiler opens
+    headers live, so a header edit during compilation can invalidate the
+    original key. Publish only after recomputing the key.
     """
     if fresh_key != key:
         return

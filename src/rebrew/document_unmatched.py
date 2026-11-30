@@ -10,9 +10,8 @@ Already-documented functions are left untouched: a VA is considered
 documented when a ``fcn_<va>.c`` file exists in the reversed dir or any
 source file carries a FUNCTION/STUB binding for it (covers renamed files).
 
-Shared logic lives in ``rebrew.intake.classify_all`` / ``blocker_reason``
-(the canonical writers) — this command only decides *which* VAs are
-unmatched and feeds them in.
+This command selects unmatched addresses. ``rebrew.intake.classify_all``
+writes their stubs and metadata using text from ``blocker_reason``.
 """
 
 from __future__ import annotations
@@ -87,10 +86,7 @@ def main(
     backfill_blockers: bool = typer.Option(
         False,
         "--backfill-blockers",
-        help="Write a BLOCKER for every existing STUB function that lacks one "
-        "(the lint W005 class: stubs documented before document-unmatched "
-        "existed), and record available SIZE metadata so the stub stays "
-        "testable",
+        help="Backfill missing STUB blockers (lint W005) and record available function sizes",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

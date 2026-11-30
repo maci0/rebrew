@@ -19,12 +19,11 @@ is allowed because it loads nothing at runtime.
 **A subpackage reaches outward only through its declared externals.**  Every
 ``src/rebrew/<package>/AGENTS.md`` states the externals that package may
 import, and that line is what keeps ``matcher/`` from becoming a peer of the
-CLI it drives.  Nothing read the line, so it drifted silently while the other
-two rules kept passing.  The list below is transcribed from those nine files;
+CLI it drives. The allowlists below come from those files.
 ``tests/test_check_layering.py`` fails when a name in the tool is no longer
-documented, so the two cannot diverge quietly.  Unlike the other rules this
-one reads *every* import, not just the module-scope ones: the catalog's
-deliberate deferred ``binary_loader`` import is still an edge.  A
+documented, so the two cannot diverge quietly. This rule counts imports
+inside TYPE_CHECKING blocks as well as runtime imports. The catalog's
+deliberate deferred ``formats.binary_loader`` import is still an edge.  A
 ``__getattr__`` loader that names its target as a string is not seen; the
 packages that have one list their own submodule in the entry below.
 
@@ -32,16 +31,13 @@ packages that have one list their own submodule in the entry below.
 defines ``main_entry`` is a command, and a module that does neither is a
 library.  A library reaching into a command inherits that command's console
 surface, so the logic the two share belongs in a module the command imports
-rather than the other way round: ``coverage_toml`` reads the normalizers from
-``coverage_db`` and never from ``build_db``, which is now only the command.  A
+rather than the other way round: ``coverage.toml`` reads the normalizers from
+``coverage.db`` and never from ``coverage.build_db``, which implements the command.  A
 command is detected from the tree (a ``main_entry`` or an ``app = typer.Typer``
 assignment). This rule reads every import that runs, function bodies
 included, and skips ``if TYPE_CHECKING:`` blocks: ``errors`` re-exports the
 command modules' exception types for a type checker, which loads nothing.
-``DEFERRED_LIBRARY_COMMAND_EDGES`` is the ratchet for this rule: it is empty
-because the analysis ``match_ga`` and ``match_run`` need now lives in
-``rebrew.compare.near_analysis``, a library the command also imports.  Adding an entry
-back is a regression, not an exemption.
+``DEFERRED_LIBRARY_COMMAND_EDGES`` is empty. A new entry is a regression.
 
 Run from the repo root::
 
@@ -941,28 +937,33 @@ def _is_declared_external(package: str, target: str) -> bool:
     return any(target == name or target.startswith(name + ".") for name in allowed)
 
 
+def _statement_nodes(tree: ast.Module) -> Iterator[ast.AST]:
+    """Walk statement suites, including exception handlers and match cases."""
+    pending: list[ast.AST] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        yield node
+        for field in ("body", "orelse", "finalbody", "handlers", "cases"):
+            pending.extend(getattr(node, field, ()))
+
+
 def _package_externals(
     module: str,
-    path: Path,
     is_package: bool,
     known: set[str],
-    *,
-    tree: ast.Module | None = None,
+    tree: ast.Module,
 ) -> list[Violation]:
     """Imports that leave *module*'s subpackage for something it did not declare.
 
-    Unlike the other two rules this reads every import in the file, lazy ones
-    included: a function-body import is a coupling edge too, and catalog's
-    ``binary_loader`` edge is deliberately lazy.  Imports of the package's own
+    This reads every import in the file, including lazy imports. For example, catalog's
+    ``formats.binary_loader`` edge is deliberately lazy.  Imports of the package's own
     modules are the package's business, not an outward reach.
     """
     package = _owning_package(module)
     if package is None or package not in PACKAGE_EXTERNALS:
         return []
-    if tree is None:
-        tree = ast.parse(path.read_bytes(), filename=str(path))
     violations: list[Violation] = []
-    for node in ast.walk(tree):
+    for node in _statement_nodes(tree):
         if not isinstance(node, (ast.Import, ast.ImportFrom)):
             continue
         for target in _rebrew_targets(module, is_package, node, known):
@@ -1009,13 +1010,8 @@ def _all_runtime_imports(tree: ast.Module) -> Iterator[ast.Import | ast.ImportFr
 
 
 def _is_command_module(tree: ast.Module) -> bool:
-    """Whether *tree* builds a command: a ``main_entry`` or a ``typer.Typer`` app.
-
-    Derived from the tree rather than listed, so registering a console script
-    or a ``builtins`` plugin is what makes a module a command, not a second
-    inventory that can drift from ``pyproject.toml``.
-    """
-    for node in ast.walk(tree):
+    """Whether *tree* defines ``main_entry`` or assigns a ``typer.Typer`` app."""
+    for node in _statement_nodes(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "main_entry":
             return True
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
@@ -1031,45 +1027,8 @@ def _is_command_module(tree: ast.Module) -> bool:
 
 #: Library modules reaching a command for a name the command does not own, one
 #: edge each, named so the debt is visible rather than implied by a wildcard.
-#: Empty: the last two edges, ``match_ga`` and ``match_run`` reaching into
-#: ``near_diag`` for ``analyze`` and ``MUTATION_SUGGESTIONS``, were removed by
-#: splitting the analysis into :mod:`rebrew.compare.near_analysis`, which the GA now
-#: imports as a library.  A new edge here is a violation, not a new exemption.
+#: Empty. Adding an edge here would mask a layering violation.
 DEFERRED_LIBRARY_COMMAND_EDGES: frozenset[tuple[str, str]] = frozenset()
-
-
-def _library_imports_command(
-    module: str,
-    path: Path,
-    is_package: bool,
-    known: set[str],
-    commands: set[str],
-    *,
-    tree: ast.Module | None = None,
-) -> list[Violation]:
-    """Imports from a module with no command of its own into one that has one.
-
-    Every import counts, lazy ones included, for the reason
-    :func:`_package_externals` gives.  A library that reaches into a command
-    inherits that command's console-script surface, so the shared logic has to
-    live somewhere the command can import rather than the other way round; that
-    is why ``coverage_toml`` reads ``coverage_db`` and not ``build_db``.
-    """
-    if module in commands:
-        return []
-    if tree is None:
-        tree = ast.parse(path.read_bytes(), filename=str(path))
-    violations: list[Violation] = []
-    for node in _all_runtime_imports(tree):
-        if not isinstance(node, (ast.Import, ast.ImportFrom)):
-            continue
-        for target in _rebrew_targets(module, is_package, node, known):
-            if target not in commands or target == module:
-                continue
-            if (module, target) in DEFERRED_LIBRARY_COMMAND_EDGES:
-                continue
-            violations.append(Violation(module, "library imports a command", target, node.lineno))
-    return violations
 
 
 #: Command-handler submodules split out of :mod:`rebrew.ops` (a command).
@@ -1089,21 +1048,23 @@ def check_layering(root: str) -> list[Violation]:
     modules = list(_walk_modules(root))
     known = {name for name, _, _ in modules}
     commands = set()
-    trees: dict[str, ast.Module] = {}
-    for module, path, _ in modules:
+    violations: list[Violation] = []
+    library_edges: list[Violation] = []
+    for module, path, is_package in modules:
         try:
-            tree = ast.parse(path.read_bytes(), filename=str(path))
+            parsed = ast.parse(path.read_bytes(), filename=str(path))
         except SyntaxError:
             continue
-        trees[module] = tree
-        if _is_command_module(tree) or module in COMMAND_DISPATCH_MODULES:
+        if _is_command_module(parsed) or module in COMMAND_DISPATCH_MODULES:
             commands.add(module)
-
-    violations: list[Violation] = []
-    for module, path, is_package in modules:
-        parsed = trees.get(module)
-        if parsed is None:
-            continue
+        else:
+            # Collect edges now and filter against the complete command set below.
+            for node in _all_runtime_imports(parsed):
+                for target in _rebrew_targets(module, is_package, node, known):
+                    if target != module and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES:
+                        library_edges.append(
+                            Violation(module, "library imports a command", target, node.lineno)
+                        )
         is_leaf = module in LEAF_MODULES
         for node in _module_scope_imports(parsed):
             for target in _rebrew_targets(module, is_package, node, known):
@@ -1115,10 +1076,8 @@ def check_layering(root: str) -> list[Violation]:
                     violations.append(
                         Violation(module, "composition-layer import", target, node.lineno)
                     )
-        violations.extend(_package_externals(module, path, is_package, known, tree=parsed))
-        violations.extend(
-            _library_imports_command(module, path, is_package, known, commands, tree=parsed)
-        )
+        violations.extend(_package_externals(module, is_package, known, parsed))
+    violations.extend(edge for edge in library_edges if edge.target in commands)
     return sorted(violations, key=lambda v: (v.module, v.line, v.target))
 
 

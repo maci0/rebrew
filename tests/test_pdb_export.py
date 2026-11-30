@@ -1,4 +1,4 @@
-"""Tests for pdb_export.py: synthetic PDB written through `rebrew export pdb`."""
+"""Tests for rebrew.binary.pdb_export: synthetic PDB written through `rebrew export pdb`."""
 
 from __future__ import annotations
 

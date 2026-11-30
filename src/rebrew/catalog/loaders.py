@@ -29,20 +29,11 @@ lazy from rebrew.utils import parse_int_literal, preset_module_key, read_json_te
 # ---------------------------------------------------------------------------
 
 
-# Decoded structure-JSON payloads, keyed by path.  The file is multi-MB on a
-# real target and several commands (source import-related, binsync overlay,
-# similarity) build a registry more than once per run, so the read + ``json.loads``
-# is repeated for identical bytes.  Value is ``(mtime_size_fp, cost, data)``; a
-# rewrite replaces the same slot instead of orphaning a key per edit.  Callers
-# get fresh ``FunctionEntry`` objects, so nothing here is mutable-shared.
-#
-# The bound is on retained source CHARACTERS, not entries: one decoded
-# inventory is a multi-MB list of dicts costing several times its text as
-# Python objects, so an entry cap made the real limit the heap — a
-# multi-target session retaining 32 of them.  Same discipline as
-# ``verify_hash._SOURCE_MEMO`` and ``data_layout._OBJDUMP_CACHE``.  One
-# inventory larger than the budget still stays (its replacement is what the
-# caller is about to parse anyway); it is evicted by the next store.
+# Cache decoded structure JSON by path and its mtime, ctime, size and inode.
+# A new revision replaces the same slot. Callers get fresh FunctionEntry
+# objects. Bound retained source characters since decoded inventories can be
+# several times larger than the original text. Keep one oversized entry until
+# the next store.
 _structure_json_cache: dict[str, tuple[str, int, list[Any]]] = {}
 _STRUCTURE_JSON_CACHE_MAX_CHARS = 32 * 1024 * 1024
 _structure_json_chars = 0
@@ -174,10 +165,8 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
 # ---------------------------------------------------------------------------
 
 # Path-keyed cache of discovery inventories (multiple projects per process).
-# Value is ``(mtime_size_fp, funcs)`` so a rewrite replaces the same slot
-# instead of orphaning a new ``path:mtime`` key on every edit (unbounded growth).
-# Fingerprint includes size: same-ns rewrites (``cp -p``, coarse filesystems)
-# must not keep serving the previous inventory.
+# Each path holds its current value and a fingerprint of mtime, ctime, size
+# and inode. Later revisions replace the same slot.
 # Guarded: eviction is a multi-step next(iter)+del on a shared dict; concurrent
 # catalog/verify callers must not race the check-then-act.
 _function_list_cache: dict[str, tuple[str, tuple[dict[str, Any], ...]]] = {}
@@ -209,11 +198,10 @@ def _inventory_fingerprint(path: str) -> str:
 def cached_function_list(cfg: ProjectConfig) -> tuple[dict[str, Any], ...]:
     """Discovery inventory as ``({va, size, name}, ...)``, once per path.
 
-    Reads ``function_structure.json`` next to the target (written by
-    ``rebrew intake``/``discover`` or a Ghidra export) — the former
-    ``functions.txt`` list is gone.  Returns ``()`` when unset, missing,
-    or corrupt.  Corruption is logged at WARNING — callers that must not
-    treat a corrupt inventory as empty (e.g. orphan pruning) should call
+    Reads ``function_structure.json`` next to the target (from
+    ``rebrew intake``, ``rebrew binary functions`` or Ghidra). Returns ``()`` when
+    unset, missing or corrupt. Corruption is logged at WARNING. Callers that
+    cannot treat a corrupt inventory as empty (e.g. orphan pruning) should call
     :func:`load_function_structure` and fail closed instead.
 
     The tuple and its dicts are the cached objects. A hit returns them
@@ -303,9 +291,8 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
             vas = frozenset(va for f in list_cached[1] if isinstance((va := f.get("va")), int))
             _function_vas_cache[path] = (fp, vas)
             return vas
-    # Derive from the list the loader returns, not a re-read of the cache: a
-    # concurrent rewrite between the stat above and the reload changes the
-    # fingerprint, and a re-read keyed on the stale one returned an empty set.
+    # Derive from the returned list. A concurrent rewrite can change the
+    # fingerprint between the initial stat and the reload.
     funcs = cached_function_list(cfg)
     return frozenset(va for f in funcs if isinstance((va := f.get("va")), int))
 

@@ -88,7 +88,7 @@ app = typer.Typer(
         "  rebrew source split src/game/funcs.c\n\n"
         "  # Extract one function by VA\n"
         "  rebrew source split src/game/funcs.c --va 0x10003da0\n\n"
-        "  # Pick one of two definitions under exclusive branches\n"
+        "  # Pick the second definition when a VA has multiple candidates\n"
         "  rebrew source split src/game/funcs.c --va 0x10003da0 --occurrence 2\n\n"
         "  # Preview without writing files\n"
         "  rebrew source split src/game/funcs.c --dry-run\n\n"
@@ -164,7 +164,7 @@ def _overlaps(start: int, end: int, extents: list[tuple[int, int]]) -> bool:
 def shared_preamble(raw: bytes, spans: list[SourceSpan], extents: list[tuple[int, int]]) -> str:
     """Shared includes, macros, typedefs, and externs, in source order.
 
-    Comments attached to a function or object stay with that owner.  A
+    Comments attached to a function or object stay with that owner.
     Optional addresses move with the declaration they precede.
     """
     attached = {index for span in spans for index in span.attached}

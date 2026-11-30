@@ -1,4 +1,4 @@
-"""CLI tests for rebrew near_diag — main() with stubbed compile/extract."""
+"""CLI tests for ``rebrew diagnose near``: main() with stubbed compile/extract."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path

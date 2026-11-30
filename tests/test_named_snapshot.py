@@ -440,7 +440,7 @@ def test_published_copy_of_captured_inventory_or_binary_is_accepted(
 ) -> None:
     """A published tree may carry a byte-identical copy of the inventory or the binary.
 
-    Production security scans 1673 and 1696 failed on such a reconstruction target.
+    Production security scans failed when a reconstruction target carried these copies.
     """
     config, original = sample
     assert config.filestore is not None

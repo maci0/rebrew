@@ -55,7 +55,7 @@ def parse_imports(binary_path: Path) -> list[dict[str, Any]]:
 
     Memoized per ``(resolved path, mtime_ns, size, ino, ctime_ns)`` (bounded
     dict + lock, mirroring ``rebrew.formats.binary_loader.iat_slot_vas``): one
-    run parses the target from the report, pe_symbols, the binary gate, the
+    run parses the target from the report, the binary gate, the
     decompiler dossier and the toolchain detector, and each miss re-ran a full
     LIEF parse of the same multi-megabyte image.  A rebuild at the same path
     invalidates via mtime/size/inode, and change time catches an in-place

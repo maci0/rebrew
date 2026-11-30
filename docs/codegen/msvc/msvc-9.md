@@ -3,7 +3,7 @@
 MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 **unroll small loops** in the probe; /GS unchanged.
 
-**Profiles:** `msvc-9.0`, `msvc-9.0-sp1`; Rich builds 21022, 30729; linker
+**Profiles:** `msvc-9.0`; `msvc-9.0-sp1` is withdrawn. Rich builds 21022, 30729; linker
 9.0.
 
 ## Prologue & frame pointer
@@ -56,28 +56,25 @@ MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 
 - **None proven per version.**  Loop unrolling of the probe's shapes is
   verified in 9.0, 10.0 and 11.0 (all three `bsum`s 74–78B; `dot`
-  unrolled ×4 in 9.0+); `rol` for rotates is shared with 8.0+; /GS and
-  nops are shared with 8.0+.  No verified byte marker separates 9.0
-  from 8.0 or 10.0 (census counts identical: `lea esp,[esp]`=2,
-  `movsx`=2, `movzx`=5, same magic set).  Identity via Rich build
+  unrolled ×4 in 9.0+); the Probe2 variable-count left rotate uses `rol` as in 8.0; /GS and
+  nops are shared with 8.0+. The early census was identical for 8.0, 9.0
+  and 10.0 (`lea esp,[esp]`=2, `movsx`=2, `movzx`=5, same magic set).
+  Later probes distinguish specific shapes. Identity via Rich build
   21022/30729 + linker 9.0.
-- **Service pack:** 9.0 SP1 is codegen-identical to 9.0 RTM at `/Od`
-  (probe5).  The `/O1`/`/O2` comparison is **blocked**: the SP1
-  compiler needs `sched.dll` (C1350 "error loading dll"), and the DLL
-  was never vendored into any image; verified absent from the 9.0
-  RTM, 9.0 SP1, 10.0, 10.0 SP1 and 11.0 images (a packaging defect,
-  not a compiler behavior).  A workaround by staging `sched.dll` from
-  another image is not possible: no image has it.
+- **Service pack:** The archived VC 9.0 SP1 compiler targets Itanium
+  (COFF machine `0x0200`). The toolchain manifest withdraws the x86
+  profile until an x86 compiler archive is available. The packaged
+  x86 corpus contains no VC 9.0 SP1 rows.
 
 ## Version deltas
 
 - From VC 8.0: loop unrolling (the visible change); nop register ebx in
   `bigstack` (already observed in 8.0).
-- To VC 10.0: nothing verified in codegen (identical census).
+- To VC 10.0: the early instruction census matched; later probes show differences.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1 (11–12B callers), matching
+Small static helpers inline at /O2 and /O1, matching
 the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + promotion: verified
@@ -90,7 +87,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 - **signed-char compare against the zero register in memory**
   (`33 c0 38 44 24 04 0f 9c c0`): 8.0+ form.
 
-## Probe15: function boundaries + the 9.0 SP1 unblock: verified
+## Probe15: function boundaries and the withdrawn 9.0 SP1 workaround
 
 - **`/GS` cookie prologue**: `sub esp,0x44; mov eax,[__security_cookie];
   xor eax,esp; mov [esp+0x40],eax` (`a1 <abs> 33 c4 89 44 24 40`):
@@ -101,7 +98,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
   (5.0–7.1 load both operands; 2.0/4.x use branch + `mov eax,1`).
 - **VC 9.0 SP1: the blocker STANDS (workaround retracted)**: a
   staged `sched.dll` from the XP SP1 SDK cross-tools
-  (win2k-revival/downloads, x86) makes the SP1 cl.exe RUN, but the
+  let the SP1 compiler start, but the
   objects it emits are **IA64 machine-type** (COFF machine 0x200,
   IA64 instruction bundles; verified in the section bytes): the
   DLL is the wrong build and the "compile" never produced x86 code.
@@ -109,7 +106,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
   x86 symbols, so the earlier "byte-identical to RTM on 54 probe
   functions" comparison was against empty parses and is **retracted**.
   The 9.0 SP1 `/O1`/`/O2` codegen comparison remains **unverified /
-  blocked** until a genuine VS2008-SP1 x86 `sched.dll` is available;
+  blocked** until an x86 VS2008 SP1 compiler archive is available;
   the RTM-vs-SP1 relationship for 9.0 is NOT part of the verified SP
   record.
 
@@ -124,16 +121,14 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe17 allocator/conventions**: `-1` register form; **address-taken params force FOUR callee-saves (ebx/ebp/esi/edi)**; the most aggressive of any version.  See RULES.md B7.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (9.0)**: C24 `sete`+`neg` with memory compare; signed/unsigned `-1` compares verified; 36B memset unrolled stores + GS cookie from 10.0.  (9.0 SP1 remains blocked; sched.dll.)  See RULES.md C24/C25/E14/J4.
+- **Probe22 (9.0)**: C24 `sete`+`neg` with memory compare; signed/unsigned `-1` compares verified; 36B memset unrolled stores + GS cookie from 10.0.  (9.0 SP1 is withdrawn.)  See RULES.md C24/C25/E14/J4.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (9.0)**: mirrors 8.0 (memory compares, fcomip); SIB index loops; SP1 remains blocked (sched.dll).  See RULES.md F21/F22/J4.
+- **Probe23 (9.0)**: mirrors 8.0 (memory compares, fcomip); SIB index loops; SP1 is withdrawn.  See RULES.md F21/F22/J4.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
@@ -160,23 +155,23 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe28 (9.0)**: **short return becomes `mov eax,N` (no truncation; the 9.0+ width marker)**; memory compares; SP1 remains blocked.  See RULES.md C34/J4.
 
-
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:9.0-win32` (`msvc900_{O1,O2}.obj`);
-smoke `msvc-9.0/t.obj`.  `/GS` + unrolling reproduced at /O2.
 ## Probe29: round-29 era markers (9.0)
 
 - **9.0 opens the full-movzx combine era** (E25): `ld24_combine` uses
   a full `movzx` chain (`0f b6 41 02 0f b6 51 01 0f b6 09`) vs the
   partial 7.0-8.0 form; `fp_f2d` (double→float) gains the
   `fld; fstp dword; fld dword` roundtrip (10.0-family).  Shares the
-  8.0 %10 magic, fldz jne fpcmp and memory-add fastcall.  (9.0 sp1
-  remains unbuildable; the image lacks `sched.dll`, C1350; recorded
-  skip, corpus never had 9.0-sp1 rows.)  See RULES.md.
+  8.0 %10 magic, fldz jne fpcmp and memory-add fastcall.  The x86 corpus contains no 9.0 SP1 rows.  See RULES.md.
+
 ## Probe30: round-30 era markers (9.0)
 
 - **9.0 shares the 8.0 lines** (% magic, movzx bitfield, memory-add
   64-bit, sub-chain switch, `a*5` still __allmul; the inline shld
-  comes at 10.0, H6).  (9.0 sp1 remains unbuildable; sched.dll,
-  recorded skip.)  See RULES.md.
+  comes at 10.0, H6).  The 9.0 SP1 profile remains withdrawn.  See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:9.0-win32` (`msvc900_{O1,O2}.obj`);
+smoke `msvc-9.0/t.obj`.  `/GS` + unrolling reproduced at /O2.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

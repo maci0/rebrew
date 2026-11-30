@@ -34,7 +34,6 @@ Manual inspection and linkage tools outside the main reverse loop. Run
 | `rebrew binsync pull` | Pull Git state and reconcile its fields. Preview with `--dry-run`. |
 | `rebrew binsync export` | Export local state; Git actions are opt-in. |
 | `rebrew binsync import` | Reconcile local state without pulling Git. |
-| `rebrew dev refactor` | Analyze the rebrew source tree and suggest contributor refactoring opportunities. |
 | `rebrew recommend` | Deterministic advice lanes (TU layout, hygiene, next action); `--apply` fixes safe lanes. |
 | `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
 | `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c; default kuna). |
@@ -53,16 +52,11 @@ Manual inspection and linkage tools outside the main reverse loop. Run
 | `rebrew source import-splat` | Seed a project from a splat YAML config (names, layout, and dedicated metadata); dry run unless `--apply`. |
 | `rebrew binary resource compare/extract` | Byte-compare two PE `.rsrc` sections (`compare` exits 1 on drift) or dump the raw bytes. |
 
-
 ## Compile a library function from project sources
 
-`rebrew library bind-source VA SOURCE --symbol NATIVE_SYMBOL --dry-run`
-previews binding an identified library declaration to a project translation
-unit, which makes the provider built from source. Remove `--dry-run` to accept
-the identity through the locked writer, then verify the function normally. A
-unique member of a configured external archive is the statically linked
-provider. Origin and provider stay separate; a declaration with neither stays
-unresolved.
+See [library origin and provider](verify-and-progress.md#library-origin-and-the-build-provider)
+for the provider rules and binding command. Preview with `--dry-run`, apply the
+reviewed binding, then verify the function.
 
 ## Reproduce a vendored library tree
 

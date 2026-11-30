@@ -1004,7 +1004,7 @@ class TestIncludePathResolution:
 class TestHeaderDependencyHash:
     """Per-source #include-closure fingerprints (paper-driven precision).
 
-    The v4 key tracks each translation unit's *reached* headers instead of a
+    The key tracks each translation unit's *reached* headers instead of a
     whole-directory fingerprint: editing a header invalidates exactly the
     entries that include it, and an edit to an unreached header is a hit.
     """

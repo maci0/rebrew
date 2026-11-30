@@ -238,7 +238,7 @@ def test_init_signatures_copies_two_files_of_one_name(
 def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Against a real recondb 2.0.0 tree: every indexed file is found, and the files a
+    """Against a real recondb checkout: every indexed file is found, and the files a
     scan selects for x86 are the ones the index lists as x86 or unknown."""
     import json
 

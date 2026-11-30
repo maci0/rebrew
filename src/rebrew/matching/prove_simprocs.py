@@ -31,9 +31,9 @@ def _copy_length_or_none(solver: Any, n: Any) -> int | None:
     dropping the rest would prove the compared prefix (P0: claiming PROVEN for
     bytes that differ past the cap is unsound).  Otherwise returns the length
     the SimProc may copy, at most ``_MEMCPY_MAX_LEN``: a concrete length at or
-    below the cap is honoured exactly, and a solver-bounded symbolic length is
-    honoured at its maximum (the bound is in the path constraints on both
-    sides, so proving the max-length copy proves every admissible length).
+    below the cap is honoured exactly. For a symbolic length within the cap,
+    the model uses the solver's maximum as a concrete length. This can write
+    bytes that a shorter admissible length would leave untouched.
     """
     from angr import claripy
 

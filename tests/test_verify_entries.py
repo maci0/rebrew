@@ -1,4 +1,4 @@
-"""Tests for verify.py prepare_entries filtering and dedup."""
+"""Tests for rebrew.verify.cli prepare_entries filtering and dedup."""
 
 from types import SimpleNamespace
 lazy from pathlib import Path
@@ -243,7 +243,7 @@ class TestPrepareEntries:
 
 
 class TestPrepareEntriesCache:
-    """prepare_entries incremental-cache branches (769-795)."""
+    """prepare_entries incremental-cache branches."""
 
     # Source dir the cache rows are built against.  Set by ``_setup``; a test
     # that reaches ``_cache_entry`` without it raises instead of silently

@@ -1316,13 +1316,10 @@ typo_field = "oops"
             load_config(root)
 
     def test_layout_key_is_recognised(self, tmp_path: Path) -> None:
-        """`rebrew layout capture` writes it, so the loader must know it.
+        """The loader recognizes a target's reference to its layout package.
 
-        Regression: `layout` was missing from the known-target keys, so a
-        project carrying the position-alignment package warned "unrecognized
-        keys: {'layout'}" on EVERY rebrew invocation -- and an unrecognised key
-        is one a config rewriter drops.  guild-rebrew lost its whole layout
-        block that way during a `discover-functions` run.
+        Recognizing the key keeps config rewrites from dropping the
+        position-alignment package reference.
         """
         import warnings
 
@@ -2051,9 +2048,8 @@ class TestPosixStyleProfiles:
 
 
 class TestInstallToolsFallback:
-    """config resolves missing project-relative tools/ paths against the
-    rebrew install's vendored tree (fresh projects without a tools/ symlink
-    compile out of the box)."""
+    """Config resolves missing project-relative toolchain paths against the
+    source checkout's ``toolchain/`` tree."""
 
     TOML = """\
 [project]
@@ -2534,7 +2530,7 @@ binary = "game.exe"
 
 
 class TestTargetNameValidation:
-    """A target name becomes a path component (src/<target>, db/data_<target>.json)."""
+    """Target names appear in source paths and portable coverage filenames."""
 
     def test_plain_names_accepted(self) -> None:
         for name in ("main", "SERVER.DLL", "client_exe", "game-1"):
@@ -2880,7 +2876,7 @@ class TestEnvKnobValidators:
         directly (``services/jobs/cmd/rebrew-jobs/main.go``) and fails
         fatally on a bad value; without these parsers a ``0.0.0.0`` bind,
         an out-of-range managed limit, or a relative binary was invisible
-        to ``rebrew config effective`` until the owner died.
+        to ``rebrew cfg effective`` until the owner died.
         """
         from rebrew.config import env_knob_errors
 

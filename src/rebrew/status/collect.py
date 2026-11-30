@@ -716,7 +716,7 @@ def _count_gap(chunk: bytes, padding: int, unattributed: int) -> tuple[int, int]
     Recognize fill at the edges; zero operands inside unknown code are not
     alignment. ``bytes.strip`` scans in C.
     """
-    # ponytail: edge-fill heuristic; decode gaps if precise attribution is needed.
+    # shortcut: edge-fill heuristic; decode gaps if precise attribution is needed.
     fill = len(chunk) - len(chunk.strip(_PADDING_BYTES))
     return padding + fill, unattributed + (len(chunk) - fill)
 
@@ -1115,10 +1115,7 @@ def collect_status(
         arch=cfg.arch,
     )
 
-    # One traversal of the reversed tree serves every consumer below
-    # (`load_data`'s source and library-header passes, the file count, and the
-    # inline-metadata census).  Each of those is a whole-tree walk on its own,
-    # and a project's tree holds one directory read per subdirectory per walk.
+    # Reuse the reversed-tree walk for source counts and source and library bindings.
     if tree is None:
         tree = scan_files(cfg.reversed_dir)
 

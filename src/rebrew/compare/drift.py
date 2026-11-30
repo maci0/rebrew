@@ -1,10 +1,9 @@
 """Localise byte drift between compiled and reference code from branch targets.
 
-A jump whose *encoding* matches the reference but whose *target* differs is not
-a defect -- it is a measurement.  The difference between the two targets is
-exactly the byte drift accumulated between the jump and its target, so every
-such pair yields a window ``[lo, hi)`` carrying a signed byte count, obtained
-without disassembling the window's contents at all.
+A pair of branches at the same offset and with the same encoded length
+measures byte drift when their targets differ. Each pair gives a window
+``[lo, hi)`` with the signed byte difference, without decoding the contents
+of that window to compute the difference.
 
 Two refinements make this worth having as a command rather than a one-off
 script, both learned from real misreadings:
@@ -131,9 +130,9 @@ def drift_windows(ref_code: bytes, our_code: bytes, md: Any) -> list[DriftWindow
     """Measure drift windows between reference and compiled code.
 
     A branch contributes a window only when it appears at the same offset in
-    both streams *with the same encoded size* and a differing target.  Equal
-    encoding is what makes the target difference attributable to the span
-    rather than to the branch itself.
+    both streams with the same encoded length and a different target.
+    Matching lengths let the target difference measure drift between the
+    branch and its destination.
 
     Returns windows sorted by start offset, then by width.
     """

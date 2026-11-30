@@ -117,10 +117,8 @@ names, labels, structs, prototypes, and comments; ReVa MCP (or the
 
 ### Peer BinSync commands
 
-- `rebrew binsync export`, `rebrew binsync import`, `rebrew binsync diff`,
-  `rebrew binsync init`, `rebrew binsync overlay` and the `rebrew binsync`
-  umbrella command (`push`, `pull`, `summary`, `init`, `diff`, `overlay`)
-  share the same underlying state directory format (see PRD 09).
+The `rebrew binsync` commands share this state-directory format. See
+[PRD 09](09-binsync-full.md) for raw state exchange and Git-backed workflows.
 
 ## User Stories / Workflows
 
@@ -163,44 +161,8 @@ names, labels, structs, prototypes, and comments; ReVa MCP (or the
 
 ## CLI Surface
 
-```
-rebrew sync push [--state-dir PATH] [--dry-run] [--json] [-t TARGET]
-rebrew sync pull [--state-dir PATH]
-      --accept-binsync
-      --accept-local
-      --create-missing
-      --create-functions
-      --endpoint URL
-      --dry-run
-      --json
-  -t, --target TEXT
-rebrew sync summary [--state-dir PATH] [--json] [-t TARGET]
-rebrew sync watch [--state-dir PATH] [-t TARGET]
-rebrew sync {create-functions,bookmarks,pull-data}
-      --endpoint URL   (default http://localhost:8080/mcp/message)
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew binsync export OUTDIR
-      --module TEXT
-      --git
-      --clean
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew binsync import STATE_DIR
-      --module TEXT
-      --accept-binsync
-      --accept-local
-      --create-missing
-      --dry-run
-      --json
-  -t, --target TEXT
-
-rebrew binsync {init,diff,overlay,push,pull,summary}
-```
+See the current command reference for [`rebrew sync`](../CLI.md#rebrew-sync),
+[`rebrew binsync`](../CLI.md#rebrew-binsync).
 
 ## Success Metrics
 
@@ -223,8 +185,8 @@ rebrew binsync {init,diff,overlay,push,pull,summary}
   `sync pull-data` is ReVa MCP-only.
 - The MCP endpoint default is `http://localhost:8080/mcp/message` everywhere
   (code, skills, examples). Override with `--endpoint`.
-- `rebrew sync push` does not currently support pulling Ghidra *bookmarks*
-  back into source; the push direction is one-way for bookmarks.
+- `rebrew sync bookmarks` writes status bookmarks to Ghidra. Rebrew has no
+  command for importing bookmarks.
 - Conflict reporting in `sync pull` uses the same JSON schema for "Ghidra/BinSync
   has X, local has Y" entries; tooling consumers should treat it as
   schema-versioned.

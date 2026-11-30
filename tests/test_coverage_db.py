@@ -1,14 +1,7 @@
-"""Tests for the pure helpers in :mod:`rebrew.coverage.build_db`.
+"""Tests for the catalog normalizers that :mod:`rebrew.coverage.toml`
+imports from :mod:`rebrew.coverage.db`.
 
-``build_db`` no longer has a storage engine: the document writer in
-:mod:`rebrew.coverage.toml` imports every normalizer below rather than
-restating it, so these are the one implementation of "what does this catalog
-value mean".  A clamp that moves here moves for both writers or neither.
-
-The SQLite-integer bounds the clamps enforce are kept even though TOML has no
-integer width.  They are not a storage fact: the two writers have to agree on
-which catalog values are usable, and the columns these feed were sized for
-them.
+The clamps keep the retired SQLite writer's signed integer bounds.
 """
 
 import json
@@ -209,7 +202,7 @@ class TestNormalizeCellRow:
 def test_normalized_cells_are_the_documents_row_shape() -> None:
     """The helper's row and the file's cell table are one shape read both ways.
 
-    ``coverage_toml._CELL_COLUMNS`` names this tuple less its leading target,
+    ``rebrew.coverage.toml._CELL_COLUMNS`` names this tuple less its leading target,
     so a column added here without it there is the drift that module exists to
     prevent.  Pinned here because this is where the row is built.
     """

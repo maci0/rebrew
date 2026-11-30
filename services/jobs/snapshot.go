@@ -113,8 +113,6 @@ func hashWorkspace(root, stage string) (string, error) {
 		if e != nil {
 			return e
 		}
-		// Not deferred: this closure runs once per file within one walk,
-		// so defer would hold one fd per file until the walk ends.
 		before, e := f.Stat()
 		if e != nil || !os.SameFile(info, before) {
 			_ = f.Close()

@@ -1,4 +1,4 @@
-"""Tests for rebrew skeleton.py — decomp renderers, fetch_xref_context, CLI modes."""
+"""Tests for rebrew.skeleton: decomp renderers, fetch_xref_context, CLI modes."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,8 +45,7 @@ def _cfg(tmp_path: Path, **overrides: object) -> SimpleNamespace:
 
 class TestRenderersWithDecomp:
     def test_skeleton_with_decomp(self) -> None:
-        # _render_skeleton was consolidated into _render_skeleton; the
-        # origin_comment branch (always empty) is gone, todo_text is the hook.
+        # The renderer accepts additional notes through todo_text.
         out = _render_skeleton(
             xref_context="/* === Cross-references ===",
             decomp_code="undefined4 func(void) { return 0; }",

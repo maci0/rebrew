@@ -12,6 +12,7 @@ No external service.
 from __future__ import annotations
 
 lazy import math
+lazy from collections.abc import Iterator
 lazy from typing import Any
 
 import typer
@@ -91,6 +92,10 @@ def _cosine(hist_a: dict[str, int], hist_b: dict[str, int]) -> float:
             [{"histogram": hist_b, "calls": 1, "branches": 1}],
         )[0, 0]
     )
+    return _unscale_cosine(scaled)
+
+
+def _unscale_cosine(scaled: float) -> float:
     raw = scaled / 60.0
     if not math.isfinite(raw):
         return 0.0
@@ -135,7 +140,8 @@ def similarity_score(
     score ~100 against a 1000B function with the same opcode mix).  An
     explicit *size_a*/*size_b* wins; otherwise the signature's own ``size``
     (its byte length) is used, so the gate applies even when the caller has
-    no size to hand.
+    no size to hand. If either resolved size is unavailable or zero, use
+    60% histogram, 20% call count, and 20% branch count.
 
     The score keeps six decimals: callers gate on it (``--min-score``,
     ``rebrew source import-related``'s 95.0 default), and rounding to one
@@ -143,6 +149,18 @@ def similarity_score(
     """
     if sig_a is None or sig_b is None:
         return 0.0
+    return _weighted_score(
+        sig_a, sig_b, _cosine(sig_a["histogram"], sig_b["histogram"]), size_a, size_b
+    )
+
+
+def _weighted_score(
+    sig_a: dict[str, Any],
+    sig_b: dict[str, Any],
+    cosine: float,
+    size_a: int | None = None,
+    size_b: int | None = None,
+) -> float:
     # A negative size is not a byte count; treating it as unknown keeps the
     # size term off, where a negative would score outside 0-100 (min/max of
     # two opposite-signed operands is negative).
@@ -156,13 +174,30 @@ def similarity_score(
         if size_b is None and math.isfinite(sig_b.get("size") or 0)
         else (0 if size_b is None else max(0, size_b))
     )
-    hist = _cosine(sig_a["histogram"], sig_b["histogram"]) * 100.0
+    hist = cosine * 100.0
     calls = _ratio(sig_a["calls"], sig_b["calls"]) * 100.0
     branches = _ratio(sig_a["branches"], sig_b["branches"]) * 100.0
     if size_a and size_b:
         size = _ratio(size_a, size_b) * 100.0
         return round(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size, 6)
     return round(0.6 * hist + 0.2 * calls + 0.2 * branches, 6)
+
+
+def similarity_scores(query: dict[str, Any], candidates: list[dict[str, Any]]) -> Iterator[float]:
+    """Yield the scalar similarity score per candidate, computing cosines in batches of up to 256."""
+    from rebrew.binary.similarity import score_matrix
+
+    for start in range(0, len(candidates), 256):
+        batch = candidates[start : start + 256]
+        if query is None or any(sig is None for sig in batch):
+            yield from (similarity_score(query, sig) for sig in batch)
+            continue
+        scaled = score_matrix(
+            [{"histogram": query["histogram"], "calls": 0, "branches": 0}],
+            [{"histogram": sig["histogram"], "calls": 1, "branches": 1} for sig in batch],
+        )[0]
+        for sig, value in zip(batch, scaled, strict=True):
+            yield _weighted_score(query, sig, _unscale_cosine(float(value)))
 
 
 def find_similar(
@@ -241,13 +276,9 @@ def find_similar(
 
     results: list[dict[str, Any]] = []
     for (va, cand_size, name, sig), cos_scaled in zip(candidates, cos_row, strict=True):
-        raw_cos = float(cos_scaled) / 60.0
-        cos = min(1.0, max(0.0, raw_cos)) if math.isfinite(raw_cos) else 0.0
-        hist = cos * 100.0
-        calls = _ratio(query_sig["calls"], sig["calls"]) * 100.0
-        branches = _ratio(query_sig["branches"], sig["branches"]) * 100.0
-        size_term = _ratio(query_size, cand_size) * 100.0
-        score = round(0.5 * hist + 0.15 * calls + 0.15 * branches + 0.2 * size_term, 6)
+        score = _weighted_score(
+            query_sig, sig, _unscale_cosine(float(cos_scaled)), query_size, cand_size
+        )
         if score >= min_score:
             results.append({"va": f"0x{va:08x}", "size": cand_size, "name": name, "score": score})
 
@@ -350,7 +381,7 @@ app = typer.Typer(
         "  rebrew similarity function 0x10001000 --submatch --other 0x10002000\n\n"
         "  rebrew similarity function --cluster  # Groups of identical functions\n\n"
         "  rebrew similarity function 0x10001000 --json  # Machine-readable output\n\n"
-        "[dim]Scores: 0-100 blend of mnemonic histogram (50%), call count (15%), branch count (15%), size agreement (20%). Use it to find which STUBs likely share the same source and optimization approach as a solved function.[/dim]\n\n"
+        "[dim]Scores: 0-100 blend of mnemonic histogram (50%), call count (15%), branch count (15%), size agreement (20%). If either size is unavailable or zero, the first three weights are 60%, 20%, and 20%. Use it to find which STUBs likely share the same source and optimization approach as a solved function.[/dim]\n\n"
         "[bold]Similar or identical?[/bold]\n\n"
         "Ranking similarity is what this command does by default, and what the sibling `resembl` project does across a persisted corpus (MinHash + LSH, fragment queries, cross-project duplicates).  --submatch and --cluster report structure instead, and answer the two questions a resemblance score cannot: --submatch names WHERE inside two functions the common instructions are (offsets + text), --cluster names WHICH functions of one target are identical after normalization.  In-process, exact, one target, no index: for cross-project or near-duplicate work use resembl."
     ),

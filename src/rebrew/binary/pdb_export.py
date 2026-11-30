@@ -28,10 +28,9 @@ Identity comes from the first CODEVIEW debug-directory entry:
   refuses unless ``--unmatched`` is passed, which writes zero identifiers for
   tools that load a PDB on request.
 
-The PDB is assembled by ``llvm-pdbutil yaml2pdb`` from a JSON document (JSON
-is valid YAML) piped on stdin, then read back with ``llvm-pdbutil dump
--summary`` to confirm the identity landed.  No Python library writes MSF/PDB
-files, so this is the one external process; a missing tool is a hard error.
+Pass the PDB document to ``llvm-pdbutil yaml2pdb`` as JSON on stdin, then
+verify its identity with ``llvm-pdbutil dump -summary``. Both steps require
+``llvm-pdbutil`` on PATH.
 
 Usage::
 
@@ -342,9 +341,8 @@ class TypeTable:
                 return _NO_TYPE
             index = self.array_of(index, element_size)
         outer = dims[0]
-        # A negative or zero extent is not an array bound. ``known_size``
-        # is a byte count, and ``-4 % 4 == 0`` in Python, so ``int[]`` with
-        # size -4 used to emit an LF_ARRAY whose Size is -4.
+        # Check for a positive extent before divisibility. A negative size
+        # can divide evenly but cannot represent an LF_ARRAY bound.
         if (
             outer is None
             and known_size is not None

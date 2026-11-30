@@ -6,7 +6,7 @@ from typing import Any
 lazy import hashlib
 lazy import heapq
 lazy import logging
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Iterable
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.catalog import RegistryEntry
@@ -47,6 +47,8 @@ def cross_match(
     min_gap: float = 5.0,
     *,
     similarity_score_fn: Callable[[dict[str, Any], dict[str, Any]], float] | None = None,
+    similarity_scores_fn: Callable[[dict[str, Any], list[dict[str, Any]]], Iterable[float]]
+    | None = None,
 ) -> dict[int, tuple[int, float]]:
     """Map each destination function to its best source-target counterpart.
 
@@ -64,19 +66,25 @@ def cross_match(
     scores 100 (or ~99.x for reloc-only differences).  The default separates
     the two cleanly; lower it only when you know the sibling noise floor.
 
+    Provide a pairwise *similarity_score_fn* or a batch *similarity_scores_fn*.
+    The batch callback takes precedence and yields scores in source-candidate order.
+
     Returns ``{dest_va: (src_va, score)}``.
     """
-    if similarity_score_fn is None:
-        raise ValueError("similarity_score_fn is required")
+    if similarity_score_fn is None and similarity_scores_fn is None:
+        raise ValueError("similarity_score_fn or similarity_scores_fn is required")
     out: dict[int, tuple[int, float]] = {}
+    candidates = list(src_sigs.values())
     for d_va, d_sig in dest_sigs.items():
         # Only the top two scores are read, so select them instead of sorting
         # every source signature: same tie-break (descending ``(score, va)``),
         # O(S) instead of O(S log S) per destination.
-        ranked = heapq.nlargest(
-            2,
-            ((similarity_score_fn(d_sig, s_sig), s_va) for s_va, s_sig in src_sigs.items()),
-        )
+        if similarity_scores_fn is not None:
+            scores = similarity_scores_fn(d_sig, candidates)
+        else:
+            assert similarity_score_fn is not None
+            scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
+        ranked = heapq.nlargest(2, zip(scores, src_sigs, strict=True))
         if not ranked:
             continue
         best_score, best_src = ranked[0]
@@ -286,9 +294,9 @@ def import_size(dst_size: int, src_code: bytes | None) -> int:
     prefix reports a false ``EXACT MATCH``: the import succeeds, and the next
     ``rebrew verify --no-cache`` flags ``SIZE_MISMATCH`` (guild-rebrew: GOLD
     0x00449d80 claimed 23 bytes while the body is 25, carried over from
-    the superseded stub).  Never claim less than the body the matcher matched;
-    a destination that really is shorter then fails verification and the stack
-    is rolled back, which is the honest outcome.
+    the superseded stub).
+    Use at least the matched body size so verification checks the full body.
+    A copy that fails verification is reported as ``imported-unverified``.
     """
     if src_code and len(src_code) > dst_size:
         return len(src_code)
@@ -575,7 +583,7 @@ def _looks_like_prologue(code: bytes | None) -> bool:
     """Whether *code* opens with a function prologue the discoverer accepts.
 
     Mirrors the opener shapes in :func:`rebrew.binary.discover._function_start`
-    (and its ``verify._looks_like_inventory_merge`` copy) on raw bytes
+    (and its ``rebrew.verify.cli._looks_like_inventory_merge`` copy) on raw bytes
     after optional nop/int3 padding, without a loader handle.  Deliberately
     narrow: this is evidence for a secondary entry point, not a boundary
     proof, so a false positive would invent a head alias.

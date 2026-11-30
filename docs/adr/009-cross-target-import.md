@@ -8,6 +8,8 @@
   (command path `cross-import` becomes `source import-related`)
 - **Date**: 2026-08
 
+> [ADR 030](030-address-only-source.md) replaced the inline identity markers described below with dedicated metadata and optional address anchors.
+
 ## Context
 
 A single rebrew project can contain multiple targets (`[targets.*]` in

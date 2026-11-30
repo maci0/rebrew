@@ -107,8 +107,7 @@ commands that round-trip TOML.
   fingerprint (MSVC profiles); warns on 16-bit/profile and compiler-family
   mismatches.
 - Docker-backed profiles (all shipped toolchains) are written with an empty
-  `command`/`runner`: the docker image drives compilation, so `--install-wibo`
-  is ignored for them (wine/DOSBox/native runtime runs inside the image).
+  `command`/`runner`: the compiler runtime runs inside the image.
 - `--guess-compiler` auto-selects the profile from the target binary; the
   `--wizard/--no-wizard` TTY wizard prompts for anything not passed on the CLI
   (off under `--json`); `--write-completions` writes bash/zsh/fish completion
@@ -174,7 +173,7 @@ commands that round-trip TOML.
 
 ### Story 1: Fresh project, one binary
 
-1. User creates an empty directory, drops `mygame.exe` into a sibling
+1. User creates an empty directory, drops `mygame.exe` into the project's
    `original/` folder.
 2. Runs `rebrew init --target mygame --binary mygame.exe --guess-compiler`
    (or accepts the wizard's suggested profile), then builds the toolchain
@@ -206,51 +205,13 @@ commands that round-trip TOML.
 
 ## CLI Surface
 
-```
-rebrew init [OPTIONS]
-  -t, --target TEXT          Name of the initial target (default: main)
-  -b, --binary TEXT          Binary filename; an 'original/' prefix is accepted (default: program.exe)
-      --toolchain TEXT       Compiler profile to use (default: msvc-6.0)
-      --guess-compiler       Auto-select the profile from the target binary (diec → PDB → heuristics)
-      --install-wibo         Download wibo runner to tools/wibo (legacy; ignored for image-backed profiles)
-      --write-completions  Write bash/zsh/fish completion scripts into completions/
-      --link-tools-from PATH Master toolchain directory to symlink tools/<profile> from
-      --refresh-agents       Rewrite the generated scaffold from rebrew-project.toml
-      --check                Report generated-scaffold drift against packaged sources (exit 1 on drift)
-      --wizard/--no-wizard   Run the interactive onboarding wizard (TTY only, off under --json; default: wizard)
-      --dry-run              Preview changes without writing
-      --json                 Output results as JSON
+Current setup options are documented under [`rebrew init`](../CLI.md#rebrew-init),
+[`rebrew intake`](../CLI.md#rebrew-intake),
+[`rebrew doctor`](../CLI.md#rebrew-doctor),
+[`rebrew cfg`](../CLI.md#rebrew-cfg),
+[`rebrew toolchain`](../CLI.md#rebrew-toolchain).
 
-rebrew intake {binary} [OPTIONS]
-      --toolchain TEXT       Compiler profile (default: auto-detected)
-  -t, --target TEXT          Target name (default: binary stem)
-      --dry-run              Preview changes without writing
-      --json                 Output results as JSON
-
-rebrew toolchain install-wibo [--json] [--target TARGET]
-
-rebrew doctor [OPTIONS]
-  -t, --target TEXT          Target name from rebrew-project.toml (default: project default target)
-      --json                 Output results as JSON
-
-rebrew cfg target list [--json]
-rebrew cfg show [KEY] [--target TARGET] [--json]
-rebrew cfg effective [--target TARGET] [--json]
-rebrew cfg raw [--format json|toml]
-rebrew cfg path
-rebrew cfg target add NAME --binary FILE [--arch ARCH] [--format FORMAT] [--modules LIST] [--source-ext EXT] [--copy/--no-copy] [--force]
-rebrew cfg target remove NAME [--force]
-rebrew cfg set KEY VALUE [--dry-run]
-rebrew cfg module add MODULE [--target TARGET] [--dry-run]
-rebrew cfg module remove MODULE [--target TARGET] [--force]
-rebrew cfg module set-cflags MODULE FLAGS [--target TARGET] [--dry-run]
-rebrew cfg target set-compiler TARGET PROFILE
-rebrew cfg detect-crt show [--target TARGET] [--json]
-rebrew cfg detect-crt apply [--target TARGET] [--dry-run] [--json]
-```
-
-All `cfg` write commands round-trip via `tomlkit` and preserve comments and
-formatting.
+Configuration writes round-trip through `tomlkit` and preserve comments and formatting.
 
 ## Success Metrics
 
@@ -270,8 +231,7 @@ formatting.
   it cannot be customised per-project at creation time.
 - Toolchain acquisition is image-based: `rebrew toolchain build
   <profile>` builds the profile's image from the sibling recompile-toolchains
-  checkout. The legacy `--install-wibo` host runner is a no-op for image-backed
-  profiles (for image-less host-runner configurations).
+  checkout.
 - `doctor` checks FLIRT signature availability (parses every
   `.pat`/`.sig` in `flirt_sigs/`); CRT source mirror discovery lives in
   `rebrew cfg detect-crt apply`.

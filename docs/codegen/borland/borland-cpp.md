@@ -39,11 +39,12 @@ Borland C++ 5.5 (1999): the free 32-bit Windows command-line tools
 
 ## 64-bit arithmetic
 
-- **Helper calls with Borland's own names**: `call __llmul`
+- **Probe3 helper calls with Borland's own names**: `call __llmul`
   (`_i64mul`), `call __lldiv`, `call __llshl`; vs MSVC's
   `__allmul`/`__alldiv`/`__allshl`, Watcom's `__I8M`/`__I8D`/`__I8LS`
   and GCC's inline mul + `__divdi3`.  The `__ll*` symbol is a clean
-  Borland marker in objects and unstripped binaries.
+  Borland marker in objects and unstripped binaries. Probe14 inlines
+  constant shifts with `shld` or `shrd`.
 
 ## FPU
 
@@ -145,8 +146,6 @@ probe12 re-run via `rebrew/borland:5.5-win32` (`out12/bcc55*`).
 
 - **Probe17 verified-negative**: the convention markers (A5 promotion, register forms) hold for bcc32's shared conventions; no new bcc32 marker; corpus pointer.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (bcc32)**: compiles the string.h shapes (its wrapper sets INCLUDE); object folded (raw fallback; OMF resists symbol listing).  See RULES.md J3/E8.
@@ -162,33 +161,13 @@ probe12 re-run via `rebrew/borland:5.5-win32` (`out12/bcc55*`).
 - **Probe24 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
 
 
-## Probe25: Finding 44 primitives (round 22)
+## Probes 25–28: verification results
 
 - **Probe25 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-
-
-## Probe26: Finding 45 early-return placement (round 23)
-
 - **Probe26 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-
-
-## Probe27: Findings 46-50 primitives (round 24)
-
 - **Probe27 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-
-
-## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
-
 - **Probe28 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
 
-
-## Verification
-
-Probe `-O1` and `-O2` via `rebrew/borland:5.5-win32` (`probe.obj`,
-`out3/bcc55/probe3.obj`, `out3/bcc55o2/probe3.obj`); disassembly via
-objconv.  Division: real `div`/`idiv` in every function of both opt
-levels; `__llmul`/`__lldiv`/`__llshl` calls in the 64-bit functions;
-`fld tbyte` in `ldadd`; 18× `55 8b ec` frames.
 ## Probe29: round-29 markers (bcc32 5.5)
 
 - **bcc32 keeps `ebp` frames at /O2 on every new shape** (`55 8b ec …
@@ -199,6 +178,7 @@ levels; `__llmul`/`__lldiv`/`__llshl` calls in the 64-bit functions;
   ebp-framed everything is itself the bcc32 fingerprint (595 probe29
   single-toolchain byte-groups).  `fastcall4_`/`stdcall5_` frame +
   `ret N` (`c2 08 00`/`c2 14 00`).  See RULES.md A11.
+
 ## Probe30: round-30 markers (bcc32 5.5)
 
 - **bcc32 keeps real `idiv` for every new divisor** (`b9 07 … f7 f9`
@@ -206,3 +186,13 @@ levels; `__llmul`/`__lldiv`/`__llshl` calls in the 64-bit functions;
   branchy min/ternary, `mov al`-based byte handling, `fld`-staged FP.
   The ebp + real-idiv combination is the bcc32 fingerprint (572
   probe30 single-toolchain byte-groups).  See RULES.md C42.
+
+## Verification
+
+Probe `-O1` and `-O2` via `rebrew/borland:5.5-win32` (`probe.obj`,
+`out3/bcc55/probe3.obj`, `out3/bcc55o2/probe3.obj`); disassembly via
+objconv.  Division: real `div`/`idiv` in every function of both opt
+levels; `__llmul`/`__lldiv`/`__llshl` calls in the 64-bit functions;
+`fld tbyte` in `ldadd`; 18× `55 8b ec` frames.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

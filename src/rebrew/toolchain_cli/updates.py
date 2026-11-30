@@ -90,8 +90,7 @@ def github_auth_headers() -> dict[str, str]:
 
 
 def live_commit_sha(owner: str, repo: str, branch: str) -> str:
-    """Current default-branch commit sha for a GitHub repo (GitHub API —
-    cheap: no tarball download).
+    """Head commit SHA of the requested GitHub ref, without downloading the archive.
 
     A transport failure or a retryable status is retried on the module's
     shared backoff: check-updates loops this once per source, and one 502

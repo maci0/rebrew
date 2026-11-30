@@ -28,8 +28,8 @@ def test_sources_public_all() -> None:
     """Star-imports must not leak typing/stdlib names into consumer namespaces.
 
     ``files_with_ext`` belongs to the declared surface: the cross-module
-    private-import refactor promoted it (``data_layout`` imports it, which an
-    underscore name forbids) and listed it in ``sources.__all__``.  This
+    private-import refactor promoted it (``rebrew.data.layout`` imports it, which an
+    underscore name forbids) and listed it in ``rebrew.source.discovery.__all__``.  This
     literal mirrors that declaration so dropping it narrows the surface
     visibly.
     """

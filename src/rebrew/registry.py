@@ -1,20 +1,8 @@
 """registry.py — declarative component registration for rebrew.
 
-Rebrew's component registries (toolchains, decompiler backends, CLI
-subcommands, GA mutations) historically lived as code literals: adding a
-component meant editing host source.  This module provides the "declare,
-don't hardcode" layer: each component kind can be registered from outside
-the host tree and the host resolves the union at import time.
-
-Two sources feed every registry:
-
-1. **setuptools entry points** — an installed package declares a group
-   (e.g. ``rebrew.toolchains``) and the host discovers it via
-   ``importlib.metadata``.  This is the mechanism for third-party packages
-   (extras, plugins) installed into the environment.
-2. **data files** — a directory of declarative records (e.g. toolchain
-   TOML overlays) pointed to by an environment variable.  This is the
-   mechanism for project-local components that are not packaged.
+Packaged components and installed entry-point registrations are resolved
+when each registry loads. Some registries also accept declarative files,
+such as toolchain TOML overlays selected by an environment variable.
 
 The packaged built-ins remain the base registry; discovered components
 merge on top.  Conflict policy (single-source discipline): a name belongs to
@@ -232,11 +220,8 @@ def entry_point_registrations(group: str) -> list[Registration]:
 def import_registration(reg: Registration) -> Any:
     """Import the object a registration names (module or module:attr).
 
-    Raises :class:`RegistryError` wrapping ANY failure, so a failing plugin is
-    reported with its origin rather than a bare traceback.  ``ImportError``
-    alone was too narrow: a plugin module that raises ``SyntaxError`` (or any
-    other exception) at import time escaped the caller's skip/degrade policy
-    and bricked the module that was importing it.
+    Wraps import and attribute lookup exceptions in :class:`RegistryError`
+    with the registration's origin. Process-control exceptions propagate.
     """
     try:
         mod = importlib.import_module(reg.module)
@@ -472,9 +457,6 @@ def refresh_all() -> dict[str, int]:
     (``registry_snapshot``, ``detection_tables``) guarantee consistency within
     their owning group, not an atomic generation spanning different groups.
 
-    CLI command groups retain their process-lifetime registrations. Restart
-    the process to rebuild the CLI after changing its plugins; registry
-    refresh does not remount the umbrella app.
     """
     global _entry_points_snapshot
 

@@ -1,4 +1,4 @@
-"""Genetic Algorithm engine for binary matching — single-function and batch modes.
+"""The ``rebrew match`` command group for single-function and batch searches.
 
 Compile C source, compare object bytes against a target function, and
 iteratively mutate to find a byte-perfect or relocation-normalized match.
@@ -217,10 +217,7 @@ def execute_search(
 
     if jobs is None:
         jobs = int(getattr(cfg, "default_jobs", 4))
-    # The -j flag bypasses config's positive_int validation, so `-j 0` (or a
-    # negative) reached ThreadPoolExecutor(max_workers=...) verbatim and raised
-    # ValueError. Clamp once here: every pool this command drives (the GA, the
-    # flag sweep, the per-stub batch, --all-targets) inherits the bound.
+    # CLI overrides bypass config validation. Keep every worker pool at one job or more.
     jobs = max(1, jobs)
 
     # Validate --tier up front: generate_flag_combinations raises a bare
@@ -241,7 +238,7 @@ def execute_search(
     if watch and all_targets:
         error_exit("--watch cannot be combined with --all-targets", json_mode=json_output)
     if (all_mode or all_targets) and out_dir != "output/ga_runs":
-        # Batch mode hardcodes cfg.root/output/ga_runs — reject a silent no-op.
+        # Batch runs use the project output directory. --output selects the directory for a single run.
         error_exit("--output only applies to single-function mode", json_mode=json_output)
     if llm_seed and (all_mode or all_targets):
         # Batch mode seeds from the run log and extra files only, so the flag
@@ -575,13 +572,7 @@ def execute_search(
         run_single_flag_sweep(params, tier, jobs, json_output, timeout_min=timeout_min)
         return
 
-    # `--toolchains` / `--exclude-toolchains` name the profiles to
-    # sweep and to skip, so naming one IS the opt-in: each selects the
-    # profile sweep `rebrew match toolchains` runs, just filtered.  Both were
-    # checked only alongside an unrelated switch, so
-    # `rebrew match toolchains f.c --toolchains msvc-6.0` parsed, filtered nothing and ran
-    # the plain GA — a silently ignored filter, on the long spelling every
-    # other command uses to pin a compiler.
+    # Either profile filter selects a toolchain sweep on its own.
     if flag_sweep_toolchains or sweep_toolchains or sweep_exclude_toolchains:
         run_single_toolchain_sweep(params, json_output, sweep_toolchains, sweep_exclude_toolchains)
         return

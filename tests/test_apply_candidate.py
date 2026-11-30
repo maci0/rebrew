@@ -1221,7 +1221,7 @@ def test_a_billed_delivery_denied_is_never_compiled_again_under_a_new_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """recompile 12.0.0 answers every attempt delivery_denied after billing the first:
-    one POST, reported unsettled (r12-billed-403-delivery_denied-x3)."""
+    one POST, reported unsettled."""
     denied = _refused(403, "delivery_denied")
     reply, seen = _verify(tmp_path, monkeypatch, [denied, denied, denied])
     assert (reply["status"], len(seen)) == ("NOT_RUN", 1)
@@ -1361,17 +1361,15 @@ def test_a_refusal_after_an_unsettled_compile_reports_it(
     assert len(seen) == 3
     assert refusal["remote_compile"]["count"] == 0
     assert refusal["remote_compile"]["unsettled"] == 1
+    assert refusal["detail"] == (
+        "the recompile service did not run the compile (no readable reply): nothing was applied"
+    )
+    assert url.removeprefix("http://") not in raw.decode()
 
 
 @pytest.mark.parametrize(
     ("answers", "problem", "detail"),
     [
-        (
-            ["lost", "lost", "lost"],
-            "compile-not-run",
-            "the recompile service did not run the compile (no readable reply): "
-            "nothing was applied",
-        ),
         (
             [(409, {"detail": "store at http://10.0.0.9:9000", "code": "admission_unrecoverable"})],
             "compile-not-run",
@@ -1385,7 +1383,7 @@ def test_a_refusal_after_an_unsettled_compile_reports_it(
             "nothing was compiled or billed",
         ),
     ],
-    ids=["lost", "409", "service-withdrawn"],
+    ids=["409", "service-withdrawn"],
 )
 def test_a_refusal_detail_is_a_fixed_sentence(
     tmp_path: Path,

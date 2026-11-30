@@ -1,12 +1,8 @@
 """compiler/temp_dirs.py — scratch directories that survive a hard-killed run.
 
-Compile sandboxes cannot live in the system temp dir (often tmpfs, and
-invisible to docker in a sandboxed environment), so :func:`writable_temp_dir`
-prefers a real-disk, container-visible base and says so when none exists.
-That placement is the whole reason this concern is separate from
-:mod:`rebrew.utils`: the candidate order, the sweep of abandoned sandboxes,
-and the DOSBox tmpfs rejection are one policy, and the rest of ``utils`` is
-identifier text, source reading, and atomic writes.
+Compile sandboxes prefer the user cache, then the editable checkout's cache,
+then the system temp directory. DOSBox callers require a non-RAM filesystem.
+This module also reclaims abandoned sandboxes in Rebrew's cache directories.
 """
 
 import threading
@@ -124,10 +120,8 @@ def _newest_mtime(root: Path) -> float | None:
         newest = root.stat().st_mtime
         for parent, directories, files in os.walk(root, onerror=unreadable):
             current = Path(parent)
-            # The metadata dir is ``overlay-work/work`` wherever the bundle
-            # stages it. Matching only ``root / "overlay-work"`` left a
-            # nested one mode 000, so the age walk failed and the abandoned
-            # bundle was kept.
+            # Recognize overlay-work/work at any depth so its mode-000
+            # metadata directory does not hide the age of the sandbox.
             if (
                 root.name.startswith("rebrew_unshare_")
                 and current.name == "overlay-work"
@@ -210,11 +204,8 @@ def sweep_stale_temp_dirs(
             touched = _newest_mtime(entry)
         except OSError:
             continue
-        # touched > now: written under a clock that has since moved backward;
-        # true age unknown, so do not sweep.  age_s + tolerance: a forward
-        # NTP step inflates now - touched by the step size; the extra hour
-        # keeps a one-hour step from deleting a live sandbox (an abandoned
-        # dir is reclaimed an hour later than before, which is harmless).
+        # A future timestamp leaves the true age unknown. The extra tolerance
+        # after age_s protects live sandboxes from forward clock steps.
         if touched is None or touched > now or now - touched < age_s + _CLOCK_STEP_TOLERANCE_S:
             continue
         try:
@@ -266,15 +257,10 @@ def _sweep_base_once(base: Path) -> None:
 
 
 def writable_temp_dir(prefix: str, *, require_real_disk: bool = False) -> Path:
-    """Create a writable temp dir on a real-disk, container-visible location.
+    """Create a writable compile sandbox in the first usable location.
 
-    Compile sandboxes must live on a real disk: DOSBox breaks on tmpfs
-    mounts, and the docker runner mounts the workdir at /work, so a
-    sandbox under the system temp dir (often tmpfs, and invisible to
-    docker in sandboxed environments) silently breaks the compile.  The
-    user's cache dir is preferred when writable; when it is read-only
-    (sandboxed homes / CI) fall back to the source checkout's ``.cache`` (editable installs only)
-    (a real disk, visible to docker) and then the system temp dir.
+    Try the user cache, the source checkout's ``.cache`` for editable installs,
+    then the system temp directory.
 
     Cache sandboxes live under ``$XDG_CACHE_HOME/rebrew/tmp`` when that
     variable is set, otherwise ``~/.cache/rebrew/tmp``, so that a straggler

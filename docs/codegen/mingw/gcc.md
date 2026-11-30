@@ -43,8 +43,9 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
   (`__allmul`), Borland (`__llmul`) and Watcom (`__I8M`) all call a
   helper.
 - **64-bit shifts use `shld`**: `i64shl`: `shld edx,eax,cl` (`0f a5
-  c2`) + `shl eax,cl` + `test cl,0x20` (`f6 c1 20`); vs helper calls
-  elsewhere.
+  c2`) + `shl eax,cl` + `test cl,0x20` (`f6 c1 20`) in the
+  variable-count probe. The constant-count Probe14 shifts also inline
+  in bcc32, Zig and MSVC 7.0+.
 - **64-bit division calls `__divdi3`/`__udivdi3`** (libgcc): the
   `___divdi3` symbol in the object; distinct from `__alldiv` (MSVC),
   `__lldiv` (Borland), `__I8D` (Watcom).
@@ -115,14 +116,14 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
 - `dec/jnz` loops with `0f 1f` alignment; jump tables via `.rodata`:
   no distinctive single-version marker verified.
 
-## 100% unique to this version (family level)
+## Compiler-family markers
 
 - **`0f 1f` GNU nops** and **`rep ret` (`f3 c3`)**: verified absent
   in every MSVC/Borland/Watcom object and binary tested.
-- **Inline 64-bit mul** and **`shld`-based 64-bit shifts**: verified
-  in probe3 (`i64mul`/`i64shl`); every other toolchain calls a helper
-  (`__allmul`/`__llmul`/`__I8M`).  The division helper is
-  **`___divdi3`** (libgcc).
+- MinGW GCC inlines Probe3's `i64mul` and variable-count `i64shl`.
+  It emits `shld` for the shift and calls libgcc's `___divdi3` for signed
+  division. Probe14's constant-count shift also inlines in bcc32, Zig,
+  and the tested VC 7.0 and later compilers.
 - **`cmov` at default flags** (no `-march`): verified `mabs`/`mmax`/
   `mmin` at /O2; MSVC only from VC 11.0.
 - **80-bit `long double`** (`fld tbyte`, `db`): shared with Borland;
@@ -148,12 +149,11 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
 
 ## Probe12: static-helper inlining: verified negative (not a discriminator)
 
-GCC inlines the probe12 static helpers at -O1 and -O2: the callers
-are bare 11–12B bodies with no `call` (`f1` at both levels is
-`mov edx,[esp+4]; lea eax,[edx*8]; sub eax,edx; add eax,2; ret`), so
-the MSVC 7.0+ inlining marker does not separate GCC from anything;
-inlining is unconditional.  Verified in a probe12 re-run with native
-`i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
+MinGW GCC 16.1 inlines the static helpers in `f1`, `f2`, and `fl` at
+`-O1` and `-O2` in Probe12. At both levels, `f1` emits
+`mov edx,[esp+4]; lea eax,[edx*8]; sub eax,edx; add eax,2; ret`.
+The tested VC 7.0 and later compilers also inline these helpers.
+The GCC rerun used `i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
 
 ## Probe13: string intrinsics: verified negatives
 
@@ -177,8 +177,8 @@ inlining is unconditional.  Verified in a probe12 re-run with native
   has no GCC counterpart; Zig (LLVM) inlines the same copy as
   8-byte `movsd` SSE loads/stores.
 - **64-bit shifts inline `shld`/`shrd`** (`0f a4 c2 04 c1 e0 04`):
-  byte-identical to MSVC 7.0+ and bcc32 (shared trait, not a
-  discriminator); Watcom alone calls `__I8LS`.
+  the shift instruction sequence is shared with MSVC 7.0+, bcc32 and Zig.
+  The full function bodies differ. Watcom uses its `__I8LS` helper.
 - **`g_counter++` round-trips EAX with `83 c0 01`**: shares VC 8.0's
   add-over-inc encoding (and the memory-inc form is bcc32-exclusive).
 - **zero-compare**: `a == 0` = load + `test` + `setz` (like MSVC
@@ -217,8 +217,6 @@ inlining is unconditional.  Verified in a probe12 re-run with native
 
 - **Probe17 verified-negative**: the probe17 convention/allocator markers are MSVC-internal (register forms, zero-register anchoring); GCC's behavior follows the shared conventions; no new GCC marker; corpus pointer.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (MinGW GCC)**: GCC emits the AH-slot ops for `*player` flags (`or ah,0x30` = `80 cc 30`; family trait, not MSVC-exclusive); C24 negation uses `cmovne` (`0f 45 c2`); the 36B memset is not inline (libcall staging).  See RULES.md F15/C24.
@@ -253,14 +251,6 @@ inlining is unconditional.  Verified in a probe12 re-run with native
 
 - **Probe28 (MinGW GCC)**: FP const via x87 fadd; compares via setcc; recorded in the corpus.  See RULES.md D10/C33.
 
-
-## Verification
-
-Probe `/O1`/`/O2`/`/O3` via native `i686-w64-mingw32-gcc` 16.1
-(`gccpe_{O1,O2,O3}.o`; O2 ≡ O3, O1 differs only in scheduling);
-probe3 (`out3/gccpe_O2.o`) for the i64/`shld`/`__divdi3`/`fld tbyte`/
-cmov/`2e`-nop findings; corpus: cpubench, test_sse2 (MinGW 16;
-`0f 1f`=278/308, `f3 c3`=1, SSE2 FP, magic division present).
 ## Probe29: round-29 markers (MinGW GCC 16.1)
 
 - **The GCC 16.1 probe emits `cmov` for min/max at /O2** (`39 d0 0f 4c c2` /
@@ -272,9 +262,20 @@ cmov/`2e`-nop findings; corpus: cpubench, test_sse2 (MinGW 16;
   matching the 8.0+ MSVC form), `0f 1f` nop padding everywhere.  The
   `0f 4c`/`0f 4f` cmov + GNU-nop padding pair is the gcc fingerprint.
   See RULES.md C39/A11.
+
 ## Probe30: round-30 markers (MinGW GCC 16.1)
 
 - **GCC 16.1 probe**: `jmp strlen` tail-call (`e9 rel32`; no inline loop,
   E26), lea-pair muls (`8d 14 80 8d 04 50` ×11), magic /3 with its
   own tail (`b8 56 55 55 55 f7 e9 c1 f9 1f`), `a1 [g] 8d 50 01 89 15`
   global RMW, `0f 1f` nops.  See RULES.md E26.
+
+## Verification
+
+Probe `/O1`/`/O2`/`/O3` via native `i686-w64-mingw32-gcc` 16.1
+(`gccpe_{O1,O2,O3}.o`; O2 ≡ O3, O1 differs only in scheduling);
+probe3 (`out3/gccpe_O2.o`) for the i64/`shld`/`__divdi3`/`fld tbyte`/
+cmov/`2e`-nop findings; corpus: cpubench, test_sse2 (MinGW 16;
+`0f 1f`=278/308, `f3 c3`=1, SSE2 FP, magic division present).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

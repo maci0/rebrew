@@ -1,13 +1,10 @@
 """Property-based fuzz tests for the verify cache's CFLAGS comparison.
 
-``cflags_equivalent`` decides whether a cached verification result may be
-re-served.  Both sides are text the user controls: ``current`` comes from the
-project config and library overrides, ``stored`` from ``rebrew-verify.json``
-on disk.  It tokenizes each with :mod:`shlex`, which raises ``ValueError`` on
-an unbalanced quote, so the harness asserts the comparator answers for every
-pair rather than propagating a tokenizer error out of the verify pipeline,
-and that the answers stay the ones callers rely on: reflexive for a string
-that tokenizes, symmetric, and never equivalent across a material difference.
+``cflags_equivalent`` compares current project or library flags with flags
+from ``.rebrew/verify_cache.toml`` or the target-scoped cache. The comparison
+must handle unbalanced quotes without propagating a ``shlex`` error. It is
+symmetric, reflexive for tokenizable strings, and sensitive to differences
+in the flag tokens.
 """
 
 from __future__ import annotations

@@ -30,14 +30,8 @@ def _get_parser() -> ts.Parser:
     return parser
 
 
-#: Retained parse trees, keyed by source bytes, in LRU order.  The bound is on
-#: source bytes, not entries: a tree costs far more than the text it was
-#: parsed from, so a sweep that mutates a function through every sampled
-#: combination (a thorough tier is 258k)
-#: parks a full tree per distinct mutant until the process exits, and an
-#: entry-count bound made the real limit the heap.  Measuring by source size
-#: keeps the memo's working set (one unchanged body per running worker) inside
-#: the budget at any ``-j``, and a miss is only a re-parse, never a wrong tree.
+#: Retain parse trees keyed by source bytes in LRU order. Bound the memo by
+#: source size to limit memory during sweeps that generate many distinct trees.
 _PARSE_TREE_MAX_BYTES = 16 * BYTES_PER_MIB
 _PARSE_TREE_MEMO: OrderedDict[bytes, tuple[ts.Tree, int]] = OrderedDict()
 _PARSE_TREE_MEMO_BYTES = 0

@@ -957,8 +957,7 @@ class TestFixSourceDryRun:
 
 class TestSourceAutoWritable:
     """Filename-only evidence must never auto-write SOURCE, however high
-    its confidence (P0: filename-stem indexing + 0.85 score met the
-    auto-write threshold)."""
+    its confidence. The filename-stem score of 0.85 met the auto-write threshold."""
 
     def _match(self, line: int, confidence: float = 0.85) -> object:
         from rebrew.library.crt_match import CrtMatch

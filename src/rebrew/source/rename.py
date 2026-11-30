@@ -79,7 +79,8 @@ app = typer.Typer(
         "  rebrew source rename g_old g_new --data  # Rename a global\n\n"
         "  rebrew source rename OldType NewType --type  # Rename a type\n\n"
         "  rebrew source rename Rec.old_member new --field  # Rename a member\n\n"
-        "[dim]A name without a row in this target renames the source symbol and the rows of other modules bound to it. String literals are never rewritten; comments only with --comments. Preview with --dry-run.[/dim]"
+        "[dim]A name without a row in this target renames the source symbol and the rows of other modules bound to it. String literals are never rewritten; comments only with --comments. Preview with --dry-run.[/dim]\n\n"
+        "With --shared-definition, use --preserve-reference to keep references in a reviewed file or --reference-owner to assign them to a reviewed owner."
     ),
 )
 
@@ -191,7 +192,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Rename a function, global, type or struct member and update every reference."""
+    """Rename a function, global, type, or struct member and update selected references."""
     cfg = require_config(target=target, json_mode=json_output)
     plan, extra, updated = run_rename(
         cfg,

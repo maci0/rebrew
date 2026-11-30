@@ -154,6 +154,28 @@ def _measured_preamble(
 
 
 class TestSingleFileNameMap:
+    def test_cold_map_resolves_metadata_directory_once_per_batch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compare.coff_reloc import build_name_to_va
+        from rebrew.config import ProjectConfig
+
+        _project(tmp_path, fillers=40)
+        cfg = load_config(tmp_path)
+        reads = 0
+        prop = ProjectConfig.metadata_dir
+
+        def counted(config: ProjectConfig) -> Path:
+            nonlocal reads
+            reads += 1
+            return prop.__get__(config, ProjectConfig)
+
+        monkeypatch.setattr(ProjectConfig, "metadata_dir", property(counted))
+        mapping = build_name_to_va(cfg)
+        assert mapping["helper"] == _HELPER_VA
+        assert "only_other" not in mapping
+        assert reads <= 6
+
     def test_large_tree_parse_budget_and_one_edited_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

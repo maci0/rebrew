@@ -10,7 +10,7 @@ execution_backend (Docker/Podman or opt-in native unshare):
 - the project root (found by walking up from the cwd for
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
   arguments resolve identically inside the container;
-- wine's ``Z:`` drive maps them the way the old host-wine wrapper did;
+- Wine maps absolute POSIX paths through its ``Z:`` drive;
 - Docker/Podman use a shared per-toolchain wineprefix, flock-initialized and the runs are
   serialized on it (concurrent wineservers on one prefix corrupt it —
   MSVC6 dies with C1900/C1083 otherwise); unshare uses a private image overlay;
@@ -63,8 +63,9 @@ _EPILOG = (
     "  # Write cmake/toolchain-msvc-6.0-docker.cmake\n"
     "  rebrew build cmake-toolchain --toolchain msvc-6.0\n\n"
     "  # Choose the output directory\n"
-    "  rebrew build cmake-toolchain --toolchain gcc-14.2.0 --output cmake/\n\n"
-    "  cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-msvc-6.0-docker.cmake\n\n"
+    "  rebrew build cmake-toolchain --toolchain msvc-6.0-sp5 --output cmake/\n\n"
+    "  cmake -B build --toolchain cmake/toolchain-msvc-6.0-sp5-docker.cmake\n\n"
+    "Supports image-backed Wine profiles with Docker, Podman, or experimental unshare.\n\n"
     "[dim]Then configure and build as usual; the file routes cl/link/lib through rebrew build driver cl/link/lib.[/dim]\n"
 )
 
@@ -204,7 +205,7 @@ def _resolve_spec(name: str, *, json_mode: bool = False) -> ToolchainSpec:
 
 
 # ---------------------------------------------------------------------------
-# Path translation + argv rewriting (ported from the project's wine wrapper)
+# Path translation and argument rewriting
 # ---------------------------------------------------------------------------
 
 
@@ -309,7 +310,7 @@ def _rewrite_args(mode: str, args: list[str]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# wineprefix + docker run (same guarantees as the project wrapper)
+# Shared Wine prefix and container execution
 # ---------------------------------------------------------------------------
 
 
@@ -762,11 +763,10 @@ def main(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Write a CMake toolchain file for a docker-based toolchain.
+    """Write a CMake toolchain file for an image-backed Wine profile.
 
-    The generated file sets CMAKE_C_COMPILER/LINKER/AR to the
-    rebrew build driver cl/link/lib commands, which run the tools
-    inside the toolchain image (see the module docstring).
+    The generated file invokes ``rebrew build driver`` for the compiler,
+    linker and archiver. The project selects the execution backend.
     """
     toolchain = option_default(toolchain, None)
     if toolchain is None:

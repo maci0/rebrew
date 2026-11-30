@@ -276,8 +276,9 @@ def pattern_vas(
 def opt_level_from_counts(o2: int, o1: int) -> str:
     """``/O2``, ``/O1``, ``mixed (/O1 + /O2)``, or empty when the counts are thin.
 
-    One style has to show up at least three times and at least twice as often
-    as the other. Both styles clearing that bar is a per-file mix.
+    A style wins with at least three sites and at least twice the other
+    style's count. If neither dominates and both have at least three sites,
+    report a mixed build.
     """
     if o2 >= OPT_MIN_SITES and o2 >= o1 * 2:
         return "/O2"
@@ -558,8 +559,7 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
 
 
 def is_16bit_target(info: ToolchainInfo, binary: Path | None) -> bool:
-    """True when the detected binary is 16-bit (NE x86_16 or a plain DOS MZ
-    executable — the latter has no arch field in the detector)."""
+    """True for a detected x86-16 target or a plain DOS MZ image."""
     if info.arch == "x86_16":
         return True
     if binary is None:

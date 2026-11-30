@@ -36,9 +36,9 @@ FIXTURES_DIR = ROOT / "tests" / "fixtures"
 # Fixture content
 # ---------------------------------------------------------------------------
 # _func1 @ 0x00: push ebp; mov ebp, esp; mov eax, [_extern_var]; pop ebp; ret
-#               DIR32 reloc (0x06) on the imm32 at offset 5.
+#               DIR32 (type 0x06) on the imm32 at object offset 0x05.
 # _func2 @ 0x10: push ebp; mov ebp, esp; call _callee; pop ebp; ret
-#               REL32 reloc (0x14) on the imm32 at offset 4 (func2-relative).
+#               REL32 (type 0x14) on the imm32 at object offset 0x14 (func2 + 4).
 # Functions are separated and tail-padded with 0xCC (int3), matching MSVC's
 # inter-function padding convention so rebrew's rstrip(0xCC/0x90) trims it.
 FUNC1 = bytes.fromhex("55 8b ec 8b 05 00 00 00 00 5d c3")

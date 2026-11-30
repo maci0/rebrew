@@ -1,14 +1,8 @@
 """Property-based fuzz tests for ``rebrew.coverage.dashboard``'s request-derived input.
 
-The dashboard is the one surface in rebrew that takes input from an
-untrusted socket: a browser (or anything that can reach the bind address)
-supplies the request path, the query string, and the ``Host``,
-``Accept-Encoding`` and ``If-None-Match`` headers.  Every value that reaches
-a response header, a log line, or a row filter from those bytes is parsed by a
-hand-written helper here — ``_int_param``, ``_offset_param``, ``_opt_query``,
-``_module_query``, ``_va_query``, ``_fold``, ``_parse_accept_encoding``,
-``_if_none_match``, ``_host_allowed`` and ``_query_scope`` — and none of them
-had a property test.
+Clients supply the request path, query string, and the ``Host``,
+``Accept-Encoding`` and ``If-None-Match`` headers. The dashboard parses these
+values before using them in response headers, logs, or row filters.
 
 The harnesses below draw whole request lines and header values out of
 ``st.text()`` (so control characters, bidi overrides, lone surrogates,
@@ -282,11 +276,8 @@ class TestNumericQueryParams:
 class TestSearchTerm:
     """The search term is attacker-chosen text compared against stored names.
 
-    The comparison used to be a SQL LIKE pattern, so this class pinned the
-    escaper and the parameterized SQL builder.  Both are gone: the rows are
-    in memory now and the term is folded once and compared as a substring, so
-    the property that matters is that folding keeps SQL's wildcards ordinary
-    characters, and there is no SQL left for the term to reach.
+    The dashboard folds the search term and matches it as a literal substring.
+    Percent and underscore characters retain their literal meaning.
     """
 
     @given(name=st.text(alphabet=_CHARS, max_size=40))
@@ -478,9 +469,8 @@ class TestResponseTagging:
 class TestDocumentDerivedCellText:
     """Text read back out of a coverage document is target-controlled, not client-controlled.
 
-    The database stored ``files``/``functions`` as JSON strings and the reader
-    decoded them; the TOML reader hands back tuples of ``str`` already, so
-    there is no decoder to fuzz and ``_files_display`` only joins.
+    The TOML reader supplies tuples of strings. ``_files_display`` joins
+    them for display.
     """
 
     @given(files=st.lists(st.text(alphabet=_CHARS, max_size=30), max_size=5))

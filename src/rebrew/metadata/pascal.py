@@ -2,9 +2,7 @@
 
 lazy import re
 
-#: Hoisted token/ident patterns: compiled once at module load rather than per
-#: ``finditer``/``fullmatch`` call.  The per-byte scan below previously built
-#: 1-2 byte slices (``source[i:i+1]``) per byte plus a pattern per token.
+#: Reuse byte patterns across token and identifier scans.
 _TOKEN_RE = re.compile(rb"[A-Za-z_][A-Za-z_0-9]*|[^\s]")
 _IDENT_RE = re.compile(rb"[A-Za-z_][A-Za-z_0-9]*")
 _QUOTE = 0x27  # ord("'")

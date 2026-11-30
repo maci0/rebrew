@@ -53,68 +53,17 @@ and [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Global ownership
 
-- **One storage owner per global.** The owner is the source definition or linked
-  library object that allocates its bytes. `extern` declarations, headers, DATA/GLOBAL
-  metadata rows, and referring functions are declarations or users, not additional owners.
-  Keep definition owners, declaration sites, and users separate in inventories;
-  an extern-only scan cannot establish a library owner. `rebrew data list` uses the
-  raw link's MSVC map (`--link-map` overrides it) to identify archive members;
-  COMMON attribution also requires a unique definition in a selected, configured
-  archive member. Keep uncertain aliases unresolved.
-- **Separate game and runtime globals by provenance.** Keep game declarations in
-  game or subsystem headers and CRT declarations in one CRT header. Physical
-  `.data`/`.rdata`/`.bss` placement does not establish logical ownership: game
-  constants near CRT code still belong to the game. Headers contain `extern`
-  declarations; game storage is defined once in its owning translation unit.
-- **Linked stock libraries own their code and data.** When the CRT is fully linked,
-  describe its globals with declarations and annotations; do not create replacement
-  CRT `.c` definitions or copied data blobs. Any necessary local displacement must
-  name the displaced library member and explain why the reference needs it.
-- **An interior address is a view, not another allocation.** Record its backing
-  object, offset, type, and complete extent. Byte-span inventory and layout padding
-  are layout facts; they must not become duplicate globals or pretend CRT owners.
-- **Record storage relationships explicitly.** Use `rebrew data set --storage-kind`
-  for objects, aliases, compiler literals, layout spans and imports;
-  `--backing` identifies a view's allocation, and `--link-symbol` records
-  a verified native symbol. Import slots are linker-owned pointers. Spans have
-  no standalone owner. Coverage and dashboard declarations are never owners.
-- **Reuse the canonical declaration.** Prefer the owning subsystem header over
-  repeated per-function externs. Preserve proven compiler-sensitive declaration
-  order when consolidating; verify affected functions after header changes.
-- **Resolve gaps from evidence.** Establish VA, full extent, section, and provenance
-  before creating storage. Check the binary's sections and zero-filled virtual
-  tail; use the CLI or locked metadata APIs for metadata changes. Preview header
-  generation, ownership moves, and padding emission, and reconcile generated or
-  imported headers with existing game/CRT boundaries before replacing them.
+Give each global one storage owner. Keep declarations and users separate from
+definitions, and record interior addresses as views of the backing allocation.
+Keep game and runtime declarations in their owning headers. See the
+[global ownership reference](src/rebrew/agent-skills/rebrew-data-analysis/references/global-ownership.md)
+for link-map evidence, archive attribution, and layout repairs.
 
 ## Layout
 
-```
-src/rebrew/          # package; discover modules there; do not rely on an inline inventory
-├── matcher/         # GA engine: src/rebrew/matcher/AGENTS.md
-├── matching/        # matching CLI, flag sweeps, GA, LLM seeding, proving: src/rebrew/matching/AGENTS.md
-├── compiler/        # compile execution, toolchains, compile cache: src/rebrew/compiler/AGENTS.md
-├── compare/         # byte diffs, relocations, near analysis, drift, stack: src/rebrew/compare/AGENTS.md
-├── binary/          # analysis, disassembly, CFG, discovery, PE/PDB/NE: src/rebrew/binary/AGENTS.md
-├── c_syntax/        # C parsing, conditionals, casts, structs, types: src/rebrew/c_syntax/AGENTS.md
-├── library/         # FLIRT, CRT matching, library identification/vendor: src/rebrew/library/AGENTS.md
-├── config/          # project config loader, env knobs, schemas, address comments: src/rebrew/config/AGENTS.md
-├── formats/         # executable, object and archive parsers: src/rebrew/formats/AGENTS.md
-├── metadata/        # source annotations + locked function/data metadata stores: src/rebrew/metadata/AGENTS.md
-├── app/             # umbrella CLI composition (main, builtins, plugin): src/rebrew/app/AGENTS.md
-├── buildsys/        # CMake, objdiff, link order, stub/layout generation, splat: src/rebrew/buildsys/AGENTS.md
-├── catalog/         # function registry + coverage grid: src/rebrew/catalog/AGENTS.md
-├── coverage/        # coverage DB/TOML, history, project views, report, dashboard: src/rebrew/coverage/AGENTS.md
-├── data/            # global/data scanning, layout, ownership, pairing, verification: src/rebrew/data/AGENTS.md
-├── ghidra/          # sync CLI and Ghidra structural operations: src/rebrew/ghidra/AGENTS.md
-├── binsync/         # declib BinSync state I/O: src/rebrew/binsync/AGENTS.md
-├── ops/             # backend op worker, wire requests/replies, snapshot mutations: src/rebrew/ops/AGENTS.md
-├── source/          # source discovery, anchors, selection, contracts, merge/split/rename: src/rebrew/source/AGENTS.md
-├── verify/          # batch verification, test runner, export/placement/hash checks: src/rebrew/verify/AGENTS.md
-├── workspace/       # project root / target resolution + shared STATUS & VA vocabulary: src/rebrew/workspace/AGENTS.md
-└── agent-skills/    # packaged skill source of truth (rebrew skills list/show)
-tests/               # pytest; typically test_<module>.py
-```
+Package code lives in `src/rebrew/` and tests in `tests/`. Read
+`src/rebrew/<package>/AGENTS.md` for package-specific guidance. The packaged
+skills live in `src/rebrew/agent-skills/`.
 
 GitHub Releases distributes the wheel and sdist. `make sdist-check` compares the members and payloads of a wheel built from the sdist with the shipped wheel. `tests/test_package_metadata.py` requires a dependency floor or a justified `_OPTIONAL_IMPORTS` entry for each third-party top-level import and checks that each `[project.scripts]` target imports.
 
@@ -126,13 +75,13 @@ Dockerfiles, wrappers, and 16-bit media live in the sibling **recompile-toolchai
 
 ## CLI Conventions
 
-Install one CLI, `rebrew`, and register all tools as components in `app/builtins.py`. Do not add `rebrew-<command>` console scripts. `[project.scripts]` contains only the umbrella (`rebrew.app.main:main`); external build tools use `rebrew build driver <cl|link|lib> -- <arguments>` and `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Regenerate CMake/objdiff configs when upgrading from the old executable hooks. Single-command modules use `@app.callback(invoke_without_command=True)` and may keep `main_entry()` for `python -m` execution.
+Install one CLI, `rebrew`, and register all tools as components in `app/builtins.py`. Do not add `rebrew-<command>` console scripts. `[project.scripts]` contains only the umbrella (`rebrew.app.main:main`); external build tools use `rebrew build driver <cl|link|lib> -- <arguments>` and `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Single-command modules use `@app.callback(invoke_without_command=True)` and may keep `main_entry()` for `python -m` execution.
 
 - **Shared helpers** come from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. `load_config` is in no `__all__` there even though the module imports it; import it from `rebrew.config`, and only for optional loads.
 - **Param order**: `--json` before `--target`, both last. The batch tools (`verify`/`test`/`lint`/`status`/`todo`/`match batch`) put `--all-targets` after `--target`, since it is mutually exclusive with it.
 - **Selection flags name one axis each.** `--all` is every eligible item in the selected target. `--all-targets` repeats the command for every configured target and does not change that item selection. `--source-targets` repeats it for targets bound to one source file. `verify` already covers every function; `--no-cache` bypasses saved verification results; compiler objects may still be reused. `source rename --all-modules` renames module rows, which is neither `--all` nor `--all-targets`. Share `all_items_option`, `AllTargetsOption`, and `SourceTargetsOption`.
 - **Help strings are exact**: `--json` → `"Output results as JSON"`; `--dry-run` → `"Preview changes without writing"`.
-- **Help and layout**: `--help/-h` works at every command depth. Shared target/root options use the Project panel, JSON/preview/output options the Output panel, and version/verbosity options the Global options panel. Give each group a concise purpose and concrete current-command examples. Mounted module help is shared by parent listings and command pages; `CliComponent.help` is the fallback. Keep the opening sentence concise.
+- **Help and layout**: `--help/-h` works at every command depth. Shared target/root options use **Project options**, JSON/preview/output options **Output options**, and version/verbosity options **Global options**. Give each group a concise purpose and concrete current-command examples. Mounted module help is shared by parent listings and command pages; `CliComponent.help` is the fallback. Keep the opening sentence concise.
 - **Shared options** `--version/-V`, `--verbose/-v`, `--quiet/-q` are injected by `add_global_options` into every command, so they parse after the subcommand name too. Build hooks take their caller's arguments instead. A command that declares one itself keeps it (`lint --quiet` stays "errors only").
 - **Output** goes through the shared `console` from `rebrew.utils` (a `Console(stderr=True)`); do not construct a per-module `Console` for normal output. A stdout `Console()` is reserved for data the user pipes (`--version`, `rebrew skills show`). Raw `print()` is for piped data.
 - **Output format**: Before a subcommand, `-o`/`--output` is `auto|text|json` and `auto` stays text; a command's own `-o` is a path. `--json` is the per-command JSON flag.
@@ -152,7 +101,7 @@ No `conftest.py` (the `pytest_ansi_env` / `source_util` pytest plugins load via 
 - **Idempotent**: every tool safe to re-run
 - **Source discovery**: `iter_sources` / `iter_library_headers` / `source_glob` from `source/discovery.py`; batch annotations via `iter_source_bindings` in `metadata/bindings.py`. A command reusing one tree (`status`/`todo`) calls `scan_files` once and passes `scanned=` / `tree=` through rather than re-walking per view; `catalog` walks separately per invocation
 - **Declarative registration**: toolchains, decompiler backends, CLI commands, mutations, flag sets, library presets, metadata backends, detectors, loaders, MSVC version tables, cache backends, discoverers via `rebrew.registry` entry-point groups (+ `REBREW_TOOLCHAIN_OVERLAY_DIR` / `REBREW_SKILLS_DIR`). Conflict policy: toolchains → `RegistryError` on duplicate; CLI plugin name clashes → warn+skip; tuning groups (`flag_sets`, `library_presets`, `msvc_versions`) extend/override; other optional groups skip broken/duplicate with a warning. `refresh_all()` for long-lived processes (CLI command groups are mounted once and not refreshed); snapshot and publish rules: [Registry snapshots](docs/DEVELOPMENT.md#registry-snapshots). Adding a component must not require editing host source
-- **CLI composition**: umbrella app is a component graph (`rebrew.app.plugin` + `rebrew.app.builtins` + `rebrew.app.main`); see ADR 014 (written before the move into `app/`; the names are unchanged)
+- **CLI composition**: umbrella app is a component graph (`rebrew.app.plugin` + `rebrew.app.builtins` + `rebrew.app.main`); see ADR 014
 - **No backward compat**: one name per function, no aliases/shims/wrappers
 - **Import direction**: `utils.py` is the leaf: it imports no rebrew module except `rebrew.errors` (`LEAF_ALLOWED_IMPORTS` in `tools/check_layering.py`); the Typer composition layer (`rebrew.app.plugin`, `rebrew.app.builtins`, `rebrew.app.main`, `rebrew.coverage.dashboard`; `COMPOSITION_LAYER` in `tools/check_layering.py`) is a sink, imported at module scope only by itself (a command attaches itself to the umbrella inside its `register()`). `make cycles-check` gates cycles, `make layering-check` gates direction (a subpackage leaves itself only through the externals its own `AGENTS.md` lists)
 - **Underscore means module-private**: another module importing a `_name` is a boundary violation. Promote it to a public name, and list it in the owning module's `__all__` when that module has one.
@@ -169,7 +118,6 @@ No `conftest.py` (the `pytest_ansi_env` / `source_util` pytest plugins load via 
 - **Accounting**: status/todo share one frame. File agreement, accounted `.text`, and stored initialized-data verdict bytes have separate denominators; library/padding contributions are visible, data overlaps count once, and BSS is not file bytes. See [status accounting](docs/CLI.md#rebrew-status).
 - **Compile result**: `CompareResult`; use `.matched`, `.status`, `.delta`, `.match_percent`; never tuple-unpack
 - **Compile backends**: packaged profiles use local Docker by default. `[compiler] recompile_url` or `REBREW_RECOMPILE_URL` selects the remote client. Cache identity pins the execution backend. Image-less plugins and overlays can use bundled host binaries. See [compile backends](docs/TOOLCHAIN.md#compile-backends).
-
 - **Source contract audits** reuse `source.selection.collect_target_sources`
   and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings,
   static scope, ABI/value contradictions, and uncertain evidence distinct.

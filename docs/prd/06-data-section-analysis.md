@@ -37,6 +37,8 @@ whether data belongs to the game or runtime.
 | `rebrew data list` | Combine source declarations, metadata, sections, and raw-link map evidence; list globals and owners. `--conflicts` filters type conflicts; `--summary` prints section counts. |
 | `rebrew data set` | Edit type, name, size, section, file, kind, note, storage kind, backing, or native link symbol through locked writers. Values use repeatable `0xVA=VALUE` options. |
 | `rebrew data move OLD_VA NEW_VA` | Re-address one row, refusing an occupied destination; drops the verdict while retaining verification history. |
+| `rebrew data pair` | Pair corresponding functions across targets to reconcile their data operand names. |
+| `rebrew data audit-literals` | Check compiler-literal operands against a compiled object and the reference binary. |
 | `rebrew data mark-literals` | Record compiler literals supported by the link map. |
 | `rebrew data dispatch` | Detect plausible function-pointer runs in data sections. `--min-table-len` and `--max-pointer-stride` tune table selection. |
 | `rebrew data bss` | Report BSS extents and uncovered gaps. |

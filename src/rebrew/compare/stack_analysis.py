@@ -51,7 +51,7 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     - ``slots``: sorted distinct ``[ebp±N]``/``[bp±N]`` displacements
       (negative = local below the frame pointer)
 
-    Robust to garbage/undecodable input (empty result, never raises).
+    Returns an empty frame when disassembly fails.
     """
     from capstone.x86 import (
         X86_OP_IMM,

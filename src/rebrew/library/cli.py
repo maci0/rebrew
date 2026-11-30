@@ -1,4 +1,4 @@
-"""library.py — per-library toolchain/flags overrides (rebrew-libraries.toml).
+"""Per-library toolchain/flags overrides (rebrew-libraries.toml).
 
 A library is a source-directory subtree whose functions were all built
 with the same compiler + flags (the normal case — one codebase, one
@@ -522,7 +522,7 @@ def rm_cmd(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Remove a rebrew-libraries.toml (revert to project defaults)."""
+    """Remove the local override and inherit settings from the enclosing configuration."""
     target = _resolve_root(directory)
     path = target / LIBRARY_METADATA_FILE
     if not metadata_store(path).exists():

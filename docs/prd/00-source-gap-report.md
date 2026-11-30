@@ -1,6 +1,7 @@
 # Source-Side Gap Report
 
-- **Status**: Completed (33 gaps closed: 30 fixed in place, 3 resolved by redesign)
+- **Status**: All 33 distinct gaps are closed. The report records 29 fixes,
+  three sync issues resolved by redesign, and one issue superseded by ADR 030.
 - **Date**: 2026-05-20 (audited 2026-08-22, re-audited 2026-09)
 - **Owner**: rebrew team
 
@@ -36,18 +37,10 @@ Shipped: The round-trip command implementation shipped on the branch in May
 2026. PRD 05 now covers round-trip user surface,
 workflows, and limitations.
 
-> **Refresh (audited 2026-08-22, re-audited 2026-09):** every entry below was
-> re-verified against the current source and live `--help`. 30 of the 33
-> distinct gaps are FIXED in place: each carries an evidence line and its
-> Severity is marked `(fixed)`. The other three (the `--pull-structs`
-> per-module `types.h` split, sync's partial offline fallback, and
-> `sync --refresh-cache`) were resolved by redesign: those flags are gone
-> after the BinSync-primary rework, so they are marked moot or superseded
-> rather than fixed and do not count as open items. Evidence `file:line`
-> pointers are from the audit that produced them and can be stale; the fix
-> claims, not the line numbers, are the durable part. Summary counts and Top
-> blockers are below; historical entries are preserved aside from the fix
-> marks.
+> The August and September 2026 audits checked each entry against the source
+> and CLI help available at the time. File paths, line numbers and quoted help
+> refer to those revisions. The [summary](#summary) accounts for duplicate
+> reports and later changes in disposition.
 
 ---
 
@@ -70,7 +63,7 @@ workflows, and limitations.
 
 - **Gap:** `rebrew toolchain install-wibo` downloads `tools/wibo` if missing. Help text
   doesn't make clear whether running it on a working project replaces the binary.
-- **Evidence:** `uv run rebrew doctor --help` (see /tmp/rebrew_help.txt), `src/rebrew/wibo.py`.
+- **Evidence:** `uv run rebrew doctor --help` (original help capture), `src/rebrew/wibo.py`.
 - **Severity:** nit (fixed)
 - **Fixed:** `rebrew toolchain install-wibo` downloads `tools/wibo` only when
   that path is missing and leaves an existing file in place
@@ -153,6 +146,9 @@ workflows, and limitations.
 - **Later:** moot; `--csv`, the grid JSON and `catalog/export.py` are deleted;
   `rebrew coverage build` writes `db/coverage-<target>.toml` and `rebrew coverage catalog`
   writes no artifact.
+- **Current:** [ADR 031](../adr/031-live-coverage-views.md) replaced the
+  generated coverage store. To write a portable snapshot, run
+  `rebrew coverage export --output <dir>`.
 
 ---
 
@@ -296,7 +292,7 @@ workflows, and limitations.
   inline STATUS markers (legacy), they will not match the displayed value.
 - **Evidence in original audit:** `src/rebrew/status.py` and `src/rebrew/lint.py` W019 warning for
   inline metadata.
-- **Disposition:** superseded by ADR-030.
+- **Severity:** enhancement (superseded by [ADR 030](../adr/030-address-only-source.md))
 - **Interim finding (August 2026):** `src/rebrew/status.py`
   does not scan for inline STATUS comments, and `src/rebrew/lint.py` has no
   W019 finding. The gap (a status run that warns about leftover inline
@@ -394,7 +390,7 @@ workflows, and limitations.
   isolation must edit the file by hand.
 - **Evidence:** the removed `src/rebrew/ghidra/commands.py` `pull_structs`, output path
   `cfg.reversed_dir / "types.h"`.
-- **Severity:** enhancement (resolved by redesign, not by a fix)
+- **Severity:** enhancement (resolved by the BinSync redesign)
 - **Resolution:** `--pull-structs` (and its `--types-out` / `--by-module` shape) no
   longer exists. Struct fields round-trip through a BinSync state directory:
   `rebrew sync push --state-dir PATH` exports and `rebrew sync pull --state-dir PATH`
@@ -409,7 +405,7 @@ workflows, and limitations.
   the `--pull` function-name path and `--summary` consult the cache.
 - **Evidence:** `src/rebrew/ghidra/commands.py` (multiple pull functions assume live
   client).
-- **Severity:** enhancement (superseded by redesign)
+- **Severity:** enhancement (resolved by the BinSync redesign)
 - **Resolution:** three of the four flags named above no longer exist, and the
   remaining `--pull-data` is a live ReVa MCP op with no cache fallback. The
   `sync` epilog now states the split plainly: field sync (names, comments,
@@ -436,7 +432,7 @@ workflows, and limitations.
   `ghidra_data_labels.json` (used by `rebrew coverage catalog --export-ghidra-labels` and
   the data analysis skill) is not refreshed unless `--pull-data` is invoked.
 - **Evidence:** `src/rebrew/ghidra/cli.py` `--refresh-cache` handling.
-- **Severity:** enhancement (moot)
+- **Severity:** enhancement (resolved by the BinSync redesign)
 - **Resolution:** `rebrew sync push` has no `--refresh-cache` flag; the Ghidra-side caches it
   used to refresh are gone. `function_structure.json` is the external discovery export
   and `ghidra_data_labels.json` is now generated by `rebrew coverage catalog
@@ -548,18 +544,14 @@ workflows, and limitations.
 
 ## Summary
 
-Distinct gaps (deduplicated across PRDs), as of the 2026-08 refresh:
+The report contains 35 entries. PRDs 03, 07 and 08 describe the same MCP
+endpoint disagreement, giving 33 distinct gaps.
 
-- blockers: 3; all FIXED (0 open)
-- enhancements: 16; 12 matched the code, 1 reopened at that review and was
-  later superseded by ADR-030, and 3 were resolved by redesign
-- nits: 14; the behaviors still match, several quoted help strings do not
-
-(The "MCP endpoint disagreement" gap is cited in PRDs 03, 07, and 08 but is
-counted once. Total Severity lines in this file: 35; the 3 blockers appear as
-5 lines because the endpoint blocker is duplicated in Features 07 and 08. The
-enhancement count is 16, not the 17 stated at generation time; the 2026-09
-re-audit confirmed 33 distinct gaps closed with 0 open.)
+- All three distinct blockers were fixed.
+- Of 16 enhancements, 12 were fixed. ADR 030 superseded the inline-status
+  proposal. The BinSync redesign resolved the per-module `types.h` split,
+  partial offline fallback and `--refresh-cache` issues.
+- All 14 nits were marked fixed. Several quoted help strings have since changed.
 
 Top blockers: all FIXED as of 2026-08-22:
 

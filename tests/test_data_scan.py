@@ -1,4 +1,4 @@
-"""data_scan helpers the scans share."""
+"""Tests for shared source-scan helpers and source text reuse."""
 
 from __future__ import annotations
 

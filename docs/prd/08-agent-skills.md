@@ -29,7 +29,7 @@ recipes for each phase of a project.
 
 ## Users
 
-- **AI agents** (Claude Code, Cursor, etc.) acting on a Rebrew project.
+- **Coding agents** acting on a Rebrew project.
 - **Human users** who want a quick crib sheet for a specific phase.
 - **CI bots** dispatching agents to specific tasks (e.g. nightly intake,
   near-miss sweeps).
@@ -77,10 +77,7 @@ Excludes: in-project intake, day-to-day reversing, matching.
 ### `rebrew-workflow` (day-to-day reversing)
 
 Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-workflow/SKILL.md` (`reverse`, `decompile`,
-`skeleton`, `test function`, `verify`, `lint`, `todo`, `diff`, `split file`,
-`merge files`, `call graph`, `round-trip`, …). That file is the single
-source of truth for the trigger list.
+`src/rebrew/agent-skills/rebrew-workflow/SKILL.md`, the canonical trigger list.
 
 Scope:
 
@@ -108,8 +105,8 @@ Scope:
   continues from there. `rebrew-init` remains the path for teaching
   `rebrew init`, profile selection, and target naming.
 - Multi-target file layout.
-- Ordered intake procedure: doctor → FLIRT (`rebrew cfg detect-crt apply`,
-  `rebrew library scan-signatures`) → `rebrew library crt-match` → `rebrew coverage catalog` → triage.
+- Ordered intake procedure: doctor → register CRT paths with `rebrew cfg detect-crt apply` →
+  FLIRT with `rebrew library scan-signatures` → `rebrew library crt-match` → `rebrew coverage catalog` → triage.
 - Outputs and post-intake hand-off to other skills.
 
 Excludes: day-to-day work, deep matching, individual function reversing.
@@ -117,10 +114,8 @@ Excludes: day-to-day work, deep matching, individual function reversing.
 ### `rebrew-matching` (deep byte matching)
 
 Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-matching/SKILL.md` (`stuck`, `almost
-matches`, `byte match`, `flag tuning`, `flag sweep`, `GA`, `near-miss`,
-`prove`, `angr`, `objdiff`, `gap-trace`, `climb`, `qual-sweep`, …). That
-file is the single source of truth for the trigger list.
+`src/rebrew/agent-skills/rebrew-matching/SKILL.md`, the single source of truth
+for the trigger list.
 
 Scope:
 
@@ -238,12 +233,7 @@ there; `src/rebrew/agent-skills/` remains the canonical, packaged tree.
 
 ## CLI Surface
 
-```bash
-rebrew skills list                # table of skill name + short description
-rebrew skills list --json         # machine-readable list (name + description)
-rebrew skills show <name>         # pretty-print the SKILL.md (Markdown render)
-rebrew skills show <name> --json  # name/description/path + raw content
-```
+See the current command reference for [`rebrew skills`](../CLI.md#rebrew-skills).
 
 ## Success Metrics
 

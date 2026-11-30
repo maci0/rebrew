@@ -1,10 +1,7 @@
-"""Contract for tools/render_skills.py — the .agents/skills renderer.
+"""Test deterministic rendering and drift detection for ``.agents/skills``.
 
-``make gen-skills`` used to be a ``cp -r`` plus ``sed -i`` pipeline.  Those
-depend on GNU-only sed, on find's traversal order, and on nothing failing
-between the copy and the substitution, and a drifted render was only caught
-later by tests/test_skills_sync.py.  These pin the renderer's own behavior so
-the target regenerates the same bytes every time and names what drifted.
+The old ``cp -r`` and ``sed -i`` pipeline depended on GNU sed and filesystem
+order. The renderer must produce stable bytes and name stale output.
 """
 
 from __future__ import annotations

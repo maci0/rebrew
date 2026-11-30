@@ -1,4 +1,4 @@
-"""lib-presence — find one COFF object's functions in a reference binary.
+"""Find one COFF object's functions in a reference binary.
 
 An ``/INCLUDE`` list can be import-correct and still force archive members the
 reference does not carry; guild-rebrew's d3dx8 list did exactly that for 13 of 15

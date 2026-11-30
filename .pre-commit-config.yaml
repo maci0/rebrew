@@ -4,8 +4,7 @@
 
 # `default_install_hook_types` is what makes plain `pre-commit install`
 # (`make setup`) install the pre-push hook. Without this key only the
-# pre-commit type is installed, and the pytest hook below never runs.
-# Skip it for one push with `SKIP=pytest git push`.
+# pre-commit type is installed, and the pytest and idempotency hooks below never run.
 default_install_hook_types: [pre-commit, pre-push]
 
 repos:
@@ -82,12 +81,7 @@ repos:
         language: system
         types: [shell]
 
-      # `check-yaml` above proves the tracked YAML parses; this proves it is
-      # well-formed (tabs, trailing spaces, duplicate keys, a malformed
-      # `run:` block).  --strict makes a warning fail the hook, so the one
-      # file that cannot pass is excluded in .yamllint.yml instead of the
-      # whole tree losing the severity.  Same skip-if-absent shape as
-      # shellcheck, and the CI pre-commit job installs yamllint alongside it.
+      # Apply strict YAML lint rules after check-yaml. CI installs yamllint.
       - id: yamllint
         name: yamllint
         entry: bash -c 'command -v yamllint >/dev/null 2>&1 || exit 0; exec yamllint --strict "$@"' --
@@ -107,7 +101,7 @@ repos:
       - id: mypy
         name: Mypy type check
         # `make mypy` first checks the `prove` extra is installed: without it
-        # mypy reports ~39 phantom errors (unknown SimProcedure, unused-ignore,
+        # mypy reports dependency-related errors (unknown SimProcedure, unused-ignore,
         # import-not-found) that all trace to the missing extra, not the diff.
         entry: make --no-print-directory mypy
         language: system

@@ -1,6 +1,5 @@
-"""types.py - Shared parsed C type model (structs, sizes, alignment).
+"""Shared parsed C type model for struct layouts, sizes and alignment.
 
-Shared parsed C type model for struct layouts, sizes and alignment.
 ``parse_structs`` uses tree-sitter to produce ``StructDef`` (fields with
 offsets, total size, 32-bit MSVC alignment); ``type_size`` sizes scalar,
 array and pointer spellings. ``name_decomp``, ``binsync.export`` and
@@ -37,14 +36,12 @@ _PRIMITIVE_SIZES: dict[str, int] = {
     "wchar_t": 2,
 }
 
-#: Scalars whose natural alignment is 8 on 32-bit MSVC (the same rule as
-#: ``double``).  A 4-byte cap put ``long long`` at offset 4 after a ``char``.
+#: Scalars with 8-byte natural alignment on 32-bit MSVC, including after a char.
 _EIGHT_BYTE_ALIGNED = frozenset({"double", "long double", "long long", "long long int", "__int64"})
 
 
 def _align_up(offset: int, align: int) -> int:
-    # align <= 0 is not a valid natural alignment (negative field sizes used
-    # to reach here and ``offset % align`` then moved the cursor backwards).
+    # A nonpositive alignment would move the layout cursor backward or divide by zero.
     if align <= 1:
         return offset
     remainder = offset % align
@@ -116,10 +113,8 @@ def type_size(
         base, dimensions = array_type_shape(text)
         if not dimensions:
             return None
-        # Negative bounds are not valid C array sizes; accepting them made
-        # ``char pad[-2]; int x;`` lay both fields at offset 0.  A hex, octal,
-        # or constant-expression bound folds the same way estimate_type_size
-        # does; ``int()`` read ``0x10`` as unknown and ``010`` as ten.
+        # Reject negative bounds. Fold hex, octal and constant expressions
+        # with the same rules as estimate_type_size.
         count = 1
         for bound in dimensions:
             if not isinstance(bound, int) or bound < 0:
@@ -198,9 +193,8 @@ def _abstract_declarator(node: Any, source: bytes) -> tuple[str, str] | None:
         return None
     name, suffix = parsed
     if node.type == "parenthesized_declarator":
-        # ``(*row)[4]`` groups a pointer. ``(*table[4])`` does not: the
-        # brackets are already inside, and wrapping them made ``int (*[4])``,
-        # which has no size, so the following field was dropped.
+        # ``(*row)[4]`` groups one pointer. In ``(*table[4])`` the
+        # brackets belong to the object, an array of pointers.
         stars = suffix.replace(" ", "")
         if stars and set(stars) == {"*"}:
             return name, f" ({stars})"
@@ -211,9 +205,8 @@ def _abstract_declarator(node: Any, source: bytes) -> tuple[str, str] | None:
         bracket = _array_bracket(node, source)
         if bracket is None:
             return None
-        # ``(*table[2])[3]`` groups an array of pointers. Appending the
-        # pointee bracket to `` *[2]`` spelled `` *[2][3]``, a grid of
-        # pointers. ``(*row)[4]`` has no bracket inside the parentheses.
+            # ``(*table[2])[3]`` is an array of pointers to arrays.
+            # Keep the pointee bound outside the parentheses.
         inner = _declarator_child(node)
         grouped = suffix.replace(" ", "")
         if (
@@ -433,8 +426,7 @@ def _field_align(
     # A pointer to an array aligns as a pointer. The ``]`` is the pointee.
     if _is_pointer_to_array(text):
         return pointer_width
-    # ``T (*[N])`` and ``T (*[N])[M]`` are pointers. Peeling the pointee
-    # bracket left ``T (*``, which has no size, so the field aligned to 1.
+    # The elements of ``T (*[N])`` and ``T (*[N])[M]`` align as pointers.
     from rebrew.c_syntax.parser import abstract_pointer_array_dimensions
 
     if abstract_pointer_array_dimensions(text):

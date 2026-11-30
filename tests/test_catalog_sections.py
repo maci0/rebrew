@@ -1,4 +1,4 @@
-"""Tests for catalog/sections.py — section parsing, globals scan, x86 utils."""
+"""Tests for rebrew.binary.sections: section parsing, globals scan, x86 utils."""
 
 from pathlib import Path
 from types import SimpleNamespace

@@ -20,9 +20,8 @@ What the consumer needs, and what this file pins:
 * verify results carrying ``va``, ``verified_at`` and the five measurement
   columns, with an unmeasured one stored as ``""`` (TOML has no null).
 
-The SQLite schema's derived objects — ``section_cell_stats``, the zstd
-section-cells cache, the ``db_version`` stamp — went with the database and are
-not part of this contract; nothing here imports ``sqlite3`` or a compression codec.
+The portable document contract starts at the TOML fields above. The retired
+SQLite schema stored derived cell stats, a zstd cache and a database version.
 """
 
 from __future__ import annotations
@@ -181,7 +180,7 @@ class TestRecoverageContract:
     def test_globals_carry_decl_size_and_module(self, tmp_path, monkeypatch) -> None:
         """The dashboard renders a global's declaration, size and module.
 
-        The global comes from a ``// GLOBAL:`` annotation in the fixture tree,
+        The global comes from an anchored declaration and its GLOBAL metadata row in the fixture tree,
         so a contract test that can never see a global row is a guard that
         cannot fail.  Everything else in the document still comes from the real
         parse.
@@ -206,7 +205,7 @@ class TestRecoverageContract:
         cache_path = root / ".rebrew" / "verify_cache.toml"
         cache_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # The project's OWN config, not a hand-rolled stand-in: build_db
+        # Use the project's config. The coverage exporter
         # imports the cache only when cache_identity_matches accepts it, and
         # that check spans the compiler identity. A cache written by a config
         # that merely looks like this one is correctly refused, which is the

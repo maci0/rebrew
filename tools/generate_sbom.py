@@ -7,12 +7,10 @@ re-resolving PyPI.  The rebrew component's purl is the GitHub repository
 (``pkg:github/maci0/rebrew@v<version>``); dependency components keep
 ``pkg:pypi`` when the lock fetched them from the index.
 
-Every component carries a CycloneDX ``scope``: ``required`` for the closure
-of ``[project].dependencies`` (what a plain ``pip install rebrew`` puts in the
-environment), ``optional`` for the distributions only a dev group, an
-install extra, or another non-shipping group reaches.  The lock resolves all
-of them into one file, so without the scope a scanner reads a released BOM as
-shipping mypy, pytest, and angr.
+Every dependency component carries a CycloneDX ``scope``. Dependencies
+reachable from ``[project].dependencies`` are ``required`` across all platforms
+because the walk ignores environment markers. Components reachable only
+through dev groups or optional extras are ``optional``.
 
 Every emitted document passes ``validate_bom``; a lock that parsed to a near
 empty inventory exits 1 rather than writing a BOM a scanner reads as clean.
@@ -101,22 +99,10 @@ def _license_field(source_kind: str, name: str, version: str) -> dict[str, Any]:
     return {"license": {"name": declared}}
 
 
-# Pinned distributions whose grant obliges a consumer to do more than rely on
-# the wheel's own MIT licence file: reciprocal clauses, source availability, or
-# a notice that has to survive redistribution.  Expressions were read from the
-# locked artifacts: m2c c632946b ``License-Expression: GPL-3.0-only``, pyvex
-# 10.0.6 ``License-Expression: BSD-2-Clause AND GPL-2.0-or-later``, and the
-# MPL-2.0 packages below.  resembl 5.0.0 declares
-# ``License-Expression: GPL-3.0-only``, so the emitted component carries that
-# expression.  certifi 2026.10.23 and hypothesis
-# 6.170.15 declare ``MPL-2.0`` and every resolve pulls them in; tqdm 4.70.1
-# declares ``License-Expression: MPL-2.0 AND MIT`` and arrives with the
-# ``binsync`` extra (declib's progress bars).  lmdb 3.0.0 declares
-# ``OLDAP-2.8``, which is not reciprocal but does require a modified
-# distribution to mark the change and keep the upstream notice, so it is
-# listed here for the attribution rather than for a copyleft effect.  See
-# NOTICE.  Every other pinned grant is plain MIT/BSD/Apache and keeps its
-# licence metadata inside its own wheel.
+# Distributions whose grants carry obligations beyond the wheel's MIT grant.
+# See tools/licenses.py for the declarations and NOTICE for redistribution
+# details. In particular, lmdb's OLDAP-2.8 grant requires attribution and
+# marking modified distributions. psycopg declares LGPL-3.0-only.
 #
 # ``tests/test_packaging.py`` fails when the resolved environment holds a
 # distribution in one of the families below that this table omits, so a lock
@@ -136,7 +122,7 @@ _NOTICE_EXPRESSIONS = {
 #: wheel ships under: NOTICE attribution, source availability, or a
 #: reciprocal-license clause on derived work.  Used only to decide which
 #: distributions the SBOM must name explicitly; the emitted expression always
-#: comes from ``_NOTICE_EXPRESSIONS``.  ``OLDAP`` (OpenLDAP Public License) is
+#: comes from ``tools/licenses.py``.  ``OLDAP`` (OpenLDAP Public License) is
 #: the attribution-only member; every other entry here is reciprocal.
 _NOTICE_FAMILIES = re.compile(r"AGPL|GPL|LGPL|MPL|CDDL|CECILL|EUPL|OSL|SSPL|OLDAP")
 
@@ -356,7 +342,7 @@ def _parse_lock(text: str) -> _LockGraph:
 
 
 def _runtime_closure(edges: Mapping[str, frozenset[str]]) -> set[str]:
-    """Canonical names a plain ``pip install rebrew`` puts in the environment.
+    """Canonical names reachable from the runtime requirements across platforms.
 
     Roots are ``[project.dependencies]`` from pyproject.toml, followed
     through the lock's own resolved edges.  Anything the lock holds that this

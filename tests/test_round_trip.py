@@ -36,8 +36,8 @@ class TestRoundTripCli:
 def _make_fake_cfg(tmp_path: Path) -> SimpleNamespace:
     """Minimal ProjectConfig stand-in for round-trip tests.
 
-    Field names match the canonical ones in ``config.py`` so that production
-    code paths can read them without translation.
+    Fields mirror ``rebrew.config.project.ProjectConfig`` so production code
+    can read them directly.
     """
     binary = tmp_path / "fake.dll"
     # 1 KiB blob with one function at offset 0x100 starting with NOPs.
@@ -647,9 +647,7 @@ class TestLoadCatalogs:
         assert funcs.get(0x10004000) == "_foo@0"
 
     def test_nameless_function_stays_resolvable(self, tmp_path: Path) -> None:
-        """A nameless FUNCTION annotation (hint-only, no body) keys on its
-        name instead of vanishing — previously `not ann.name` skipped it, so
-        the splice side reported `unresolved_symbol`."""
+        """A metadata-only function remains resolvable by its stored native symbol."""
         from rebrew.matching.round_trip import _load_catalogs
 
         cfg = self._cfg(tmp_path)
@@ -722,10 +720,9 @@ class TestCollectSpliceSet:
         size: int = 0,
         ann_cflags: str = "",
     ) -> Path:
-        """Write a .c file with a FUNCTION annotation plus its metadata entry.
+        """Write a C file with an address anchor and a function metadata row.
 
-        STATUS always lives in ``rebrew-functions.toml`` (never the .c file);
-        SIZE/CFLAGS may live in either, mirroring production layouts.
+        STATUS, SIZE, and CFLAGS live in ``rebrew-functions.toml``.
         """
 
         from rebrew.source.rename_ops import c_name_from_symbol
@@ -844,7 +841,7 @@ class TestCollectSpliceSet:
         assert other == 0
 
     def test_cflags_precedence(self, tmp_path: Path) -> None:
-        """Metadata cflags > annotation cflags > project-default cflags."""
+        """Function metadata flags override the project defaults."""
         from rebrew.matching.round_trip import _collect_splice_set
         from rebrew.metadata.functions import update_field
 
@@ -852,7 +849,7 @@ class TestCollectSpliceSet:
         # (a) metadata cflags only → wins
         self._write_fn(cfg, "_meta_flags", 0x10001000, "EXACT")
         update_field(cfg.metadata_dir, 0x10001000, "cflags", "/O1 /Gy", "SERVER")
-        # (b) annotation CFLAGS in KV block, no metadata → picked up
+        # (b) flags written when creating the metadata row
         self._write_fn(cfg, "_kv_flags", 0x10002000, "EXACT", ann_cflags="/O0")
         # (c) neither → project-default cfg.cflags fallback
         self._write_fn(cfg, "_plain", 0x10003000, "EXACT")

@@ -22,7 +22,7 @@ Externals (the only packages this one may import): `compare.coff_reloc`, `compil
 
 ## Data flow (GA path)
 
-`build_candidate_obj_only` → miss in same-run memo (and, for an image-less compiler only, the shared compile cache: an image-backed candidate compiles from a fresh temp dir the key hashes, so it skips the disk cache) → toolchain compile → `parse_obj_symbol_bytes` → `score_candidate` (reloc zero + register mask + numpy/capstone) → `mutate_code` → loop in `match_ga.py`.
+`build_candidate_obj_only` → miss in same-run memo (and, for an image-less compiler only, the shared compile cache: an image-backed candidate compiles from a fresh temp dir the key hashes, so it skips the disk cache) → toolchain compile → `parse_obj_symbol_bytes` → `score_candidate` (reloc zero + register mask + numpy/capstone) → `mutate_code` → loop in `matching.ga`.
 
 ## Non-obvious types
 
@@ -41,12 +41,10 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
 
 ## Consumers
 
-Package-root modules, not modules of this package:
-
-- `match_ga.py`: primary GA loop (`build_candidate_obj_only`)
-- `match_sweep.py`: flag sweep
-- `diff.py`, `stack_cmp.py`: compile-for-compare helpers
-- `compiler/compile.py` / `test.py` / `prove.py`: import **`rebrew.matcher.parsers`** directly (package `__init__` is lazy so this does not load mutator/compiler)
+- `matching.ga` and `matching.sweep` run GA and flag searches.
+- `compare.diff` and `compare.stack_cmp` compile for comparison.
+- `compiler.compile`, `verify.test` and `matching.prove` import
+  `rebrew.matcher.parsers` directly without loading the GA stack.
 
 ## Gotchas
 
@@ -57,4 +55,4 @@ Package-root modules, not modules of this package:
 - **Timeouts**: `build_candidate_obj_only` / `flag_sweep` default 60s; `build_candidate` (compile+link) defaults to 120s. Direct subprocess timeouts return `BuildResult(ok=False)`. Image-backed path: `timeout=` seeds a synthetic cfg when none is passed; a real `cfg` uses `cfg.compile_timeout`. `flag_sweep(deadline=)`, `BinaryMatchingGA.run(deadline=)`, and `prove._run_simulation` read the budget from an injected `clock=` (default `time.monotonic`), so a replayed seed can be bounded by virtual time and land on the same number of generations or combinations.
 - **Wine stderr**: lazy `rebrew.compiler.compile.filter_wine_stderr()` (avoids import cycle).
 - **No global state**: each run owns its in-memory memo, `Random`, and temp dirs, safe to run concurrently.
-- **One seed replays a run**: randomness comes only from the `rng: random.Random` threaded through `mutate_code` and every `mut_*` operator, so no module-level `random.*` and no OS entropy beyond the unseeded run's drawn `rng_seed`. Compiles are the only nondeterministic edge, and every caller (`match_ga`, `match_sweep`, `diff`, `stack_cmp`) reaches them as `compiler.build_candidate_obj_only`; a `from ... import build_candidate_obj_only` anywhere captures the object at import time and escapes that seam, along with the `--mutation-focus auto` classification in `match_ga.live_mutation_weights`. `run(clock=)` never falls back to the wall clock, so a budgeted replay lands on the same generations. `utc_now_iso()` in `solutions.py` is the single wall-clock read behind every stamp a run writes (`SolutionEntry.solved_at`, the `ts` `record_ga_run` appends), and the batch drivers take a `now=` seam for it, so a replayed seed produces a byte-identical `solutions.jsonl` and `ga_runs.jsonl`; a new `datetime.now` at a call site is a new leak. Record dedupe, log pruning (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`), and submission-order collection are contracts of `solutions.py` / `match_ga.py`, not here. Pins: `tests/test_ga.py::TestSingleCompileSeam`, `tests/test_match.py::TestGAReplay`, `tests/test_match.py::TestGAVirtualClockReplay`, `tests/test_match.py::TestGAReplayAcrossProcesses` (two interpreters under different `PYTHONHASHSEED` values, so a set or dict iteration order leaking into RNG consumption fails there rather than in production), `tests/test_match.py::TestRunAllBatch::test_run_log_is_stamped_from_the_injected_instant`.
+- **One seed replays a run**: randomness comes only from the `rng: random.Random` threaded through `mutate_code` and every `mut_*` operator, so no module-level `random.*` and no OS entropy beyond the unseeded run's drawn `rng_seed`. Compiles are the only nondeterministic edge, and every caller (`matching.ga`, `matching.sweep`, `compare.diff`, `compare.stack_cmp`) reaches them as `compiler.build_candidate_obj_only`; a `from ... import build_candidate_obj_only` anywhere captures the object at import time and escapes that seam, along with the `--mutation-focus auto` classification in `matching.ga.live_mutation_weights`. `run(clock=)` never falls back to the wall clock, so a budgeted replay lands on the same generations. `utc_now_iso()` in `solutions.py` is the single wall-clock read behind every stamp a run writes (`SolutionEntry.solved_at`, the `ts` `record_ga_run` appends), and the batch drivers take a `now=` seam for it, so a replayed seed produces a byte-identical `solutions.jsonl` and `ga_runs.jsonl`; a new `datetime.now` at a call site is a new leak. Record dedupe, log pruning (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`), and submission-order collection are contracts of `solutions.py` / `matching.ga`, not here. Pins: `tests/test_ga.py::TestSingleCompileSeam`, `tests/test_match.py::TestGAReplay`, `tests/test_match.py::TestGAVirtualClockReplay`, `tests/test_match.py::TestGAReplayAcrossProcesses` (two interpreters under different `PYTHONHASHSEED` values, so a set or dict iteration order leaking into RNG consumption fails there rather than in production), `tests/test_match.py::TestRunAllBatch::test_run_log_is_stamped_from_the_injected_instant`.

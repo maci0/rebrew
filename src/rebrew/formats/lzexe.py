@@ -140,10 +140,8 @@ def _read_words(data: bytes, offset: int, count: int) -> list[int]:
 def lzexe_version(path: str | Path) -> int | None:
     """Return the LZEXE version (90 or 91) if *path* is LZEXE-packed, else None.
 
-    Detection mirrors unlzexe's ``rdhead``: an MZ/ZM header with
-    ``lfarlc == 0x1c`` and ``ovno == 0``, whose CS:IP entry holds one of the
-    two known decompressor stubs (byte-for-byte).  Robust against merely
-    patching the "LZ91" string — the stub signature is the real test.
+    Check the MZ/ZM header for ``lfarlc == 0x1c`` and ``ovno == 0``. At CS:IP,
+    skip an optional leading ``push ax`` and compare the first 25 stub bytes.
     """
     path = Path(path)
     # Read only the header plus the stub region the signature check needs —
@@ -169,8 +167,7 @@ def lzexe_version(path: str | Path) -> int | None:
     # leading ``push ax`` (0x50) and a different chunk-copy loop), so a full
     # byte-for-byte match is too strict.  Match a 25-byte prefix that is
     # stable across variants and distinguishes 0.90 from 0.91 (their stubs
-    # diverge at byte 0x14: 0xB4 vs 0xFD).  The header shape + "LZ90"/"LZ91"
-    # magic + this stub prefix together cannot be spoofed by accident.
+    # diverge at byte 0x14: 0xB4 vs 0xFD).
     if sig[0] == 0x50:
         sig = sig[1:]
     if sig[:0x19] == SIG90[:0x19]:
@@ -402,9 +399,8 @@ def _unpack_impl(data: bytes, version: int) -> LzexeResult:
     image = _decompress(data, stream_off, max_out=max_out)
     loadsize = len(image)
 
-    # Rebuild minalloc/maxalloc/cblp/cp (unlzexe's wrhead).  unlzexe does
-    # this in 16-bit WORD arithmetic, so wrap the same way; unbounded ints
-    # went negative for a small packed minalloc and failed in to_bytes().
+    # Rebuild minalloc/maxalloc/cblp/cp with the same 16-bit WORD arithmetic
+    # as unlzexe so even small packed allocation values fit the output fields.
     if ihead[6] != 0:
         ohead[5] = (ohead[5] - (inf[5] + ((inf[6] + 15) >> 4) + 9)) & 0xFFFF
         if ihead[6] != 0xFFFF:

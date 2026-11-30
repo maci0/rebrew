@@ -27,10 +27,9 @@ _CONST_VA = 0x00402000
 _CONST_SPAN = 0x200
 
 
-#: ``D9 05`` / ``DD 05`` (fld/fld dword [abs]) and the store forms
-#: (``D9 15`` / ``DD 15``) — the operand is a disp32 absolute address, which is
-#: what the scanner looks for.  Random bytes almost never decode into one, so
-#: these are spliced in: without them the harness never leaves the seed corpus.
+#: Absolute disp32 operands for FLD (D9 05 / DD 05) and FST (D9 15 / DD 15).
+#: D9 addresses a 32-bit float and DD a 64-bit float. Planting these forms
+#: in random buffers makes valid references common enough to exercise.
 _FLOAT_OPCODES = (b"\xd9\x05", b"\xd9\x15", b"\xdd\x05", b"\xdd\x15")
 
 

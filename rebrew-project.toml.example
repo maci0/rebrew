@@ -88,7 +88,8 @@ format = "pe"
 arch = "x86_32"
 
 # Module identifier in metadata keys and address anchors (e.g. /* ADDRESS: GAME 0x00401000 */).
-# Default: target name uppercased with non-alphanumeric chars stripped.
+# By default, keep ASCII letters, digits and underscores and uppercase the result.
+# For example, game_client becomes GAME_CLIENT.
 module = "GAME"
 
 # Directory where reversed C sources live (relative to project root).
@@ -136,7 +137,7 @@ source_ext = ".c"
 # r2_bogus_vas = [0x00412340]
 
 # Module names this target is built from (written by `rebrew cfg module add`).
-# Informational for editors and the UI; it does not filter annotations.
+# Informational for editors and the UI; it does not filter metadata modules.
 # origins = ["GAME", "ZLIB"]
 
 # External archives (.lib) attributed as external code.
@@ -192,7 +193,8 @@ timeout = 60
 # Remote compile service URL (can be overridden with REBREW_RECOMPILE_URL).
 # recompile_url = "http://localhost:8000"
 
-# Opt-in training-data assembly tap for remote compiles.
+# Request assembly listings from remote compiles when the service supports them.
+# Training consent is separate.
 # Default: false
 # recompile_emit_assembly = false
 

@@ -1,4 +1,4 @@
-"""Tests for rebrew verify_placement — .data VA comparison against data metadata.
+"""Tests for rebrew.verify.placement: .data VA comparison against data metadata.
 
 The link pipeline is faked at the ``rebrew.data.layout`` boundary (link
 objects + per-object symbol offsets) so the test exercises the placement

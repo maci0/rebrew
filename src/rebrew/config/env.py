@@ -40,7 +40,9 @@ from rebrew.errors import (
 
 
 def validate_http_url(value: str, field_name: str) -> str:
-    """Return *value* when it is an http(s) URL with a host; else raise.
+    """Strip surrounding whitespace and validate an HTTP(S) URL with a host.
+
+    Embedded whitespace and control characters are rejected.
 
     Empty / whitespace-only input is treated as unset (returns ``""``) so
     optional URL knobs stay optional.  A non-empty garbage value must not
@@ -311,7 +313,7 @@ def check_env_recompile_api_key(raw: str) -> None:
 def check_env_llm_api_key(raw: str) -> None:
     """Raise when ``REBREW_LLM_API_KEY`` carries a control or bidi character.
 
-    Mirrors ``llm_seed._reject_control_chars_in_key`` so
+    Mirrors ``rebrew.matching.llm_seed._reject_control_chars_in_key`` so
     ``rebrew cfg effective`` reports a CRLF-terminated key at config time
     instead of at seed time.  Unset/empty stays valid (clears TOML key).
     """
@@ -553,13 +555,12 @@ def check_env_toolchain_pin(raw: str) -> None:
 #: ``REBREW_*`` knobs whose value is only read at the point of use, so
 #: ``load_config`` never sees them and a typo surfaces as a spawn failure from
 #: inside a compile.  Each parser takes the raw value and returns ``None``; it
-#: raises when the value is unusable.  Kept as data so ``rebrew config
+#: raises when the value is unusable.  Kept as data so ``rebrew cfg
 #: effective`` can report them without re-deciding what a valid value is.
 def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     """(name, parser) pairs for the lazily-read env knobs.
 
-    Imports are deferred: ``rebrew.utils`` imports this module, so a
-    top-level import would be a cycle.
+    Import the compiler and runtime helpers only when building the parser list.
     """
     from rebrew.compiler.toolchain_paths import TOOLCHAINS_DIR_ENV
     from rebrew.utils import container_runtime
@@ -734,8 +735,8 @@ def llm_max_requests(raw: str) -> int:
 def llm_max_tokens(raw: str) -> int:
     """Parse the ``REBREW_LLM_MAX_TOKENS`` ceiling, the process LLM token budget.
 
-    Empty / unset keeps :data:`DEFAULT_LLM_MAX_TOKENS`; ``0`` is an intentional
-    kill switch that lifts the ceiling, matching ``REBREW_LLM_MAX_REQUESTS=0``.
+    Empty or unset keeps :data:`DEFAULT_LLM_MAX_TOKENS`. Zero removes the token
+    ceiling. A zero request budget disables requests.
     A non-integer or negative value raises ``ConfigError`` so a typo cannot
     silently restore the default and bill a paid endpoint.  Above
     :data:`MAX_LLM_MAX_TOKENS` the value clamps with a warning.  Single source

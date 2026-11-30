@@ -8,7 +8,7 @@ or upgraded to a different grant: a trove classifier such as
 put a license claim in a release artifact that upstream never made.
 
 ``generate_sbom.py`` reads this table so the CycloneDX inventory carries a
-license for every component instead of leaving 109 of 112 blank, and
+license for every component, and
 ``tests/test_packaging.py`` fails when the lock and this table disagree, so a
 ``uv lock --upgrade`` cannot ship an unrecorded grant.
 

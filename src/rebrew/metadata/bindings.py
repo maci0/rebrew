@@ -349,7 +349,7 @@ class SourceBinding:
     locals: dict[str, Any] = field(default_factory=dict)
     comments: dict[str, Any] = field(default_factory=dict)
     section: str = ""  # .data, .rdata, .bss — used by DATA annotations
-    line: int = 0  # 1-based line number of the kind in the source file
+    line: int = 0  # 1-based address anchor line, or 0 without an anchor
     prove_constraints: dict[str, Any] = field(default_factory=dict)
     updated_by: str = ""
     updated_at: str = ""
@@ -567,7 +567,7 @@ def make_function_binding(
     globals_list: list[str] | None = None,
     toolchain: str = "",
 ) -> SourceBinding:
-    """Create an SourceBinding instance."""
+    """Create a SourceBinding instance."""
     return SourceBinding(
         va=va,
         size=size,
@@ -749,8 +749,7 @@ def derive_c_symbol(name: str, c_func_proto: str) -> str:
     __vectorcall (the whole parameter list, including register arguments).
     """
     symbol = "_" + name if name else ""
-    # Only the convention before the parameter list. A ``__fastcall`` on a
-    # parameter used to decorate a stdcall function as ``@name@N``.
+    # Only conventions before the parameter list describe the function itself.
     head = _convention_head(c_func_proto) if c_func_proto else ""
     if name and head and _VECTORCALL_RE.search(head):
         param_size = _calc_stdcall_param_size(c_func_proto)
@@ -897,8 +896,8 @@ def file_backed_by_metadata(
 ) -> bool:
     """True when a store row's ``file`` matches *filepath*.
 
-    A pure-C source has no kind line. Lint treats it as annotated when
-    either store already names it, and ignores it when neither does.
+    Lint can use this to recognize a canonical binding even when the source
+    has no address anchor.
     *function_entries* and *data_entries* are the caller's already-loaded
     maps; omitted maps are read from *metadata_dir*. Explicit LIBRARY source
     bindings use exact paths relative to *project_root*, when supplied.
@@ -1169,13 +1168,7 @@ def iter_source_bindings(
     results: list[tuple[Path, list[SourceBinding]]] = []
     for src in sources:
         try:
-            # Load the store-backed indexes on the first source, not once per
-            # source.  A batch used to let every file call ``load_metadata``
-            # and ``data_rows_for_path``, which re-resolved the metadata
-            # backend (one config stat) and re-scanned the data index per file.
-            # Success is cached for the batch; a failure falls through to the
-            # per-source handler below, so a broken store keeps the old
-            # skip-and-warn behaviour.
+            # Reuse store indexes across files. Load failures reach the per-source warning handler.
             if metadata_dir is not None and not metadata_ready:
                 from rebrew.metadata.data import data_file_index
                 from rebrew.metadata.functions import load_metadata
@@ -1576,10 +1569,7 @@ def source_bindings(
     # root when it carries binding history, while the walk costs a stat per
     # ancestor.  Resolving it per anchor made a 1000-anchor file pay 1000 walks.
     binding_project_root: Path | None = project_root
-    # The whole data table, loaded at most once per source when the caller
-    # passed none.  A data anchor used to re-resolve the store and deep-copy
-    # its row twice (the identity lookup and merge_into_data_binding), so a
-    # file with many globals paid that per declaration.
+    # Share one data snapshot between anchor lookup and binding overlay.
     function_claims: dict[tuple[str, int, bool], str] = {}
     skipped: set[tuple[str, int, bool]] = set()
     for anchor in anchors:

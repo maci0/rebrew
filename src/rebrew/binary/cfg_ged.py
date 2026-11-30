@@ -1,25 +1,16 @@
-"""cfg_ged.py — control-flow-graph structural similarity (DecBench GED-inspired).
+"""Compare the structure of target and candidate control-flow graphs.
 
-DecBench scores "structural correctness" as the graph-edit distance between
-the source CFG and the decompiled CFG.  rebrew has no source CFG (it has the
-target binary and the compiled candidate), so the analogous metric compares
-the TARGET function's CFG against the COMPILED function's CFG: a bounded
-graph-edit approximation over basic blocks and edges.
+The score ranges from 0 to 100. It averages two similarities:
 
-- Basic blocks are segmented from the disassembly: a block starts at the
-  first instruction, after every jmp/jcc/ret, and at every direct jump
-  target inside the code; edges are fallthrough + jump targets,
-  intra-function only.
-- Block matching is greedy best-match by mnemonic-multiset cosine (the
-  ``rebrew.compare.similar`` signature machinery), weighted by instruction count.
-- Edge similarity is the Jaccard of the successor sets after mapping
-  matched blocks.
-- ``overall`` = 0.5 * node_sim + 0.5 * edge_sim.
+- Nodes: greedily match blocks by mnemonic-histogram cosine similarity,
+  weighting each match by instruction count.
+- Edges: compute the Jaccard similarity of intra-function edges after
+  mapping the matched blocks.
 
-This is a NEW metric (control-flow-aware), complementary to the existing
-mnemonic-histogram ``structural_similarity``; it never replaces it.  Pure
-capstone, no angr dependency.  Best-effort: garbage/undecodable input yields
-0.0, never raises.
+Blocks start at the first instruction, after a terminating instruction,
+and at direct jump targets. This complements the mnemonic histogram in
+``rebrew.matcher.scoring.structural_similarity``. Without a decodable block
+on either side, all similarity scores are zero.
 
 ``build_cfg_view`` exposes the same segmentation for rendering: absolute
 block VAs, byte spans, first/last instruction text, edge kinds and back-edge flags,
@@ -633,7 +624,7 @@ def _negative_slots(
 
 
 def _inside(entries: list[TableEntry], va: int, end_va: int) -> list[TableEntry]:
-    """*entries* wholly inside ``va..end_va``, in address order, one per byte.
+    """Disjoint entries wholly inside ``va..end_va``, in address order.
 
     Tables sharing entries (memcpy's negative-index dispatch reads a table
     another dispatch indexes forward) give each entry once; an entry that

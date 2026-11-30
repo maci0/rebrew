@@ -608,7 +608,7 @@ class TestImportModuleFromDll:
 
 
 class TestBuildSigs:
-    """identify-library --build-sigs generates .pat files from toolchain libs."""
+    """`rebrew library identify --build-sigs` generates .pat files from toolchain libs."""
 
     def _project_with_lib(self, tmp_path: Path) -> SimpleNamespace:
         from bin_util import make_coff_obj, make_lib_archive
@@ -672,7 +672,7 @@ class TestBuildSigs:
 
 
 class TestSigFileModuleAttribution:
-    """H3: module attribution from sig-file names + zlib prefixes."""
+    """Attribute modules from signature filenames and zlib prefixes."""
 
     def test_known_stems(self) -> None:
         from rebrew.library.identify import _module_from_sig_file
@@ -914,8 +914,7 @@ class TestAppendEntryInjection:
 
 class TestAppendEntryNewline:
     def test_append_adds_missing_newline(self, tmp_path: Path) -> None:
-        """A header lacking a trailing newline must not have its last line
-        spliced together with the appended LIBRARY block."""
+        """Registering library metadata preserves a markerless header without a trailing newline."""
         cfg = _cfg(tmp_path)
         cfg.reversed_dir.mkdir()
         header = cfg.reversed_dir / "library_msvcrt.h"
@@ -934,6 +933,7 @@ class TestAppendEntryNewline:
         assert entry["file"] == "src/library_msvcrt.h"
 
     def test_append_no_extra_newline_when_present(self, tmp_path: Path) -> None:
+        """Registering library metadata preserves the existing terminal newline."""
         cfg = _cfg(tmp_path)
         cfg.reversed_dir.mkdir()
         header = cfg.reversed_dir / "library_msvcrt.h"
@@ -950,8 +950,9 @@ class TestAppendEntryNewline:
         assert entry["name"] == "malloc"
 
     def test_append_preserves_legacy_encoded_header(self, tmp_path: Path) -> None:
-        """A Shift-JIS comment in an existing header must survive the append
-        byte-for-byte; reading it as utf-8 raised UnicodeDecodeError."""
+        """Registering library metadata preserves the existing Shift-JIS header byte for byte.
+
+        Reading the header as UTF-8 previously raised UnicodeDecodeError."""
         cfg = _cfg(tmp_path)
         cfg.reversed_dir.mkdir()
         header = cfg.reversed_dir / "library_msvcrt.h"

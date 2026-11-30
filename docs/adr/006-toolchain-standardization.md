@@ -10,6 +10,8 @@
   for the model's origin; 007/008/011/016 for its current shape.
 - **Date**: 2026-08
 
+> The toolchain registry and DOSBox helper now live in `rebrew.compiler.toolchain` and `rebrew.compiler.dosbox`.
+
 ## Context
 
 rebrew's byte-matching needs the *actual* compiler that built a target.

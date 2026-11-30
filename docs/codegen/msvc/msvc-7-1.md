@@ -74,7 +74,7 @@ x87 MSVC of the .NET era; codegen-identical to 7.0 for the probe.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1 (11–12B callers): VC 7.1
+Small static helpers inline at /O2 and /O1: VC 7.1
 shares VC 7.0's inlining marker; 7.1 SP1 is identical to RTM on this
 feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
@@ -122,8 +122,6 @@ feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe17 allocator/conventions**: `-1` register form; zero in EAX; inline sret construction.  See RULES.md A8/B5.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (7.1)**: mirrors 7.0 (`movzx`-era, `sete`+`neg`, unrolled 36B memset); SP1 byte-identical to RTM.  See RULES.md C23/C24/E14.
@@ -158,20 +156,23 @@ feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe28 (7.1)**: mirrors 7.0.  See RULES.md D10.
 
-
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:7.1-win32` (`msvc710_{O1,O2}.obj`);
-smoke `msvc-7.1/t.obj`, `msvc-7.1-sp1/t.obj`, `msvc-7.0/t.obj` (all
-unoptimized `_add`, byte-identical).
 ## Probe29: round-29 era markers (7.1)
 
 - **7.1 mirrors 7.0** on the new shapes (movzx bitfield/sat_add,
   7.0-form magic tails, const-based fpcmp, `lea [ecx+edx]` fastcall)
   with no SP1-style re-schedule (7.1 sp1 ≡ 7.1 RTM on all 42 shapes).
   See RULES.md C37/C40/E24/A11.
+
 ## Probe30: round-30 era markers (7.1)
 
 - **7.1 mirrors 7.0** on the new shapes (inline strlen, sar-edx magic
   tails, imul muls, memory cmp_chain, loop alignment) with 7.1 sp1 ≡
   7.1 RTM.  See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:7.1-win32` (`msvc710_{O1,O2}.obj`);
+smoke `msvc-7.1/t.obj`, `msvc-7.1-sp1/t.obj`, `msvc-7.0/t.obj` (all
+unoptimized `_add`, byte-identical).
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

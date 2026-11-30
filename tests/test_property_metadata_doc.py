@@ -1,14 +1,11 @@
 """Property-based fuzz tests for the metadata TOML readers.
 
-``rebrew-functions.toml`` and ``rebrew-data.toml`` are read on nearly every
-CLI path through :func:`load_metadata_doc`, and a parse failure there is
-swallowed into an empty table, so a malformed file does not crash: it makes
-the whole store look empty and every entry recompile.  The harnesses below
-feed the reader raw text (well-formed tables, junk, control characters,
-truncations) and assert the invariants a caller depends on:
+The harness feeds :func:`load_metadata_doc` well-formed function and data
+stores, malformed text, and arbitrary bytes.
 
-* the reader never raises and every key it returns is a qualified
-  ``(module, va)`` with a non-negative ``int`` VA;
+* missing or valid empty stores return an empty mapping; malformed content
+  may raise a parse or decode error; every returned key is a qualified
+  ``(module, va)`` with a non-negative integer VA;
 * the qualified-key algebra round-trips: ``qualified_key`` output re-parses
   to the NFC-normalized module and the same VA, and a resolved key always
   parses back to the ``(module, va)`` it was asked for;
@@ -63,10 +60,8 @@ _values = st.one_of(
     st.text(alphabet=st.characters(min_codepoint=1, max_codepoint=0x1F), max_size=8),
 )
 _fields = st.sampled_from(_CANONICAL_ORDER + ("CFLAGSS", "TOOLCHIAN", "x"))
-#: Modules that name an entry.  ``qualified_key`` spells a module-less entry
-#: as a bare VA, and the readers accept only the qualified form, so the two
-#: tests that need a read-back restrict themselves to a non-empty module (see
-#: :meth:`TestKeyAlgebra.test_module_less_key_is_write_only`).
+#: Modules used in qualified keys. The writer requires a nonempty module,
+#: including for the keys that the tests round-trip.
 _named_modules = _modules.filter(bool)
 #: Modules the writers can serialize: a control character in the target name
 #: makes the key dependent on TOML escaping, which the document reader tests pin.
@@ -103,6 +98,8 @@ class TestKeyAlgebra:
         check()
 
     def test_module_less_key_is_write_only(self) -> None:
+        """A module-less key is rejected before it can be written."""
+
         @given(va=_vas)
         @settings(max_examples=100)
         def check(va: int) -> None:

@@ -207,7 +207,7 @@ def _collect_spans(node: Any, raw: bytes, *, inside_pp: bool, acc: list[SourceSp
 
 
 def mask_for_parse(raw: bytes) -> bytes:
-    """*raw* with MSVC extensions blanked at unchanged byte offsets via ``c_parser``."""
+    """*raw* with MSVC extensions blanked at unchanged byte offsets via ``c_syntax.parser``."""
     from rebrew.c_syntax.parser import mask_msvc_syntax
 
     text = raw.decode("utf-8", errors="surrogateescape")

@@ -1,4 +1,4 @@
-"""lzexe_cli.py — Unpack LZEXE 0.90/0.91 compressed DOS executables.
+"""Unpack LZEXE 0.90/0.91 compressed DOS executables.
 
 Many DOS games shipped LZEXE-packed (the header's CS:IP points at a
 decompressor stub appended to the file).  ``rebrew binary unpack-lzexe`` restores

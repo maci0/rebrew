@@ -116,8 +116,8 @@ def _discover_link_cmd() -> tuple[Path, str] | None:
         return None
     txt = hits[0].read_text(encoding="utf-8").strip()
     # redirect /out: to {out}; strip /pdb: (wine link may reject a dup pdb).
-    # Case-insensitive — calibrate_bss.find_link_cmd matches /OUT: and /PDB:
-    # with IGNORECASE and the two parsers must agree on the same link line.
+    # Both this parser and rebrew.data.calibrate_bss.find_link_cmd match
+    # /OUT: and /PDB: case-insensitively.
     txt = _OUT_RE.sub("/out:{out}", txt)
     txt = _PDB_RE.sub("/pdb:{out}.pdb", txt)
     txt = f"{txt} {{options}}"
@@ -220,8 +220,7 @@ def main(
     try:
         for cand in candidates:
             out = scratch_dir / f"{cand.name}.dll"
-            # Quote *out* so shlex.split keeps a space-bearing path as one argv
-            # element (same discipline as calibrate_bss).
+            # Quote *out* so shlex.split keeps a path with spaces as one argument.
             cmd = cmd_tpl.format(options=" ".join(cand.options), out=shlex.quote(str(out)))
             try:
                 # Group kill: a wrapper's linker must not outlive a timeout.

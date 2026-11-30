@@ -169,18 +169,16 @@ Invalid mappings fail validation before a request. Connect-stage errors
 and HTTP 408, 425, 429, or 503 may retry. Read timeouts and HTTP 500,
 502, or 504 are final because the first request may have created a scratch.
 
-The ReVa MCP client (`rebrew.ghidra`, the transport for
-`rebrew sync create-functions`, `bookmarks`, and `pull-data`) injects
-`McpHttpClient` instead: `post` and `delete`, because it
-opens a session and terminates it on every exit path. Both take a `url` plus
-`**kwargs` (the JSON-RPC `json=` body, the `headers` session id, the per-call
-`timeout`), so a stand-in carrying those two methods satisfies it. The reply is
-typed as `McpResponse` and has to carry `status_code`, `headers`, `text`,
-`json()` and `raise_for_status()`. That is the `FakeService` above with `delete`
-added, over a `_Reply` that also carries `headers` and `raise_for_status()`.
-`close()` is absent from both the `recompile_client` and MCP reply protocols
-(probed via `close_response`), so a stand-in holding no connection to release
-is still a valid answer; only the `decompme` protocol requires `close()`.
+For the ReVa MCP transport in `rebrew.ghidra`, supply an `McpHttpClient`
+with `post(url, **kwargs)` and `delete(url, **kwargs)`. These methods receive
+the JSON-RPC body, session headers, or timeout as needed. The client uses
+`delete` to end the session. Its `McpResponse` must provide `status_code`,
+`headers`, `text`, `json()`, and `raise_for_status()`.
+
+To adapt the `FakeService` example above, add `delete` to the client and
+`headers` and `raise_for_status()` to its reply. MCP and remote compilation
+call `close()` on replies that provide it. The decomp.me reply protocol
+requires `close()`.
 
 ## Retained snapshots and worker servers
 

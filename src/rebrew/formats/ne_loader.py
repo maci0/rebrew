@@ -412,9 +412,8 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 )
     # De-duplicate overlapping candidates: an inner prolog (a `push bp`/`enter`
     # inside another function's span) is a likely function boundary — truncate
-    # the outer function to end there instead of dropping the inner one (the
-    # old code produced 12KB merged spans swallowing dozens of real
-    # functions).  The truncation is kept only when the outer body genuinely
+    # the outer function to end there instead of dropping the inner one.
+    # The truncation is kept only when the outer body genuinely
     # ends at a ret/jmp right before the inner prolog — otherwise the
     # candidate is a false prolog (mid-function push bp) and the outer span
     # stands.
@@ -734,11 +733,8 @@ def load_ne_binary(path: Path) -> BinaryInfo:
             size=max(seg.length, seg.min_allocation),
             file_offset=seg.file_offset,
             raw_size=raw_size,
-            # The probe above is the only code verdict NE has, and it has to
-            # reach the model: `is_code_section` resolves a None flag by name,
-            # `SEG<n>` matches no code name, and every NE section then reads as
-            # data, which is what made `catalog.inventory.complete_span` refuse
-            # every repair-extents request.
+            # Numbered NE sections need the probe result because their names
+            # provide no code classification.
             is_code=seg.is_code,
         )
         if seg.is_code:

@@ -1,12 +1,10 @@
 """A wrongly typed ``rebrew-project.toml`` ends every reader with the config error.
 
-``load_config`` refuses a section of the wrong type, but several commands read
-the file without it: the ``cfg`` editor, ``build driver``, ``calibrate-bss``,
-``init --refresh-agents`` and ``intake``.  ``project = "x"``, ``targets = 5``,
-``[targets] game = 5`` or ``compiler = "x"`` escaped them as ``AttributeError``
-or ``TypeError``, a traceback with exit 1.  Each now exits 2 with the message
-``read_project_toml`` raises, prefixed ``Config error:`` as ``require_config``
-does (``intake`` keeps its ``Cannot read`` prefix).
+Commands that read the file directly must reject wrong section types
+just as ``load_config`` does. They exit 2 with the diagnostic from
+``read_project_toml``. Most use the ``Config error:`` prefix, and
+``intake`` uses ``Cannot read``. Before the shared validation, some readers
+raised ``AttributeError`` or ``TypeError`` and exited 1.
 """
 
 from __future__ import annotations

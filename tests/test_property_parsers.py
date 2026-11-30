@@ -28,7 +28,6 @@ def test_bytes_to_pat_line_structure(code: list[bytes]) -> None:
     # gen_flirt_pat main loop skips functions shorter than 4 bytes anyway.
     body = code[0]
     line = bytes_to_pat_line("_f", body, set())
-    # Empty code → still a structurally valid line.
     parts = line.split()
     assert parts[-2] == ":0000"
     assert parts[-1] == "_f"
@@ -113,11 +112,6 @@ def test_pat_line_rejects_tampered_bytes(code: bytes, reloc_offsets: list[int]) 
     sigs = flirt.parse_pat(line + "\n---\n")
     matches = flirt.compile(sigs).match(bytes(tampered))
     assert len(matches) == 0
-
-
-# ---------------------------------------------------------------------------
-# SourceBinding block parsing (rebrew.metadata.bindings)
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -319,10 +313,6 @@ def test_find_c_function_definitions_contains_name(data: tuple[str, str]) -> Non
 
 
 # ---------------------------------------------------------------------------
-# SourceBinding parser robustness on malformed input (fuzz)
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
 # round_trip._rel32_target — REL32 displacement decoding
 # ---------------------------------------------------------------------------
 
@@ -365,7 +355,7 @@ def test_rel32_target_bounds(blob: bytes, fn_va: int) -> None:
 @settings(max_examples=100, deadline=None)
 @given(st.binary(max_size=64))
 def test_trim_trailing_padding_invariants(data: bytes) -> None:
-    """Trimmed length ≤ len; stripped suffix is all padding; prefix is padding-free."""
+    """The stripped suffix is padding. A nonempty retained prefix ends in a nonpadding byte."""
     from rebrew.binary.sections import trim_trailing_padding
     from rebrew.formats.binary_loader import PADDING_BYTES
 
@@ -412,9 +402,8 @@ def test_parse_va_whitespace_tolerance(va: int) -> None:
 @settings(max_examples=100, deadline=None)
 @given(st.text(alphabet="0123456789abcdefABCDEFxX", max_size=20))
 def test_parse_va_invalid_rejects(raw: str) -> None:
-    """parse_va must accept exactly what int(raw.strip(), 16) accepts: every
-    VALID hex string parses to the same int, every INVALID one raises
-    typer.Exit (error_exit) — never a bare exception."""
+    """Within the generated ASCII alphabet, ``parse_va`` agrees with
+    ``int(raw.strip(), 16)`` on valid input and exits on malformed input."""
     import pytest
 
     from rebrew.cli import parse_va

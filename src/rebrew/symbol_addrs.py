@@ -1,11 +1,7 @@
 """symbol-addrs: export function symbols as a splat-style ``symbol_addrs`` file.
 
-The decomp-scene's splat ecosystem uses ``symbol_addrs`` as the interchange
-format between the binary splitter, m2c, and the diff tooling.  Rebrew keeps
-the same information in the canonical ``rebrew-functions.toml`` store plus
-optional ``ADDRESS`` source annotations, but there is no portable export:
-Ghidra imports, splat-style tooling, and third-party viewers all expect it.
-This command writes it.
+Splat-style tools use ``symbol_addrs`` to exchange symbol names and addresses.
+This command exports that information from canonical Rebrew metadata.
 
 Output modes (one per run, all sorted by VA):
 
@@ -21,7 +17,7 @@ Output modes (one per run, all sorted by VA):
   ``dump_symbols`` idea).  References come from the shared disassembly xref
   scan (:func:`rebrew.binary.analysis.scan_references`).
 
-``--pe-symbols`` extends either mode with symbols named from the target PE's
+``--pe-symbols`` extends all three modes with symbols named from the target PE's
 data directories (:mod:`rebrew.formats.pe_symbols`): the entry point, exports,
 ``__imp_<dll>_<name>`` IAT slots, delay-load slots, TLS callbacks, SafeSEH
 handlers, ``/guard:cf`` targets, and the security cookie.

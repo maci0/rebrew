@@ -1,4 +1,4 @@
-"""c_parser.py – Shared tree-sitter C parsing utilities for rebrew.
+"""Shared tree-sitter C parsing utilities for rebrew.
 
 Provides AST-based extraction of C function definitions, extern function
 declarations, and extern variable declarations.
@@ -113,15 +113,10 @@ def get_ts_parser() -> tuple[Any, Any] | None:
         return None
 
 
-# One tree per distinct body, per thread.  ``scan_globals`` parses each
-# source twice (externs, then roles).  The map is thread-local because a
-# shared tree is not safe for concurrent walks.  ``parser.parse`` without an
-# old tree does not invalidate a tree already stored here.  Sources above
-# the size cap are parsed and forgotten.
-# ``scan_globals`` parses each source twice. 512 dropped the first half of a
-# 2000-file tree, so the second pass re-parsed it (20 ms vs 1 ms, +8 MB RSS
-# at 2000). 8192 matches the source-text memo. Raise it when a larger scan
-# shows up in a profile.
+# One tree per distinct body per thread, since concurrent walks cannot share
+# a tree. Parsing without an old tree leaves cached trees valid. The 8192-entry
+# cap matches the source-text memo and lets scan_globals reuse parses between
+# its extern and role passes. Sources above the size cap are parsed and forgotten.
 _PARSE_MEMO_MAX = 8192
 _PARSE_MEMO_MAX_BYTES = 256 * 1024
 # A parse tree costs several times the source it came from, so an entry-count
@@ -890,9 +885,8 @@ def array_type_shape(
     normalized = _drop_pointer_array_name(normalized)
     # ``T (name[N])`` is ``T name[N]``. The parentheses hid the bound.
     normalized = _drop_parenthesized_array_name(normalized)
-    # ``T (*[N])[M]`` hides both bounds inside and after the parentheses.
-    # The first ``[`` is not the object's outermost dimension, so the
-    # shape used to be the raw spelling and ``[2]`` disagreed with ``[1 + 1]``.
+    # In ``T (*[N])[M]``, normalize the object and pointee bounds separately
+    # so equivalent spellings such as ``[2]`` and ``[1 + 1]`` agree.
     shaped = _pointer_array_element(normalized, int_bits=int_bits)
     if shaped is not None:
         return shaped
@@ -1104,7 +1098,7 @@ def array_type_shape(
                         value = int(left != 0 or right != 0)
                     case _:
                         return None
-        # ponytail: ``~`` and macros stay symbolic.
+        # shortcut: Leave ``~`` and macros symbolic.
         if value is None or value < -(limit + 1) or value > limit:
             return None
         return value
@@ -1153,10 +1147,8 @@ def mask_comments_and_literals(source: str) -> str:
 def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
     """Byte spans of text a rename must NOT rewrite: literals and macro names.
 
-    ``rebrew source rename`` documents that macros and string literals are not
-    rewritten; a plain regex substitution over the raw text rewrote
-    ``puts("foo")`` into ``puts("bar")``, changing the data an already
-    byte-matched function emits.
+    Preserve string data such as ``puts("foo")`` when renaming the symbol
+    ``foo``. Macro definition names also retain their spelling.
 
     Returns sorted, non-overlapping ``(start, end)`` byte offsets for every
     string/character literal and for the NAME of a ``#define`` (the macro's own
@@ -1774,35 +1766,40 @@ def find_extern_function_names(source: str) -> list[str]:
         joins_lines = "__declspec" in source and any(
             "\n" in match[0] for match in _DECLSPEC_PATTERN.finditer(source)
         )
-        tree, src_bytes = parse_c_source(strip_cc(source) if joins_lines else _mask_cc(source))
+        text = strip_cc(source) if joins_lines else _mask_cc(source)
+        if "extern" not in text:
+            return []
+        tree, src_bytes = parse_c_source(text)
     except ImportError:
         return []
 
     results: list[str] = []
-
-    def walk(node: Any) -> None:
-        if node.type == "declaration":
-            has_extern = False
-            for child in node.children:
-                if (
-                    child.type == "storage_class_specifier"
-                    and node_text(child, src_bytes) == "extern"
-                ):
-                    has_extern = True
-                    break
-
-            if has_extern:
-                for child in node.children:
-                    if _has_function_declarator(child):
-                        name = find_function_name_in_node(child, src_bytes)
-                        if name:
-                            results.append(name)
-                        break
-        else:
-            for child in node.children:
-                walk(child)
-
-    walk(tree.root_node)
+    root = tree.root_node
+    start = 0
+    while (offset := src_bytes.find(b"extern", start)) >= 0:
+        start = offset + 6
+        token = root.descendant_for_byte_range(offset, start)
+        if token is None or token.type != "extern":
+            continue
+        specifier = token.parent
+        if specifier is None or specifier.type != "storage_class_specifier":
+            continue
+        declaration = specifier.parent
+        if declaration is None or declaration.type != "declaration":
+            continue
+        # Ignore declarations nested in another declaration's initializer.
+        parent = declaration.parent
+        while parent is not None and parent.type != "declaration":
+            parent = parent.parent
+        if parent is not None:
+            continue
+        start = declaration.end_byte
+        for child in declaration.named_children:
+            if _has_function_declarator(child):
+                name = find_function_name_in_node(child, src_bytes)
+                if name:
+                    results.append(name)
+                break
     return results
 
 
@@ -2816,9 +2813,8 @@ def prototype_type_key(prototype: str) -> str | None:
 
     Calling conventions stay, except ``__cdecl``, the C default, which is
     dropped so an explicit and an implied one compare equal; ``(void)``
-    becomes ``()``.  Spacing is canonical.  Two prototypes with equal keys
-    differ only in names and layout.  Returns None when no function
-    declarator parses.
+    becomes ``()``. Keys compare the normalized prototype spellings.
+    Returns None when no function declarator parses.
     """
     text = strip_body(prototype).rstrip().rstrip(";") + ";"
     tree, source = parse_c_source(_mask_cc(text))
@@ -2885,6 +2881,7 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
             return dict(cached)
     raw = source.encode("utf-8", errors="surrogateescape")
     found: dict[str, str] = {}
+    sites: set[tuple[str, int]] = set()
     for tree, parsed, _regions in _function_trees(source):
         pending = [tree.root_node]
         while pending:
@@ -2895,6 +2892,8 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
                 declarator = node.child_by_field_name("declarator")
                 body = node.child_by_field_name("body")
                 name = find_function_name_in_node(declarator, parsed) if declarator else None
+                if line is None and name:
+                    sites.add((name, node.start_point[0] + 1))
                 if name and body is not None and name not in found:
                     text = raw[node.start_byte : body.start_byte].decode(
                         "utf-8", errors="surrogateescape"
@@ -2904,6 +2903,10 @@ def function_signatures(source: str, *, line: int | None = None) -> dict[str, st
             pending.extend(reversed(node.named_children))
     if line is None:
         store_source_value("function_signatures_memo", source, tuple(found.items()))
+        # Address anchors also need the definition lines from this same walk.
+        store_source_value(
+            "function_definitions_memo", source, tuple(sorted(sites, key=lambda site: site[1]))
+        )
     return found
 
 

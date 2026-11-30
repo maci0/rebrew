@@ -298,7 +298,7 @@ class TestSerializationRoundTrip:
         """``files`` is a list of ``Path``, the one non-JSON structured field.
 
         ``to_dict`` is documented as JSON-safe and the round trip as lossless,
-        so the paths are serialized as their ``str`` and read back as one.
+        so the paths are serialized as strings, which retain their names on readback.
         """
         from rebrew.source.rename_ops import RenameError
 

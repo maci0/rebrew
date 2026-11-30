@@ -101,12 +101,12 @@ def backup_cmd(
     dest_dir: Path = typer.Option(
         ...,
         "--dir",
-        help="Directory to copy the active metadata backend's stores (with GA log and BinSync baselines) into",
+        help="Destination for a TOML or SQLite backup bundle",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Copy the active metadata backend's stores, GA log and BinSync baselines to an off-tree directory."""
+    """Back up TOML or SQLite metadata with its project files and retained state."""
     from rebrew.metadata.sqlite import backup_metadata_database, backup_metadata_toml
 
     cfg = require_config(target=target, json_mode=json_output)
@@ -129,10 +129,12 @@ def backup_cmd(
 
 @app.command(
     "restore",
-    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata restore --file backups/db.sqlite3\n\n  rebrew metadata restore --file backups/rebrew-metadata.backup.toml --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata restore --file backups/db.sqlite3\n\n  rebrew metadata restore --file backups/toml-bundle --json",
 )
 def restore_cmd(
-    file: Path = typer.Option(..., "--file", help="Backup made with 'rebrew metadata backup'"),
+    file: Path = typer.Option(
+        ..., "--file", help="TOML backup bundle directory or SQLite backup file"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:

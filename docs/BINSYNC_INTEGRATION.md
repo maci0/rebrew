@@ -17,7 +17,7 @@ Contributor environments from `make setup` include the extra. The
 
 | Task | Route |
 | --- | --- |
-| Preview and exchange fields with a local Ghidra state directory | [`rebrew sync`](CLI.md#rebrew-sync) |
+| Preview and exchange fields with a local BinSync state directory | [`rebrew sync`](CLI.md#rebrew-sync) |
 | Exchange a Git-backed state directory with collaborators | [`rebrew binsync push` and `pull`](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay) |
 | Read, write, or compare raw state files | [`rebrew binsync`](CLI.md#rebrew-binsync) export, import, and diff |
 
@@ -185,9 +185,10 @@ project's source bindings and dedicated metadata:
     manifest.toml        -- rebrew freshness facts (ignored by declib)
 ```
 
-Export merges two sources: reversed annotations (`scan_reversed_dir`, the
-authoritative names/sizes/prototypes) plus the **project file / catalog**
-(`src/<target>/function_structure.json` → `build_function_registry`,
+Export merges two sources: bound source records
+(`rebrew.catalog.loaders.scan_reversed_dir`, the authoritative
+names/sizes/prototypes) plus the **project file / catalog**
+(`src/<target>/function_structure.json` → `rebrew.catalog.registry.build_function_registry`,
 canonical sizes) for functions that have not yet been reversed.  This keeps
 BinSync in sync with your binary's full function list and offsets, not just the
 reversed subset.  Catalog-only functions are exported with no `STATUS`/`CFLAGS`
@@ -550,8 +551,7 @@ rebrew binsync diff ./state --module SERVER    # one module only
 
 `rebrew binsync export`, `rebrew binsync import`, and `rebrew binsync diff` share the standard
 rebrew surface (`rebrew binsync diff` is read-only: no `--dry-run` or `--accept-*`;
-it exits `1` on divergence). `rebrew binsync overlay` adds `--from` and `--fields`,
-and supports the same `--target`/`--module`/`--dry-run`/`--json` flags:
+it exits `1` on divergence). `rebrew binsync overlay` supports its own source and match filters, along with the same `--target`/`--module`/`--dry-run`/`--json` flags:
 
 | Flag | Effect |
 |---|---|
@@ -562,6 +562,8 @@ and supports the same `--target`/`--module`/`--dry-run`/`--json` flags:
 | `--git` (export only) | Stage + `git commit` the state directory after writing |
 | `--clean` (export only) | Delete orphan `functions/<hex>.toml` no longer in the catalog/annotations |
 | `--user NAME` (export only) | Set the BinSync state user |
+| `--from`, `--fields` (overlay only) | Select the source target and field categories |
+| `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95 and 5) |
 | `--create-missing` (import only) | Create STUB files for catalog-known BinSync functions with no local annotation |
 | `--accept-binsync`, `--accept-local` (import, overlay) | Resolve field conflicts using BinSync or local values |
 
@@ -589,32 +591,14 @@ rebrew binsync export ./binsync_state --json
 
 ---
 
-## Coverage by Status
+## Sync feature matrix and known issues
 
-Export writes the name and, when a C signature is available, the prototype for
-every function whatever its STATUS (no STATUS included), plus a metadata comment
-when a note or differing Ghidra name exists.
-
-The metadata comment is notes and differing Ghidra names only:
-`STATUS` is comparison-earned; CFLAGS are local compilation inputs. Both stay local.
-
----
-
-## Limitations (remaining)
-
-- **Source-line alignment**: comment addresses refer to native instructions,
-  not C line numbers. There is no source line table; comments remain in dedicated
-  metadata and round-trip through BinSync artifacts.
-
----
-
-## `rebrew sync push`: feature matrix and known issues
-
-`rebrew sync push` is BinSync-primary: field sync (names, prototypes, structs,
-globals) goes through the shared state dir above, and the structural ops the state dir cannot express use the Ghidra bridge:
-`pull-data` over ReVa MCP, `create-functions` and `bookmarks` over the
-configured `ghidra_backend` ([transport](CLI.md#local-field-exchange-and-ghidra)).  For the product vision see [prd/07-ghidra-sync.md](prd/07-ghidra-sync.md);
-for flags see [CLI.md](CLI.md#rebrew-sync-push).
+`rebrew sync push` exports fields to the local BinSync state directory.
+`pull` imports fields, `summary` previews outgoing changes, and `watch`
+exports changes as sources change. Structural operations use the Ghidra
+bridge. `pull-data` uses ReVa MCP, while `create-functions` and `bookmarks`
+follow the configured `ghidra_backend`. See the [sync command reference](CLI.md#rebrew-sync)
+and [Ghidra sync design](prd/07-ghidra-sync.md).
 
 ```mermaid
 graph TD
@@ -632,31 +616,31 @@ graph TD
     Update --> Summary[summary / pull --dry-run preview]
 ```
 
-| Feature | Direction | Status | Command |
-|---------|-----------|--------|---------|
-| Export fields to a BinSync state dir | Local → file | Done | `rebrew sync push --state-dir D` |
-| Import a BinSync state dir into rebrew | File → Local | Done | `rebrew sync pull --state-dir D` |
-| Import structs / notes / global types+sizes | File → Local | Done | `rebrew sync pull` (structs → `binsync_types.h`, notes → metadata, global type/size → `rebrew-data.toml`) |
-| Create missing functions in Ghidra | Local → Ghidra | Done | `rebrew sync pull --create-functions` (create op over imported VAs, through the configured `ghidra_backend`) |
-| Status bookmarks | Local → Ghidra | Done | `rebrew sync bookmarks` (category `rebrew`, status in the comment) |
-| Custom MCP endpoint URL | n/a | Done | `--endpoint URL` |
-| Summary / dry-run preview | n/a | Done | `rebrew sync summary`, `rebrew sync pull --dry-run` |
-| Prototype conflict gating | File → Local | Done | remote-only edits apply; concurrent edits conflict; `--accept-binsync` resolves |
-| Whitespace-normalized prototype compare | n/a | Done | formatting-only differences are not divergence |
-| Freshness manifest | File | Done | `manifest.toml` schema/input/artifact digests; JSON `health` reports freshness |
-| Field conflict detection | Both | Done | Warns on conflict, `--accept-binsync`/`--accept-local` |
-| Pull data labels from Ghidra | Ghidra → Local | Done | `rebrew sync pull-data` (generates `rebrew_globals.h`) |
-| Validate `programPath` against Ghidra project | n/a | Done | queries `get-current-program` via ReVa MCP and warns on mismatch |
-| Watch mode (live input-change sync) | Local → state dir | Done | `rebrew sync watch` |
-| XREF context in skeleton generation | Ghidra → Local | Done | `rebrew skeleton --xrefs` |
-| Ghidra decompilation backend for skeleton | Ghidra → Local | Done | `rebrew skeleton --decomp --decompiler ghidra` |
-| Metadata-aware linting | Local | Done | `rebrew lint` reads `rebrew-functions.toml` before validation |
+| Feature | Direction | Command |
+|---------|-----------|---------|
+| Export fields to a BinSync state dir | Local → file | `rebrew sync push --state-dir D` |
+| Import a BinSync state dir into rebrew | File → Local | `rebrew sync pull --state-dir D` |
+| Import structs / notes / global types+sizes | File → Local | `rebrew sync pull` (structs → `binsync_types.h`, notes → metadata, global type/size → `rebrew-data.toml`) |
+| Create missing functions in Ghidra | Local → Ghidra | `rebrew sync pull --create-functions` (create op over imported VAs, through the configured `ghidra_backend`) |
+| Status bookmarks | Local → Ghidra | `rebrew sync bookmarks` (category `rebrew`, status in the comment) |
+| Custom MCP endpoint URL | n/a | `--endpoint URL` |
+| Summary / dry-run preview | n/a | `rebrew sync summary`, `rebrew sync pull --dry-run` |
+| Prototype conflict gating | File → Local | remote-only edits apply; concurrent edits conflict; `--accept-binsync` resolves |
+| Whitespace-normalized prototype compare | n/a | formatting-only differences are not divergence |
+| Freshness manifest | File | `manifest.toml` schema/input/artifact digests; JSON `health` reports freshness |
+| Field conflict detection | Both | Warns on conflict, `--accept-binsync`/`--accept-local` |
+| Pull data labels from Ghidra | Ghidra → Local | `rebrew sync pull-data` (generates `rebrew_globals.h`) |
+| Validate `programPath` against Ghidra project | n/a | queries `get-current-program` via ReVa MCP and warns on mismatch |
+| Watch mode (live input-change sync) | Local → state dir | `rebrew sync watch` |
+| XREF context in skeleton generation | Ghidra → Local | `rebrew skeleton --xrefs` |
+| Ghidra decompilation backend for skeleton | Ghidra → Local | `rebrew skeleton --decomp --decompiler ghidra` |
+| Metadata-aware linting | Local | `rebrew lint` reads `rebrew-functions.toml` before validation |
 
 ### Known issues
 
 - **Per-instruction comments**: native addresses are metadata keys, not C line
-  mappings. Out-of-range comments require a known owning `func_addr` (see
-  [Limitations](#limitations-remaining)).
+  mappings. Out-of-range comments require a known owning `func_addr`. See
+  [per-address comments](#per-address-comments).
 - **Library rows without a C definition** (a `library_*.h` identification, a
   row bound to a reference source outside the source roots) export no
   prototype.

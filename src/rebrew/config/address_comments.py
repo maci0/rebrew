@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
+lazy from os import stat_result
 lazy from pathlib import Path
+lazy from stat import S_ISREG
 
 from rebrew.config.constants import (
     ADDRESS_COMMENT_TEMPLATES,
@@ -114,9 +116,8 @@ def parse_address_comment_format(project: Any, target: Any = None) -> AddressCom
 
 #: Parsed ``rebrew-project.toml`` per path, keyed on its stat so an edit is re-read.
 #: Source discovery asks once per file (10,900 files on guild-rebrew).
-#: Bounded: the key is the path, and a stamp change is a new entry, so a
-#: long-lived process that rewrites or walks many project files would
-#: otherwise retain every previous document.
+#: Each path has one entry, which a changed stat replaces. The cache caps
+#: the number of distinct paths it retains.
 PROJECT_TOML: dict[Path, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
 
 
@@ -181,7 +182,10 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
 def cached_address_comment_layout(root: Path) -> AddressCommentLayout:
     """Layout for *root*, reused while ``rebrew-project.toml`` is unchanged."""
     path = root / "rebrew-project.toml"
-    st = path.stat()
+    return _layout_at(root, path, path.stat())
+
+
+def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     hit = PROJECT_LAYOUT.get(path)
     if hit is not None and hit[0] == stamp:
@@ -203,19 +207,29 @@ def address_comments_for_file(
     from rebrew.workspace.config import walk_up_to_root
 
     root = project_root or walk_up_to_root(filepath.parent)
-    if root is None or not (root / "rebrew-project.toml").is_file():
+    if root is None:
         return DEFAULT_ADDRESS_COMMENTS
-    layout = cached_address_comment_layout(root)
-    module_key = preset_module_key(module) if module else None
-    # The memo read_source_text fills for the same file.
-    resolved = resolved_path(filepath)
-    in_shared = layout.shared_root is not None and path_is_relative_to(resolved, layout.shared_root)
-    selected = [
-        target.comments
-        for target in layout.targets
-        if (module_key is None or target.module_key == module_key)
-        and (module or in_shared or path_is_relative_to(resolved, target.source_root))
-    ]
-    if len(set(selected)) > 1:
+    path = root / "rebrew-project.toml"
+    try:
+        st = path.stat()
+    except OSError:
+        return DEFAULT_ADDRESS_COMMENTS
+    if not S_ISREG(st.st_mode):
+        return DEFAULT_ADDRESS_COMMENTS
+    layout = _layout_at(root, path, st)
+    if module:
+        module_key = preset_module_key(module)
+        selected = [target.comments for target in layout.targets if target.module_key == module_key]
+    else:
+        resolved = resolved_path(filepath)
+        in_shared = layout.shared_root is not None and path_is_relative_to(
+            resolved, layout.shared_root
+        )
+        selected = [
+            target.comments
+            for target in layout.targets
+            if in_shared or path_is_relative_to(resolved, target.source_root)
+        ]
+    if len(selected) > 1 and len(set(selected)) > 1:
         raise ConfigError(f"{filepath}: shared source has incompatible address_comments settings")
     return selected[0] if selected else layout.project_comments

@@ -3,6 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-10
 
+> New type records use project-relative paths for compile-context digests. Reached-header freshness remains a separate check.
+
 ## Context
 
 A C type has no unique VA. Function/data address rows identify instances or

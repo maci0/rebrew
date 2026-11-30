@@ -67,9 +67,8 @@ const el = (id) => document.getElementById(id);
 const countFunctions = () =>
 	requested.filter((p) => p === "/api/functions").length;
 
-// Pressing Enter in a search input fires `search` after `keydown`. Binding both
-// to the debounced scheduler fetched the same page twice, and the second load
-// aborted the first the reader was already waiting on.
+// Enter should fetch once. A separate search-event handler could dispatch
+// a duplicate request after keydown and cancel the first request.
 assert.equal(
 	typeof el("q").onsearch,
 	"undefined",

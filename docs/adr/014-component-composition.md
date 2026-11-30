@@ -3,6 +3,9 @@
 - **Status**: Accepted
 - **Date**: 2026-09
 
+> The `source import-splat` component now loads
+> `rebrew.buildsys.splat_config`.
+
 ## Context
 
 The umbrella CLI concentrated four concerns in `main.py`: the Typer app

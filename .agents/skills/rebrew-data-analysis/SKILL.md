@@ -31,26 +31,15 @@ Inspect global variables and detect type conflicts across translation units.
 
 Use the commands below before creating a data inventory, map/PE parser, placement
 checker, raw-address rewriter or storage emitter. For choosing tools and composing
-public APIs, see the `rebrew-workflow/references/tool-selection.md`. Keep native
+public APIs, see `rebrew-workflow/references/tool-selection.md`. Keep native
 VAs/extents and independent project acceptance tests local; generic machinery
 should use Rebrew's existing APIs or an upstream improvement, not a parallel store.
 
 ## Ownership first
 
-A storage definition owns a global; an `extern`, annotation, or referring function
-is a declaration or user. Keep game and CRT declarations separate, with one
-canonical declaration per object. Fully linked CRT storage stays in the stock
-library. Interior field views and section-span annotations allocate no storage.
-For consolidation, duplicate-owner triage, or gap repair, read
-`references/global-ownership.md` before moving definitions or generating padding.
-
-Library owners come from the configured `raw_link` image's sibling MSVC `.map`,
-or explicit `--link-map`. The table has one `Owner` column showing source files or
-`library:object`; JSON separates `library_owners` from source `defined_in`.
-COMMON rows require a unique provider in configured archives already cached on
-disk and a member selected by the map; scanning never pulls/extracts libraries.
-Owner evidence describes the linked build, whose `linked_va` can differ from the
-reference VA. DLL import slots and unresolved aliases are not static library owners.
+Keep storage definitions, declarations, and users separate. For game and CRT
+headers, map and archive evidence, aliases, and gap repairs, see
+[global ownership](references/global-ownership.md).
 
 ## Complete compiler literals and native names
 
@@ -149,15 +138,29 @@ Extern declarations never establish storage ownership.
 
 When a function references a global address from disassembly:
 
-1. Reuse its canonical game/subsystem or CRT header; add an extern there if missing.
-2. Put the declaration in the owning `.c` or header. `rebrew data annotate` records `file` and `kind` for a declaration that has no row. An optional `ADDRESS` anchor binds the next declaration; identity and state stay in metadata.
-3. Metadata (name, size, section, note) goes in `rebrew-data.toml`, same format as DATA.
+1. Reuse the canonical game, subsystem, or CRT header and add the missing `extern` there.
+2. Use `rebrew data annotate` to record the binding if it has no row. An optional
+   `ADDRESS` anchor binds the next declaration. Record name, size, section, and note
+   through the managed data store.
+3. Establish the storage owner separately before adding or moving a definition.
 
 `data header` combines canonical `rebrew-data.toml` rows with parsed C declarations
 and optional address anchors. It uses stored `name`/`type`/`size`/`section`/`note`;
 a source declaration's type wins over metadata `type`.
-`rebrew lint` flags `DATA`/`GLOBAL` rows missing `SECTION` metadata (W016), forbidden inline metadata (E024), and the `rebrew-data.toml` shapes the writers reject (W031: an unknown field, an invalid data STATUS, half an `updated_by`/`updated_at` pair). W037 reports a row whose `size` or `type` extent disagrees with the definition of its `name` in its owning `file` (or, for a `span` row, the extern view there), with the `rebrew data set --size`/`--type` fix; a tiled allocation (short leading definition plus interior names and pads defined in the same file, each an `alias` row with `backing` = the allocation) counts as the contiguous run of those definitions, and a hole in it is named; W038 reports two named rows of one module whose extents overlap (an `alias` with a `backing` is exempt). Run it after recording a row and after any hand-check of the store. Live dashboards report unreadable target inputs directly; portable snapshot validation belongs to the explicit offline reader.
-Set a missing section with `rebrew data set --section 0xVA=.bss` (`.data`, `.rdata`, or `.bss`). Do not hand-edit the TOML.
+Run `rebrew lint` after recording or reviewing data rows:
+
+- **W016** reports a missing `section` on a DATA/GLOBAL row.
+- **E024** reports forbidden inline metadata.
+- **W031** reports invalid store fields, including invalid data verdicts or an unpaired
+  `updated_by` / `updated_at`.
+- **W037** reports a size or type extent that disagrees with the owning definition
+  or the extern view of a span. Use `rebrew data set --size` or `--type` after checking
+  the extent. Tiled allocations count contiguous definitions in the same file with
+  aliases pointing to the backing allocation. The diagnostic identifies holes.
+- **W038** reports overlapping named rows within a module, with an exemption for
+  aliases that name a backing allocation.
+
+For W016, use the `data set --section` preview and guarded apply examples above.
 
 ## Debugging Relocation Mismatches
 

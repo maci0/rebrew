@@ -39,18 +39,18 @@ first-class proof target, with PPC/ARM as the follow-on set.
 
 | Surface | Where | What's hardcoded |
 |---|---|---|
-| Arch presets | `config.py::ARCH_PRESETS` | done: `mips32/64`, `ppc32/64`, `sh2` ship alongside `x86_16/32/64`, `arm32/64` |
+| Arch presets | `config/constants.py::ARCH_PRESETS` | done: `mips32/64`, `ppc32/64`, `sh2` ship alongside `x86_16/32/64`, `arm32/64` |
 | Arch detection | `binary_loader._arch_maps` | done: LIEF-enum-keyed PE/ELF/Mach-O maps cover MIPS/PPC/SH |
 | Function extent walker | `binary_loader.function_extent_from_disasm` | done: per-arch terminator/jump table incl. MIPS delay slots |
 | Reloc masking | `coff_reloc.py::smart_reloc_compare` | `coff-i386` plus `elf-mips`/`elf-ppc` type tables. MIPS ELF `R_MIPS_26`/`HI16`/`LO16` are linked against the catalog and mask only the relocated field. An operand against the function's own section (a `jal` to a static function) resolves from the function VA, and the GA and flag sweep, which have no VA, mask its field; other MIPS fixups (`GPREL16`, `GOT16`, `CALL16`) still compare as whole words. PPC objects carry no typed records yet, so `R_PPC_REL24` compares through the offset map |
 | Object reloc parsing | `matcher/parsers.py` | done: `_parse_elf_symbol_bytes` is machine-agnostic (section-local reloc filter) |
-| Function discovery | `discover.py::_capstone_sweep` | `e8 rel32` call targets, `CC/90` padding, `ret` ends (x86-only; tracked in §6) |
-| Stack frames | `stack_cmp.py` | esp/ebp frame analysis (x86-32; MIPS gate still open, tracked in §6) |
+| Function discovery | `binary/discover.py::_capstone_sweep` | x86 padding and prologue heuristics; non-x86 discovery seeds the .text base and direct calls whose targets lie in .text |
+| Stack frames | `compare/stack_cmp.py` | esp/ebp frame analysis (x86-32; MIPS gate still open, tracked in §6) |
 | Jump tables | `catalog/registry.py::is_jump_table` | done: arch-dispatched (`arch`/`endian` params); the `0x90/0xCC` prefix and `8BFF` hotpatch skip are x86-only |
 | Flags | `flag_data.py` | GCC family exists; no MIPS/PPC axes (`-mabi`, `-march`) (tracked in §6) |
 | Toolchain specs | `compiler/toolchain.py::ToolchainSpec` | `bits` field only; no `arch` field (alignment/detection still open, tracked in §6) |
 | Import/PE lane | `round_trip`, `gen_layout`, `postlink`, `link_sweep`, `imports.py`, `formats/pe_headers.py` | PE-specific: N/A for ELF targets (gate or ELF equivalents later) |
-| Known arches | `doctor.py::_KNOWN_ARCHES` | done: all ten presets |
+| Known arches | `doctor/checks.py::KNOWN_ARCHES` | done: all eleven presets, including Xtensa |
 
 ## Phase 0: Core architecture milestone shipped
 
@@ -76,10 +76,12 @@ green, **zero change to x86 behavior**.
    (COFF-i386 keeps `DIR32/REL32`; add ELF-MIPS `R_MIPS_26/LO16/HI16/REL32`,
    ELF-PPC `R_PPC_ADDR32/REL24`)~~ *(DONE)*. The masking *algorithm* (validate → mask) is
    unchanged; only the type constants + address extraction vary.
-5. `discover.py`: ~~arch-aware sweep (terminators/padding from a table; call-target
-   extraction per arch: `jal` for MIPS, `bl` for PPC vs `e8 rel32` for x86)~~ *(DONE)*.
-6. `asm.py` (the one `CS_ARCH_X86` hardcode outside the presets path) cleanup.
-7. ~~`doctor.py::_KNOWN_ARCHES` + `catalog/registry.is_jump_table` arch gate~~ *(DONE; `_KNOWN_ARCHES = set(ARCH_PRESETS)`; `is_jump_table` takes `arch`/`endian`, reads pointer-width/byte-order tables, and applies the x86 prefix heuristics only when `arch.startswith("x86")`)*.
+5. `binary/discover.py`: `_capstone_sweep` seeds the .text base and in-section
+   direct call targets on non-x86 targets. Non-x86 prologue and padding
+   heuristics remain open.
+6. `binary/asm.py` uses the configured architecture for basic disassembly.
+   Its function-pattern detector still uses x86-32.
+7. ~~`doctor/checks.py::KNOWN_ARCHES` + `catalog/registry.is_jump_table` arch gate~~ *(DONE; `KNOWN_ARCHES` derives from `ARCH_PRESETS`; `is_jump_table` takes `arch`/`endian`, reads pointer-width/byte-order tables, and applies the x86 prefix heuristics only when `arch.startswith("x86")`)*.
 8. ~~Tests: extent walker on synthetic MIPS/PPC bytes; `detect_format_and_arch` on
    tiny MIPS/PPC ELF fixtures; reloc masking with MIPS reloc records; the full
    existing suite stays green~~ *(DONE)*.
@@ -98,11 +100,11 @@ header note).
    per-target endianness in the spec), copying the `gcc-14.2.0`/`mingw-16.2.0`
    image-spec pattern (Dockerfile in the recompile-toolchains checkout,
    wrapper that `rebrew_exec`s the compiler); `bits=32`.
-2. ~~`flag_data.py`: MIPS GCC flag family (minimal posix axes: `-march`, `-mabi`,
-   `-O2` etc.) registered like `GCC_FLAGS`; sweep tiers~~ *(DONE)*.
+2. The generic GCC flag sets ship. Dedicated MIPS `-march` and `-mabi`
+   sweep axes remain open.
 3. ~~`matcher/parsers.py`: MIPS ELF object + reloc support (R_MIPS_26/JUMP26/
    LO16/HI16) feeding the Phase-0 reloc table~~ *(DONE)*.
-4. `stack_cmp.py`: minimal MIPS frame analyzer (sp/fp/ra slots) or explicit
+4. `compare/stack_cmp.py`: minimal MIPS frame analyzer (sp/fp/ra slots) or explicit
    "N/A on this arch" gate; default: gate.
 5. ~~`catalog/registry.py::is_jump_table`: MIPS variant (word-pointer tables)~~ *(DONE)*.
 6. ~~**End-to-end fixture**~~ *(DONE; `tests/fixtures/mini_mips32.elf` is checked in and exercised end-to-end in `tests/test_multi_arch_p0.py` across detection, discovery, extent walking, byte extraction, and CFG similarity)*.
@@ -121,9 +123,8 @@ Byte-exact for N64/PS1/GC requires the actual compilers:
    images `rebrew/ido:5.3-linux`/`:7.1-linux`, in the smoke gate)* and **MWCC
    PPC** (GC/Wii) via the recompile-toolchains image pattern: wine/wibo under
    the image, same as MSVC.  IDO uses the decompals/ido-static-recomp
-   native-Linux binaries (no wine).  MWCC remains open: the GC/Wii mwcceppc
-   binaries are proprietary; provenance/licensing research required before
-   pinning a distribution source.  Vendored trees in
+   native-Linux binaries (no wine).  Image-backed `mwcc-*` profiles now ship for PPC. Native
+   container loaders and end-to-end validation remain separate work.  Vendored trees in
    `<family>/<version>-<arch>/source`.
 2. ~~**m2c as a decompiler backend**~~ *(DONE)*: m2c is MIPS/PPC-native; the `m2c`
    backend is registered in the decompiler registry (`rebrew skeleton
@@ -157,7 +158,7 @@ Byte-exact for N64/PS1/GC requires the actual compilers:
 
 ---
 
-# Appendix: Consoles dossier (5th gen onwards)
+## Appendix: Consoles dossier (5th gen onwards)
 
 > **Why this document:**  These consoles are *all* C/C++ targets with
 > deterministic cross-compilers; exactly the problem Rebrew solves for
@@ -173,7 +174,7 @@ Byte-exact for N64/PS1/GC requires the actual compilers:
 | **Are these consoles C/C++?** | Yes: every 5th-gen-onward console shipped a C (and later C++) SDK. Studios used vendor compilers, not hand-written ASM, for >90% of game code. |
 | **Does Rebrew's model apply?** | Directly.  The loop `C source → cross-compile → obj bytes → reloc-aware compare → STATUS` is compiler-agnostic.  What changes is the *backend*: CPU arch, binary container, object format, flag set, and relocation model. |
 | **Closest win** | **N64 (IDO) and GameCube (CodeWarrior)**, both already have decomp.me-grade toolchains, deterministic codegen, and active matching decomp communities to borrow flag definitions from. Next cheapest: **Wii** (GC's twin, ~3 days) and **Switch/GBA** (`arm64`/`arm32` already in config). |
-| **Hardest** | **Saturn SH-2 dual-CPU** (shared-memory synchronization) and **PS1 Psy-Q** (obsolete proprietary toolchain that is hard to source legally). PS3 SPU deferred entirely (vector microcode, not C). |
+| **Hardest** | **Saturn SH-2 dual-CPU** (shared-memory synchronization) and **PS1 Psy-Q** (proprietary SDK media; Rebrew now includes image-backed `psyq-*` profiles). PS3 SPU deferred entirely (vector microcode, not C). |
 | **Recommended order** | MIPS (N64→PS1→PS2) → PPC (GC→Wii→360) → SuperH (Saturn→DC) → ARM (GBA→DS→3DS→Switch) → Cell (PS3 PPU, SPU deferred). |
 
 **One-line pitch:**  Rebrew already knows how to do byte-exact C matching for x86 PE.  Consoles replace `CL.EXE + COFF + PE` with `ccpsx/ido/mwcc/sh-elf-gcc + ELF/COFF + PS-EXE/ROM/DOL`: the rest (catalog, scoring, GA, todo, verify, round-trip) transfers.
@@ -186,7 +187,7 @@ Rebrew's value is not "MSVC6": it is the *compiler-in-the-loop workbench*:
 
 | Rebrew capability | Console use |
 |-------------------|-------------|
-| **Function catalog + coverage grid** (`catalog/`, `build_db`, `status`, `todo`) | ROMs/DOLs have no PDB: catalog is the only source of truth. Overlay-aware catalog is needed (N64, Saturn, PS2). |
+| **Function catalog + coverage grid** (`catalog/`, `coverage export`, `status`, `todo`) | ROMs/DOLs have no PDB: catalog is the only source of truth. Overlay-aware catalog is needed (N64, Saturn, PS2). |
 | **Skeleton generation** (`skeleton.py`; decompile → typed C stub) | Console SDKs have rich headers (libultra, libgcm, SGL, Katana): skeleton + `library_*.h` works identically. |
 | **Byte-exact compare** (`compiler/compile.py` → `coff_reloc.py::smart_reloc_compare`) | Console compiles are *more* deterministic than MSVC6 (no incremental link). Matching is the whole goal of N64/GC decomp. |
 | **Diff + structural similarity** (`diff.py`, `similar.py`, `near_diag.py`, `scoring.py`) | Identical: swap Capstone arch/mode. Mnemonic similarity is arch-independent. |
@@ -220,7 +221,7 @@ toolchain profile uses it.
 | **SDK libs** | `LIBGTE`, `LIBGPU`, `LIBSPU`, `LIBCD`, `LIBMCRD`, `LIBDS`, `LIBCARD`: all static `.LIB` (Psy-Q link format), FLIRT-signaturable. |
 | **Binary format** | **PS-X EXE**: `0x80010000`-based flat executable (`"PS-X EXE"` magic, 2KB header + code at `0x80010000`, not ELF). Shipped inside ISO9660 (`SYSTEM.CNF` → `cdrom:\SLUS_XXX.X;1`). |
 | **Object format** | Psy-Q object: proprietary `LINK` format (not ELF, not COFF; SN `PSYOBJ`). Second-phase toolchain uses standard ELF via `psx-gcc` (homebrew). Commercial = PSYOBJ; modern matching decomp uses `maspsx` (assembler that preserves Psy-Q codegen) + GCC cross. |
-| **Decomp precedents** | Very active: `psxdecomp`, Crash Bandicoot, Spyro, FF7, Tomb Raider; most use Ghidra + `maspsx`/`gcc-mipsel` to match. `decomp.me` has `ps1`/`psyq` compilers. Matching is hard because Psy-Q is unobtainable legally in pure form; community uses `maspsx` + GCC as proxy. |
+| **Decomp precedents** | Very active: `psxdecomp`, Crash Bandicoot, Spyro, FF7, Tomb Raider; most use Ghidra + `maspsx`/`gcc-mipsel` to match. `decomp.me` has `ps1`/`psyq` compilers. The registry includes `psyq-*` profiles. Some projects use `maspsx` with GCC instead. |
 | **Rebrew fit** | `PS-X EXE` loader + MIPS little-endian disasm is the only new primitive. Object parsing is the bottleneck (PSYOBJ). Pragmatic path: match via `mipsel-linux-gnu-gcc` + `maspsx` for ASM stubs, document PSYOBJ as future work. |
 
 ### 3.2 Nintendo 64: MIPS R4300i (MIPS-III, 64-bit, used as 32-bit), 93.75 MHz
@@ -273,14 +274,14 @@ toolchain profile uses it.
 | **Binary format** | **`IP.BIN` (boot, 16 sectors) + `1ST_READ.BIN` (main executable, scrambled)**: `1ST_READ.BIN` is a **SH-4 ELF** (little-endian) scrambled by `scramble.exe` (byte interleave) after link; descrambled = plain ELF (LIEF-parseable). Entrypoint `0x8c010000` (P2 cached RAM). ARM7 binary is a separate raw blob loaded to AICA RAM. Shipped inside GD-ROM / ISO (`IP.BIN` + `1ST_READ.BIN` + assets). |
 | **Object format** | **ELF sh** (little-endian). Same as Saturn GCC path: LIEF already handles it. Hitachi SHC may emit COFF; descrambled ELF is the canonical artifact. |
 | **Decomp precedents** | Active but fragmented: `dreamcast decomp` (Sonic Adventure, Shenmue splits), `KallistiOS` + `dc-tool` for ELF extraction, `ghidra-dreamcast-loader` (descramble + load). SH-4 decomp leans heavily on Ghidra's SH-4 processor + `sh4-dis`. Matching decomp pattern mirrors GC: `sh-elf-gcc` with `-m4-single -ml -m4-nofpu` flag sensitivity. |
-| **Rebrew fit** | High (shared with Saturn SH path). Discriminated by **SH-4 LE vs SH-2 BE** + FPU codegen. Simplification: use KallistoS `sh-elf-gcc` ELF (LIEF works) and treat Hitachi SHC as an optional Wine profile (same pattern as `mwcceppc`). Dreamcast's descramble step parallels Rebrew's "header parity": `round-trip --fix-headers` analogue is `descramble → patch → rescramble → GD-ROM rebuild`. |
+| **Rebrew fit** | High (shared with Saturn SH path). Discriminated by **SH-4 LE vs SH-2 BE** + FPU codegen. Simplification: use KallistiOS `sh-elf-gcc` ELF (LIEF works) and treat Hitachi SHC as an optional Wine profile (same pattern as `mwcceppc`). Dreamcast's descramble step parallels Rebrew's "header parity": `round-trip --fix-headers` analogue is `descramble → patch → rescramble → GD-ROM rebuild`. |
 
 ### 3.6 6th-gen carry-over: PS2, Xbox, PSP
 
 | Target | CPU | Compiler | Binary container | Notes |
 |--------|-----|----------|------------------|-------|
 | **PS2** | MIPS R5900 (EE, MIPS-III + 107 new EE opcodes + VU0/VU1) | `ee-gcc` 2.9/3.2 (Sony SN toolchain), `ee-g++` | **ELF** (EE ELF, `0x00100000`, little-endian; `IOP` is MIPS-I EL ELF): LIEF parses directly | PS2 decomp is the natural sequel to PS1/N64 MIPS work; `ee-gcc` flag space tiny. Promoted to **Phase 1C** in §6. |
-| **Xbox** | x86 Pentium III (Coppermine) | MSVC 6/7 (same as Rebrew today!) | **XBE** (Xbox Executable; PE-derived, `XBEH` instead of `MZ`) | Trivial port: add XBE loader (LIEF already handles XBE as PE variant). Promoted to **Phase 5A**. |
+| **Xbox** | x86 Pentium III (Coppermine) | MSVC 6/7 (same as Rebrew today!) | **XBE** (Xbox Executable; PE-derived, `XBEH` instead of `MZ`) | Proposed loader: read the XBE section table and map sections into Rebrew. |
 | **PSP** | MIPS R4000 (Allegrex, VFPU) | `psp-gcc` 4.x | **ELF/PRX** (PRX = relocatable PSP ELF with `~PSP` magic) | Same MIPS EL family as PS1/PS2. Promoted to **Phase 5C**. |
 
 PS2/Xbox/PSP are *strictly* cheaper than Saturn because the ISA/format/toolchain already overlap with shipped paths: they graduate from spillover to committed scope in §6.
@@ -292,7 +293,7 @@ PS2/Xbox/PSP are *strictly* cheaper than Saturn because the ISA/format/toolchain
 | Target | Gen | CPU | Compiler | Binary container | Why it belongs | Rebrew cost |
 |--------|-----|-----|----------|------------------|----------------|-------------|
 | **Wii** | 7 | PPC Broadway (Gekko+, 729 MHz, BE) | **CodeWarrior 3.x** (`mwcceppc`, same as GC 2.7+) | **DOL** `main.dol` inside **WBFS** (`WBFS` magic, WII `6` header) / `RVL` disc | GC's twin: 99% reuse of DOL/REL/GCM pipeline; same big-endian PPC, just `cw 3.x`. Largest GC-adjacent library; skipping Wii after GC is leaving half the value. | **~3 days**: `wbfs` magic + `cw_wii` profile alias. |
-| **Xbox 360** | 7 | PPC Xenon (3× PowerPC, BE) + Xenos | **MSVC 8/9** (`CL 14/15`, `msvc8`/`msvc9` via `archaic-msvc`) + `X360 XDK` | **XEX** (`XEX2` magic, PE-derived; LIEF parses as PE variant) | GC→Wii→360 is the PPC lineage; huge 360 library (Halo 3, Gears). MSVC 8/9 are already in `archaic-msvc`. | **~1 week**: `xex` loader + `msvc8/9` profiles (no new Capstone). |
+| **Xbox 360** | 7 | PPC Xenon (3× PowerPC, BE) + Xenos | **MSVC 8/9** (`CL 14/15`, `msvc8`/`msvc9` via `archaic-msvc`) + `X360 XDK` | **XEX** (`XEX2` container with an embedded PE image; native loading is proposed) | GC→Wii→360 is the PPC lineage; huge 360 library (Halo 3, Gears). MSVC 8/9 are already in `archaic-msvc`. | **~1 week**: `xex` loader + `msvc8/9` profiles (no new Capstone). |
 | **GBA** | 5 | ARM7TDMI (ARMv4T, LE) | `agbcc` / `arm-none-eabi-gcc -mthumb -mcpu=arm7tdmi` | **Flat ROM** `0x08000000`, `GBA` header (`0x96 00` entry) + `Nintendo` logo CRC | Gold-standard matching decomp (`pokeemerald`, `pokefirered` via `agbcc`); deterministic, community FLIRT for `libgba`. | **~1 week**: `gba` flat loader + `agbcc`/`arm-gba` profile. |
 | **DS** | 6 | ARM9 + ARM7 (dual-binary, LE) | `arm-none-eabi-gcc -mcpu=arm946e-s / arm7tdmi` + Nitro SDK `mwccarm` | **NDS** Nitro header → `arm9.bin` + `arm7.bin` (dual-binary, same Saturn dual-CPU problem) | DS is the canonical dual-binary Rebrew project (like Saturn §3.4); Nitro header (`NTRJ`/`NDS` magic at `0x00`) directly parallels GC GCM FST. | **~1 week** after GBA: `nds` header → two `BinaryInfo` views. |
 | **3DS** | 8 | ARM11 + ARM9 (CXI/CIA, NCCH) | `arm-none-eabi-gcc -mcpu=mpcore` + CTR SDK `mwcc` | **CXI/CIA** (`NCCH` magic) → `Code` (`.code` ELF, `0x00100000`) | 3DS homebrew/decomp (citra lineage) uses same GCC ARM as GBA/DS; one Capstone `ARM/THUMB` dispatch covers all three. | **~1 week**: `cxi`/`cia` loader. |
@@ -300,7 +301,7 @@ PS2/Xbox/PSP are *strictly* cheaper than Saturn because the ISA/format/toolchain
 | **PS3** | 7 | Cell: **PPC PPU** + 6× **SPU** (vector) | `ppu-gcc` (PPC64) + `spu-gcc` (SPU ELF) | **SELF / ELF**: PPU = `elf64-powerpc` (BE), SPU = `SPU` ELF (`e_machine 0x17`) | Prestige target (MGS4, Demon's Souls); PPU→SPU offload is the only "not C" seam (like PS2 VU). | **3–4 weeks**: `ppu-elf` + `spu-elf` dual catalog (like Saturn). **Phase 7**: defer SPU byte-matching (doc as ASM blocker). |
 
 Excluded (deliberately): MD/SNES/PC Engine/Jaguar/3DO/CD-i; 68000/ARM hand-ASM era, not C/C++ Rebrew targets. PS2 VU0/VU1 also stays an ASM blocker (§5.4, Phase 5).
-PS4 / Xbox One / Series X are `x86_64` ELF/PE + clang/msvc: already covered by `x86_64` preset (`gcc`/`clang`); listed as "already supported: no work" per Appendix A.
+PS4 / Xbox One / Series X are `x86_64` ELF/PE + clang/msvc: already covered by `x86_64` preset (`gcc`/`clang`); listed as "already supported: no work" in the §10 ISA table.
 
 ---
 
@@ -324,25 +325,26 @@ This is why console matching communities ended up recreating Rebrew's loop with 
 
 ---
 
-## 5. What Breaks Today (Gap Inventory)
+## 5. Original gap inventory
 
 Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 
 > The inventory and the "State at the original audit" table record the starting
-> point. See the §6 Phase 0 checklist for shipped work.
+> point and include some later observations. See the Phase 0 and Phase 1
+> milestones above for shipped work.
 
 ### 5.1 Architecture Presets & Disassembly (`config.py`, `scoring.py`, `asm.py`)
 
-| Gap | Current | Needed |
+| Gap | Audit observation | Proposed work |
 |-----|---------|--------|
-| **No console arch presets** | `ARCH_PRESETS` already ships `mips32/64`, `ppc32/64`, `sh2`; what is still missing is the endian- and revision-split names. | Add (beyond the shipped `mips32/64`, `ppc32/64`, `sh2`) `mipsel`, `ppc_gekko`, `sh2eb`, `sh4`, `sh4le`, `arm7`, `armv4t`, `allegrex`, `r5900`. Each needs `capstone_arch/mode`, `pointer_size` (4 always for these consoles), `padding_bytes` (mostly `0x00`). Capstone mappings: `CS_ARCH_MIPS + CS_MODE_MIPS32+CS_MODE_LITTLE_ENDIAN/BIG_ENDIAN`, `CS_ARCH_PPC+CS_MODE_32`, `CS_ARCH_SH+CS_MODE_SH2/SH4+CS_MODE_BIG_ENDIAN`, `CS_ARCH_ARM+CS_MODE_ARM`. |
+| **No console arch presets** | `ARCH_PRESETS` already ships `mips32/64`, `ppc32/64`, `sh2`; what is still missing is the endian- and revision-split names. | Add (beyond the shipped `mips32/64`, `ppc32/64`, `sh2`) `mipsel`, `ppc_gekko`, `sh2eb`, `sh4`, `sh4le`, `arm7`, `armv4t`, `allegrex`, `r5900`. Each needs `capstone_arch/mode`, `pointer_size` from the target ABI, `padding_bytes` (mostly `0x00`). Capstone mappings: `CS_ARCH_MIPS + CS_MODE_MIPS32+CS_MODE_LITTLE_ENDIAN/BIG_ENDIAN`, `CS_ARCH_PPC+CS_MODE_32`, `CS_ARCH_SH+CS_MODE_SH2/SH4+CS_MODE_BIG_ENDIAN`, `CS_ARCH_ARM+CS_MODE_ARM`. |
 | **Endian-aware scoring** | `scoring.py`'s `_zero_reloc_fields` is hard-coded x86-32 (`call rel32`, `mov abs32`, `ModR/M`). | Dispatch per ISA: MIPS (zero `jal` target + `lui`/`addiu` hi/lo pairs), PPC (zero `bl`/`lis`/`addi` immediates), SH (zero `mov.l` literal-pool + `bsr`/`bra` disp). Or switch heuristic reloc masking to explicit `reloc_offsets` (already supported) once obj parsers supply typed relocs: heuristic is only a fallback. |
 | **Register masking** | `_apply_register_mask` masks `ModR/M`. | Extend or generalize: MIPS/PPC/SH register fields are simpler. `near_diag`'s `RR` class should become ISA-aware. |
 | **Instruction-level diff** | `diff_functions` assumes 32→32 diff. | Works once capstone produces correct mnems; only the reloc/register heuristics are ISA-specific. |
 
 ### 5.2 Binary Loader & Format Detection (`formats/binary_loader.py`, `catalog/`, `analysis.py`)
 
-| Gap | Current | Needed |
+| Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **Only PE/ELF/Mach-O/NE** | `load_binary` + `detect_format_and_arch` handle LIEF's three formats + NE. | New `format` values: `psexe`, `n64rom` (z64), `dol`, `rel`, `xbe`, `gdrom`, `prx`, `saturnbin` (flat), `elf-sh` already covered. Each adds a `_load_XXX` path. |
 | **LIEF limitations** | LIEF cannot parse PS-EXE, N64 ROM, DOL, REL, XBE, Saturn COFF, Katana scramble. | Custom section builders: synthesize `BinaryInfo` + `SectionInfo` from parsed headers (PS-EXE header → one `.text`; DOL header → 18 segment Sections; N64 ROM → `.text` + overlay Sections from `splat` YAML). Rom/EXE/REL data stays `info.data`; VA math is header-derived. |
@@ -352,22 +354,22 @@ Grouped by the four seams that need work.  Ordered by dependency (1 → 4).
 
 ### 5.3 Toolchain Detection & Compiler Profiles (`toolchain_detect.py`, `config.py`, `matcher/compiler.py`, `flag_data.py`)
 
-| Gap | Current | Needed |
+| Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **Heuristics are PE/MZ-only** | `detect_toolchain` looks for `.buildid`, `msvcrt.dll`, Borland sections, MSVC nops, GNU ld signals. | Add console heuristics: PS-EXE magic / `Sony Computer Entertainment` strings / `libgte` markers; N64 `81000000` IPL3 + `libultra` symbols; DOL `00 00 00` entry-at-0 + `Metrowerks` string; SH `SH2`/`SH4` machine type in ELF `e_machine` (`0x2A`/`0x2C`) + `Hitachi`/`Renesas` strings. |
 | **PC profile zoo is complete for its era** | 335 profiles (`rebrew toolchain list`): the PC-era lines `msvc-1.0` through `msvc-11.0` with SP variants (37 `msvc-*` entries, counting `msvc-12.0-u4` and two `msvc-ppc-*`), `borland-2.0`/`3.1`/`5.5`/`5.6`, `watcom-2.0-win32`/`-win16`, `delphi-1.0`, `gcc-12.3.0`/`14.2.0`/`16.2.0`, `clang-16.0.4`/`18.1.8`/`23.1.4`, `mingw-14.2.0`/`16.2.0`, `ido-5.3`/`7.1`; console lines `gcc-*-mipsel`/`-psx` (with `-maspsx` variants), `ee-gcc-2.9`/`2.95`/`3.2`, `mwcc-2.3.3`/`2.4.2`/`4.1`, `psyq-*`, `devkit*` and more (152 console-family entries by the same grep: `mwcc\|ee-gcc\|psyq\|gcc-2\|gcc-.*mipsel`); each with a docker image + smoke gate (`borland-2.0` is the one known golden mismatch; see `docs/TOOLCHAIN.md`); `rebrew match flags` needs a registered flag set, which most console profiles lack. | Add console profiles not yet shipped: `cw_gc` (CodeWarrior GC 1.0–2.7 aliases; `mwcc-*` ships instead), `sh-elf-gcc` (`sh2`/`sh4` variants), `shc` (Hitachi), `xbe` (msvc-6.0 alias), `psp-gcc`. Each maps to a `FlagSet`/`Checkbox` list in `flag_data.py` (sync from `decompme/compilers` repo + community flag docs). |
-| **Flag sync is decomp.me-only** | `tools/sync_decomp_flags.py` pulls from `messi/decomp.me`. | Console flag sets already live in `decomp.me` (`platforms/mwcc`, `platforms/ido`, `platforms/ps1`). Extend sync to pull `mwcc`/`ido` axes. Watcom `wcc386` already under research (`docs/OMF_NOTES.md`). |
+| **Flag sync is decomp.me-only** | `tools/sync_decomp_flags.py` pulls from `decompme/decomp.me`. | Console flag sets already live in `decomp.me` (`platforms/mwcc`, `platforms/ido`, `platforms/ps1`). Extend sync to pull `mwcc`/`ido` axes. Watcom `wcc386` already under research (`docs/OMF_NOTES.md`). |
 | **No overlay linker scripts** | Round-trip assumes PE header patching. | Console round-trip is `ld -T script.ld` with overlay ldscripts (N64) / DOL params / scramble step. `round_trip.py` needs a linker-script mode (emit `*.ld`, invoke `ld.lld`/`sh-elf-ld`, then ROM/DOL builder). |
-| **Wine runner pattern is Windows-only** | MSVC6 runs as `wine CL.EXE`; `wcc386` same. | Console toolchains are *also* Windows IRIX-hosted cross compilers (`mwcceppc.exe`, `ccpsx.exe`, `shc.exe`, IDO `cc` on IRIX). Same Wine/wibo pattern works for CodeWarrior + PsyQ + SHC. IDO needs IRIX emulation (or Docker `ido-static-recomp` which ships Linux-native recompiled IDO binaries; preferred). |
-| **No legal toolchain vendoring story** | `toolchain/msvc/6.0-win32/` is vendored. | Console SDKs are proprietary (Sony/Nintendo/Sega). Cannot vendor. Pattern: `tools/` is `.gitignore`'d; `rebrew doctor --install-toolchain <profile>` docs the fetch (user-owned SDK dump) and `toolchain_detect` verifies presence. Ship *open* GCC cross toolchains (`mips-elf-gcc`, `powerpc-eabi-gcc`, `sh-elf-gcc`) by default; treat proprietary IDO/CW/PsyQ as optional overlays. |
+| **Wine runner pattern is Windows-only** | MSVC6 runs as `wine CL.EXE`; `wcc386` same. | Windows-hosted CodeWarrior, PsyQ and SHC use the same Wine/wibo pattern (`mwcceppc.exe`, `ccpsx.exe`, `shc.exe`). IDO `cc` runs on IRIX and needs IRIX emulation (or Docker `ido-static-recomp` which ships Linux-native recompiled IDO binaries; preferred). |
+| **No legal toolchain vendoring story** | The original audit recorded an in-tree `toolchain/msvc/6.0-win32/`. [ADR 011](adr/011-external-toolchains-checkout.md) moved compiler image sources to a sibling checkout. | Console SDKs are proprietary (Sony/Nintendo/Sega). Cannot vendor. Prepare registered images with `rebrew toolchain pull <profile>` or `rebrew toolchain build <profile>`; image sources and acquisition requirements belong in the toolchains checkout. Ship *open* GCC cross toolchains (`mips-elf-gcc`, `powerpc-eabi-gcc`, `sh-elf-gcc`) by default; treat proprietary IDO/CW/PsyQ as optional overlays. |
 
 ### 5.4 Object Parsers & Relocation Model (`matcher/parsers.py`, `coff_reloc.py`)
 
-| Gap | Current | Needed |
+| Gap | Audit observation | Proposed work |
 |-----|---------|--------|
 | **Only COFF/ELF/Mach-O** | `parsers.py` handles COFF, ELF, Mach-O via LIEF. Watcom OMF already needs a custom parser (`docs/OMF_NOTES.md`). | Console objects are mostly **ELF** (IDO, GCC, CodeWarrior, sh-elf-gcc, ee-gcc), so *most consoles already work* for the compile side. The gap is **Psy-Q PSYOBJ** (custom) and **Hitachi SH COFF** (variant). Both are small parsers (record framing like OMF). Prioritize ELF consoles first to defer this work. |
 | **Relocation types are PE-centric** | `smart_reloc_compare` understands `IMAGE_REL_I386_DIR32/REL32`, ELF `R_386_*`, and MIPS ELF `R_MIPS_26`/`HI16`/`LO16`. | Add PPC (`R_PPC_ADDR32`, `R_PPC_REL24`), SH (`R_SH_DIR32`, `R_SH_REL32`, literal-pool `R_SH_CODE`); reuse the typed `CoffRelocRecord`-style path extended to `RelocRecord` (type + addend). For ELF, LIEF already exposes typed relocs: just extend the dispatch. |
-| **Pointer size = 4 assumption is fine** | Console pointers are all 32-bit (even N64 uses 32-bit ABI). | Keep pointer_size 4 for every console preset (N64 is MIPS64 hardware but o32 ABI). No change. |
+| **Pointer widths vary by ABI** | The N64 o32 ABI uses 32-bit pointers on MIPS64 hardware. | Set `pointer_size` from the target ABI. See the ISA table for the eight-byte entries. |
 | **Mutator ISA assumptions** | ~15/128 mutations emit or pattern-match x86 codegen idioms (`_asm { int 3 }`, `__try/__except`, `rep movs`, `fs:[0]`). | Tag mutations with `arch` applicability (e.g. `x86_only`, `generic`). Console matching doesn't need these filtered immediately: just disable `x86_only` when arch ≠ x86. Generic C mutations (loop form, const shape, branch order) transfer directly. |
 
 ---
@@ -386,14 +388,14 @@ the existing docs listed in the tables that follow.
 | **003** Imports degrade to module list | Never fabricate per-API imports when the table is misplaced: **keep the module set, drop the detail**. | Disc-image extraction (ISO9660 → PS-EXE, GCM FST → DOL, GD-ROM → `1ST_READ.BIN`) must obey the same rule: when the FST/ISO directory is unreadable, report the container + module-level records (the disc is a `GCM` containing *a* DOL) and mark per-file VAs as missing; do not synthesize. The sanity gate `count ∈ 1..0x1000` has a console analogue: clamp overlay count / REL count / DOL segment count before synthesis. |
 | **004** Intake prunes only exact auto-stubs | Stale re-discovery is cleaned by **exact regex match** on `// STUB: … 0xVA`; edited files never touched; metadata for pruned VA deleted via `delete_metadata_entry`. | Overlays + RELs make this overlay-aware: a VA may exist in *one* overlay's `functions.txt` but not another's. Prune key becomes `(overlay, VA)`: do not delete a file that is still live in another overlay. Migration: `function_structure.json` → per-overlay `functions_{overlay}.txt` keeps the safety regex unchanged. |
 | **005** Toolchain detection order | **DIE → PDB (`S_COMPILE3`) → heuristics**; string evidence outranks marker; linker version is the fallback version hint. | Console detection extends the chain with an **ELF-header backend** in the PDB slot: `e_machine` (`EM_MIPS`/`EM_PPC`/`EM_SH`) + `e_flags` (MIPS ISA level, SH2 vs SH4) is as strong as `S_COMPILE3`. Order becomes **DIE → ELF header (e_machine/e_flags) → strings (.buildid/GNU nops analogue: `Metrowerks`, `libultra`, `SEGASATURN`, `SEGAKATANA`) → codegen probe (SH FPU `fmac`, MIPS `jal` delay-slot count).** N64 `IPL3` magic + PS-EXE magic + DOL text/data offset table are the DIE-class "magic" signals. |
-| **006** Docker-first toolchains (amended by 007/008/011/016) | One **container image per toolchain-version** (Godbolt model) with a wrapper inside; `rebrew.compiler.toolchain.ToolchainSpec` registry + `rebrew toolchain list/status/pull`. **The host fallback this decision originally described no longer exists**: [ADR-008](adr/008-docker-only-execution.md) makes execution docker-only for every shipped profile, and [ADR-011](adr/011-external-toolchains-checkout.md) moves the Dockerfiles to the sibling recompile-toolchains checkout. | IDO, CodeWarrior `mwcceppc`, Hitachi `shc`, Psy-Q `ccpsx` are **not** new glue: they are new `ToolchainSpec` entries + `<family>/<version>-<arch>/Dockerfile`s in the recompile-toolchains checkout. IDO is the IRIX→Linux-static-recomp analogue of DOSBox: prefer community `ghcr.io/decompme/ido-static-recomp` (Linux-native) over inventing an IRIX emulator. Each one needs an image; a PATH binary is not a fallback. |
+| **006** Docker-first toolchains (amended by 007/008/011/016) | One **container image per toolchain-version** (Godbolt model) with a wrapper inside; `rebrew.compiler.toolchain.ToolchainSpec` registry + `rebrew toolchain list/status/pull`. **The host fallback this decision originally described no longer exists**: [ADR-008](adr/008-docker-only-execution.md) removed implicit host fallback for packaged profiles; [ADR-032](adr/032-experimental-unshare.md) later added Podman and experimental unshare, and [ADR-011](adr/011-external-toolchains-checkout.md) moves the Dockerfiles to the sibling recompile-toolchains checkout. | IDO, CodeWarrior `mwcceppc`, Hitachi `shc`, Psy-Q `ccpsx` are **not** new glue: they are new `ToolchainSpec` entries + `<family>/<version>-<arch>/Dockerfile`s in the recompile-toolchains checkout. IDO is the IRIX→Linux-static-recomp analogue of DOSBox: prefer community `ghcr.io/decompme/ido-static-recomp` (Linux-native) over inventing an IRIX emulator. Each one needs an image; a PATH binary is not a fallback. |
 
 ### 5.5.2 Doc touchpoints: where existing docs constrain the plan
 
 | Doc | What it already says | Patch for consoles |
 |-----|---------------------|---------------------|
 | `ARCHITECTURE.md` | Data flow `BIN → load_binary (LIEF) → BinaryInfo → catalog/CMP/diff`; module map lists every package. | Keep the shape: console loaders still produce `BinaryInfo`. Add rows to the module map (`rebrew/psexe_loader.py`, `n64rom_loader.py`, `dol_loader.py`, `gdrom_loader.py`) and a one-line note that `format != elf/pe/macho/ne` flows through a native loader (ADR-001 pattern), not LIEF. |
-| `TOOLCHAIN.md` | Toolchain standardization (ADR-006), MSVC archived toolchains, 16-bit NE support matrix (DONE/FUTURE), DIE/PDB/heuristics chain. | Append a **Consoles support matrix** mirroring the NE matrix (6 rows: PS-EXE parsing (TODO, N64 ROM) TODO, DOL/REL (TODO, Saturn flat) TODO, SH ELF (DONE via LIEF, Dreamcast descramble) TODO). Add sub-section "IDO / CodeWarrior / SHC: vendor fetch" that mirrors the `archaic-msvc` codeload recipe: `docker pull` for IDO-static-recomp + `watcom-win32`-style vendored path for `mwcceppc.exe` / `shc.exe` (user-owned SDK dump, `.gitignore`d). |
+| `TOOLCHAIN.md` | Toolchain standardization (ADR-006), MSVC archived toolchains, 16-bit NE support matrix (DONE/FUTURE), DIE/PDB/heuristics chain. | Append a **Consoles support matrix** mirroring the NE matrix covering PS-EXE, N64 ROM, DOL/REL, Saturn flat images, SH ELF, and Dreamcast descrambling. Add sub-section "IDO / CodeWarrior / SHC: vendor fetch" that mirrors the `archaic-msvc` codeload recipe: `docker pull` for IDO-static-recomp + `watcom-win32`-style vendored path for `mwcceppc.exe` / `shc.exe` (user-owned SDK dump, `.gitignore`d). |
 | `CONFIG.md` | `format ∈ {pe,elf,macho,ne,mz}`, `arch ∈ {x86_16,x86_32,x86_64,arm32,arm64,mips32,mips64,ppc32,ppc64,sh2}`, preset table, profile table (`msvc-6.0/7`, `gcc-14.2.0`, `clang-18.1.8`, `watcom-2.0-win32`), validation (an unknown format or arch is a `ConfigError` at load). | Extend `KNOWN_FORMATS` and `ARCH_PRESETS` in place (proposed: keep unknown values fail-closed). Proposed arch names to reserve: `mips` (BE), `mipsel` (LE), `mips64`, `ppc`/`ppc_gekko`, `sh2`, `sh2eb`, `sh4`, `sh4le`, `arm7`/`armv4t`, `allegrex`, `r5900`. Section 5.1's preset list is the source of truth: keep Capstone strings as `CS_ARCH_MIPS + MIPS32(R6) + LE/BE` etc. so validation messaging stays 1:1 with `detect_format_and_arch`. |
 | `WORKFLOW.md` | Canonical iteration loop `todo→skeleton→decomp→write→test→diff→match→prove→verify`; JSON purity; multi-binary `shared/` wrapper pattern. | Console projects reuse the loop unchanged. Add a sibling **`CODEGEN_PATTERNS` per ISA** (not one mega-doc): `docs/CODEGEN_PATTERNS_MIPS.md`, `CODEGEN_PATTERNS_PPC.md`, `CODEGEN_PATTERNS_SH.md`; each seeded from community flag docs + `decomp.me` axes. `CODEGEN_PATTERNS.md` itself gets an index paragraph linking to them. |
 | `ANNOTATIONS.md` + `METADATA_FORMAT.md` | `/* ADDRESS: MODULE 0xVA */` anchor + `rebrew-functions.toml` keyed by `MODULE.VA`; library `library_*.h` alternative; lint E013 duplicate-VA across targets. | Overlays need `(overlay, VA)` scoping: extend `rebrew-functions.toml` section to `"MODULE.OVERLAY.0xVA"` or add `overlay = "boot"` field inside the entry (prefer the latter; avoids key-syntax churn, keeps `target_marker()` intact). Library headers already handle shared overlays (`library_libultra.h`). Call out E013 interaction: same VA in two overlays is not a duplicate; mark per-target, not cross-overlay. |
@@ -411,7 +413,12 @@ the existing docs listed in the tables that follow.
 
 ---
 
-## 6. Roadmap: Phased
+## 6. Detailed console roadmap
+
+This dossier numbers its proposed console tracks independently of the
+shipped milestones at the top of the document. A shipped compiler profile
+satisfies the compiler prerequisite. Loader, flag coverage and end-to-end
+verification checkboxes track separate work.
 
 Each phase is shippable independently and ordered by (decreasing payoff) / (increasing effort + legal risk).
 
@@ -420,11 +427,11 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 > Makes every later phase a *plugin*, not a rewrite. Follows ADR-001/005/006
 > seams so nothing in Phase 1+ re-invents them.
 
-- [x] **0.1 Arch preset registry** (`config.py` `ARCH_PRESETS`, ADR-001/ CONFIG.md pattern): add console arches as above, with correct `capstone_arch/mode`, `pointer_size=4`, `padding_bytes=[0x00]`, empty prefix. `capstone` 5.x already exposes `CS_ARCH_MIPS/PPC/SH/ARM`: no new dep. Keep unknown-arch warn+fallback (CONFIG.md invariant). *Landed: `mips32`, `mips64`, `ppc32`, `ppc64`, `sh2` are in `ARCH_PRESETS`.*
+- [x] **0.1 Arch preset registry** (`config.py` `ARCH_PRESETS`, ADR-001/ CONFIG.md pattern): add console arches as above, with correct `capstone_arch/mode`, ABI-specific `pointer_size`, `padding_bytes=[0x00]`, empty prefix. `capstone` 5.x already exposes `CS_ARCH_MIPS/PPC/SH/ARM`: no new dep. Reject unknown architectures during project configuration validation. *Landed: `mips32`, `mips64`, `ppc32`, `ppc64`, `sh2` are in `ARCH_PRESETS`.*
 - [ ] **0.2 ISA-dispatched reloc heuristics** (`matcher/scoring.py`, ADR-005 analogue): turn the x86-32 `_zero_reloc_fields` into a per-ISA dispatch; add MIPS/PPC/SH stubs that at minimum zero `jal`/`bl`/`bsr` targets (prove with tiny obj fixtures). Improve over time: typed relocs already bypass this, so scope is "fallback only". *Still open: `_zero_reloc_fields` in `scoring.py` reads x86 opcodes and `X86_OP_MEM` directly.*
 - [ ] **0.3 Mutator tagging**: add `arch` tag, mark x86-only mutations, filter in GA when `cfg.arch` != x86.
 - [ ] **0.4 `format` registry + `supported_formats`** (`config.py` `KNOWN_FORMATS`, `formats/binary_loader.py`, ADR-001 `is_ne` pattern): expand `KNOWN_FORMATS` and `load_binary`'s `fmt` param to include `psexe/n64rom/dol/rel/xbe/prx/saturnbin`; add string `is_*` helpers alongside `is_ne`. **Do not** inline container parsers: each format gets a native loader module (`rebrew/psexe_loader.py`, `n64rom_loader.py`, `dol_loader.py`, `gdrom_loader.py`) that synthesizes `BinaryInfo`/`SectionInfo` with stable synthetic VAs (ADR-001), imported by `formats/binary_loader.py` like `ne_loader` (ARCHITECTURE.md seam).
-- [ ] **0.5 Toolchain spec stubs** (`rebrew/compiler/toolchain.py`, ADR-006): reserve `ToolchainSpec` entries + `<family>/<version>-<arch>/Dockerfile` placeholders in the recompile-toolchains checkout for `ido53/71`, `cw_gc`, `sh-elf-gcc`, `psyq` (proxy), `ee-gcc` so every later phase is "fill the Dockerfile + flag axes" rather than new runner glue. *Partly landed: `ido-5.3` and `ido-7.1` ship (ADR-017 names); Psy-Q, EE-GCC, and MWCC profiles are now in the registry. Loader and end-to-end fixture work is tracked below.* The host-fallback clause this item assumed is **withdrawn**; [ADR-008](adr/008-docker-only-execution.md) makes execution docker-only, so a cross toolchain needs an image, not a PATH binary.
+- [ ] **0.5 Toolchain spec stubs** (`rebrew/compiler/toolchain.py`, ADR-006): reserve `ToolchainSpec` entries + `<family>/<version>-<arch>/Dockerfile` placeholders in the recompile-toolchains checkout for IDO, CodeWarrior, SH GCC, Psy-Q and EE-GCC so every later phase is "fill the Dockerfile + flag axes" rather than new runner glue. *Partly landed: `ido-5.3` and `ido-7.1` ship (ADR-017 names); Psy-Q, EE-GCC, and MWCC profiles are now in the registry. Loader and end-to-end fixture work is tracked below.* The packaged cross toolchains require images. [ADR-008](adr/008-docker-only-execution.md) removed implicit host fallback, and [ADR-032](adr/032-experimental-unshare.md) records the later execution backends.
 - [ ] **0.6 Documentation + fixtures-per-format policy** (`docs/CONFIG.md`, `docs/TOOLCHAIN.md`, `AGENTS.md`, `docs/OMF_NOTES.md` template): update arch/profile tables; record the "one tiny hex fixture + one NOTES.md per container" rule (OMF_NOTES.md pattern, see §5.5.2) so reviewers expect `docs/{PSEXE,N64ROM,DOL,REL,GDROM}_NOTES.md` on promotion. Unit-test the registry + capstone mode construction (no binary fixture needed yet).
 
 **Deliverable:** `rebrew cfg target add` + `rebrew binary asm show --target` work for console arches; disassembly is correct, comparison falls back to explicit relocs; every later container/toolchain has a home per ADR-001/006.
@@ -437,7 +444,7 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 
 - [ ] **ROM loader** (`rebrew/n64rom_loader.py::_load_n64rom`, ADR-001 native-loader pattern): parse N64 header (PI BSB, checksum, IPL3 offset), synthesize `BinaryInfo` (`format="n64rom"`, one `.text` Section for the decompressed body; handle `z64` byte-swapped ROM via magic `0x80371240` / `0x37804012` / `0x40123780`). Commit a tiny `z64` header fixture + `docs/N64ROM_NOTES.md` (OMF_NOTES.md template). BE unpacks, not LE (risk §9).
 - [ ] **`splat` YAML intake** (`rebrew intake --splat splat.yaml` or auto-detect `splat.yaml`, ADR-002/004 implications): import overlay list as multiple `BinaryInfo` views or as in-process grid overlays. Store per-overlay `function_structure.json` or an `overlay` field on the stored rows. `catalog` + `build_db` become overlay-aware (a document-format addition, not a storage migration; see §5.5.2 notes on COVERAGE_DOCUMENT.md/ANNOTATIONS.md: `overlay` field in `rebrew-functions.toml`, not in the marker line; E013 is per-overlay). Pruning key is `(overlay, VA)` per ADR-004.
-- [ ] **Compiler profiles** `ido53` / `ido71` / `egcs` (`rebrew/compiler/toolchain.py` ToolchainSpec + `ido/<version>-<arch>/Dockerfile` in the recompile-toolchains checkout, ADR-006): flag axes are tiny; `-O0..2` × `-G 0..128` × `-non_shared`/`-call_shared` × `-mgpopt`/`-mno-gpopt` × `-xgot`/`-mips2` vs `-mips3`. Sync from `decomp.me/platforms/mwcc` and `ehranchov/ido-static-recomp` docs. Provide Docker-based IDO (`ghcr.io/decompme/ido-static-recomp`) as the only execution path; there is no host-native `mips-linux-gnu-gcc` fallback ([ADR-008](adr/008-docker-only-execution.md)).
+- [ ] **Compiler profiles** `ido-5.3` / `ido-7.1` and proposed EGCS support (`rebrew/compiler/toolchain.py` ToolchainSpec + `ido/<version>-<arch>/Dockerfile` in the recompile-toolchains checkout, ADR-006): flag axes are tiny; `-O0..2` × `-G 0..128` × `-non_shared`/`-call_shared` × `-mgpopt`/`-mno-gpopt` × `-xgot`/`-mips2` vs `-mips3`. Sync from `decomp.me/platforms/mwcc` and `decompals/ido-static-recomp` docs. Provide Docker-based IDO (`ghcr.io/decompme/ido-static-recomp`) as the only execution path; there is no host-native `mips-linux-gnu-gcc` fallback ([ADR-008](adr/008-docker-only-execution.md)).
 - [ ] **Heuristics** (`toolchain_detect.py`, ADR-005 ELF-header slot): N64 header + `ultra64` / `libultra` strings + ELF `e_flags` (MIPS ISA level) → `ido`/`egcs`. N64 header magic is the DIE-class signal (see §5.5.1).
 - [ ] **FLIRT** for `libultra`: generate PAT from open `libultra` source (n64decomp/libultra) and ship.
 - [ ] **E2E proof target**: SM64 or a minimal IPL3+binary homebrew ROM; demonstrate `intake → skeleton → compile with ido-7.1 via Docker → test → verify` for 3 functions. Requires `docs/CODEGEN_PATTERNS_MIPS.md` stub.
@@ -462,7 +469,7 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 - [ ] **DOL loader** (`rebrew/dol_loader.py::_load_dol`, ADR-001): parse GC DOL header (18 offsets/sizes + BSS + entry), synthesize 18 Sections (`sec00..sec17`), `text_va` = `text0_va`, BSS as zero-filled virtual Section. Big-endian. Fixture + `docs/DOL_NOTES.md`.
 - [ ] **REL loader** (`rebrew/rel_loader.py::_load_rel`, ADR-001): parse REL header + relocation section (REL's custom `R_PPC_*` relocs), produce flat Sections + relocate virtual addrs. RELs are loaded as additional `BinaryInfo` views (one per REL, keyed by module ID). `catalog` enumerates DOL + each REL. ADR-003 clamp: REL count + segment count sanity-gated.
 - [ ] **GCM/FST detection**: detect GCM magic (`\xC2\x33\x9F\x3D` at `0x1C`), extract DOL path from FST offset (`0x0420`), handle `boot.bin`/`bi2.bin`/`appldr.bin` skipping. ADR-003 degrade: unreadable FST → module-level `GCM contains DOL` record.
-- [ ] **Compiler profile** `cw_gc` (`rebrew/compiler/toolchain.py` ToolchainSpec, ADR-006): map `cw_*` versions to sub-profiles (`cw1.0`, `cw2.5`, `cw2.6`, `cw2.7`); each ships as a Wine runner `wine mwcceppc.exe` (same pattern as MSVC6/`msvc-1.52`). Add Wine env setup mirroring `msvc_env_from_config`. Provide GCC PPC fallback (`powerpc-eabi-gcc -meabi -msdata=eabi`) for users without CodeWarrior.
+- [ ] **CodeWarrior profile expansion** (`rebrew/compiler/toolchain.py` ToolchainSpec, ADR-006): map `cw_*` versions to sub-profiles (`cw1.0`, `cw2.5`, `cw2.6`, `cw2.7`); each ships as a Wine runner `wine mwcceppc.exe` (same pattern as MSVC6/`msvc-1.52`). Add Wine env setup mirroring `msvc_env_from_config`. Provide GCC PPC fallback (`powerpc-eabi-gcc -meabi -msdata=eabi`) for users without CodeWarrior.
 - [ ] **Flag axes** (`flag_data.py`): sync from `decomp.me/mwcc`; `-O0..4` (`-opt level`), `-inline off/auto`, `-schedule on/off`, `-sym on/off`, `-ipa file`. Small axes (≈200–2k combos).
 - [ ] **Heuristics**: DOL magic + `Metrowerks` / `Dolphin` strings + `.init`/`.text` section naming (ADR-005 string backend; ELF header not applicable to DOL).
 - [ ] **C++ dispatch**: extend `rebrew data dispatch` for PPC vtables (32-bit `lis`/`addi` hi/lo pairs already detected) + `analyze`'s vtable detection.
@@ -477,7 +484,7 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 - [ ] **SH ELF loader** (already half-done; LIEF; ADR-005 ELF-header backend): LIEF already parses SH ELF LE (`e_machine=0x2A`) and BE; add SH-2 vs SH-4 detection via `e_flags` + codegen probe (SH-4 `fmac`/`fipr`/`fsca` insns). Figure out whether LIEF wants a custom `_load_sh_elf` or the generic ELF path suffices (validate with real Saturn `0WLDEXE.BIN` descrambled ELFs). BE/LE fixture pair required (risk §9).
 - [ ] **Saturn flat binary + ISO9660 loader** (`rebrew/saturn_loader.py::_load_saturnbin`, ADR-001/003): detect ISO9660 (`CD001`) with Saturn `SEGASATURN` security header at `0x0000`; extract first-executable from IP (`SEGA SEGASATURN` at `0x0100`, first file at `0x06004000`). Flat binary → single Section. Synthetic VA stability matters here: keep `0x06004000` base (invariant §5.5.3).
 - [ ] **SH COFF parser** (Hitachi `shc` output): extend `matcher/parsers.py` with a SH COFF path (shares OMF record-framing research but simpler; Hitachi COFF is MS-like with `0x01A8` machine type). Needed only for Hitachi `shc` users; GCC SH path uses ELF and doesn't need it. Gate behind `docs/SHCOFF_NOTES.md` + fixture, like Watcom OMF.
-- [ ] **Dreamcast descramble + IP.BIN loader** (`rebrew/gdrom_loader.py::_load_gdrom`, ADR-001): detect `SEGA SEGAKATANA` at `0x0000` of `IP.BIN`, handle `1ST_READ.BIN` scramble detection (descramble = de-interleave) and synthesize ELF `BinaryInfo` from_descrambled. Reuse SH ELF parse for the payload.
+- [ ] **Dreamcast descramble + IP.BIN loader** (`rebrew/gdrom_loader.py::_load_gdrom`, ADR-001): detect `SEGA SEGAKATANA` at `0x0000` of `IP.BIN`, handle `1ST_READ.BIN` scramble detection (descramble = de-interleave) and synthesize ELF `BinaryInfo` from the descrambled payload. Reuse SH ELF parse for the payload.
 - [ ] **Compiler profiles** `sh-elf-gcc` (`sh2eb`/`sh4le` variants), `shc` (`shc.exe` via Wine): `rebrew/compiler/toolchain.py` + `shc/<version>-<arch>/Dockerfile` in the recompile-toolchains checkout, ADR-006. Flags: `-m2`/`-m4-single`/`-m4` × `-ml`/`-mb` × `-O0..2` × FPU flags (`-m4-nofpu` etc.). Small.
 - [ ] **Heuristics**: `e_machine == EM_SH` + `SEGA` IP marker + `Kamui`/`AICA` strings (DC); `libsc` / `Sega Graphics` strings (Saturn). ADR-005: ELF-header family + string backend.
 - [ ] **Dual-CPU catalog (Saturn)**: mark functions with CPU affinity (`cpu: master/slave/unknown`) via section range (low work RAM vs high work RAM) or a sidecar map (`saturn_cpu_map.json` from community). `todo`/`status` filter by CPU. Store as metadata field on the function entry (same mechanism as overlay): keeps E013 clean.
@@ -506,8 +513,8 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 > All four ship independently; no new Capstone mode beyond what Phase 0 already adds.
 > Each is one native loader + one `ToolchainSpec` (ADR-001/006).
 
-- [ ] **5A Wii** (GC's twin; ship first, ~3 days): **WBFS/RVL disc → `main.dol`** loader; detect `WBFS` magic or `WII` disc magic (`0x5D1C9EA3` at `0x18`), extract DOL path from `boot.bin`/`main.dol` offset; synthesize same 18 `SectionInfo` as DOL; reuse `n64rom`/`dol` overlay machinery. **Profile** `cw_wii` (alias of `cw_gc`, `mwcceppc` Wine runner, versions `3.x`); flag axes identical to GC (`decomp.me/mwcc`). GCM/FST helpers already cover WBFS.
-- [ ] **5B Xbox 360** (~1 week): **XEX** loader (`XEX2` magic at `0x00`, PE-derived; LIEF parses as PE variant; synthesize `Sections` from XEX header file/VA table). **Profiles** `msvc8`/`msvc9` via `archaic-msvc` (`CL 14/15`, same Wine runner as `msvc-6.0`); objects are COFF, already parsed. No new Capstone (Xenon = PPC BE, same as GC/Wii). Flag axes from `decomp.me` win32.
+- [ ] **5A Wii** (GC's twin; ship first, ~3 days): **WBFS/RVL disc → `main.dol`** loader; detect `WBFS` magic or `WII` disc magic (`0x5D1C9EA3` at `0x18`), extract DOL path from `boot.bin`/`main.dol` offset; synthesize same 18 `SectionInfo` as DOL; reuse `n64rom`/`dol` overlay machinery. **Profile** proposed Wii-specific CodeWarrior image (versions `3.x`); flag axes identical to GC (`decomp.me/mwcc`). GCM/FST helpers already cover WBFS.
+- [ ] **5B Xbox 360** (~1 week): **XEX** loader (proposed): recognize the `XEX2` container, recover its embedded PE image, and map sections and addresses for the Xenon target. PE parsing applies to the recovered image. **Compiler investigation:** use the shipped Win32 `msvc-8.0` and `msvc-9.0` profiles as references for X360 support; objects are COFF, already parsed. No new Capstone (Xenon = PPC BE, same as GC/Wii). Flag axes from `decomp.me` win32.
 - [ ] **5C PSP / Vita** (~1 week, MIPS family): **PRX** loader (`~PSP` magic at `0x00`, relocatable ELF; LIEF ELF + custom `PRX` reloc fixup; like REL, synthesize `Sections` from PRX header). **Profiles** `psp-gcc` (`mipsel-psp-elf-gcc -march=allegrex -G 0`) + `vita-gcc` (`arm-vita-eabi-gcc -mcpu=cortex-a9` for Vita ARM). Flag space tiny. Completes MIPS lineage PS1→PS2→PSP (Capstone `MIPS+LE` already done in Phase 1).
 - [ ] **5D Switch** (~1 week, future-proofing): **NRO/NSO** loader (`NRO0` at `0x10` / `NSO0` at `0x00` + `MOD0` magic, inside `PFS0`/`HFS0` NSP/XCI); each is ELF with `MOD0` header (`.text` at `0x00`); LIEF ELF parse + descramble for `NSO` compression (BLZ-like). **Profile** `clang-aarch64` (`aarch64-none-elf-clang`, posix flags, no runner); `arm64` Capstone preset already exists. Container fixture + `docs/NRONSO_NOTES.md`.
 - [ ] **Deferrals (still ASM-only blockers):** PS2 VU0/VU1 COP2/VCmd microcode, not C; document as blocker like SEH helpers (`CODEGEN_PATTERNS_MIPS`).
@@ -541,7 +548,7 @@ Each phase is shippable independently and ordered by (decreasing payoff) / (incr
 
 ---
 
-## 7. How Rebrew Would Be Used (Console Workflows)
+## 7. Original console workflow proposals
 
 The snippets below sketch the console workflow this roadmap is aiming at.
 They are not the shipped CLI: some flags (`rebrew data list --scan`,
@@ -556,8 +563,8 @@ different name, the roadmap uses the shipped name. Verify any flag against
 ```bash
 # 1. Onboard: handles disc images, detects N64 ROM + overlays + toolchain
 rebrew intake original/baserom.z64          # → uses splat.yaml if present
-rebrew doctor                                # → "detected IDO 7.1, profile ido71 fits"
-rebrew cfg module set-cflags default"-O2 -G 8"    # per-overlay presets later
+rebrew doctor                                # → "detected IDO 7.1, profile ido-7.1 fits"
+rebrew cfg module set-cflags default "-O2 -G 8"    # per-overlay presets later
 rebrew binary analyze --output report.md            # toolchain, strings, SDK libs, FLIRT
 
 # 2. Triage
@@ -595,7 +602,7 @@ binary = "original/baserom.z64"
 arch   = "mips"
 format = "n64rom"
 [targets.n64_game.compiler]
-profile = "ido71"                 # Docker ido-static-recomp
+profile = "ido-7.1"                 # Docker ido-static-recomp
 ```
 
 `rebrew todo --target ps1_game`, `--target n64_game`, shared `skeleton.py` + Ghidra sync per target.
@@ -652,10 +659,10 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 
 | Risk | Mitigation |
 |------|------------|
-| **Proprietary SDK/toolchain legality** (IDO, CodeWarrior, Psy-Q, SHC) cannot be vendored. | Ship only open GCC cross toolchains; treat proprietary compilers as user-owned add-ons. Document fetch-and-verify steps (like `wibo.py` for `wibo` already). Provide Docker images (community's `ido-static-recomp`, `cw` Docker) as the recommended IDO/CW path: no licensing friction. |
+| **Proprietary SDK/toolchain legality** (IDO, CodeWarrior, Psy-Q, SHC) cannot be vendored. | Check the acquisition requirements for each registered image in the toolchains checkout. Provide Docker images (community's `ido-static-recomp`, `cw` Docker) as the recommended IDO/CW path: no licensing friction. |
 | **PSYOBJ parser is a project unto itself**: SN object format is undocumented and variant-heavy. | Defer PSYOBJ; PS1 users can match via `mipsel-elf-gcc` + `maspsx` (established community workaround). PSYOBJ parser, if built, reuses the OMF record-framing skill from `docs/OMF_NOTES.md`. |
 | **N64 overlay linking is complex**: one ROM = many linker scripts; naïve flat rebuild produces a corrupt ROM. | Lean on `splat` as source of truth: re-import `splat.yaml` on `round-trip` and delegate link to `splat`'s generated ldscripts rather than re-inventing them. |
-| **Capstone version drift for SuperH**: Capstone's SH support is younger than MIPS/PPC. | Pin `capstone>=5.0.8` already handles SH; add a `tests/fixtures/sh2-encode` round-trip test early to pin correct `CS_MODE_SH2/SH4` selection. |
+| **Capstone version drift for SuperH**: Capstone's SH support is younger than MIPS/PPC. | The `capstone>=5.0.9,<6` dependency supports SH; add a `tests/fixtures/sh2-encode` round-trip test early to pin correct `CS_MODE_SH2/SH4` selection. |
 | **Big-endian header parsing bugs**: DOL / N64 ROM / SH BE headers are all BE; loader must not use LE unpacks. | Add per-format header fixtures and `test_binary_loader_*` tests that assert `va`/`file_offset` for each segment against a hex dump before any scoring work. |
 | **Dual-CPU Saturn: which CPU owns the function?** | Treat CPU affinity as ornament (like `BLOCKER` today) and filter on it: don't impose a two-catalog requirement until a Saturn project demonstrates the need. Simplest: one catalog with `cpu` tag. |
 | **Flag-space curation churn**: IDO vs CW vs sh-gcc flag semantics shift per minor version. | Sync from `decomp.me` platforms (already curated) and tag profiles with compiler version (`ido71`, `cw2.7`) instead of trying to make one profile fit all. |
@@ -665,7 +672,7 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 
 ## 10. Appendix: Quick-Reference Tables
 
-### A. ISA at a glance (rev.: includes Wii/360/GBA/DS/3DS/Switch/PS3)
+### A. ISA at a glance
 
 | Console | ISA family | Arch preset (proposed) | Capstone | Endian | ptr | Notable |
 |---------|-----------|------------------------|----------|--------|-----|---------|
@@ -679,8 +686,9 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 | **GBA** | ARM7TDMI (ARMv4T) | `arm7` (`arm_gba`) | `ARM + ARM/THUMB` | LE | 4 | `agbcc`, flat `0x08000000` |
 | **DS** | ARM9 + ARM7 (dual) | `arm9` + `arm7` (two `BinaryInfo`) | `ARM + ARM/THUMB` | LE | 4 | Dual-binary like Saturn |
 | **3DS** | ARM11 + ARM9 (CXI/CIA) | `arm11` (`arm_3ds`) | `ARM + ARM/THUMB` | LE | 4 | NCCH, `Code` ELF |
-| **Switch** | ARM64 Cortex-A57 | `arm64` (ships) | `ARM64 + ARM` | LE | 8* | `NRO0`/`NSO0` ELF, `MOD0` |
+| **Switch** | ARM64 Cortex-A57 | `arm64` (ships) | `ARM64 + ARM` | LE | 8 | `NRO0`/`NSO0` ELF, `MOD0` |
 | **PS3 PPU** | PPC64 PPU (Cell) | `ppc64` | `PPC + 64` | BE | 8 | `elf64-powerpc` |
+| Embedded targets | Xtensa | `xtensa` (ships) | `CS_ARCH_XTENSA + CS_MODE_LITTLE_ENDIAN` | LE | 4 | Little-endian ELF |
 | PS3 SPU | SPU (vector, deferred) | `spu` (parse-only) | `SPU` (verify) | LE | 4 | ASM blocker: no GA |
 | PS2 | MIPS R5900 | `r5900` | `MIPS+MIPS32+LE` | LE | 4 | COP2 VIF/VU |
 | Xbox | x86 PIII | `x86_32` | `X86+32` | LE | 4 | Already ships |
@@ -688,7 +696,7 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 | Vita | ARM Cortex-A9 | `arm_vita` (alias `arm32`) | `ARM + ARM` | LE | 4 | Like Switch arm32 variant |
 | PS4 etc | x86_64 | `x86_64` | `X86+64` | LE | 8 | `already supported; no work` |
 
-\*Switch pointer size is 8 (A64); all other consoles listed are 4. PS3 PPU is 64-bit ELF64.
+The listed Switch, PS3 PPU and PS4 ABIs use eight-byte pointers.
 
 ### B. Binary-container at a glance (rev.)
 
@@ -705,25 +713,32 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 | **3DS** | `.code` ELF (`0x00100000`) inside CXI/CIA `NCCH` | `NCCH` header + `0x100` magic | 1 ELF Section `@0x00100000` (LIEF) | NCCH hash + `Code` offset |
 | **Switch** | NRO (`NRO0`) + NSO (`NSO0`+`MOD0`) inside NSP/XCI `PFS0`/`HFS0` | `NRO0`/`NSO0` + `MOD0` | 1 ELF Section `@0x00` (`MOD0`-derived) | NRO hash / NSO BLZ descramble |
 | **PS3** | PPU `SELF`/ELF64 + SPU `SPU` ELF (dual) | ELF `e_machine` (`PPC64`/`SPU 0x07/0x17`) | PPU Sections + SPU Sections (deferred) | PPU ELF entry |
-| **Xbox 360** | XEX (`XEX2` inside `XEX` container) | `XEX2` magic | Sections from XEX file/VA table (PE-variant) | XEX header + LIEF PE |
-| PS1 spillover | PSEXE/ISO already in §3.5–3.6 | n/a | n/a | n/a |
+| **Xbox 360** | XEX container with embedded PE | `XEX2` magic | Proposed container extraction and section mapping | Parse the recovered PE separately |
+| PS1 spillover | PSEXE/ISO described in §3.1 | n/a | n/a | n/a |
 | PS2 | ELF (EE) + IOP ELF | ELF `e_machine=0x08` | LIEF ELF | ELF entry |
-| Xbox | XBE | `XBEH` magic | LIEF PE-variant | PE headers (already LIEF) |
+| Xbox | XBE | `XBEH` magic | Proposed XBE section mapping | XBE entry point and section bounds |
 | PSP | PRX (`~PSP`) | `~PSP` magic | PRX ELF (reloc fixup) | `~PSP` header + relocs |
 | Vita | ARM SELF | `SCE` magic | LIEF ELF | ARM SELF |
-| Switch extra | See row above | | | |
 
-### C. Compiler → Rebrew profile mapping (rev.)
+### C. Original compiler profile proposals
+
+The table records proposed names and runners. The registry ships image-backed
+`ido-5.3`, `ido-7.1`, `mwcc-*`, `psyq-*`, `ee-gcc-*`, `shc-*`,
+`psp-gcc-1.3.1`, `agbcc`, and `agbcc-arm-gba` profiles. Use
+`rebrew toolchain list` for registered names and
+`rebrew toolchain status <profile>` to inspect local availability.
+`rebrew toolchain build` and `rebrew toolchain pull` prepare images where
+the build inputs or published images are available.
 
 | Compiler family | Versions seen | Rebrew profile(s) | Runner | Object | Notes |
 |-----------------|---------------|-------------------|--------|--------|-------|
-| Psy-Q `CCPSX` | 3.2–4.7 | `psyq` (proxy: `mipsel-elf-gcc`) | `ccpsx.exe` (Wine, optional) | PSYOBJ / ELF (GCC) | `maspsx` for ASM stubs |
-| IDO / MIPSPro | 5.3, 7.1, 7.30 | `ido53`, `ido71` | Docker `ido-static-recomp` (Linux) | ELF | Flag space tiny |
+| Psy-Q `CCPSX` | 3.2–4.7 | `psyq-*` | Compiler image | PSYOBJ / ELF (GCC) | `maspsx` for ASM stubs |
+| IDO / MIPSPro | 5.3, 7.1, 7.30 | `ido-5.3`, `ido-7.1` | Docker `ido-static-recomp` (Linux) | ELF | Flag space tiny |
 | EGCS / GCC MIPS | 2.7, 2.95, 4.x | `gcc` (`-march=mips2/3`) | native `mips-elf-gcc` | ELF | Rare third parties |
-| CodeWarrior PPC (GC) | 1.0–2.7 | `cw_gc` (`cw1.0..cw2.7`) | `mwcceppc.exe` via Wine | ELF | decomp.me axes exist |
-| CodeWarrior PPC (Wii) | 2.7–3.x | `cw_wii` (alias `cw_gc`) | `mwcceppc.exe` via Wine | ELF | WBFS → DOL, same as GC |
+| CodeWarrior PPC (GC) | 1.0–2.7 | `mwcc-*` where available | Compiler image | ELF | decomp.me axes exist |
+| CodeWarrior PPC (Wii) | 2.7–3.x | Wii-specific profile proposed | Compiler image | ELF | WBFS → DOL, same as GC |
 | MSVC XBE (Xbox) | 6, 7 | `msvc-6.0`/`msvc-7.0` | `wine CL.EXE` | COFF | Already ships |
-| **MSVC X360** | 8, 9 (`CL 14/15`) | `msvc8`/`msvc9` | `wine CL.EXE` via `archaic-msvc` | COFF | XEX PE-variant |
+| **MSVC X360** | 8, 9 (`CL 14/15`) | `msvc-8.0` / `msvc-9.0` are shipped Win32 profiles | X360-specific integration proposed | COFF | Proposed XEX extraction before PE parsing |
 | **PPU-GCC (PS3)** | 4.x–9 | `ppu-gcc` | `powerpc64-elf-gcc` | ELF64-BE | PPU only; SPU deferred |
 | **PSP-GCC** | 4.x | `psp-gcc` | `mipsel-psp-elf-gcc` | PRX ELF | Allegrex `R4000` |
 | **Vita GCC** | 4.x–10 | `vita-gcc` | `arm-vita-eabi-gcc` | ARM ELF | Cortex-A9 |
@@ -773,7 +788,7 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 3. Queue **2 GC** in parallel with **1B PS1**, both exercise MIPS vs PPC independently. GC ships `CODEGEN_PATTERNS_PPC.md`; PS1 defers PSYOBJ (ADR-003).
 4. **Phase 5 now committed**: promote Wii (`cw_wii`, ~3d), 360 (`msvc8/9` + XEX, ~1w), PSP/Vita (PRX, ~1w), Switch (NRO/NSO + `clang-aarch64`, ~1w) from spillover. Reuses GC PPC + MIPS + `arm64` seams; no new Capstone beyond Phase 0. Each sub-phase `5A–5D` ships alone.
 5. **Phase 6 ARM handhelds committed**: GBA (`agbcc`, flat `0x08000000`, ~1w) → DS (Nitro `arm9`+`arm7` dual-binary, like Saturn, ~1w) → 3DS (NCCH `Code` ELF, ~1w). Closes ARM family started by `arm32/64` + DC `arm7`. One `CODEGEN_PATTERNS_ARM.md`.
-6. **Phase 7 Cell optional**: PS3 PPU `elf64-powerpc` (SPU parse-only, GA deferred) 3–4w, after 5A. Ship only when a project needs it; until then list PS4/One/Series X as "already supported: no work" (Appendix A).
+6. **Phase 7 Cell optional**: PS3 PPU `elf64-powerpc` (SPU parse-only, GA deferred) 3–4w, after 5A. Ship only when a project needs it; until then list PS4/One/Series X as "already supported: no work" (§10 ISA table).
 7. Defer **PSYOBJ and SH COFF custom parsers + SPU GA + VU microcode** until a real project requires them: ELF/GCC paths unblock 80%+ of current open-source decomp efforts. Every deferral is an honest `BLOCKER: ASM-only` (SEH-helper analogue, CODEGEN_PATTERNS.md invariant).
 8. Record as ADRs on ship: `00N` overlay catalog + N64 ROM, `00O` DOL/REL, `00P` CW Docker, `00Q` SuperH loaders + SH COFF seam, `00R` dual-CPU metadata, `00S` Wii+360, `00T` PRX+NRO/NSO, `00U` GBA/DS/3DS, `00V` Cell dual catalog. Each ADR gets its own `docs/prd/` when the phase becomes active.
 
@@ -795,6 +810,10 @@ Ideas beyond "port the existing engine": native console strengths that would be 
 > Rebrew's matching engine does not apply verbatim, but *most of the workbench*
 > does. This addendum brainstorms how Rebrew could still be useful without
 > pretending the problem is C.
+
+Some C compiler profiles now ship for this era, including `cc65-2.19-c64`,
+`llvm-mos-23.3.0-nes`, and `gbdk-4.5.0-sm83`. Registry availability alone
+does not establish matching support.
 
 ### A.1 Why the assembly era is a different problem
 
@@ -835,15 +854,15 @@ GB-specific encodings (`LDH`, `STOP`) need a post-pass or RGBDS's own disasm.
 
 | Rebrew subsystem | Assembly-era use verbatim |
 |------------------|--------------------------|
-| **Catalog** (`catalog/`, `_load_*`) | iNES/SMC header → PRG/CHR `SectionInfo`; SNES Lo/Hi map → banked Sections; Genesis vector table → `0x0000` Section. Every `BinaryInfo.section` becomes a *bank*. `function_structure.json` is replaced by bank+routine boundaries (labels). Same `build_db` pipeline. |
-| **Disasm** (`asm.py`, `scoring.py` mnemonic histogram) | Swap Capstone `arch/mode` (above). `asm 0x8000 --arch mos6502` works once preset exists. No reloc masking needed: asm bytes are verbatim. |
+| **Catalog** (`catalog/`, `_load_*`) | iNES/SMC header → PRG/CHR `SectionInfo`; SNES Lo/Hi map → banked Sections; Genesis vector table → `0x0000` Section. Every `BinaryInfo.section` becomes a *bank*. `function_structure.json` is replaced by bank+routine boundaries (labels). Reuse the catalog pipeline. |
+| **Disasm** (`binary/asm.py`, `matcher/scoring.py` mnemonic histogram) | Swap Capstone `arch/mode` (above). Use an assembly listing once the preset and bank mapping exist. No reloc masking needed: asm bytes are verbatim. |
 | **Xrefs / data scan** (`analysis.py`, `data.py`, `xrefs.py`) | Identical: `scan_references` (capstone once per section) finds `JSR/JMP` targets, `LDA absolute` data refs, CHR/level pointer tables. `rebrew data dispatch` already decodes jump tables: SNES/GB pointer tables are the same. |
 | **Similar** (`similar.py`) | Mnemonic-histogram clone detection is ISA-agnostic: finds copy-pasted PPU routines, sound drivers across banks. |
 | **TODO / status / verify** | `STATUS` vocabulary changes (see §A.6) but the overlay (`metadata STATUS` vs `verify cache effective STATUS`) is identical. `rebrew todo --category start-function` becomes `todo --category start-routine`. |
 | **Ghidra sync** | Ghidra has `6502`, `z80`, `68000`, `65816` processors; ReVa MCP works for any ISA (§5.5.3). Labels/comments/structs sync unchanged. |
-| **Report / dashboard** | `build_db → coverage-<target>.toml → dashboard` is container-agnostic; banked Sections render as bank grid. |
-| **Lint / annotations** | Marker line generalizes: `// ROUTINE: BANK 0x8000` vs `// FUNCTION:`, or keep `FUNCTION` and add `BANK` field in `rebrew-functions.toml` (same seam as `overlay` in §5.5.2). |
-| **Round-trip** | Assembler round-trip: `ca65/rgbasm/wla → ld/link → ROM → header checksum fix → verify`. Same `round-trip.py` shape as N64 checksum / DOL BSS: just a different header patch. |
+| **Report / dashboard** | The dashboard reads live coverage. Use `rebrew coverage export --output` when a portable snapshot is needed. Rendering banked sections as a grid would require bank-aware layout. |
+| **Lint / annotations** | Current C sources use declaration-bound `ADDRESS` comments and store identity in `rebrew-functions.toml`. An assembly extension would need bank-aware bindings for routine labels. |
+| **Round-trip** | Assembler round-trip: `ca65/rgbasm/wla → ld/link → ROM → header checksum fix → verify`. Same `matching/round_trip.py` shape as N64 checksum / DOL BSS: just a different header patch. |
 
 ### A.4 Brainstorm: 10 assembly-era workflows Rebrew could enable
 
@@ -938,7 +957,7 @@ These are additive: C-era `EXACT`/`RELOC`/`PROVEN`/`STUB`/`BLOCKER` stay. `verif
 | **Genesis / MD** | **Ports & late Western titles**: **Out of This World / Another World** (1992, Delphine; MD port), **Flashback** (1992, Delphine; MD), **Pitfall: The Mayan Adventure** (1994, Activision; MD port) | French PC originals in C (Borland C / Watcom on DOS) then *cross-compiled* and hand-patched for 68K; build logs reference `z88dk`-like `c68k`. Later EA/Western sports titles (Madden, NHL) also moved a slice of the 68K game loop to C by 1993–94. | Overlapping toolchains: `c68k` → `wla-68000`/`vasm` fix-up; not pure ASM. Evidence from community disassemblies that label groups match C `switch` fallthrough patterns (compiler fingerprints). | Demonstrates the early end of the transition: even on MD, C was encroaching, and Rebrew's `near_diag` + `similar` would already have found the 68K compiler patterns. |
 | **NES / Famicom** | **Late Famicom + FDS titles** with **cc65** pre-history: **no shipped NES game used C**, but **homebrew/retro dev** canonically does (`cc65`'s `nes` target, `ca65` assembler, `ld65` linker). Post-market: `cc65` has been used to reassemble NES titles in C-like style (e.g. partial `mario` re-dos, `cc65`-based Jay Miner-inspired demos). | **cc65 1989**: Small-C descendant adapted from John R. Dunning's Atari port [Cc65](https://en.wikipedia.org/wiki/Cc65): macro assembler `ca65` supports 6502/65C02/**65C816** + linker/librarian, zlib-licensed. Originally for C64/Apple II/Atari, later NES via `nes` target. | The toolchain NES history *didn't quite have* but homebrew proves: 6502 C is usable within 32 KB PRG banks. Any future NES reassembly in C can use `cc65` as the loop: `rebrew verify` `ca65` path is the entry point (§A.4 A2). Notes that every assembly-era target has already lived this pipeline. |
 | **Game Boy / Color** | **Nintendo's own late titles**: **Pokémon Red/Blue/Yellow** is famously Z80 ASM, but **late Western licensed games** (Ocean/Acclaim GB titles 1995–98, e.g. WWF, Batman) and post-GBC **homebrew** shifted to C via **GBDK** (1990s, SDCC-based). | **GBDK / SDCC**: the C compiler for SM83: GBDK (`sdcc -mz80 --codeseg`) targets the Game Boy's SM83 with `GBDK` runtime (bank switching, `gbdk-libc`). The same `LDH`/`STOP` caveats from §A.5 apply; SDCC's `z80` backend is the SM83 path. | The GB is the *only* 4th-gen handheld where C shipments are known: SDCC-GBDK is the closest analogue to PS1's `psyq`→`mipsel-gcc` proxy. Any GB reassembly that replaces `rgbasm` with `sdcc` is Rebrew-loopable *today*; GB pack header already covers `wla` vs `sdcc`. |
-| **PC Engine / TG-16** | **HuC / Turbografx dev kits**: Hudson shipped **HuC** (not "HuC" confusingly), a C compiler for HuC6280 (65C02 superset) from 1988. Hudson's HuC6280 has TAM/TMA + MPR bankswitch [HuC6280](https://en.wikipedia.org/wiki/Hudson_Soft_HuC6280); HuC made it C-addressable. Numerous late TG-16 titles (Falcom, Hudson shooters) contain HuC fingerprints (`TAM #bank / JSR`). | HuC (Hudson C, 65C02), later `cc65`'s `pce` target → `ca65`. | HuC is the *only* assembly-era console that shipped a C compiler *contemporary* with hardware: making PC Engine the earliest reassemblable target on this page. Rebrew success there is a direct HuC→`ca65` verify (like §1A `ido→gcc` fallback). |
+| **PC Engine / TG-16** | **HuC / Turbografx dev kits**: Hudson shipped **HuC**, a C compiler for HuC6280 (65C02 superset) from 1988. Hudson's HuC6280 has TAM/TMA + MPR bankswitch [HuC6280](https://en.wikipedia.org/wiki/Hudson_Soft_HuC6280); HuC made it C-addressable. Numerous late TG-16 titles (Falcom, Hudson shooters) contain HuC fingerprints (`TAM #bank / JSR`). | HuC (Hudson C, 65C02), later `cc65`'s `pce` target → `ca65`. | HuC is the *only* assembly-era console that shipped a C compiler *contemporary* with hardware: making PC Engine the earliest reassemblable target on this page. Rebrew success there is a direct HuC→`ca65` verify (like §1A `ido→gcc` fallback). |
 | **Neo Geo** | **SNK's 68K + Z80** split: no shipped NG game is known to be C, but **community neo-dev** is GBDK/SDCC-adjacent (68000 C via `gcc-m68k` + Z80 sound driver in C via SDCC). | `vasm`/`gcc-m68k`: same as MD, multi-binary (§6): the tooling story mirrors Neo Geo's P/C/S-ROMs. | Serves as the multi-binary sanity-check for Rebrew's `bank`/`overlay` field before it ships for DS/Saturn. |
 
 **What to do with this list in Rebrew**
@@ -948,6 +967,6 @@ These are additive: C-era `EXACT`/`RELOC`/`PROVEN`/`STUB`/`BLOCKER` stay. `verif
 3. **Don't oversell**: 95% of NES/MD/GB/SNES remains ASM. The table is not "rewrite Addendum as C": it is "the transition *already started* on SNES-GSU and TG-16 (HuC), and modern retro dev proves 6502/Z80 C is loopable; homebrew/retro is the validation corpus."
 4. **Contemporary analogue note (for reviewers):** The NES `cc65`/GB `GBDK`/TG-16 `HuC`/`SNES` WDC stories are the 8/16-bit equivalent of SDK-owned `ido`/`mwcceppc`; they demonstrate why shipping a single `mos6502` Capstone mode (Phase A0) unlocks both an ASM *and* a retro-C workflow on the same chip.
 
-*This section intentionally proposes no new deps beyond `capstone` modes already in Phase A0: `cc65`/`sdcc`/`HuC` are PATH-natives (zlib/GBDK, SDCC) like `ca65`/`rgbds`/`wla` per `TOOLCHAIN.md`. Rebrew's `verify` assembler path (A2) is reused; the only add is a `--cc` flag that routes through `cc65 --target nes` / `sdcc -mz80` instead of straight `ca65`/`rgbasm`, mirroring `psyq → mipsel-gcc` in §1B.*
+*Rebrew ships image-backed cc65 and SDCC profiles. The C64 cc65 and SM83 SDCC profiles are compile-only. The matching workflow in this addendum remains proposed. The assembler verification path would need a way to select the C compiler for mixed C and assembly projects.*
 
 *This addendum is the backlog for idea A2/A3/A6 in `IDEAS-GUILD.md` after Phase 4 ships. Beyond `capstone` modes already added in Phase 0: assemblers are PATH natives, FLIRT packs are `.pat` files, and the proposed CHR preview requires `matplotlib`.*

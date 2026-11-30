@@ -1049,7 +1049,7 @@ class TestApplyCommandsViaMcp:
         assert (success, errors) == (1, 0)
 
     def test_struct_permanent_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Three failing structs, each pass resolves one → retry 2 hits PERMANENT FAIL."""
+        """Two structs resolve on successive retries. The remaining struct fails permanently."""
         from rebrew.ghidra.client import apply_commands_via_mcp
 
         script: list[object] = [

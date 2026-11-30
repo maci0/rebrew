@@ -171,15 +171,14 @@ class TestDocumentUnmatched:
         assert get_entry(project / "src", 0x401000, "SERVER").get("blocker") == "mine: documented"
 
     def test_backfill_writes_missing_size(self, project: Path) -> None:
-        """A blocker backfill also records an available annotation SIZE so the
-        stub stays testable (mirrors classify_all's size write for intake)."""
+        """Backfilling a blocker preserves an already stored size."""
 
         from typer.testing import CliRunner
 
         from rebrew.app.main import app
         from rebrew.metadata.functions import get_entry, update_field, update_source_status
 
-        # A stub with an inline SIZE but no metadata size yet.
+        # The stub already has a size in metadata.
         write_source(
             project / "src" / "SERVER" / "fcn_00401020.c",
             "/* ADDRESS: SERVER 0x00401020 */\n\nvoid fcn_00401020(void) {}\n",
@@ -197,7 +196,7 @@ class TestDocumentUnmatched:
         payload = cli_payload(result)
         # 0x401010 (no blocker) + 0x401020 (no blocker) both backfilled
         assert payload["backfilled_blockers"] == 2
-        # only 0x401020 had an annotation size to record
+        # The existing size needs no write.
         assert payload["sizes_written"] == 0
         assert get_entry(project / "src", 0x401020, "SERVER").get("size") == 8
 

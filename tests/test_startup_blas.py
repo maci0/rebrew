@@ -1,9 +1,8 @@
 """Startup BLAS thread cap (rebrew/__init__.py) — env semantics and CPU band.
 
-NumPy's OpenBLAS pool burned 1.7-2.1 CPU-seconds spinning up on every
-``import rebrew.app.main``; capping the pool at import cut it to ~0.19.
-The gate is process CPU time (getrusage), not wall clock, so it holds on
-a loaded machine.
+In an earlier measurement, importing ``rebrew.app.main`` took 1.7–2.1 CPU
+seconds with OpenBLAS pool startup and about 0.19 seconds with the cap.
+The check uses process CPU time (``getrusage``) to reduce load sensitivity.
 """
 
 import os
@@ -54,10 +53,10 @@ class TestCapEnvSemantics:
 
 class TestStartupCpuBand:
     def test_import_rebrew_main_stays_under_one_cpu_second(self) -> None:
-        """CLI startup must not burn the OpenBLAS spin (~1.9 CPU-seconds).
+        """CLI startup must stay below 0.8 CPU seconds with the thread cap.
 
-        Band, not exact: capped runs measure ~0.19 s, uncapped ~1.9 s, so
-        0.8 s separates them with margins both ways on any load level.
+        In the earlier measurements, capped startup took about 0.19 s and
+        uncapped startup took about 1.9 s.
         """
         got = _run(
             "import resource; import rebrew.app.main; "

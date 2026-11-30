@@ -69,8 +69,7 @@ def _entry_for(
 ) -> RegistryEntry:
     """The entry for *va*, created on first sight.
 
-    ``dict.setdefault`` would build a default entry for every already-known
-    VA and throw it away, which is the per-function work this replaced.
+    Build the default entry only on a miss to avoid allocating it for every known VA.
     """
     entry = registry.get(va)
     if entry is None:
@@ -105,9 +104,7 @@ def is_jump_table(
     little-endian rather than as the arch's usual big-endian.  Leave it empty
     when no image was parsed.
 
-    The x86 alignment-prefix heuristics apply only to x86 arches; other
-    arches (multi-arch P0) get the plain aligned-pointer-array check until
-    their own jump-table conventions land (Phase 1).
+    Only x86 targets skip alignment prefixes. Other targets check the pointer array directly.
     """
     is_x86 = arch.startswith("x86")
     ptr_size = arch_pointer_size(arch)
@@ -115,11 +112,8 @@ def is_jump_table(
     fmt = f"{order}2{'H' if ptr_size == 2 else 'I' if ptr_size == 4 else 'Q'}"
     if len(data) < 2 * ptr_size:
         return False
-    # Skip alignment prefix (x86-only: NOP 0x90 / INT3 0xCC), then the MSVC
-    # hotpatch ``mov edi, edi`` (8B FF).  The length check used to run first
-    # and reject any slice that was not a whole number of pointers, so a
-    # 2-byte hotpatch (length == 2 mod 4 on x86-32, 2 mod 8 on x86-64) never
-    # reached this skip.
+        # Skip the x86 NOP/INT3 prefix and optional MSVC hotpatch instruction
+        # (8B FF) before testing whether the rest is a whole pointer array.
     off = 0
     if is_x86:
         while off < len(data) and data[off] in (0x90, 0xCC):
@@ -207,12 +201,8 @@ def _resolve_canonical_size(
     # silently drops real code from comparisons, while an over-count at worst
     # makes the byte comparison visibly mismatch.
     #
-    # x86-only, like the alignment-prefix probes above: 0xC3/0xC2 are the x86
-    # RET encodings.  No other arch emits them, so probing an ARM or MIPS tail
-    # for those bytes always answers "no terminator" and made this branch
-    # claim the list size for every function on those targets.  They fall
-    # through to the conservative default instead, which is also what an x86
-    # tail that does end in a ret gets.
+    # The RET-byte heuristic applies only to x86. Other architectures
+    # take the conservative default when earlier evidence is inconclusive.
     if arch.startswith("x86") and 0xC3 not in extra and 0xC2 not in extra:
         return list_size, "list (code tail, no terminator)"
 

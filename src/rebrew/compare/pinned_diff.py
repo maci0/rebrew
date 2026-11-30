@@ -10,10 +10,8 @@ streams into independent islands that are diffed separately, so one big
 mismatch in the middle cannot scramble the alignment of the surrounding
 known-good spans.
 
-In rebrew this upgrades ``near_diag``'s alignment: byte-identical
-instructions that act as reliable anchors become pins, keeping a
-structural churn in one block from shifting the classification of every
-later block.
+Near-match analysis uses byte-identical instructions as pins. Each pin keeps
+a structural difference in one block from shifting the alignment of later blocks.
 """
 
 from __future__ import annotations

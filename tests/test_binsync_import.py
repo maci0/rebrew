@@ -1,4 +1,4 @@
-"""Tests for binsync_import.py."""
+"""Tests for rebrew.binsync.importer."""
 
 from __future__ import annotations
 
@@ -412,9 +412,7 @@ class TestBinsyncRoundTrip:
         out = runner.invoke(app, ["binsync", "export", str(tmp_path / "state"), "--json"])
         assert out.exit_code == 0
 
-        # Simulate IDA renaming by editing the exported TOML.  The export is
-        # write-locked (0444) — a collaborator's tool chmods writable first
-        # (the same discipline the rebrew CLI uses), then re-locks.
+        # Simulate an IDA rename by editing the exported TOML.
         p = tmp_path / "state" / "functions" / "10001000.toml"
         p.chmod(0o644)
         doc = tomlkit.parse(p.read_text(encoding="utf-8"))
@@ -434,6 +432,8 @@ class TestBinsyncRoundTrip:
         assert "RenamedFromIDA" in src_file.read_text()
 
     def test_prototype_round_trip(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.binsync import state
+
         _make_project(
             tmp_path,
             {
@@ -445,8 +445,7 @@ class TestBinsyncRoundTrip:
         )
         monkeypatch.chdir(tmp_path)
         runner.invoke(app, ["binsync", "export", str(tmp_path / "state")])
-        # Edit prototype in BinSync state (chmod writable first — exports are
-        # write-locked 0444).
+        # Edit the prototype in the exported BinSync state.
         p = tmp_path / "state" / "functions" / "10001000.toml"
         p.chmod(0o644)
         doc = tomlkit.parse(p.read_text(encoding="utf-8"))
@@ -457,6 +456,16 @@ class TestBinsyncRoundTrip:
         doc["name"] = "_foo"  # keep same name so only prototype changes
         p.write_text(tomlkit.dumps(doc), encoding="utf-8")
 
+        collect = state.collect_typedef_definitions
+        extra_walks = 0
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            nonlocal extra_walks
+            if kwargs.get("files") is None:
+                extra_walks += 1
+            return collect(*args, **kwargs)
+
+        monkeypatch.setattr(state, "collect_typedef_definitions", counted)
         result = _invoke_import(tmp_path, tmp_path / "state", monkeypatch, "--json")
         assert result.exit_code == 0
         data = cli_payload(result)
@@ -468,6 +477,7 @@ class TestBinsyncRoundTrip:
         )
         assert result.exit_code == 0
         assert cli_payload(result)["applied_prototypes"] == 0
+        assert extra_walks == 0
 
     def test_global_round_trip(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _make_project(
@@ -485,8 +495,7 @@ class TestBinsyncRoundTrip:
         )
         monkeypatch.chdir(tmp_path)
         runner.invoke(app, ["binsync", "export", str(tmp_path / "state")])
-        # Rename global in BinSync state (chmod writable first — exports are
-        # write-locked 0444).
+        # Rename the global in the exported BinSync state.
         gv = tmp_path / "state" / "global_vars.toml"
         if gv.exists():
             gv.chmod(0o644)

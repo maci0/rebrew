@@ -1,4 +1,4 @@
-"""Tests for Ideas #14 (BSS layout verification) and #15 (DATA annotation marker)."""
+"""Tests for BSS layout verification and C type size estimation."""
 
 import json
 
@@ -11,14 +11,6 @@ from rebrew.data.scan import (
     ScanResult,
     verify_bss_layout,
 )
-
-# ---------------------------------------------------------------------------
-# Idea #15: DATA annotation marker
-# ---------------------------------------------------------------------------
-
-
-# Idea #14: BSS layout verification
-# ---------------------------------------------------------------------------
 
 
 class TestEstimateTypeSize:
@@ -54,8 +46,7 @@ class TestEstimateTypeSize:
         assert _estimate_type_size("char b[2][3][4]") == 24
 
     def test_c_array_bounds(self) -> None:
-        # 010 is octal 8; a u suffix is still that constant. Leading-zero
-        # decimals must not raise (Python 3.14 int(s, 0) rejects them).
+        # C reads 010 as octal 8. The u suffix on 10u keeps the decimal value 10.
         assert _estimate_type_size("short g[010]") == 16
         assert _estimate_type_size("char buf[10u]") == 10
         assert _estimate_type_size("char buf[0x10]") == 16

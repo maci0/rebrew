@@ -1,4 +1,4 @@
-"""gen-stubs — generate a stub TU for unresolved linker symbols.
+"""Generate a stub TU for unresolved linker symbols.
 
 Byte-identity rebuilds of a whole binary need every symbol the reversed
 sources reference to link.  This command turns the linker's unresolved
@@ -10,9 +10,8 @@ functions with simplified C89 types.
 
 MSVC ``_Name@N`` and ``@Name@N`` symbols preserve stdcall/fastcall and
 ``N/4`` int slots unless ``--specials`` or a matching declaration supplies
-the contract. Conflicting fastcall signatures require separate stub TUs. ``__imp_`` slots are left for
-the import library. A decorated symbol used to become a cdecl data
-object, which does not resolve ``_Name@N``.
+the contract. Conflicting fastcall signatures require separate stub TUs.
+The import library supplies ``__imp_`` slots.
 
 Project policy — special forwarding stubs (``gm_*`` wrappers, stdcall
 thread entries), the big non-tentative BSS arrays, the ``g_bss_tail`` pad
@@ -50,7 +49,7 @@ lazy from collections.abc import Iterable, Iterator
 
 import typer
 
-from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401
+from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -309,8 +308,7 @@ def demangle_cdecl(mangled: str) -> str:
     """Strip MSVC decoration to the C name.
 
     ``_name`` and ``_name@N`` (cdecl, stdcall), ``@name@N`` (fastcall),
-    and ``name@@N`` (vectorcall). One ``@N`` strip used to leave ``hook@``
-    and ``@keeps``.
+    and ``name@@N`` (vectorcall).
     """
     name = mangled
     if name.startswith("_"):
@@ -641,7 +639,7 @@ def parse_extern_decl(decl: str) -> dict[str, typing.Any] | None:
 #: carries the source text, so an entry-count bound let one walk pin every
 #: source it stripped (plus the stripped copy) for the process lifetime, and a
 #: process touching several trees grew with the number of files seen rather
-#: than with a fixed budget.  Same discipline as ``verify_hash._SOURCE_MEMO``.
+#: than with a fixed budget.  Same discipline as ``rebrew.verify.hash._SOURCE_MEMO``.
 _STRIPPED_SOURCE_MAX_CHARS = 16 * 1024 * 1024
 _STRIPPED_SOURCE_MEMO: OrderedDict[tuple[str, int, int, int], tuple[str, str, int]] = OrderedDict()
 _STRIPPED_SOURCE_MEMO_CHARS = 0
@@ -1358,12 +1356,9 @@ def generate_stubs(
         "#include <time.h>",
         "",
     ]
-    # All stubs are zero-initialized (non-tentative) so MSVC6 emits them into
-    # the object's .bss -> PE .data VirtualSize with raw=0, deterministically.
-    # A row whose managed reference section is .rdata, or whose declaration
-    # qualifies the object const, must be `const` instead: it is read-only in
-    # the reference, and a writable definition lands in .data and shortens
-    # .rdata. The initializer stays the same.
+    # Explicit zero initializers put writable data placeholders in the
+    # MSVC6 object's .bss. A managed .rdata row or const declaration keeps
+    # the object read-only when source stores do not require it writable.
     for name in sorted(globals_list):
         info = _lookup(extern_info, name)
         read_only = name in const_set or bool(info and declares_const_object(info["type"]))
@@ -1531,9 +1526,9 @@ def _run_build(
 
     *exclude_file* is renamed away for the duration (``.off``) and restored
     afterwards; *cmake_stub_var* temporarily blanks a ``set(NAME "path")``
-    line in ``CMakeLists.txt`` so the stub TU drops out of the link.  Both
-    restore in ``finally`` so a failed build never leaves the tree broken.
-
+    line in ``CMakeLists.txt`` so the stub TU drops out of the link.
+    Attempt both restores in ``finally`` and report failures. A later run
+    checks for interrupted-build backups before patching again.
     *build_cmd* is argv-split (no shell): operators who need pipes or
     redirection should ``2>&1 | rebrew build symbol-stubs`` instead of embedding
     shell metacharacters in ``--build-cmd``.

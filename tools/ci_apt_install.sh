@@ -4,9 +4,8 @@
 # One helper for every apt step (nasm for assembly tests, patch for vendoring,
 # build-essential, pkg-config and libjson-c-dev for native runner tests,
 # ant and default-jdk for JPype source builds,
-# plus shellcheck and yamllint for pre-commit, jq for the nightly drift result gate):
-# apt mirrors
-# flake under load, and a job that dies on the first 503 retries nothing.
+# plus shellcheck and yamllint for pre-commit and jq for nightly drift checks).
+# Retry transient mirror failures.
 # Retries match tools/ci_clone_resembl.sh.
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
@@ -95,17 +94,8 @@ if [[ ${#missing[@]} -eq 0 ]]; then
   exit 0
 fi
 
-# Log the Ubuntu archive snapshot the mirror serves so a second run on a
-# different day that resolves different package versions can be told apart.
-# apt is the one build input that floats: every other CI pin (Go, bun, uv,
-# Python) is a fixed version, while `apt-get install <name>` tracks the
-# mirror's current build.  The snapshot URI is not pinned (mirrors vary),
-# but recording it in the log makes the drift visible in the job output.
-# ubuntu-24.04 (the runner CI pins) ships deb822, one field per line
-# (`URIs: http://archive.ubuntu.com/ubuntu/`); older images and a rewritten
-# sources.list still use the one-line `deb <uri>` form.  Either match has
-# to be recorded: a pattern that only hits the one-line form prints nothing
-# on the runner this job actually uses, so the drift stays invisible.
+# Log the configured Ubuntu archive URI from legacy sources.list or deb822.
+# The URI identifies the archive. Installed package versions are logged below.
 snapshot="$(
   awk '
     /^deb / && /ubuntu\.com/ { print $2; exit }

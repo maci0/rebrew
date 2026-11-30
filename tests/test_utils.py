@@ -325,7 +325,7 @@ class TestAtomicWriteLocked:
         assert (f.stat().st_mode & 0o777) == 0o444
 
     def test_failed_relock_is_reported(self, tmp_path: Path, monkeypatch, caplog) -> None:
-        """A chmod that fails leaves the store world-writable; say so.
+        """Report a re-lock failure that leaves the store writable by its owner.
 
         os.replace installs the temp's 0644 inode, so the trailing chmod is
         the only thing restoring 0444.  A silent failure would leave every
@@ -379,7 +379,7 @@ class TestAtomicWriteLocked:
         """A write failure after chmod-writable must re-lock the existing file.
 
         Without the re-lock, a disk-full or interrupt left tool-owned metadata
-        world-writable and broke the hand-edit guard.
+        writable by their owner and broke the hand-edit guard.
         """
         import os
 
@@ -709,7 +709,7 @@ class TestAtomicWriteMode:
 
 
 # ---------------------------------------------------------------------------
-# Source-encoding detection & preservation (R18)
+# Source encoding detection and preservation
 # ---------------------------------------------------------------------------
 
 
@@ -739,10 +739,9 @@ class TestSourceEncoding:
     def test_cp1252_accent_is_not_read_as_katakana(self) -> None:
         """A CP1252 Latin source must not be detected as Shift-JIS.
 
-        Bytes 0xE0-0xFC are single-byte Shift-JIS characters, so ``é`` (0xE9)
-        decodes without error and the write-back stays byte-identical: the
-        misdecode is silent and only the decoded text is wrong.  Round-trip
-        fidelity alone cannot separate the two; the kana test does.
+        A CP1252 byte sequence can also decode as Shift-JIS and round-trip
+        without changing the bytes, even though it displays different text.
+        The kana check distinguishes the encodings.
         """
         data = "// naïve café “quoted”\n".encode("cp1252")
         assert detect_source_encoding(data) == "cp1252"
@@ -1695,9 +1694,8 @@ class TestFloorPct:
         assert floor_pct(1.7e308, 1.7e308) == 100.0
 
     def test_huge_ints_do_not_raise_overflow_error(self) -> None:
-        # math.isfinite(10**400) raises OverflowError; a corrupt size field
-        # yielding such a count must not crash a report. int/int division
-        # is exact, so the percent is still correct.
+        # math.isfinite(10**400) raises OverflowError. Dividing the two
+        # large integers first keeps their ratio representable as a float.
         assert floor_pct(10**400, 10**400) == 100.0
         assert floor_pct(10**400, 2 * 10**400) == 50.0
 

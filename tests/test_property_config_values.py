@@ -12,15 +12,14 @@ becomes a wrong flag rather than an error.
 The harnesses draw whole TOML-decodable values, including the type
 confusions the dispatch exists to reject, and assert:
 
-* no parser raises: a malformed entry is warned about and dropped, so one bad
-  line cannot take a config load down;
+* the integer, range, and hex-mapping parsers tolerate malformed entries;
 * a range that survives has ``lo <= hi``, and an int list entry is always a
   real ``int`` -- never the ``1`` a ``True`` would collapse to, and never a
   non-integral or non-finite float;
 * a define that survives is a C macro name, so a token with whitespace (which
   would split into a second argv element) fails the load instead;
-* a hex mapping keeps only ``int`` keys and non-empty ``str`` values, and
-  dropping a bad value never disturbs a good neighbour.
+* a hex mapping keeps integer keys and string values. An empty name in the
+  result must come from the input.
 """
 
 from __future__ import annotations

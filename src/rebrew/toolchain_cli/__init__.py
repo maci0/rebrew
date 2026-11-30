@@ -156,7 +156,7 @@ app = typer.Typer(
         "  rebrew toolchain detect original/game.exe\n\n"
         "  rebrew toolchain pull msvc-6.0\n\n"
         "  rebrew toolchain build msvc-6.0\n\n"
-        "[dim]Shipped profiles compile in Docker. pull downloads an image; build uses the sibling recompile-toolchains checkout (or REBREW_TOOLCHAINS_DIR). vendor assembles compiler files for image builds. A missing image is an error; host Wine/wibo/DOSBox are not fallbacks.[/dim]\n\n"
+        "[dim]Shipped profiles use compiler images. Docker is the default local runtime. Configure Podman or a remote compile service as needed. pull downloads an image; build uses the sibling recompile-toolchains checkout (or REBREW_TOOLCHAINS_DIR). vendor assembles compiler files for image builds. Local image-backed compilation requires the image on this host. Remote compilation uses the service's image.[/dim]\n\n"
     ),
 )
 
@@ -206,9 +206,10 @@ def status_cmd(
     name: str = typer.Argument(..., help="Toolchain name (e.g. msvc-6.0, delphi-1.0)"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Show how one toolchain resolves (image built? vendored tree present?).
+    """Show the image or host executable a toolchain resolves to.
 
-    Execution is Docker-only for every shipped toolchain, so the image state is the primary signal; the vendored tree is informational (it is the byte-identical source the image builds from).
+    Image-backed profiles are inspected with the configured container runtime.
+    The vendored tree is reported as an input to image builds.
     """
     from rebrew.compiler.toolchain import get_toolchain, vendored_binary
 

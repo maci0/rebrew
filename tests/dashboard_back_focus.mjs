@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 
 import { installDom, loadApp, stubElement } from "./dashboard_dom.mjs";
 
-// Focus lands on <body> the way the browser drops it when the focused
-// control is destroyed, which is what a Back navigation does: the hash is
-// restored and every view is rebuilt from it.
+// Start with focus on <body> to model the browser's fallback when a focused
+// control is removed.
 const body = { id: "body" };
 const elements = installDom(
 	(id) => stubElement(id, { hidden: id !== "main" }),
@@ -48,7 +47,8 @@ assert.equal(
 	"boot leaves focus where the browser put it",
 );
 
-// Back rebuilds the views, so the control the reader was on is gone.
+// Back restores the view from the hash. With focus on <body>, it should
+// move focus to the main content.
 globalThis.onpopstate();
 for (let i = 0; i < 50 && document.activeElement === body; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));

@@ -1,4 +1,4 @@
-"""identify_library.py — combined library-identification pass.
+"""Combined library-identification pass.
 
 Runs the three existing identification backends against the target binary
 and writes new ``library_*.h`` entries for uncovered functions, so CRT/zlib
@@ -8,7 +8,7 @@ library code is marked without manual triage:
    match carries a module and a confidence score.
 2. **FLIRT** (``flirt``) — library function names from ``.sig``/``.pat``
    signatures (ambiguous matches are skipped, never guessed).
-3. **IAT import stubs** (``imports.find_import_stubs``) — ``jmp [IAT]``
+3. **IAT import stubs** (``rebrew.formats.import_table.find_import_stubs``). ``jmp [IAT]``
    thunks whose target API is the function identity.
 
 Candidates are merged by VA with provenance ranking (CRT > FLIRT > import)
@@ -46,8 +46,8 @@ app = typer.Typer(
         "  rebrew library identify --dry-run  # Preview without writing\n\n"
         "  rebrew library identify --json  # Machine-readable report\n\n"
         "[dim]Records LIBRARY rows in rebrew-functions.toml and keeps a "
-        "library_<module>.h so the scan can find them. Never touches "
-        "annotated functions.[/dim]"
+        "library_<module>.h so the scan can find them. Existing bindings are preserved. "
+        "With --build-sigs, a dry run still writes signature artifacts.[/dim]"
     ),
 )
 
@@ -572,15 +572,8 @@ def _ordinal_symbols(cfg: Any) -> dict[tuple[str, int], str]:
 def _existing_vas(cfg: Any) -> set[int]:
     """VAs that already have a FUNCTION/LIBRARY row anywhere.
 
-    ``crt_match.collect_library_annotations`` deliberately drops function
-    rows outside ``library_modules``, so using it here let a LIBRARY binding
-    be appended over an already-decompiled function.  ``naming.load_existing_vas``
-    keeps every FUNCTION/LIBRARY binding (only GLOBAL/DATA are skipped) and
-    scans the same trees.
-
-    Fail closed: a scan error must propagate.  Swallowing it as ``set()`` made
-    every candidate look uncovered, so ``write_candidates`` appended LIBRARY
-    rows over already-decompiled functions.
+    Read all function bindings, including those outside library modules.
+    Propagate scan failures so missing coverage data cannot authorize a write.
     """
     from rebrew.naming import load_existing_vas
 
@@ -710,7 +703,7 @@ def _resolve_lib_dir(cfg: Any, lib_dir: Path | None) -> Path | None:
 
     Order: explicit ``--lib-dir`` → the project's own ``tools/`` trees that
     contain ``*.lib`` files → the vendored
-    ``toolchain/msvc/6.0-win32/source/VC98/Lib`` in the recompile-toolchains
+    ``msvc/6.0-win32/source/VC98/Lib`` in the recompile-toolchains
     checkout.  The project's tree wins over the shared checkout, so a project
     that pins its own MSVC libraries builds signatures from those.
     """
@@ -728,9 +721,7 @@ def _resolve_lib_dir(cfg: Any, lib_dir: Path | None) -> Path | None:
             "tools/*/*/VC98/Lib",
         ):
             candidates.extend(sorted(cfg.root.glob(pattern)))
-    # The vendored toolchain tree — the path the docstring always promised
-    # but never probed.  toolchains_repo() never raises; a missing checkout
-    # just yields a nonexistent candidate that is skipped below.
+    # Use the shared checkout after checking project-local libraries.
     from rebrew.compiler.toolchain_paths import toolchains_repo
 
     candidates.append(toolchains_repo() / "msvc" / "6.0-win32" / "source" / "VC98" / "Lib")
@@ -796,12 +787,12 @@ def main(
     build_sigs: bool = typer.Option(
         False,
         "--build-sigs",
-        help="Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them",
+        help="Generate flirt_sigs/*.pat before identification, even with --dry-run",
     ),
     lib_dir: Path | None = typer.Option(
         None,
         "--lib-dir",
-        help="Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found)",
+        help="Toolchain .lib directory for --build-sigs (default: search project tools/ first, then the shared toolchain checkout)",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),

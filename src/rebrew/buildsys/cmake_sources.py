@@ -11,10 +11,10 @@ a CMake include setting ``<VAR>`` to exactly that target's files:
     include(${CMAKE_BINARY_DIR}/rebrew-sources.cmake)
     add_library(server_dll SHARED ${REBREW_SOURCES})
 
-``--var`` renames the variable (default ``REBREW_SOURCES``); ``--target``
-picks the module (default: current target). Unbound ``.c`` files
-(e.g. shared link helpers) are included —
-they belong to every target that globs them, same as before.
+``--var`` sets the output variable (default ``REBREW_SOURCES``). ``--target``
+selects a configured target, whose module determines binding ownership.
+The source collector also includes eligible unbound helpers. Source-purpose
+scopes, foreign anchors and retired bindings can exclude a file.
 """
 
 from __future__ import annotations

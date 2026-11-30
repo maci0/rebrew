@@ -1,8 +1,10 @@
 """Unit tests for tools/check_layering.py."""
 
 import ast
+import weakref
 from pathlib import Path
 from typing import Any
+lazy from collections.abc import Iterator
 
 import pytest
 
@@ -182,6 +184,29 @@ class TestPackageExternals:
     def test_real_tree_matches_the_allowlist(self) -> None:
         assert cl.check_layering("src/rebrew") == []
 
+    def test_nested_import_check_skips_literal_elements(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pkg = self._workspace_pkg(tmp_path)
+        self._write(
+            pkg,
+            "workspace/config.py",
+            f"values = {list(range(512))!r}\n"
+            "try:\n    pass\nexcept* ValueError:\n"
+            "    match values:\n        case []:\n            from rebrew.utils import console\n",
+        )
+        visits = 0
+        children = ast.iter_child_nodes
+
+        def count(node: ast.AST) -> Iterator[ast.AST]:
+            nonlocal visits
+            visits += isinstance(node, ast.Constant)
+            return children(node)
+
+        monkeypatch.setattr(ast, "iter_child_nodes", count)
+        assert [(v.target, v.line) for v in cl.check_layering(str(pkg))] == [("rebrew.utils", 7)]
+        assert visits < 10
+
     def test_parses_each_module_once(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         pkg = self._workspace_pkg(tmp_path)
         self._write(pkg, "workspace/config.py", "from rebrew.errors import RebrewError\n")
@@ -194,16 +219,22 @@ class TestPackageExternals:
         py_files = list(pkg.rglob("*.py"))
 
         parse_calls = 0
+        peak_live = 0
         orig_parse = ast.parse
+        live: weakref.WeakSet[ast.AST] = weakref.WeakSet()
 
         def count_parse(*args: Any, **kwargs: Any) -> Any:
-            nonlocal parse_calls
+            nonlocal parse_calls, peak_live
             parse_calls += 1
-            return orig_parse(*args, **kwargs)
+            tree = orig_parse(*args, **kwargs)
+            live.add(tree)
+            peak_live = max(peak_live, len(live))
+            return tree
 
         monkeypatch.setattr(ast, "parse", count_parse)
         assert cl.check_layering(str(pkg)) == []
         assert parse_calls == len(py_files)
+        assert peak_live <= 2, "finished modules should release their syntax trees"
 
 
 class TestLibraryDoesNotImportCommand:

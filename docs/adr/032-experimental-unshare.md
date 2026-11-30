@@ -3,6 +3,8 @@
 - **Status**: Accepted. Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands).
 - **Date**: 2026-10
 
+> The later `rebrew build warm-sessions` workflow can reuse a persistent Wine server for eligible compiles.
+
 ## Context
 
 Docker frontend/daemon startup adds overhead to small translation units. Local

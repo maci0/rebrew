@@ -41,11 +41,10 @@ _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_L
 # A conflicting identity is present but cannot resolve to a native address.
 AMBIGUOUS_VA = -1
 
-# Per-format/arch relocation semantics (multi-arch P0): a reloc type maps to
-# how its patched value is computed.  ``abs32`` = target VA + addend;
-# ``rel32`` = target VA + addend - pc; ``none`` = a no-op entry (ABSOLUTE) that
-# carries no patch and no symbol.  Types absent from a table are unsupported by
-# the masking path (raise NotImplementedError).
+# Each table maps relocation types to their patch arithmetic. ``abs32``
+# adds the target VA and addend, ``rel32`` also subtracts the PC, and
+# ``none`` denotes an entry with no patch or symbol. Applying an unsupported
+# relocation raises NotImplementedError. Tolerant comparison may mask it.
 _RELOC_TABLES: dict[str, dict[int, str]] = {
     "coff-i386": {
         _REL_ABSOLUTE: "none",
@@ -214,17 +213,11 @@ def build_iat_region(cfg: ProjectConfig) -> frozenset[int]:
       ``ff 25 <addr>`` in ``.text``) — a function calling *through* a stub
       dereferences the stub address, not the IAT slot.
 
-    A catalog name↔VA mismatch in these regions (e.g. swapped ordinal
-    import names, common for ws2_32) must not demote a RELOC match into a
-    byte mismatch.  Returns ``{}`` when the binary can't be loaded or has
-    no import table.
-
-    The result depends only on the target binary's identity and the
-    configured thunks, both fixed for a run; the batch paths call this once
-    per function, so the union is memoized and the stored ``frozenset`` is
-    handed back unshared.  Invalidation keys on the binary's stat
-    fingerprint, matching :func:`rebrew.formats.binary_loader.iat_slot_vas`, so an
-    ``iat_thunks`` edit still takes effect immediately.
+    The policy permits name-to-VA discrepancies for import slots, such as
+    swapped ordinal imports. If the binary exists but supplies no IAT slots,
+    configured thunks still participate. With no binary, return an empty
+    frozenset. The immutable result is shared across comparisons and keyed by
+    the binary's stat fingerprint and the configured thunks.
     """
     binary = getattr(cfg, "target_binary", None)
     if not binary:
@@ -305,12 +298,10 @@ def build_name_to_va(
         from rebrew.config import target_module
         from rebrew.data.scan import scan_globals
 
-        # Every source of pairs below is scoped to the ACTIVE target's module.
-        # A shared file can carry one ADDRESS anchor per target, and the same
-        # symbol sits at a different VA in each binary; unscoped, the last
-        # entry wins and the other target's compare validates its absolute
-        # references against the wrong binary (guild-rebrew round 1292:
-        # GOLDTL's log tables resolved to the SERVER VAs 0x10027078...).
+        # Scope every symbol-to-VA pair to the active target's module. A shared
+        # source can bind the same symbol to a different address in each binary.
+        # In guild-rebrew round 1292, unscoped reads resolved GOLDTL's log tables
+        # to SERVER addresses beginning at 0x10027078.
         active_module = target_module(cfg)
 
         scan = scan_globals(
@@ -330,8 +321,11 @@ def build_name_to_va(
         # rebrew-data.toml carry the authoritative name↔VA pairs.  Without
         # them, DIR32 absolute-address validation silently no-ops.
         from rebrew.metadata.data import load_data_metadata
+        from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, load_metadata
 
-        meta = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+        metadata_dir = cfg.metadata_dir
+        meta = load_data_metadata(metadata_dir, deepcopy=False)
+        functions = load_metadata(metadata_dir, deepcopy=False)
         for (_module, va), entry in meta.items():
             if (
                 active_module
@@ -358,7 +352,9 @@ def build_name_to_va(
 
         if annotations is None:
             from rebrew.metadata.bindings import read_source_bindings
+            from rebrew.metadata.data import data_file_index, data_rows_for_path
 
+            index = data_file_index(metadata_dir)
             annotations = []
             for path in iter_sources(cfg.reversed_dir, cfg):
                 try:
@@ -376,8 +372,12 @@ def build_name_to_va(
                         path,
                         target_name=active_module,
                         base_dir=cfg.reversed_dir,
-                        metadata_dir=cfg.metadata_dir,
+                        metadata_dir=metadata_dir,
                         project_root=getattr(cfg, "root", None),
+                        with_prototypes=False,
+                        function_entries=functions,
+                        data_entries=meta,
+                        preloaded_data_rows=data_rows_for_path(metadata_dir, path, index=index),
                     )
                     stored = [_annotation_fact(ann) for ann in rows]
                 if annotation_facts_out is not None:
@@ -420,12 +420,11 @@ def build_name_to_va(
             } & ambiguous_keys:
                 name_to_va[name] = AMBIGUOUS_VA
         # Only explicit, binary-bound full-object reviews establish library names.
-        from rebrew.metadata.functions import FUNCTION_IDENTITY_FIELDS, load_metadata
         from rebrew.metadata.native_identity import validate_native_identity
 
         pending = []
         native_binary_hash: str | None = None
-        for (owner, va), entry in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+        for (owner, va), entry in functions.items():
             if (
                 preset_module_key(owner) != preset_module_key(active_module)
                 or entry.get("kind") != "LIBRARY"
@@ -965,16 +964,16 @@ def smart_reloc_compare(
         obj_bytes: The compiled output bytes to verify.
         target_bytes: The original target bytes to compare against.
         coff_relocs: Offset list, dict mapping offset → symbol, or typed records.
-        name_to_va: Global VA lookup table from the active Data Catalog.
+        name_to_va: Symbol-to-VA map from :func:`build_name_to_va`.
         section_va: Function start VA — enables precise REL32 checks for typed
             reloc records.  Optional.
         iat_region: Set of import-address-slot VAs (``.idata``) — optional.
         reloc_table: Which relocation-type table decodes the records'
             ``type`` field: ``"coff-i386"`` (default), ``"elf-mips"``, or
             ``"elf-ppc"``.  Only consulted for typed records; an unknown name
-            falls back to ``coff-i386``.  A type absent from the table is
-            masked as a difference (compare path) — the round-trip
-            :func:`apply_coff_relocations` instead raises for it.
+            falls back to ``coff-i386``. Tolerant comparison may mask a type
+            absent from the table. Strict comparison rejects the claim, and
+            :func:`apply_coff_relocations` raises for an unsupported type.
         strict: Require supplied relocation claims to resolve exactly. Known
             DIR32 targets must equal symbol VA plus addend, even when the
             competing native address is uncatalogued. Unbound symbols,

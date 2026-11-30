@@ -565,7 +565,13 @@ class TestReplicationHotPaths:
         first = store.fingerprint()
         fetched = len(fetches)
         assert fetched > 0
-        assert [store.fingerprint() for _ in range(5)] == [first] * 5
+        with monkeypatch.context() as warm:
+
+            def unexpected_handle(self: SqliteStore, path: Path, root: Path) -> None:
+                pytest.fail(f"rebuilt a warm SQLite handle for {path} in {root}")
+
+            warm.setattr(SqliteStore, "__init__", unexpected_handle)
+            assert [store.fingerprint() for _ in range(5)] == [first] * 5
         assert len(fetches) == fetched
         update_field(tmp_path, 0x1000, "NOTE", "second", "GAME")
         assert store.fingerprint() != first
@@ -984,13 +990,23 @@ class TestRecordWiseDigest:
         )
 
     def test_a_large_store_keeps_the_stored_digest(self) -> None:
+        from cProfile import Profile
+
         from rebrew.metadata import lazydoc
         from rebrew.metadata.replication import _digest
 
         text = _large_store(_LARGE_STORE_RECORDS)
         assert len(text) > _SMALL_LAZY_MIN_CHARS
         assert lazydoc.split_records(text) is not None
-        assert _digest(text) == _LARGE_STORE_DIGEST
+        profile = Profile()
+        assert profile.runcall(_digest, text) == _LARGE_STORE_DIGEST
+        # Sorting keys first uses 1,142 calls on this fixed document.
+        calls = sum(
+            entry.callcount
+            for entry in profile.getstats()
+            if getattr(entry.code, "co_filename", None) == _digest.__code__.co_filename
+        )
+        assert calls <= 1500
 
     def test_an_edit_after_a_digest_matches_a_fresh_digest(self) -> None:
         from rebrew.metadata.replication import _digest

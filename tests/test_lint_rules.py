@@ -1,4 +1,4 @@
-"""Tests for lint.py individual rule checks."""
+"""Tests for rebrew.lint individual rule checks."""
 
 from pathlib import Path
 from types import SimpleNamespace

@@ -723,7 +723,7 @@ _DOMAIN_GUIDANCE = {
     ),
     "export": (
         "Generate exchange artifacts or upload a decomp.me scratch.",
-        "rebrew export symbols --output symbols.csv",
+        "rebrew export symbols --csv --output symbols.csv",
     ),
     "dev": (
         "Inspect the Python repository for contributor maintenance.",

@@ -2817,9 +2817,10 @@ class TestSmokeObjectTarget:
 
 
 class TestRegistryFollowsTheCatalogue:
-    """The vendored recompile-toolchains manifest is the source of each profile's
-    image, withdrawal, runtime, invocation and word size; the registry repeats every
-    member both state and is held to each."""
+    """Compare every packaged profile with its vendored manifest entry.
+
+    The comparison covers the image, withdrawal, runtime, invocation and word size.
+    """
 
     def test_every_profile_agrees_with_its_catalogue_row(self) -> None:
         from rebrew.compiler.toolchain import BUILTIN_TOOLCHAINS

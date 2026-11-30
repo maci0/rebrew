@@ -3,15 +3,13 @@
 Loaded via ``[tool.pytest.ini_options] addopts = -p pytest_ansi_env`` so a
 bare ``uv run --frozen pytest`` (documented in AGENTS.md) cannot fail when
 ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` make typer/Rich split option names and
-version digits across escape sequences.  Not a fixture conftest — env only.
+version digits across escape sequences.
 
-The same plugin turns on pytest-xdist for a full-suite invocation, with
-work stealing: the default ``load`` scheduler hands each worker a fixed
-share up front, so the subprocess-heavy tests at the end left most workers
-idle (106 s against 59 s for the same CPU time on 32 workers).  A
-``python -m slipcover`` run stays one process: it sets ``SLIPCOVER_ENABLED``
-(the slipcover pytest plugin is loaded on every run, so it is not that
-signal), and ``make coverage`` shards serial slipcover runs instead.
+The plugin defaults full-suite pytest runs to xdist with work stealing. In
+a 32-worker comparison at equal CPU time, the load scheduler left workers
+idle near the end and took 106 seconds versus 59 with work stealing.
+``python -m slipcover`` sets ``SLIPCOVER_ENABLED``, which suppresses worker
+injection. ``make coverage`` runs serial pytest within each shard.
 
 After collection every process moves the collected graph (modules, test
 items, fixtures) to the permanent GC generation and raises the young
@@ -23,11 +21,10 @@ cache, which keeps a decompiler's state for 30 s: a test that fakes a probe
 (``shutil.which``, a kuna that answers) otherwise leaves the decompiler offered
 to whichever test runs next in the process.
 
-It also makes every LIEF parse and format check given ``bytes`` (or a
-``bytearray`` or ``memoryview``) raise ``TypeError``: LIEF's binding reads a
-``bytes`` argument that spells an existing path as that file and opens it
-(``b"."`` opened the working directory), so rebrew hands LIEF a path string,
-an ``io.BytesIO`` or a list of ints, never bytes.
+The wrappers on selected LIEF parse and format-check functions reject
+``bytes``, ``bytearray`` and ``memoryview`` when the immediate caller is in
+Rebrew. LIEF can interpret bytes as a path: ``b"."`` opened the working
+directory. Rebrew passes a path string, an ``io.BytesIO`` or a list of integers.
 
 Every test gets a private ``XDG_CACHE_HOME`` path, created on first use. Rebrew keeps the unshare
 image-tag record, exported images, its temp dirs, Wine prefixes and the PE layout
@@ -55,10 +52,9 @@ os.environ["_TYPER_FORCE_DISABLE_TERMINAL"] = "1"
 
 _SERIAL_FLAGS = frozenset({"--collect-only", "--pdb", "--trace"})
 
-#: Young-generation GC threshold for the test run (CPython's is 2000), the
-#: value ``rebrew.app.main`` uses. With the freeze below, a full ``-n auto``
-#: run took 2,437 G -> 2,380 G user-space instructions; the freeze alone
-#: 2,391 G.
+#: Match the young-generation GC threshold used by ``rebrew.app.main``.
+#: In a full ``-n auto`` run, the threshold and freeze reduced user-space
+#: instructions from 2,437 G to 2,380 G. The freeze alone took 2,391 G.
 _GC_YOUNG_THRESHOLD = 20_000
 
 
@@ -115,10 +111,9 @@ _LIEF_ENTRY_POINTS = (
 
 
 def _refuse_lief_bytes() -> None:
-    """Wrap each LIEF entry point to raise on a ``bytes`` argument from rebrew's own code.
+    """Guard selected LIEF functions when the immediate caller is in Rebrew.
 
-    A test may hand LIEF bytes it built (a PE holds NUL bytes, which LIEF never
-    reads as a path); the guard holds the shipped code, the caller one frame up.
+    Tests can still pass fixture bytes directly.
     """
     import sys
     from pathlib import Path
@@ -188,9 +183,10 @@ def _full_suite(early_config: Any) -> bool:
 def pytest_load_initial_conftests(early_config: Any, parser: Any, args: list[str]) -> None:
     """Inject ``-n auto --dist worksteal`` for the full suite once xdist has registered ``-n``.
 
-    Subsets (a file, a node id, any path other than ``tests``), collection,
-    debugging, ``SLIPCOVER_ENABLED``, and an explicit ``-n`` stay one process.
-    Workers re-enter this hook; ``PYTEST_XDIST_WORKER`` stops the injection.
+    Require the xdist plugin and either no positional paths or paths that
+    normalize to ``tests``. Selection by ``-k`` or ``-m`` can still qualify.
+    Skip workers, SlipCover runs, explicit worker options or xdist disablement,
+    and invocations with ``--collect-only``, ``--pdb`` or ``--trace``.
     """
     del parser
     if os.environ.get("PYTEST_XDIST_WORKER") or os.environ.get("SLIPCOVER_ENABLED"):

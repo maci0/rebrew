@@ -1,14 +1,14 @@
 """Property-based tests for shared status helpers.
 
-``count_statuses`` (catalog/grid.py) and ``should_promote_status``
-(cli.py) are the two canonical status-decision helpers.  These hypothesis
+``count_statuses`` (rebrew.catalog.grid) and ``should_promote_status``
+(rebrew.metadata.functions) are shared status helpers.  These hypothesis
 tests pin the invariants that must hold for arbitrary annotation mixes:
 
-- count_statuses never loses a function VA (sum == number of function VAs)
-- statuses outside the five buckets do not create phantom counts
-- should_promote_status is consistent with the three documented rules
-  (parked SKIP, STUB→SIZE_MISMATCH, unchanged) and never promotes to the same
-  status.
+- count_statuses counts each qualifying function VA once in the five buckets.
+  Unbucketed statuses can fall outside the breakdown.
+- The promotion properties cover the sampled statuses. Separate checks also
+  cover STUB against MISSING_SIZE. The implementation protects earned
+  statuses against tooling failures, which this generator does not sample.
 - every KNOWN_STATUS is covered by the display + gate tables (no silent
   "unknown status" rendering or fail-open gating).
 """
@@ -144,7 +144,7 @@ class TestShouldPromoteStatusInvariants:
 
     @given(st.sampled_from(_STATUSES))
     def test_proven_yields_to_any_byte_verdict(self, new: str) -> None:
-        """PROVEN is not sticky: every differing verdict replaces it."""
+        """Each distinct sampled status replaces PROVEN."""
         expected = canonical_status(new) != "PROVEN"
         assert should_promote_status("PROVEN", new) is expected
 
@@ -162,8 +162,8 @@ class TestShouldPromoteStatusInvariants:
 
     @given(st.sampled_from(_STATUSES), st.sampled_from(_STATUSES))
     def test_symmetric_under_rule_set(self, current: str, new: str) -> None:
-        """A promotion is allowed iff none of the refusal rules fire, with a
-        hard refuse for SKIP."""
+        """Within the sampled domain, reject SKIP, unchanged statuses and STUB
+        placeholder demotions."""
         cur = canonical_status(current)
         neu = canonical_status(new)
         if is_status_parked(cur):
@@ -196,12 +196,10 @@ class TestShouldPromoteStatusInvariants:
 class TestVocabularyCoverage:
     """Every KNOWN_STATUS must be covered by the display + gate tables.
 
-    The canonical vocabulary lives in rebrew.workspace.status (re-exported
-    by rebrew.metadata.functions); the color tables (status_style.STATUS_COLORS for the
-    terminal, status_style.STATUS_HEX for the report/dashboard/call-graph marks), the
-    compare-gate ranks (verify._STATUS_RANK / _STATUS_ORDER), and the
-    metadata re-export must not silently miss a status (uncolored output,
-    fail-open gating).
+    The canonical vocabulary lives in ``rebrew.workspace.status``. The
+    metadata re-export, terminal and report colors, and compare-gate
+    ranks (``_STATUS_RANK`` and ``_STATUS_ORDER`` in ``rebrew.verify.cli``)
+    must cover every known status.
     """
 
     def test_colors_cover_known_statuses(self) -> None:

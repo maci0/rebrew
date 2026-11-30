@@ -42,8 +42,7 @@ class TestResolveClCommand:
 
     def test_missing_relative_path_falls_back_to_install(self, tmp_path: Path, monkeypatch) -> None:
         """A project-relative CL path absent under the project root resolves
-        against the rebrew install's vendored tools/ (fresh projects without
-        a tools/ symlink still compile)."""
+        against the source checkout's ``toolchain/`` tree."""
         from rebrew import utils as rebrew_utils
 
         fake = tmp_path / "toolchain" / "msvc" / "6.0-win32" / "VC98" / "Bin" / "CL.EXE"

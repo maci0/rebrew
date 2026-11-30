@@ -205,9 +205,8 @@ def get_globals(src_dir: Path, cfg: ProjectConfig | None = None) -> dict[int, di
 def get_text_section_size(bin_path: Path, root: Path | None = None, target: str = "") -> int:
     """Get .text section virtual size from binary headers.
 
-    With *root*/*target*, the committed layout package answers first
-    (LIEF-free — keeps ``status``/``lint`` startup ~0.11 s lighter); LIEF
-    on *bin_path* remains the fallback.
+    With *root* and *target*, prefer the committed layout package to avoid
+    loading LIEF. Otherwise read *bin_path* via LIEF.
     """
     if root is not None and target:
         from rebrew.buildsys.layout_meta import read_layout_header

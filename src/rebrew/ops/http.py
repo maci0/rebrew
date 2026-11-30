@@ -677,17 +677,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 server._idle.notify_all()
 
     def _cross_origin_browser_post(self) -> bool:
-        """True when the request carries a browser Origin/Referer header.
+        """Check for nonblank Origin, or nonblank Referer when Origin is absent.
 
-        Browsers always send Origin on cross-origin POSTs and Referer on
-        same-origin ones; a non-browser HTTP client sends neither.  Refusing
-        the browser case costs nothing for legitimate callers (ops clients are
-        httpx) and stops a malicious page from reaching the bearer check.
+        The guard also covers same-origin requests that carry these headers.
         """
         origin = self.headers.get("Origin")
         if origin is not None:
-            # Any Origin value means a browser cross-origin (or same-origin
-            # fetch) POST; server-to-server clients do not send it.
             return bool(origin.strip())
         referer = self.headers.get("Referer")
         return referer is not None and bool(referer.strip())

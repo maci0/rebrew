@@ -1,4 +1,4 @@
-"""Tests for rebrew llm_seed — optional LLM-assisted GA seed generation.
+"""Tests for optional GA seed generation in rebrew.matching.llm_seed.
 
 All tests are mocked: no real network calls.  The contract is that a
 configured endpoint's C-code response is validated with tree-sitter and
@@ -2630,7 +2630,7 @@ class TestMatchGlue:
 
 
 class TestLlmSeedDryRun:
-    """H10: match --seed-llm --dry-run previews the prompt without a GA run."""
+    """`rebrew match run --seed-llm --dry-run` previews the prompt without running GA."""
 
     def test_dry_run_shows_prompt_and_skips_ga(self, tmp_path: Path, monkeypatch, capsys) -> None:
         from types import SimpleNamespace as NS

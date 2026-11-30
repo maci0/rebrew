@@ -63,12 +63,13 @@ codegen change of this version.
 
 ## 100% unique to this version
 
-- **`rol` for rotates**: `x<<n | x>>(32-n)` compiles to a single
+- **Variable-count left rotate in Probe2**: `x<<n | x>>(32-n)` compiles to a single
   `rol eax,cl` (`d3 c0`) from VC 8.0 on; VC 2.0–7.1 emit the shift pair
   (`d3 e8; d3 e2`).  Verified: probe2 `rotl` is byte-identical in
   8.0/9.0/10.0/11.0 (`8b 44 24 04 8b 4c 24 08 d3 c0 c3`), the shift-pair
   form in every earlier version.  Unique to 8.0+ among the line (an era
-  marker, not 8.0-only).
+  marker, not 8.0-only). Probe28 `rot3`, `rot8` and `rot16` still use
+  multiple instructions at `/O1` and `/O2`.
 - **Inline 2^52-bias FP→unsigned**: `(unsigned)a` compiles to the
   x87 bias trick (`fistp qword [esp]; mov eax,[esp+0xc]; or eax,0xC0000;
   … fistp`) from VC 8.0 on (`0d 00 0c 00 00` = `or eax,0xC0000`); VC
@@ -95,10 +96,10 @@ codegen change of this version.
   compares: the same SSE forms VC 11.0 produces by default (see
   [msvc-11.md](msvc-11.md)).  Verified in probe11 (`mc16`/`ms16`/
   `fcmp`).  Basic x87 FP adds are NOT affected (fadd1 stays x87).
-- /GS is shared by 8.0–11.0; the rest is inherited from 7.x.  No
-  verified marker separates 8.0 from 9.0/10.0: the probe objects are
-  near-identical (519B vs 551B at /O2; same nops, cookie, division
-  tails).  **Service pack:** 8.0 SP1 is codegen-identical to 8.0 RTM
+- /GS is shared by 8.0–11.0. The early probes used similar nop, cookie and
+  division sequences (519B vs 551B at /O2). Later probes distinguish
+  specific shapes.
+  **Service pack:** 8.0 SP1 is codegen-identical to 8.0 RTM
   (probes 1–5, /O1 and /O2). This does not hold for every later probe:
   probe17 `_alloc_flags` at `/O2` differs (`lea ecx,[eax+1]` in SP1 versus
   `mov ecx,1` in RTM, 47B versus 49B). Identity via Rich build 50727 +
@@ -112,7 +113,7 @@ codegen change of this version.
 
 ## Probe12: static-helper inlining: verified positive
 
-Small static helpers inline at /O2 and /O1 (11–12B callers), matching
+Small static helpers inline at /O2 and /O1, matching
 the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe13: string intrinsics + encoding quirks: verified
@@ -168,8 +169,6 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **Probe17 allocator/conventions**: `-1` register form; zero in EAX; moffs (`a1`/`a3`) usage doubles from 8.0 across the corpus (fingerprint B11).  See RULES.md B5/B11.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (8.0)**: C24 joins the 5.0/6.0 fused `sub/neg/sbb` group; F15 switches to dword/memory forms (`test eax,imm`); opaque memset becomes a LIBCALL (8.0+ boundary); the 36B constant memset stays inline (unrolled stores).  See RULES.md C24/F15/E11/E14.
@@ -210,11 +209,6 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 - **msvc8.0p** (decomp.me id, patched 8.0; widberg repo commit 52c8293): codegen is standard VC8-era (FP reload dance `d9 5c 24 04 …`, `add eax,1` for inc); verified-negative, no new corpus rows vs our 8.0 RTM/SP1.
 
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:8.0-win32` (`msvc800_{O1,O2}.obj`);
-smoke `msvc-8.0/t.obj`, `msvc-8.0-sp1/t.obj`.  `/GS` cookie pattern
-reproduced in `bigstack` at /O2.
 ## Probe29: round-29 era markers (8.0)
 
 - **8.0 is the %10 magic boundary** (C35/C36): signed `%10` switches
@@ -225,11 +219,20 @@ reproduced in `bigstack` at /O2.
   `lea [ecx+edx]` + memory-operand adds (`03 44 24 04`, A11);
   `sw_dense` bounds jump lengthens to `77 37` (F51).  `msvc8.0p` =
   this line (verified-negative, round 26/27).  See RULES.md.
+
 ## Probe30: round-30 era markers (8.0)
 
-- **8.0 is the % boundary**: `%7 %12 %360 %1000` all switch from real
-  idiv to magic (`0x92492493`/`0xAAAAAAAB`/`0xB60B60B7`/`0x10624DD3`,
+- **8.0 is the Probe30 `/O2` % boundary**: `%7 %12 %360 %1000` all switch from real
+  idiv to magic (`0x92492493`/`0x2AAAAAAB`/`0xB60B60B7`/`0x10624DD3`,
   C43); **8.0 also opens**: the 16-bit bitfield `movzx` (E28),
   memory-operand 64-bit add/adc (H6), strcmp `8a 01 3a 02` order
   (E27), `add ecx,1` g_inc (C45), the sub-chain fallthrough switch
   (F52), the strlen add-variant `83 c0 01` (E26).  See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:8.0-win32` (`msvc800_{O1,O2}.obj`);
+smoke `msvc-8.0/t.obj`, `msvc-8.0-sp1/t.obj`.  `/GS` cookie pattern
+reproduced in `bigstack` at /O2.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

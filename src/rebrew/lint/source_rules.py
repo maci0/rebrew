@@ -109,7 +109,7 @@ _DATA_SECTION_NAMES_OWNER: dict[int, dict[tuple[str, int], dict[str, Any]]] = {}
 _DATA_SECTION_NAMES_MAX = 4
 # The owner hit, the two eviction clears, and the two stores are one
 # check-then-act over two parallel dicts — the same discipline as
-# ``annotation._metadata_file_index``.  Held only for the dict work; the name
+# ``rebrew.metadata.bindings._metadata_file_index``.  Held only for the dict work; the name
 # set is built outside it.
 _DATA_SECTION_NAMES_LOCK = threading.Lock()
 
@@ -248,11 +248,11 @@ def check_W028_stale_annotation(
     against the wrong bytes and status/todo keep reporting phantom
     functions.
 
-    Uses the target's discovery inventory (the same file ``rebrew intake`` /
-    ``discover`` write) as ground truth.  ``LIBRARY`` bindings are excluded
-    (import stubs) and ``GLOBAL``/``DATA`` bindings are data, not code;
-    bindings of a different target module are filtered by the caller's
-    config.  Silent when no function index is available.
+    Use the inventory from ``rebrew binary functions`` or ``rebrew intake`` as
+    discovery evidence. Skip matched bindings and cases where the enclosing
+    inventory span merges an adjacent function with a known metadata extent.
+    Only FUNCTION/STUB bindings for the selected module are checked. An
+    unavailable inventory produces no W028 warnings.
     """
     if function_index is None:
         return
@@ -448,8 +448,8 @@ def retired_leftover(
     # each name must be one a reviewed change retired from a different file.
     definitions = [name for name, _line in find_c_function_definitions(source)]
     if not definitions:
-        # A comment-only leftover (a retired switch arm) has nothing to bind;
-        # recognise it by the name of the claim that used to live here.
+        # A comment-only leftover has no definitions. Use its retired claim
+        # name to recognise it.
         from rebrew.metadata.binding_history import validate_binding_history
 
         for entry in entries.values():
@@ -835,8 +835,7 @@ def strip_all(
     """Return the comment/string-stripped *code view* of every line.
 
     One stateful pass over the whole file.  E023, W020 and W022 read this
-    shared view instead of each re-stripping every line themselves —
-    previously four full strip passes per file on the batch-lint hot path.
+    shared view to avoid scanning the same source again.
     """
     fn = strip_line or strip_c_comments_strings
     out: list[str] = []
@@ -1032,7 +1031,7 @@ def lint_file(
     Args:
         filepath: Path to the .c file.
         cfg: Optional ProjectConfig for config-aware checks.
-        seen_vas: Optional dict mapping VA → filename for duplicate detection.
+        seen_vas: Optional dict mapping (module, VA) to filename for duplicate detection.
                   Will be mutated (VAs from this file are added).
         seen_va_defines: Optional parallel dict mapping the same keys to
                   whether the first-seen block defines its symbol (DATA/
@@ -1191,7 +1190,7 @@ def lint_file(
             # retired is the leftover of a move, not a new unbound TU.
             result._kind_counts["INACTIVE"] += 1
             return result
-    # A pure-C file whose row names this path is annotated. A anchor-free
+    # A pure-C file whose row names this path is annotated. An anchor-free
     # file with no row is still E001.
     metadata_backed = False
     if not all_headers:

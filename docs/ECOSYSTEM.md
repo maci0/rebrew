@@ -110,7 +110,7 @@ locals, and comments between analysts and tools. rebrew bridges to it at the
   `--create-missing`).
 - `rebrew binsync overlay <state-dir>` maps a related target's BinSync data
   onto structurally matched functions of this target (the same code at
-  different VAs): names, prototypes, notes and types by default. Add `global`
+  different VAs): names, prototypes, notes, stack variables, comments, and types by default. Add `global`
   to `--fields` to include globals. Stack-variable frame offsets stay unchanged;
   only comment addresses shift with the function.
 - `rebrew binsync diff <state-dir>` is a read-only divergence report (exit
@@ -128,7 +128,7 @@ Full details: [BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md).
 ```mermaid
 flowchart LR
     subgraph RBS["Rebrew project"]
-        ANN["annotations + metadata<br/>(rebrew-functions.toml,<br/>rebrew-data.toml)"]
+        ANN["source bindings + metadata<br/>(rebrew-functions.toml,<br/>rebrew-data.toml)"]
         SRC["C source trees"]
         CAT["catalog + coverage data"]
     end

@@ -33,9 +33,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up uv and the sibling resembl checkout
-        # [tool.uv.sources] resolves `resembl` from ../resembl, so every uv
-        # command needs the sibling checkout present even though this job never
-        # installs the group.
+        # The locked project sync resolves Resembl from ../resembl even
+        # though this job does not install the similarity group.
         uses: ./.github/actions/uv-env
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}

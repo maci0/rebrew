@@ -8,19 +8,19 @@ Binary/function comparison, relocations, near-match diagnosis, drift, and stack 
 |--------|------|
 | `alignment.py` | Instruction alignment shared by comparison reports and statement search. |
 | `coff_reloc.py` | Core matching and relocation handling logic. |
-| `diff.py` | diff.py – Compile and diff a reversed function against the target binary. |
+| `diff.py` | Compile and diff a reversed function against the target binary. |
 | `drift.py` | Localise byte drift between compiled and reference code from branch targets. |
-| `drift_cli.py` | ``rebrew diagnose drift`` -- localise byte drift from branch targets, without disassembling. |
-| `gap_trace.py` | gap_trace.py — where does a function lose (or gain) length vs the reference? |
-| `instruction_clones.py` | instruction_clones: exact duplicate structure over instruction streams. |
+| `drift_cli.py` | `rebrew diagnose drift` locates byte drift from branch targets without disassembling. |
+| `gap_trace.py` | Where does a function lose (or gain) length vs the reference? |
+| `instruction_clones.py` | Exact duplicate structure over instruction streams. |
 | `instruction_diff.py` | Instruction-level comparison of a function's target bytes and its rebuilt bytes. |
-| `near_analysis.py` | near_analysis.py — classify WHY a NEAR_MATCHING function does not match. |
-| `near_diag.py` | near_diag.py — the ``rebrew diagnose near`` command. |
-| `pinned_diff.py` | pinned_diff.py — SequenceMatcher with known line pins. |
-| `reloc_diff.py` | reloc_diff.py: compare PE base relocation sites between the reference and a build. |
-| `similar.py` | Binary similarity search — rank functions by structural similarity. |
-| `stack_analysis.py` | stack_analysis.py — compare the stack frame of a compiled function against the target. |
-| `stack_cmp.py` | stack_cmp.py — the ``rebrew diagnose stack`` command. |
+| `near_analysis.py` | Classify WHY a NEAR_MATCHING function does not match. |
+| `near_diag.py` | The `rebrew diagnose near` command. |
+| `pinned_diff.py` | SequenceMatcher with known line pins. |
+| `reloc_diff.py` | Compare PE base relocation sites between the reference and a build. |
+| `similar.py` | Rank functions by structural similarity. |
+| `stack_analysis.py` | Compare the stack frame of a compiled function against the target. |
+| `stack_cmp.py` | The `rebrew diagnose stack` command. |
 
 Externals (the only packages this one may import): `binary.analysis`, `binary.asm`, `binary.cfg_ged`, `binary.similarity`, `catalog`, `cli`, `compiler.compile`, `compiler.overrides`, `compiler.temp_dirs`, `config`, `data.ownership`, `data.scan`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.relocations`, `formats.xtensa`, `function_providers`, `matcher`, `matcher.parsers`, `matcher.scoring`, `matching.semantics`, `matching.sweep`, `metadata.bindings`, `metadata.data`, `metadata.functions`, `metadata.native_identity`, `source.discovery`, `source.rename_ops`, `utils`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
 

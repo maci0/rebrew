@@ -14,12 +14,12 @@ its own prerequisites. uv selects Python from `.python-version`.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
-| **uv** | `UV_VERSION` (`0.13.6`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; an older uv warns |
+| **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; an older uv warns |
 | **Python 3.15+** | `.python-version` | everything | |
 | sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v5.4.1`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` fails if its `version` is not `RESEMBL_REF` or its `HEAD` is not `RESEMBL_SHA` (a moved tag keeps the version string and still fails); warns when it is not a git checkout; a bare `uv sync` fails with a "Distribution not found" path error |
 | **bash** | | `make clone-resembl` (`tools/ci_clone_resembl.sh`) | fails, naming bash |
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **bun** | `BUN_VERSION` (`1.4.4`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
+| **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **JDK**, **Apache Ant**, cc/make | | JPype 1.7.1 sdist build for the `binsync` extra (`declib` → `pyghidra` → `jpype1`) | `make setup` fails naming it instead of dying in the build; CI installs `ant default-jdk build-essential` |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns |

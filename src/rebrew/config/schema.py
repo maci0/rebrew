@@ -214,12 +214,9 @@ def target_module(cfg: Any) -> str:
     with non-identifier characters stripped and upper-cased (the same
     derivation :func:`load_config` applies), else ``""``.
 
-    Callers that write to the metadata store must reject an empty result:
-    :func:`rebrew.metadata.document.qualified_key` renders a module-less entry as a bare
-    ``0xVA`` key, which :func:`rebrew.metadata.document.parse_metadata_key` does not
-    accept, so the write is silently unreadable.  Fabricating a placeholder
-    module instead (``"SERVER"``, ``"GAME"``) is worse: it writes real data
-    under another project's module name.
+    Callers that write metadata need a real module name.
+    :func:`rebrew.metadata.document.qualified_key` raises ``ValueError`` for an
+    empty module.
 
     Mock-safe via ``getattr`` — takes any config-shaped object.
     """
@@ -639,14 +636,10 @@ def as_str(value: Any, default: str, field_name: str) -> str:
 
 
 def validate_target_name(name: str, label: str = "target name") -> str:
-    """Return *name* when it is usable as a single directory/file name.
+    """Validate a target name as one path component and normalize it to NFC.
 
-    A target name becomes a path component (``src/<target>``, ``bin/<target>``,
-    ``coverage-<target>.toml``, ``layout/<target>/``) and a TOML table key, so a
-    name carrying a separator, a ``..`` segment, or a control character would
-    place files outside the project on the next command.  Real targets are
-    module stems (``SERVER.DLL``, ``client_exe``), so anything else is a typo
-    and fails loud here instead of escaping a directory later.
+    Reject empty names, leading or trailing whitespace, "." and "..", path
+    separators and control characters.
     """
     if not name or not name.strip():
         raise ConfigError(f"{label} must not be empty")
@@ -692,7 +685,7 @@ def as_bool(value: Any, field_name: str) -> bool:
     """Return a bool config value, warning and using ``False`` on bad types.
 
     TOML booleans are real ``bool``s.  Reject stringy ``"false"``/``"0"`` —
-    ``bool("false")`` is ``True`` in Python, which would silently enable a
+    ``bool("false")`` is ``True`` in Python, which would silently enable an
     assembly-output flag like ``recompile_emit_assembly``.
     """
     if value is None:

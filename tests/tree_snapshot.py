@@ -1,7 +1,7 @@
 """Whole-tree snapshots that ignore regenerable runtime caches.
 
 A project's ``.rebrew`` directory holds derived state: parsed-document
-sidecars, the verify cache, extern-name and name-map covers. Read and preview
+sidecars, the verify cache, extern-name and name-map caches. Read and preview
 commands may fill it without changing project content, so a snapshot that
 counts those files as writes reports a false regression. These helpers keep
 the "writes nothing" assertions about the user's project files.
@@ -26,12 +26,12 @@ def project_files(root: Path) -> list[Path]:
 
 
 def snapshot(root: Path) -> dict[Path, bytes]:
-    """Map every project file to its bytes."""
+    """Map project files outside ``.rebrew`` to their bytes."""
     return {path: path.read_bytes() for path in project_files(root)}
 
 
 def snapshot_with_stat(root: Path) -> dict[Path, tuple[bytes, os.stat_result]]:
-    """Map every project file to its bytes and stat, for no-touch assertions."""
+    """Map project files outside ``.rebrew`` to bytes and stat for no-touch checks."""
     return {path: (path.read_bytes(), path.stat()) for path in project_files(root)}
 
 
@@ -41,7 +41,7 @@ def top_level_snapshot(root: Path) -> dict[Path, bytes]:
 
 
 def digest(root: Path) -> dict[str, str]:
-    """Map every project-relative file path to the sha256 of its bytes."""
+    """Map project files outside ``.rebrew`` to SHA-256 digests by relative path."""
     return {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in project_files(root)

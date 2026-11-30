@@ -68,7 +68,7 @@ def _declib() -> Any:
 
 
 def declib_available() -> bool:
-    """True when declib (the ``binsync`` extra) imports."""
+    """Check whether declib is loaded or discoverable without importing it."""
     import importlib.util
     import sys
 

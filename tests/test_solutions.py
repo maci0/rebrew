@@ -864,7 +864,7 @@ class TestLoadSolutionsFile:
 
 class TestMutationsProvenance:
     """The winning run's mutation operators ride along on the solution for
-    cross-function seeding (see match.py similar-solution transfer)."""
+    cross-function seeding."""
 
     def test_default_empty(self) -> None:
         e = SolutionEntry(symbol="_f", cflags="/O2", size=10, source_file="f.c")

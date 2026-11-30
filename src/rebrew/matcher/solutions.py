@@ -155,7 +155,7 @@ class SolutionEntry:
 
     A solution is a claim about a specific source: its ``cflags`` and
     ``mutations`` were derived from those exact bytes.  Seeding a later GA
-    from a file that has since changed hands back a stale, and a
+    from a file that has since changed hands back a stale seed, and a
     stale *successful* seed biases the run harder than no seed at all, so
     :func:`find_similar` drops a solution whose file no longer hashes to
     this value.  Empty means "unpinned" (a legacy record, or an unreadable
@@ -264,11 +264,8 @@ def load_solutions(project_root: Path) -> list[SolutionEntry]:
 def _iter_run_records(path: Path) -> Generator[dict[str, Any]]:
     """Yield dict records from a JSONL file (skips malformed lines).
 
-    The file handle is closed when this generator is closed (``close()`` /
-    garbage collection / a ``break`` in the caller), so a caller that stops
-    early does not pin the descriptor until the iterator is collected.  The
-    ``with`` spans the yields: ``GeneratorExit`` from ``close()`` unwinds
-    through it and the ``__exit__`` runs.
+    The file stays open until this generator is exhausted or closed. Call
+    ``close()`` when ending iteration early and retaining the generator.
     """
     if not path.exists():
         return
@@ -472,8 +469,7 @@ def find_similar(
     """Find solved functions most similar to the given target.
 
     Similarity heuristic (simple, deterministic, no ML):
-      0. Same-target solutions rank before other targets' (empty *target*
-         keeps legacy behavior — unscoped records match everything).
+      0. Prefer entries whose target equals *target*, including an empty name.
       1. Closest function size (absolute difference)
       2. Tie-break: prefer matching cflags (exact match after normalization)
 
@@ -701,10 +697,8 @@ def record_ga_run(
     A record identical to one already in the log apart from
     *ts* / *solved_at* is a replay of a run already recorded, so it is
     dropped: re-running a seed, alone or as a batch, must not inflate the
-    count ``--skip-recent`` and ``match history`` read. Losses are
-    checked against the tail window; wins against the whole log, since
-    they are never pruned and a replay past the window would otherwise
-    duplicate the fingerprint later runs seed from.
+    count ``--skip-recent`` and ``match history`` read. The tail check runs first. If it misses,
+    search the full log for the run key before appending.
 
     The record is on disk before this returns (see :func:`_append_durable`):
     the log is the only copy of a run that cost hours to produce.
@@ -896,8 +890,7 @@ def iter_ga_runs(project_root: Path, *, target: str = "") -> Generator[dict[str,
     Streams the append-only log, so a consumer that folds the records into
     an aggregate (the best score per function) sees the whole history
     instead of a newest-N window that silently drops an older, better run
-    once the log grows past that N.  The filter is per record, so a
-    targeted consumer never pays to decode another target's records.
+    once the log grows past that N.  The target filter runs after decoding each record.
 
     The underlying file handle closes when this generator is closed, so a
     consumer that stops early releases the descriptor without waiting for

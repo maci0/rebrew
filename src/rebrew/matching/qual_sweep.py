@@ -293,8 +293,8 @@ def main(
     # instead of one dir per lost run.
     sweep_stale_temp_dirs(sweep_root, prefixes=(f"{sym_file}-",))
     # The restore below needs Python to run; a SIGKILL, an OOM kill, a power
-    # cut, or a stopped container runs none of it and leaves the last
-    # candidate scored in the file.  The pre-run bytes go to disk first.
+    # cut, or a stopped container can leave the last accepted round in the
+    # source. The pre-run backup holds the original bytes.
     with (
         source_backup(
             path,
@@ -345,15 +345,8 @@ def main(
                 ) as rnd_dir,
                 interruptible_pool(max(1, jobs)) as ex,
             ):
-                # Drain every future, one at a time, in submission order: a
-                # candidate that raises (a write error, an unexpected toolchain
-                # failure) must not abort the round, and an undrained future is
-                # reported as "never retrieved" at exit. Order matters because
-                # the winner is picked with a strict `>`, so candidates tying on
-                # score are separated by iteration order alone, and the winner's
-                # declaration is written back into the .c. Submission order makes
-                # that choice a function of the candidate list, not of how the
-                # pool happened to schedule.
+                # Handle failures per candidate. Read results in submission order
+                # so the first candidate at a tied score wins regardless of scheduling.
                 futures = {ex.submit(submit, c, Path(rnd_dir)): c for c in cands}
                 results = []
                 for fut, cand in futures.items():

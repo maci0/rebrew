@@ -389,25 +389,10 @@ def require_config(
 
 
 def require_root(root: Path | None = None, *, json_mode: bool = False) -> Path:
-    """Return the project root: *root* verbatim, else the enclosing project.
+    """Return *root* if supplied, else find the enclosing Rebrew project.
 
-    Every command that takes ``--root`` resolves it here, so one flag means one
-    thing across the umbrella.  The commands that used to default to the current
-    directory answered differently from the ones that went through
-    :func:`require_config`: ``rebrew verify`` found the project from a
-    subdirectory while ``rebrew coverage export --output snapshots/`` reported a missing
-    ``rebrew-project.toml`` there and created a stray ``db/`` beside it.
-
-    An explicit *root* is checked for being an existing directory before any
-    work starts.  :func:`require_config` already reports a file or a missing
-    directory as ``Config not found: <root>/rebrew-project.toml``, but the
-    commands that walk or create under the tree themselves (``coverage export``)
-    reached that work first and surfaced ``[Errno 20] Not a directory:
-    .../rebrew-project.toml/db`` or, for a missing root, ``[Errno 13] Permission
-    denied`` — an errno naming a path deep inside rebrew's own output layout
-    rather than the flag that caused it.  A root that exists but cannot be
-    written to is left to the writer that hits it: that is a filesystem
-    condition, not a bad argument.
+    An explicit root must be an existing directory. Writers report any
+    permission error when they attempt to write there.
     """
     if root is not None:
         resolved = root.resolve()
@@ -957,11 +942,8 @@ def _declares(cmd: TyperBaseCommand, *names: str) -> bool:
 def _option(name: str, annotation: type, declaration: Any) -> TyperOption:
     """The option Typer builds from *declaration* (a ``typer.Option``) on a parameter *name* typed *annotation*.
 
-    ponytail: ``typer.main._get_param`` is private; it is the one path Typer
-    builds every declared option through (names, flag or count, callback
-    wrapper, type descriptor), so the injected flags parse like declared ones.
-    A rename in a later Typer fails every command at startup and the CLI
-    contract tests with it.
+    shortcut: This uses Typer's private option builder so injected options
+    parse like declared ones. The CLI contract tests catch builder changes.
     """
     option = typer.main._get_param(ParamMeta(name=name, default=declaration, annotation=annotation))
     if not isinstance(option, TyperOption):
@@ -1030,10 +1012,9 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
     The root callback covers flags before the subcommand name; injection also
     accepts them after it (``rebrew diff --version``). Direct module execution
-    uses the same options. Injected as eager,
-    ``expose_value=False`` Typer options so the tool callbacks keep their own
-    signatures: callbacks keep their parameters. Groups
-    recurse, so ``rebrew binsync push --version`` works like the flat form.
+    uses the same options. Eager options use ``expose_value=False`` to
+    preserve callback signatures. Injection recurses into groups, so
+    ``rebrew binsync push --version`` works too.
 
     A command that declares a flag itself keeps it: ``lint --quiet`` means
     "errors only", not "logs at warning", so the injector adds ``--verbose``

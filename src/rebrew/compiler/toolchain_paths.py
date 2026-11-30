@@ -26,8 +26,8 @@ def toolchains_repo() -> Path:
     (Dockerfiles, the shared base, wrapper scripts); the 16-bit media
     tarballs are expected next to their Dockerfile there.
 
-    Never raises: without a locatable checkout (e.g. a ``uv tool install``
-    snapshot with no repo on disk) it returns a non-existent sentinel path.
+    Without an override or locatable checkout, return a non-existent sentinel
+    path. An override with an unresolvable home directory can raise.
     Callers that merely probe (``.exists()``, ``host_path``) degrade
     gracefully; commands that consume the build source go through
     :func:`rebrew.compiler.toolchain.require_toolchains_repo`, which raises the
@@ -43,8 +43,8 @@ def toolchains_repo() -> Path:
 def _sibling_toolchains_repo() -> Path:
     """The checkout next to the one this module was imported from.
 
-    Once per process: the module does not move, and status asks once per
-    compiled entry, each time resolving this file and statting its parents.
+    Cache the path once per process so status can look it up per compiled
+    entry without repeatedly resolving this file and statting its parents.
     """
     for parent in Path(__file__).resolve().parents:
         if (parent / "pyproject.toml").is_file():

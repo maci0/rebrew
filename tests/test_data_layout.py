@@ -467,7 +467,7 @@ def test_parse_stub_globals_counts_zero_length_array_as_one(tmp_path: Path) -> N
 
 def test_parse_stub_globals_folds_constant_expression_bounds(tmp_path: Path) -> None:
     """A constant expression is a bound. ``estimate_type_size`` folds it; the
-    stub parser must report the same element count, or ``data --own`` drops
+    stub parser must report the same element count, or ``rebrew data layout own`` drops
     the symbol. A name (``[N]``) stays unknown."""
     from rebrew.data.layout import _parse_stub_globals, c_type_size, estimate_type_size
 
@@ -614,9 +614,7 @@ def test_own_data_globals_skips_nan_float_and_materializes_finite(tmp_path: Path
 
 
 # ---------------------------------------------------------------------------
-# data --fix-ownership (integration with a mingw-compiled COFF object)
-# ---------------------------------------------------------------------------
-# data --own
+# rebrew data layout own
 # ---------------------------------------------------------------------------
 
 
@@ -748,7 +746,7 @@ def test_own_data_globals_skips_bss_and_unmapped(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# data --fix-ownership (integration with a mingw-compiled COFF object)
+# rebrew data layout fix-ownership (integration with a mingw-compiled COFF object)
 # ---------------------------------------------------------------------------
 
 
@@ -930,7 +928,7 @@ def test_fix_ownership_keeps_const_pointer_array_extern(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# data --converge / built_data_va
+# rebrew data layout converge and built_data_va
 # ---------------------------------------------------------------------------
 
 
@@ -1504,7 +1502,7 @@ def test_obj_to_source_backslash_cmake_path(tmp_path: Path) -> None:
 def test_link_objects_makefile_out_fallback(tmp_path: Path) -> None:
     """Makefile builds (no rsp) fall back to out/*.obj in make's sorted order.
 
-    Regression: verify-placement --built np_recompiled.exe on notepad's
+    Regression: placement verification against np_recompiled.exe in notepad's
     Makefile build errored 'no build/CMakeFiles/*/objects*.rsp found — build
     the project first' even though the project was built."""
     from rebrew.data.layout import link_objects
@@ -1740,7 +1738,7 @@ def test_layout_geometry_honours_the_requested_target(tmp_path: Path) -> None:
     """A multi-target project must read the REQUESTED target's .data geometry.
 
     The old reader returned the first `[targets.*]` match, so
-    `data --converge --target B` sized its pads against target A's data_base.
+    `rebrew data layout converge --target B` sized its pads against target A's data_base.
     """
     for target, base, va, raw, vs in [
         ("A", 4194304, 4096, 256, 512),
@@ -1802,7 +1800,7 @@ def test_layout_geometry_refuses_a_malformed_package(
 
 def test_data_symbols_includes_bss_when_asked(tmp_path: Path) -> None:
     """`.bss` globals carry section=".bss"; a `.data`-only read drops them, so
-    `--fill-data` never emitted BSS pads."""
+    the layout fill command never emitted BSS pads."""
     meta = tmp_path / "rebrew-data.toml"
     write_store_fixture(
         meta,
@@ -1935,7 +1933,7 @@ class TestMergedDefinitionLine:
 
 
 class TestDataModeTarget:
-    """`--fill-data`, `--own` and `--fix-ownership` must size against the
+    """The `rebrew data layout` commands `fill`, `own`, and `fix-ownership` must size against the
     requested target, not the project default (a multi-target project
     otherwise padded against another binary's `.data` geometry)."""
 
@@ -2000,7 +1998,7 @@ class TestSharedScans:
         assert scan_files(src, tmp_path / "nope") == [src / "a.c"]
 
     def test_own_materializes_in_shared_owner(self, tmp_path: Path) -> None:
-        """--own finds the extern in a shared TU and defines it there."""
+        """`rebrew data layout own` finds the extern in a shared TU and defines it there."""
         import struct
 
         from rebrew.data.layout import own_data_globals
@@ -2150,8 +2148,8 @@ def test_converge_layout_shrinks_to_zero_removes_pad(
 
 
 class TestLongLongSize:
-    """`long long` is 8 bytes on every target; sizing it as 4 mis-strides a
-    `long long` table so every element after the first is garbage."""
+    """The layout model uses eight bytes per `long long`. A four-byte stride
+    reads the wrong bytes for every table element after the first."""
 
     def test_base_type_is_eight(self) -> None:
         for spelling in (

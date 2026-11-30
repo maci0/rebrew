@@ -4,6 +4,9 @@
   (its profile names and the `rebrew/gcc-pe` image family).
 - **Date**: 2026-09
 
+> The current `msvc-7.0` and `msvc-7.0-rtm` images both build VC 7.0 RTM
+> (CL 13.00.9466). The original mapping remains below.
+
 ## Context
 
 Profile names had grown organically and encoded three different conventions at

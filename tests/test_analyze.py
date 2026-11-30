@@ -302,7 +302,7 @@ class TestAnalyzeCli:
 
 
 class TestAnalyzeV2:
-    """analyze v2: --output Markdown report and --function drill."""
+    """Markdown output and single-function analysis."""
 
     def _project(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         root = _write_project(tmp_path / "proj")
@@ -411,7 +411,7 @@ class TestDispatchTablesShape:
 
 
 class TestLibrarySection:
-    """J10: the dossier carries a library-glue view."""
+    """The dossier includes library linkage details."""
 
     def test_dossier_includes_library(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.analyze import build_dossier

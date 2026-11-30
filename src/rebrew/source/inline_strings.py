@@ -285,8 +285,7 @@ def inline_g_literal_uses(
     active = target_module(cfg) if cfg is not None else ""
     for name in externs:
         candidates = by_name.get(name, [])
-        # Prefer the active target's row; other modules' rows count only
-        # for ambiguity when no active row exists.
+        # Exactly one visible row must match this file or have no file binding.
         visible = [
             (mod, va, row) for mod, va, row in candidates if module_visible_to_target(mod, cfg)
         ]

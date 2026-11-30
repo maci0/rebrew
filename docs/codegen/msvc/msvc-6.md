@@ -82,11 +82,10 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 ## 100% unique to this version
 
-- **None proven per version.**  Codegen is identical to VC 5.0 for the
-  probe **except** the FP constant encoding: VC 6.0 emits `fadd`/`fmul`
-  with positive `.rdata` constants where 5.0 uses the fsub-negation
-  trick (so the FP encoding *separates* 5.0 from 6.0; see
-  [msvc-5.md](msvc-5.md)).
+- **Differences from VC 5.0:** VC 6.0 emits `fadd`/`fmul` with positive
+  constants on the FP shapes where VC 5.0 uses negated constants
+  (see [msvc-5.md](msvc-5.md)). Probe12 also records different caller
+  bodies for `f2` and `fl`; both versions retain the helper calls.
 - **Shared with VC 5.0 (era markers):** the unsigned-div magic tail
   `mov eax,edx; shr eax,N` (`8b c2 c1 e8 N`) and the signed-div ECX
   round-trip (`8b c8 c1 e9 1f 03 c1`); VC 7.0+ emits `shr edx,N; mov
@@ -132,10 +131,9 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 ## Probe12: static-helper inlining: verified negative
 
-Small static helpers called once/twice/in a loop are NOT inlined: VC
-6.0 keeps the `call` at both /O2 and /O1 (30–34B callers), unlike VC
-7.0+ which inline them (11–12B).  Verified in probe12
-(`f1`/`f2`/`fl`); keeping the call is itself the 2.0–6.0 era marker.
+VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
+`/O1` and `/O2`. VC 7.0 inlines all three in Probe12. The VC 6.0
+`/O2` corpus records for those callers measure 14, 31, and 52 bytes, respectively.
 
 ## Probe13: string intrinsics + promotion: verified
 
@@ -192,8 +190,6 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 - **Probe17 allocator/conventions**: `-1` stores use the REGISTER form `or eax,-1` + `a3` (5.0–10.0 era); zero register kept in EAX (`alloc_zero`: `a3` moffs stores).  The guild-rebrew live-range flip (B3) does NOT trigger with the simplified probe.  See RULES.md B2/B3/B5.
 
-- **Decomp idioms**: the probe19-28 game-idiom signatures for this toolchain are in [DECOMP_IDIOMS.md](../DECOMP_IDIOMS.md) and the corpus (`probe19`-`probe28` records).
-
 ## Probe22: guild-rule verification (round 19)
 
 - **Probe22 (6.0)**: the guild-doc rules verify in full here; C24 fused negation, F17 byte-live switch preamble, F15 `or ch,0x30`/`test ah,0x60` AH-slot ops, E11 opaque-memset negative (simple rep-stosd form), F13 no-scalarization negative.  See RULES.md C24/F15/F16/F17/E11.
@@ -234,15 +230,6 @@ Small static helpers called once/twice/in a loop are NOT inlined: VC
 
 - **msvc6.5pp** (decomp.me id, VC 6.0 SP5 + Processor Pack) = cl **12.00.8804**: `/O2` and `/O2 /G6` codegen byte-identical to stock SP5 on the probe shapes; `/arch:SSE` is REJECTED (D4002 unknown option); the Processor Pack changes CPU detection/runtime, not default instruction selection.  Verified-negative: no new corpus rows (extends J2).
 
-## Verification
-
-Probe `/O1`/`/O2` via `rebrew/msvc:6.0-win32` (`msvc600_{O1,O2}.obj`);
-probe2 at `/O2` across **all six SP images** (`out2/msvc600sp{1..6}_O2.obj`):
-every probe2 function byte-identical across SP1–SP6; smoke `msvc-6.0/t.obj`
-+ `msvc-6.0-sp3/sp5/sp6/t.obj` (identical `_add`);
-corpus: rt63, rt7, skifree32, tcmd (VC 6.0); rep string ops, frame
-prologues, `mov edi,edi` counts, magic constants, `/O1`-style wrappers
-in explorer-adjacent builds.
 ## Probe29: round-29 era markers (6.0)
 
 - **6.0 stays in the 5.0/6.0 pair for the new shapes**: branchy abs,
@@ -252,6 +239,7 @@ in explorer-adjacent builds.
   gets the `lea eax,[ecx+edx]`-first folding (6.0-7.1 form, A11).
   SPs sp1-sp6 verified byte-identical on all 42 probe29 shapes
   (SP-equivalence scan, 3777 rows).  See RULES.md C35-C40/D14/D16/G7.
+
 ## Probe30: round-30 era markers (6.0)
 
 - **6.0 stays in the 5.0/6.0 pair**: magic /3 /5 /6 /9 with the
@@ -259,3 +247,15 @@ in explorer-adjacent builds.
   lea-chain muls, direct fild i64→d, __allmul ×5, register-pair
   thiscall body.  SPs sp1-sp6 verified byte-identical on all 53
   probe30 shapes (SP-equivalence scan, 4466 rows).  See RULES.md.
+
+## Verification
+
+Probe `/O1`/`/O2` via `rebrew/msvc:6.0-win32` (`msvc600_{O1,O2}.obj`);
+probe2 at `/O2` across **all six SP images** (`out2/msvc600sp{1..6}_O2.obj`):
+every probe2 function byte-identical across SP1–SP6; smoke `msvc-6.0/t.obj`
++ `msvc-6.0-sp3/sp5/sp6/t.obj` (identical `_add`);
+corpus: rt63, rt7, skifree32, tcmd (VC 6.0); rep string ops, frame
+prologues, `mov edi,edi` counts, magic constants, `/O1`-style wrappers
+in explorer-adjacent builds.
+
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.

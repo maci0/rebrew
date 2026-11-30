@@ -36,12 +36,9 @@ as cold ones. When adding a key input, grep both writers.
 
 ## Lazy imports must not break mocks or narrowing
 
-Function-local `import lief` defeats `monkeypatch.setattr("rebrew.<mod>.lief…")`
-(the local binding ignores the patched global) and dissolves mypy
-narrowing. Pattern: module `__getattr__` for the lazy import (keeps the
-attribute patchable) + local alias via `globals().get("lief") or _lief()`
-(mock wins, real import on demand). And: LIEF 1.0 stubs type `parse`/`at`
-results Optional; dereference needs an explicit `None` guard, not faith.
+Use module-level `lazy import lief` when the dependency is first needed
+after module load. In tests, patch the binding the caller reads.
+Check the result of LIEF's `parse` or `at` for `None` before dereferencing it.
 
 ## Silent `continue` hides whole groups
 

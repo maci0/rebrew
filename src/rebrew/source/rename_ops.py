@@ -479,7 +479,7 @@ class _Project:
 
 
 def _rename_annotations(cfg: ProjectConfig, path: Path) -> list[SourceBinding]:
-    """Read every target's identities, including mixed migrated/inline files."""
+    """Read the managed identities bound to each source across all targets."""
     metadata_dir = getattr(cfg, "metadata_dir", path.parent)
     # No target filter: one parse already returns the rows of every module
     # bound to the file. Re-reading once per module made a rename pay one

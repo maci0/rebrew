@@ -1,4 +1,4 @@
-"""match_run.py — the batch GA and flag-sweep run drivers.
+"""The batch GA and flag-sweep run drivers.
 
 Drives single-function and batch GA runs, solution persistence, the
 recently-run filter, and the batch flag sweep.
@@ -70,12 +70,7 @@ _BATCH_CATALOG_LOCK = threading.Lock()
 def _utc_now_iso(now: Callable[[], datetime] | None = None) -> str:
     """The current UTC instant, as the ``ts`` every other writer emits.
 
-    One rule for one field: the run log is read back by ``--skip-recent`` and
-    ``match history``, which both parse it as an aware instant, so the writer
-    has to produce one (an offset and a fixed ``+00:00`` suffix, not ``Z``,
-    which :func:`datetime.fromisoformat` rejects on Python 3.10).  The wall
-    clock itself lives in :func:`rebrew.matcher.solutions.utc_now_iso`, the
-    one place that reads it.
+    Use an explicit UTC offset so every consumer reads the same instant.
 
     *now* overrides the instant, so a batch replayed under one seed writes a
     ``ga_runs.jsonl`` that differs from the first run only in the stamps it
@@ -145,7 +140,7 @@ def run_single_ga(
     generation count a function of the seed alone.  *now* is the wall-clock
     source of the solution entry's ``solved_at`` stamp (the default is the
     current UTC instant), so a replayed run writes the same
-    ``solutions.jsonl``.
+    ``.rebrew/ga_runs.jsonl``.
     """
     out_dir_path = Path(out_dir)
     if not out_dir_path.is_absolute():
@@ -228,11 +223,8 @@ def run_single_ga(
                     "implementation(s) added to the initial population"
                 )
                 loaded_seeds.extend(llm_snippets)
-            # Every request was billed whether or not any seed survived the C
-            # gate, and the usage log line is INFO-only, so report the cost
-            # here too: without it a paid endpoint spends silently.  A --watch
-            # run bills once per edit, so this is the process total, not just
-            # the request this iteration made.
+            # Report potentially billed requests accumulated on this thread.
+            # A watch rerun can reuse cached seeds without adding a charge.
             usage = seed_usage_total()
             if usage is not None:
                 console.print(f"[dim]LLM cost:[/dim] {usage.describe()}")
@@ -445,9 +437,8 @@ def _save_solution(
     ``SolutionEntry.mutations``) — the cross-function learning signal.
 
     With *collect_out* set, the entry is appended to that list instead of
-    written — the batch GA driver collects one entry per matched stub and
-    flushes via ``save_solutions`` once, so N matches cost one whole-file
-    read-modify-write instead of N (the flag-sweep batch already does this).
+    written immediately. The batch GA driver collects one entry per matched stub
+    and calls ``save_solutions`` once to append them in deterministic order.
     The list must belong to a single caller: the batch driver gives every
     worker its own and concatenates them in stub order, so the flushed file is
     a function of the stubs and their seeds rather than of which worker won
@@ -455,7 +446,7 @@ def _save_solution(
 
     *now* is the wall-clock source of ``solved_at`` (the default is the
     current UTC instant), so a replayed batch writes the same
-    ``solutions.jsonl`` twice instead of differing in one field per entry.
+    ``.rebrew/ga_runs.jsonl`` twice instead of differing in one field per entry.
     """
     try:
         from rebrew.matcher import save_solution
@@ -533,7 +524,7 @@ def _run_one_stub_ga(
 
     *now* is the wall-clock source of the ``solved_at`` stamp the collected
     entry carries (the default is the current UTC instant), so two replays of
-    one seed flush an identical ``solutions.jsonl``.
+    one seed flush an identical ``.rebrew/ga_runs.jsonl``.
     """
     from rebrew.metadata.functions import METADATA_FILENAME
 
@@ -614,10 +605,7 @@ def _run_one_stub_ga(
     # thread and would break parallel batch runs).  Compile subprocesses
     # are individually bounded by compile_timeout, so the worst-case
     # overshoot past the deadline is one in-flight compile.
-    # timeout_min == 0 means unbounded, the convention the flag sweep uses
-    # (run_single_flag_sweep).  The budget is exactly the flag, matching
-    # run_single_flag_sweep and run_all: a flat slack minute made --timeout-min
-    # 1 run for twice its wall time on this path only.
+    # Use the same timeout budget as the flag sweep. Zero is unbounded.
     deadline = (clock or time.monotonic)() + timeout_min * 60 if timeout_min > 0 else None
     try:
         best_src, best_score = ga.run(deadline=deadline, clock=clock)
@@ -817,14 +805,6 @@ def _run_one_stub_ga(
 # ---------------------------------------------------------------------------
 
 
-#: Blocker prefix marking a function whose residual byte delta no C change can
-#: close: the GA ceiling.  Two kinds qualify: ``register`` (register
-#: allocation differs, the effective-match case) and ``encoding`` (identical
-#: instructions re-encoded, so byte identity needs the original compiler's
-#: encodings).  Ceiling entries keep their NEAR_MATCHING/SIZE_MISMATCH status
-#: (so `rebrew prove --all` still targets them) but are excluded from further
-#: GA batch runs (``--improve`` / ``--algorithm flags`` / ``--near-miss`` /
-#: ``--size-mismatch``), see `_parse_annotations`.
 def _classify_ga_ceiling(
     ga: BinaryMatchingGA,
     best_src: str,
@@ -833,20 +813,12 @@ def _classify_ga_ceiling(
 ) -> str | None:
     """The ceiling kind of the GA champion's residual, or None.
 
-    Compiles the champion once and runs the near-diag classifier on the
-    extracted code.  ``"register"`` is a register-only delta with zero
-    structural bytes (the effective-match case); ``"encoding"`` is the same
-    with only re-encoded opcode bytes.  Both are unreachable from portable C,
-    so further GA search cannot succeed: register allocation and encoding
-    choice are compiler-internal decisions.  An ``equivalent`` byte
-    (instruction selection) is C-fixable, so it clears the ceiling in the
-    encoding branch; the register branch is tested first and labels a
-    champion with zero structural bytes by its register residual alone.
+    Run near analysis on the champion's compiled code. The register case
+    requires register differences and no structural differences. The encoding
+    case requires encoding differences alone. These classifications guide
+    follow-up after the search budget is exhausted.
 
-    ``BuildResult.obj_bytes`` is the extracted FUNCTION CODE (not a COFF
-    object), so it is classified in memory.  The previous version wrote it to
-    a ``.obj`` and re-parsed it with LIEF, which failed every time, so the
-    ceiling was never documented.
+    Classify ``BuildResult.obj_bytes`` in memory. It holds extracted function code.
 
     ``use_memo=False`` is required, not an optimisation: the champion is
     exactly the source the GA last scored, so the in-memory memo holds it
@@ -887,10 +859,8 @@ def _classify_ga_ceiling(
         return None
 
 
-#: Ceiling kind → the blocker text.  ``register`` points at `rebrew prove`
-#: (semantic equivalence is establishable); ``encoding`` points at the
-#: toolchain sweep as well, because a different compiler build is the only
-#: thing that changes opcode encodings.
+#: The register blocker suggests proving. The encoding blocker also suggests
+#: comparing compiler profiles.
 _CEILING_TEXTS: dict[str, str] = {
     "register": (
         "register-only byte delta (effective match), not byte-reproducible "
@@ -970,11 +940,7 @@ def _as_utc_instant(value: object) -> datetime | None:
     raw = value.strip()
     if not raw:
         return None
-    # ``datetime.fromisoformat`` rejects a bare ``Z`` before Python 3.11, and
-    # the repo's own stamp shapes include it (``%Y-%m-%dT%H:%M:%SZ`` in the
-    # run-log tests, ``.replace("+00:00", "Z")`` in ``pe_info``); normalize
-    # one trailing ``Z`` so a Z-stamped row and its twin keyed off the naive
-    # fallback don't silently disagree about which instant it names.
+    # Accept Z-stamped records alongside explicit offsets and naive UTC stamps.
     if raw.endswith(("Z", "z")):
         raw = raw[:-1] + "+00:00"
     try:
@@ -1407,11 +1373,8 @@ def run_all(
     # parallelism comes from the executor below, never from inside a GA.
     intra_jobs = 1
 
-    # Solution entries are collected per stub and concatenated in stub order
-    # after the batch, then flushed ONCE — _save_solution per matched stub
-    # re-read and rewrote the whole solutions file per match (O(matches ×
-    # file size)), and a shared list would put thread completion order into
-    # the file, so the same --seed would not replay it byte-for-byte.
+    # Collect solutions per stub and append them in one batch. Stub order
+    # keeps concurrent completion order out of the log.
     solutions_out: list[SolutionEntry] = []
 
     def _run_stub(
@@ -1603,7 +1566,7 @@ def run_all(
         )
         console.print(f"[bold]{'=' * 60}[/]")
 
-    # Flush all collected solutions in one read-modify-write (see
+    # Append the collected solutions in one batch (see
     # solutions_out) — mirrors the batch flag-sweep path.
     if solutions_out:
         try:
@@ -1638,15 +1601,14 @@ def _run_batch_flag_sweep(
     batch sweeps the same number of combinations whatever the machine's speed.
     *now* is the wall-clock source of each solved entry's ``solved_at``
     (the default is the current UTC instant), so a replayed sweep flushes an
-    identical ``solutions.jsonl``.
+    identical ``.rebrew/ga_runs.jsonl``.
     """
     from rebrew.matcher import SolutionEntry, save_solutions
     from rebrew.metadata.functions import update_source_status
     from rebrew.utils import rel_display_path
 
     reversed_dir = cfg.reversed_dir
-    # Collect solved entries and flush ONCE at the end — save_solution per
-    # exact match re-read and rewrote the whole solutions file (O(N²)).
+    # Collect solved entries in sweep order for a single batch append.
     solved_entries: list[SolutionEntry] = []
     console.print(
         f"\n[bold green]Running {mode_label} flag sweep for {len(stubs)} NEAR_MATCHING functions with {jobs} workers...[/bold green]"
@@ -1668,11 +1630,8 @@ def _run_batch_flag_sweep(
         else:
             console.print(f"\\[{i}/{len(stubs)}] {untrusted_ident(display)} ({stub.size}B)")
 
-        # --timeout-min bounds the sweep itself, not just the GA that may follow
-        # it: a thorough tier is 258k combos and ran unbounded before this.
-        # `> 0` is the convention run_single_flag_sweep and the GA path above
-        # use: a negative budget would otherwise land the deadline in the past
-        # and report a near-empty sweep as "no flag combination matched".
+        # Bound the sweep itself. Nonpositive budgets are unbounded,
+        # as in the single-function sweep and GA paths.
         sweep_deadline = (clock or time.monotonic)() + timeout_min * 60 if timeout_min > 0 else None
         try:
             best_score, best_flags, all_results = run_flag_sweep(
@@ -1909,7 +1868,7 @@ def _run_batch_flag_sweep(
 
         sweep_results.append(result_entry)
 
-    # Flush all solved entries in one read-modify-write (see solved_entries).
+    # Append the solved entries in one batch (see solved_entries).
     # save_solutions is append-only to ga_runs.jsonl (metadata-only); a
     # failure is logged but must not abort the batch sweep.
     if solved_entries:

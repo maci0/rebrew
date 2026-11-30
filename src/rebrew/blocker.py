@@ -1,14 +1,9 @@
 """blocker.py – Programmatic BLOCKER management for rebrew-functions.toml.
 
-Every BLOCKER/BLOCKER_DELTA write must go through the metadata store
-(``rebrew.metadata.functions``) under ``metadata_write_lock`` + ``atomic_write_locked`` —
-never by hand-editing the TOML.  This CLI is that gate.
-
-Other writers exist: ``rebrew diff --fix-blocker``, ``rebrew diagnose near
---fix-blocker``, and ``rebrew source document-unmatched``.  This command covers the
-ad-hoc case: a human documenting a STUB/NEAR_MATCHING function whose block
-is not auto-classifiable (needs RE structs, SEH helper, reference-source
-library, etc.).
+The metadata store owns BLOCKER and BLOCKER_DELTA writes and locks.
+Use this command to record an ad hoc blocker, such as a missing struct
+or reference library. Diff, diagnose near and document-unmatched also
+record blockers through the store.
 
 Usage::
 

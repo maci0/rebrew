@@ -1,9 +1,7 @@
 """``rebrew binary resource`` — PE resource (``.rsrc``) comparison for byte-identical work.
 
-``rebrew verify``/``diff`` only look at function bytes; a resource byte diff is
-invisible to them.  These commands compare/extract the ``.rsrc`` section so a
-recompiled PE's resources can be checked against the original (e.g. the
-``.rsrc`` 0x5400 vs 0x1000 gap in np-rebrew).
+Compare or extract the raw ``.rsrc`` section when investigating resource
+differences. Use ``rebrew verify --whole-binary`` for the full image check.
 """
 
 from __future__ import annotations

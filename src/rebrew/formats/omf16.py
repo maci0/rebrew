@@ -22,12 +22,8 @@ overflow) and LIEF cannot parse.  Empirically mapped (docs/OMF_NOTES.md):
   - Name records (0xCA then 0x96) appear in the same order as their
     0xC2 code records, so function ``i`` maps to code record ``i``.
 
-This parser extracts function code bytes + public offsets — enough for
-`parse_obj_symbol_and_relocs` to serve the 16-bit path.  Reloc slots are
-the ``e8``/``e9`` rel16 displacement positions **plus** absolute ``disp16``
-operands (global-variable access: ``a0-a3`` moffs forms and modrm
-``mod=00 rm=110``), located via capstone (the 0x8C/0x9C fixup records are
-documented follow-up).
+This parser extracts function bytes and public offsets. :func:`code_relocs`
+infers relocation slots from decoded operands. The parser skips OMF fixup records.
 """
 
 from __future__ import annotations
@@ -298,7 +294,7 @@ def parse_obj_omf16(
     """Extract ``(code_bytes, reloc_offsets)`` for *symbol* from a 16-bit OMF.
 
     The symbol is matched across compiler conventions (``_name``/``name_``/
-    ``name``); reloc slots are the ``e8``/``e9`` displacement positions.
+    ``name``). See :func:`code_relocs` for the inferred relocation slots.
 
     *data* is the object's bytes when the caller already read them (the
     matcher reads the magic prefix to dispatch formats); passing it avoids a

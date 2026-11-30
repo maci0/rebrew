@@ -129,6 +129,27 @@ def _project(root: Path) -> Any:
     return cfg
 
 
+def test_stale_compiler_score_skips_file_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.compiler import overrides
+    from rebrew.verify import hash as verify_hash
+
+    cfg = _project(tmp_path)
+    row = get_entry(tmp_path, 0x401000, "GOOD")
+    assert verify_hash.current_similarity(cfg, row) == 75
+    cfg.compiler_command += " -changed"
+    monkeypatch.setattr(
+        overrides,
+        "resolve_compile_overrides_cached",
+        lambda *args: pytest.fail("resolved flags for stale receipt"),
+    )
+    monkeypatch.setattr(
+        verify_hash, "source_hash", lambda *args: pytest.fail("read source for stale receipt")
+    )
+    assert verify_hash.current_similarity(cfg, row) is None
+
+
 def test_status_and_coverage_use_current_similarity(tmp_path: Path) -> None:
     cfg = _project(tmp_path)
     report = collect_status(cfg)

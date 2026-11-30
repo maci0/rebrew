@@ -1,4 +1,4 @@
-"""Tests for batch GA and flag sweep logic in rebrew.matching.cli."""
+"""Tests for GA, flag sweeps, and batch matching."""
 
 import json
 import time
@@ -1519,8 +1519,8 @@ class TestSweepThenGa:
     ) -> None:
         """A non-positive budget must not become a deadline already in the past.
 
-        ``run_single_flag_sweep`` and the GA path both read ``> 0`` as
-        "unbounded".  Truthiness instead turned ``--timeout-min -1`` into a
+        ``run_single_flag_sweep`` and the GA path treat non-positive budgets as
+        unbounded.  Truthiness instead turned ``--timeout-min -1`` into a
         deadline one minute behind, and the sweep then reported a near-empty
         run as "no flag combination matched".
         """

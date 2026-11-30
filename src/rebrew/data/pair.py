@@ -1,4 +1,4 @@
-"""data_pair.py - Name a function's data operands alike in two targets that share its code.
+"""Name a function's data operands alike in two targets that share its code.
 
 Two binaries built from one source (a game's client variants) carry the same function at
 different addresses, and its globals at different addresses too. A shared source that spells

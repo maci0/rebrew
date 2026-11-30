@@ -29,11 +29,8 @@ _INDIRECT_JMP_RE = re.compile(
 )
 _INDIRECT_JMP_BASE_RE = re.compile(r"word ptr \[([a-z]+)\s*\+\s*0x([0-9a-fA-F]+)\]")
 
-#: ``cmp ecx, 0xb`` — the bounds check preceding the dispatch.  The right-hand
-#: operand must be a numeric literal (`0x...` or decimal); a register operand
-#: (`cmp ecx, edx`) is not a bound, and the old `([0-9a-fA-F]+)` read its hex
-#: digit prefix as an immediate (`ed` -> 0xed), inflating the table bound and
-#: pulling unrelated handler addresses into the case list.
+#: A bounds check such as ``cmp ecx, 0xb`` needs a decimal or hex immediate.
+#: A register operand such as ``edx`` supplies no bound.
 _CMP_IMM_RE = re.compile(r"([a-z0-9]+),\s*(0x[0-9a-fA-F]+|\d+)\s*$")
 
 #: ``and eax, 3`` / ``and rax, 3`` — a register-index mask used as a bounds
