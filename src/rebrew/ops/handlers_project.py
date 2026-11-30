@@ -393,9 +393,22 @@ def _run_candidate(
             raise invalid_request("candidate source must be a C file")
         if sha256_file(source) != req.source_sha256:
             raise invalid_request("source does not match its retained digest")
-        from rebrew.metadata.bindings import module_for_va
+        from rebrew.config import target_module
+        from rebrew.metadata.bindings import module_for_va, read_source_bindings
 
-        module = module_for_va(source, req.va)
+        try:
+            module = module_for_va(source, req.va)
+        except ValueError:
+            # A source shared by targets anchors this address for several of them (a game and
+            # its setup program): the request's target names the function.
+            module = target_module(load_config(root, target=req.rebrew_target))
+            if not any(
+                binding.va == req.va and binding.module == module
+                for binding in read_source_bindings(source)
+            ):
+                raise invalid_request(
+                    f"the retained source anchors {req.va:#x} for other targets than {module}"
+                ) from None
         if apply and not module:
             raise invalid_request("the function has no address anchor in the retained source")
         candidate = _candidate_with_anchor(req.candidate, module, req.va)
