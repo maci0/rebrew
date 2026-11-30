@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+## [6.96.4] - 2026-12-01
+
+### Fixed
+
+- 6.96.3 was tagged at `743d4614` and not published: a test of its fix compared a wall-clock reply member. This release carries the same fix (D-engines8-036).
+
 ## [6.96.3] - 2026-12-01
 
 ### Fixed
