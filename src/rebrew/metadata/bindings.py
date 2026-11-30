@@ -31,6 +31,12 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES
 logger = logging.getLogger(__name__)
 
 
+class SourceRefusal(RebrewError, ValueError):
+    """A source the person can correct: a metadata word in a comment, an unreadable,
+    ambiguous or conflicting address anchor, or an anchor whose stored record binds
+    another file.  Its message names the file and line."""
+
+
 class BindingConflictError(RebrewError, ValueError):
     """A source's address anchor names another function than the record at its address."""
 
@@ -1553,13 +1559,13 @@ def source_bindings(
     forbidden = metadata_comments(text, syntax=syntax)
     if forbidden:
         line, forbidden_key = forbidden[0]
-        raise ValueError(
+        raise SourceRefusal(
             f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
         )
     try:
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
-        raise ValueError(f"{filepath}: {exc}") from exc
+        raise SourceRefusal(f"{filepath}: {exc}") from exc
     rows = _annotations_from_metadata(
         filepath,
         target_name,
@@ -1609,7 +1615,9 @@ def source_bindings(
             if not stored:
                 matches = _metadata_module_index(functions).get((key[0], anchor.va), [])
                 if len(matches) > 1:
-                    raise ValueError(f"{filepath}:{anchor.line}: ambiguous address anchor module")
+                    raise SourceRefusal(
+                        f"{filepath}:{anchor.line}: ambiguous address anchor module"
+                    )
                 if matches:
                     stored_module, stored = matches[0]
             if stored.get("binding_history"):
@@ -1654,7 +1662,7 @@ def source_bindings(
         if not is_data:
             claimed_name = function_claims.setdefault(key, anchor.name)
             if claimed_name != anchor.name:
-                raise ValueError(
+                raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor names {anchor.name!r}, "
                     f"but another address anchor names {claimed_name!r}"
                 )
@@ -1679,7 +1687,7 @@ def source_bindings(
                     f"but the metadata names {existing.name!r}"
                 )
                 if is_data:
-                    raise ValueError(message)
+                    raise SourceRefusal(message)
                 _record_conflict(existing.module, anchor.va)
                 if _STRICT_BINDINGS.get():
                     raise BindingConflictError(message, module=existing.module, va=anchor.va)
@@ -1740,7 +1748,7 @@ def source_bindings(
                         stored, anchor.name, filepath, metadata_dir, conflict_root
                     ):
                         continue
-                raise ValueError(
+                raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor conflicts with the "
                     f"stored source binding {stored['file']!r}"
                 )
@@ -1899,6 +1907,7 @@ __all__ = [
     "SYMBOL_KINDS",
     "BindingConflictError",
     "SourceBinding",
+    "SourceRefusal",
     "address_pairs",
     "binding_conflicts",
     "derive_c_symbol",

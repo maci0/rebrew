@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from rebrew.library.vendor import VendorError as VendorError
     from rebrew.matcher.scoring import SimilarityUnavailable as SimilarityUnavailable
     from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
+    from rebrew.metadata.bindings import SourceRefusal as SourceRefusal
     from rebrew.metadata.functions import LibraryOverrideError as LibraryOverrideError
     from rebrew.metadata.model import MetadataValidationError as MetadataValidationError
     from rebrew.metadata.replication import MetadataConflictError as MetadataConflictError
@@ -267,6 +268,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "WorkerAddressCommentPatternError": ("rebrew.errors", "WorkerAddressCommentPatternError"),
     "CapstoneUnavailable": ("rebrew.binary.analysis", "CapstoneUnavailable"),
     "BindingConflictError": ("rebrew.metadata.bindings", "BindingConflictError"),
+    "SourceRefusal": ("rebrew.metadata.bindings", "SourceRefusal"),
     "CatalogScanError": ("rebrew.compare.coff_reloc", "CatalogScanError"),
     "ComponentError": ("rebrew.app.plugin", "ComponentError"),
     "CompareResultError": ("rebrew.compiler.compile", "CompareResultError"),
@@ -421,6 +423,7 @@ __all__ = [
     "SecurityScanUnavailable",
     "SignatureFileError",
     "SimilarityUnavailable",
+    "SourceRefusal",
     "Tc16Error",
     "ToolchainError",
     "ToolchainErrorKind",

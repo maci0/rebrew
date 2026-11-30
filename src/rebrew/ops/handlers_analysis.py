@@ -2083,6 +2083,14 @@ def project_report(
     if snapshots is None:
         view = load_project_coverage(root, refresh=True)
         failures = {name for name in view.failures if only is None or name == only}
+        if failures and failures <= view.refused:
+            # Each failed target's source can be corrected by the person: say which file and line.
+            reasons = "; ".join(view.failures[name] for name in sorted(failures))
+            raise invalid_request(
+                bounded(
+                    f"a source cannot be read for coverage: {without_host_paths(reasons, [root])}"
+                )
+            )
         if failures:
             raise OpsError(f"coverage failed for targets: {', '.join(sorted(failures))}")
         coverage = dict(view.snapshots)

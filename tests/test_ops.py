@@ -1566,6 +1566,23 @@ class TestProjectOps:
         reply = _call(config, "rebrew.security_scan", request)
         assert (reply["files_scanned"], reply["count"]) == (2, 0)
 
+    def test_a_source_the_person_can_correct_refuses_coverage_with_its_file(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        config, project = _project_copy(world, "note-comment")
+        source = min(project.glob("src/**/*.c"))
+        source.write_text(
+            "/* NOTE: kept for the parser */\n" + source.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        refusal = _refusal(
+            config, "rebrew.import-project", json.dumps({"project_dir": str(project)}).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        relative = source.relative_to(project).as_posix()
+        assert f"{relative}:1: NOTE is not a source field" in refusal["detail"]
+        assert str(project) not in refusal["detail"]
+
     def test_import_project_live(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         reply = _call(config, "rebrew.import-project", {"project_dir": str(project)})
