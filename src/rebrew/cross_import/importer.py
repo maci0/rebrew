@@ -1040,21 +1040,6 @@ def import_function(
         cflags=cflags,
     )
     encoded = rewritten.encode(dst_encoding)
-    backup: Path | None = None
-    if replaced is not None:
-        from rebrew.utils import SOURCE_BACKUP_DIRNAME, source_backup
-
-        # Kept after the transaction: it restores only in process, and a matched copy still
-        # replaces the person's own source.
-        with source_backup(
-            dst_path,
-            replaced,
-            dst_encoding,
-            Path(cfg_dst.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
-            label="cross-import",
-            keep=True,
-        ) as backup:
-            pass
     published = False
     try:
         dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1087,8 +1072,6 @@ def import_function(
             if replaced is not None and not result.matched:
                 raise _FailedReplacement(result)
             message = result.message
-            if backup is not None:
-                message = f"{message} (replaced source kept at {rel_display_path(backup, Path(cfg_dst.root))})"
             if (
                 require_resolved
                 and result.matched
@@ -1097,6 +1080,23 @@ def import_function(
                 raise _UnresolvedImport(
                     result.message, result.status, result.relocation_bindings or []
                 )
+            if replaced is not None:
+                from rebrew.utils import SOURCE_BACKUP_DIRNAME, source_backup
+
+                # Taken once the copy is kept, so a rollback leaves no pre-image; until the
+                # transaction ends it holds the original staged aside.
+                with source_backup(
+                    dst_path,
+                    replaced,
+                    dst_encoding,
+                    Path(cfg_dst.root) / ".rebrew" / SOURCE_BACKUP_DIRNAME,
+                    label="cross-import",
+                    keep=True,
+                ) as backup:
+                    pass
+                if backup is not None:
+                    kept_at = rel_display_path(backup, Path(cfg_dst.root))
+                    message = f"{message} (replaced source kept at {kept_at})"
             if result.matched:
                 record_function_identity(
                     cfg_dst.metadata_dir,

@@ -887,6 +887,8 @@ class TestImportMechanics:
         assert (cfg_dst.reversed_dir / "f1.c").read_bytes() == source_before
         assert metadata.read_bytes() == before
         assert applied == []
+        # Nothing was replaced, so no pre-image is kept either.
+        assert not (tmp_path / ".rebrew" / "source-backups").exists()
 
     @pytest.mark.parametrize("existing_destination", [True, False])
     def test_copy_restores_destination_if_verification_raises(
