@@ -90,12 +90,6 @@ from rebrew.config.constants import (
     DECOMPME_API_ENV as DECOMPME_API_ENV,
 )
 from rebrew.config.constants import (
-    DECOMPME_UPLOADS_PATH_ENV as DECOMPME_UPLOADS_PATH_ENV,
-)
-from rebrew.config.constants import (
-    DECOMPME_UPLOADS_SCOPE_ENV as DECOMPME_UPLOADS_SCOPE_ENV,
-)
-from rebrew.config.constants import (
     DEFAULT_ADDRESS_COMMENT_REGEX as DEFAULT_ADDRESS_COMMENT_REGEX,
 )
 from rebrew.config.constants import (
@@ -543,8 +537,6 @@ __all__ = [
     "ALLOW_PRIVATE_DOWNLOAD_ENV",
     "ARCH_PRESETS",
     "DECOMPME_API_ENV",
-    "DECOMPME_UPLOADS_PATH_ENV",
-    "DECOMPME_UPLOADS_SCOPE_ENV",
     "DEFAULT_ADDRESS_COMMENTS",
     "DEFAULT_ADDRESS_COMMENT_REGEX",
     "DEFAULT_COMPILE_TIMEOUT",

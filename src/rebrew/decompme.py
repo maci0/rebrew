@@ -68,8 +68,6 @@ from rebrew.cli import (
 from rebrew.errors import RebrewError
 lazy from rebrew.config import (
     DECOMPME_API_ENV,
-    DECOMPME_UPLOADS_PATH_ENV,
-    DECOMPME_UPLOADS_SCOPE_ENV,
     validate_http_url,
 )
 lazy from rebrew.metadata.locking import file_transaction
@@ -529,12 +527,11 @@ def _uploads_transaction(root: Path) -> Iterator[None]:
         yield
 
 
-def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str:
+def scratch_digest(payload: dict[str, Any], api: str) -> str:
     """Content digest of a scratch payload, the ledger's idempotency key.
 
     Hashes the API URL, form field names and values, and attachment keys,
-    filenames and bytes. The ledger scope separates projects and users
-    without changing the request.
+    filenames and bytes.
 
     ``surrogateescape`` on the text fields, as everywhere else a path or a
     name off disk is hashed (``rebrew.compiler.cache``,
@@ -543,9 +540,6 @@ def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str
     idempotency check.
     """
     h = hashlib.sha256()
-    if scope:
-        h.update(scope.encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
     h.update(api.encode("utf-8"))
     for key in sorted(payload.get("data", {})):
         h.update(key.encode("utf-8"))
@@ -565,8 +559,7 @@ def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str
 
 
 def _uploads_path(root: Path) -> Path:
-    override = os.environ.get(DECOMPME_UPLOADS_PATH_ENV, "").strip()
-    return Path(override) if override else root / _UPLOADS_REL_PATH
+    return root / _UPLOADS_REL_PATH
 
 
 def read_uploads(root: Path) -> dict[str, dict[str, str]]:
@@ -995,11 +988,7 @@ def main(
         error_exit(str(exc), json_mode=json_output)
 
     root = Path(getattr(cfg, "root", ".") or ".")
-    digest = scratch_digest(
-        payload,
-        api,
-        scope=os.environ.get(DECOMPME_UPLOADS_SCOPE_ENV, ""),
-    )
+    digest = scratch_digest(payload, api)
     # Hold the ledger lock across check-upload-record: ``record_upload``
     # locks only its own write, so without this a concurrent duplicate
     # (double-click, two terminals, a retried worker) passes the
