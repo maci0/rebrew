@@ -5,10 +5,25 @@ r2, rizin, or function_structure.json) and :class:`GhidraDataLabel` for data
 labels exported from Ghidra.
 """
 
+import re
 from dataclasses import dataclass
 lazy from typing import Any
 
 lazy from rebrew.utils import try_parse_int
+
+#: Longest function name an inventory keeps: MSVC truncates decorated names at
+#: 4,096 characters, and Ghidra refuses symbol names over 2,000.
+MAX_FUNCTION_NAME_CHARS = 4096
+_LINE_BREAK_OR_CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def function_name_problem(name: str) -> str | None:
+    """Why *name* cannot be a function name, or ``None`` when it can."""
+    if len(name) > MAX_FUNCTION_NAME_CHARS:
+        return f"longer than {MAX_FUNCTION_NAME_CHARS} characters"
+    if _LINE_BREAK_OR_CONTROL_RE.search(name):
+        return "with a control character or line break"
+    return None
 
 
 def _coerce_str(value: Any) -> str:

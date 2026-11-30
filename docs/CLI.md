@@ -7388,7 +7388,10 @@ Op details the contract leaves open:
   one target whose binary inside the archive hashes to `sha256` is imported;
   it may not set `raw_link`. No compiler table may set `command`, `runner`,
   `execution_backend` or `recompile_url`, and metadata must be TOML. The
-  function and data records of other modules are dropped (`intake.dropped_records`
+  target's function inventory must be valid JSON whose names are at most 4096
+  characters with no control character or line break; the refusal counts the
+  names by reason. (Reading an inventory elsewhere empties such names and
+  warns with the same counts.) The function and data records of other modules are dropped (`intake.dropped_records`
   counts them), the metadata moves to SQLite, and the project is captured as an
   analysis is, with every source file the report names (a library row's
   reference source outside the reversed directory included) captured as a

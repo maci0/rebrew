@@ -614,6 +614,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "c_syntax.name_decomp",
             "c_syntax.parser",
             "c_syntax.struct_recover",
+            "catalog.loaders",
             "call_progress",
             "cli",
             "compare.instruction_diff",

@@ -2970,6 +2970,11 @@ class TestReconstructionOps:
             if signature == unread:
                 assert "int a" not in source and len(source) < 4096, (name, source[:400])
                 assert f"tail call to {name}, whose decoration exceeds 65543" in source, source
+        # The inventory loader drops a name with a line break, so the callee is unresolved.
+        entries[1]["name"] = "g\n@8"
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        source = _call(config, "rebrew.skeleton", {**request, "sha256": sha256})["source"]
+        assert unread in source and "ends in a tail call — write the body" in source, source
 
     def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
@@ -5356,6 +5361,31 @@ class TestImportArchive:
         )
         assert base64.b64decode(captured_config) == (installed / "rebrew-project.toml").read_bytes()
         assert _call(config, "rebrew.call_references", {"project_dir": str(installed)}) == expected
+
+    def test_refuses_inventory_names_that_are_not_names(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        from rebrew.config import inventory_path_for, load_config
+
+        config, filestore, project = analysed_project
+        cfg = load_config(project)
+        inventory = inventory_path_for(cfg.reversed_dir, cfg)
+        entries = json.loads(inventory.read_text(encoding="utf-8"))
+        entries[0]["name"] = "f" * 4097
+        entries[1]["name"] = "f\u2028"
+        entries.append({"va": entries[1]["va"], "size": 1, "name": "g\x01", "tool_name": "h\n"})
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert reply["detail"] == (
+            "the archive's function inventory has names that are not function names: "
+            "1 name longer than 4096 characters, 3 names with a control character or line break"
+        )
+        # Twelve printable characters are a name; the skeleton reads no count from its @N.
+        entries = [{**entry, "name": "f@4000000000"} for entry in entries[:2]]
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
 
     def test_import_preserves_source_with_nested_declspecs(
         self, analysed_project: tuple[WorkerConfig, Path, Path]

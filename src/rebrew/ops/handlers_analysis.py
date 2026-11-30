@@ -1702,8 +1702,10 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     """
     import tomlkit
 
+    from rebrew.catalog.loaders import name_problem_counts, read_function_structure
     from rebrew.config import (
         check_project_address_comment_patterns,
+        inventory_path_for,
         load_config,
         target_module,
     )
@@ -1751,6 +1753,17 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
             confined_snapshot_config(cfg, root)
         except OpsError as exc:
             raise import_refused(str(exc)) from None
+        try:
+            _entries, dropped_names = read_function_structure(
+                inventory_path_for(cfg.reversed_dir, cfg)
+            )
+        except ValueError:
+            raise import_refused("the archive's function inventory is not valid") from None
+        if dropped_names:
+            raise import_refused(
+                "the archive's function inventory has names that are not function names: "
+                + name_problem_counts(dropped_names)
+            )
         if not metadata_store(root / "rebrew-functions.toml").exists():
             raise import_refused("the archive has no rebrew-functions.toml function metadata")
         if project_table(raw).get("default_target") != target:
