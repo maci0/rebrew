@@ -4,6 +4,7 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
+from bin_util import DOS_CODE_BYTES, DOS_LIB_FUNC, DOS_LIB_FUNC_OFFSET, make_linked_dos_program
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
@@ -184,6 +185,26 @@ class TestFlirtCli:
         else:
             assert data["ambiguous_matches"] == []
         assert comparisons < len(labels) * 4
+
+
+class TestDosProgram:
+    def test_finds_an_unaligned_function_and_skips_the_data_segment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["matches"] == [
+            {
+                "va": f"0x{DOS_LIB_FUNC_OFFSET:08x}",
+                "size": len(DOS_LIB_FUNC),
+                "names": ["_libfunc"],
+            }
+        ]
+        assert data["text_size"] == DOS_CODE_BYTES
 
 
 class TestFlirtSigsDirEnv:

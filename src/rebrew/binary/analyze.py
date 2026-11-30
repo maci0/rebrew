@@ -381,7 +381,12 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import ARCH_FAMILIES, load_signatures_for, match_text
+    from rebrew.library.flirt import (
+        ARCH_FAMILIES,
+        code_regions,
+        load_signatures_for,
+        match_text,
+    )
 
     try:
         info = load_binary(cfg.target_binary)
@@ -393,22 +398,22 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         if not sigs:
             return None
         matcher = flirt.compile(sigs)
-        text_sec = info.sections.get(".text") or info.sections.get("__text")
-        if text_sec is None:
+        regions = code_regions(info)
+        if not regions:
             return None
-        code_data = info.data[text_sec.file_offset : text_sec.file_offset + text_sec.raw_size]
         matches: list[dict[str, Any]] = []
         names_seen: set[str] = set()
-        for m in match_text(
-            matcher,
-            code_data,
-            text_sec.va,
-            arch=getattr(info, "arch", ""),
-            endian=getattr(info, "endian", ""),
-        ):
-            if m["name"] not in names_seen:
-                names_seen.add(m["name"])
-                matches.append({"va": f"0x{m['va']:08x}", "size": m["size"], "name": m["name"]})
+        for base_va, code_data, _name in regions:
+            for m in match_text(
+                matcher,
+                code_data,
+                base_va,
+                arch=getattr(info, "arch", ""),
+                endian=getattr(info, "endian", ""),
+            ):
+                if m["name"] not in names_seen:
+                    names_seen.add(m["name"])
+                    matches.append({"va": f"0x{m['va']:08x}", "size": m["size"], "name": m["name"]})
         return {"signature_count": len(sigs), "matches": matches}
     except Exception as exc:
         warnings.warn(f"FLIRT section skipped: {exc}", stacklevel=2)

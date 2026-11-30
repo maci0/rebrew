@@ -1787,3 +1787,71 @@ def _load_mz(path: Path) -> BinaryInfo:
         )
     }
     return info
+
+
+#: Opcodes of a far call (``9A``) and a far jump (``EA``): a relocated segment
+#: word three bytes after one names a frame that holds code.
+_FAR_TRANSFER_OPCODES = frozenset({0x9A, 0xEA})
+
+#: Spans of one MZ image the NE segment probe may examine.  One probe decodes
+#: at most ``PROBE_MAX_CANDIDATES * PROBE_DECODE_INSTRUCTIONS`` instructions
+#: (about 10 ms of CPU); a crafted 1 MB image of 640 spans took 6.7 s.  A real
+#: program needs few probes: a far call proves most code spans without one.
+MZ_PROBED_SPANS_MAX = 64
+
+
+def mz_code_spans(info: BinaryInfo) -> list[tuple[int, int]]:
+    """``(start, end)`` VA spans of a plain DOS MZ image that hold code, in load order.
+
+    An MZ header does not say where code ends.  Its relocation table names
+    every word that holds a segment frame, so the frames named, with frame 0
+    and the header's CS and SS, split the load module into segment spans.  A
+    span is code when it holds the entry point, when a far call or far jump
+    names its frame, or when the NE segment probe finds code in it; the SS
+    span counts only by the first two, and only the first
+    :data:`MZ_PROBED_SPANS_MAX` other spans are probed.  Anything else (data,
+    the stack, code reached only through a far pointer the probe misses or
+    does not reach) is not code here.
+    Segments that share a frame (a group) are one span; adjacent code spans
+    are merged.
+    """
+    from rebrew.formats.ne_loader import probe_is_code
+
+    data = info.data
+    module = int.from_bytes(data[0x08:0x0A], "little") * 16
+    count = int.from_bytes(data[0x06:0x08], "little")
+    table = int.from_bytes(data[0x18:0x1A], "little")
+    ss = int.from_bytes(data[0x0E:0x10], "little")
+    cs = int.from_bytes(data[0x16:0x18], "little")
+    base = info.text_raw_offset
+    end = base + info.text_size
+    frames = {0, cs, ss}
+    called = {cs}
+    for entry in range(table, min(table + 4 * count, len(data) - 3), 4):
+        offset = int.from_bytes(data[entry : entry + 2], "little")
+        segment = int.from_bytes(data[entry + 2 : entry + 4], "little")
+        at = module + segment * 16 + offset
+        if at + 2 > end:
+            continue
+        frame = int.from_bytes(data[at : at + 2], "little")
+        frames.add(frame)
+        if at - 3 >= module and data[at - 3] in _FAR_TRANSFER_OPCODES:
+            called.add(frame)
+    starts = sorted(frame for frame in frames if module + frame * 16 < end)
+    if not starts:
+        return []
+    spans: list[tuple[int, int]] = []
+    probes = 0
+    for frame, following in zip(starts, [*starts[1:], None], strict=True):
+        start = max(module + frame * 16, base)
+        stop = end if following is None else module + following * 16
+        if stop <= start:
+            continue
+        probe = frame != ss and frame not in called and probes < MZ_PROBED_SPANS_MAX
+        probes += probe
+        if frame in called or (probe and probe_is_code(data, start, stop - start)):
+            if spans and spans[-1][1] == start - base:
+                spans[-1] = (spans[-1][0], stop - base)
+            else:
+                spans.append((start - base, stop - base))
+    return spans

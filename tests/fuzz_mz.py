@@ -27,6 +27,7 @@ from rebrew.formats.binary_loader import (
     extract_bytes_at_va,
     is_mz,
     load_binary,
+    mz_code_spans,
     parse_mz_header,
 )
 
@@ -77,6 +78,10 @@ def TestOneInput(data: bytes) -> None:
             assert extract_bytes_at_va(info, 0, probe_len, trim_padding=False) == probe
             again = parse_mz_header(path)
             assert again == header
+        previous = -1
+        for start, end in mz_code_spans(info):
+            assert previous < start < end <= info.text_size
+            previous = end
     finally:
         os.unlink(name)
 

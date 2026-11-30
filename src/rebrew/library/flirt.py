@@ -499,10 +499,14 @@ def _capstone_for_arch(arch: str, endian: str = "") -> tuple[int, int]:
     return capstone_config_for(info)
 
 
-#: Probe stride per arch: RISC functions start on an instruction boundary
-#: (4 bytes; SH2 instructions are 2), so a 16-byte stride would miss most of
-#: them.  x86 keeps the historical 16.
+#: Probe stride per arch: a function's start alignment.  RISC functions start
+#: on an instruction boundary (4 bytes; SH2 instructions are 2).  16-bit x86
+#: compilers align a library member's segment to a byte or a word and pack
+#: its functions without padding (39 of 198 library starts in an MSC 6.0
+#: program are odd), so every byte is probed.  32- and 64-bit x86 keep 16, the
+#: section alignment of the COFF objects their libraries ship.
 _ARCH_STRIDE: dict[str, int] = {
+    "x86_16": 1,
     "mips32": 4,
     "mips64": 4,
     "arm32": 4,
@@ -609,6 +613,44 @@ def _names_at_start(hits: list[Any]) -> list[str]:
             if label and offset == 0:
                 names.setdefault(label)
     return list(names)
+
+
+def code_regions(info: Any) -> list[tuple[int, bytes, str]]:
+    """``(va, bytes, name)`` of each region a signature scan probes, in address order.
+
+    The sections the loader marks code: PE, ELF and Mach-O flags, NE segments
+    its probe calls code.  A plain MZ image is one pseudo section, the whole
+    load module, so its code comes from
+    :func:`rebrew.formats.binary_loader.mz_code_spans`.  Without either,
+    ``.text`` or ``__text``; empty when there is none.
+    """
+    from rebrew.formats.binary_loader import mz_code_spans
+
+    if getattr(info, "format", "") == "mz":
+        text = info.sections[".text"]
+        return [
+            (
+                text.va + start,
+                info.data[text.file_offset + start : text.file_offset + end],
+                f"code 0x{text.va + start:x}..0x{text.va + end:x}",
+            )
+            for start, end in mz_code_spans(info)
+        ]
+    regions: list[tuple[int, bytes, str]] = []
+    for name, sec in info.sections.items():
+        if not getattr(sec, "is_code", False):
+            continue
+        end = min(sec.file_offset + sec.raw_size, len(info.data))
+        if end > sec.file_offset:
+            regions.append((sec.va, info.data[sec.file_offset : end], name))
+    if not regions:
+        for name in (".text", "__text"):
+            if name in info.sections:
+                sec = info.sections[name]
+                end = min(sec.file_offset + sec.raw_size, len(info.data))
+                regions.append((sec.va, info.data[sec.file_offset : end], name))
+                break
+    return sorted(regions, key=lambda region: region[0])
 
 
 def iter_match_offsets(code_size: int, *, stride: int = 16, min_window: int = 32) -> range:
@@ -743,38 +785,18 @@ def main(
 
     # 3. Extract function bytes from the binary
 
-    # Find the code section: PE/ELF/Mach-O name it .text/__text, but a 16-bit
-    # NE or MZ image has only numbered segments, and the largest one holds the
-    # code in practice (SEG1 of a NE executable; the MZ loader emits a single
-    # pseudo code section).
-    # Every executable section, not only `.text`.  Linkers with
-    # -ffunction-sections put the code in `.text.<name>` and leave `.text`
-    # itself nearly empty: U-Boot's own `.text` is 376 bytes out of 489 KB of
-    # code, so a `.text`-only scan finds 2 of its functions instead of 712.
-    # `is_code` is set by the ELF loader; formats that do not set it fall back
-    # to the single-section heuristic below.
-    regions: list[tuple[int, bytes, str]] = []
-    for sec_name, sec in info.sections.items():
-        if not getattr(sec, "is_code", False):
-            continue
-        end = min(sec.file_offset + sec.raw_size, len(info.data))
-        if end > sec.file_offset:
-            regions.append((sec.va, info.data[sec.file_offset : end], sec_name))
-    regions.sort(key=lambda region: region[0])
-
+    # Every code section, not only `.text`: linkers with -ffunction-sections
+    # leave `.text` itself nearly empty (U-Boot's is 376 bytes of 489 KB).
+    regions = code_regions(info)
     if not regions:
-        text_name = ".text" if ".text" in info.sections else "__text"
-        if text_name not in info.sections:
-            if getattr(info, "arch", "") == "x86_16" and info.sections:
-                text_name = max(info.sections, key=lambda n: info.sections[n].raw_size)
-                console.print(f"16-bit image: scanning largest segment {text_name}")
-            else:
-                error_exit("Could not find .text section", json_mode=json_output)
-        text_sec = info.sections[text_name]
-        end = min(text_sec.file_offset + text_sec.raw_size, len(info.data))
-        regions = [(text_sec.va, info.data[text_sec.file_offset : end], text_name)]
+        error_exit("Could not find .text section", json_mode=json_output)
 
     total_code = sum(len(data) for _va, data, _name in regions)
+    if getattr(info, "format", "") == "mz" and total_code < info.sections[".text"].raw_size:
+        console.print(
+            f"MZ image: scanning {total_code} of {info.sections['.text'].raw_size} load-module "
+            "bytes; the rest is not proven code"
+        )
     sig_count = len(sigs)
     if len(regions) == 1:
         console.print(

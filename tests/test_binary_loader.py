@@ -925,6 +925,28 @@ def test_mz_code_size_clamped_to_truncated_file(tmp_path: Path) -> None:
     assert h["code_offset"] + h["code_size"] == 600
 
 
+def test_mz_code_spans_probe_a_bounded_number_of_spans(tmp_path: Path) -> None:
+    """Spans named only by a relocation are probed up to ``MZ_PROBED_SPANS_MAX``;
+    later ones are not counted as code, however code-like."""
+    from bin_util import make_mz
+
+    from rebrew.formats.binary_loader import MZ_PROBED_SPANS_MAX, load_binary, mz_code_spans
+
+    entry_span, span = 0x400, 0x40
+    count = MZ_PROBED_SPANS_MAX + 2
+    image = bytearray(b"\x90" * entry_span)
+    relocations = []
+    for i in range(count):
+        word = 0x100 + 2 * i
+        image[word : word + 2] = ((entry_span + i * span) // 16).to_bytes(2, "little")
+        relocations.append((0, word))
+        image += b"\x55\x8b\xec\x33\xc0\x5d\xc3".ljust(span, b"\x90")  # push bp ... ret
+    exe = tmp_path / "many.exe"
+    exe.write_bytes(make_mz(bytes(image), relocations))
+
+    assert mz_code_spans(load_binary(exe)) == [(0, entry_span + MZ_PROBED_SPANS_MAX * span)]
+
+
 # -------------------------------------------------------------------------
 # LIEF logger silencing
 # -------------------------------------------------------------------------

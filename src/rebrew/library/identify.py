@@ -438,14 +438,11 @@ def _flirt_candidates(
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import match_text
+    from rebrew.library.flirt import code_regions, match_text
 
     try:
         info = load_binary(cfg.target_binary)
-        text_sec = info.sections.get(".text") or info.sections.get("__text")
-        if text_sec is None:
-            return []
-        code_data = info.data[text_sec.file_offset : text_sec.file_offset + text_sec.raw_size]
+        regions = code_regions(info)
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
         return []
@@ -469,22 +466,23 @@ def _flirt_candidates(
                 f"[yellow]warning:[/yellow] uncompileable signature {sig_file.name}: {exc}"
             )
             continue
-        for m in match_text(
-            matcher,
-            code_data,
-            text_sec.va,
-            arch=getattr(info, "arch", ""),
-            endian=getattr(info, "endian", ""),
-        ):
-            out.append(
-                LibCandidate(
-                    va=m["va"],
-                    name=m["name"],
-                    module=infer_module(m["name"], file_module),
-                    kind="flirt",
-                    confidence=0.5,
+        for base_va, code_data, _name in regions:
+            for m in match_text(
+                matcher,
+                code_data,
+                base_va,
+                arch=getattr(info, "arch", ""),
+                endian=getattr(info, "endian", ""),
+            ):
+                out.append(
+                    LibCandidate(
+                        va=m["va"],
+                        name=m["name"],
+                        module=infer_module(m["name"], file_module),
+                        kind="flirt",
+                        confidence=0.5,
+                    )
                 )
-            )
     return out
 
 

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from bin_util import DOS_LIB_FUNC_OFFSET, make_linked_dos_program
 from cli_json import cli_payload
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -387,6 +388,14 @@ class TestCrtSourceRef:
         )
         cands = il._crt_candidates(cfg)
         assert [c.source_ref for c in cands] == ["crt/malloc.c:42"]
+
+
+class TestDosProgram:
+    def test_flirt_names_the_function_and_not_its_copy_in_data(self, tmp_path: Path) -> None:
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        found = [(c.va, c.name, c.kind) for c in collect_candidates(cfg)]
+        assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc", "flirt")]
 
 
 class TestIdentifyLibraryCli:
