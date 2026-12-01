@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.98.0] - 2026-12-01
+
 ### Changed
 
 - **Breaking:** The Go `rebrew-jobs` service moved to Relumea. The Core source distribution no longer includes `services/jobs`, and `make jobs-build` and `make jobs-check` now run from the service repository. Core retains the CLI and managed-compile worker transport.
