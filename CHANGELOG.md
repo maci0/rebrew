@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Performance
+
+- Sanitize the coverage dashboard bootstrap JSON once before encoding it.
+
 ## [6.95.0] - 2026-11-30
 
 ### Changed

@@ -728,6 +728,14 @@ class Dashboard:
         dedicated endpoints after the first paint.  The nested reads share one
         pinned snapshot.
         """
+        payload = self._bootstrap_payload()
+        if payload["target"] is not None:
+            # Convert the immutable summary mapping for direct JSON callers.
+            payload = _scrub_invisible(payload)
+        return payload
+
+    def _bootstrap_payload(self) -> dict[str, Any]:
+        """Build the bootstrap payload before response sanitization."""
         with self._snapshot_scope():
             targets = self.targets()
             payload: dict[str, Any] = {
@@ -750,15 +758,7 @@ class Dashboard:
             payload["summary"] = self._summary_lookup(target)
             if payload["summary"] is not None:
                 payload["functions"] = self.functions(target, limit=_BOOTSTRAP_FUNCTION_LIMIT)
-            # Scrubbed on the way out of this method, not only on the wire: the
-            # summary carries the snapshot's frozen ``MappingProxyType``, which
-            # ``json.dumps`` refuses, and this is a public payload builder rather
-            # than a private step.  ``_json`` scrubs again, which is idempotent
-            # and therefore the same bytes.  Annotated rather than returned
-            # straight through: ``_scrub_invisible`` answers ``Any``, and this
-            # method's promise is the payload shape.
-            scrubbed: dict[str, Any] = _scrub_invisible(payload)
-            return scrubbed
+            return payload
 
     def _summary_lookup(self, target: str) -> dict[str, Any] | None:
         """Return the target summary, or None if there is no readable snapshot.
@@ -1028,7 +1028,7 @@ class Dashboard:
         if parsed.path == _FAVICON_PATH:
             return 200, "image/svg+xml", _FAVICON_SVG
         if parsed.path == "/api/bootstrap":
-            return self._json(200, self.bootstrap())
+            return self._json(200, self._bootstrap_payload())
         if parsed.path == "/api/health":
             # Liveness plus one real read of the coverage documents: a process
             # whose db/ has been moved, emptied, or filled with unreadable

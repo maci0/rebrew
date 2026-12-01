@@ -5267,6 +5267,27 @@ class TestInvisibleControlScrub:
         assert not _BIDI_FORMAT_CHARS.intersection(body)
         assert json.loads(body)["functions"]
 
+    def test_bootstrap_scrubs_once(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(dashboard, "failures", lambda: {"bad\u202e": "un\u200breadable"})
+        direct = dashboard.bootstrap()
+        scrub = dashboard_module._scrub_invisible
+        passes = 0
+
+        def count_bootstrap(value: Any) -> Any:
+            nonlocal passes
+            if isinstance(value, dict) and "summary" in value and "targets" in value:
+                passes += 1
+            return scrub(value)
+
+        monkeypatch.setattr(dashboard_module, "_scrub_invisible", count_bootstrap)
+        status, _, body = dashboard.handle("GET", "/api/bootstrap", {})
+        assert status == 200
+        assert passes == 1
+        assert body == json.dumps(direct, separators=(",", ":"))
+        assert direct["failures"] == {"bad": "unreadable"}
+
 
 _SPEC = Path(__file__).resolve().parents[1] / "docs" / "dashboard-api.yaml"
 
