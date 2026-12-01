@@ -41,6 +41,19 @@ def test_every_rebrew_module_imports() -> None:
     assert failures == []
 
 
+def _drain(lines: queue.Queue[str], seen: list[str]) -> str:
+    """Everything the server printed, the lines still arriving included."""
+    while True:
+        try:
+            seen.append(lines.get(timeout=DRAIN_SECONDS))
+        except queue.Empty:
+            return "".join(seen)
+
+
+#: Seconds without a new line of the server's output before it is taken as all said.
+DRAIN_SECONDS = 5
+
+
 def _post(port: int, op: str, body: dict[str, object]) -> tuple[int, dict[str, object]]:
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
     try:
@@ -81,7 +94,12 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
     lines: queue.Queue[str] = queue.Queue()
     assert server.stdout is not None
     stdout = server.stdout
-    threading.Thread(target=lambda: [lines.put(line) for line in stdout], daemon=True).start()
+
+    def read() -> None:
+        for line in stdout:
+            lines.put(line)
+
+    threading.Thread(target=read, daemon=True).start()
     try:
         seen: list[str] = []
         port = 0
@@ -107,6 +125,9 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
             "rebrew.rename_identifier",
             {"source": "int f(void) { return 0; }\n", "renames": [{"old": "f", "new": "g"}]},
         )
+        if status != (200 if supervise.supervision_available() else 501):
+            # The worker's own log names the cause: a child's traceback, the refused step.
+            raise AssertionError(f"{status} {reply}\nserve said:\n{_drain(lines, seen)}")
         if supervise.supervision_available():
             assert status == 200, reply
             assert "int g(void)" in str(reply["source"])
