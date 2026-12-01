@@ -1917,6 +1917,35 @@ class TestProtectedSpans:
         assert 'puts("foo")' in out
         assert "#define foo(x)" in out
 
+    def test_a_macro_body_is_parsed_once_for_all_its_occurrences(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An X-macro body holding a name many times was parsed again for each occurrence."""
+        from rebrew.source import c_rename
+        from rebrew.source.c_rename import ParsedSource, occurrences
+
+        uses = 200
+        body = " + ".join(["foo"] * uses) + " + p->foo + q. \t foo + 'foo' /* foo */"
+        src = ParsedSource.parse(f"#define TABLE {body}\nint foo;\n")
+        parses = [0]
+        real_parse = c_rename.parse_c_source
+
+        def counted(text: str) -> Any:
+            parses[0] += 1
+            return real_parse(text)
+
+        monkeypatch.setattr(c_rename, "parse_c_source", counted)
+        roles = [o.role for o in occurrences(src, "foo")]
+        assert roles == [
+            *["macro"] * uses,
+            "macro_member",
+            "macro_member",
+            "literal",
+            "comment",
+            "ident",
+        ]
+        assert parses[0] == 1
+
     def test_word_boundary_is_unicode(self) -> None:
         """A non-ASCII letter is part of the word: ``éfoo`` is not ``foo``."""
         from rebrew.source.c_rename import ParsedSource, occurrences

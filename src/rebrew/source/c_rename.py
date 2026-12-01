@@ -78,7 +78,8 @@ _DECLARATOR_WRAPPERS = frozenset(
 _DECLARATION_OWNERS = frozenset(
     {"declaration", "parameter_declaration", "function_definition", "type_definition"}
 )
-_MEMBER_ACCESS_RE = re.compile(rb"(?:->|\.)\s*$")
+#: The bytes ``\s`` matches in a bytes pattern.
+_WHITESPACE = b" \t\n\r\f\v"
 _NAMED_MEMBER_ACCESS_RE = re.compile(rb"([A-Za-z_][A-Za-z0-9_]*)\s*(?:->|\.)\s*$")
 _WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
 #: Bounded so a long-lived process that renames many names cannot grow the
@@ -118,6 +119,11 @@ class ParsedSource:
     #: Byte offset of every line start, built once so a rename over a large
     #: file bisects per occurrence instead of rescanning from byte zero.
     _line_starts: list[int] = field(init=False, repr=False, compare=False)
+    #: Each macro body's comment and literal ranges (:func:`_opaque_spans`), by the body's byte
+    #: range: a body holding a name many times (an X-macro table) is parsed once per rename.
+    _macro_bodies: dict[tuple[int, int], tuple[_Spans, _Spans]] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         starts = [0]
@@ -158,6 +164,40 @@ def _is_field(parent: Any, field_name: str, node: Any) -> bool:
     return child is not None and child.start_byte == node.start_byte and child.type == node.type
 
 
+#: Sorted, disjoint ``(start, end)`` byte ranges.
+type _Spans = list[tuple[int, int]]
+
+
+def _opaque_spans(body: bytes) -> tuple[_Spans, _Spans]:
+    """A macro body's comments and its outermost literals, parsed as C, in byte order.
+
+    An occurrence's nearest comment-or-literal ancestor is a comment exactly when a comment
+    contains it (a comment is a leaf, so nothing nests inside it), else a literal exactly when
+    an outermost literal does.  Looked up per occurrence instead of walking its ancestors, which
+    an expression chain makes one level per operator.
+    """
+    tree, _ = parse_c_source(mask_msvc_syntax(body.decode("utf-8", errors="surrogateescape")))
+    comments: _Spans = []
+    literals: _Spans = []
+    stack: list[tuple[Any, bool]] = [(tree.root_node, False)]
+    while stack:
+        node, in_literal = stack.pop()
+        if node.type == "comment":
+            comments.append((node.start_byte, node.end_byte))
+            continue
+        literal = node.type in _LITERAL_TYPES
+        if literal and not in_literal:
+            literals.append((node.start_byte, node.end_byte))
+        stack.extend((child, in_literal or literal) for child in reversed(node.children))
+    return comments, literals
+
+
+def _within(spans: _Spans, start: int, end: int) -> bool:
+    """True when one of *spans* contains ``[start, end)``."""
+    at = bisect.bisect_right(spans, start, key=lambda span: span[0]) - 1
+    return at >= 0 and spans[at][1] >= end
+
+
 def _macro_role(src: ParsedSource, arg: Any, start: int, end: int, name: str) -> str:
     """Role of an occurrence inside a ``preproc_arg`` (raw macro body text)."""
     definition = arg.parent
@@ -168,15 +208,21 @@ def _macro_role(src: ParsedSource, arg: Any, start: int, end: int, name: str) ->
         ):
             return ROLE_MACRO_PARAM
     body = src.data[arg.start_byte : arg.end_byte]
-    sub = ParsedSource.parse(body.decode("utf-8", errors="surrogateescape"))
+    key = (arg.start_byte, arg.end_byte)
+    if key not in src._macro_bodies:
+        src._macro_bodies[key] = _opaque_spans(body)
+    comments, literals = src._macro_bodies[key]
     rel_start, rel_end = start - arg.start_byte, end - arg.start_byte
-    node = sub.tree.root_node.descendant_for_byte_range(rel_start, rel_end)
-    for ancestor in _ancestors(node):
-        if ancestor.type == "comment":
-            return ROLE_COMMENT
-        if ancestor.type in _LITERAL_TYPES:
-            return ROLE_LITERAL
-    if _MEMBER_ACCESS_RE.search(body[:rel_start]):
+    if _within(comments, rel_start, rel_end):
+        return ROLE_COMMENT
+    if _within(literals, rel_start, rel_end):
+        return ROLE_LITERAL
+    # ``->`` or ``.`` then only whitespace before the occurrence, found by stepping back over
+    # the whitespace rather than searching the body's whole prefix once per occurrence.
+    before = rel_start
+    while before and body[before - 1] in _WHITESPACE:
+        before -= 1
+    if body[before - 1 : before] == b"." or body[max(0, before - 2) : before] == b"->":
         return ROLE_MACRO_MEMBER
     return ROLE_MACRO
 
