@@ -1413,7 +1413,7 @@ def should_promote_status(current_status: str, new_status: str) -> bool:
 
     PROVEN gets no protection against a *byte* verdict: it records semantic
     equivalence, not a byte match, so the next byte verdict from test/verify
-    replaces it.  It is protected against :data:`INFRASTRUCTURE_STATUSES`
+    replaces it.  It is protected against :data:`INFRASTRUCTURE_STATUSES` and ``MISSING_SIZE``
     like any other earned status.
     """
     current = canonical_status(current_status)
@@ -1425,12 +1425,12 @@ def should_promote_status(current_status: str, new_status: str) -> bool:
         # demoted by a placeholder size-mismatch or a missing-size
         # evaluation — that would erase the user's classification.
         return False
-    if current in EARNED_STATUSES and new in INFRASTRUCTURE_STATUSES:
-        # A compile/extract error, a deleted source or an unaddressable VA
-        # says the tool failed, not that the match stopped holding.  Keep
-        # the earned status.  This predicate stays quiet: verify reports the
-        # tooling failure once for the run, and a later successful compare
-        # writes the real verdict.
+    if current in EARNED_STATUSES and new in (*INFRASTRUCTURE_STATUSES, "MISSING_SIZE"):
+        # A compile/extract error, a deleted source, an unaddressable VA or a
+        # removed SIZE says the tool could not compare, not that the match
+        # stopped holding.  Keep the earned status.  This predicate stays
+        # quiet: verify reports the tooling failure once for the run, and a
+        # later successful compare writes the real verdict.
         return False
     return current != new
 
