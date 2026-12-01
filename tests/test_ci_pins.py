@@ -2634,6 +2634,24 @@ class TestCiUvSync:
             assert value is not None, name
             assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value.group(1), name
 
+    @pytest.mark.skipif(shutil.which("make") is None, reason="make not on PATH")
+    def test_make_setup_syncs_through_the_helper(self) -> None:
+        """A contributor's or a landing script's ``make setup`` meets the same failed download as CI."""
+        result = subprocess.run(
+            ["make", "-n", "setup"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=True,
+        )
+        commands = result.stdout.splitlines()
+        assert "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in commands
+        assert not [line for line in commands if line.startswith("uv sync")], commands
+        assert "ensure-bash" in _makefile_prereqs("setup")
+
 
 class TestToolchainSync:
     def test_drift_gate_parses_with_a_declared_host_dependency(self) -> None:

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Run `uv sync "$@"` for CI, retrying a failed attempt.
+# Run `uv sync "$@"` for CI and `make setup`, retrying a failed attempt.
 #
-# GitHub's release storage now and then answers a hash-pinned wheel's release
-# URL with a success status and an XML body where the zip should be (run
-# 46510346097: "unexpected header (actual: 0x783f3c0a)"). uv retries a 5xx or a
-# dropped connection, but not a success answer with the wrong bytes. A retry
-# cannot install wrong bytes: uv.lock records every artifact's hash, and
-# --locked refuses a lock that has drifted from pyproject.toml, on every attempt.
+# uv reads a remote wheel's METADATA with a suffix range request, which GitHub's
+# release storage answers 501 with an XHTML page; uv then streams the whole
+# wheel. Now and then the bytes uv reads start with that page ("\n<?x", run
+# 46510346097: "unexpected header (actual: 0x783f3c0a)") and the sync fails
+# without a retry of its own. A retry cannot install wrong bytes: uv.lock
+# records every artifact's hash, and --locked refuses a lock that has drifted
+# from pyproject.toml, on every attempt.
 set -euo pipefail
 
 # Same policy as tools/ci_apt_install.sh and tools/ci_clone_resembl.sh, which

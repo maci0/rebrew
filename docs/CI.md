@@ -25,10 +25,10 @@ outage.
 | Pre-commit and CLI contract | `uv sync --locked`, with the sibling checkout present for resolution |
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 
-Each workflow `uv sync` (both workflows) runs through
+Each workflow `uv sync` (both workflows) and `make setup` run through
 [`tools/ci_uv_sync.sh`](../tools/ci_uv_sync.sh), which retries a failed sync
-twice, after 5 s and 10 s: GitHub's release storage sometimes answers a
-hash-pinned wheel with an XML body, which uv cannot retry itself. The lock's
+twice, after 5 s and 10 s: now and then uv reads a release-URL wheel as the
+storage's XHTML error page and fails without retrying. The lock's
 hashes reject wrong bytes on every attempt.
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing

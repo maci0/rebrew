@@ -443,12 +443,12 @@ vnu: ensure-bash
 	echo "vnu installed; add this to your shell to run the HTML gate:"; \
 	echo "  export PATH=\"$$dir:\$$PATH\""
 
-# tools/ci_clone_resembl.sh is bash (it needs ${var:?} and bash-only options).
-# A minimal host without it would read "bash: not found" as a clone failure.
+# tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh are bash (${var:?}, bash-only options, (( )) loops).
+# A minimal host without it would read "bash: not found" as a clone or sync failure.
 ensure-bash:
 	@set -eu; \
 	if ! command -v bash >/dev/null 2>&1; then \
-	  echo "ERROR: bash not on PATH (make clone-resembl runs tools/ci_clone_resembl.sh with it)."; \
+	  echo "ERROR: bash not on PATH (make clone-resembl and make setup run tools/ci_clone_resembl.sh and tools/ci_uv_sync.sh with it)."; \
 	  echo "Install it: e.g. apk add bash / apt install bash / dnf install bash"; \
 	  echo "Or clone the sibling resembl pin by hand (command below), then re-run make setup."; \
 	  exit 1; \
@@ -460,8 +460,8 @@ clone-resembl: ensure-bash
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
 # Setup the development environment
-setup: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-uv-version
-	uv sync $(UV_SYNC_FLAGS)
+setup: ensure-resembl ensure-bash warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-uv-version
+	bash tools/ci_uv_sync.sh $(UV_SYNC_FLAGS)
 	uv run --frozen pre-commit install
 
 # Add a dependency.  `uv add` is the only way a new one may land: it edits
