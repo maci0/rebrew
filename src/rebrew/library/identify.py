@@ -140,11 +140,18 @@ class LibCandidate:
     #: Key of the signature file whose architecture the index does not state, when a name
     #: rests on one (loaded on request only).
     signature_file: str = ""
+    #: The libraries whose evidence names the function, sorted, at most
+    #: :data:`MAX_REPORTED_MODULES`; for a FLIRT match those whose signature sets DECLARE
+    #: its first real name, not those whose pattern matched here.  ``module`` is set only
+    #: when there is exactly one.
+    modules: tuple[str, ...] = ()
+    #: How many more libraries declare it than ``modules`` lists.
+    more_modules: int = 0
 
     @property
     def writable(self) -> bool:
-        """One name, from evidence that may be written as a library entry."""
-        return bool(self.name) and not self.signature_file
+        """One name and one library, from evidence that may be written as a library entry."""
+        return bool(self.name) and bool(self.module) and not self.signature_file
 
     def as_dict(self) -> dict[str, Any]:
         """The CLI and dispatch report row for this candidate."""
@@ -154,6 +161,8 @@ class LibCandidate:
             "module": self.module,
             "kind": self.kind,
             "confidence": round(self.confidence, 2),
+            "modules": list(self.modules),
+            "more_modules": self.more_modules,
             **({"names": list(self.names)} if self.names else {}),
             **unstated_marks(self.signature_file),
         }
@@ -434,6 +443,7 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
                 va=m.va,
                 name=m.source.name,
                 module=m.source.module.upper(),
+                modules=(m.source.module.upper(),),
                 kind="crt",
                 confidence=m.confidence,
                 source_ref=source_ref(m.source),
@@ -442,6 +452,9 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
         )
     return out
 
+
+#: Most libraries a candidate's ``modules`` lists; ``more_modules`` counts the rest.
+MAX_REPORTED_MODULES = 8
 
 #: Bytes of signature files (on disk) compiled into one FLIRT matcher at a time.  One
 #: matcher over the full recondb x86 set peaked at 10,080 MiB resident; the largest real
@@ -541,7 +554,8 @@ def _flirt_candidates(
                 unreadable.append(key)
             return []
 
-    modules: dict[str, str] = {}
+    # Every module whose signature files declare a name: one, or the set of several.
+    declared: dict[str, str | set[str]] = {}
     stride = arch_stride(getattr(info, "arch", ""))
     # Per region, each matched offset's hits (their start names), gathered batch by batch;
     # filtered once below, as one scan over every selected file filters them.
@@ -553,9 +567,12 @@ def _flirt_candidates(
             file_module = _module_from_sig_file(Path(key).name, default_module)
             for sig in file_sigs:
                 for entry in sig.names:
-                    modules.setdefault(
-                        entry[0] if isinstance(entry, tuple) else str(entry), file_module
-                    )
+                    label = entry[0] if isinstance(entry, tuple) else str(entry)
+                    known = declared.setdefault(label, file_module)
+                    if isinstance(known, set):
+                        known.add(file_module)
+                    elif known != file_module:
+                        declared[label] = {known, file_module}
             sigs += file_sigs
         if not sigs:
             continue
@@ -572,17 +589,26 @@ def _flirt_candidates(
 
     def candidates(matches: list[dict[str, Any]], source: str, source_module: str) -> None:
         for m in matches:
+            # The first real name: a match's names list `?` last.
             first = m["name"] or m["names"][0]
-            file_module = source_module or modules.get(first, default_module)
+            known = source_module or declared.get(first, default_module)
+            libraries = sorted(
+                {
+                    infer_module(first, module)
+                    for module in ([known] if isinstance(known, str) else known)
+                }
+            )
             out.append(
                 LibCandidate(
                     va=m["va"],
                     name=m["name"],
-                    module=infer_module(m["name"], file_module) if m["name"] else file_module,
+                    module=libraries[0] if len(libraries) == 1 else "",
                     kind="flirt",
                     confidence=0.5,
                     names=tuple(m.get("names", ())),
                     signature_file=source,
+                    modules=tuple(libraries[:MAX_REPORTED_MODULES]),
+                    more_modules=max(0, len(libraries) - MAX_REPORTED_MODULES),
                 )
             )
 
@@ -677,6 +703,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
                 va=va,
                 name=name,
                 module=module,
+                modules=(module,),
                 kind="import",
                 confidence=0.3,
             )

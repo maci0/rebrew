@@ -7614,6 +7614,13 @@ Op details the contract leaves open:
   Its `files` hold no path under an engine state directory (`engine_state_dirs`
   in the dispatch schema), and a retained manifest naming such a path is
   refused 400 `invalid-request`.
+- `rebrew.identify_library` (and `binary analyze`'s `library`): each candidate's `modules`
+  lists, sorted, at most 8 (`more_modules` counts the rest), the libraries whose
+  signature sets DECLARE its first real name, not those whose pattern matched at
+  that address; `module` is that library when there is exactly one, and `""` when
+  there are several. A candidate with an empty `module` names no library and is
+  never written as one. A FLIRT match lists its real names sorted, the placeholder
+  `?` last.
 - `rebrew.identify_library` answers `unreadable_signatures`: the paths in the
   project's `flirt_sigs/` of the signature files it skipped because they could not
   be read or parsed (python-flirt's panics included).

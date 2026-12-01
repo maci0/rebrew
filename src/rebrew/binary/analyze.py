@@ -456,6 +456,16 @@ def _match_label(match: dict[str, Any]) -> str:
     return str(match["name"]) or "candidates: " + ", ".join(match.get("names", ()))
 
 
+def _library_label(candidate: dict[str, Any]) -> str:
+    """The candidate's library, or the libraries that declare its name when there are several."""
+    if candidate["module"]:
+        return str(candidate["module"])
+    more = candidate.get("more_modules", 0)
+    return (
+        "one of " + ", ".join(candidate.get("modules", ())) + (f" and {more} more" if more else "")
+    )
+
+
 def _is_exec_section(sec: Any) -> bool:
     """Code-section predicate using explicit flags before conventional names."""
     resolved = getattr(sec, "is_code_section", None)
@@ -730,7 +740,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## Library functions", ""]
         for lib in library:
             out.append(
-                f"- `{lib['va']}` — {_match_label(lib)} ({lib['module']}, {lib['kind']}, "
+                f"- `{lib['va']}` — {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
                 f"conf {lib['confidence']:.2f})"
             )
 
@@ -959,7 +969,7 @@ def main(
         for lib in library[:10]:
             console.print(
                 f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
-                f"({untrusted_ident(lib['module'])}, {lib['kind']}, conf {lib['confidence']:.2f})"
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {lib['confidence']:.2f})"
             )
 
     flirt_result = dossier["flirt"]

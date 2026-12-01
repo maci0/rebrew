@@ -1420,7 +1420,36 @@ class TestFunctionOps:
         assert before["skipped_zero_fill"] > 0
         assert after["skipped_zero_fill"] == 0
 
-    def test_identify_library_reports_aliases_in_pattern_order(
+    @pytest.mark.parametrize("libraries", [1, 2, 9])
+    def test_identify_library_names_every_library_that_declares_the_name(
+        self, world: tuple[WorkerConfig, Path], libraries: int
+    ) -> None:
+        """A name several libraries' signature files declare is no evidence of which one the
+        function came from: ``module`` is set only when one library declares it."""
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, f"flirt-libraries-{libraries}")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        start = text.file_offset
+        pattern = bytes_to_pat_line("_shared_helper", info.data[start : start + 32], set())
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        stems = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"]
+        for stem in stems[:libraries]:
+            (sigs / f"{stem}.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        [match] = [row for row in reply["candidates"] if int(row["va"], 16) == text.va]
+        declared = sorted(stem.upper() for stem in stems[:libraries])
+        assert match["name"] == "_shared_helper"
+        assert match["modules"] == declared[:8]
+        assert match["more_modules"] == max(0, libraries - 8)
+        assert match["module"] == (declared[0] if libraries == 1 else "")
+
+    def test_identify_library_reports_aliases_sorted(
         self, world: tuple[WorkerConfig, Path]
     ) -> None:
         from rebrew.config import load_config
@@ -1439,7 +1468,9 @@ class TestFunctionOps:
         reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
         [match] = [row for row in reply["candidates"] if int(row["va"], 16) == text.va]
         assert match["name"] == ""
-        assert match["names"] == ["_zeta", "_alpha"]
+        # Sorted, real names before `?`: python-flirt returns a match's signatures in no
+        # fixed order (D-engines8-043).
+        assert match["names"] == ["_alpha", "_zeta"]
 
     @pytest.mark.parametrize("include", [False, True])
     def test_identify_library_loads_unstated_architecture_only_on_request(

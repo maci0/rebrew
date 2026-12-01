@@ -1006,7 +1006,20 @@
                   "type": "string"
                 },
                 "module": {
+                  "description": "The library, when exactly one is in modules; empty when several are, and then it names no library.",
                   "type": "string"
+                },
+                "modules": {
+                  "description": "Sorted, at most 8. For a flirt candidate: the libraries whose signature sets DECLARE its first real name, not the libraries whose pattern matched at this address. For crt and import candidates: the one library their evidence names.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "more_modules": {
+                  "description": "How many more libraries declare the name than modules lists.",
+                  "type": "integer"
                 },
                 "name": {
                   "type": "string"
@@ -1029,7 +1042,9 @@
                 "name",
                 "module",
                 "kind",
-                "confidence"
+                "confidence",
+                "modules",
+                "more_modules"
               ],
               "type": "object"
             },
@@ -7656,7 +7671,20 @@
                   "type": "string"
                 },
                 "module": {
+                  "description": "The library, when exactly one is in modules; empty when several are, and then it names no library.",
                   "type": "string"
+                },
+                "modules": {
+                  "description": "Sorted, at most 8. For a flirt candidate: the libraries whose signature sets DECLARE its first real name, not the libraries whose pattern matched at this address. For crt and import candidates: the one library their evidence names.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "more_modules": {
+                  "description": "How many more libraries declare the name than modules lists.",
+                  "type": "integer"
                 },
                 "name": {
                   "type": "string"
@@ -7679,7 +7707,9 @@
                 "name",
                 "module",
                 "kind",
-                "confidence"
+                "confidence",
+                "modules",
+                "more_modules"
               ],
               "type": "object"
             },

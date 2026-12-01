@@ -54,6 +54,8 @@ _SCHEMA_KEYWORDS = frozenset(
         "enum",
         "contentEncoding",
         "format",
+        # An annotation for the reader; it constrains nothing.
+        "description",
     }
 )
 _JSON_TYPES = {
@@ -537,9 +539,28 @@ class BuildReply(TargetReportReply, total=False):
 class LibraryCandidate(TypedDict):
     va: str
     name: str
-    module: str
+    module: Annotated[
+        str,
+        {
+            "description": "The library, when exactly one is in modules; empty when several "
+            "are, and then it names no library."
+        },
+    ]
     kind: Literal["crt", "flirt", "import"]
     confidence: float
+    modules: Annotated[
+        list[str],
+        {
+            "description": "Sorted, at most 8. For a flirt candidate: the libraries whose "
+            "signature sets DECLARE its first real name, not the libraries whose pattern "
+            "matched at this address. For crt and import candidates: the one library their "
+            "evidence names.",
+            "maxItems": 8,
+        },
+    ]
+    more_modules: Annotated[
+        int, {"description": "How many more libraries declare the name than modules lists."}
+    ]
     names: NotRequired[list[str]]
     #: key of the file whose architecture the index does not state; the flag is then true
     signature_file: NotRequired[str]

@@ -211,6 +211,27 @@ class TestWriteCandidates:
         existing = {c.va for c in cands}
         assert write_candidates(cfg, cands, existing=existing) == 0
 
+    def test_a_name_several_libraries_declare_is_written_as_no_library(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.metadata.functions import get_entry
+
+        cfg = _cfg(tmp_path)
+        (cfg.reversed_dir).mkdir()
+        cands = [
+            LibCandidate(
+                va=0x1000,
+                name="__allmul",
+                module="",
+                kind="flirt",
+                confidence=0.5,
+                modules=("BORLAND", "WXWIDGETS"),
+            )
+        ]
+        assert write_candidates(cfg, cands, existing=set()) == 0
+        assert not get_entry(cfg.metadata_dir, 0x1000, "SERVER")
+        assert list(cfg.reversed_dir.iterdir()) == []
+
     def test_high_confidence_crt_writes_source(self, tmp_path: Path, monkeypatch) -> None:
         cfg = _cfg(tmp_path)
         (cfg.reversed_dir).mkdir()
