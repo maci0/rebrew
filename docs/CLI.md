@@ -5614,6 +5614,14 @@ created from the root if missing. That covers a second user joining and a
 rerun after a crash past the root commit. A root `binary_hash` that differs
 from the target binary's MD5 errors.
 
+A directory that is already a git repository with commits or staged files, and
+no `binsync/__root__`, is refused (with `--dry-run` too): the root is an orphan
+commit, which would carry that index, so the project's sources and binary would
+reach the BinSync remote on `push --git-push`. So is a directory whose
+`.gitignore` or `binary_hash` the root commit would replace. Name a new
+directory such as `.binsync`, which gets its own repository. The two root files
+an interrupted init wrote or staged are its own, so a rerun completes it.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to initialize |
