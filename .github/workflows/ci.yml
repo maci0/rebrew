@@ -65,10 +65,8 @@ jobs:
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
-        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
-        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
-        # checked on each attempt, so a wrong artifact still fails both.
-        run: uv sync --locked --all-extras --group similarity || uv sync --locked --all-extras --group similarity
+        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
+        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
       - name: Ruff lint
@@ -116,10 +114,8 @@ jobs:
         run: |
           bash tools/ci_apt_install.sh default-jdk build-essential
       - name: Install dependencies
-        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
-        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
-        # checked on each attempt, so a wrong artifact still fails both.
-        run: uv sync --locked --all-extras --group similarity || uv sync --locked --all-extras --group similarity
+        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
+        run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.
@@ -241,10 +237,8 @@ jobs:
         # pyvex: the largest tree in the lock) plus the resembl path dep for a
         # gate this job never invokes. --locked still fails a pyproject.toml
         # edit that never reached uv.lock, which is the point of the flag here.
-        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
-        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
-        # checked on each attempt, so a wrong artifact still fails both.
-        run: uv sync --locked || uv sync --locked
+        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
+        run: bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
         # first use; the key changes whenever a `rev:` pin does.
@@ -448,10 +442,8 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install package
-        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
-        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
-        # checked on each attempt, so a wrong artifact still fails both.
-        run: uv sync --locked || uv sync --locked
+        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
+        run: bash tools/ci_uv_sync.sh --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         run: make cli-contract

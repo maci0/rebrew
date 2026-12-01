@@ -384,7 +384,7 @@ class TestCiPins:
             for step in job["steps"]:
                 if step.get("uses") == UV_ENV_USES:
                     suffixes[name] = step.get("with", {}).get("cache-suffix", "")
-                if "uv sync" in step.get("run", "") and "--all-extras" in step["run"]:
+                if "ci_uv_sync.sh" in step.get("run", "") and "--all-extras" in step["run"]:
                     all_extras.add(name)
         assert all_extras == {"lint", "test"}
         assert {name for name, suffix in suffixes.items() if suffix} == all_extras
@@ -544,7 +544,7 @@ class TestCiPins:
         that target's whole point.
         """
         workflows = CI_YML.read_text(encoding="utf-8") + SYNC_YML.read_text(encoding="utf-8")
-        installs = re.findall(r"(?m)^\s*run: (uv sync .*)$", workflows)
+        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", workflows)
         assert installs, "no uv sync install step found in the workflows"
         assert [step for step in installs if "--locked" not in step] == []
 
@@ -2232,9 +2232,9 @@ unshare() {
 
         ci = CI_YML.read_text(encoding="utf-8")
         job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  # Package build:", 1)[0]
-        installs = re.findall(r"(?m)^\s*run: (uv sync .*)$", job)
-        # One retry of the same install (run 46510346097): still no extra.
-        assert installs == ["uv sync --locked || uv sync --locked"], installs
+        installs = re.findall(r"(?m)^\s*run: bash tools/ci_uv_sync\.sh (.*)$", job)
+        # Retried by the helper (run 46510346097): still no extra.
+        assert installs == ["--locked"], installs
 
         # The sibling checkout is still cloned: [tool.uv.sources] resolves
         # resembl for any uv command, and the action's own default does it.
@@ -2561,6 +2561,78 @@ class TestCiAptInstall:
         assert "apt-get update failed after 3 attempts" in result.stderr
         # install must not run when update never succeeded
         assert "install" not in calls.read_text(encoding="utf-8")
+
+
+class TestCiUvSync:
+    """Every CI ``uv sync`` retries through ``tools/ci_uv_sync.sh``, with the apt helper's policy.
+
+    GitHub's release storage now and then answers a hash-pinned wheel's release URL with a
+    success status and an XML body (run 46510346097), which uv cannot tell from the wheel.
+    The lock's hashes refuse wrong bytes on every attempt, so a retry is safe.
+    """
+
+    HELPER = ROOT / "tools" / "ci_uv_sync.sh"
+
+    def _run(self, tmp_path: Path, failures: int) -> tuple[subprocess.CompletedProcess[str], Path]:
+        """The helper under a fake ``uv`` that fails *failures* times, and a fake ``sleep``."""
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        count = tmp_path / "count"
+        count.write_text("0", encoding="utf-8")
+        fake = bindir / "uv"
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "uv $*" >> "{calls}"\n'
+            f'n=$(( $(cat "{count}") + 1 )); echo "$n" > "{count}"\n'
+            f'[ "$n" -gt {failures} ]\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        nap = bindir / "sleep"
+        nap.write_text(f'#!/bin/sh\necho "sleep $*" >> "{calls}"\n', encoding="utf-8")
+        nap.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "--locked", "--all-extras"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        return result, calls
+
+    def test_a_failed_sync_is_retried_after_a_growing_pause(self, tmp_path: Path) -> None:
+        result, calls = self._run(tmp_path, failures=2)
+        assert result.returncode == 0, result.stderr
+        assert calls.read_text(encoding="utf-8").splitlines() == [
+            "uv sync --locked --all-extras",
+            "sleep 5",
+            "uv sync --locked --all-extras",
+            "sleep 10",
+            "uv sync --locked --all-extras",
+        ]
+
+    def test_a_sync_failing_every_attempt_fails_the_step(self, tmp_path: Path) -> None:
+        result, calls = self._run(tmp_path, failures=3)
+        assert result.returncode == 1
+        assert "uv sync failed after 3 attempts" in result.stderr
+        assert calls.read_text(encoding="utf-8").count("uv sync") == 3
+
+    def test_every_workflow_sync_goes_through_the_helper_with_the_apt_policy(self) -> None:
+        for path in (CI_YML, SYNC_YML):
+            text = path.read_text(encoding="utf-8")
+            assert not re.search(r"(?m)^\s*(- )?run:.*\buv sync\b", text), path.name
+            assert "run: bash tools/ci_uv_sync.sh --locked" in text, path.name
+        helper = self.HELPER.read_text(encoding="utf-8")
+        apt = (ROOT / "tools" / "ci_apt_install.sh").read_text(encoding="utf-8")
+        for name in ("MAX_ATTEMPTS", "RETRY_BASE_DELAY_SECONDS"):
+            value = re.search(rf"(?m)^{name}=(\d+)$", helper)
+            assert value is not None, name
+            assert re.search(rf"(?m)^{name}=(\d+)$", apt).group(1) == value.group(1), name
 
 
 class TestToolchainSync:
