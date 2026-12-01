@@ -13,6 +13,15 @@ lazy from rebrew.formats.ne_loader import (
     parse_segments,
     read_ne_header,
 )
+lazy from rebrew.formats.ne_relocations import (
+    ADDITIVE_FLAG,
+    FAR_CALL_OPCODE,
+    MOVABLE_SEGMENT,
+    SOURCE_FAR_POINTER,
+    SOURCE_SELECTOR,
+    TARGET_MASK,
+    walk_fixup_chain,
+)
 
 
 @dataclass(frozen=True)
@@ -29,8 +38,18 @@ class NeImage:
     """Physical NE image. Segment indices here are zero-based, selectors are one-based."""
 
     def __init__(self, path: Path) -> None:
+        self._load(path, path.read_bytes())
+
+    @classmethod
+    def from_bytes(cls, path: Path, data: bytes) -> NeImage:
+        """Read an existing snapshot without opening its path again."""
+        image = cls.__new__(cls)
+        image._load(path, data)
+        return image
+
+    def _load(self, path: Path, data: bytes) -> None:
         self.path = path
-        self.data = path.read_bytes()
+        self.data = data
         self.header, header = read_ne_header(self.data)
         self.align = header.sector_size
         self.seg_count = header.segment_count
@@ -49,6 +68,10 @@ class NeImage:
 
     def fixups(self, index: int) -> list[NeFixup]:
         """Read a complete relocation block; reject truncation instead of partial counts."""
+        return [fixup for _, fixup in self.fixup_records(index)]
+
+    def fixup_records(self, index: int) -> list[tuple[int, NeFixup]]:
+        """Return source offsets and their declared fixups for a zero-based segment."""
         segment = self.segment_records[index]
         if not segment.flags & 0x0100:
             return []
@@ -64,10 +87,13 @@ class NeImage:
         count = struct.unpack_from("<H", self.data, start)[0]
         if start + 2 + count * 8 > limit:
             raise NeParseError(f"segment {index + 1} has a truncated fixup block")
-        return [
-            NeFixup(*struct.unpack_from("<BB2xHH", self.data, start + 2 + i * 8))
-            for i in range(count)
-        ]
+        records = []
+        for i in range(count):
+            address_type, relocation_type, source, target, addend = struct.unpack_from(
+                "<BBHHH", self.data, start + 2 + i * 8
+            )
+            records.append((source, NeFixup(address_type, relocation_type, target, addend)))
+        return records
 
 
 def block_set(image: bytes, size: int) -> set[bytes]:
@@ -107,10 +133,10 @@ def _segment_budget(a: NeImage, runs: set[bytes], window: int) -> list[tuple[int
 
 
 def comparison_content(
-    a: NeImage, b: NeImage, window: int = 32
+    a: NeImage, b: NeImage, window: int = 32, *, windows: set[bytes] | None = None
 ) -> tuple[int, int, list[tuple[int, int, int]]]:
     """Whole-file and segment overlap against the same rebuilt windows."""
-    runs = block_set(b.data, window)
+    runs = block_set(b.data, window) if windows is None else windows
     return covered_bytes(a.data, runs, window), len(a.data), _segment_budget(a, runs, window)
 
 
@@ -121,3 +147,79 @@ def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collection
         collections.Counter(f.address_type for f in records),
         collections.Counter(f.relocation_type for f in records),
     )
+
+
+def score_region(
+    data: bytes, rebuilt: bytes, windows: set[bytes], window: int
+) -> dict[str, int | None]:
+    """Measure a bounded reference range against exact windows anywhere in a rebuild."""
+    if window < 1:
+        raise ValueError("window size must be positive")
+    covered = matched = runs = longest = longest_at = run = end = 0
+    previous = -2
+    total = max(0, len(data) - window + 1)
+    for start in range(total):
+        if data[start : start + window] not in windows:
+            continue
+        matched += 1
+        covered += start + window - max(start, end)
+        end = start + window
+        run = run + 1 if start == previous + 1 else 1
+        runs += run == 1
+        if run > longest:
+            longest, longest_at = run, start - run + 1
+        previous = start
+    position = rebuilt.find(data) if data else -1
+    return {
+        "bytes": len(data),
+        "windows": total,
+        "matched": matched,
+        "covered": covered,
+        "runs": runs,
+        "longest": longest,
+        "longest_at": longest_at,
+        "verbatim_at": position if position >= 0 else None,
+    }
+
+
+def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
+    """Return fixup-proven internal far CALL sites as one-based segment and offset pairs."""
+    targets: dict[tuple[int, int], tuple[int, int]] = {}
+    for segment in ne.segment_records:
+        if not segment.on_disk or segment.is_iterated:
+            continue
+        records = ne.fixup_records(segment.index - 1)
+        if not records:
+            continue
+        raw = ne.seg_bytes(segment.index - 1)
+        direct: dict[int, tuple[int, int] | None] = {}
+        chained: dict[int, tuple[int, int] | None] = {}
+        for location, fixup in records:
+            kind = fixup.address_type & 0xF
+            if (
+                kind not in (SOURCE_SELECTOR, SOURCE_FAR_POINTER)
+                or fixup.relocation_type & (TARGET_MASK | ADDITIVE_FLAG)
+                or fixup.target == MOVABLE_SEGMENT
+                or not 1 <= fixup.target <= ne.seg_count
+            ):
+                continue
+            field = 3 if kind == SOURCE_SELECTOR else 1
+            for word in walk_fixup_chain(raw, location):
+                site = word - field
+                if site < 0 or site + 5 > len(raw) or raw[site] != FAR_CALL_OPCODE:
+                    continue
+                offset = (
+                    int.from_bytes(raw[site + 1 : site + 3], "little")
+                    if kind == SOURCE_SELECTOR
+                    else fixup.addend
+                )
+                result = (fixup.target, offset)
+                claims = direct if word == location else chained
+                if claims.setdefault(site, result) != result:
+                    claims[site] = None
+        targets.update(
+            ((segment.index, site), result)
+            for site, result in (chained | direct).items()
+            if result is not None
+        )
+    return targets

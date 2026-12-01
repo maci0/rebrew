@@ -54,6 +54,16 @@ Both Guild clients linked with the published wheel. The server gate matched
 Wine resolved both required exports. All five targets passed lint without
 warnings. [Guild migration](https://github.com/maci0/guild-rebrew/commit/40d4acde9f2ab6f96371df81e4ede01386c4caa6)
 
+## Holidaydecomp follow-up
+
+- `binary ne-compare --range SEG:OFFSET:SIZE` measures procedure-sized content
+  overlap from plain stored bytes. It reuses the whole-image window index.
+- `binary forms --pack-res OUT.RES` preserves verified form stream bytes.
+  The Win16 resource writer also accepts explicit names, ordinal identifiers
+  and flags. Holiday's icon and form-model policy stays in its generator.
+- `binary xrefs` reports internal NE calls proven by typed fixups, including
+  chained call sites. Shared readers expose one-based segment numbers.
+
 ## Existing Guild proposals
 
 `IDEAS-GUILD.md` records historical evidence as well as outstanding proposals.

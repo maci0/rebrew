@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+lazy from pathlib import Path
 
 import pytest
 from bin_util import make_ne
@@ -164,3 +165,40 @@ def test_a_truncated_relocation_block_is_a_parse_error() -> None:
 def test_a_segment_that_is_not_in_the_file_is_refused() -> None:
     with pytest.raises(NeParseError, match="does not exist"):
         build_ne_slice(_ne(), 3)
+
+
+def test_far_call_evidence_uses_each_selector_landing_and_the_pointer_addend(
+    tmp_path: Path,
+) -> None:
+    from rebrew.binary.xrefs import build_xrefs_payload
+    from rebrew.formats.ne_analysis import NeImage, internal_far_calls
+
+    # Type 2 links the first selector word to the second selector word.
+    # Type 3 uses the record addend as the offset, even though the file stores FFFF.
+    code = b"\x01\0\x9a\x00\0\x0a\0\x9a\x02\0\xff\xff\x9a\xff\xff\0\0\xcb"
+    binary = tmp_path / "calls.exe"
+    binary.write_bytes(_ne(code, _records((2, 0, 5, 2, 0), (3, 0, 13, 2, 2))))
+    image = NeImage(binary)
+    assert internal_far_calls(image) == {(1, 2): (2, 0), (1, 7): (2, 2), (1, 12): (2, 2)}
+    report = build_xrefs_payload(binary, 0x10002, ["call"])
+    assert [ref["from_va"] for ref in report["refs"]] == [7, 12]
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_far_calls_prefer_direct_fixups_and_omit_conflicting_chain_claims(
+    tmp_path: Path, direct: bool
+) -> None:
+    from rebrew.formats.ne_analysis import NeImage, internal_far_calls
+
+    code = bytearray(32)
+    # A selector chain reaches a call through a non-call word, then loops to zero.
+    struct.pack_into("<H", code, 0, 12)
+    struct.pack_into("<H", code, 12, 23)
+    code[20:25] = b"\x9a\x08\x00\x00\x00"
+    struct.pack_into("<H", code, 26, 23)
+    records = [(2, 0, 0, 2, 0), (2, 0, 26, 1, 0), (2, 4, 23, 2, 0)]
+    if direct:
+        records.append((2, 0, 23, 2, 0))
+    path = tmp_path / "conflict.exe"
+    path.write_bytes(_ne(bytes(code), _records(*records)))
+    assert internal_far_calls(NeImage(path)) == ({(1, 20): (2, 8)} if direct else {})

@@ -13,8 +13,15 @@ from rebrew.cli import (
     json_print,
     resolve_binary_arg,
 )
-lazy from rebrew.formats.ne_analysis import NeImage, comparison_content, relocation_census
+lazy import rebrew.formats.ne_analysis as ne_analysis
+lazy from rebrew.formats.ne_analysis import (
+    NeImage,
+    comparison_content,
+    relocation_census,
+    score_region,
+)
 lazy from rebrew.formats.ne_loader import NeParseError
+lazy from rebrew.utils import parse_int_literal
 
 app = typer.Typer(
     help="Compare NE file/segment bytes and report separate content overlap.",
@@ -22,15 +29,42 @@ app = typer.Typer(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew binary ne-compare build/HOLIDAY.EXE --json\n\n"
         "  rebrew binary ne-compare rebuilt.EXE --original reference.EXE --window 32\n\n"
+        "  rebrew binary ne-compare build/GAME.EXE --range 18:0x5841:64\n\n"
         "Content overlap is not source recovery; exit status follows complete file equality."
     ),
 )
 
 
-def compare_images(original: Path, rebuilt: Path, window: int = 32) -> dict[str, Any]:
+def compare_images(
+    original: Path,
+    rebuilt: Path,
+    window: int = 32,
+    *,
+    ranges: list[tuple[int, int, int]] | None = None,
+) -> dict[str, Any]:
     """Inventory both layouts, exact agreement, fixups and overlapping content."""
     a, b = NeImage(original), NeImage(rebuilt)
-    covered, total, segments = comparison_content(a, b, window)
+    windows = ne_analysis.block_set(b.data, window)
+    regions = []
+    for segment, offset, size in ranges or ():
+        if not 1 <= segment <= a.seg_count or offset < 0 or size < 1:
+            raise ValueError(
+                "range requires an existing one-based segment, nonnegative offset and positive size"
+            )
+        record = a.segment_records[segment - 1]
+        if not record.on_disk or record.is_iterated or offset + size > record.length:
+            raise ValueError(
+                f"range {segment}:{offset:#x}:{size} exceeds plain stored segment bytes"
+            )
+        start = record.file_offset + offset
+        regions.append(
+            {
+                "segment": segment,
+                "offset": offset,
+                **score_region(a.data[start : start + size], b.data, windows, window),
+            }
+        )
+    covered, total, segments = comparison_content(a, b, window, windows=windows)
     budget = {i: (length, count) for i, length, count in segments}
     rows = []
     for i in range(max(a.seg_count, b.seg_count)):
@@ -70,6 +104,7 @@ def compare_images(original: Path, rebuilt: Path, window: int = 32) -> dict[str,
         "content_bytes": covered,
         "segments": rows,
         "trailing_content": {"bytes": budget[-1][0], "content_bytes": budget[-1][1]},
+        **({"regions": regions} if ranges else {}),
     }
 
 
@@ -80,13 +115,23 @@ def main(
         None, "--original", help="Reference (default: configured target)"
     ),
     window: int = typer.Option(32, min=1, help="Minimum full content window"),
+    regions: list[str] | None = typer.Option(
+        None, "--range", help="Reference SEG:OFFSET:SIZE (one-based segment; repeatable)"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Compare without updating stored verdicts."""
     reference = resolve_binary_arg(original, target=target, json_mode=json_output)
     try:
-        report = compare_images(reference, rebuilt, window)
+        ranges = []
+        for value in regions or ():
+            parts = value.split(":")
+            if len(parts) != 3:
+                raise ValueError(f"invalid range {value!r}, expected SEG:OFFSET:SIZE")
+            segment, offset, size = map(parse_int_literal, parts)
+            ranges.append((segment, offset, size))
+        report = compare_images(reference, rebuilt, window, ranges=ranges)
     except (OSError, ValueError, NeParseError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
@@ -102,6 +147,12 @@ def main(
         for row in report["segments"]:
             console.print(
                 f"Segment {row['segment']}: exact={row['exact']}, content={row['content_bytes']:,}B"
+            )
+        for region in report.get("regions", ()):
+            console.print(
+                f"{region['segment']}:{region['offset']:#x}: "
+                f"{region['matched']}/{region['windows']} windows, {region['covered']} covered bytes, "
+                f"verbatim offset {region['verbatim_at']}"
             )
     if not report["identical"]:
         raise typer.Exit(EXIT_MISMATCH)

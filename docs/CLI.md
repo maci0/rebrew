@@ -2756,12 +2756,18 @@ matching-content byte spans. Omitting `--original` selects the configured
 reference. Mismatch exits 1; malformed fixup blocks exit 2. Content windows
 count overlapping bytes once and do not establish source recovery. Iterated
 segments are compared as stored encodings; virtual expansion is not implied.
+Use repeatable `--range SEG:OFFSET:SIZE` for a bounded range of plain stored
+reference bytes. Segment numbers are one-based. The `regions` report counts
+matching window starts, distinct covered bytes, runs, and a whole-range
+verbatim file offset in the rebuild when present. The command's exit status
+still follows full-file equality.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `REBUILT` | path | required | Rebuilt NE executable |
 | `--original` | path | none | Reference (default: configured target) |
 | `--window` | int range (≥ 1) | `32` | Minimum full content window |
+| `--range` | str (repeatable) | none | Reference SEG:OFFSET:SIZE with a one-based segment |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -2775,9 +2781,15 @@ Decode Delphi 1 form streams and verify lossless re-encoding.
 with bounded reads, preserves property order and verifies exact re-encoding.
 Unsupported candidates are explicit errors (exit 2), not an omitted subset.
 
+Use `--pack-res FORMS.RES` to write the verified raw form streams as
+Win16 RCDATA. The uppercase class names must be unique. Packing includes
+form streams only. Use the Win16 resource writer API for explicit names,
+ordinals and flags on additional resources.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | NE executable or standalone form stream |
+| `--pack-res` | path | none | Write verified form streams as a Win16 .RES |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -3059,6 +3071,10 @@ include referencing addresses.
 ### `rebrew binary xrefs`
 
 `rebrew binary xrefs [OPTIONS] VA [BINARY]`
+
+On NE images, internal far-call cross-references use declared fixups. Selector
+fixups preserve the target offset in the instruction; far-pointer fixups use
+the record offset. Conflicting targets remain unresolved.
 
 Cross-reference explorer for encoded calls, jumps, and data references to
 the given address. The scan covers `.text` for non-NE images and code segments

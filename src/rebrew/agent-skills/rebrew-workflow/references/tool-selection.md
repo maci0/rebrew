@@ -13,6 +13,9 @@ and user-overridden skills.
 | Address-keyed notebooks | `rebrew source findings 0x<VA> --json` |
 | Native source-unit paths | `rebrew source units --json`; complete reference extents and direct operands, no automatic moves |
 | Native linker anchors | `rebrew build anchors --dry-run --json`; explicit data sources and native symbols |
+| Compare an NE procedure | `rebrew binary ne-compare REBUILT --range SEG:OFFSET:SIZE`; one-based segment, use an independently established extent |
+| Verify or pack Delphi 1 forms | `rebrew binary forms INPUT --pack-res OUT.RES`; project-specific icons and resource naming stay with the generator |
+| Verify a far call in an NE image | `rebrew binary xrefs VA --kind call`; use typed fixup evidence for inter-segment calls |
 | Whole-program Delphi 1 | `rebrew build delphi`, `rebrew binary ne-compare`, `rebrew binary forms`; fresh Docker build/map, exact bytes separately from content overlap |
 | Disassembly or binary structure | `rebrew binary asm show`, `rebrew binary pe`; use the loaders for VA/raw-byte reads |
 | Static-library attribution and ownership | `rebrew library match`, `rebrew library inspect`; distinguish a masked template hit from a uniquely supported provider in the raw map |

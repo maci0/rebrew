@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 lazy import struct
+lazy from collections.abc import Iterator
 
 from rebrew.formats.ne_loader import (
     NeHeader,
@@ -114,6 +115,15 @@ def _u16(data: bytes, at: int) -> int:
     return int(struct.unpack_from("<H", data, at)[0])
 
 
+def walk_fixup_chain(raw: bytes, location: int) -> Iterator[int]:
+    """Yield source words in a relocation chain, bounded by the segment and cycles."""
+    seen: set[int] = set()
+    while location != CHAIN_END and 0 <= location <= len(raw) - 2 and location not in seen:
+        yield location
+        seen.add(location)
+        location = _u16(raw, location)
+
+
 def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int, NeFixup]:
     """Follow a segment's relocation records, one entry per fixed-up location.
 
@@ -140,14 +150,10 @@ def read_segment_fixups(data: bytes, segment: NeSegment, raw: bytes) -> dict[int
             if location + addend_size <= len(raw):
                 fixups[location] = fixup
             continue
-        for _ in range(len(raw)):
-            if location + 2 > len(raw) or location in fixups:
+        for site in walk_fixup_chain(raw, location):
+            if site in fixups:
                 break
-            fixups[location] = fixup
-            following = _u16(raw, location)
-            if following == CHAIN_END:
-                break
-            location = following
+            fixups[site] = fixup
     return fixups
 
 
