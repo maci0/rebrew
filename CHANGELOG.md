@@ -6,7 +6,7 @@
 
 - Check source symbol rewrites against compiler output and native relocation evidence with `source check-symbol-rewrites`.
 - Preview native callback and import rewrites with `source symbolize --kind code|imports`, and review raw string literals with `source inline-strings --raw-addresses`.
-- Review caller and link-order evidence with `source import-related --pair-evidence` and inventory repairs with `binary repair-extents --from-verdicts`.
+- Review caller and link-order evidence with `source import-related --pair-evidence` and inventory repairs with `binary preview-extents`.
 - Compare COFF build trees, trace linked providers, and smoke-test DLL loads with `build compare-objects`, `build link-providers`, and `build wine-load`.
 - Render status, function-map, and data-verification SVGs with `coverage progress-svg`.
 

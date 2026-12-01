@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 245 surfaces: 211 leaf commands and 34 groups, including the
+The CLI exposes 251 surfaces: 217 leaf commands and 34 groups, including the
 root. Run `rebrew <command> --help` (or `-h`) for the installed command's
 arguments, defaults, and examples. See [CLI migration](CLI_MIGRATION.md) for
 renamed routes and [Getting started](GETTING_STARTED.md) for the first match.
@@ -154,7 +154,7 @@ itself and its nested operations.
 | [`rebrew source`](#rebrew-source) | 29 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
-| [`rebrew binary`](#rebrew-binary) | 32 | Inspect binaries and extract functions or resources. |
+| [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
 | [`rebrew coverage`](#rebrew-coverage) | 7 | Inspect live coverage, manage portable exports/history, and serve reports. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
 | [`rebrew similarity`](#rebrew-similarity) | 3 | Compare function structure within or between binaries. |
@@ -1766,6 +1766,8 @@ re-run `rebrew verify --data` and record the literal's `??_C@` symbol with
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--files` | path (repeatable) | none | Restrict to these files |
+| `--raw-addresses` | flag | `False` | Preview unique raw address casts as string literals |
+| `--expected-digest` | str | none | Require the digest from a raw-address preview when writing |
 | `--source-dir` | path | none | Directory of reversed sources (default: config reversed_dir) |
 | `--binary` | path | none | Reference binary (default: config target_binary) |
 | `--token-prefix` | str | `s_` | Placeholder token prefix (s_<hint>_<ADDR>) |
@@ -1960,6 +1962,8 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--promote` | flag | `False` | Move the source file into src/shared (preserving relative path) without importing, the manual step before --shared |
 | `--same-va-preview` | flag | `False` | Read-only byte check only: report exact/reloc-equal/differ/unreadable/unavailable per `--va` against the `--from` target's matched function at the same VA (or `--source-va`), relocation-masked from the linked image's own base-relocation table, with an inputs digest. Writes nothing, never registers or imports. A same-VA row missing from the destination inventory is still compared directly; structural search for a destination VA is out of scope |
 | `--interior-preview` | flag | `False` | Read-only interior-entry evidence only: report the containing inventory head (greatest function start at or below the VA), offset, head end, external call/jmp callers outside the head and prologue per `--va`, with an inputs digest. Writes nothing and records no alias |
+| `--pair-evidence` | flag | `False` | Report caller, link-order and split-body candidates without importing |
+| `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs |
 | `--require-resolved` | flag | `False` | Record an import only when every relocation operand binds in the destination; otherwise report it as skipped-unresolved and write nothing |
 | `--candidates-only` | flag | `False` | Report only destination functions with a match: the per-function 'no match' rows for the whole inventory are hidden (use with --dry-run to answer 'is this code already reversed in another target, and where?') |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -2069,6 +2073,14 @@ compatible bindings. Changed headers, unresolved references, and unfamiliar
 compiler contexts produce review items. Exit 1 means a failure or a review
 item. `--allow-unvalidated` still fails when a verified check fails.
 
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--base` | str | `HEAD` | Git revision to compile and compare |
+| `--file` | path (repeatable) | none | C source to check |
+| `--allow-unvalidated` | flag | `False` | Allow review items when every completed check passes |
+| `--json` | flag | `False` | Output results as JSON |
+| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
 ### `rebrew source symbolize`
 
 `--kind code` and `--kind imports` use the selected 32-bit x86 target's
@@ -2087,6 +2099,7 @@ Re-test the file afterwards (`rebrew test <file>`). A symbol can change register
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | C source to rewrite |
+| `--kind` | str | `data` | Rewrite data addresses, code addresses or import calls |
 | `--skip` | str (repeatable) | `[]` | Leave this function's body unchanged (repeatable) |
 | `--declare` | str (repeatable) | `[]` | Append 'extern char NAME[];' to the first top-level extern line (repeatable) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -2694,6 +2707,7 @@ Use `rebrew binary <operation> --help` for exact arguments and examples.
 | `rebrew binary ne-compare` | Compare NE file/segment bytes and report separate content overlap. |
 | `rebrew binary forms` | Decode Delphi 1 form streams and verify lossless re-encoding. |
 | `rebrew binary switches` | Decode jump-table switch dispatches in a function (case → handler map). |
+| `rebrew binary preview-extents` | Preview differences between native extents and stored byte verdicts. |
 | `rebrew binary repair-extents` | Repair selected native inventory extents from reviewed binary evidence. |
 | `rebrew binary functions` | Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated. |
 | `rebrew binary unpack-lzexe` | Unpack an LZEXE 0.90/0.91 compressed DOS executable. |
@@ -3559,12 +3573,19 @@ Extract the .rsrc section raw bytes to output.
 | `--output` / `-o` | path | `resource.rsrc` | Output file |
 | `--json` | flag | `False` | Output results as JSON |
 
-### `rebrew binary repair-extents`
+### `rebrew binary preview-extents`
 
-`--from-verdicts` previews inventory differences using stored EXACT/RELOC
+`rebrew binary preview-extents --json` previews inventory differences using stored EXACT/RELOC
 comparison receipts against the current reference bytes. It reports padding,
 unverified rows and trailing code separately. Review the proposed changes,
-then use the existing guarded repair operation for selected rows.
+then use `rebrew binary repair-extents` for selected rows.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag | `False` | Output results as JSON |
+| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
+### `rebrew binary repair-extents`
 
 `rebrew binary repair-extents 0xVA=SIZE... --reason TEXT [--merge 0xHEAD=0xTAIL] [--retire 0xVA] [--add-missing] [--sync-rows] [--expected-digest HASH] [--dry-run]`
 
@@ -3620,7 +3641,7 @@ and verdicts are unchanged.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SPECIFICATIONS` | str… | none | Native 0xVA=SIZE repairs (optional with --merge/--retire) |
-| `--reason` | str | none | Reviewed native boundary evidence |
+| `--reason` | str | required | Reviewed native boundary evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--add-missing` | flag | `False` | Explicitly admit reviewed functions absent from the inventory |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -4499,12 +4520,22 @@ and changed COFF objects. It observes section data, attributes, link
 directives, public definitions and relocation targets. It ignores timestamps
 and debug sections. Exit 1 means there were differences.
 
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag | `False` | Output results as JSON |
+
 ### `rebrew build link-providers`
 
 `rebrew build link-providers build/game.map --symbol '_Init*' --scaffold-object abi_stubs.c.obj --json`
 reports matching symbols and their link-map providers. Repeat both options
 to review several symbol patterns or scaffold object basenames. Missing
 patterns exit 1. Map providers express link provenance.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--scaffold-object` | str (repeatable) | none | Object basename to count as scaffold |
+| `--symbol` | str (repeatable) | none | Public symbol or glob to check |
+| `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew build wine-load`
 
@@ -4513,6 +4544,11 @@ MinGW cross-compiler to load a PE DLL and resolve the named exports. The
 exports are left uncalled, and Windows runs DLL initialization. Use this
 command only for a trusted build. It uses the configured `WINEPREFIX`, or a
 temporary prefix, and checks each export before returning success.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--timeout` | int | `60` | Timeout per compiler or Wine call, in seconds |
+| `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew build anchors`
 
@@ -5283,6 +5319,12 @@ renders the status summary. Use `--mode map` for the address-ordered map or
 `--mode data` for separate data-byte and placement accounting. With no input
 path it reads stdin. The map also checks current project inventory against
 the status snapshot. Use `--date` for a fixed snapshot label.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--mode` | str | `summary` | Render summary, map or data |
+| `--date` | str | none | Snapshot label, defaults to the current UTC time |
+| `--output` / `-o` | path | none | SVG file, defaults to stdout |
 
 ### `rebrew coverage report`
 

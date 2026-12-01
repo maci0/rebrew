@@ -16,8 +16,6 @@ from typer.testing import CliRunner
 from rebrew.app.main import app
 from rebrew.buildsys import artifact_checks
 from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
-from rebrew.catalog.inventory import preview_verified_extents
-from rebrew.config import load_config
 from rebrew.cross_import.evidence import Instructions, pairing_candidates
 from rebrew.source import check_symbol_rewrites as rewrite_audit
 
@@ -239,9 +237,11 @@ class TestPairingAndInventory:
             },
         }
         monkeypatch.setattr("rebrew.metadata.functions.load_metadata", lambda *args, **kwargs: rows)
-        cfg = load_config(tmp_path)
         before = inventory.read_bytes()
-        result = preview_verified_extents(cfg)
+        monkeypatch.chdir(tmp_path)
+        run = CliRunner().invoke(app, ["binary", "preview-extents", "--json"])
+        assert run.exit_code == 0, run.output
+        result = cli_payload(run)
         assert [r["state"] for r in result["items"]] == [
             "padding",
             "review-trailing-code",
