@@ -310,7 +310,11 @@ Preserve:
   any previous destination stored under `.rebrew/pgsql-before-transfer/`.
 - The `verify_baseline.toml` used by `verify --compare`, at the root of
   `.rebrew/` or under `.rebrew/targets/<sha256-of-exact-target-name>/`.
-- Retained source pre-images in `.rebrew/source-backups/*.orig`.
+- Retained source pre-images in `.rebrew/source-backups/*.orig`. Not built:
+  pruning them by count or age. They are recovery copies, and a cross-target
+  import replaces a function's source at most once per kept match; deleting
+  recovery data to bound a growth nobody has measured is not worth it. A
+  measured project where the directory is a problem would change that.
 - Coverage snapshots with historical verdicts. Import their history before
   retiring them. See [coverage history](COVERAGE_DOCUMENT.md).
 
