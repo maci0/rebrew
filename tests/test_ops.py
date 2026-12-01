@@ -6337,6 +6337,28 @@ class TestImportArchive:
         installed = Path(reply["project"])
         assert (installed / path.relative_to(project)).read_bytes() == source
 
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            "int " + "(" * 2000 + "deep" + ")" * 2000 + "(void){ return 0; }\n",
+            "int " + "*" * 2000 + "p;\nint deep(void){ return 0; }\n",
+            "int arr" + "[1]" * 2000 + ";\nint deep(void){ return 0; }\n",
+        ],
+        ids=["paren-declarator", "pointer-declarator", "nested-array"],
+    )
+    def test_import_accepts_a_source_with_a_deep_declarator(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], declaration: str
+    ) -> None:
+        """A declarator 2,000 levels deep; the function-name walk recursed once per level."""
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        source = path.read_bytes() + declaration.encode()
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
     def test_failed_replacement_preserves_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:

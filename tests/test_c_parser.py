@@ -1,6 +1,7 @@
 """Tests for rebrew.c_syntax.parser: tree-sitter C parsing helpers."""
 
 from typing import Any, ClassVar
+lazy from pathlib import Path
 lazy from types import FrameType
 
 import pytest
@@ -1067,3 +1068,108 @@ def test_rewrite_casts_finds_a_cast_beside_a_long_expression() -> None:
     text, rows = rewrite_casts(source, {"f": {0x1000: "&g_table"}}, set())
     assert "(int *)&g_table" in text
     assert [row["count"] for row in rows] == [1]
+
+
+#: Levels of nesting that passed Python's recursion limit in a per-level tree walk.
+_DEEP = 2000
+_DEEP_INIT = "int x = " + "(" * _DEEP + "1" + ")" * _DEEP + ";\n"
+#: A decompiled function the known-names pass rewrites (a0 is a command_s), with a deep expression.
+_DEEP_FUNCTION = (
+    "unsigned int named_sample(void *a0)\n{\n  int v = "
+    + "(" * _DEEP
+    + "1"
+    + ")" * _DEEP
+    + ";\n  return ((unsigned int *)a0)[4];\n}\n"
+)
+
+
+def _deep_entry(name: str, tmp_path: Path) -> object:
+    """Run the named C-tree entry point on a 2,000-deep input; its result."""
+    from rebrew.c_syntax.name_decomp import apply_known_names
+    from rebrew.c_syntax.parser import iter_function_name_and_proto, protected_spans
+    from rebrew.c_syntax.signature_parser import (
+        extract_function_prototypes,
+        extract_function_signatures,
+    )
+    from rebrew.c_syntax.types import parse_structs, rewrite_param_type
+    from rebrew.source.layout import source_layout
+
+    source = tmp_path / "deep.c"
+    function = "int f(void) { return 0; }\n"
+    match name:
+        case "protected_spans":
+            return protected_spans(_DEEP_INIT)
+        case "iter_function_name_and_proto":
+            return [n for n, _p in iter_function_name_and_proto(_DEEP_INIT + function)]
+        case "find_c_function_definitions":
+            return find_c_function_definitions(_DEEP_INIT + function)
+        case "find_extern_variables":
+            return [v.name for v in find_extern_variables(_DEEP_INIT + "extern int y;\n")]
+        case "type_from_declaration":
+            return type_from_declaration("int " + "*" * _DEEP + "p", "p")
+        case "parse_structs":
+            return parse_structs("struct S { int " + "*" * _DEEP + "p; };\n")["S"].size
+        case "rewrite_param_type":
+            rewritten = rewrite_param_type(
+                _DEEP_INIT + "int f(int a) { return a; }\n", "f", 0, "long"
+            )
+            return rewritten is not None and "int f(long a)" in rewritten
+        case "extract_function_signatures":
+            source.write_text(_DEEP_INIT + function, encoding="utf-8")
+            return [n for n, _sig in extract_function_signatures(source)]
+        case "function_pointer_parameter":
+            source.write_text("void f(int (" + "*" * _DEEP + "fp)(void)) { }\n", encoding="utf-8")
+            return [n for n, _sig in extract_function_signatures(source)]
+        case "extract_function_prototypes":
+            source.write_text("int " + "*" * _DEEP + "f(void);\n", encoding="utf-8")
+            return len(list(extract_function_prototypes(source)))
+        case "apply_known_names":
+            definitions = {
+                "command_s": "typedef struct command_s { char gap[16]; int named; } command_s;"
+            }
+            return (
+                "a0->named" in apply_known_names(_DEEP_FUNCTION, definitions, pointer_width=8).code
+            )
+        case "source_layout":
+            text = "#if A\n" * _DEEP + function + "#endif\n" * _DEEP
+            return [s.kind for s in source_layout(text)[1] if s.kind == "function"]
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("protected_spans", []),
+        ("iter_function_name_and_proto", ["f"]),
+        ("find_c_function_definitions", [("f", 2)]),
+        ("find_extern_variables", ["y"]),
+        ("type_from_declaration", "int " + "*" * _DEEP),
+        ("parse_structs", 4),
+        ("rewrite_param_type", True),
+        ("extract_function_signatures", ["f"]),
+        ("function_pointer_parameter", ["f"]),
+        ("extract_function_prototypes", 1),
+        ("apply_known_names", True),
+        ("source_layout", ["function"]),
+    ],
+)
+def test_a_tree_2000_levels_deep_is_walked(name: str, expected: object, tmp_path: Path) -> None:
+    """Each walk over a C tree kept one Python frame per level and raised RecursionError here."""
+    assert _deep_entry(name, tmp_path) == expected
+
+
+def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
+    """Each ``sizeof(int[...])`` re-entered the array shape; 2,000 of them raised RecursionError."""
+    from rebrew.c_syntax.parser import array_type_shape
+
+    def nested(depth: int) -> str:
+        bound = "1"
+        for _ in range(depth):
+            bound = f"sizeof(int[{bound}])"
+        return f"int[{bound}]"
+
+    assert array_type_shape(nested(10)) == ("int", (4**10,))
+    # Past the cap the bound is unknown and stays its text, as an over-large value does.
+    base, (bound,) = array_type_shape(nested(2000))
+    assert base == "int"
+    assert isinstance(bound, str)

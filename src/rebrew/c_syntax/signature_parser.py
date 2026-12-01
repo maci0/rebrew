@@ -11,11 +11,11 @@ qualifiers, and function-pointer parameters are stripped or simplified.
 
 import re
 lazy import unicodedata
-lazy from collections.abc import Iterator
+lazy from collections.abc import Generator, Iterator
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.c_syntax.parser import get_ts_parser, parse_c_source
+lazy from rebrew.c_syntax.parser import get_ts_parser, parse_c_source, walk_tree
 lazy from rebrew.utils import detect_source_encoding
 
 _PTR_NOSPACE_RE = re.compile(r"([a-zA-Z0-9_])\*")
@@ -59,7 +59,7 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
     name: str | None = None
     brackets: list[str] = []
 
-    def _collect(node: Any) -> None:
+    def _collect(node: Any) -> Generator[Any]:
         nonlocal name
         if node is None:
             return
@@ -69,7 +69,7 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
             return
         if node.type in ("array_declarator", "abstract_array_declarator"):
             sub = node.child_by_field_name("declarator")
-            _collect(sub)
+            yield sub
             start: int | None = None
             end: int | None = None
             for child in node.children:
@@ -81,13 +81,13 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
                 brackets.append(data[start:end].decode("utf-8", errors="surrogateescape"))
             return
         if node.type in ("function_declarator", "abstract_function_declarator"):
-            _collect(node.child_by_field_name("declarator"))
+            yield node.child_by_field_name("declarator")
             return
         for child in node.named_children:
             if child.type != "comment":
-                _collect(child)
+                yield child
 
-    _collect(inner_decl)
+    walk_tree(inner_decl, _collect)
     if name:
         return f"void * {name}{''.join(brackets)}"
     return "void *"
@@ -180,7 +180,7 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
         return
     code_bytes, encoding, root = parsed
 
-    def get_function_name(node: Any) -> str | None:
+    def get_function_name(node: Any) -> Generator[Any, str | None, str | None]:
         if node.type == "function_declarator":
             for child in node.children:
                 if child.type == "identifier":
@@ -190,17 +190,20 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
                             encoding, errors="replace"
                         ),
                     )
-                res = get_function_name(child)
+                res = yield child
                 if res:
                     return res
         else:
             for child in node.children:
-                res = get_function_name(child)
+                res = yield child
                 if res:
                     return res
         return None
 
-    def walk(node: Any) -> Iterator[tuple[str, str]]:
+    # A stack in document order, not a recursion: a tree is one level per operator or declarator.
+    pending = [root]
+    while pending:
+        node = pending.pop()
         if node.type == "function_definition":
             compound_stmt = None
             decl_node = None
@@ -220,14 +223,11 @@ def extract_function_signatures(filepath: Path) -> Iterator[tuple[str, str]]:
                 # instead of raising and dropping the whole file's signatures.
                 sig_str = sig_bytes.decode(encoding, errors="replace")
 
-                name = get_function_name(decl_node)
+                name = walk_tree(decl_node, get_function_name)
                 if name:
                     yield name, _normalize_signature(sig_str)
         else:
-            for child in node.children:
-                yield from walk(child)
-
-    yield from walk(root)
+            pending.extend(reversed(node.children))
 
 
 def extract_function_prototypes(filepath: Path) -> Iterator[str]:
@@ -253,7 +253,7 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
         parenthesized_declarator and is skipped — the Ghidra normalization
         mangles those into plain ``void *``, poisoning the context."""
 
-        def chain(n: Any) -> bool:
+        def chain(n: Any) -> Generator[Any, bool, bool]:
             t = getattr(n, "type", None)
             if t == "parenthesized_declarator":
                 return False
@@ -269,7 +269,7 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
                     if cty == "parenthesized_declarator":
                         return False
                     if cty in ("pointer_declarator", "declarator"):
-                        return chain(child)
+                        return (yield child)
                 return True
             for child in getattr(n, "children", []):
                 if getattr(child, "type", None) in (
@@ -278,10 +278,10 @@ def extract_function_prototypes(filepath: Path) -> Iterator[str]:
                     "parenthesized_declarator",
                     "declarator",
                 ):
-                    return chain(child)
+                    return (yield child)
             return False
 
-        return chain(node)
+        return walk_tree(node, chain)
 
     pending = [root]
     while pending:

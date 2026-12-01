@@ -19,14 +19,19 @@ them.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 lazy import bisect
 
 from rebrew.errors import RebrewError
-lazy from rebrew.c_syntax.parser import find_function_name_in_node, mask_msvc_syntax, parse_c_source
+lazy from rebrew.c_syntax.parser import (
+    find_function_name_in_node,
+    mask_msvc_syntax,
+    parse_c_source,
+    walk_tree,
+)
 
 # ---------------------------------------------------------------------------
 # Occurrence roles
@@ -747,38 +752,42 @@ def expression_record(
 ) -> str | None:
     """Record key of the struct/union an expression evaluates to (or points to)."""
 
-    def anon_key(n: Any) -> str:
-        return f"anon:{path}:{n.start_byte}"
+    def step(node: Any) -> Generator[Any, str | None, str | None]:
 
-    if node is None:
+        def anon_key(n: Any) -> str:
+            return f"anon:{path}:{n.start_byte}"
+
+        if node is None:
+            return None
+        kind = node.type
+        if kind == "parenthesized_expression":
+            inner = next((c for c in node.named_children if c.type != "comment"), None)
+            return (yield inner)
+        if kind == "cast_expression":
+            descriptor = node.child_by_field_name("type")
+            if descriptor is None:
+                return None
+            return index.resolve(
+                type_token(descriptor.child_by_field_name("type"), src, anon_key), path
+            )
+        if kind in ("subscript_expression", "pointer_expression"):
+            return (yield node.child_by_field_name("argument"))
+        if kind == "field_expression":
+            owner = yield node.child_by_field_name("argument")
+            member = node.child_by_field_name("field")
+            if owner is None or member is None or owner not in index.members:
+                return None
+            return index.resolve(index.members[owner].get(src.node_text(member)), path)
+        if kind == "call_expression":
+            callee = node.child_by_field_name("function")
+            if callee is None or callee.type != "identifier":
+                return None
+            return lookup(src.node_text(callee))
+        if kind == "identifier":
+            return _identifier_record(node, path, src, index, lookup)
         return None
-    kind = node.type
-    if kind == "parenthesized_expression":
-        inner = next((c for c in node.named_children if c.type != "comment"), None)
-        return expression_record(inner, path, src, index, lookup)
-    if kind == "cast_expression":
-        descriptor = node.child_by_field_name("type")
-        if descriptor is None:
-            return None
-        return index.resolve(
-            type_token(descriptor.child_by_field_name("type"), src, anon_key), path
-        )
-    if kind in ("subscript_expression", "pointer_expression"):
-        return expression_record(node.child_by_field_name("argument"), path, src, index, lookup)
-    if kind == "field_expression":
-        owner = expression_record(node.child_by_field_name("argument"), path, src, index, lookup)
-        member = node.child_by_field_name("field")
-        if owner is None or member is None or owner not in index.members:
-            return None
-        return index.resolve(index.members[owner].get(src.node_text(member)), path)
-    if kind == "call_expression":
-        callee = node.child_by_field_name("function")
-        if callee is None or callee.type != "identifier":
-            return None
-        return lookup(src.node_text(callee))
-    if kind == "identifier":
-        return _identifier_record(node, path, src, index, lookup)
-    return None
+
+    return walk_tree(node, step)
 
 
 @dataclass(frozen=True)
