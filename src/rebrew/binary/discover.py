@@ -805,6 +805,10 @@ def _validate_and_refine(
     vouched |= thunks
     starts = Counter(f[0] for f in funcs)
     out: list[tuple[int, int, str]] = []
+    # After an interior candidate is dropped, the decode of funcs[i] resumes where it stopped (at
+    # that candidate, with no ret before it) instead of starting over: a run of call targets cost
+    # one decode per dropped candidate from the function's start.  ``(decoded_end, last mnemonic)``.
+    resume: tuple[int, str] | None = None
     i = 0
     while i < len(funcs):
         va, _s, name = funcs[i]
@@ -829,10 +833,10 @@ def _validate_and_refine(
         ret_end = None
         boundary_end = None
         boundary_start = None
-        last_mnemonic = ""
-        decoded_end = va
+        decoded_end, last_mnemonic = resume if resume is not None else (va, "")
+        resume = None
         try:
-            for insn in iter_instructions(info, va, window):
+            for insn in iter_instructions(info, decoded_end, max(0, window - (decoded_end - va))):
                 last_mnemonic = insn.mnemonic
                 decoded_end = insn.va + insn.size
                 if not insn.mnemonic.startswith("ret"):
@@ -876,6 +880,7 @@ def _validate_and_refine(
             if not starts[removed]:
                 del starts[removed]
             del funcs[i + 1]
+            resume = (decoded_end, last_mnemonic)
             continue
 
         # A `ret` immediately followed by a real prologue ends the function just

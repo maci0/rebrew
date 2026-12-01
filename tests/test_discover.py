@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 from types import SimpleNamespace
+lazy from collections.abc import Iterator
 
 import pytest
 from cli_json import cli_payload
@@ -332,6 +333,48 @@ class TestInteriorFalsePositiveDrop:
         assert len(_validate_and_refine(None, funcs)) == 100
         assert lookups == [990] * 100
 
+    def test_a_run_of_call_targets_is_decoded_once(self, monkeypatch) -> None:
+        """``call next`` repeated makes a candidate every 5 bytes, each dropped as interior.
+
+        Each drop decoded the function again from its start over the grown gap, so N calls cost
+        N x N / 2 instructions; the decoded prefix cannot change, so the decode resumes.
+        """
+
+        from rebrew.binary import discover
+        from rebrew.binary.discover import _validate_and_refine
+
+        calls = 400
+        ret_at = calls * 5
+        handed = [0]
+
+        def decode(_info: object, va: int, size: int) -> Iterator[SimpleNamespace]:
+            at = va
+            while True:
+                # The calls end in a ret; int3 padding runs to the last candidate, also a ret.
+                mnemonic, width = (
+                    ("call", 5)
+                    if at < ret_at
+                    else ("ret", 1)
+                    if at in (ret_at, ret_at + 16)
+                    else ("int3", 1)
+                )
+                if at + width > va + size:
+                    return
+                handed[0] += 1
+                yield SimpleNamespace(va=at, size=width, mnemonic=mnemonic)
+                at += width
+
+        monkeypatch.setattr("rebrew.binary.discover.iter_instructions", decode)
+        monkeypatch.setattr("rebrew.binary.discover._function_start", lambda *_args: None)
+        monkeypatch.setattr("rebrew.binary.discover._is_padding", lambda *_args: True)
+        funcs = [(k * 5, 0, f"f{k}") for k in range(calls)] + [(ret_at + 16, 0, "after")]
+        assert _validate_and_refine(None, funcs) == [
+            (0, ret_at + 1, "f0"),
+            (ret_at + 16, 1, "after"),
+        ]
+        # The calls, then the last candidate's unbounded window (it has no successor).
+        assert handed[0] <= 2 * calls + discover._UNBOUNDED_WINDOW
+
     def test_disassembly_failure_keeps_raw_gap(self, monkeypatch) -> None:
         from rebrew.binary.discover import _validate_and_refine
 
@@ -350,29 +393,34 @@ class TestInteriorFalsePositiveDrop:
     ) -> None:
         from rebrew.binary.discover import _validate_and_refine
 
-        first_calls = 0
-
+        # By address, as a disassembler answers: a mov runs from 10 into the candidate at 20,
+        # a ret at 20 is followed by a prologue at 21, and every other address holds a ret.
         def instructions(info, va, size):
-            nonlocal first_calls
-            if va == 10:
-                first_calls += 1
-                if first_calls == 1:
-                    yield SimpleNamespace(va=10, size=10, mnemonic="mov")
+            at = va
+            while at < va + size:
+                insn = (
+                    SimpleNamespace(va=at, size=10, mnemonic="mov")
+                    if at == 10
+                    else SimpleNamespace(va=at, size=1, mnemonic="ret")
+                )
+                if insn.va + insn.size > va + size:
                     return
-            yield SimpleNamespace(va=va, size=1, mnemonic="ret")
+                yield insn
+                at += insn.size
 
         monkeypatch.setattr("rebrew.binary.discover.iter_instructions", instructions)
         monkeypatch.setattr(
-            "rebrew.binary.discover._function_start", lambda _info, va: 20 if va == 11 else None
+            "rebrew.binary.discover._function_start", lambda _info, va: 21 if va == 21 else None
         )
         monkeypatch.setattr("rebrew.binary.discover._is_padding", lambda *_args: False)
         candidates = [(10, 0, "first"), (20, 0, "dropped"), (40, 0, "last")]
         if duplicate:
-            candidates.insert(2, (20, 0, "remaining"))
+            candidates.insert(2, (21, 0, "remaining"))
         result = _validate_and_refine(None, candidates)
+        # The recovered start at 21 is inserted once: as fcn.15, or as the candidate already there.
         assert [row[2] for row in result] == [
             "first",
-            "remaining" if duplicate else "fcn.14",
+            "remaining" if duplicate else "fcn.15",
             "last",
         ]
 
