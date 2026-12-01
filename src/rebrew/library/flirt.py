@@ -969,18 +969,34 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
     return max_scan
 
 
-def _names_at_start(hits: list[Any]) -> list[str]:
-    """Distinct names the matched signatures give their first byte, in order.
+def _hit_starts(hits: list[Any]) -> list[tuple[str, ...]]:
+    """The names each matched signature gives its first byte, in the signature's order.
 
     A signature's names at other offsets (``:0064@ LeadUpVec``, a label of
     the module or a second entry point) name other addresses, not the match.
     """
-    names: dict[str, None] = {}
+    starts: list[tuple[str, ...]] = []
     for m in hits:
+        names: dict[str, None] = {}
         for n in m.names:
             label, offset = (n[0], n[2]) if isinstance(n, tuple) else (str(n), 0)
             if label and offset == 0:
                 names.setdefault(label)
+        starts.append(tuple(names))
+    return starts
+
+
+def _names_at_start(starts: list[tuple[str, ...]]) -> list[str]:
+    """Distinct names of a match's signatures (:func:`_hit_starts`), each keeping its order.
+
+    python-flirt returns a match's signatures in no fixed order (two runs of one
+    matcher over the same bytes listed `__allmul` and `?` both ways), so they are
+    taken sorted: the names, and the module the first one gives, do not change
+    between runs or with how the signature files were split into matchers.
+    """
+    names: dict[str, None] = {}
+    for start in sorted(starts):
+        names.update(dict.fromkeys(start))
     return list(names)
 
 
@@ -1062,7 +1078,7 @@ def match_text(
 
     Returns one dict per match: ``{"va", "size", "name"}`` where *va* is
     ``base_va + offset``.  A match of several names has an empty ``name`` and
-    lists them, in the signature's order, as ``names``; no single name is
+    lists them (:func:`_names_at_start`) as ``names``; no single name is
     taken from it.  Broad signatures (more than
     *max_ambiguous* candidate names at one offset) are skipped so library
     identification never guesses.  A hit on zero fill (an all-zero lead) is
@@ -1079,19 +1095,55 @@ def match_text(
     """
     if stride is None:
         stride = arch_stride(arch)
+    return matches_at(
+        offset_hits(matcher, code_data, stride=stride),
+        code_data,
+        base_va,
+        arch=arch,
+        endian=endian,
+        max_ambiguous=max_ambiguous,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        source=source,
+    )
+
+
+def offset_hits(matcher: Any, code_data: bytes, *, stride: int) -> dict[int, list[tuple[str, ...]]]:
+    """Each probed offset of *code_data* that a signature of *matcher* matches, with the
+    names each matching signature gives its first byte (:func:`_hit_starts`).  The hits
+    of several matchers over the same code merge offset by offset, and
+    :func:`matches_at` filters them as one matcher's."""
+    found: dict[int, list[tuple[str, ...]]] = {}
+    for offset in iter_match_offsets(len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW):
+        hits = matcher.match(code_data[offset : offset + 1024])
+        if hits:
+            found[offset] = _hit_starts(hits)
+    return found
+
+
+def matches_at(
+    found: Mapping[int, list[tuple[str, ...]]],
+    code_data: bytes,
+    base_va: int,
+    *,
+    arch: str = "x86_32",
+    endian: str = "",
+    max_ambiguous: int = _MAX_AMBIGUOUS,
+    zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
+    source: str = "",
+) -> list[dict[str, Any]]:
+    """:func:`match_text`'s matches from the hits :func:`offset_hits` found."""
     matches: list[dict[str, Any]] = []
     reported: list[tuple[int, list[str]]] = []
     seen_vas: set[int] = set()
-    for offset in iter_match_offsets(len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW):
-        hits = matcher.match(code_data[offset : offset + 1024])
-        if not hits:
-            continue
+    for offset in sorted(found):
         va = base_va + offset
         if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
             if zero_fill is not None:
                 zero_fill.append(va)
             continue
-        names = _names_at_start(hits)
+        names = _names_at_start(found[offset])
         if not names or len(names) > max_ambiguous:
             continue  # ambiguous — never guess
         if va in seen_vas:
@@ -1272,7 +1324,7 @@ def main(
         if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
             skipped_zero_fill += 1
             return
-        names = _names_at_start(hits)
+        names = _names_at_start(_hit_starts(hits))
         if not names:
             return
         va = base_va + offset

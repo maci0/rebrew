@@ -413,6 +413,37 @@ class TestDosProgram:
         assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc")]
         assert same_name == [DOS_LIB_FUNC_OFFSET + 4]
 
+    @pytest.mark.parametrize("others", [2, 3])
+    def test_batches_of_signature_files_answer_as_one_matcher(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, others: int
+    ) -> None:
+        """Names that several files give one start merge before they are filtered: three are
+        reported together, four are ambiguous, whether one batch or one per file holds them."""
+        from rebrew.library import identify as il
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        for index in range(others):
+            line = bytes_to_pat_line(f"_other{index}", DOS_LIB_FUNC, set())
+            (tmp_path / "flirt_sigs" / f"other{index}.pat").write_text(f"{line}\n---\n")
+        answers = []
+        for batch_bytes in (1, 1 << 30):
+            monkeypatch.setattr(il, "IDENTIFY_BATCH_BYTES", batch_bytes)
+            answers.append([(c.va, c.name, c.names) for c in collect_candidates(cfg)])
+        one_per_file, one_batch = answers
+        assert one_per_file == one_batch
+        if others == 2:
+            [(va, name, names)] = one_batch
+            # The hits in a fixed order, whatever order python-flirt returned them in.
+            assert (va, name, names) == (
+                DOS_LIB_FUNC_OFFSET,
+                "",
+                ("_libfunc", "_other0", "_other1"),
+            )
+        else:
+            assert one_batch == []
+
     def test_a_fresh_project_identifies_what_the_scan_finds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

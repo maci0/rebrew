@@ -443,6 +443,32 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     return out
 
 
+#: Bytes of signature files (on disk) compiled into one FLIRT matcher at a time.  One
+#: matcher over the full recondb x86 set peaked at 10,080 MiB resident; the largest real
+#: file (`flare_msvc_atlmfc_32_64.sig`, 7.6 MB) compiles in about 628 MiB.  A larger file
+#: is a batch of its own.
+IDENTIFY_BATCH_BYTES = 8 << 20
+
+
+def _signature_batches(selected: list[tuple[Path, str]]) -> Iterator[list[tuple[Path, str]]]:
+    """*selected* in order, in runs of at most :data:`IDENTIFY_BATCH_BYTES` of file bytes."""
+    batch: list[tuple[Path, str]] = []
+    size = 0
+    for base, key in selected:
+        try:
+            file_size = (base / key).stat().st_size
+        except OSError:
+            # Unreadable: its parse reports it; it adds nothing to the batch.
+            file_size = 0
+        if batch and size + file_size > IDENTIFY_BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append((base, key))
+        size += file_size
+    if batch:
+        yield batch
+
+
 def _flirt_candidates(
     cfg: Any,
     default_module: str,
@@ -459,7 +485,10 @@ def _flirt_candidates(
     ``flirt_sigs/`` copies, then the recondb checkout), selected by
     :func:`rebrew.library.flirt.select_signature_files`, so identify answers
     from what ``rebrew library scan-signatures`` answers from.  The selected
-    files are matched by one matcher, as a scan matches them; a name's module
+    files are compiled in batches of at most :data:`IDENTIFY_BATCH_BYTES` of signature
+    files, so the peak is about a batch's and not every file's at once, and their
+    matches are merged offset by offset and filtered once, as one matcher over every
+    file filters them (a scan answers the same); a name's module
     comes from the file that declares it (``msvcrt_vc6.pat`` → MSVCRT,
     ``zlib_vc6.pat`` → ZLIB; the first such file when several do), refined by
     the name-prefix tables (CRT/zlib).  A file that cannot be read or parsed
@@ -480,8 +509,11 @@ def _flirt_candidates(
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
+        arch_stride,
         code_regions,
         match_text,
+        matches_at,
+        offset_hits,
         parse_signature_file,
         same_name_overlap,
         select_signature_files,
@@ -510,59 +542,89 @@ def _flirt_candidates(
             return []
 
     modules: dict[str, str] = {}
-    stated: list[Any] = []
-    for base, key in selected:
-        sigs = parsed(base, key)
-        file_module = _module_from_sig_file(Path(key).name, default_module)
-        for sig in sigs:
-            for entry in sig.names:
-                modules.setdefault(
-                    entry[0] if isinstance(entry, tuple) else str(entry), file_module
-                )
-        stated += sigs
-    # (signatures, source key or "" for the stated set, module of an unstated file)
-    groups: list[tuple[list[Any], str, str]] = [(stated, "", "")]
-    if include_unknown_architecture:
-        groups += [
-            (parsed(base, key), key, _module_from_sig_file(Path(key).name, default_module))
-            for base, key in unstated
-        ]
-
-    out: list[LibCandidate] = []
-    for sigs, source, source_module in groups:
+    stride = arch_stride(getattr(info, "arch", ""))
+    # Per region, each matched offset's hits (their start names), gathered batch by batch;
+    # filtered once below, as one scan over every selected file filters them.
+    found: list[dict[int, list[tuple[str, ...]]]] = [{} for _region in regions]
+    for batch in _signature_batches(selected):
+        sigs: list[Any] = []
+        for base, key in batch:
+            file_sigs = parsed(base, key)
+            file_module = _module_from_sig_file(Path(key).name, default_module)
+            for sig in file_sigs:
+                for entry in sig.names:
+                    modules.setdefault(
+                        entry[0] if isinstance(entry, tuple) else str(entry), file_module
+                    )
+            sigs += file_sigs
         if not sigs:
             continue
         try:
             matcher = flirt.compile(sigs)
         except Exception as exc:
-            console.print(
-                f"[yellow]warning:[/yellow] uncompileable signatures {source or ''}: {exc}"
-            )
+            console.print(f"[yellow]warning:[/yellow] uncompileable signatures: {exc}")
             continue
-        for base_va, code_data, _name in regions:
-            for m in match_text(
-                matcher,
+        for index, (_base_va, code_data, _name) in enumerate(regions):
+            for offset, starts in offset_hits(matcher, code_data, stride=stride).items():
+                found[index].setdefault(offset, []).extend(starts)
+
+    out: list[LibCandidate] = []
+
+    def candidates(matches: list[dict[str, Any]], source: str, source_module: str) -> None:
+        for m in matches:
+            first = m["name"] or m["names"][0]
+            file_module = source_module or modules.get(first, default_module)
+            out.append(
+                LibCandidate(
+                    va=m["va"],
+                    name=m["name"],
+                    module=infer_module(m["name"], file_module) if m["name"] else file_module,
+                    kind="flirt",
+                    confidence=0.5,
+                    names=tuple(m.get("names", ())),
+                    signature_file=source,
+                )
+            )
+
+    for index, (base_va, code_data, _name) in enumerate(regions):
+        candidates(
+            matches_at(
+                found[index],
                 code_data,
                 base_va,
                 arch=getattr(info, "arch", ""),
                 endian=getattr(info, "endian", ""),
                 zero_fill=zero_fill,
                 same_name=same_name,
-                source=source,
-            ):
-                first = m["name"] or m["names"][0]
-                file_module = source_module or modules.get(first, default_module)
-                out.append(
-                    LibCandidate(
-                        va=m["va"],
-                        name=m["name"],
-                        module=infer_module(m["name"], file_module) if m["name"] else file_module,
-                        kind="flirt",
-                        confidence=0.5,
-                        names=tuple(m.get("names", ())),
-                        signature_file=source,
-                    )
-                )
+            ),
+            "",
+            "",
+        )
+    # An unstated-architecture file is matched on its own, and its candidates name it.
+    for base, key in unstated if include_unknown_architecture else []:
+        sigs = parsed(base, key)
+        if not sigs:
+            continue
+        try:
+            matcher = flirt.compile(sigs)
+        except Exception as exc:
+            console.print(f"[yellow]warning:[/yellow] uncompileable signatures {key}: {exc}")
+            continue
+        for base_va, code_data, _name in regions:
+            candidates(
+                match_text(
+                    matcher,
+                    code_data,
+                    base_va,
+                    arch=getattr(info, "arch", ""),
+                    endian=getattr(info, "endian", ""),
+                    zero_fill=zero_fill,
+                    same_name=same_name,
+                    source=key,
+                ),
+                key,
+                _module_from_sig_file(Path(key).name, default_module),
+            )
 
     # Sibling patterns of one function often sit in different files (one per memory model).
     kept: list[LibCandidate] = []
