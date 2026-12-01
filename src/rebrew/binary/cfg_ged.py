@@ -529,6 +529,12 @@ def _jump_tables(
     end_va = va + len(code)
     tables: dict[int, list[int]] = {}
     entries: list[TableEntry] = []
+    # Positions of the borrow jumps by target, so each dispatch looks up its own rather than
+    # scanning the range: the caller sets the range, and the dispatches in it.
+    borrow_jumps: dict[int | None, list[int]] = {}
+    for j, jcc in enumerate(insns):
+        if j and jcc.mnemonic in _BORROW_JUMPS:
+            borrow_jumps.setdefault(_jump_target_off(jcc, 0), []).append(j)
     for i, insn in enumerate(insns):
         if insn.mnemonic != "jmp":
             continue
@@ -537,7 +543,7 @@ def _jump_tables(
             continue
         index_reg, table_va = operand
         window = insns[max(0, i - BOUND_WINDOW) : i]
-        slots = _negative_slots(insns, i, window, index_reg)
+        slots = _negative_slots(insns, i, window, index_reg, borrow_jumps)
         bound: int | None
         if slots is not None:
             first_slot, bound = slots
@@ -584,7 +590,11 @@ def _jump_tables(
 
 
 def _negative_slots(
-    insns: list[Any], i: int, window: list[Any], index_reg: str | None
+    insns: list[Any],
+    i: int,
+    window: list[Any],
+    index_reg: str | None,
+    borrow_jumps: Mapping[int | None, list[int]],
 ) -> tuple[int, int] | None:
     """``(first, last)`` table slot of a dispatch whose index is negative, else ``None``.
 
@@ -592,6 +602,7 @@ def _negative_slots(
     ``cmp ecx, N`` and ``neg ecx`` the index runs from ``-top`` to 0 (``top``
     is :func:`index_bound`'s).  A dispatch no instruction falls into, reached
     by ``sub ecx, K`` then ``jb dispatch``, runs from ``-K`` to -1.
+    *borrow_jumps* holds the positions in *insns* of the borrow jumps to each target.
     """
     if not index_reg:
         return None
@@ -610,10 +621,7 @@ def _negative_slots(
         and insns[i - 1].mnemonic not in _BLOCK_END_MNEMONICS
     ):
         return None
-    for j in range(1, len(insns)):
-        jcc = insns[j]
-        if jcc.mnemonic not in _BORROW_JUMPS or _jump_target_off(jcc, 0) != dispatch.address:
-            continue
+    for j in borrow_jumps.get(dispatch.address, ()):
         sub = insns[j - 1]
         m = _SUB_IMM_RE.match(sub.op_str)
         if sub.mnemonic == "sub" and m is not None and m.group(1) == index_reg:
