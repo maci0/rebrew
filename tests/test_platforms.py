@@ -1,5 +1,6 @@
 """What a rebrew worker does on each platform CI runs: every module imports, and
-``rebrew ops serve`` starts and answers its release op."""
+``rebrew ops serve`` starts, answers its release op, and answers a supervised op
+(or, where the host cannot supervise, refuses it with the stated reason)."""
 
 from __future__ import annotations
 
@@ -55,7 +56,9 @@ def _post(port: int, op: str, body: dict[str, object]) -> tuple[int, dict[str, o
         connection.close()
 
 
-def test_ops_serve_answers_its_release_op(tmp_path: Path) -> None:
+def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) -> None:
+    from rebrew.ops import supervise
+
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     environment = {
@@ -99,6 +102,17 @@ def test_ops_serve_answers_its_release_op(tmp_path: Path) -> None:
             rebrew.__version__,
             DISPATCH_SCHEMA_SHA256,
         )
+        status, reply = _post(
+            port,
+            "rebrew.rename_identifier",
+            {"source": "int f(void) { return 0; }\n", "renames": [{"old": "f", "new": "g"}]},
+        )
+        if supervise.supervision_available():
+            assert status == 200, reply
+            assert "int g(void)" in str(reply["source"])
+        else:
+            assert (status, reply["error"]) == (501, "supervision-unavailable"), reply
+            assert reply["detail"] == supervise.SUPERVISION_UNAVAILABLE_DETAIL
     finally:
         server.terminate()
         server.wait(timeout=WAIT_SECONDS)

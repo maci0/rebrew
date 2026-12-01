@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "5094fcb70becdad687b04dc5f137c4463454013fffb50e6f90f5f945130b2da0"
+DISPATCH_SCHEMA_SHA256 = "22aea502135d0a0564de4514ec09c695bde3c87d4b83ff2b2e45cab12679143d"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -436,6 +436,10 @@ DEADLINE_EXCEEDED = "deadline-exceeded"
 #: signal (422): the input needs more than the op allows. The detail names the ceiling; the
 #: same input meets it again, so it is not retryable.
 RESOURCE_LIMIT = "resource-limit"
+#: A supervised op on a host that cannot give its child the ceilings (501): resource
+#: limits and the forkserver start method need a POSIX host.  No such host runs the op
+#: without them.
+SUPERVISION_UNAVAILABLE = "supervision-unavailable"
 #: A remote compile of a source whose project headers cannot ship (relumea ADR 0010, decision 4).
 REMOTE_HEADERS = "remote-compile-headers"
 #: A supplied ``rebrew-project.toml`` rebrew cannot read (400); the detail
@@ -698,6 +702,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     CALLER_GONE: (499,),
     DEADLINE_EXCEEDED: (504,),
     RESOURCE_LIMIT: (422,),
+    SUPERVISION_UNAVAILABLE: (501,),
     REMOTE_HEADERS: (422,),
     INVALID_PROJECT_CONFIG: (400,),
     COMPILE_NOT_RUN: (503,),
@@ -738,8 +743,10 @@ DISPATCH_PROBLEMS = frozenset(
 )
 
 _RETAINED_PROBLEMS = frozenset({INVALID_PROJECT_CONFIG, READSET_TOO_LARGE})
+#: The codes the supervisor answers for every supervised op.
+_SUPERVISED_PROBLEMS = frozenset({RESOURCE_LIMIT, SUPERVISION_UNAVAILABLE})
 _COMPILE_PROBLEMS = frozenset(
-    {COMPILER_NOT_OFFERED, READSET_TOO_LARGE, REMOTE_HEADERS, RESOURCE_LIMIT}
+    {COMPILER_NOT_OFFERED, READSET_TOO_LARGE, REMOTE_HEADERS, *_SUPERVISED_PROBLEMS}
 )
 _CANDIDATE_PROBLEMS = _COMPILE_PROBLEMS | {
     CANDIDATE_ADDRESS_COMMENT,
@@ -767,21 +774,21 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.data_list": _COVERAGE_PROBLEMS | {COMPILER_NOT_OFFERED},
     "rebrew.data_set": frozenset({COMPILER_NOT_OFFERED}),
     "rebrew.reference_flirt": frozenset(
-        {COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES, RESOURCE_LIMIT}
+        {COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES, *_SUPERVISED_PROBLEMS}
     ),
     "rebrew.decompile": _DECOMPILE_PROBLEMS,
     "rebrew.decompile_snapshot": _DECOMPILE_PROBLEMS,
     "rebrew.structs": _DECOMPILE_PROBLEMS,
     "rebrew.import_archive": _RETAINED_PROBLEMS
-    | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED, RESOURCE_LIMIT},
+    | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED, *_SUPERVISED_PROBLEMS},
     "rebrew.project_targets": _RETAINED_PROBLEMS,
     "rebrew.metadata_carry": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_describe": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_diff": frozenset({READSET_TOO_LARGE}),
-    "rebrew.skeleton": frozenset({RESOURCE_LIMIT}),
-    "rebrew.identify_library": frozenset({RESOURCE_LIMIT}),
-    "rebrew.rename_identifier": frozenset({RESOURCE_LIMIT}),
-    "rebrew.call_references": frozenset({RESOURCE_LIMIT}),
+    "rebrew.skeleton": _SUPERVISED_PROBLEMS,
+    "rebrew.identify_library": _SUPERVISED_PROBLEMS,
+    "rebrew.rename_identifier": _SUPERVISED_PROBLEMS,
+    "rebrew.call_references": _SUPERVISED_PROBLEMS,
 }
 
 

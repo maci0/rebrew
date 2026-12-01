@@ -6,7 +6,12 @@
 
 ### Changed
 
+- **Breaking:** a supervised op on a host that cannot give its child the ceilings (no `resource` module or no `forkserver` start method: Windows) answers 501 `supervision-unavailable` (`ops.core.SUPERVISION_UNAVAILABLE`, `supervise.SUPERVISION_UNAVAILABLE_DETAIL`), declared for every supervised op in the dispatch schema; it never runs there without its ceilings. `rebrew.ops.supervise.supervision_available()` says which a host is; `ops.OP_PROBLEMS` (`ops.core.OP_PROBLEMS`) lists the code for each supervised op. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256`.
 - CI runs a `platforms` job on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op (`tests/test_platforms.py`). The test job ran Linux only, so 6.97.0 shipped an op registry that did not import on Windows.
+
+### Fixed
+
+- `rebrew.ops` imports, and `rebrew ops serve` starts, on Windows again. Since RFC 001 stage (a) the supervisor imported `resource` at module load, which Windows lacks, so importing the op registry failed there (`recoverage ops serve` could not start); 6.97.0 and 6.98.0 shipped it. `resource` is imported where a child sets its limits, and a host without supervision serves every other op. (D-engines8-048)
 
 ## [6.98.0] - 2026-12-01
 
