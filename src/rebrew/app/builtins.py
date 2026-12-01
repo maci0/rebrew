@@ -163,6 +163,14 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             help="Clear a saved per-function compiler flag override.",
             panel="",
         ),
+        CliComponent(
+            name="check-symbol-rewrites",
+            module="rebrew.source.check_symbol_rewrites",
+            attr="main",
+            help="Check new symbol uses against an actual base and current compile for each target.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json",
+        ),
     ),
     "types": (
         CliComponent(
@@ -337,6 +345,30 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             help="Flag linked objects whose .data/.rdata breaks the MSVC6 one-TU shape.",
             panel="",
         ),
+        CliComponent(
+            name="wine-load",
+            module="rebrew.buildsys.artifact_checks",
+            attr="wine_load",
+            help="Load a trusted PE DLL under Wine and resolve named exports.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build wine-load build/server.dll Init Exit",
+        ),
+        CliComponent(
+            name="link-providers",
+            module="rebrew.buildsys.artifact_checks",
+            attr="link_providers",
+            help="Report providers named in an MSVC link map.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build link-providers build/server.map --symbol _Init --json",
+        ),
+        CliComponent(
+            name="compare-objects",
+            module="rebrew.buildsys.artifact_checks",
+            attr="compare_objects",
+            help="Compare COFF objects at the same relative path across two build directories.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build compare-objects build/old build/new --json",
+        ),
     ),
     "diagnose": (
         CliComponent(
@@ -502,6 +534,14 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             help="Compare PE base relocation sites of the reference and a built image.",
             panel="",
         ),
+        CliComponent(
+            name="preview-extents",
+            module="rebrew.binary.inventory_repair",
+            attr="preview_extents",
+            help="Preview native inventory differences backed by stored byte verdicts.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew binary preview-extents --json",
+        ),
     ),
     "library": (
         CliComponent(
@@ -596,6 +636,14 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             module="rebrew.catalog.cli",
             help="Validate source bindings and summarize function catalog and coverage data.",
             panel="",
+        ),
+        CliComponent(
+            name="progress-svg",
+            module="rebrew.coverage.progress_svg",
+            attr="main",
+            help="Render an SVG from canonical status JSON.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew coverage progress-svg status.json --mode map --output map.svg",
         ),
     ),
     "match": (

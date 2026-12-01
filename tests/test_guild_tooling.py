@@ -1,0 +1,279 @@
+"""Tests for the shared diagnostics and reviewed transformations from Guild."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from typing import Any
+lazy from pathlib import Path
+
+import pytest
+from bin_util import make_coff_obj, make_pe
+from cli_json import cli_payload
+from typer.testing import CliRunner
+
+from rebrew.app.main import app
+from rebrew.buildsys import artifact_checks
+from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
+from rebrew.cross_import import evidence
+from rebrew.cross_import.evidence import Instructions, pairing_candidates
+from rebrew.source import check_symbol_rewrites as rewrite_audit
+
+
+def _project(tmp_path: Path, content: bytes, *, section: str = ".text") -> Path:
+    (tmp_path / "rebrew-project.toml").write_text(
+        """[project]
+default_target = "game"
+shared_dir = ""
+[targets.game]
+binary = "game.exe"
+reversed_dir = "src"
+module = "GAME"
+"""
+    )
+    (tmp_path / "game.exe").write_bytes(make_pe(content, section_name=section))
+    sources = tmp_path / "src"
+    sources.mkdir()
+    return sources
+
+
+class TestArtifacts:
+    def test_compare_uses_relocation_names_and_reports_both_missing_sides(
+        self, tmp_path: Path
+    ) -> None:
+        before = tmp_path / "before"
+        after = tmp_path / "after"
+        before.mkdir()
+        after.mkdir()
+        obj = make_coff_obj(b"\xe8\0\0\0\0\xc3", relocs=[(1, 20, "_old")])
+        (before / "same.obj").write_bytes(obj)
+        stamped = bytearray(obj)
+        stamped[4:8] = (123).to_bytes(4, "little")
+        (after / "same.obj").write_bytes(stamped)
+        (before / "changed.obj").write_bytes(obj)
+        (after / "changed.obj").write_bytes(
+            make_coff_obj(b"\xe8\0\0\0\0\xc3", relocs=[(1, 20, "_other")])
+        )
+        (before / "removed.obj").write_bytes(obj)
+        (after / "added.obj").write_bytes(obj)
+        result = CliRunner().invoke(
+            app, ["build", "compare-objects", str(before), str(after), "--json"]
+        )
+        assert result.exit_code == 1, result.output
+        payload = cli_payload(result)
+        assert payload["same"] == 1
+        assert [(r["file"], r["state"]) for r in payload["items"]] == [
+            ("added.obj", "added"),
+            ("changed.obj", "changed"),
+            ("removed.obj", "removed"),
+        ]
+
+    def test_link_map_retains_project_and_library_member(self, tmp_path: Path) -> None:
+        link_map = tmp_path / "game.map"
+        link_map.write_text(
+            " 0001:00000010       _stub           00401010 f   abi_stubs.c.obj\n"
+            " 0001:00000030       _provided       00401030 f   runtime:member.obj\n"
+        )
+        result = CliRunner().invoke(
+            app,
+            [
+                "build",
+                "link-providers",
+                str(link_map),
+                "--scaffold-object",
+                "abi_stubs.c.obj",
+                "--symbol",
+                "_provid*",
+                "--json",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["scaffold_symbols"] == 1
+        assert [r["provider"] for r in cli_payload(result)["items"]] == [
+            "abi_stubs.c.obj",
+            "runtime:member.obj",
+        ]
+
+    @pytest.mark.parametrize(
+        "wine_output", ["resolved Init\nresolved Exit\n", "", "resolved Init\nmissing Exit\n"]
+    )
+    def test_wine_requires_every_export(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wine_output: str
+    ) -> None:
+        binary = tmp_path / "game.dll"
+        binary.write_bytes(make_pe(b"\xc3"))
+        monkeypatch.setattr(artifact_checks.shutil, "which", lambda tool: tool)
+        calls = []
+
+        def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            root = kwargs["cwd"]
+            assert (root / "target.dll").read_bytes() == binary.read_bytes()
+            assert kwargs["timeout"] == 60
+            calls.append(root)
+            output = wine_output if args[0] == "wine" else ""
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        monkeypatch.setattr(artifact_checks, "run_process_group", run)
+        result = CliRunner().invoke(
+            app, ["build", "wine-load", str(binary), "Init", "Exit", "--json"]
+        )
+        assert result.exit_code == (0 if wine_output.endswith("resolved Exit\n") else 1), (
+            result.output
+        )
+        assert len(calls) == 2 and all(not root.exists() for root in calls)
+
+
+class TestSymbolRewrites:
+    def test_source_use_requires_an_equal_gain_in_external_relocations(
+        self, tmp_path: Path
+    ) -> None:
+        obj = tmp_path / "unit.obj"
+        obj.write_bytes(make_coff_obj(b"\xa1\0\0\0\0\xc3", relocs=[(1, 6, "_variable")]))
+        external, local = rewrite_audit._coff_references(obj)["myfunc"]
+        assert (
+            rewrite_audit.check_reference_counts(1, 0, external["variable"], local["variable"])
+            is None
+        )
+        assert rewrite_audit.check_reference_counts(2, 0, external["variable"], local["variable"])
+        assert rewrite_audit.check_reference_counts(1, 0, 1, 1)
+        counts = rewrite_audit._identifier_counts(
+            'int f(void) { /* variable */ return variable + g("variable"); }'
+        )
+        assert counts["f"]["variable"] == 1
+
+    def test_function_addresses_and_import_calls_respect_ast_and_shadowing(self) -> None:
+        source = (
+            "int f(void) { call(0x401000); return (*(Fn*)0x402000)(1); }\n"
+            "int g(void) { int (*native)(int); return (*(Fn*)0x402000)(native); }\n"
+        )
+        code, hits = rewrite_code_operands(
+            source, {"f": {0x401000: "callback"}}, imports=False, skipped=set()
+        )
+        assert "call((int) callback)" in code and len(hits) == 1
+        imports, hits = rewrite_code_operands(
+            source,
+            {"f": {0x402000: "native"}, "g": {0x402000: "native"}},
+            imports=True,
+            skipped=set(),
+        )
+        assert "return native(1);" in imports and len(hits) == 1
+        assert "(*(Fn*)0x402000)(native)" in imports
+        assert (
+            rewrite_code_operands(
+                "int f(void) { return (*(Fn*)0x402000 + 1)(2); }",
+                {"f": {0x402000: "native"}},
+                imports=True,
+                skipped=set(),
+            )[1]
+            == []
+        )
+
+    def test_inline_raw_strings_uses_project_wide_uniqueness_and_digest(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        source = _project(tmp_path, b"hello\0shared\0asmref\0", section=".rdata")
+        unit = source / "f.c"
+        unit.write_text(
+            "void f(void) {\n __asm { mov eax, 0x40100d }\n"
+            " puts((const char*)0x401000); puts((char*)0x401006); puts((char*)0x40100d); }\n"
+        )
+        header = source / "common.h"
+        header.write_text("#define SHARED ((char*)0x401006)\n")
+        monkeypatch.chdir(tmp_path)
+        cli = CliRunner()
+        args = ["source", "inline-strings", "--raw-addresses", "--files", "src/f.c", "--json"]
+        preview = cli.invoke(app, args)
+        assert preview.exit_code == 0, preview.output
+        receipt = cli_payload(preview)
+        assert receipt["items"] == [{"file": "src/f.c", "va": "0x401000", "literal": '"hello"'}]
+        header.write_text(header.read_text() + "/* later */\n")
+        stale = cli.invoke(app, [*args, "--expected-digest", receipt["input_digest"]])
+        assert stale.exit_code == 2 and "0x401000" in unit.read_text()
+        current = cli.invoke(app, args)
+        applied = cli.invoke(
+            app, [*args, "--expected-digest", cli_payload(current)["input_digest"]]
+        )
+        assert applied.exit_code == 0, applied.output
+        assert 'puts("hello")' in unit.read_text() and "0x401006" in unit.read_text()
+
+
+class TestPairingAndInventory:
+    def test_callers_keep_conflicts_and_link_order_pairs_balanced_siblings(self) -> None:
+        body = Instructions(("ret",), (b"\xc3",), ((),), 1)
+
+        def caller(va: int) -> Instructions:
+            return Instructions(("call",), (b"\xe8\0\0\0\0",), (((0, va),),), 5)
+
+        items = pairing_candidates(
+            {20: body, 30: body},
+            {200: body, 300: body},
+            {(10, 100), (40, 400)},
+            [(caller(20), caller(200)), (caller(20), caller(300))],
+            min_score=95,
+            min_gap=5,
+        )
+        votes = [r for r in items if r["method"] == "caller-references"]
+        assert len(votes) == 2 and all(r["conflict"] for r in votes)
+        assert [
+            (r["source_va"], r["destination_va"]) for r in items if r["method"] == "link-order"
+        ] == [("0x14", "0xc8"), ("0x1e", "0x12c")]
+
+    def test_disputed_anchor_still_bounds_link_order_and_csv_rejects_missing_cells(
+        self, tmp_path: Path
+    ) -> None:
+        anchors = tmp_path / "pairs.csv"
+        anchors.write_text("source_va,destination_va\n10,100\n30,300\n50,500\n")
+        pairs = set(evidence._reviewed_anchors(anchors))
+        anchors.write_text(anchors.read_text() + "70\n")
+        with pytest.raises(ValueError, match="row 5 needs both addresses"):
+            evidence._reviewed_anchors(anchors)
+        one = Instructions(("ret",), (b"\xc3",), ((),), 1)
+        other = Instructions(("nop",), (b"\x90",), ((),), 1)
+        from_caller = Instructions(("call",), (b"\xe8",), (((0, 0x30),),), 1)
+        to_caller = Instructions(("call",), (b"\xe8",), (((0, 0x200),),), 1)
+        report = pairing_candidates(
+            {0x20: one, 0x30: one, 0x40: other},
+            {0x200: other, 0x400: one},
+            pairs,
+            [(from_caller, to_caller)],
+            min_score=95,
+            min_gap=5,
+        )
+        assert all(item["method"] != "link-order" for item in report)
+        assert report[0]["conflict"]
+
+    def test_extent_preview_distinguishes_padding_trailing_code_and_stale_receipts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        code = b"\xc3\x90\xc3\x31\xc0\xc3"
+        source = _project(tmp_path, code)
+        inventory = source / "function_structure.json"
+        inventory.write_text(json.dumps([{"va": 0x401000, "size": 2}, {"va": 0x401002, "size": 3}]))
+        status = {"kind": "FUNCTION", "status": "EXACT", "size": 1}
+        verification = {
+            "status": "EXACT",
+            "reference_size": "1",
+            "reference_hash": hashlib.sha256(b"\xc3").hexdigest(),
+        }
+        rows = {
+            ("GAME", 0x401000): {**status, "verification": verification},
+            ("GAME", 0x401002): {**status, "verification": verification},
+            ("GAME", 0x401005): {
+                **status,
+                "verification": {**verification, "reference_hash": "wrong"},
+            },
+        }
+        monkeypatch.setattr("rebrew.metadata.functions.load_metadata", lambda *args, **kwargs: rows)
+        before = inventory.read_bytes()
+        monkeypatch.chdir(tmp_path)
+        run = CliRunner().invoke(app, ["binary", "preview-extents", "--json"])
+        assert run.exit_code == 0, run.output
+        result = cli_payload(run)
+        assert [r["state"] for r in result["items"]] == [
+            "padding",
+            "review-trailing-code",
+            "unverified",
+        ]
+        assert result["items"][1]["trailing_start"] == "0x401003"
+        assert inventory.read_bytes() == before

@@ -1,10 +1,24 @@
 ## [Unreleased]
 
+### Added
+
+- The Guild workflow commands from the 6.97.1 maintenance release are available on this release line.
+
 ## [6.98.0] - 2026-12-01
 
 ### Changed
 
 - **Breaking:** The Go `rebrew-jobs` service moved to Relumea. The Core source distribution no longer includes `services/jobs`, and `make jobs-build` and `make jobs-check` now run from the service repository. Core retains the CLI and managed-compile worker transport.
+
+## [6.97.1] - 2026-12-01
+
+### Added
+
+- Check source symbol rewrites against compiler output and native relocation evidence with `source check-symbol-rewrites`.
+- Preview native callback and import rewrites with `source symbolize --kind code|imports`, and review raw string literals with `source inline-strings --raw-addresses`.
+- Review caller and link-order evidence with `source import-related --pair-evidence` and inventory repairs with `binary preview-extents`.
+- Compare COFF build trees, trace linked providers, and smoke-test DLL loads with `build compare-objects`, `build link-providers`, and `build wine-load`.
+- Render status, function-map, and data-verification SVGs with `coverage progress-svg`.
 
 ## [6.97.0] - 2026-12-01
 

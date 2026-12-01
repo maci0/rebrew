@@ -38,6 +38,86 @@ def _validate_merges(merges: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return checked
 
 
+def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
+    """Compare stored byte-match evidence with the target's native inventory."""
+    from bisect import bisect_left, bisect_right
+
+    from rebrew.config import target_module
+    from rebrew.formats.binary_loader import PADDING_BYTES, extract_bytes_at_va
+    from rebrew.metadata.functions import load_metadata
+    from rebrew.utils import preset_module_key
+
+    inventory = inventory_path_for(cfg.reversed_dir, cfg)
+    document = msgspec.json.decode(inventory.read_text(encoding="utf-8-sig"))
+    if not isinstance(document, list):
+        raise ValueError("native inventory must be an array of function rows")
+    rows = {}
+    for row in document:
+        va, inventory_size = (parse_int_literal(str(row[key])) for key in ("va", "size"))
+        if va < 0 or inventory_size < 0 or va in rows:
+            raise ValueError("native inventory has duplicate addresses or negative extents")
+        rows[va] = inventory_size
+    starts = sorted(rows)
+    binary = load_binary(cfg.target_binary)
+    module = preset_module_key(target_module(cfg) or "")
+    items = []
+    for (row_module, va), row in sorted(load_metadata(cfg.metadata_dir, deepcopy=False).items()):
+        if preset_module_key(row_module) != module or row.get("kind") != "FUNCTION":
+            continue
+        size = row.get("size")
+        if not isinstance(size, int) or size < 1 or row.get("status") not in ("EXACT", "RELOC"):
+            continue
+        end = va + size
+        old_size = rows.get(va)
+        left, right = bisect_left(starts, va), bisect_left(starts, end)
+        interior = starts[bisect_right(starts, va) : right]
+        containers = [start for start in starts[:left] if start + rows[start] > va]
+        if old_size == size and not interior and not containers:
+            continue
+        comparison = row.get("verification") or {}
+        data = extract_bytes_at_va(binary, va, size, trim_padding=False)
+        if (
+            not data
+            or len(data) != size
+            or comparison.get("status") != row.get("status")
+            or comparison.get("reference_size") != str(size)
+            or comparison.get("reference_hash") != hashlib.sha256(data).hexdigest()
+        ):
+            items.append({"va": f"0x{va:x}", "state": "unverified", "size": size})
+            continue
+        overhang = max([end, va + (old_size or 0), *(s + rows[s] for s in interior + containers)])
+        tail = (
+            extract_bytes_at_va(binary, end, overhang - end, trim_padding=False)
+            if overhang > end
+            else b""
+        )
+        padding = PADDING_BYTES if binary.arch in {"x86_16", "x86_32", "x86_64"} else ()
+        first_code = next((i for i, byte in enumerate(tail or b"") if byte not in padding), None)
+        if overhang > end and (tail is None or len(tail) != overhang - end):
+            state = "review-unreadable-tail"
+        elif first_code is not None:
+            state = "review-trailing-code"
+        elif old_size is not None and old_size > size and not interior and not containers:
+            state = "padding"
+        else:
+            state = "candidate"
+        updates = {f"0x{va:x}": size, **{f"0x{s:x}": va - s for s in containers}}
+        items.append(
+            {
+                "va": f"0x{va:x}",
+                "size": size,
+                "old_size": old_size,
+                "state": state,
+                "add_missing": old_size is None,
+                "updates": updates,
+                "retire": [f"0x{s:x}" for s in interior],
+                "trailing_start": f"0x{end + first_code:x}" if first_code is not None else None,
+                "trailing_end": f"0x{overhang:x}" if first_code is not None else None,
+            }
+        )
+    return {"target": cfg.target_name, "items": items, "total": len(items)}
+
+
 def repair_inventory_extents(
     cfg: ProjectConfig,
     updates: dict[int, int],
