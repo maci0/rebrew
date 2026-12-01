@@ -244,7 +244,7 @@ plugin cache backends or remove the open upstream diskcache advisory.
   calls generate a fresh idempotency key. Eligible retries within the call
   reuse it after an ambiguous outcome. Managed jobs persist their own
   attempt keys for recovery. See [remote compile](docs/TOOLCHAIN.md#compile-backends)
-  and the [jobs service](services/jobs/README.md).
+  and the [Relumea jobs service](https://github.com/relumea/rebrew-jobs/blob/main/README.md).
 - No claim that a recompile endpoint only receives the source. The object it
   returns is written to the compile workdir and parsed for that run (LIEF's
   COFF parser, or host `objconv` on an OMF profile). It is not published into

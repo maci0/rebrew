@@ -221,7 +221,7 @@ class TestCiPins:
         assert "python-version:" not in SYNC_YML.read_text(encoding="utf-8")
 
     def test_every_job_uses_the_shared_setup_action(self) -> None:
-        """Python jobs share uv setup; the Go-only job verifies its pinned archive."""
+        """All Core CI jobs share uv setup."""
         import yaml
 
         for path in (CI_YML, SYNC_YML):
@@ -229,53 +229,7 @@ class TestCiPins:
             jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
             for name, spec in jobs.items():
                 uses = [step.get("uses") for step in spec["steps"]]
-                if path == CI_YML and name == "jobs-service":
-                    # Job-level env carries the pin so the cache keys and the
-                    # check step share it; the install step declares no env.
-                    assert spec["env"] == {
-                        "GO_VERSION": "1.27.4",
-                        "GO_SHA256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
-                        # Refuse the on-demand toolchain download so the
-                        # SHA-256 verified release is the only Go that runs.
-                        "GOTOOLCHAIN": "local",
-                        # Refuse to mutate go.mod/go.sum during the check.
-                        "GOFLAGS": "-mod=readonly",
-                        # Stdlib-only module: refuse the module proxy and
-                        # checksum DB so a future dependency cannot be
-                        # fetched silently outside go.sum.
-                        "GOPROXY": "off",
-                        "GOSUMDB": "off",
-                    }
-                    install = next(
-                        step
-                        for step in spec["steps"]
-                        if step.get("name") == "Install the pinned Go release"
-                    )
-                    assert "env" not in install
-                    script = install["run"]
-                    assert "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" in script
-                    assert '"$GO_SHA256  $RUNNER_TEMP/go.tar.gz" | sha256sum -c -' in script
-                    assert script.index("sha256sum -c -") < script.index("tar -xzf")
-                    check = next(
-                        step
-                        for step in spec["steps"]
-                        if step.get("name") == "Check the jobs service"
-                    )
-                    assert check["working-directory"] == "services/jobs"
-                    # CGO off; GOTOOLCHAIN comes from the job-level env.
-                    assert check["env"] == {"CGO_ENABLED": "0"}
-                    assert all(
-                        command in check["run"]
-                        for command in (
-                            "gofmt -l .",
-                            "go vet ./...",
-                            "go test -count=1 -race ./...",
-                        )
-                    )
-                    assert "go build -trimpath" in check["run"]
-                    assert "-buildvcs=false" in check["run"]
-                else:
-                    assert UV_ENV_USES in uses, f"{path.name}:{name} does not use {UV_ENV_USES}"
+                assert UV_ENV_USES in uses, f"{path.name}:{name} does not use {UV_ENV_USES}"
 
     def test_dependabot_scans_the_composite_action(self) -> None:
         """A composite action in a subdirectory is skipped unless listed, so its
@@ -637,18 +591,6 @@ class TestCiPins:
         # Only the helper may fetch it, so the URL is not restated in a
         # workflow that would drift from the pin beside it.
         assert "registry.npmjs.org/vnu-jar" not in ci
-
-    def test_pinned_go_archive_is_verified_before_extraction(self) -> None:
-        """Verify the pinned archive and extract it into a clean directory."""
-        ci = CI_YML.read_text(encoding="utf-8")
-        install = ci.split("- name: Install the pinned Go release", 1)[1].split("- name:", 1)[0]
-        assert "sha256sum -c -" in install
-        assert install.index("sha256sum -c -") < install.index("tar -xzf")
-        # The install must not trust a pre-existing tree: it removes the
-        # directory before extracting, so a restored tree can never run
-        # unverified.
-        assert 'rm -rf -- "$go_root"' in install
-        assert install.index('rm -rf -- "$go_root"') < install.index("tar -xzf")
 
     def test_vnu_install_helper_pins_and_verifies(self) -> None:
         """The validator archive is verified before it can run the gate.
@@ -1809,7 +1751,7 @@ class TestCiPins:
         )
         assert "oven-sh/setup-bun@" in test_job
         # The pin lives in the workflow and the Makefile mirrors it, like
-        # UV_VERSION / GO_VERSION; a bun bump that only lands in one place
+        # UV_VERSION; a bun bump that only lands in one place
         # silently drifts the dashboard gate.
         m = re.search(r"(?m)^BUN_VERSION\s*\?=\s*(\S+)\s*$", text)
         assert m is not None, "BUN_VERSION missing from Makefile"
@@ -1882,7 +1824,9 @@ class TestCiPins:
         sysctl fix docs/TOOLCHAIN.md documents.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
-        recipe = text.split("ensure-unshare-build:\n", 1)[1].split("\n# Go jobs service", 1)[0]
+        recipe = text.split("ensure-unshare-build:\n", 1)[1].split(
+            "\n# `rebrew library vendor`", 1
+        )[0]
         assert "unshare --user --map-root-user true" in recipe
         assert "kernel.apparmor_restrict_unprivileged_userns" in recipe
         assert "WARNING: unshare" in recipe

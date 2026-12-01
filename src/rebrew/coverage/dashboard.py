@@ -2417,7 +2417,7 @@ def main(
         # dropped mid-response.  shutdown() from a fresh thread, mirroring
         # ops serve's stop handler. On Windows SIGTERM is never delivered;
         # Ctrl+C raises KeyboardInterrupt instead (see shutdown_windows.go
-        # in services/jobs), which is caught below.
+        # in the Relumea jobs service), which is caught below.
         threading.Thread(target=server.shutdown, daemon=True).start()
 
     sigterm = getattr(signal, "SIGTERM", None)

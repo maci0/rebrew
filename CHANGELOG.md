@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** The Go `rebrew-jobs` service moved to Relumea. The Core source distribution no longer includes `services/jobs`, and `make jobs-build` and `make jobs-check` now run from the service repository. Core retains the CLI and managed-compile worker transport.
+
 ## [6.97.0] - 2026-12-01
 
 Not in this release: the backend halves of D-engines8-005, 006, 014, 028 and 041, which ship with the backend.

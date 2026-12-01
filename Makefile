@@ -1,11 +1,11 @@
 .PHONY: help doctor setup clean test test-one lint format format-check check build sbom all pr-check \
-	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check jobs-check jobs-build \
+	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome \
 	warn-vnu \
 	vnu biome \
-	ensure-bash ensure-unshare-build ensure-go ensure-patch ensure-rust warn-go warn-patch warn-unshare-build \
+	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
 	require-dist \
 	ensure-extras \
@@ -49,10 +49,6 @@ RESEMBL_SHA ?= 904cefda83b891adeb9929f1a4fdf8c15e02fa22
 RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
-# Match the CI Go pin (.github/workflows/ci.yml GO_VERSION) and the
-# services/jobs/go.mod toolchain. `make jobs-check` runs on any newer Go,
-# but contributors should install this exact release to track CI.
-GO_VERSION ?= 1.27.4
 # Match the CI bun pin (.github/workflows/ci.yml bun-version). Presence is
 # hard for `make test`, version drift only warns, like uv above.
 BUN_VERSION ?= 1.4.5
@@ -154,7 +150,7 @@ UV_RUN_TOOLS := uv run --no-project --offline --python $(PYTHON_PIN)
 
 help:
 	@printf '%s\n' \
-		'  make doctor             # report every missing prerequisite (uv, resembl, go, patch, rust, nasm, bun, cc/json-c, shellcheck, yamllint, biome, vnu, extras)' \
+		'  make doctor             # report every missing prerequisite (uv, resembl, patch, rust, nasm, bun, cc/json-c, shellcheck, yamllint, biome, vnu, extras)' \
 		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
@@ -177,9 +173,7 @@ help:
 		'  make build-repro        # rebuild HEAD under .scratch/ at another path/mode/TZ/locale and diff the hashes (clean tree)' \
 		'  make verify-dist        # re-check dist/rebrew.buildinfo against the artifacts actually in dist/' \
 		'  make smoke-wheel        # install dist/*.whl into .venv-pkg and smoke-import it (CI package job)' \
-		'  make jobs-check         # Go jobs service: gofmt -l, go vet ./..., go test -race ./... (CI jobs-service job)' \
-		'  make jobs-build         # build the rebrew-jobs binary (same flags as CI)' \
-		'  make all                # local mirror of CI lint+test(+coverage floor)+cli-contract+jobs-service gates' \
+		'  make all                # local mirror of CI lint+test(+coverage floor)+cli-contract gates' \
 		'  make pr-check           # full local CI verification (all + check + build + sdist-check + smoke-wheel + build-repro + verify-dist + sbom)' \
 		'  make gen-fixtures       # regenerate tests/fixtures/ from tools/gen_fixtures.py' \
 		'  make gen-fixtures-check # tools/gen_fixtures.py --check' \
@@ -197,7 +191,7 @@ help:
 		'  0. make doctor          # reports which of the steps below this host is missing' \
 		'  1. Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
-		'     Go $(GO_VERSION) (services/jobs), GNU patch (vendor tests)' \
+		'     GNU patch (vendor tests)' \
 		'     (shellcheck + yamllint too: the pre-commit shell and YAML hooks skip' \
 		'     themselves without them, CI runs both; vnu for the W3C HTML gate,' \
 		'     which skips without it, so run make vnu and eval the line it prints;' \
@@ -312,32 +306,6 @@ ensure-unshare-build:
 	    echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
 	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable runner only; see docs/TOOLCHAIN.md)."; \
 	  fi; \
-	fi
-
-# warn-go reports a missing executable. Doctor uses ensure-go, which requires
-# Go and also checks the installed and module versions against the CI pin.
-warn-go:
-	@set -eu; \
-	if ! command -v go >/dev/null 2>&1; then \
-	  echo "WARNING: go not on PATH (required for make jobs-check, same as CI jobs-service; skipped in make test-one)."; \
-	  echo "Install Go $(GO_VERSION) (services/jobs/go.mod toolchain; CI pins GO_VERSION=$(GO_VERSION)) before running make all / jobs-check"; \
-	fi
-
-ensure-go:
-	@set -eu; \
-	if ! command -v go >/dev/null 2>&1; then \
-	  echo "ERROR: go not on PATH (required for make jobs-check, same as CI jobs-service)."; \
-	  echo "Install Go $(GO_VERSION) (services/jobs/go.mod toolchain; CI pins GO_VERSION=$(GO_VERSION)), then re-run: make jobs-check"; \
-	  exit 1; \
-	fi; \
-	go_ver=$$(go version 2>/dev/null | awk '{print $$3}' | sed 's/^go//'); \
-	go_ver=$$(printf '%s' "$$go_ver" | cut -d- -f1); \
-	if [ -n "$$go_ver" ] && [ "$$go_ver" != "$(GO_VERSION)" ]; then \
-	  echo "WARNING: go $$go_ver differs from pin GO_VERSION=$(GO_VERSION) (services/jobs/go.mod). jobs-check usually still passes; upgrade when you can."; \
-	fi; \
-	mod_go=$$(awk '$$1 == "go" {print $$2; exit}' services/jobs/go.mod); \
-	if [ -n "$$mod_go" ] && [ "$$mod_go" != "$(GO_VERSION)" ]; then \
-	  echo "WARNING: services/jobs/go.mod declares go $$mod_go but Makefile GO_VERSION=$(GO_VERSION); one of them drifted."; \
 	fi
 
 # `rebrew library vendor` shells out to GNU patch to apply
@@ -492,7 +460,7 @@ clone-resembl: ensure-bash
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
 # Setup the development environment
-setup: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build warn-go ensure-rust warn-uv-version
+setup: ensure-resembl warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-uv-version
 	uv sync $(UV_SYNC_FLAGS)
 	uv run --frozen pre-commit install
 
@@ -603,7 +571,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-go ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-vnu ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-vnu ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
@@ -612,7 +580,6 @@ doctor:
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) on PATH (CI pin; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
-	    ensure-go) label='go on PATH (Go $(GO_VERSION) for jobs-check)' ;; \
 	    ensure-patch) label='GNU patch on PATH (vendor tests / library vendor)' ;; \
 	    ensure-rust) label='Rust toolchain (cargo + rustc) on PATH (python-flirt sdist build for make setup)' ;; \
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
@@ -1142,60 +1109,10 @@ smoke-wheel: require-dist ensure-uv
 	.venv-pkg/bin/python tools/smoke_wheel_install.py; \
 	.venv-pkg/bin/rebrew --help >/dev/null
 
-# Go jobs service (CI jobs-service job): gofmt, vet, race tests.  Needs Go
-# on PATH (services/jobs/go.mod toolchain pin; CI installs GO_VERSION);
-# not the pinned tarball CI installs, so a newer/older Go still runs the
-# same checks.  GOTOOLCHAIN=local + GOFLAGS=-mod=readonly + GOPROXY/GOSUMDB=off
-# match CI's job env, so a local run never downloads a toolchain or mutates
-# go.mod/go.sum the way a plain `go build` on a drifted host would.
-#
-# The build is the reproducibility recipe, shared with the durable
-# `jobs-build` target below and with CI's jobs-service step: CGO off (the
-# module is stdlib-only), -trimpath and -buildvcs=false so neither the
-# checkout path nor the VCS state reaches the binary, -buildid= so no
-# Go build id is embedded, and SOURCE_DATE_EPOCH set so the one timestamp
-# the Go linker honors is pinned to the same epoch `make build` uses for
-# the wheel and sdist.  A binary built any other way carries the builder's
-# path, VCS stamp or clock and cannot be rebuilt byte-identically by a
-# second party, which loses the build-and-compare verification the
-# rebrew-jobs owner (an authenticated loopback service) is deployed with.
-#
-# The pinned Go toolchain builds a position-independent executable with the internal
-# linker under CGO_ENABLED=0 (-buildmode=pie): the binary stays statically
-# linked, with no cgo runtime and no external linker, and the same flag is
-# accepted for the Windows cross-compile.  Full RELRO needs a dynamic
-# interpreter the internal linker does not emit, and the C stack protector
-# belongs to the C helper in src/rebrew/compiler/unshare.py, so neither is
-# set here.  The binary is not shipped in the wheel, and the job discards
-# the Windows cross-compile after the CGO_ENABLED=0 check.
-jobs-check: ensure-go
-	@set -eu; \
-	cd services/jobs; \
-	JOBS_TMP=$$(mktemp -d); \
-	trap 'rm -rf "$$JOBS_TMP"' EXIT; \
-	GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off test -z "$$(gofmt -l .)"; \
-	GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off CGO_ENABLED=0 go vet ./...; \
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off CGO_ENABLED=0 go build -trimpath -buildvcs=false -buildmode=pie -ldflags="-s -w -buildid=" -o "$$JOBS_TMP/rebrew-jobs" ./cmd/rebrew-jobs; \
-	GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off GOOS=windows CGO_ENABLED=0 go vet ./...; \
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off GOOS=windows CGO_ENABLED=0 go build -trimpath -buildvcs=false -buildmode=pie -ldflags="-s -w -buildid=" -o "$$JOBS_TMP/rebrew-jobs.exe" ./cmd/rebrew-jobs; \
-	GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off CGO_ENABLED=1 go test -count=1 -race ./...
-
-# Durable, verifiable build of the rebrew-jobs binary.  Lives outside
-# jobs-check so a deploy can `make jobs-build` and hash the result
-# without running the full vet/race gate.  Keeps the exact flags jobs-check
-# uses, so the binary one builds for deployment is byte-identical to the
-# binary CI builds: same module source, same GO_VERSION, same flags,
-# same SOURCE_DATE_EPOCH.
-jobs-build: ensure-go
-	@set -eu; \
-	cd services/jobs; \
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOSUMDB=off GOPROXY=off CGO_ENABLED=0 go build -trimpath -buildvcs=false -buildmode=pie -ldflags="-s -w -buildid=" -o ../rebrew-jobs ./cmd/rebrew-jobs; \
-	chmod 0755 ../rebrew-jobs
-
 # Run all non-mutating verification gates (mirrors CI lint + test +
-# cli-contract + jobs-service jobs: ruff, mypy, uv audit, pytest under the
+# cli-contract jobs: ruff, mypy, uv audit, pytest under the
 # COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
-# freshness, idempotency sweep, CLI help greps, Go jobs service, plus the
+# freshness, idempotency sweep, CLI help greps, plus the
 # import-cycle and import-layering hooks that the CI pre-commit job also
 # runs).  For full hook parity (hygiene + skills validate) also run
 # `make check` before a PR.
@@ -1203,7 +1120,7 @@ jobs-build: ensure-go
 # covers test_skills_sync.py) and the pre-commit job runs test_skills_sync.py
 # through the pytest hook only on push, so a local `make all` without it
 # could miss a stale .agents/skills/ that passes every gate above.
-all: format-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract jobs-check
+all: format-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Full local verification: single runnable step mirroring every CI gate
 # (all non-mutating gates + pre-commit hook parity + reproducible build +
