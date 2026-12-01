@@ -504,8 +504,11 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 _load_binary_cache: dict[tuple[str, str], BinaryInfo] = {}
 _LOAD_BINARY_CACHE_MAX = 16
 #: Most file bytes the cached entries may hold together, counting each by its file size (what
-#: ``BinaryInfo.data`` keeps once read; LIEF's parse is not counted). A larger file is loaded
-#: and not kept. Provisional until RFC 001 stage (d) measures the worker.
+#: ``BinaryInfo.data`` keeps once read). A larger file is loaded and not kept. An entry keeps no
+#: LIEF object: measured with tracemalloc after the bytes were read, its model beside them was
+#: 6 KB (tcmd1100x32.exe, 5.6 MB PE), 12 KB (dotnetastgen-win.exe, 60 MB PE) and 15 KB
+#: (libLLVM.so.23.1, 154 MB ELF), so a full cache holds at most this plus 16 x ~16 KB. A load in
+#: flight is not cached: its parse peaked at 1.9x the file (dotnetastgen) and was released after.
 _LOAD_BINARY_CACHE_MAX_BYTES = MAX_BINARY_SIZE
 _load_binary_lock = threading.Lock()
 _cache_pe_layouts = ContextVar("rebrew_cache_pe_layouts", default=False)
