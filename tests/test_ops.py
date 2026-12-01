@@ -269,6 +269,10 @@ def _call(config: WorkerConfig, op: str, request: dict[str, Any]) -> Any:
     return reply
 
 
+#: A ``rebrew.rename_identifier`` request that needs no project: a supervised op that runs no command.
+RENAME_BODY = b'{"source": "int f(void) { return 0; }\\n", "renames": [{"old": "f", "new": "g"}]}'
+
+
 def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
     refusal = json.loads(reply)
@@ -3475,17 +3479,83 @@ class TestReconstructionOps:
         the typed refusal, and an op that needs no supervision still answers."""
         from rebrew.ops import supervise
 
-        monkeypatch.setattr(supervise, "supervision_available", lambda: False)
+        lacking = supervise.Supervision(lacking=("no `resource` module for resource limits",))
+        monkeypatch.setattr(supervise, "capabilities", lambda: lacking)
         config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
-        body = b'{"source": "int f(void) { return 0; }\\n", "renames": [{"old": "f", "new": "g"}]}'
-        refusal = _refusal(config, "rebrew.rename_identifier", body)
+        refusal = _refusal(config, "rebrew.rename_identifier", RENAME_BODY)
         assert (refusal["status"], refusal["error"], refusal["detail"]) == (
             501,
             "supervision-unavailable",
-            supervise.SUPERVISION_UNAVAILABLE_DETAIL,
+            "this op runs in a supervised child under its CPU and address-space ceilings, and "
+            "this worker cannot supervise it on this host: no `resource` module for resource "
+            "limits",
         )
         status, reply = dispatch(config, "rebrew.release", b"{}")
         assert status == 200, reply
+
+    @pytest.mark.supervised
+    def test_this_host_proves_every_declared_ceiling_and_the_sweep(self) -> None:
+        """The probe child at start sets each ceiling an op declares; on Linux each holds,
+        the address-space ones refuse a mapping of their size, and the worker can sweep."""
+        from rebrew.ops import supervise
+
+        declared = [op.ceilings for op in OPS.values() if op.ceilings is not None]
+        declared += supervise.PARTLY_SUPERVISED.values()
+        assert set(declared) == set(supervise.DECLARED_CEILINGS)
+        assert supervise.capabilities() == supervise.Supervision(
+            cpu_seconds=dict.fromkeys({ceilings.cpu_seconds for ceilings in declared}),
+            address_space_bytes=dict.fromkeys(
+                {ceilings.address_space_bytes for ceilings in declared}
+            ),
+        )
+
+    def test_an_op_runs_only_where_its_own_ceilings_were_proved(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A host whose probe could not prove one address-space ceiling refuses the ops that
+        declare it, naming it, and serves an op whose ceilings it proved."""
+        from rebrew.ops import supervise
+
+        proved = supervise.capabilities()
+        unenforced = "not enforced: a mapping of its size succeeded under it"
+        size = supervise.RENAME_CEILINGS.address_space_bytes
+        assert size != supervise.SKELETON_CEILINGS.address_space_bytes
+        monkeypatch.setattr(
+            supervise,
+            "capabilities",
+            lambda: dataclasses.replace(
+                proved, address_space_bytes={**proved.address_space_bytes, size: unenforced}
+            ),
+        )
+        config, request, _inventory = _tail_call_project(tmp_path)
+        refusal = _refusal(config, "rebrew.rename_identifier", RENAME_BODY)
+        assert (refusal["status"], refusal["error"]) == (501, "supervision-unavailable")
+        assert refusal["detail"].endswith(f"address-space ceiling of {size} bytes: {unenforced}")
+        assert "int __cdecl fwd(void)" in _call(config, "rebrew.skeleton", request)["source"]
+
+    def test_a_sweep_that_fails_is_logged_and_the_call_answered_by_its_child(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """On macOS the sweep's walk of /proc raised in the worker and the call answered 500:
+        the child's own end is the answer, whatever cleanup does."""
+        from rebrew.ops import supervise
+
+        def no_proc(_call_dir: Path) -> None:
+            raise FileNotFoundError(2, "No such file or directory", "/proc")
+
+        monkeypatch.setattr(supervise, "_stop_call_processes", no_proc)
+        config, request, _inventory = _tail_call_project(tmp_path)
+        monkeypatch.setitem(
+            OPS,
+            "rebrew.skeleton",
+            dataclasses.replace(OPS["rebrew.skeleton"], run=_killed_by_another),
+        )
+        refusal = _refusal(config, "rebrew.skeleton", json.dumps(request).encode())
+        assert (refusal["status"], refusal["error"]) == (422, "resource-limit"), refusal
+        assert "could not stop the processes of a supervised rebrew.skeleton call" in caplog.text
 
     def test_a_pod_out_of_memory_kills_a_child_before_the_worker(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3662,6 +3732,32 @@ class TestReconstructionOps:
         assert _refusal(config, "rebrew.reference_flirt", json.dumps(request).encode())[
             "status"
         ] == (400)
+
+    def test_a_host_that_cannot_sweep_refuses_only_the_ops_that_run_commands(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without /proc and pidfds a command could outlive its child: ``reference_flirt``
+        runs one and is refused, naming the sweep; ``rename_identifier`` runs none and answers."""
+        from rebrew.ops import supervise
+
+        cannot = "it runs commands, and this host cannot find and stop a call's processes"
+        without_sweep = dataclasses.replace(supervise.capabilities(), sweep=cannot)
+        monkeypatch.setattr(supervise, "capabilities", lambda: without_sweep)
+        config, project = world
+        assert config.filestore is not None
+        digest, key = _store(config.filestore, b"---\n")
+        request = {
+            "project_dir": str(project),
+            "sha256": SHA256,
+            "format": "pat",
+            "signatures": {"sha256": digest, "file": key},
+            "min_size": 0,
+        }
+        refusal = _refusal(config, "rebrew.reference_flirt", json.dumps(request).encode())
+        assert (refusal["status"], refusal["error"]) == (501, "supervision-unavailable")
+        assert refusal["detail"].endswith(f"this host: {cannot}")
+        status, reply = dispatch(config, "rebrew.rename_identifier", RENAME_BODY)
+        assert status == 200 and "int g(void)" in json.loads(reply)["source"], reply
 
     def test_the_analysis_report_follows_its_published_shape(
         self, fresh_analysis: tuple[Path, dict[str, Any]]

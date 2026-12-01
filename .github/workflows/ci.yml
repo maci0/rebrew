@@ -207,7 +207,7 @@ jobs:
         # Spelled out rather than `make`: the Windows runner has no make.
         env:
           PYTHONHASHSEED: "0"
-        run: uv run --locked python -m pytest tests/test_platforms.py -v -p no:xdist
+        run: uv run --locked python -m pytest tests/test_platforms.py -v -rP -p no:xdist
 
   # Pre-commit hook parity: run the repo's own hook set (file hygiene,
   # import-cycle and skills checks) against a clean checkout. The ruff and mypy

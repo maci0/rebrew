@@ -17,6 +17,7 @@ import threading
 lazy from pathlib import Path
 
 import rebrew
+from rebrew.ops import OPS
 from rebrew.ops.core import DISPATCH_SCHEMA_SHA256
 
 #: Seconds a test waits for the server to say where it listens, and for one answer.
@@ -125,15 +126,19 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
             "rebrew.rename_identifier",
             {"source": "int f(void) { return 0; }\n", "renames": [{"old": "f", "new": "g"}]},
         )
-        if status != (200 if supervise.supervision_available() else 501):
+        # The worker probed this host at start the way this does: the same answer.
+        supervision = supervise.capabilities()
+        print(f"this host's supervision: {supervision}")
+        op = OPS["rebrew.rename_identifier"]
+        assert op.ceilings is not None
+        refusal = supervision.refusal(op.ceilings, op.commands)
+        if status != (200 if refusal is None else 501):
             # The worker's own log names the cause: a child's traceback, the refused step.
             raise AssertionError(f"{status} {reply}\nserve said:\n{_drain(lines, seen)}")
-        if supervise.supervision_available():
-            assert status == 200, reply
+        if refusal is None:
             assert "int g(void)" in str(reply["source"])
         else:
-            assert (status, reply["error"]) == (501, "supervision-unavailable"), reply
-            assert reply["detail"] == supervise.SUPERVISION_UNAVAILABLE_DETAIL
+            assert (reply["error"], reply["detail"]) == ("supervision-unavailable", refusal)
     finally:
         server.terminate()
         server.wait(timeout=WAIT_SECONDS)

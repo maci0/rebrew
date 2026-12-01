@@ -24,6 +24,11 @@ A child that ends without an answer by its address-space ceiling, by
 ``SIGXCPU`` or by any other signal answers 422 ``resource-limit``; one that
 exits otherwise is the engine's failure (500).  See
 ``docs/rfc/001-supervised-tenant-parsers.md``.
+
+A supervised op runs only where the worker proved at start what it needs
+(:func:`capabilities`): each of its ceilings set in a probe child, and for an op
+that runs commands the sweep of a call's processes.  Elsewhere it answers 501
+``supervision-unavailable`` naming what was missing.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ import contextlib
 import dataclasses
 import functools
 import logging
+import mmap
 import multiprocessing
 import os
 import select
@@ -222,6 +228,16 @@ IMPORT_ARCHIVE_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
 #: Ops whose own handler runs in the worker and supervises one part of its work, with that
 #: part's ceilings: the dispatch schema publishes them as the op's.
 PARTLY_SUPERVISED: dict[str, Ceilings] = {"rebrew.call_references": CALL_REFERENCES_CEILINGS}
+#: Every ceiling a supervised op declares, which the startup probe proves (a test holds
+#: this to :data:`rebrew.ops.OPS` and :data:`PARTLY_SUPERVISED`).
+DECLARED_CEILINGS = (
+    SKELETON_CEILINGS,
+    RENAME_CEILINGS,
+    FLIRT_CEILINGS,
+    COMPILE_CEILINGS,
+    CALL_REFERENCES_CEILINGS,
+    IMPORT_ARCHIVE_CEILINGS,
+)
 
 
 def _context() -> multiprocessing.context.ForkServerContext:
@@ -248,54 +264,103 @@ def check_local_compile_ceiling() -> None:
         )
 
 
-#: The refusal of a supervised op on a host that cannot supervise it.
+#: The refusal of a supervised op on a host that cannot supervise it, with what was missing.
 SUPERVISION_UNAVAILABLE_DETAIL = (
-    "this op runs in a supervised child under CPU and address-space ceilings, which "
-    "need a POSIX host (resource limits and the forkserver start method); this "
-    "worker does not run it"
+    "this op runs in a supervised child under its CPU and address-space ceilings, "
+    "and this worker cannot supervise it on this host: {}"
 )
+#: Where Linux lets a process raise its own OOM score; other kernels have no such file.
+OOM_SCORE_ADJ = Path("/proc/self/oom_score_adj")
 
 
-@functools.cache
-def supervision_available() -> bool:
-    """Whether this host can give a supervised child its ceilings: ``resource`` limits
-    and the ``forkserver`` start method, which Windows lacks."""
-    import importlib.util
+@dataclass(frozen=True)
+class Supervision:
+    """What this host proved at start it can do for a supervised call (:func:`capabilities`).
 
-    return importlib.util.find_spec("resource") is not None and (
-        "forkserver" in multiprocessing.get_all_start_methods()
-    )
+    ``lacking`` is what no supervised op runs without here.  ``cpu_seconds`` and
+    ``address_space_bytes`` hold each ceiling the ops declare: None once the probe child
+    set it and read it back (and, for address space, was refused a mapping of its size
+    under it and granted one without), else why not.  The probe does not spend CPU to
+    see ``SIGXCPU``.  ``sweep`` is why the worker cannot stop a call's processes that
+    outlive its child (:func:`_stop_call_processes`), or None.
+    """
+
+    preloaded: bool = True
+    lacking: tuple[str, ...] = ()
+    cpu_seconds: Mapping[int, str | None] = dataclasses.field(default_factory=dict)
+    address_space_bytes: Mapping[int, str | None] = dataclasses.field(default_factory=dict)
+    sweep: str | None = None
+
+    def refusal(self, ceilings: Ceilings, commands: Commands) -> str | None:
+        """The 501 detail of an op with *ceilings* that runs *commands*, or None when it runs here."""
+        missing = list(self.lacking)
+        if not missing:
+            cpu = self.cpu_seconds.get(ceilings.cpu_seconds, "not probed")
+            if cpu is not None:
+                missing.append(f"CPU-time ceiling of {ceilings.cpu_seconds} s: {cpu}")
+            space = self.address_space_bytes.get(ceilings.address_space_bytes, "not probed")
+            if space is not None:
+                missing.append(
+                    f"address-space ceiling of {ceilings.address_space_bytes} bytes: {space}"
+                )
+            if commands != "none" and self.sweep is not None:
+                missing.append(self.sweep)
+        return SUPERVISION_UNAVAILABLE_DETAIL.format("; ".join(missing)) if missing else None
 
 
 def start() -> None:
     """Start this process's fork server with :data:`PRELOAD`, or confirm the running one has it.
 
     ``multiprocessing`` keeps one fork server per process, and a preload set after it
-    started is ignored: a probe child forked from it reports whether the preload is
-    there.  ``rebrew ops serve`` calls this at startup and refuses to
+    started is ignored: the probe child of :func:`capabilities` reports whether the
+    preload is there.  ``rebrew ops serve`` calls this at startup and refuses to
     start without it; every supervised call calls it too.  Raises :class:`OpsError`
     (500 ``engine-error``) when the server runs without the preload; the answer is
-    probed and logged once per process.  A host that cannot supervise
-    (:func:`supervision_available`) starts no server; its supervised ops refuse.
+    probed and logged once per process.  A host that cannot supervise starts no
+    server; its supervised ops refuse.
     """
-    if not supervision_available():
-        return
-    if not _server_has_preload():
+    if not capabilities().preloaded:
         raise OpsError(FORK_SERVER_WITHOUT_PRELOAD)
 
 
 @functools.cache
-def _server_has_preload() -> bool:
-    """Whether this process's fork server, started now if it is not running, has :data:`PRELOAD`."""
+def capabilities() -> Supervision:
+    """What this host can do for a supervised call, probed once per process.
+
+    Without the ``resource`` module or the ``forkserver`` start method (Windows) nothing
+    is probed.  Otherwise one child of the fork server, started now if it is not
+    running, sets every ceiling the ops declare and reports, and the worker checks it
+    can find and signal a call's processes.  Anything missing is logged.
+    """
+    import importlib.util
+
+    lacking = []
+    if importlib.util.find_spec("resource") is None:
+        lacking.append("no `resource` module for resource limits")
+    if "forkserver" not in multiprocessing.get_all_start_methods():
+        lacking.append("no `forkserver` start method")
+    if lacking:
+        supervision = Supervision(lacking=tuple(lacking))
+        logger.warning("supervised ops are refused on this host: %s", supervision)
+        return supervision
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
-    probe = context.Process(target=_preload_probe, args=(sender,), daemon=True)
+    probe = context.Process(
+        target=_probe_child,
+        args=(
+            sender,
+            sorted({ceilings.cpu_seconds for ceilings in DECLARED_CEILINGS}, reverse=True),
+            sorted({ceilings.address_space_bytes for ceilings in DECLARED_CEILINGS}, reverse=True),
+        ),
+        daemon=True,
+    )
     probe.start()
     sender.close()
     try:
-        preloaded = receiver.recv()
-    except EOFError:
-        preloaded = False
+        preloaded = bool(_received(receiver))
+        report: tuple[list[str], dict[int, str | None], dict[int, str | None]] | None = (
+            _received(receiver) if preloaded else None
+        )
     finally:
         probe.join()
         receiver.close()
@@ -303,13 +368,103 @@ def _server_has_preload() -> bool:
         # multiprocessing records nothing about who started its server, so the caller
         # cannot be named here; a default ProcessPoolExecutor is the usual one on 3.15.
         logger.error("%s", FORK_SERVER_WITHOUT_PRELOAD)
-    return bool(preloaded)
+        return Supervision(preloaded=False)
+    if report is None:
+        lacking.append(f"the probe child exited with status {probe.exitcode} before it reported")
+        supervision = Supervision(lacking=tuple(lacking))
+    else:
+        probed_lacking, cpu_seconds, address_space_bytes = report
+        supervision = Supervision(
+            lacking=tuple(probed_lacking),
+            cpu_seconds=cpu_seconds,
+            address_space_bytes=address_space_bytes,
+            sweep=_sweep_missing(),
+        )
+    unproved = [
+        why
+        for why in (*supervision.cpu_seconds.values(), *supervision.address_space_bytes.values())
+        if why is not None
+    ]
+    if supervision.lacking or supervision.sweep or unproved:
+        logger.warning("supervised ops are limited on this host: %s", supervision)
+    return supervision
 
 
-def _preload_probe(sender: Connection) -> None:
-    """Whether this child's fork server imported :mod:`rebrew.ops.preload` (nothing else does)."""
+def _received(receiver: Connection) -> Any:
+    """The probe child's next message, or None once it has ended without one."""
+    try:
+        return receiver.recv()
+    except EOFError:
+        return None
+
+
+def _probe_child(
+    sender: Connection, cpu_seconds: list[int], address_space_bytes: list[int]
+) -> None:
+    """Report whether this fork server has :data:`PRELOAD`, then what this child could do as
+    a supervised child: its OOM score, and each ceiling, largest first (a limit only lowers)."""
     sender.send("rebrew.ops.preload" in sys.modules)
+    lacking = []
+    if OOM_SCORE_ADJ.exists():
+        try:
+            OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ))
+        except OSError as exc:
+            lacking.append(f"{OOM_SCORE_ADJ} cannot be raised to {CHILD_OOM_SCORE_ADJ} ({exc})")
+    cpu: dict[int, str | None] = {}
+    for seconds in cpu_seconds:
+        cpu[seconds] = _set_limit(resource.RLIMIT_CPU, (seconds, seconds + CPU_HARD_GRACE_SECONDS))
+    space: dict[int, str | None] = {}
+    for size in address_space_bytes:
+        try:
+            _reserve(size)
+        except OSError as exc:
+            space[size] = f"a mapping of its size fails without it ({exc}), so it cannot be proved"
+            continue
+        space[size] = _set_limit(resource.RLIMIT_AS, (size, size))
+        if space[size] is None:
+            try:
+                _reserve(size)
+            except OSError:
+                continue
+            space[size] = "not enforced: a mapping of its size succeeded under it"
+    sender.send((lacking, cpu, space))
     sender.close()
+
+
+def _set_limit(limit: int, values: tuple[int, int]) -> str | None:
+    """Set resource *limit* to *values* in this process: None, or why it does not hold."""
+    try:
+        resource.setrlimit(limit, values)
+    except (OSError, ValueError) as exc:
+        return f"setrlimit refused it ({exc})"
+    held = resource.getrlimit(limit)
+    return None if held == values else f"set to {values}, it reads back as {held}"
+
+
+def _reserve(size: int) -> None:
+    """Map *size* bytes of address space and unmap them: a read-only private mapping, which
+    takes no memory and no overcommit charge, only address space."""
+    mmap.mmap(-1, size, flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ).close()
+
+
+def _sweep_missing() -> str | None:
+    """Why this worker cannot find and stop a call's processes (:func:`_stop_call_processes`):
+    it reads ``/proc/<pid>/environ`` and signals through a pidfd, both Linux's."""
+    pid = os.getpid()
+    try:
+        Path(f"/proc/{pid}/environ").read_bytes()
+        pidfd = os.pidfd_open(pid)
+        try:
+            # The null signal: checked like any other, delivered to no one.
+            signal.pidfd_send_signal(pidfd, 0)
+        finally:
+            os.close(pidfd)
+    except (OSError, AttributeError) as exc:  # AttributeError: no pidfd functions off Linux
+        return (
+            "it runs commands, and this host cannot find and stop a call's processes "
+            f"that outlive its child ({type(exc).__name__}: {exc})"
+        )
+    return None
 
 
 #: The directory in a call's own directory that is its child's ``TMPDIR``; every
@@ -338,10 +493,11 @@ def run_supervised(
     name: str,
     run: Runner,
     ceilings: Ceilings,
+    commands: Commands,
     request: Any,
     answer: Answer,
 ) -> Mapping[str, Any]:
-    """The reply of op *name* to *request*, from a child under *ceilings*.
+    """The reply of op *name*, which runs *commands*, to *request*, from a child under *ceilings*.
 
     The child calls ``answer(config, name, run, request)``: the dispatcher's own
     answer with *run* as the op's function (:func:`rebrew.ops.answer_unsupervised`).
@@ -350,13 +506,17 @@ def run_supervised(
     (:func:`~rebrew.compiler.compile.current_remote_compiles`).  Once the child has
     ended without an answer, every process of the call is stopped
     (:func:`_stop_call_processes`) before the call's directory is removed and the
-    ledger read, so no recompile call is made after the totals are taken.  A host
-    that cannot supervise answers 501 ``supervision-unavailable``: no op that parses
-    tenant data runs there without its ceilings.
+    ledger read, so no recompile call is made after the totals are taken; a sweep
+    that fails is logged, and the call is answered by how its child ended.  Where
+    this host has not proved what the op needs (:meth:`Supervision.refusal`) the
+    call answers 501 ``supervision-unavailable``: no op that parses tenant data runs
+    without its ceilings, and none that runs commands without the sweep.
     """
-    if not supervision_available():
-        raise OpsError(SUPERVISION_UNAVAILABLE_DETAIL, code=SUPERVISION_UNAVAILABLE, status=501)
     start()
+    supervision = capabilities()
+    refusal = supervision.refusal(ceilings, commands)
+    if refusal is not None:
+        raise OpsError(refusal, code=SUPERVISION_UNAVAILABLE, status=501)
     scratch = None if config.workspace is None else config.workspace / SCRATCH_DIR
     if scratch is not None:
         scratch.mkdir(exist_ok=True)
@@ -375,9 +535,13 @@ def run_supervised(
     finally:
         # A child that answered returned from its op, and run_rebrew returns only once its
         # command has exited; a child that did not (killed, ended by the worker) may have
-        # left its commands running.
-        if message is None:
-            _stop_call_processes(call_dir)
+        # left its commands running.  Where the host cannot sweep, only ops that run no
+        # command are served, so there is nothing to stop.
+        if message is None and supervision.sweep is None:
+            try:
+                _stop_call_processes(call_dir)
+            except Exception:  # the host's cleanup, not the call's outcome: never a 500
+                logger.exception("could not stop the processes of a supervised %s call", name)
         _remove_call_dir(call_dir)
     if message is None:
         raise _without_answer(name, ceilings, exitcode)
@@ -572,8 +736,10 @@ def _child_main(
         for name, value in os.environ.items()
         if name in CHILD_ENVIRONMENT or name.startswith("LC_")
     }
-    # Raising its own score needs no privilege; commands the child starts inherit it.
-    Path("/proc/self/oom_score_adj").write_text(str(CHILD_OOM_SCORE_ADJ))
+    # Raising its own score needs no privilege; commands the child starts inherit it.  The
+    # probe proved the write where the file exists; a kernel without it has no such score.
+    if OOM_SCORE_ADJ.exists():
+        OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ))
     os.environ.clear()
     os.environ.update(kept)
     # Temporary files of the op and of every command it runs go to the call's directory.

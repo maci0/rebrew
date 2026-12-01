@@ -358,6 +358,7 @@ def _scan_in_child(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, An
         "rebrew.call_references",
         scan_calls,
         CALL_REFERENCES_CEILINGS,
+        "none",
         req,
         answer_unsupervised,
     )

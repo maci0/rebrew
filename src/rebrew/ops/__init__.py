@@ -1253,7 +1253,9 @@ def run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping
     if op.ceilings is not None:
         from rebrew.ops.supervise import run_supervised
 
-        return run_supervised(config, name, op.run, op.ceilings, request, answer_unsupervised)
+        return run_supervised(
+            config, name, op.run, op.ceilings, op.commands, request, answer_unsupervised
+        )
     from rebrew.config import worker_address_comments, worker_max_jobs
     from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.bindings import binding_conflicts
