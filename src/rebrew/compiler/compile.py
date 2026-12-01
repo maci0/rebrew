@@ -1332,7 +1332,7 @@ def remote_bundles_supported(cfg: ProjectConfig) -> bool | None:
 
 
 #: The jobs owner's compile socket, the base URL a job compiles through, and the
-#: capability file the job presents on it (services/jobs).
+#: capability file the job presents to the Relumea jobs owner.
 _JOB_COMPILE_SOCKET = "/run/rebrew-job/owner.sock"
 _JOB_COMPILE_URL = "http://rebrew-job"
 _JOB_CAPABILITY_FILE = Path("/run/rebrew-job/capability")
@@ -1517,7 +1517,7 @@ def _compile_via_recompile(
         # upstream compile. The mediator sends upstream its own random
         # Idempotency-Key per attempt: the same key again after an ambiguous
         # outcome, a new one after a refusal without a verdict
-        # (services/jobs/compile_mediator.go).
+        # (Relumea's compile mediator).
         logical: dict[str, Any] = {
             "compiler": profile,
             "source": source_text,

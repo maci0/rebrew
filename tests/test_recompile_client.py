@@ -1911,7 +1911,7 @@ class TestCapacityWaits:
 
 class TestASpentJobBudgetIsNotRun:
     """The jobs owner refuses a compile past the job's budget with 403
-    (``services/jobs/compile_mediator.go``). That is no verdict on the source: the
+    (``relumea/rebrew-jobs``). That is no verdict on the source: the
     functions the budget leaves read NOT_RUN, never COMPILE_ERROR."""
 
     def test_the_functions_after_the_budget_are_not_run(

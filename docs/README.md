@@ -34,7 +34,7 @@
 - [Name normalization](NAME_NORMALIZATION.md) · symbol names from Ghidra and rizin
 - [Python API](PYTHON_API.md) · library imports, registries, errors, and service clients
 - [Ecosystem](ECOSYSTEM.md) and [architecture diagrams](architecture.drawio) · Rebrew, Resembl, and third-party interfaces
-- [Jobs service](../services/jobs/README.md) · experimental loopback service for queued operations
+- [Relumea jobs service](https://github.com/relumea/rebrew-jobs) · separately maintained service for Relumea operators
 - [decomp.me compilers](DECOMPME_COMPILERS.md) · compiler inventory and snippet research
 
 ## Contributing
