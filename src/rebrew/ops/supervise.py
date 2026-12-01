@@ -218,6 +218,10 @@ CALL_TMP_DIR = "tmp"
 #: seconds it waits for each one it kills to exit.
 SWEEP_ROUNDS = 5
 SWEEP_EXIT_SECONDS = 5.0
+#: A supervised child's ``oom_score_adj``, the most the kernel allows: when the pod
+#: runs out of memory the kernel kills a child, not the worker, and the worker answers
+#: that call ``resource-limit`` as for any SIGKILL it did not send.
+CHILD_OOM_SCORE_ADJ = 1000
 #: The variables that hand recompile's address and credential (or the job owner's
 #: compile socket) to a compile: a compiling op's child gets the worker's, no other
 #: child does.
@@ -463,6 +467,8 @@ def _child_main(
         for name, value in os.environ.items()
         if name in CHILD_ENVIRONMENT or name.startswith("LC_")
     }
+    # Raising its own score needs no privilege; commands the child starts inherit it.
+    Path("/proc/self/oom_score_adj").write_text(str(CHILD_OOM_SCORE_ADJ))
     os.environ.clear()
     os.environ.update(kept)
     # Temporary files of the op and of every command it runs go to the call's directory.

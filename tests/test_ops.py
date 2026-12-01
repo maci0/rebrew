@@ -468,6 +468,11 @@ def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any
     raise AssertionError("SIGKILL ends the process")
 
 
+def _oom_score_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child's ``oom_score_adj``."""
+    return {"source": Path("/proc/self/oom_score_adj").read_text().strip()}
+
+
 def _environment_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
     """A supervised child's environment, by name."""
     return {"source": json.dumps(sorted(os.environ))}
@@ -3365,6 +3370,19 @@ class TestReconstructionOps:
         assert json.loads(result.stdout) == [[500, refusal], [500, refusal]]
         # The supervisor probes and logs the reason once; each refused call is logged as any 500 is.
         assert result.stderr.splitlines().count(FORK_SERVER_WITHOUT_PRELOAD) == 1, result.stderr
+
+    def test_a_pod_out_of_memory_kills_a_child_before_the_worker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import CHILD_OOM_SCORE_ADJ
+
+        worker = Path("/proc/self/oom_score_adj").read_text().strip()
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_oom_score_view))
+        child = _call(config, "rebrew.skeleton", request)["source"]
+        assert int(child) == CHILD_OOM_SCORE_ADJ == 1000
+        assert Path("/proc/self/oom_score_adj").read_text().strip() == worker != child
 
     def test_a_supervised_child_sees_only_the_allowed_environment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
