@@ -318,6 +318,44 @@ class TestLiveProjectCoverage:
         assert not view.snapshots
         assert "inputs changed" in view.failures["good"]
 
+    def test_bootstrap_scrubs_a_failed_target_name_when_no_target_loads(
+        self, tmp_path: Path
+    ) -> None:
+        """A target name is project-controlled: a failure's key reached `bootstrap()` raw (D-engines8-051).
+
+        Every string of the payload is walked, keys included, so a member added
+        outside the scrub fails here whichever branch built it.
+        """
+        from rebrew.coverage.dashboard import Dashboard
+        from rebrew.utils import _BIDI_FORMAT_CHARS
+
+        def strings(value: Any) -> list[str]:
+            if isinstance(value, str):
+                return [value]
+            if isinstance(value, dict):
+                return [s for k, v in value.items() for s in (*strings(k), *strings(v))]
+            if isinstance(value, list):
+                return [s for item in value for s in strings(item)]
+            return []
+
+        name = "bad\u202e\u200dexe"
+        (tmp_path / "rebrew-project.toml").write_text(
+            f'[project]\nname = "live"\ndefault_target = "{name}"\nshared_dir = ""\n'
+            '[compiler]\nprofile = "msvc-6.0"\nincludes = ""\nlibs = ""\n'
+            f'[targets."{name}"]\nbinary = "bad.exe"\narch = "invalid-arch"\n',
+            encoding="utf-8",
+        )
+        for expose_paths in (True, False):
+            dashboard = Dashboard(tmp_path, expose_paths=expose_paths)
+            direct = dashboard.bootstrap()
+            code, _, body = dashboard.handle("GET", "/api/bootstrap", {})
+            assert code == 200
+            served = json.loads(body)
+            for payload in (direct, served):
+                assert payload["targets"] == [] and list(payload["failures"]) == ["badexe"]
+                assert not [s for s in strings(payload) if _BIDI_FORMAT_CHARS.intersection(s)]
+            assert direct == served
+
     def test_live_dashboard_reports_failed_siblings(self, tmp_path: Path) -> None:
         import json
 
