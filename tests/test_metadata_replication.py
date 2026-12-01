@@ -995,7 +995,7 @@ class TestRecordWiseDigest:
         from cProfile import Profile
 
         from rebrew.metadata import lazydoc
-        from rebrew.metadata.replication import _digest
+        from rebrew.metadata.replication import _digest, _normalized
 
         text = _large_store(_LARGE_STORE_RECORDS)
         assert len(text) > _SMALL_LAZY_MIN_CHARS
@@ -1009,6 +1009,13 @@ class TestRecordWiseDigest:
             if getattr(entry.code, "co_filename", None) == _digest.__code__.co_filename
         )
         assert calls <= 1500
+        normalized = next(
+            entry for entry in profile.getstats() if entry.code == _normalized.__code__
+        )
+        assert not any(
+            subcall.code == "<built-in method builtins.isinstance>"
+            for subcall in normalized.calls or ()
+        )
 
     def test_an_edit_after_a_digest_matches_a_fresh_digest(self) -> None:
         from rebrew.metadata.replication import _digest

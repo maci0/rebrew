@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 lazy import collections
+lazy import re
 lazy import struct
 lazy from pathlib import Path
 
@@ -121,23 +122,39 @@ def byte_score(a: NeImage, b: NeImage, window: int = 32) -> tuple[int, int]:
     return covered_bytes(a.data, block_set(b.data, window), window), len(a.data)
 
 
-def _segment_budget(a: NeImage, runs: set[bytes], window: int) -> list[tuple[int, int, int]]:
-    rows = [
-        (i, len(a.seg_bytes(i)), covered_bytes(a.seg_bytes(i), runs, window))
-        for i in range(a.seg_count)
-    ]
-    last = max((off + length for off, length, _ in a.segments), default=0)
-    tail = a.data[last:]
-    rows.append((-1, len(tail), covered_bytes(tail, runs, window)))
-    return rows
-
-
 def comparison_content(
     a: NeImage, b: NeImage, window: int = 32, *, windows: set[bytes] | None = None
 ) -> tuple[int, int, list[tuple[int, int, int]]]:
     """Whole-file and segment overlap against the same rebuilt windows."""
+    if window < 1:
+        raise ValueError("window size must be positive")
     runs = block_set(b.data, window) if windows is None else windows
-    return covered_bytes(a.data, runs, window), len(a.data), _segment_budget(a, runs, window)
+    data = a.data
+    starts = bytes(data[i : i + window] in runs for i in range(len(data) - window + 1))
+    gaps = re.compile(rb"(?<!\x00)\x00{%d,}" % min(window, len(starts) + 1))
+
+    def coverage(start: int, stop: int) -> int:
+        stop -= window - 1
+        if stop <= start:
+            return 0
+        if window == 1:
+            return starts.count(b"\x01", start, stop)
+        first = starts.find(b"\x01", start, stop)
+        if first < 0:
+            return 0
+        last = starts.rfind(b"\x01", first, stop)
+        # A gap of k missing starts leaves k + 1 - window bytes uncovered.
+        uncovered = sum(
+            gap.end() - gap.start() + 1 - window for gap in gaps.finditer(starts, first, last)
+        )
+        return last - first + window - uncovered
+
+    rows = [
+        (i, length, coverage(off, off + length)) for i, (off, length, _) in enumerate(a.segments)
+    ]
+    last = max((off + length for off, length, _ in a.segments), default=0)
+    rows.append((-1, len(data) - last, coverage(last, len(data))))
+    return coverage(0, len(data)), len(data), rows
 
 
 def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collections.Counter[int]]:

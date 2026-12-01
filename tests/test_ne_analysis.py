@@ -26,28 +26,51 @@ class TestNeComparison:
         a.write_bytes(raw + b"tail")
         b.write_bytes(make_ne(segments=[(b"abcxyz", 0)]))
         left, right = NeImage(a), NeImage(b)
+        windows = block_set(right.data, window)
         expected_score = ne_analysis.byte_score(left, right, window)
-        expected_budget = ne_analysis.comparison_content(left, right, window)[2]
+        expected_budget = [
+            covered_bytes(left.seg_bytes(i), windows, window) for i in range(left.seg_count)
+        ]
+        last = max(offset + length for offset, length, _ in left.segments)
+        tail = left.data[last:]
         original = ne_analysis.block_set
         calls = []
 
+        class CountedWindows(set[bytes]):
+            lookups = 0
+
+            def __contains__(self, value: object) -> bool:
+                self.lookups += 1
+                return super().__contains__(value)
+
+        counted = CountedWindows(windows)
+
         def count(data: bytes, size: int) -> set[bytes]:
             calls.append((data, size))
-            return original(data, size)
+            return counted if size == window else original(data, size)
 
         monkeypatch.setattr(ne_analysis, "block_set", count)
         report = compare_images(a, b, window)
         assert (report["content_bytes"], report["original_bytes"]) == expected_score
-        assert [row["content_bytes"] for row in report["segments"]] == [
-            row[2] for row in expected_budget[:-1]
-        ]
+        assert [row["content_bytes"] for row in report["segments"]] == expected_budget
         assert report["trailing_content"] == {
-            "bytes": expected_budget[-1][1],
-            "content_bytes": expected_budget[-1][2],
+            "bytes": len(tail),
+            "content_bytes": covered_bytes(tail, windows, window),
         }
         assert calls == [(right.data, window)]
+        assert counted.lookups == max(0, len(left.data) - window + 1)
         with pytest.raises(ValueError, match="window size must be positive"):
             compare_images(a, b, 0)
+
+    def test_combined_content_counts_gaps_and_clips_windows_at_segment_ends(self) -> None:
+        from rebrew.formats.ne_analysis import comparison_content
+
+        raw = make_ne(segments=[(b"ababXYZababXa", 0)])
+        left = NeImage.from_bytes(Path("original.exe"), raw.rstrip(b"\x00") + b"ba")
+        right = NeImage.from_bytes(Path("rebuilt.exe"), make_ne(segments=[(b"aba", 0)]))
+        covered, _, segments = comparison_content(left, right, 3, windows={b"aba", b"bab"})
+        assert covered == 11
+        assert segments == [(0, 13, 8), (-1, 2, 0)]
 
     def test_relocated_content_is_not_file_equality(self, tmp_path: Path) -> None:
         a, b = tmp_path / "a.exe", tmp_path / "b.exe"

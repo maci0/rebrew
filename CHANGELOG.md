@@ -6,6 +6,11 @@
 - `docs/CLI.md` says the same, and that supervised ops need a Linux worker today, with what the `platforms` CI jobs measured: Linux proves every ceiling and the sweep; macOS sets the CPU ceilings, but its `setrlimit` refuses every address-space ceiling (512 MiB to 8 GiB, `EINVAL`) and it has no `/proc` for the sweep, so its supervised ops answer 501; Windows has neither `resource` limits nor `forkserver`.
 - A ceiling the probe's `setrlimit` refuses names the (soft, hard) limit held before it: Python words every `EINVAL` from `setrlimit` as "current limit exceeds maximum limit", whatever its cause.
 
+### Performance
+
+- Reuse parsed strings when normalizing metadata for replica digests, speeding up large-project status.
+- Reuse original-byte window matches across whole-file, segment and tail totals in `binary ne-compare`.
+
 ## [6.99.0] - 2026-12-01
 
 ### Added

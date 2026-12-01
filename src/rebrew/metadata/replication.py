@@ -68,11 +68,14 @@ def _content_sha256(content: str) -> str:
 
 
 def _normalized(value: Any) -> Any:
-    if isinstance(value, dict):
+    kind = type(value)
+    if kind is str:
+        return ["str", value]
+    if kind is dict:
         return ["table", [(key, _normalized(value[key])) for key in sorted(value)]]
-    if isinstance(value, list):
+    if kind is list:
         return ["array", [_normalized(item) for item in value]]
-    return [type(value).__name__, str(value)]
+    return [kind.__name__, str(value)]
 
 
 def _normalized_json(content: str) -> str:
