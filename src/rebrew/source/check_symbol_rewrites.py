@@ -23,13 +23,22 @@ lazy from rebrew.c_syntax.parser import (
 lazy from rebrew.compiler.compile import compile_to_obj, preprocess_source
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import ProjectConfig, load_config, target_module
-lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import load_data_metadata
-lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.metadata.functions import identity_file, load_metadata
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import console, read_source_text, run_process_group, safe_shlex_split
+lazy from rebrew.utils import (
+    console,
+    read_source_text,
+    run_process_group,
+    safe_shlex_split,
+    split_source_lines,
+)
 lazy from rebrew.workspace import read_config, targets_table
+
+
+class _AuditCompileError(ValueError):
+    """Compilation rejected the source before its relocations could be checked."""
 
 
 def _name(symbol: str) -> str:
@@ -64,7 +73,11 @@ def _coff_references(path: Path) -> dict[str, tuple[Counter[str], Counter[str]]]
         raise ValueError(f"could not read COFF object {path}")
     obj, symbols, names = loaded
     by_section: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    relocation_names = {}
+    index = 0
     for symbol, name in zip(symbols, names, strict=True):
+        relocation_names[index] = name
+        index += 1 + len(symbol.auxiliary_symbols)
         if symbol.is_function and symbol.section_idx > 0 and name:
             by_section[symbol.section_idx].append((symbol.value, _name(name)))
     result = {}
@@ -82,14 +95,15 @@ def _coff_references(path: Path) -> dict[str, tuple[Counter[str], Counter[str]]]
                 if not start <= reloc.address < end:
                     continue
                 relocated = reloc.symbol
-                if relocated is None or not relocated.name:
+                target_name = relocation_names.get(reloc.symbol_idx)
+                if relocated is None or not target_name:
                     raise ValueError(f"unresolved COFF relocation in {function}")
                 counts = (
                     external
                     if relocated.storage_class == lief.COFF.Symbol.STORAGE_CLASS.EXTERNAL
                     else private
                 )
-                counts[_name(decode_binary_name(relocated.name))] += 1
+                counts[_name(target_name)] += 1
             result[function] = external, private
     return result
 
@@ -131,14 +145,14 @@ def _build_view(
     text, _ = read_source_text(path)
     raw = "".join(
         line if number in active else "\n"
-        for number, line in enumerate(text.splitlines(keepends=True), 1)
+        for number, line in enumerate(split_source_lines(text, keepends=True), 1)
     )
     work.mkdir()
     obj, detail = compile_to_obj(
         cfg, path, safe_shlex_split(flags), work, obj_name="rewrite.obj", toolchain=toolchain
     )
     if not obj:
-        raise ValueError(f"compilation failed: {detail}")
+        raise _AuditCompileError(f"compilation failed: {detail}")
     return _identifier_counts(expanded), _identifier_counts(raw), _coff_references(Path(obj))
 
 
@@ -161,7 +175,7 @@ def _native_bindings(cfg: ProjectConfig, path: Path) -> dict[str, list[dict[str,
         text=True,
     )
     if run.returncode not in (0, 1):
-        return {}
+        raise ValueError(f"native comparison exited {run.returncode}: {run.stderr.strip()[:300]}")
     payload = json.loads(run.stdout)
     return {
         _name(row.get("symbol") or ""): row.get("relocation_bindings") or []
@@ -200,8 +214,8 @@ def _audit_file(
     path, old_path = current.root / relative, base.root / relative
     if not path.is_file():
         return [row("unvalidated", "source is absent from the current tree")]
-    file_key = path.relative_to(current.metadata_dir).as_posix()
-    old_key = old_path.relative_to(base.metadata_dir).as_posix()
+    file_key = identity_file(path, current.metadata_dir)
+    old_key = identity_file(old_path, base.metadata_dir)
     bound = current_rows.get(file_key, {})
     if old_path.is_file():
         try:
@@ -214,8 +228,10 @@ def _audit_file(
         old, raw_old, old_objects = {}, {}, {}
     try:
         new, raw_new, new_objects = _build_view(current, path, work / "new", bound)
-    except ValueError as exc:
+    except _AuditCompileError as exc:
         return [row("failed", str(exc))]
+    except ValueError as exc:
+        return [row("unvalidated", str(exc))]
     results = []
     native = None
     for function in sorted(new.keys() | raw_new.keys()):
@@ -254,7 +270,10 @@ def _audit_file(
                 )
                 continue
             if native is None:
-                native = _native_bindings(current, path)
+                try:
+                    native = _native_bindings(current, path)
+                except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                    return [*results, row("unvalidated", f"native comparison: {exc}")]
             object_name = _name(bound[function].get("symbol") or function)
             states = {
                 binding.get("status")
@@ -343,14 +362,27 @@ def main(
                 try:
                     for index, target_name in enumerate(targets):
                         cfg = load_config(root, target=target_name)
-                        previous = load_config(base_root, target=target_name)
-                        current_rows, base_rows = _rows(cfg), _rows(previous)
                         own, _ = collect_target_sources(cfg, target_module(cfg) or "")
                         owned = {path.resolve() for path in own}
-                        for number, relative in enumerate(paths):
-                            if (root / relative).resolve() not in owned:
-                                continue
-                            seen.add(relative)
+                        selected = [path for path in paths if (root / path).resolve() in owned]
+                        if not selected:
+                            continue
+                        seen.update(selected)
+                        try:
+                            previous = load_config(base_root, target=target_name)
+                        except ValueError as exc:
+                            items.extend(
+                                {
+                                    "file": path.as_posix(),
+                                    "target": target_name,
+                                    "state": "unvalidated",
+                                    "detail": f"baseline configuration: {exc}",
+                                }
+                                for path in selected
+                            )
+                            continue
+                        current_rows, base_rows = _rows(cfg), _rows(previous)
+                        for number, relative in enumerate(selected):
                             unit = work / f"{index}-{number}"
                             unit.mkdir()
                             items.extend(

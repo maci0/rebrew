@@ -67,13 +67,15 @@ def _reviewed_anchors(path: Path | None) -> list[tuple[int, int]]:
         reader = csv.DictReader(stream)
         if not {"source_va", "destination_va"}.issubset(reader.fieldnames or ()):
             raise ValueError("pair anchors CSV needs source_va,destination_va columns")
-        return [
-            (
-                parse_int_literal(row["source_va"], base=16),
-                parse_int_literal(row["destination_va"], base=16),
+        pairs = []
+        for row in reader:
+            source, destination = row["source_va"], row["destination_va"]
+            if not source or not destination:
+                raise ValueError(f"pair anchors CSV row {reader.line_num} needs both addresses")
+            pairs.append(
+                (parse_int_literal(source, base=16), parse_int_literal(destination, base=16))
             )
-            for row in reader
-        ]
+        return pairs
 
 
 def pairing_candidates(
@@ -94,6 +96,11 @@ def pairing_candidates(
         by_source[source].add(destination)
         by_destination[destination].add(source)
     anchored_source, anchored_destination = set(by_source), set(by_destination)
+    in_order = sorted(
+        (destination, source)
+        for source, destination in anchors
+        if len(by_source[source]) == len(by_destination[destination]) == 1
+    )
     for left, right in callers:
         if left.mnemonics != right.mnemonics:
             continue
@@ -119,11 +126,6 @@ def pairing_candidates(
             }
         )
 
-    in_order = sorted(
-        (destination, source)
-        for source, destination in anchors
-        if len(by_source[source]) == len(by_destination[destination]) == 1
-    )
     dst_keys = [dst for dst, _ in in_order]
     groups: dict[int, list[int]] = defaultdict(list)
     for destination in sorted(destinations.keys() - anchored_destination):

@@ -91,9 +91,8 @@ def preview_verified_extents(cfg: ProjectConfig) -> dict[str, Any]:
             if overhang > end
             else b""
         )
-        first_code = next(
-            (i for i, byte in enumerate(tail or b"") if byte not in PADDING_BYTES), None
-        )
+        padding = PADDING_BYTES if binary.arch in {"x86_16", "x86_32", "x86_64"} else ()
+        first_code = next((i for i, byte in enumerate(tail or b"") if byte not in padding), None)
         if overhang > end and (tail is None or len(tail) != overhang - end):
             state = "review-unreadable-tail"
         elif first_code is not None:

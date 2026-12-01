@@ -67,6 +67,13 @@ def test_progress_missing_image_is_uncompared_not_zero_agreement(image: dict) ->
     assert "Raw file equals reference" not in text
 
 
+def test_progress_retains_a_target_without_reference_text() -> None:
+    target = {"functions": {"total": 1}, "status": {"STUB": 1}, "naked_matched": 0}
+    svg = render({"targets": {"game": target}}, "2026-10-20")
+    assert "Code accounting · 0 / 0 bytes" in svg
+    assert "C function matches · 0 / 1 functions" in svg
+
+
 @pytest.mark.parametrize("count,total", [(101, 100), (-1, 100), (0, -1)])
 def test_progress_rejects_invalid_byte_accounting(count: int, total: int) -> None:
     target = {

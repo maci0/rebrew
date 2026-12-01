@@ -6,7 +6,7 @@ from typing import Any
 lazy from collections import Counter
 
 lazy from rebrew.c_syntax.parser import (
-    find_declarator_name,
+    find_declarator_identifier,
     find_function_name_in_node,
     iter_c_nodes,
     mask_msvc_syntax,
@@ -66,7 +66,7 @@ def rewrite_code_operands(
         if body is None or body.has_error:
             continue
         declared_locally = {
-            find_declarator_name(declarator, masked)
+            find_declarator_identifier(declarator, masked)
             for node in iter_c_nodes(definition)
             if node.type in {"parameter_declaration", "declaration"}
             for declarator in node.children_by_field_name("declarator")

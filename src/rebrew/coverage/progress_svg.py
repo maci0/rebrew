@@ -244,8 +244,8 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         recovered = matched - assembly
         if not 0 <= assembly <= matched <= total:
             raise ValueError(f"Inconsistent function counts for {name}")
-        accounted = target["accounted_text_bytes"]
-        text_total = target["total_text_bytes"]
+        accounted = target.get("accounted_text_bytes", 0)
+        text_total = target.get("total_text_bytes", 0)
         bar(
             y + 51,
             "Code accounting",

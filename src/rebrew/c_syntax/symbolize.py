@@ -236,7 +236,8 @@ def symbolize_code(
     from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
     from rebrew.c_syntax.parser import (
         declares_function,
-        find_declarator_name,
+        find_c_function_definitions,
+        find_function_name_in_node,
         mask_msvc_syntax,
         parse_c_source,
     )
@@ -273,6 +274,11 @@ def symbolize_code(
         raise ValueError("source must have one compiler context")
     toolchain, flags = contexts.pop()
     text, encoding = read_source_text(source)
+    unknown = set(skip) - {name for name, _ in find_c_function_definitions(text)}
+    if unknown:
+        raise ValueError(
+            f"--skip names functions not defined in the file: {', '.join(sorted(unknown))}"
+        )
     if kind == "imports":
         names = {
             entry["iat_va"]: c_name_from_symbol(entry["name"])
@@ -290,25 +296,45 @@ def symbolize_code(
             preprocess_source(cfg, source, flags, toolchain=toolchain, include_headers=True)
         )
     )
-    declared = {
-        find_declarator_name(child, raw)
-        for node in tree.root_node.named_children
-        if node.type in {"declaration", "function_definition"}
-        for child in node.children_by_field_name("declarator")
-        if declares_function(child)
-    }
+    declared: dict[str, int] = {}
+    defined: dict[str, int] = {}
+    for node in tree.root_node.named_children:
+        if node.type not in {"declaration", "function_definition"}:
+            continue
+        for child in node.children_by_field_name("declarator"):
+            if not declares_function(child):
+                continue
+            name = find_function_name_in_node(child, raw)
+            if name:
+                declared.setdefault(name, node.start_byte)
+                if node.type == "function_definition":
+                    defined[name] = node.start_byte
     targets: dict[str, dict[int, str]] = {}
+    skipped = set(skip)
+    for item in report.unresolved:
+        function, value = item["function"], int(item["value"], 16)
+        name = names.get(value)
+        if (
+            function not in skipped
+            and function in defined
+            and name
+            and is_safe_c_ident(name)
+            and name in declared
+            and declared[name] <= defined[function]
+        ):
+            targets.setdefault(function, {})[value] = name
+    rewritten, items = rewrite_code_operands(
+        text, targets, imports=kind == "imports", skipped=skipped
+    )
+    rewritten_sites = {(item["function"], int(item["value"], 16)) for item in items}
     unresolved = []
     for item in report.unresolved:
-        value = int(item["value"], 16)
-        name = names.get(value)
-        if name and is_safe_c_ident(name) and name in declared:
-            targets.setdefault(item["function"], {})[value] = name
-        else:
-            unresolved.append(item)
-    rewritten, items = rewrite_code_operands(
-        text, targets, imports=kind == "imports", skipped=set(skip)
-    )
+        function, value = item["function"], int(item["value"], 16)
+        if function not in skipped and (function, value) not in rewritten_sites:
+            reason = "no eligible declaration before this function"
+            if value in targets.get(function, {}):
+                reason = "no unshadowed source operand matched this relocation"
+            unresolved.append({**item, "reason": reason})
     if rewritten != text and not dry_run:
         if read_source_text(source) != (text, encoding):
             raise ValueError(f"source changed during review: {source}")
@@ -368,7 +394,7 @@ def main(
         )
     for row in report["unresolved"]:
         console.print(
-            f"{row['site']} -> {row['value']} in {row['function']}: no eligible symbol",
+            f"{row['site']} -> {row['value']} in {row['function']}: {row.get('reason', 'no eligible symbol')}",
             style="yellow",
             markup=False,
         )

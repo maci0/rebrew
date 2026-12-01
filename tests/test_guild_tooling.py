@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from rebrew.app.main import app
 from rebrew.buildsys import artifact_checks
 from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
+from rebrew.cross_import import evidence
 from rebrew.cross_import.evidence import Instructions, pairing_candidates
 from rebrew.source import check_symbol_rewrites as rewrite_audit
 
@@ -144,7 +145,7 @@ class TestSymbolRewrites:
     def test_function_addresses_and_import_calls_respect_ast_and_shadowing(self) -> None:
         source = (
             "int f(void) { call(0x401000); return (*(Fn*)0x402000)(1); }\n"
-            "int g(void) { int native; return (*(Fn*)0x402000)(native); }\n"
+            "int g(void) { int (*native)(int); return (*(Fn*)0x402000)(native); }\n"
         )
         code, hits = rewrite_code_operands(
             source, {"f": {0x401000: "callback"}}, imports=False, skipped=set()
@@ -171,9 +172,12 @@ class TestSymbolRewrites:
     def test_inline_raw_strings_uses_project_wide_uniqueness_and_digest(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        source = _project(tmp_path, b"hello\0shared\0", section=".rdata")
+        source = _project(tmp_path, b"hello\0shared\0asmref\0", section=".rdata")
         unit = source / "f.c"
-        unit.write_text("void f(void) { puts((const char*)0x401000); puts((char*)0x401006); }\n")
+        unit.write_text(
+            "void f(void) {\n __asm { mov eax, 0x40100d }\n"
+            " puts((const char*)0x401000); puts((char*)0x401006); puts((char*)0x40100d); }\n"
+        )
         header = source / "common.h"
         header.write_text("#define SHARED ((char*)0x401006)\n")
         monkeypatch.chdir(tmp_path)
@@ -214,6 +218,30 @@ class TestPairingAndInventory:
         assert [
             (r["source_va"], r["destination_va"]) for r in items if r["method"] == "link-order"
         ] == [("0x14", "0xc8"), ("0x1e", "0x12c")]
+
+    def test_disputed_anchor_still_bounds_link_order_and_csv_rejects_missing_cells(
+        self, tmp_path: Path
+    ) -> None:
+        anchors = tmp_path / "pairs.csv"
+        anchors.write_text("source_va,destination_va\n10,100\n30,300\n50,500\n")
+        pairs = set(evidence._reviewed_anchors(anchors))
+        anchors.write_text(anchors.read_text() + "70\n")
+        with pytest.raises(ValueError, match="row 5 needs both addresses"):
+            evidence._reviewed_anchors(anchors)
+        one = Instructions(("ret",), (b"\xc3",), ((),), 1)
+        other = Instructions(("nop",), (b"\x90",), ((),), 1)
+        from_caller = Instructions(("call",), (b"\xe8",), (((0, 0x30),),), 1)
+        to_caller = Instructions(("call",), (b"\xe8",), (((0, 0x200),),), 1)
+        report = pairing_candidates(
+            {0x20: one, 0x30: one, 0x40: other},
+            {0x200: other, 0x400: one},
+            pairs,
+            [(from_caller, to_caller)],
+            min_score=95,
+            min_gap=5,
+        )
+        assert all(item["method"] != "link-order" for item in report)
+        assert report[0]["conflict"]
 
     def test_extent_preview_distinguishes_padding_trailing_code_and_stale_receipts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

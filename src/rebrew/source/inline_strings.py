@@ -840,7 +840,13 @@ def inline_raw_addresses(
     import msgspec
 
     from rebrew.c_syntax.operand_rewrite import raw_string_sites, rewrite_raw_strings
-    from rebrew.c_syntax.parser import iter_c_nodes, mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import (
+        iter_c_nodes,
+        mask_msvc_syntax,
+        msvc_asm_spans,
+        node_text,
+        parse_c_source,
+    )
     from rebrew.config import load_config
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
     from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
@@ -889,6 +895,17 @@ def inline_raw_addresses(
         text = raw.decode(detect_source_encoding(raw), errors="replace")
         tree, parsed = parse_c_source(mask_msvc_syntax(text))
         pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
+        if spans := msvc_asm_spans(text):
+            from bisect import bisect_right
+
+            original, original_bytes = parse_c_source(text)
+            starts = [start for start, _ in spans]
+            for token in iter_c_nodes(original.root_node):
+                if token.type not in {"identifier", "number_literal"}:
+                    continue
+                index = bisect_right(starts, token.start_byte) - 1
+                if index >= 0 and token.end_byte <= spans[index][1]:
+                    pending.append((token, original_bytes))
         while pending:
             node, node_source = pending.pop()
             if node.type == "preproc_arg":

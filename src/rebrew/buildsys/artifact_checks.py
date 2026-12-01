@@ -30,10 +30,12 @@ def coff_object_view(path: Path) -> dict[str, Any]:
         identities[index] = name
         index += 1 + len(symbol.auxiliary_symbols)
     sections = []
-    for section in binary.sections:
+    section_ordinals: dict[int, int] = {}
+    for index, section in enumerate(binary.sections, 1):
         section_name = decode_binary_name(section.name)
         if section_name.startswith(".debug"):
             continue
+        section_ordinals[index] = len(section_ordinals) + 1
         relocations = tuple(
             (reloc.address, int(reloc.type), identities.get(reloc.symbol_idx, ""))
             for reloc in section.relocations
@@ -51,9 +53,16 @@ def coff_object_view(path: Path) -> dict[str, Any]:
         )
     # A linker-visible symbol can change without any section-byte change.
     public_symbols = sorted(
-        (name, sym.section_idx, sym.value, int(sym.storage_class))
+        (
+            name,
+            section_ordinals.get(sym.section_idx, sym.section_idx),
+            sym.value,
+            int(sym.storage_class),
+        )
         for sym, name in zip(symbols, names, strict=True)
-        if name and sym.is_external
+        if name
+        and sym.is_external
+        and (sym.section_idx <= 0 or sym.section_idx in section_ordinals)
     )
     return {
         "machine": int(binary.header.machine),
@@ -133,7 +142,7 @@ def link_providers(
     selectors = symbols or []
     items = []
     for row in rows:
-        origin = row.object or f"{row.library}:{row.member}"
+        origin = row.object or (f"{row.library}:{row.member}" if row.library else "<common>")
         basename = row.object.replace("\\", "/").rsplit("/", 1)[-1]
         is_scaffold = basename in scaffold_names
         if (
