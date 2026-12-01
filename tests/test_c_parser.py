@@ -1173,3 +1173,29 @@ def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
     base, (bound,) = array_type_shape(nested(2000))
     assert base == "int"
     assert isinstance(bound, str)
+
+
+@pytest.mark.parametrize("blocks", [100, 200, 400, 800])
+def test_brace_split_conditionals_parse_a_bounded_number_of_variants(
+    blocks: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each block whose opening line differs between #ifdef branches was its own whole-source parse."""
+    import rebrew.c_syntax.parser as parser
+
+    source = "".join(
+        f"#ifdef A\nvoid f{k}(void) {{\n#else\nvoid f{k}(int x) {{\n#endif\n    return;\n}}\n"
+        for k in range(blocks)
+    )
+    parses = [0]
+    real_parse = parser.parse_c_source
+
+    def counted(text: Any) -> Any:
+        parses[0] += 1
+        return real_parse(text)
+
+    monkeypatch.setattr(parser, "parse_c_source", counted)
+    found = parser.find_c_function_definitions(source)
+    # Each block defines f<k> twice: the #ifdef prototype on its line 2, the #else one on line 4.
+    expected = {(f"f{k}", 7 * k + line) for k in range(blocks) for line in (2, 4)}
+    assert set(found) == expected
+    assert parses[0] <= 8

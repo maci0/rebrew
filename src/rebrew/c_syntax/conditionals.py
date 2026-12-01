@@ -152,32 +152,51 @@ def isolate(raw: bytes, start: int, end: int) -> bytes:
     return raw[:start].translate(_MASK) + raw[start:end] + raw[end:].translate(_MASK)
 
 
-def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Iterator[bytes]:
-    """Yield a baseline and each branch, with ancestor selections made explicit.
+def _enclosing_branches(fragments: list[ConditionalFragment]) -> list[dict[int, int]]:
+    """For each fragment, the branch each enclosing fragment must select for it to be visible.
 
-    The number of parses is linear in the branch inventory, not its Cartesian
-    product. Every byte offset and newline remains a coordinate of *raw*.
+    One sweep in start order: fragments nest or are disjoint, so the open ones form a stack.
     """
-    choices = [(-1, 0)] + [
-        (index, branch)
-        for index, group in enumerate(fragments)
-        for branch in range(len(group.branches))
-    ]
-    seen: set[tuple[int, ...]] = set()
-    for selected, branch in choices:
-        picks = [0] * len(fragments)
-        if selected >= 0:
-            picks[selected] = branch
-            position = fragments[selected].start
-            for index, group in enumerate(fragments):
-                for alternative, (start, end) in enumerate(group.branches):
-                    if start <= position < end:
-                        picks[index] = alternative
-                        break
-        key = tuple(picks)
-        if key in seen:
-            continue
-        seen.add(key)
+    needs: list[dict[int, int]] = [{} for _ in fragments]
+    open_fragments: list[int] = []
+    for index in sorted(range(len(fragments)), key=lambda i: fragments[i].start):
+        start = fragments[index].start
+        while open_fragments and fragments[open_fragments[-1]].end <= start:
+            open_fragments.pop()
+        for outer in open_fragments:
+            for branch, (branch_start, branch_end) in enumerate(fragments[outer].branches):
+                if branch_start <= start < branch_end:
+                    needs[index][outer] = branch
+                    break
+        open_fragments.append(index)
+    return needs
+
+
+def structural_variants(raw: bytes, fragments: list[ConditionalFragment]) -> Iterator[bytes]:
+    """Yield a baseline, then variants in which every branch is selected at least once.
+
+    The baseline selects every first branch.  Each other branch needs its own selection plus
+    those of the fragments enclosing it; selections that agree share one variant, and an
+    unselected fragment keeps its first branch.  Branches end at equal brace depth, so any
+    combination parses as balanced C.  Brace-split fragments in separate blocks share
+    variants, where one whole-source variant per branch made the scans quadratic.  Every byte
+    offset and newline remains a coordinate of *raw*.
+    """
+    needs = _enclosing_branches(fragments)
+    variants: list[dict[int, int]] = []
+    for index, group in enumerate(fragments):
+        for branch in range(len(group.branches)):
+            wanted = {**needs[index], index: branch}
+            if all(pick == 0 for pick in wanted.values()):
+                continue  # the baseline shows it
+            for variant in variants:
+                if all(variant.get(fragment, pick) == pick for fragment, pick in wanted.items()):
+                    variant.update(wanted)
+                    break
+            else:
+                variants.append(wanted)
+    for chosen in [{}, *variants]:
+        picks = [chosen.get(index, 0) for index in range(len(fragments))]
         result = bytearray(raw)
         for index, group in enumerate(fragments):
             ranges = [*group.directives]
