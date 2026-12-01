@@ -4,6 +4,10 @@
 
 - The Guild workflow commands from the 6.97.1 maintenance release are available on this release line.
 
+### Changed
+
+- CI runs a `platforms` job on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op (`tests/test_platforms.py`). The test job ran Linux only, so 6.97.0 shipped an op registry that did not import on Windows.
+
 ## [6.98.0] - 2026-12-01
 
 ### Changed
