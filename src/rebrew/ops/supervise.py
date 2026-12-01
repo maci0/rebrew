@@ -157,6 +157,21 @@ FLIRT_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
 #: The compiling ops (:data:`rebrew.ops.core.COMPILING_OPS`): their commands and local
 #: toolchains inherit both limits, and a call may run an hour.
 COMPILE_CEILINGS = Ceilings(cpu_seconds=3600, address_space_bytes=8 << 30)
+#: The address space a local wine toolchain needs, which a compiling op's commands
+#: inherit.  MSVC 6.0 SP6 through the ``unshare`` backend, one compile under
+#: ``prlimit --as``:
+#:
+#: ======== ============================================
+#: limit    result
+#: ======== ============================================
+#: 8 GiB    compiled (121 MiB peak resident)
+#: 4 GiB    compiled
+#: 3.5 GiB  compiled
+#: 3 GiB    did not run: wine exits 5 without a word
+#: 2.5 GiB  did not run
+#: 2 GiB    did not run
+#: ======== ============================================
+LOCAL_COMPILE_ADDRESS_SPACE_BYTES = 3584 << 20
 #: ``rebrew.call_references``: the call scan of one analysed binary.
 CALL_REFERENCES_CEILINGS = Ceilings(cpu_seconds=120, address_space_bytes=2 << 30)
 #: ``rebrew.import_archive``: an archive of at most 256 MiB unpacked and its capture.
@@ -167,6 +182,24 @@ def _context() -> multiprocessing.context.ForkServerContext:
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload(list(PRELOAD), on_error="fail")
     return context
+
+
+def check_local_compile_ceiling() -> None:
+    """Refuse a worker that may compile locally under a ceiling its toolchain cannot run in.
+
+    Without ``REBREW_RECOMPILE_URL`` (or with it empty) the worker compiles with a local
+    toolchain, whose processes inherit :data:`COMPILE_CEILINGS`.  Raises :class:`OpsError`
+    when that ceiling is below :data:`LOCAL_COMPILE_ADDRESS_SPACE_BYTES`; every compile
+    would otherwise answer not run.
+    """
+    if os.environ.get("REBREW_RECOMPILE_URL", "").strip():
+        return
+    if COMPILE_CEILINGS.address_space_bytes < LOCAL_COMPILE_ADDRESS_SPACE_BYTES:
+        raise OpsError(
+            f"this worker compiles locally (REBREW_RECOMPILE_URL is unset), and the compiling "
+            f"ops' address-space ceiling of {COMPILE_CEILINGS.address_space_bytes} bytes is "
+            f"below the {LOCAL_COMPILE_ADDRESS_SPACE_BYTES} bytes a local wine toolchain needs"
+        )
 
 
 def start() -> None:

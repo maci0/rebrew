@@ -5420,6 +5420,44 @@ class TestHttpTransport:
                 allowed_hosts="",
             )
 
+    @pytest.mark.parametrize("recompile_url", [None, "", "https://recompile.invalid"])
+    def test_a_local_compiling_worker_refuses_a_ceiling_wine_cannot_run_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recompile_url: str | None
+    ) -> None:
+        import typer
+
+        import rebrew.ops as ops
+        from rebrew.ops import supervise
+
+        monkeypatch.setenv(ops.TOKEN_ENV, TOKEN)
+        if recompile_url is None:
+            monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        else:
+            monkeypatch.setenv("REBREW_RECOMPILE_URL", recompile_url)
+        # 3 GiB: the largest limit under which wine did not run (supervise's table).
+        low = dataclasses.replace(supervise.COMPILE_CEILINGS, address_space_bytes=3 << 30)
+        monkeypatch.setattr(supervise, "COMPILE_CEILINGS", low)
+
+        def started(*_args: Any, **_kwargs: Any) -> Any:
+            raise OSError("the server was set up")
+
+        monkeypatch.setattr(ops, "OpsServer", started)
+        arguments = {
+            "port": 0,
+            "host": "127.0.0.1",
+            "filestore": None,
+            "workspace": tmp_path,
+            "max_download_bytes": 1024,
+            "concurrency": 1,
+            "allowed_hosts": "",
+        }
+        if recompile_url:
+            with pytest.raises(OSError, match="the server was set up"):
+                ops.serve_command(**arguments)
+        else:
+            with pytest.raises(typer.Exit):
+                ops.serve_command(**arguments)
+
     def test_a_failed_listener_bind_stops_the_exporter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
