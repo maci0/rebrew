@@ -1,0 +1,279 @@
+"""Read-only pairing evidence from matched callers and bounded link-order gaps."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+lazy import csv
+lazy from bisect import bisect_right
+lazy from collections import Counter, defaultdict
+lazy from difflib import SequenceMatcher
+lazy from pathlib import Path
+
+lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.cross_import.matching import (
+    matched_source_bytes,
+    target_bytes_by_va,
+    unmatched_dest_bytes,
+)
+lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.utils import parse_int_literal
+
+
+@dataclass(frozen=True)
+class Instructions:
+    """One complete decoded span, with address operands distinguished from opcodes."""
+
+    mnemonics: tuple[str, ...]
+    masked: tuple[bytes, ...]
+    references: tuple[tuple[tuple[int, int], ...], ...]
+    size: int
+
+
+def _decode(decoder: Any, content: bytes, va: int, image: Any) -> Instructions | None:
+    from capstone.x86 import X86_OP_IMM, X86_OP_MEM
+
+    mnemonics, masked, references = [], [], []
+    for insn in decoder.disasm(content, va):
+        raw = bytearray(insn.bytes)
+        code_refs = []
+        for index, operand in enumerate(insn.operands):
+            if operand.type == X86_OP_IMM:
+                value = operand.imm
+                offset, width = insn.imm_offset, insn.imm_size
+            elif operand.type == X86_OP_MEM and operand.mem.base == 0 and operand.mem.index == 0:
+                value = operand.mem.disp
+                offset, width = insn.disp_offset, insn.disp_size
+            else:
+                continue
+            value &= 0xFFFFFFFF
+            if image.text_va <= value < image.text_va + image.text_size:
+                code_refs.append((index, value))
+            if width == 4 and any(s.va <= value < s.va + s.size for s in image.sections.values()):
+                raw[offset : offset + width] = b"\0" * width
+        mnemonics.append(insn.mnemonic)
+        masked.append(bytes(raw))
+        references.append(tuple(code_refs))
+    if not masked or sum(map(len, masked)) != len(content):
+        return None
+    return Instructions(tuple(mnemonics), tuple(masked), tuple(references), len(content))
+
+
+def _reviewed_anchors(path: Path | None) -> list[tuple[int, int]]:
+    if path is None:
+        return []
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if not {"source_va", "destination_va"}.issubset(reader.fieldnames or ()):
+            raise ValueError("pair anchors CSV needs source_va,destination_va columns")
+        return [
+            (
+                parse_int_literal(row["source_va"], base=16),
+                parse_int_literal(row["destination_va"], base=16),
+            )
+            for row in reader
+        ]
+
+
+def pairing_candidates(
+    donors: dict[int, Instructions],
+    destinations: dict[int, Instructions],
+    anchors: set[tuple[int, int]],
+    callers: list[tuple[Instructions, Instructions]],
+    *,
+    min_score: float,
+    min_gap: float,
+) -> list[dict[str, Any]]:
+    """Report conflicting votes and possible gap matches without choosing an identity."""
+    items: list[dict[str, Any]] = []
+    votes: Counter[tuple[int, int]] = Counter()
+    by_source: dict[int, set[int]] = defaultdict(set)
+    by_destination: dict[int, set[int]] = defaultdict(set)
+    for source, destination in anchors:
+        by_source[source].add(destination)
+        by_destination[destination].add(source)
+    anchored_source, anchored_destination = set(by_source), set(by_destination)
+    for left, right in callers:
+        if left.mnemonics != right.mnemonics:
+            continue
+        for lhs, rhs in zip(left.references, right.references, strict=True):
+            if [index for index, _ in lhs] != [index for index, _ in rhs]:
+                continue
+            for (_, source), (_, destination) in zip(lhs, rhs, strict=True):
+                if source not in donors or destination not in destinations:
+                    continue
+                by_source[source].add(destination)
+                by_destination[destination].add(source)
+                votes[source, destination] += 1
+    for (source, destination), count in sorted(votes.items()):
+        if (source, destination) in anchors:
+            continue
+        items.append(
+            {
+                "source_va": f"0x{source:x}",
+                "destination_va": f"0x{destination:x}",
+                "method": "caller-references",
+                "references": count,
+                "conflict": len(by_source[source]) != 1 or len(by_destination[destination]) != 1,
+            }
+        )
+
+    in_order = sorted(
+        (destination, source)
+        for source, destination in anchors
+        if len(by_source[source]) == len(by_destination[destination]) == 1
+    )
+    dst_keys = [dst for dst, _ in in_order]
+    groups: dict[int, list[int]] = defaultdict(list)
+    for destination in sorted(destinations.keys() - anchored_destination):
+        index = bisect_right(dst_keys, destination)
+        if 0 < index < len(in_order) and in_order[index - 1][1] < in_order[index][1]:
+            groups[index].append(destination)
+    for index, dest_vas in groups.items():
+        lo, hi = in_order[index - 1][1], in_order[index][1]
+        source_vas = sorted(va for va in donors.keys() - anchored_source if lo < va < hi)
+        exact_donors: dict[tuple[bytes, ...], list[int]] = defaultdict(list)
+        exact_destinations: dict[tuple[bytes, ...], list[int]] = defaultdict(list)
+        for va in source_vas:
+            exact_donors[donors[va].masked].append(va)
+        for va in dest_vas:
+            exact_destinations[destinations[va].masked].append(va)
+        for key in exact_donors.keys() & exact_destinations.keys():
+            donor_group, destination_group = exact_donors[key], exact_destinations[key]
+            balanced = len(donor_group) == len(destination_group)
+            pairs = (
+                zip(donor_group, destination_group, strict=True)
+                if balanced
+                else ((src, dst) for src in donor_group for dst in destination_group)
+            )
+            for source, destination in pairs:
+                items.append(
+                    {
+                        "source_va": f"0x{source:x}",
+                        "destination_va": f"0x{destination:x}",
+                        "method": "link-order",
+                        "score": 100.0,
+                        "conflict": not balanced,
+                    }
+                )
+        for at, destination in enumerate(dest_vas):
+            unit: list[int] = []
+            content: tuple[str, ...] = ()
+            size = 0
+            for fragment in dest_vas[at : at + 3]:
+                if unit and destination + size != fragment:
+                    break
+                decoded = destinations[fragment]
+                unit.append(fragment)
+                size += decoded.size
+                content += decoded.mnemonics
+                ranked = sorted(
+                    (
+                        (
+                            100
+                            * SequenceMatcher(
+                                None, content, donors[source].mnemonics, autojunk=False
+                            ).ratio(),
+                            source,
+                        )
+                        for source in source_vas
+                        if 0.8 * donors[source].size <= size <= 1.25 * donors[source].size
+                    ),
+                    reverse=True,
+                )
+                if not ranked or ranked[0][0] < min_score:
+                    continue
+                best = ranked[0][0]
+                competing = [
+                    candidate
+                    for candidate in ranked
+                    if candidate[0] >= min_score
+                    and (candidate[0] == best or best - candidate[0] < min_gap)
+                ]
+                for score, source in competing:
+                    if len(unit) == 1 and decoded.masked == donors[source].masked:
+                        continue
+                    items.append(
+                        {
+                            "source_va": f"0x{source:x}",
+                            "destination_va": f"0x{destination:x}",
+                            "method": "gap",
+                            "score": round(score, 6),
+                            "conflict": len(competing) > 1,
+                            "destination_fragments": [f"0x{va:x}" for va in unit],
+                        }
+                    )
+    return sorted(
+        items,
+        key=lambda row: (int(row["destination_va"], 16), int(row["source_va"], 16), row["method"]),
+    )
+
+
+def collect_pairing_evidence(
+    source: ProjectConfig,
+    destination: ProjectConfig,
+    anchors_path: Path | None,
+    *,
+    min_score: float,
+    min_gap: float,
+) -> dict[str, Any]:
+    """Use managed byte-matched shared callers and optionally reviewed link-order anchors."""
+    import capstone
+
+    source_image, destination_image = (
+        load_binary(cfg.target_binary) for cfg in (source, destination)
+    )
+    if source_image.arch != "x86_32" or destination_image.arch != "x86_32":
+        raise ValueError("related pairing evidence currently requires two 32-bit x86 targets")
+    decoder = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    decoder.detail = True
+
+    def decode_rows(rows: dict[int, bytes], image: Any) -> dict[int, Instructions]:
+        return {
+            va: code
+            for va, raw in rows.items()
+            if (code := _decode(decoder, raw, va, image)) is not None
+        }
+
+    def shared_rows(cfg: ProjectConfig) -> dict[tuple[str, str], tuple[int, int]]:
+        module = target_module(cfg)
+        candidates: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+        for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items():
+            file, name, size = row.get("file"), row.get("name"), row.get("size")
+            if (
+                row_module == module
+                and row.get("kind") == "FUNCTION"
+                and row.get("status") in {"EXACT", "RELOC"}
+                and file
+                and name
+                and size
+            ):
+                candidates[file, name].append((va, size))
+        return {key: rows[0] for key, rows in candidates.items() if len(rows) == 1}
+
+    donors = decode_rows(matched_source_bytes(source), source_image)
+    destinations = decode_rows(unmatched_dest_bytes(destination), destination_image)
+    source_rows, dest_rows = shared_rows(source), shared_rows(destination)
+    shared = sorted(source_rows.keys() & dest_rows.keys())
+    anchors = set(_reviewed_anchors(anchors_path))
+    source_raw = target_bytes_by_va(source, dict(source_rows[key] for key in shared))
+    destination_raw = target_bytes_by_va(destination, dict(dest_rows[key] for key in shared))
+    callers = []
+    for key in shared:
+        left, right = source_rows[key][0], dest_rows[key][0]
+        if left in source_raw and right in destination_raw:
+            old = _decode(decoder, source_raw[left], left, source_image)
+            new = _decode(decoder, destination_raw[right], right, destination_image)
+            if old is not None and new is not None and old.mnemonics == new.mnemonics:
+                callers.append((old, new))
+                anchors.add((left, right))
+    items = pairing_candidates(
+        donors, destinations, anchors, callers, min_score=min_score, min_gap=min_gap
+    )
+    return {
+        "source": source.target_name,
+        "target": destination.target_name,
+        "items": items,
+        "total": len(items),
+    }

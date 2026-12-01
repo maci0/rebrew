@@ -197,6 +197,8 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "verify.cache",
             "verify.hash",
             "workspace",
+            "data.ownership",
+            "formats.coff",
         }
     ),
     "c_syntax": frozenset(
@@ -223,6 +225,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "utils",
             "verify.hash",
             "workspace.config",
+            "formats.import_table",
         }
     ),
     "catalog": frozenset(
@@ -345,6 +348,8 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "verify.cache",
             "verify.hash",
             "workspace",
+            "naming",
+            "status.collect",
         }
     ),
     "cross_import": frozenset(
@@ -701,6 +706,8 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.storage",
             "utils",
             "workspace",
+            "c_syntax.operand_rewrite",
+            "formats.coff",
         }
     ),
     "status": frozenset(

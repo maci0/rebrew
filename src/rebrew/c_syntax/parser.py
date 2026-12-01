@@ -296,6 +296,15 @@ def _function_trees(source: str) -> Iterator[tuple[Any, bytes, list[tuple[int, i
     return iter(cached)
 
 
+def iter_c_nodes(root: Any) -> Iterator[Any]:
+    """Yield an AST's named nodes in source order without recursive frames."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(node.named_children))
+
+
 def node_text(node: Any, source_bytes: bytes) -> str:
     """Return the source text for a tree-sitter node."""
     return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")

@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Added
+
+- Check source symbol rewrites against compiler output and native relocation evidence with `source check-symbol-rewrites`.
+- Preview native callback and import rewrites with `source symbolize --kind code|imports`, and review raw string literals with `source inline-strings --raw-addresses`.
+- Review caller and link-order evidence with `source import-related --pair-evidence` and inventory repairs with `binary repair-extents --from-verdicts`.
+- Compare COFF build trees, trace linked providers, and smoke-test DLL loads with `build compare-objects`, `build link-providers`, and `build wine-load`.
+- Render status, function-map, and data-verification SVGs with `coverage progress-svg`.
+
 ## [6.97.0] - 2026-12-01
 
 Not in this release: the backend halves of D-engines8-005, 006, 014, 028 and 041, which ship with the backend.

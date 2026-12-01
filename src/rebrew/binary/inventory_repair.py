@@ -11,7 +11,7 @@ from rebrew.cli import (
     parse_va,
     require_config,
 )
-lazy from rebrew.catalog.inventory import repair_inventory_extents
+lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
 app = typer.Typer(
     help="Repair native inventory extents or explicitly admit reviewed missing entries.",
@@ -30,7 +30,12 @@ def main(
     specifications: list[str] = typer.Argument(
         None, help="Native 0xVA=SIZE repairs (optional with --merge/--retire)"
     ),
-    reason: str = typer.Option(..., "--reason", help="Reviewed native boundary evidence"),
+    reason: str | None = typer.Option(None, "--reason", help="Reviewed native boundary evidence"),
+    from_verdicts: bool = typer.Option(
+        False,
+        "--from-verdicts",
+        help="Preview inventory differences backed by stored byte verdicts",
+    ),
     expected_digest: str | None = typer.Option(
         None, "--expected-digest", help=EXPECTED_DIGEST_HELP
     ),
@@ -60,6 +65,28 @@ def main(
     cfg = require_config(target=target, json_mode=json_output)
     from rebrew.utils import parse_int_literal
 
+    if from_verdicts:
+        if (
+            specifications
+            or merge
+            or retire
+            or sync_rows
+            or add_missing
+            or expected_digest
+            or reason
+        ):
+            error_exit("--from-verdicts is a read-only inventory preview", json_mode=json_output)
+        try:
+            preview = preview_verified_extents(cfg)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            error_exit(str(exc), json_mode=json_output)
+        if json_output:
+            json_print(preview)
+        else:
+            console.print(preview)
+        return
+    if reason is None:
+        error_exit("--reason is required for explicit extent repairs", json_mode=json_output)
     updates: dict[int, int] = {}
     merge_pairs: list[tuple[int, int]] = []
     try:

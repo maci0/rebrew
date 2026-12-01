@@ -1,0 +1,263 @@
+"""Compare build artifacts and inspect linked symbol providers."""
+
+from __future__ import annotations
+
+from typing import Any
+lazy import os
+lazy import shutil
+lazy import subprocess
+lazy import tempfile
+lazy from pathlib import Path
+
+import typer
+
+from rebrew.cli import EXIT_MISMATCH, error_exit, json_print
+lazy from rebrew.data.ownership import parse_link_map
+lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary
+lazy from rebrew.formats.coff import load_coff
+lazy from rebrew.utils import console, run_process_group
+
+
+def coff_object_view(path: Path) -> dict[str, Any]:
+    """Return link-relevant COFF content independent of symbol indices and debug info."""
+    loaded = load_coff(path.read_bytes())
+    if loaded is None:
+        raise ValueError(f"could not parse COFF object {path}")
+    binary, symbols, names = loaded
+    identities = {}
+    index = 0
+    for symbol, name in zip(symbols, names, strict=True):
+        identities[index] = name
+        index += 1 + len(symbol.auxiliary_symbols)
+    sections = []
+    for section in binary.sections:
+        section_name = decode_binary_name(section.name)
+        if section_name.startswith(".debug"):
+            continue
+        relocations = tuple(
+            (reloc.address, int(reloc.type), identities.get(reloc.symbol_idx, ""))
+            for reloc in section.relocations
+        )
+        if any(not name for _, _, name in relocations):
+            raise ValueError(f"could not name a COFF relocation in {path}")
+        sections.append(
+            (
+                section_name,
+                section.size,
+                int(section.characteristics),
+                bytes(section.content),
+                relocations,
+            )
+        )
+    # A linker-visible symbol can change without any section-byte change.
+    public_symbols = sorted(
+        (name, sym.section_idx, sym.value, int(sym.storage_class))
+        for sym, name in zip(symbols, names, strict=True)
+        if name and sym.is_external
+    )
+    return {
+        "machine": int(binary.header.machine),
+        "sections": sections,
+        "public_symbols": public_symbols,
+    }
+
+
+def compare_objects(
+    before: Path,
+    after: Path,
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Compare COFF objects at the same relative path across two build directories."""
+    try:
+        for root in (before, after):
+            if not root.is_dir():
+                raise ValueError(f"build directory does not exist: {root}")
+        old = {
+            p.relative_to(before)
+            for p in before.rglob("*")
+            if p.is_file() and p.suffix.lower() == ".obj"
+        }
+        new = {
+            p.relative_to(after)
+            for p in after.rglob("*")
+            if p.is_file() and p.suffix.lower() == ".obj"
+        }
+        items = []
+        for path in sorted(old | new):
+            if path not in old:
+                state = "added"
+            elif path not in new:
+                state = "removed"
+            elif coff_object_view(before / path) != coff_object_view(after / path):
+                state = "changed"
+            else:
+                continue
+            items.append({"file": path.as_posix(), "state": state})
+        report = {
+            "items": items,
+            "total": len(items),
+            "same": len(old & new) - sum(row["state"] == "changed" for row in items),
+        }
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print(report)
+    else:
+        for row in items:
+            console.print(f"{row['state']} {row['file']}", markup=False)
+        console.print(f"{report['same']} unchanged, {report['total']} differences")
+    if items:
+        raise typer.Exit(EXIT_MISMATCH)
+
+
+def link_providers(
+    link_map: Path,
+    scaffold: list[str] | None = typer.Option(
+        None, "--scaffold-object", help="Object basename to count as scaffold"
+    ),
+    symbols: list[str] | None = typer.Option(
+        None, "--symbol", help="Public symbol or glob to check"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Report providers named in an MSVC link map."""
+    from fnmatch import fnmatchcase
+
+    try:
+        rows = parse_link_map(link_map.read_text(encoding="utf-8", errors="replace"))
+        if not rows:
+            raise ValueError(f"no symbols found in link map {link_map}")
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    scaffold_names = set(scaffold or ())
+    selectors = symbols or []
+    items = []
+    for row in rows:
+        origin = row.object or f"{row.library}:{row.member}"
+        basename = row.object.replace("\\", "/").rsplit("/", 1)[-1]
+        is_scaffold = basename in scaffold_names
+        if (
+            is_scaffold
+            or not selectors
+            or any(fnmatchcase(row.name, pattern) for pattern in selectors)
+        ):
+            items.append(
+                {
+                    "symbol": row.name,
+                    "va": f"0x{row.va:x}",
+                    "provider": origin,
+                    "scaffold": is_scaffold,
+                }
+            )
+    missing = [
+        pattern for pattern in selectors if not any(fnmatchcase(row.name, pattern) for row in rows)
+    ]
+    report = {
+        "items": items,
+        "total": len(items),
+        "scaffold_symbols": sum(bool(row["scaffold"]) for row in items),
+        "missing": missing,
+    }
+    if json_output:
+        json_print(report)
+    else:
+        for item in items:
+            console.print(f"{item['symbol']} {item['provider']}", markup=False)
+        for pattern in missing:
+            console.print(f"missing {pattern}", markup=False)
+    if missing:
+        raise typer.Exit(EXIT_MISMATCH)
+
+
+# The loader resolves entry points without calling them. Windows still calls DllMain.
+_WINE_LOADER = """\
+#include <stdio.h>
+#include <windows.h>
+int main(int argc, char **argv)
+{
+    HMODULE library = LoadLibraryA("target.dll");
+    int missing = 0;
+    if (!library) {
+        printf("LoadLibrary failed: %lu\\n", GetLastError());
+        return 1;
+    }
+    for (int i = 1; i < argc; ++i) {
+        FARPROC address = GetProcAddress(library, argv[i]);
+        printf("%s %s\\n", address ? "resolved" : "missing", argv[i]);
+        missing |= !address;
+    }
+    return missing;
+}
+"""
+
+
+def wine_load(
+    binary: Path,
+    exports: list[str] = typer.Argument(..., help="Export names to resolve"),
+    timeout: int = typer.Option(
+        60, "--timeout", min=1, help="Timeout per compiler or Wine call, in seconds"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+) -> None:
+    """Load a trusted PE DLL under Wine and resolve named exports."""
+    try:
+        info = load_binary(binary)
+        compilers = {"x86_32": "i686-w64-mingw32-gcc", "x86_64": "x86_64-w64-mingw32-gcc"}
+        if info.format != "pe" or info.arch not in compilers:
+            raise ValueError("Wine load requires a 32-bit or 64-bit x86 PE DLL")
+        compiler = compilers[info.arch]
+        for tool in (compiler, "wine"):
+            if not shutil.which(tool):
+                raise ValueError(f"{tool} is required")
+        # The short relative DLL name works even for host paths Wine cannot open directly.
+        with tempfile.TemporaryDirectory(prefix="rebrew-wine-load-") as directory:
+            root = Path(directory)
+            (root / "load.c").write_text(_WINE_LOADER, encoding="ascii")
+            shutil.copyfile(binary, root / "target.dll")
+            build = run_process_group(
+                [compiler, "-o", "load.exe", "load.c"],
+                cwd=root,
+                timeout=timeout,
+                capture_output=True,
+                text=True,
+            )
+            if build.returncode:
+                raise ValueError(f"loader build failed: {build.stderr.strip()}")
+            env = {**os.environ, "WINEDEBUG": "-all"}
+            env.setdefault("WINEPREFIX", str(root / "wineprefix"))
+            run = run_process_group(
+                ["wine", "./load.exe", *exports],
+                cwd=root,
+                env=env,
+                timeout=timeout,
+                capture_output=True,
+                text=True,
+            )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    resolved = {
+        line.removeprefix("resolved ")
+        for line in run.stdout.splitlines()
+        if line.startswith("resolved ")
+    }
+    missing = [name for name in exports if name not in resolved]
+    if json_output:
+        json_print(
+            {
+                "loaded": bool(
+                    resolved or any(line.startswith("missing ") for line in run.stdout.splitlines())
+                ),
+                "resolved": [name for name in exports if name in resolved],
+                "missing": missing,
+                "detail": run.stdout.strip(),
+            }
+        )
+    else:
+        console.print(
+            run.stdout.strip()
+            or run.stderr.strip()
+            or f"Wine exited {run.returncode} without a loader result",
+            markup=False,
+        )
+    if run.returncode or missing:
+        raise typer.Exit(EXIT_MISMATCH)

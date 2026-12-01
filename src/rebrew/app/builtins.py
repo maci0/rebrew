@@ -26,6 +26,14 @@ lazy from rebrew.cli import console
 DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
     "source": (
         CliComponent(
+            name="check-symbol-rewrites",
+            module="rebrew.source.check_symbol_rewrites",
+            attr="main",
+            help="Check new symbol uses with the compiler and native relocations.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json",
+        ),
+        CliComponent(
             name="consolidate",
             module="rebrew.source.consolidate",
             help="Fold source evidence into the format-3 function metadata store.",
@@ -173,6 +181,30 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         ),
     ),
     "build": (
+        CliComponent(
+            name="wine-load",
+            module="rebrew.buildsys.artifact_checks",
+            attr="wine_load",
+            help="Load a trusted DLL in Wine and resolve named exports.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build wine-load build/server.dll Init Exit",
+        ),
+        CliComponent(
+            name="link-providers",
+            module="rebrew.buildsys.artifact_checks",
+            attr="link_providers",
+            help="Report linked symbol providers from an MSVC map.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build link-providers build/server.map --symbol _Init --json",
+        ),
+        CliComponent(
+            name="compare-objects",
+            module="rebrew.buildsys.artifact_checks",
+            attr="compare_objects",
+            help="Compare COFF objects from two build directories.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew build compare-objects build/old build/new --json",
+        ),
         CliComponent(
             name="anchors",
             module="rebrew.buildsys.link_anchors",
@@ -567,6 +599,14 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         ),
     ),
     "coverage": (
+        CliComponent(
+            name="progress-svg",
+            module="rebrew.coverage.progress_svg",
+            attr="main",
+            help="Render progress SVGs from status JSON.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew coverage progress-svg status.json --mode map --output map.svg",
+        ),
         CliComponent(
             name="import-history",
             module="rebrew.coverage.history",

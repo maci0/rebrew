@@ -2262,8 +2262,15 @@ def preprocess_source(
     *,
     toolchain: str | None = None,
     source_lines: list[int] | None = None,
+    include_headers: bool = False,
 ) -> str:
-    """Expand one C file, optionally appending original line numbers to *source_lines*."""
+    """Expand one C file, optionally appending original line numbers to *source_lines*.
+
+    With *include_headers*, return the compiler's complete output. Source
+    line mappings refer to the filtered source-only output.
+    """
+    if include_headers and source_lines is not None:
+        raise ValueError("source line mappings require source-only preprocessing")
     from tempfile import TemporaryDirectory
 
     profile = toolchain or cfg.compiler_profile
@@ -2286,6 +2293,8 @@ def preprocess_source(
         if artifact is None:
             raise ValueError(error)
         text = Path(artifact).read_text(encoding="utf-8", errors="surrogateescape")
+        if include_headers:
+            return text
         paths = {
             source.name,
             source.as_posix(),

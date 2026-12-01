@@ -229,6 +229,101 @@ def symbolize_file(
     }
 
 
+def symbolize_code(
+    cfg: Any, source: Path, kind: str, skip: list[str], *, dry_run: bool
+) -> dict[str, Any]:
+    """Replace evidenced code addresses or IAT calls using active C declarations."""
+    from rebrew.c_syntax.operand_rewrite import rewrite_code_operands
+    from rebrew.c_syntax.parser import (
+        declares_function,
+        find_declarator_name,
+        mask_msvc_syntax,
+        parse_c_source,
+    )
+    from rebrew.compiler.compile import preprocess_source
+    from rebrew.compiler.overrides import resolve_compile_overrides
+    from rebrew.config import target_module
+    from rebrew.formats.binary_loader import load_binary
+    from rebrew.formats.import_table import parse_imports
+    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.metadata.functions import load_metadata
+    from rebrew.source.rename_ops import c_name_from_symbol
+    from rebrew.utils import atomic_write_text, is_safe_c_ident, read_source_text, rel_display_path
+
+    source = source.resolve()
+    if not source.is_relative_to(cfg.root.resolve()):
+        raise ValueError("source must be inside the project")
+    if load_binary(cfg.target_binary).arch != "x86_32":
+        raise ValueError("symbolizing code and imports currently requires a 32-bit x86 target")
+    built = cfg.raw_link
+    if built is None:
+        raise ValueError("symbolizing code and imports requires the raw link and its map")
+    link_map = built.with_suffix(".map")
+    report = missing_relocations(cfg, source, built, link_map)
+    module = target_module(cfg) or ""
+    bindings = read_source_bindings(
+        source, target_name=module, metadata_dir=cfg.metadata_dir, project_root=cfg.root
+    )
+    contexts = {
+        resolve_compile_overrides(cfg, source.parent, row.toolchain, row.cflags, module)
+        for row in bindings
+        if row.is_function
+    }
+    if len(contexts) != 1:
+        raise ValueError("source must have one compiler context")
+    toolchain, flags = contexts.pop()
+    text, encoding = read_source_text(source)
+    if kind == "imports":
+        names = {
+            entry["iat_va"]: c_name_from_symbol(entry["name"])
+            for entry in parse_imports(cfg.target_binary)
+            if entry["iat_va"] and entry["ordinal"] is None
+        }
+    else:
+        names = {
+            va: row["name"]
+            for (row_module, va), row in load_metadata(cfg.metadata_dir, deepcopy=False).items()
+            if row_module == module and row.get("kind") == "FUNCTION" and row.get("name")
+        }
+    tree, raw = parse_c_source(
+        mask_msvc_syntax(
+            preprocess_source(cfg, source, flags, toolchain=toolchain, include_headers=True)
+        )
+    )
+    declared = {
+        find_declarator_name(child, raw)
+        for node in tree.root_node.named_children
+        if node.type in {"declaration", "function_definition"}
+        for child in node.children_by_field_name("declarator")
+        if declares_function(child)
+    }
+    targets: dict[str, dict[int, str]] = {}
+    unresolved = []
+    for item in report.unresolved:
+        value = int(item["value"], 16)
+        name = names.get(value)
+        if name and is_safe_c_ident(name) and name in declared:
+            targets.setdefault(item["function"], {})[value] = name
+        else:
+            unresolved.append(item)
+    rewritten, items = rewrite_code_operands(
+        text, targets, imports=kind == "imports", skipped=set(skip)
+    )
+    if rewritten != text and not dry_run:
+        if read_source_text(source) != (text, encoding):
+            raise ValueError(f"source changed during review: {source}")
+        atomic_write_text(source, rewritten, encoding=encoding)
+    return {
+        "file": rel_display_path(source, cfg.root),
+        "dry_run": dry_run,
+        "changed": len(items),
+        "rewrites": items,
+        "declared": [],
+        "unresolved": unresolved,
+        "unlinked": report.unlinked,
+    }
+
+
 @app.callback(invoke_without_command=True)
 def main(
     source: Path = typer.Argument(..., help="C source to rewrite"),
@@ -241,6 +336,7 @@ def main(
         metavar="NAME",
         help="Declare NAME on an existing extern line or a blank line before the first function (repeatable)",
     ),
+    kind: str = typer.Option("data", "--kind", help="Operand kind: data, code, or imports"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -251,7 +347,14 @@ def main(
     if not path.is_file():
         error_exit(f"{source} is not a file", json_mode=json_output)
     try:
-        report = symbolize_file(cfg, path, skip=skip, declare=declare, dry_run=dry_run)
+        if kind == "data":
+            report = symbolize_file(cfg, path, skip=skip, declare=declare, dry_run=dry_run)
+        elif kind in {"code", "imports"} and not declare:
+            report = symbolize_code(cfg, path, kind, skip, dry_run=dry_run)
+        else:
+            raise ValueError(
+                "--kind must be data, code, or imports; --declare applies only to data"
+            )
     except (OSError, ValueError, NotImplementedError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:
@@ -265,7 +368,7 @@ def main(
         )
     for row in report["unresolved"]:
         console.print(
-            f"{row['site']} -> {row['value']} in {row['function']}: no defined data row",
+            f"{row['site']} -> {row['value']} in {row['function']}: no eligible symbol",
             style="yellow",
             markup=False,
         )

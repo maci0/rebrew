@@ -44,9 +44,9 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import TargetOption, console, json_print, require_config
+from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption, console, json_print, require_config
 lazy from rebrew.c_syntax.parser import parse_c_source
-lazy from rebrew.config import target_module
+lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.data.layout import (
     data_raw_from_binary,
     data_raw_size,
@@ -831,6 +831,153 @@ def _run_named(
         )
 
 
+def inline_raw_addresses(
+    cfg: ProjectConfig, files: list[Path], expected_digest: str | None
+) -> dict[str, Any]:
+    """Preview single-use raw string casts, or apply exactly the reviewed preview."""
+    import hashlib
+
+    import msgspec
+
+    from rebrew.c_syntax.operand_rewrite import raw_string_sites, rewrite_raw_strings
+    from rebrew.c_syntax.parser import iter_c_nodes, mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.config import load_config
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+    from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
+    from rebrew.metadata.data import load_data_metadata
+    from rebrew.source.discovery import iter_sources_and_headers
+    from rebrew.utils import detect_source_encoding, parse_c_integer_literal
+    from rebrew.workspace import read_config, targets_table
+
+    root = cfg.root.resolve()
+    source_paths: set[Path] = set()
+    roots: set[Path] = set()
+    for name in targets_table(read_config(root)):
+        target_cfg = cfg if name == cfg.target_name else load_config(root, target=name)
+        roots.add(target_cfg.reversed_dir.resolve())
+        if target_cfg.shared_dir is not None and target_cfg.shared_dir.is_dir():
+            roots.add(target_cfg.shared_dir.resolve())
+        source_paths.update(path.resolve() for path in iter_sources_and_headers(target_cfg))
+    sources = sorted({p.resolve() for p in files})
+    if not sources or any(
+        path not in source_paths or not path.is_relative_to(root) for path in sources
+    ):
+        raise ValueError("--raw-addresses requires explicit --files within project source roots")
+    watched = sorted((source_paths - set(sources)) | {cfg.target_binary})
+    discovery = sorted(roots)
+    snapshots = coordinated_inputs(
+        cfg.metadata_dir, sources, watched=watched, discovery_roots=discovery
+    )
+
+    selected: dict[Path, tuple[str, str, list[tuple[int, int, int]]]] = {}
+    wanted: set[int] = set()
+    for path in sources:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
+            raise ValueError(f"source changed during review: {path}")
+        encoding = detect_source_encoding(raw)
+        text = raw.decode(encoding)
+        sites = raw_string_sites(text)
+        selected[path] = (text, encoding, sites)
+        wanted.update(va for _, _, va in sites)
+    # Count both raw numbers and named placeholders in source and headers.
+    uses: dict[int, int] = dict.fromkeys(wanted, 0)
+    for path in source_paths:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
+            raise ValueError(f"source changed during review: {path}")
+        text = raw.decode(detect_source_encoding(raw), errors="replace")
+        tree, parsed = parse_c_source(mask_msvc_syntax(text))
+        pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
+        while pending:
+            node, node_source = pending.pop()
+            if node.type == "preproc_arg":
+                # The outer parser treats replacement lists as opaque.
+                tokens, replacement = parse_c_source(
+                    "void rebrew_macro(void) {" + node_text(node, node_source) + ";}"
+                )
+                pending.extend(
+                    (token, replacement)
+                    for token in iter_c_nodes(tokens.root_node)
+                    if token.type in {"identifier", "number_literal"}
+                )
+                continue
+            if node.type == "identifier":
+                match = re.fullmatch(r"g_([0-9a-fA-F]+)", node_text(node, node_source))
+                if match is not None:
+                    va = int(match[1], 16)
+                else:
+                    continue
+            elif node.type == "number_literal":
+                try:
+                    va = parse_c_integer_literal(node_text(node, node_source))
+                except ValueError:
+                    continue
+            else:
+                continue
+            if va in uses:
+                uses[va] += 1
+
+    image = load_binary(cfg.target_binary)
+    owned = [
+        (va, va + int(row.get("size") or 1))
+        for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
+        if module_visible_to_target(module, cfg) and row.get("storage_kind") != "span"
+    ]
+    literals: dict[int, str] = {}
+    for va, count in uses.items():
+        if count != 1 or any(start <= va < end for start, end in owned):
+            continue
+        for section in image.sections.values():
+            if section.name not in {".data", ".rdata", ".rodata"}:
+                continue
+            available = section.va + section.raw_size - va
+            if section.va <= va and available > 0:
+                tail = (
+                    extract_bytes_at_va(image, va, min(available, 65536), trim_padding=False) or b""
+                )
+                literal, terminator, _ = tail.partition(b"\0")
+                if (
+                    terminator
+                    and literal
+                    and all(32 <= b < 127 or b in (9, 10, 13) or b >= 0xA0 for b in literal)
+                ):
+                    literals[va] = c_literal(literal)
+                break
+
+    outputs = {
+        path: rewrite_raw_strings(text, sites, literals).encode(encoding)
+        for path, (text, encoding, sites) in selected.items()
+        if any(va in literals for _, _, va in sites)
+    }
+    items = [
+        {"file": path.relative_to(root).as_posix(), "va": f"0x{va:x}", "literal": literals[va]}
+        for path, (_, _, sites) in selected.items()
+        for _, _, va in sites
+        if va in literals
+    ]
+    digest = hashlib.sha256(msgspec.json.encode([snapshots, items], order="sorted")).hexdigest()
+    if expected_digest is not None:
+        if expected_digest != digest:
+            raise ValueError("raw string review inputs changed; review a new preview")
+        with coordinated_transaction(
+            cfg.metadata_dir,
+            sources,
+            expected_inputs=snapshots,
+            stage=list(outputs),
+            watched=watched,
+            discovery_roots=discovery,
+        ) as staging:
+            for path, content in outputs.items():
+                staging.publish(path, content)
+    return {
+        "items": items,
+        "total": len(items),
+        "input_digest": digest,
+        "dry_run": expected_digest is None,
+    }
+
+
 @app.callback(invoke_without_command=True)
 def main(
     files: list[Path] | None = typer.Option(None, "--files", help="Restrict to these files"),
@@ -853,6 +1000,12 @@ def main(
         "--named",
         help='Inline each file\'s own char <prefix>x[] = "..." definitions instead (no binary)',
     ),
+    raw_addresses: bool = typer.Option(
+        False, "--raw-addresses", help="Preview unique raw address casts as string literals"
+    ),
+    expected_digest: str | None = typer.Option(
+        None, "--expected-digest", help=EXPECTED_DIGEST_HELP
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
@@ -861,6 +1014,29 @@ def main(
     from rebrew.cli import error_exit
 
     cfg = require_config(target=target, json_mode=json_output)
+    if expected_digest is not None and not raw_addresses:
+        error_exit("--expected-digest requires --raw-addresses", json_mode=json_output)
+    if raw_addresses:
+        if (
+            named
+            or inline_only
+            or source_dir is not None
+            or binary is not None
+            or (dry_run and expected_digest)
+        ):
+            error_exit(
+                "--raw-addresses uses the selected target and explicit --files",
+                json_mode=json_output,
+            )
+        try:
+            report = inline_raw_addresses(cfg, files or [], expected_digest)
+        except (OSError, ValueError) as exc:
+            error_exit(str(exc), json_mode=json_output)
+        if json_output:
+            json_print(report)
+        else:
+            console.print(report, markup=False)
+        return
     if named and inline_only:
         error_exit("--named and --inline-only are separate modes", json_mode=json_output)
 
