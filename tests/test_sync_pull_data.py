@@ -604,3 +604,39 @@ class TestPullDataCountsDroppedSymbols:
         out = capsys.readouterr().err
         assert "unparseable address" in out, out
         assert "all 1 symbol(s) failed to pull" in out, out
+
+
+#: Ghidra type names and whether the generated header may declare them.
+_TYPE_CASES = [
+    ("int", True),
+    ("unsigned char * const *", True),
+    ("int**", True),
+    ("int * *", True),
+    ("char const", True),
+    ("const char *", True),
+    ("int * const volatile *", True),
+    ("a b c d *", True),
+    ("int  **  const", True),
+    ("struct x *volatile*", False),
+    ("int *&", False),
+    ("*", False),
+]
+
+
+def test_c_type_names_are_recognized() -> None:
+    from rebrew.ghidra.commands import _C_TYPE_RE
+
+    assert [bool(_C_TYPE_RE.fullmatch(text)) for text, _ in _TYPE_CASES] == [
+        expected for _, expected in _TYPE_CASES
+    ]
+
+
+def test_a_run_of_stars_does_not_backtrack() -> None:
+    """A run of ``*`` split every way under the old nested repetition, hanging ``ghidra pull-data``.
+
+    The match runs in a child with a timeout, so a pattern that backtracks fails this test rather than hanging it.
+    """
+    import subprocess
+
+    code = "from rebrew.ghidra.commands import _C_TYPE_RE\nassert not _C_TYPE_RE.fullmatch('int ' + '*' * 40 + '!')\n"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
