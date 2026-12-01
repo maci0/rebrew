@@ -1,6 +1,7 @@
 """Tests for rebrew.c_syntax.parser: tree-sitter C parsing helpers."""
 
 from typing import Any, ClassVar
+lazy from types import FrameType
 
 import pytest
 
@@ -1006,3 +1007,50 @@ def test_variable_inventory_reuses_walk_but_isolates_results(
     assert [v.name for v in find_extern_variables(source)] == ["cache_inventory_external"]
     changed = source.replace("cache_inventory_global", "changed_global")
     assert find_extern_variables(changed, include_definitions=True)[0].name == "changed_global"
+
+
+def test_an_unclosed_asm_block_is_skipped_and_a_later_closed_one_is_masked() -> None:
+    import rebrew.c_syntax.parser as parser
+
+    source = "int f(void) {\n__asm {\n__asm { nop }\nreturn 0;\n"
+    masked = parser.mask_msvc_syntax(source)
+    assert len(masked) == len(source)
+    assert "nop" not in masked
+    assert "return 0;" in masked
+
+
+@pytest.mark.parametrize(
+    ("scan", "expected"),
+    [("msvc_asm_spans", []), ("find_variable_roles", (set(), set(), {"f"}))],
+)
+def test_unclosed_asm_blocks_cost_linear_work(scan: str, expected: object) -> None:
+    """k unclosed ``__asm {`` lines make about k steps, not a scan to the end per block.
+
+    Both the masking and the variable-scope walk match an ``__asm {`` to its ``}``. Python line
+    events inside the parser module count the work, so the bound does not depend on the host's
+    speed.
+    """
+    import sys
+
+    import rebrew.c_syntax.parser as parser
+
+    lines = 400
+    source = "int f(void) {\n" + "__asm {\n" * lines
+    events = [0]
+
+    def tracer(frame: FrameType, event: str, _arg: object) -> Any:
+        if frame.f_code.co_filename != parser.__file__:
+            return None
+        if event == "line":
+            events[0] += 1
+        return tracer
+
+    previous = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        found = getattr(parser, scan)(source)
+    finally:
+        sys.settrace(previous)
+    assert found == expected
+    # Measured 46 (masking) and 72 (roles) per line at 400 to 1,600 lines; ~2,460 before the fix.
+    assert events[0] <= 100 * lines

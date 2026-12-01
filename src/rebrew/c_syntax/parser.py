@@ -15,7 +15,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 lazy from collections import OrderedDict
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Iterator, Sequence
 lazy from itertools import pairwise
 lazy from typing import Any
 
@@ -2076,6 +2076,7 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         break
 
     convention_spans: list[tuple[int, int]] = []
+    closing = _closing_braces(tokens)
     i = 0
     while i < len(tokens):
         kind, start, end, row, text = tokens[i]
@@ -2089,19 +2090,18 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
             continue
         block = tokens[i + 1][0] == "{"
         first = i + 2 if block else i + 1
-        j, depth = first, 1
-        while j < len(tokens):
-            token = tokens[j]
-            if block:
-                depth += int(token[0] == "{") - int(token[0] == "}")
-                if depth == 0:
+        if block:
+            if i + 1 not in closing:  # An unterminated block cannot establish scope.
+                i += 1
+                continue
+            j = closing[i + 1]
+        else:
+            j = first
+            while j < len(tokens):
+                token = tokens[j]
+                if token[3] != row or token[0] == "}" or token[4] in {"__asm", "_asm"}:
                     break
-            elif token[3] != row or token[0] == "}" or token[4] in {"__asm", "_asm"}:
-                break
-            j += 1
-        if block and j == len(tokens):  # An unterminated block cannot establish scope.
-            i += 1
-            continue
+                j += 1
         body = tokens[first:j]
         labels = {a[4] for a, b in pairwise(body) if b[0] == ":"}
         names: set[str] = set()
@@ -2640,6 +2640,22 @@ def _mask_cc(source: str) -> str:
 _ASM_KEYWORDS = frozenset({"__asm", "_asm"})
 
 
+def _closing_braces(tokens: Sequence[tuple[Any, ...]]) -> dict[int, int]:
+    """Index of the ``}`` token closing each ``{`` token of *tokens* (kind first), matched once.
+
+    A ``{`` that never closes has no entry.  Scanning forward from each ``__asm {`` instead cost
+    a scan to the end per unclosed block.
+    """
+    closing: dict[int, int] = {}
+    opened: list[int] = []
+    for k, token in enumerate(tokens):
+        if token[0] == "{":
+            opened.append(k)
+        elif token[0] == "}" and opened:
+            closing[opened.pop()] = k
+    return closing
+
+
 def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, int]]]:
     """Yield token groups for MSVC statements, retaining comment tokens.
 
@@ -2662,6 +2678,7 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
                 tokens.append((kind, node.start_byte, node.end_byte, row))
             continue
         stack.extend(reversed(node.children))
+    closing = _closing_braces(tokens)
     i = 0
     while i < len(tokens):
         kind, start, end, row = tokens[i]
@@ -2675,15 +2692,18 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
         if tokens[i + 1][0] == "(":  # GNU asm expressions are valid C grammar.
             i += 1
             continue
-        block = tokens[i + 1][0] == "{"
-        j, depth = i + 2 if block else i + 1, 1
+        if tokens[i + 1][0] == "{":
+            if i + 1 not in closing:  # an unterminated block is left to the grammar
+                i += 1
+                continue
+            j = closing[i + 1]
+            yield tokens[i : j + 1]
+            i = j + 1
+            continue
+        j = i + 1
         while j < len(tokens):
             node_kind, node_start, node_end, node_row = tokens[j]
-            if block:
-                depth += int(node_kind == "{") - int(node_kind == "}")
-                if depth == 0:
-                    break
-            elif (
+            if (
                 node_row != row
                 or node_kind == "}"
                 or data[node_start:node_end] in (b"__asm", b"_asm")
@@ -2691,9 +2711,6 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
                 j -= 1
                 break
             j += 1
-        if block and j == len(tokens):  # an unterminated block is left to the grammar
-            i += 1
-            continue
         yield tokens[i : min(j, len(tokens) - 1) + 1]
         i = j + 1
 
