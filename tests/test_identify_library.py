@@ -444,6 +444,34 @@ class TestDosProgram:
         else:
             assert one_batch == []
 
+    @pytest.mark.parametrize("batch_bytes", [1, 1 << 30])
+    def test_a_placeholder_name_comes_after_every_real_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_bytes: int
+    ) -> None:
+        """`?` is no name: at 0x414520 of tcmd1100x32.exe a Delphi file's `?` and a wxWidgets
+        file's `__allmul` matched one start, and the answer led with either in turn."""
+        from rebrew.library import identify as il
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        monkeypatch.setattr(il, "IDENTIFY_BATCH_BYTES", batch_bytes)
+        cfg = _cfg(tmp_path)
+        sigs = tmp_path / "flirt_sigs"
+        cfg.target_binary = make_linked_dos_program(sigs)
+        (sigs / "lib.pat").unlink()
+        # The placeholder's file sorts first, as the Delphi file did.
+        (sigs / "aaa_delphi.pat").write_text(
+            f"{bytes_to_pat_line('?', DOS_LIB_FUNC, set())}\n---\n", encoding="utf-8"
+        )
+        (sigs / "wx.pat").write_text(
+            f"{bytes_to_pat_line('__allmul', DOS_LIB_FUNC, set())}\n---\n", encoding="utf-8"
+        )
+        [candidate] = collect_candidates(cfg)
+        assert (candidate.va, candidate.names, candidate.module) == (
+            DOS_LIB_FUNC_OFFSET,
+            ("__allmul", "?"),
+            "WX",
+        )
+
     def test_a_fresh_project_identifies_what_the_scan_finds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

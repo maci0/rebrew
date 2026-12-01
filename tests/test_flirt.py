@@ -214,7 +214,8 @@ class TestAmbiguousReporting:
         assert data["skipped_ambiguous"] >= 1
         assert len(data["ambiguous_matches"]) >= 1
         first = data["ambiguous_matches"][0]
-        assert first["names"] == ["_isalpha", "_isupper", "_islower", "_isdigit"]
+        # Sorted: python-flirt returns a match's signatures in no fixed order (D-engines8-043).
+        assert first["names"] == ["_isalpha", "_isdigit", "_islower", "_isupper"]
         assert first["more"] is False
 
     def test_ambiguous_empty_without_flag(

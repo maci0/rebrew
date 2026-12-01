@@ -178,7 +178,8 @@ class TestFlirtCli:
                 {
                     "va": "0x00001000",
                     "size": 32,
-                    "names": [f"candidate_{i}" for i in range(_MAX_AMBIGUOUS_REPORT)],
+                    # Sorted: a match's signatures come in no fixed order (D-engines8-043).
+                    "names": sorted(str(n) for n in labels)[:_MAX_AMBIGUOUS_REPORT],
                     "more": True,
                 }
             ]

@@ -986,18 +986,23 @@ def _hit_starts(hits: list[Any]) -> list[tuple[str, ...]]:
     return starts
 
 
-def _names_at_start(starts: list[tuple[str, ...]]) -> list[str]:
-    """Distinct names of a match's signatures (:func:`_hit_starts`), each keeping its order.
+#: The name a FLIRT signature gives a function it has no name for.  It is no name: it never
+#: leads a match's names, whose first one a person and the backend read.
+FLIRT_PLACEHOLDER = "?"
 
-    python-flirt returns a match's signatures in no fixed order (two runs of one
-    matcher over the same bytes listed `__allmul` and `?` both ways), so they are
-    taken sorted: the names, and the module the first one gives, do not change
-    between runs or with how the signature files were split into matchers.
+
+def _names_at_start(starts: list[tuple[str, ...]]) -> list[str]:
+    """Distinct names of a match's signatures (:func:`_hit_starts`): every real name in
+    sorted order, then :data:`FLIRT_PLACEHOLDER` when a signature gave it.
+
+    python-flirt returns a match's signatures in no fixed order (two runs of one matcher
+    over the same bytes listed `__allmul` and `?` both ways), so the order is made here:
+    the names, and the module the first one gives, do not change between runs or with
+    how the signature files were split into matchers.
     """
-    names: dict[str, None] = {}
-    for start in sorted(starts):
-        names.update(dict.fromkeys(start))
-    return list(names)
+    names = {name for start in starts for name in start}
+    real = sorted(names - {FLIRT_PLACEHOLDER})
+    return real + ([FLIRT_PLACEHOLDER] if FLIRT_PLACEHOLDER in names else [])
 
 
 def code_regions(info: Any) -> list[tuple[int, bytes, str]]:
