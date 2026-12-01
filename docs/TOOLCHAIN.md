@@ -93,7 +93,8 @@ answer also settles a reply lost before it.
 The three counts are in the op's reply and in a refusal after a recompile call.
 
 A compiler the registry withdraws (`ToolchainSpec.withdrawn`, its reason; today
-`msvc-9.0-sp1`, whose image compiles for Itanium) is not offered and never run:
+`msvc-9.0-sp1`, whose image compiles for Itanium, and `ee-gcc-2.9-990721`, whose
+cc1 exits 0 after a missing include or `#error`) is not offered and never run:
 `rebrew toolchain list` shows it with the reason, `rebrew init` and
 `rebrew cfg target set-compiler` refuse it, toolchain sweeps and their counts leave it out,
 `rebrew toolchain build` / `pull` / `vendor` refuse it, `rebrew doctor` names the

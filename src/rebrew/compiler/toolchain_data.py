@@ -24,8 +24,8 @@ from rebrew.compiler.toolchain_spec import ToolchainSource, ToolchainSpec
 #: image tag and the source pin (url, sha256, commit) that image builds from.
 #: Re-vendor it from a new release, not by hand: docs/TOOLCHAIN.md.
 TOOLCHAINS_MANIFEST = Path(__file__).with_name("toolchains.json")
-TOOLCHAINS_RELEASE = "1.19.1"
-TOOLCHAINS_MANIFEST_SHA256 = "5df24837811e3d5c0d22fb3925ca09af3fd34c162f333609b2af3f8a0678643c"
+TOOLCHAINS_RELEASE = "1.19.5"
+TOOLCHAINS_MANIFEST_SHA256 = "ee424b349bdbc0185a280f9933bc0df018595cff1ea7a6088567875cc08c4cf7"
 
 #: The profiles ``rebrew toolchain vendor`` assembles on the host, and how it
 #: unpacks each one's pinned archive: the shape the image's own install recipe
@@ -746,6 +746,13 @@ BUILTIN_TOOLCHAINS: dict[str, ToolchainSpec] = {
         obj_ext=".o",
         bits=32,
         description="EE-GCC 2.9-990721 (PS2)",
+        # The manifest row's `withdrawn`, which tests/test_toolchain.py holds it to.
+        withdrawn=(
+            "its cc1 prints the error for a missing include or an `#error` line and "
+            "still exits 0, so the driver assembles an object from source that did "
+            "not preprocess; the image is not built or offered as ee-gcc-2.9-990721 "
+            "until the wrapper fails such a compile"
+        ),
     ),
     "ee-gcc-2.9-991111": ToolchainSpec(
         name="ee-gcc-2.9-991111",
