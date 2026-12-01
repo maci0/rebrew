@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.97.1] - 2026-12-01
+
 ### Added
 
 - Check source symbol rewrites against compiler output and native relocation evidence with `source check-symbol-rewrites`.
