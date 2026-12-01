@@ -446,18 +446,27 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
     file still names that function. The walk matches ``find_variable_roles``.
     """
     spans: set[tuple[int, int]] = set()
-
-    def walk(node: Any, shadows: set[str]) -> None:
+    # Entries run in source order: a node with its scope's shadows, or a declared name (a str)
+    # that turns local there. A stack, not a recursion: an expression chain is one tree level
+    # per operator.
+    stack: list[tuple[Any, set[str]]] = [(src.tree.root_node, set())]
+    while stack:
+        node, shadows = stack.pop()
+        if isinstance(node, str):
+            shadows.add(node)
+            continue
         if node.type.startswith("preproc_"):
             if node.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
                 blocked = {
                     node.child_by_field_name("condition"),
                     node.child_by_field_name("name"),
                 }
-                for child in node.named_children:
-                    if child not in blocked:
-                        walk(child, shadows)
-            return
+                stack.extend(
+                    (child, shadows)
+                    for child in reversed(node.named_children)
+                    if child not in blocked
+                )
+            continue
         if node.type == "function_definition":
             local = set(shadows)
             declarator = node.child_by_field_name("declarator")
@@ -468,15 +477,15 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                     spans.add(span)
             body = node.child_by_field_name("body")
             if body is not None:
-                walk(body, local)
-            return
+                stack.append((body, local))
+            continue
         if node.type in {"compound_statement", "for_statement"}:
             local = set(shadows)
-            for child in node.named_children:
-                walk(child, local)
-            return
+            stack.extend((child, local) for child in reversed(node.named_children))
+            continue
         if node.type == "declaration":
             storage = _storage_classes(node, src)
+            steps: list[tuple[Any, set[str]]] = []
             for declarator in node.children_by_field_name("declarator"):
                 declared = declarator_name(declarator, src)
                 if _declares_function(declarator):
@@ -485,18 +494,16 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                         if span is not None:
                             spans.add(span)
                 elif declared and "extern" not in storage:
-                    shadows.add(declared)
+                    steps.append((declared, shadows))
                 value = declarator.child_by_field_name("value")
                 if value is not None:
-                    walk(value, shadows)
-            return
+                    steps.append((value, shadows))
+            stack.extend(reversed(steps))
+            continue
         if node.type == "identifier" and src.node_text(node) == name and name not in shadows:
             spans.add((node.start_byte, node.end_byte))
-            return
-        for child in node.named_children:
-            walk(child, shadows)
-
-    walk(src.tree.root_node, set())
+            continue
+        stack.extend((child, shadows) for child in reversed(node.named_children))
     return spans
 
 

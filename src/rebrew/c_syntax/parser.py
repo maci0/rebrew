@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 lazy from collections import OrderedDict
 lazy from collections.abc import Callable, Iterator, Sequence
 lazy from itertools import pairwise
-lazy from typing import Any
+lazy from typing import Any, NamedTuple
 
 lazy from rebrew.c_syntax.conditionals import (
     conditional_fragments,
@@ -2434,6 +2434,20 @@ def find_extern_variables(
     return results
 
 
+class _BodyEnd(NamedTuple):
+    """Stack entry of :func:`find_variable_roles`: a function body's walk ends here."""
+
+    line: int
+    previous_uses: set[str]
+
+
+class _Shadow(NamedTuple):
+    """Stack entry of :func:`find_variable_roles`: *name* is local from here on."""
+
+    name: str
+    shadows: set[str]
+
+
 def find_variable_roles(
     source: str,
     *,
@@ -2451,6 +2465,9 @@ def find_variable_roles(
     When supplied, function_uses collects each function's uses by starting line
     and global_uses collects the uses outside every function body, which is the
     third result of a walk whose function_filter rejects every function.
+
+    The walk keeps an explicit stack: an expression chain is one tree level per
+    operator, so a recursion per level failed on a sum of about a thousand terms.
     """
     tree, src = _variable_tree(source)
     definitions: set[str] = set()
@@ -2458,98 +2475,112 @@ def find_variable_roles(
     uses: set[str] = set()
     body_depth = 0
 
-    def walk(node: Any, shadows: set[str], file_scope: bool = False) -> None:
+    def walk(root: Any) -> None:
         nonlocal uses, body_depth
-        kind = node.type
-        if kind.startswith("preproc_"):
-            # Raw conditional branches can contain source facts; macro bodies
-            # are not C expression references and require preprocessing.
-            if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
-                for child in node.named_children:
-                    if child not in (
-                        node.child_by_field_name("condition"),
-                        node.child_by_field_name("name"),
-                    ):
-                        walk(child, shadows, file_scope)
-            return
-        if kind == "function_definition":
-            # ``start_point`` already carries the row, so the 1-based line is
-            # O(1) per definition. Counting newlines from the file start here
-            # would rescan the whole source once per function: O(definitions x
-            # bytes) on the data-scan and dependency-graph paths.
-            line = node.start_point[0] + 1
-            if function_filter is not None and not function_filter(line):
-                return
-            local = set(shadows)
-            declarator = node.child_by_field_name("declarator")
-            if declarator is not None:
-                stack = [declarator]
-                while stack:
-                    part = stack.pop()
-                    if part.type == "parameter_declaration":
-                        name = _variable_name(part.child_by_field_name("declarator"), src)
-                        if name:
-                            local.add(name)
-                    else:
-                        stack.extend(part.named_children)
-            body = node.child_by_field_name("body")
-            if body is not None:
-                previous_uses = uses
-                if function_uses is not None:
-                    uses = set()
-                body_depth += 1
-                walk(body, local)
+        # Entries run in source order: a node with its scope's shadows and whether it is at file
+        # scope, the end of a function body, or a declarator's name turning local.
+        stack: list[tuple[Any, set[str], bool] | _BodyEnd | _Shadow] = [(root, set(), True)]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, _BodyEnd):
                 body_depth -= 1
                 if function_uses is not None:
-                    function_uses.setdefault(line, set()).update(uses)
-                    previous_uses.update(uses)
-                    uses = previous_uses
-            return
-        if kind in {"compound_statement", "for_statement"}:
-            local = set(shadows)
-            for child in node.named_children:
-                walk(child, local)
-            return
-        if kind == "declaration":
-            has_extern = any(
-                c.type == "storage_class_specifier" and node_text(c, src) == "extern"
-                for c in node.named_children
-            )
-            imported = any(
-                child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
-                for child in node.named_children
-            )
-            for declarator in node.children_by_field_name("declarator"):
-                name = _variable_name(declarator, src)
-                if not name or declares_function(declarator):
+                    function_uses.setdefault(item.line, set()).update(uses)
+                    item.previous_uses.update(uses)
+                    uses = item.previous_uses
+                continue
+            if isinstance(item, _Shadow):
+                item.shadows.add(item.name)
+                continue
+            node, shadows, file_scope = item
+            kind = node.type
+            if kind.startswith("preproc_"):
+                # Raw conditional branches can contain source facts; macro bodies
+                # are not C expression references and require preprocessing.
+                if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
+                    heads = (
+                        node.child_by_field_name("condition"),
+                        node.child_by_field_name("name"),
+                    )
+                    stack.extend(
+                        (child, shadows, file_scope)
+                        for child in reversed(node.named_children)
+                        if child not in heads
+                    )
+                continue
+            if kind == "function_definition":
+                # ``start_point`` already carries the row, so the 1-based line is
+                # O(1) per definition. Counting newlines from the file start here
+                # would rescan the whole source once per function: O(definitions x
+                # bytes) on the data-scan and dependency-graph paths.
+                line = node.start_point[0] + 1
+                if function_filter is not None and not function_filter(line):
                     continue
-                value = declarator.child_by_field_name("value")
-                if file_scope:
-                    is_definition = not imported and (not has_extern or value is not None)
-                    if variable_filter is not None and not variable_filter(name, is_definition):
+                local = set(shadows)
+                declarator = node.child_by_field_name("declarator")
+                if declarator is not None:
+                    parts = [declarator]
+                    while parts:
+                        part = parts.pop()
+                        if part.type == "parameter_declaration":
+                            name = _variable_name(part.child_by_field_name("declarator"), src)
+                            if name:
+                                local.add(name)
+                        else:
+                            parts.extend(part.named_children)
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    stack.append(_BodyEnd(line, uses))
+                    if function_uses is not None:
+                        uses = set()
+                    body_depth += 1
+                    stack.append((body, local, False))
+                continue
+            if kind in {"compound_statement", "for_statement"}:
+                local = set(shadows)
+                stack.extend((child, local, False) for child in reversed(node.named_children))
+                continue
+            if kind == "declaration":
+                has_extern = any(
+                    c.type == "storage_class_specifier" and node_text(c, src) == "extern"
+                    for c in node.named_children
+                )
+                imported = any(
+                    child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
+                    for child in node.named_children
+                )
+                steps: list[tuple[Any, set[str], bool] | _Shadow] = []
+                for declarator in node.children_by_field_name("declarator"):
+                    name = _variable_name(declarator, src)
+                    if not name or declares_function(declarator):
                         continue
-                    if is_definition:
-                        definitions.add(name)
-                    else:
-                        declarations.add(name)
-                elif not has_extern:
-                    shadows.add(name)
-                if value is not None:
-                    walk(value, shadows)
-            return
-        if kind == "identifier":
-            name = node_text(node, src)
-            if name not in shadows:
-                uses.add(name)
-                if global_uses is not None and body_depth == 0:
-                    global_uses.add(name)
-            return
-        for child in node.named_children:
-            walk(child, shadows, file_scope)
+                    value = declarator.child_by_field_name("value")
+                    if file_scope:
+                        is_definition = not imported and (not has_extern or value is not None)
+                        if variable_filter is not None and not variable_filter(name, is_definition):
+                            continue
+                        if is_definition:
+                            definitions.add(name)
+                        else:
+                            declarations.add(name)
+                    elif not has_extern:
+                        steps.append(_Shadow(name, shadows))
+                    if value is not None:
+                        steps.append((value, shadows, False))
+                stack.extend(reversed(steps))
+                continue
+            if kind == "identifier":
+                name = node_text(node, src)
+                if name not in shadows:
+                    uses.add(name)
+                    if global_uses is not None and body_depth == 0:
+                        global_uses.add(name)
+                continue
+            stack.extend((child, shadows, file_scope) for child in reversed(node.named_children))
 
     for variant_tree, _raw, _regions in _conditional_trees(tree, src):
         for node in variant_tree.root_node.named_children:
-            walk(node, set(), True)
+            walk(node)
     return definitions, declarations, uses
 
 
@@ -3042,8 +3073,14 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
     tree, parsed = parse_c_source(_mask_cc(source))
     found: list[PointerCastLiteral] = []
 
-    def casts(node: Any, function: str) -> None:
-        if node.type == "cast_expression":
+    def casts(body: Any, function: str) -> None:
+        # A stack, not a recursion: an expression chain is one tree level per operator.
+        stack = [body]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            if node.type != "cast_expression":
+                continue
             kind = node.child_by_field_name("type")
             value = node.child_by_field_name("value")
             declarator = kind.child_by_field_name("declarator") if kind is not None else None
@@ -3063,8 +3100,6 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
                             function, int(value.start_byte), int(value.end_byte), number
                         )
                     )
-        for child in node.children:
-            casts(child, function)
 
     pending = [tree.root_node]
     while pending:

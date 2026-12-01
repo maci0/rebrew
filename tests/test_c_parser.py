@@ -1054,3 +1054,16 @@ def test_unclosed_asm_blocks_cost_linear_work(scan: str, expected: object) -> No
     assert found == expected
     # Measured 46 (masking) and 72 (roles) per line at 400 to 1,600 lines; ~2,460 before the fix.
     assert events[0] <= 100 * lines
+
+
+def test_rewrite_casts_finds_a_cast_beside_a_long_expression() -> None:
+    """A 2,000-term sum is a tree 2,000 levels deep; a per-level walk raised RecursionError."""
+    from rebrew.c_syntax.cast_rewrite import rewrite_casts
+
+    terms = " + ".join(f"z{k}" for k in range(2000))
+    source = "".join(f"extern int z{k};\n" for k in range(2000)) + (
+        f"int f(void) {{ int *p = (int *)0x1000; return *p + {terms}; }}\n"
+    )
+    text, rows = rewrite_casts(source, {"f": {0x1000: "&g_table"}}, set())
+    assert "(int *)&g_table" in text
+    assert [row["count"] for row in rows] == [1]

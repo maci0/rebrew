@@ -6279,6 +6279,26 @@ class TestImportArchive:
         installed = Path(reply["project"])
         assert (installed / path.relative_to(project)).read_bytes() == source
 
+    def test_import_accepts_a_source_with_a_long_expression(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        """A 2,000-term sum is a tree 2,000 levels deep; a per-level recursion raised RecursionError."""
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        terms = 2000
+        source = (
+            path.read_bytes()
+            + b"".join(b"extern int z%d;\n" % k for k in range(terms))
+            + b"int sum_all(void) { return "
+            + b" + ".join(b"z%d" % k for k in range(terms))
+            + b"; }\n"
+        )
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
     def test_failed_replacement_preserves_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
