@@ -432,11 +432,15 @@ def _probe_child(
 
 
 def _set_limit(limit: int, values: tuple[int, int]) -> str | None:
-    """Set resource *limit* to *values* in this process: None, or why it does not hold."""
+    """Set resource *limit* to *values* in this process: None, or why it does not hold.
+
+    A refusal names the (soft, hard) limit held before it: Python words every ``EINVAL``
+    from ``setrlimit`` as "current limit exceeds maximum limit", whatever its cause."""
+    before = resource.getrlimit(limit)
     try:
         resource.setrlimit(limit, values)
     except (OSError, ValueError) as exc:
-        return f"setrlimit refused it ({exc})"
+        return f"setrlimit refused it ({exc}; the limit held was {before})"
     held = resource.getrlimit(limit)
     return None if held == values else f"set to {values}, it reads back as {held}"
 

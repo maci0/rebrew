@@ -3509,6 +3509,20 @@ class TestReconstructionOps:
             ),
         )
 
+    def test_a_refused_ceiling_names_the_limit_held_before_it(self) -> None:
+        """macOS refused every address-space ceiling with Python's wording of EINVAL, which
+        does not say why; the limit held is the evidence.  A soft limit above its hard one
+        is an EINVAL here too, and changes nothing."""
+        import resource
+
+        from rebrew.ops import supervise
+
+        held = resource.getrlimit(resource.RLIMIT_CPU)
+        assert supervise._set_limit(resource.RLIMIT_CPU, (2, 1)) == (
+            f"setrlimit refused it (current limit exceeds maximum limit; the limit held was {held})"
+        )
+        assert resource.getrlimit(resource.RLIMIT_CPU) == held
+
     def test_an_op_runs_only_where_its_own_ceilings_were_proved(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

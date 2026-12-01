@@ -181,7 +181,10 @@ def render(text: str) -> str:
             "fork_server_rss_bytes + C x the largest F x peak_rss_bytes of the ops it serves, "
             "F = 1 + (1 if commands is one) + (with a local compile backend only: 0, 1 or J "
             "for local_compilers none, one or per_job). A worker that compiles remotely starts "
-            "no compiler, so F is 1 or 2."
+            "no compiler, so F is 1 or 2. A supervised op runs only where the worker's startup "
+            "probe proved its ceilings, else it answers supervision-unavailable: an "
+            "address-space ceiling is proved enforced (a mapping of its size is refused under "
+            "it); a CPU ceiling is proved as set and read back and is not proved enforced."
         ),
         "worker_rss_bytes": WORKER_RSS_BYTES,
         "fork_server_rss_bytes": FORK_SERVER_RSS_BYTES,
