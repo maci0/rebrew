@@ -179,6 +179,14 @@ def _unpack(archive: Path, into: Path) -> int:
         seen.add(folded)
         if ENGINE_STATE_DIRS.intersection(parts):
             skipped += 1
+            # Read past its data, within the byte bound: a tar stream bounds the next
+            # member's headers from where this member's data ends.
+            while reader is not None and (chunk := reader.read(_CHUNK)):
+                total += len(chunk)
+                if total > ARCHIVE_MAX_BYTES:
+                    raise ProjectArchiveError(
+                        f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
+                    )
             continue
         target = into.joinpath(*parts)
         if is_dir:
