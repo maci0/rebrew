@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.99.0] - 2026-12-01
+
 ### Added
 
 - Compare bounded NE ranges with `binary ne-compare --range`, pack verified Delphi 1 forms with `binary forms --pack-res`, and report fixup-backed NE far calls with `binary xrefs`.
