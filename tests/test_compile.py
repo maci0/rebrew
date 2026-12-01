@@ -1525,6 +1525,74 @@ class TestCompileEdgeCases:
         assert obj is None
         assert "produced no object" in err
 
+    @pytest.mark.parametrize(
+        ("returncode", "stderr", "status"),
+        [
+            # Wine under too small an address space (MSVC 6.0 under `prlimit --as` of 3 GiB or
+            # less) exits 5 without a word.
+            (5, "", "NOT_RUN"),
+            (0, "\n", "NOT_RUN"),
+            # The image wrapper's own failures (recompile-toolchains base/wrapper-common.sh).
+            (
+                1,
+                "rebrew: compiler produced F.OBJ but copying it to /work/f.obj failed"
+                " (is /work mounted writable?)\n",
+                "NOT_RUN",
+            ),
+            (1, "rebrew: cannot stage source /work/f.c\n", "NOT_RUN"),
+            (1, "rebrew: no readable source file in: f.c\n", "NOT_RUN"),
+            # The compiler's verdict, directly or through the wrapper, stays one.
+            (2, "f.c(1) : error C2065: 'x' : undeclared identifier\n", "COMPILE_ERROR"),
+            (1, "rebrew: compiler pipeline produced no ELF object\n", "COMPILE_ERROR"),
+        ],
+    )
+    def test_a_compile_that_did_not_run_is_no_verdict(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        returncode: int,
+        stderr: str,
+        status: str,
+    ) -> None:
+        """A compiler that ran prints at least the source's name, and diagnostics when it
+        rejects it; no object with no output, or with the wrapper's own failure, is NOT_RUN."""
+        from rebrew.compiler.compile import compile_to_obj
+        from rebrew.compiler.result import classify_compare_result
+        from rebrew.compiler.toolchain import RunResult, ToolchainError
+
+        def _fake_run(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            return RunResult(returncode, "", stderr, backend="unshare")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _fake_run)
+        monkeypatch.setattr("rebrew.compiler.compile.get_project_cache", lambda *a, **k: None)
+        cfg: Any = SimpleNamespace(
+            root=tmp_path,
+            compiler_profile="msvc-6.0",
+            compiler_command="",
+            compiler_runner="",
+            compiler_includes="",
+            base_cflags="",
+            compile_timeout=10,
+            posix_style=False,
+            cflags_presets={},
+            cflags="",
+            cflags_explicit=False,
+        )
+        src = tmp_path / "f.c"
+        src.write_text("int f(void){return 1;}", encoding="utf-8")
+        work = tmp_path / "w"
+        work.mkdir()
+        errors: list[Any] = []
+        obj, err = compile_to_obj(cfg, src, [], work, use_cache=False, backend_errors=errors)
+        assert obj is None
+        error = errors[0] if errors else None
+        if status == "NOT_RUN":
+            assert isinstance(error, ToolchainError) and error.retryable, error
+        result = classify_compare_result(
+            False, f"COMPILE_ERROR: {err}", None, None, None, error=error
+        )
+        assert result.status == status
+
 
 # ---------------------------------------------------------------------------
 # Linked single-function compare (padded shell + LINK.EXE oracle)

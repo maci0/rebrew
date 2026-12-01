@@ -152,6 +152,7 @@ lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_sess
 lazy from rebrew.compiler.msvc_env import msvc_env_from_config, resolve_runner_path
 lazy from rebrew.compiler.recompile_client import Attribution, ServiceGate
 lazy from rebrew.compiler.toolchain import (
+    WRAPPER_NOT_RUN,
     ToolchainError,
     ToolchainErrorKind,
     ToolchainSpec,
@@ -1164,6 +1165,7 @@ def _not_run(
     *,
     kind: ToolchainErrorKind,
     name: str,
+    retryable: bool = False,
 ) -> tuple[None, str]:
     """A compile that never reached the toolchain's verdict on the source.
 
@@ -1173,7 +1175,7 @@ def _not_run(
     rejecting the source.
     """
     if backend_errors is not None:
-        backend_errors.append(ToolchainError(message, kind=kind, name=name))
+        backend_errors.append(ToolchainError(message, kind=kind, name=name, retryable=retryable))
     return None, message
 
 
@@ -2204,10 +2206,33 @@ def compile_to_obj(
                 ),
                 obj_file,
             )
+        printed = tr.stdout + "\n" + tr.stderr
+        if not obj_file.exists():
+            wrapper = next(
+                (
+                    line.strip()
+                    for line in tr.stderr.splitlines()
+                    if WRAPPER_NOT_RUN.match(line.strip())
+                ),
+                "",
+            )
+            # A compiler that ran prints at least the source's name, and its diagnostics
+            # when it rejects the source.  Nothing at all is a toolchain that never ran
+            # (wine under too small an address space exits 5 without a word), and so is
+            # the image wrapper's own failure to stage, start or deliver the compile.
+            if wrapper or not printed.strip():
+                return _not_run(
+                    backend_errors,
+                    f"the toolchain did not run the compile (exit {tr.returncode}): "
+                    + (wrapper[:300] or f"it produced no object ({obj_name}) and no output"),
+                    kind="invocation",
+                    name=active,
+                    retryable=True,
+                )
         if tr.returncode != 0 or not obj_file.exists():
-            err = _compiler_error_excerpt(tr.stdout + "\n" + tr.stderr, limit=4000)
+            err = _compiler_error_excerpt(printed, limit=4000)
             if not err:
-                err = f"compiler produced no object ({obj_name}) and no output"
+                err = f"compiler produced no object ({obj_name}) and no diagnostic"
             return None, err
         if cc is not None and cache_key is not None and measured_image in ("", admitted_image_id):
             fresh_key = cache_key_now()
