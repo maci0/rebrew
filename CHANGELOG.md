@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- The `platforms` CI job runs its tests with `uv run --frozen`, and `make smoke-wheel` builds `.venv-pkg` through `tools/ci_uv_sync.sh`: the retried sync is the only uv call that syncs or checks the lock. A `uv run --locked` re-checks the lock and revalidates every release-URL artifact on each call; one such check failed resembl's Code Coverage job (run 46577099815) after its retried sync had passed. `tests/test_ci_pins.py` fails on any Makefile, workflow or `tools/` shell line that runs `uv run` or `uv export` without `--frozen`, or `uv sync` or `uv lock` directly.
+
 ## [6.102.0] - 2026-12-02
 
 ### Added

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run `uv sync "$@"` for CI and `make setup`, retrying a failed attempt.
+# Run `uv sync "$@"` for CI, `make setup` and `make smoke-wheel`, retrying a failed attempt.
 #
 # uv reads a remote wheel's METADATA with a suffix range request, which GitHub's
 # release storage answers 501 with an XHTML page; uv then streams the whole

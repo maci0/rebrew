@@ -1098,14 +1098,14 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 # coverage it does not give.  Same .python-version pin `build` and
 # $(UV_RUN_TOOLS) already require, so this adds no prerequisite the build did
 # not have.
-smoke-wheel: require-dist ensure-uv
+smoke-wheel: require-dist ensure-uv ensure-bash
 	@set -eu; \
 	for f in dist/*.whl; do set -- "$$@" "$$f"; done; \
 	[ $$# -eq 1 ] && [ -f "$$1" ] || { echo "ERROR: expected exactly one wheel in dist/ (run 'make build')"; exit 1; }; \
 	wheel=$$1; \
 	rm -rf .venv-pkg; \
 	uv venv --python $(PYTHON_PIN) .venv-pkg; \
-	UV_PROJECT_ENVIRONMENT=.venv-pkg uv sync --frozen --no-dev --no-default-groups --no-install-project; \
+	UV_PROJECT_ENVIRONMENT=.venv-pkg bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
 	uv pip install --python .venv-pkg --no-deps "$$wheel"; \
 	.venv-pkg/bin/python tools/smoke_wheel_install.py; \
 	.venv-pkg/bin/rebrew --help >/dev/null

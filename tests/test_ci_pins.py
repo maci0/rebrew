@@ -550,7 +550,9 @@ class TestCiPins:
 
         makefile = MAKEFILE.read_text(encoding="utf-8")
         assert "UV_SYNC_FLAGS ?= --locked --all-extras --group similarity" in makefile
-        overlays = re.findall(r"(?m)^\s*(UV_PROJECT_ENVIRONMENT=\.venv-pkg uv sync .*)$", makefile)
+        overlays = re.findall(
+            r"(?m)^\s*(UV_PROJECT_ENVIRONMENT=\.venv-pkg bash tools/ci_uv_sync\.sh .*)$", makefile
+        )
         assert len(overlays) == 1, overlays
         assert "--frozen" in overlays[0] and "--no-install-project" in overlays[0]
 
@@ -1049,7 +1051,7 @@ class TestCiPins:
         recipe = (
             MAKEFILE.read_text(encoding="utf-8").split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
         )
-        assert "uv sync --frozen --no-dev --no-default-groups --no-install-project" in recipe
+        assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
         assert "uv pip install --python .venv-pkg --no-deps" in recipe
         assert "dist/rebrew.buildinfo" in package_job
         # Repro check rebuilds through `make build` at another path (no
@@ -1946,7 +1948,7 @@ unshare() {
         recipe = text.split("\nsmoke-wheel:", 1)[1].split("\n#", 1)[0]
         # Locked runtime deps, then the wheel overlaid with --no-deps: a live
         # PyPI resolve must not drift past the audited lock.
-        assert "uv sync --frozen --no-dev --no-default-groups --no-install-project" in recipe
+        assert "ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project" in recipe
         assert "uv pip install --python .venv-pkg --no-deps" in recipe
         assert "tools/smoke_wheel_install.py" in recipe
         assert ".venv-pkg/bin/rebrew --help" in recipe
@@ -2651,6 +2653,34 @@ class TestCiUvSync:
         assert "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
         assert "ensure-bash" in _makefile_prereqs("setup")
+
+    def test_no_uv_call_resolves_or_syncs_outside_the_helper(self) -> None:
+        """Only the helper syncs; every `uv run` and `uv export` reads uv.lock as it is.
+
+        A `uv run --locked` re-checks the lock on every call, revalidating each
+        release-URL artifact, and in resembl one such check read GitHub's 501
+        page after the job's retried sync had passed (Code Coverage run
+        46577099815). A Makefile recipe, workflow line or tools/ shell script
+        that runs `uv run` or `uv export` without `--frozen` (or `--no-project`,
+        which reads no lock), or `uv sync` or `uv lock` directly, is a download
+        no retry covers. `uv build` and `uv pip install` fetch from PyPI, not a
+        release URL, and are not matched here.
+        """
+        # An invocation starts a line (after env assignments), a `run:` value or a
+        # shell list; prose that only names a command (help text, an echo) does not.
+        start = r"(?:^\s*(?:[A-Z_]+=\S*\s+)*|run:\s*|[;&|]\s*)"
+        resolving = re.compile(
+            start + r"uv\s+(?:(?:run|export)\b(?!\s+--(?:frozen|no-project)\b)|(?:sync|lock)\b)"
+        )
+        paths = [MAKEFILE, CI_YML, SYNC_YML]
+        paths += [p for p in sorted((ROOT / "tools").glob("*.sh")) if p != self.HELPER]
+        offending = [
+            f"{path.name}: {line.strip()}"
+            for path in paths
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#") and resolving.search(line)
+        ]
+        assert not offending, offending
 
 
 class TestToolchainSync:
