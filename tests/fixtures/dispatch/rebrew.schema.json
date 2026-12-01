@@ -275,6 +275,11 @@
       ]
     }
   },
+  "memory": {
+    "description": "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + fork_server_rss_bytes + C x (1 + J) x P resident, P the largest peak_rss_bytes of the ops it serves: each call is one supervised child, which may run J commands. peak_rss_bytes is measured on the largest real inputs at hand; an op without it was not measured, and a process is never resident beyond its ceilings.address_space_bytes.",
+    "fork_server_rss_bytes": 152043520,
+    "worker_rss_bytes": 157286400
+  },
   "ops": {
     "rebrew.analyse": {
       "errors": {
@@ -1307,6 +1312,10 @@
       "timeout_seconds": 600
     },
     "rebrew.apply_candidate": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -2510,6 +2519,10 @@
       "timeout_seconds": 600
     },
     "rebrew.build": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -2600,6 +2613,7 @@
         }
       },
       "interruptible": true,
+      "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -3909,6 +3923,10 @@
       "timeout_seconds": 3600
     },
     "rebrew.call_references": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 120
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -3979,6 +3997,7 @@
         }
       },
       "interruptible": false,
+      "peak_rss_bytes": 213909504,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -6926,6 +6945,10 @@
       "timeout_seconds": 600
     },
     "rebrew.flag_search": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -7559,6 +7582,10 @@
       "timeout_seconds": 600
     },
     "rebrew.identify_library": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -7629,6 +7656,7 @@
         }
       },
       "interruptible": false,
+      "peak_rss_bytes": 1083179008,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -8126,6 +8154,10 @@
       "timeout_seconds": 600
     },
     "rebrew.import_archive": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
       "errors": {
         "analysis-capture-failed": {
           "status": [
@@ -8216,6 +8248,7 @@
         }
       },
       "interruptible": true,
+      "peak_rss_bytes": 177209344,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11067,6 +11100,10 @@
       "timeout_seconds": 600
     },
     "rebrew.reference_flirt": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -11147,6 +11184,7 @@
         }
       },
       "interruptible": true,
+      "peak_rss_bytes": 658505728,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11385,6 +11423,10 @@
       "timeout_seconds": 600
     },
     "rebrew.rename_identifier": {
+      "ceilings": {
+        "address_space_bytes": 1073741824,
+        "cpu_seconds": 60
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -11455,6 +11497,7 @@
         }
       },
       "interruptible": false,
+      "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11943,6 +11986,10 @@
       "timeout_seconds": 600
     },
     "rebrew.retained_source_operation": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -13439,6 +13486,10 @@
       "timeout_seconds": 600
     },
     "rebrew.skeleton": {
+      "ceilings": {
+        "address_space_bytes": 536870912,
+        "cpu_seconds": 30
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -13509,6 +13560,7 @@
         }
       },
       "interruptible": false,
+      "peak_rss_bytes": 156237824,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -14187,6 +14239,10 @@
       "timeout_seconds": 600
     },
     "rebrew.verify_function": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -14292,6 +14348,7 @@
         }
       },
       "interruptible": false,
+      "peak_rss_bytes": 143654912,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -15105,6 +15162,10 @@
       "timeout_seconds": 600
     },
     "rebrew.verify_target": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
       "errors": {
         "caller-gone": {
           "status": [
@@ -15195,6 +15256,7 @@
         }
       },
       "interruptible": true,
+      "peak_rss_bytes": 136314880,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,

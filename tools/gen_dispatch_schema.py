@@ -146,6 +146,37 @@ def render(text: str) -> str:
                 {"oneOf": [WORKSPACE_PATH, {"type": "null"}]} if nullable else WORKSPACE_PATH
             )
     schema["engine_state_dirs"] = sorted(ops.ENGINE_STATE_DIRS)
+    from rebrew.ops.supervise import (
+        FORK_SERVER_RSS_BYTES,
+        PARTLY_SUPERVISED,
+        PEAK_RSS_BYTES,
+        WORKER_RSS_BYTES,
+    )
+
+    for op, spec in ops.OPS.items():
+        entry = schema["ops"][op]
+        entry.pop("ceilings", None)
+        entry.pop("peak_rss_bytes", None)
+        ceilings = spec.ceilings or PARTLY_SUPERVISED.get(op)
+        if ceilings is not None:
+            entry["ceilings"] = {
+                "cpu_seconds": ceilings.cpu_seconds,
+                "address_space_bytes": ceilings.address_space_bytes,
+            }
+        if op in PEAK_RSS_BYTES:
+            entry["peak_rss_bytes"] = PEAK_RSS_BYTES[op]
+    schema["memory"] = {
+        "description": (
+            "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + "
+            "fork_server_rss_bytes + C x (1 + J) x P resident, P the largest peak_rss_bytes of "
+            "the ops it serves: each call is one supervised child, which may run J commands. "
+            "peak_rss_bytes is measured on the largest real inputs at hand; an op without it "
+            "was not measured, and a process is never resident beyond its "
+            "ceilings.address_space_bytes."
+        ),
+        "worker_rss_bytes": WORKER_RSS_BYTES,
+        "fork_server_rss_bytes": FORK_SERVER_RSS_BYTES,
+    }
     schema["errors"] = {
         code: {"status": list(statuses)} for code, statuses in sorted(ops.PROBLEMS.items())
     }

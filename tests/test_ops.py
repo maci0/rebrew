@@ -648,6 +648,30 @@ class TestContract:
         assert set(UNRENDERABLE) == {'"$ref"', '"$defs"', '"type": [', '"required": []'}
         assert [form for form in UNRENDERABLE if form in text] == []
 
+    def test_each_measured_peak_belongs_to_a_supervised_op_within_its_ceiling(self) -> None:
+        """The schema publishes ceilings for every supervised op, and a measured peak only for
+        a supervised op whose address-space ceiling holds it."""
+        from rebrew.ops.supervise import PARTLY_SUPERVISED, PEAK_RSS_BYTES
+
+        def ceilings_of(name: str) -> Any:
+            return OPS[name].ceilings or PARTLY_SUPERVISED.get(name)
+
+        for name in OPS:
+            entry = _CONTRACT["ops"][name]
+            ceilings = ceilings_of(name)
+            if ceilings is None:
+                assert "ceilings" not in entry and "peak_rss_bytes" not in entry, name
+                continue
+            assert entry["ceilings"] == {
+                "cpu_seconds": ceilings.cpu_seconds,
+                "address_space_bytes": ceilings.address_space_bytes,
+            }
+        for name, peak in PEAK_RSS_BYTES.items():
+            ceilings = ceilings_of(name)
+            assert ceilings is not None, name
+            assert peak < ceilings.address_space_bytes, name
+            assert _CONTRACT["ops"][name]["peak_rss_bytes"] == peak
+
     def test_each_op_declares_the_refusals_its_code_reaches(self) -> None:
         """An op's ``errors`` are :data:`rebrew.ops.DISPATCH_PROBLEMS` and its
         ``OP_PROBLEMS``, which are exactly the other codes its handler reaches: every

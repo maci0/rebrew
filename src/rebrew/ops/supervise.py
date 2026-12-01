@@ -172,10 +172,44 @@ COMPILE_CEILINGS = Ceilings(cpu_seconds=3600, address_space_bytes=8 << 30)
 #: 2 GiB    did not run
 #: ======== ============================================
 LOCAL_COMPILE_ADDRESS_SPACE_BYTES = 3584 << 20
+
+#: Measured peak resident memory of an op's supervised child or of a command it runs,
+#: whichever is larger: ``VmHWM`` read inside the child after the real op, and the
+#: child's ``RUSAGE_CHILDREN`` peak for its commands.  Published per op in the dispatch
+#: schema as ``peak_rss_bytes``; an op not here was not measured, and its address-space
+#: ceiling is its bound.  Inputs: ``tcmd1100x32.exe`` (5.6 MB PE, 445 functions),
+#: recondb ``v4.0.0``, and ``bench-rebrew`` compiled locally (MSVC 6.0 SP6 through
+#: ``unshare``; a production worker compiles remotely, so its commands are rebrew alone).
+PEAK_RSS_BYTES: dict[str, int] = {
+    # its largest function
+    "rebrew.skeleton": 149 << 20,
+    # the scan of tcmd
+    "rebrew.call_references": 204 << 20,
+    # every x86 signature file of the recondb checkout (about 42,000), in batches
+    "rebrew.identify_library": 1033 << 20,
+    # flare_msvc_atlmfc_32_64.sig (7.6 MB, the largest-inflating real file); child and
+    # scan-signatures command alike
+    "rebrew.reference_flirt": 628 << 20,
+    # an archive of tcmd's analysed project (5.6 MB)
+    "rebrew.import_archive": 169 << 20,
+    # one function of bench-rebrew
+    "rebrew.rename_identifier": 121 << 20,
+    "rebrew.verify_function": 137 << 20,
+    # every function of bench-rebrew; the peak is a compile command's
+    "rebrew.verify_target": 130 << 20,
+    "rebrew.build": 121 << 20,
+}
+#: Measured resident memory of the worker after an ``analyse`` of tcmd1100x32.exe, and of
+#: its fork server with the preload.
+WORKER_RSS_BYTES = 150 << 20
+FORK_SERVER_RSS_BYTES = 145 << 20
 #: ``rebrew.call_references``: the call scan of one analysed binary.
 CALL_REFERENCES_CEILINGS = Ceilings(cpu_seconds=120, address_space_bytes=2 << 30)
 #: ``rebrew.import_archive``: an archive of at most 256 MiB unpacked and its capture.
 IMPORT_ARCHIVE_CEILINGS = Ceilings(cpu_seconds=600, address_space_bytes=2 << 30)
+#: Ops whose own handler runs in the worker and supervises one part of its work, with that
+#: part's ceilings: the dispatch schema publishes them as the op's.
+PARTLY_SUPERVISED: dict[str, Ceilings] = {"rebrew.call_references": CALL_REFERENCES_CEILINGS}
 
 
 def _context() -> multiprocessing.context.ForkServerContext:

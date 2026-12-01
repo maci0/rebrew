@@ -1,6 +1,6 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (2026-11-30), built in stages; stages (a) to (c) are in this tree
+- **Status**: Accepted (2026-11-30), built in stages; stages (a) to (d) are in this tree
 - **Date**: 2026-12-01
 
 ## Problem
@@ -267,3 +267,25 @@ provisional until stage (d).
   flight answers `unsettled 1`, its command is gone and the ledger refuses an
   append; a killed call leaves another call's command running to its normal
   answer; only a compiling op's child holds the recompile credential.
+
+## Stage (d)
+
+Measured on the largest inputs at hand: `tcmd1100x32.exe` (5.6 MB PE), the recondb
+`v4.0.0` checkout, and `bench-rebrew` compiled locally through `unshare`.
+
+- **Published.** Each supervised op's `ceilings` and measured `peak_rss_bytes`, and
+  `memory` (worker, fork server and the sum) are in the dispatch schema
+  (`supervise.PEAK_RSS_BYTES`, `WORKER_RSS_BYTES`, `FORK_SERVER_RSS_BYTES`).
+  `apply_candidate`, `flag_search` and `retained_source_operation` are not measured;
+  their address-space ceiling is their bound.
+- **Address space is not resident memory.** Wine reserves its address space: MSVC
+  6.0 compiled under 3.5 GiB and did not under 3 GiB, at 121 MiB resident
+  (`LOCAL_COMPILE_ADDRESS_SPACE_BYTES`; `serve` refuses to start below it when it
+  compiles locally). Ceilings cannot be summed against a pod's memory limit; the
+  measured peaks can.
+- **Who dies.** Every supervised child sets `oom_score_adj` to 1000: when the pod
+  runs out of memory the kernel kills a child, which the worker answers
+  `resource-limit`, not the worker.
+- **The largest peak.** `identify_library` read every signature file into one
+  matcher: 10,080 MiB over the full x86 set. It compiles them in batches of 8 MiB
+  now (D-engines8-043), at 1,033 MiB, with the same identifications.
