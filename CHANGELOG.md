@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Added
+
+- The Guild workflow commands from the 6.97.1 maintenance release are available on this release line.
+
+## [6.98.0] - 2026-12-01
+
+### Changed
+
+- **Breaking:** The Go `rebrew-jobs` service moved to Relumea. The Core source distribution no longer includes `services/jobs`, and `make jobs-build` and `make jobs-check` now run from the service repository. Core retains the CLI and managed-compile worker transport.
+
 ## [6.97.1] - 2026-12-01
 
 ### Added

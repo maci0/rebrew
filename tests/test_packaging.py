@@ -1477,6 +1477,7 @@ class TestSdistManifest:
         sdist = out / _build_dist(out, "sdist", uv_cache_dir)
         with tarfile.open(sdist) as tf:
             names = tf.getnames()
+        assert not any("/services/jobs/" in name for name in names)
         egg_files = [n for n in names if ".egg-info/" in n or n.endswith(".egg-info")]
         # Directory entry + SOURCES.txt only — no duplicated metadata files.
         bad = [

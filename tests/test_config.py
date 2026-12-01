@@ -2875,7 +2875,7 @@ class TestEnvKnobValidators:
         The owner reads ``REBREW_JOB_TOKEN`` / ``REBREW_JOBS_ADDR`` /
         ``REBREW_MANAGED_*`` / ``REBREW_BINARY`` / ``REBREW_DOCKER_BINARY`` /
         ``REBREW_JOB_DOCKER_IMAGE`` / ``REBREW_WORKSPACE`` / ``REBREW_JOB_DIR``
-        directly (``services/jobs/cmd/rebrew-jobs/main.go``) and fails
+        directly (``relumea/rebrew-jobs``) and fails
         fatally on a bad value; without these parsers a ``0.0.0.0`` bind,
         an out-of-range managed limit, or a relative binary was invisible
         to ``rebrew cfg effective`` until the owner died.

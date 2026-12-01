@@ -639,7 +639,7 @@ by the CLI layer and win for that invocation.
   request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
   same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
-  (`services/jobs/`) requires on every request except the liveness probes;
+  ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on every request except the liveness probes;
   it refuses to start with a token shorter than 32 bytes. Distinct from
   `REBREW_OPS_TOKEN`.
 - `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
