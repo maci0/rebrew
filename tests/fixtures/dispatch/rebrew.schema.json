@@ -68,6 +68,54 @@
       "type": "object"
     }
   },
+  "engine_state_dirs": [
+    ".rebrew"
+  ],
+  "error_response": {
+    "additionalProperties": false,
+    "properties": {
+      "detail": {
+        "type": "string"
+      },
+      "error": {
+        "type": "string"
+      },
+      "remote_compile": {
+        "additionalProperties": false,
+        "description": "Every refusal of an op that can compile carries these totals, with four zeros if it made no remote compile calls. Other ops omit this member.",
+        "properties": {
+          "billed_undelivered": {
+            "type": "integer"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "unsettled": {
+            "type": "integer"
+          },
+          "wait_ms": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "billed_undelivered",
+          "unsettled",
+          "wait_ms"
+        ],
+        "type": "object"
+      },
+      "status": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "error",
+      "detail",
+      "status"
+    ],
+    "type": "object"
+  },
   "errors": {
     "analysis-capture-failed": {
       "status": [
@@ -127,6 +175,11 @@
     "decompiler-unreachable": {
       "status": [
         503
+      ]
+    },
+    "decompme-context-changed": {
+      "status": [
+        409
       ]
     },
     "engine-error": {
@@ -191,6 +244,11 @@
         500
       ]
     },
+    "resource-limit": {
+      "status": [
+        422
+      ]
+    },
     "toolchain-rejected": {
       "status": [
         422
@@ -216,6 +274,11 @@
         503
       ]
     }
+  },
+  "memory": {
+    "description": "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + fork_server_rss_bytes + C x (2 + J) x P resident, P the largest peak_rss_bytes of the ops it serves: each call is one supervised child, which runs at most one command at a time, whose J jobs may each start a local compiler. peak_rss_bytes is measured on the largest real inputs at hand; an op without it was not measured, and a process is never resident beyond its ceilings.address_space_bytes. Per op it is tighter: worker_rss_bytes + fork_server_rss_bytes + C x the largest F x peak_rss_bytes of the ops it serves, F = 1 + (1 if commands is one) + (with a local compile backend only: 0, 1 or J for local_compilers none, one or per_job). A worker that compiles remotely starts no compiler, so F is 1 or 2.",
+    "fork_server_rss_bytes": 152043520,
+    "worker_rss_bytes": 157286400
   },
   "ops": {
     "rebrew.analyse": {
@@ -761,7 +824,19 @@
                     "items": {
                       "additionalProperties": false,
                       "properties": {
+                        "architecture_not_stated": {
+                          "type": "boolean"
+                        },
                         "name": {
+                          "type": "string"
+                        },
+                        "names": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "signature_file": {
                           "type": "string"
                         },
                         "size": {
@@ -782,10 +857,22 @@
                   },
                   "signature_count": {
                     "type": "integer"
+                  },
+                  "skipped_same_name_overlap": {
+                    "type": "integer"
+                  },
+                  "skipped_unknown_architecture": {
+                    "type": "integer"
+                  },
+                  "skipped_zero_fill": {
+                    "type": "integer"
                   }
                 },
                 "required": [
                   "signature_count",
+                  "skipped_zero_fill",
+                  "skipped_same_name_overlap",
+                  "skipped_unknown_architecture",
                   "matches"
                 ],
                 "type": "object"
@@ -909,6 +996,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "architecture_not_stated": {
+                  "type": "boolean"
+                },
                 "confidence": {
                   "type": "number"
                 },
@@ -921,9 +1011,31 @@
                   "type": "string"
                 },
                 "module": {
+                  "description": "The library, when exactly one is in modules; empty when several are, and then it names no library.",
                   "type": "string"
                 },
+                "modules": {
+                  "description": "Sorted, at most 8. For a flirt candidate: the libraries whose signature sets DECLARE its first real name, not the libraries whose pattern matched at this address. For crt and import candidates: the one library their evidence names.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "more_modules": {
+                  "description": "How many more libraries declare the name than modules lists.",
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "signature_file": {
                   "type": "string"
                 },
                 "va": {
@@ -935,7 +1047,9 @@
                 "name",
                 "module",
                 "kind",
-                "confidence"
+                "confidence",
+                "modules",
+                "more_modules"
               ],
               "type": "object"
             },
@@ -1198,6 +1312,11 @@
       "timeout_seconds": 600
     },
     "rebrew.apply_candidate": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -1276,6 +1395,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -1298,6 +1422,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "one",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -2396,6 +2521,11 @@
       "timeout_seconds": 600
     },
     "rebrew.build": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -2459,6 +2589,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -2481,6 +2616,8 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
+      "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -3790,6 +3927,11 @@
       "timeout_seconds": 3600
     },
     "rebrew.call_references": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 120
+      },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -3833,6 +3975,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -3855,6 +4002,8 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
+      "peak_rss_bytes": 213909504,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -5746,6 +5895,9 @@
           "project_dir": {
             "type": "string"
           },
+          "rebrew_target": {
+            "type": "string"
+          },
           "sha256": {
             "type": "string"
           },
@@ -6799,6 +6951,11 @@
       "timeout_seconds": 600
     },
     "rebrew.flag_search": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -6857,6 +7014,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -6879,6 +7041,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -7427,6 +7590,11 @@
       "timeout_seconds": 600
     },
     "rebrew.identify_library": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -7470,6 +7638,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -7492,10 +7665,15 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
+      "peak_rss_bytes": 1083179008,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "include_unknown_architecture": {
+            "type": "boolean"
+          },
           "project_dir": {
             "type": "string"
           }
@@ -7516,6 +7694,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "architecture_not_stated": {
+                  "type": "boolean"
+                },
                 "confidence": {
                   "type": "number"
                 },
@@ -7528,9 +7709,31 @@
                   "type": "string"
                 },
                 "module": {
+                  "description": "The library, when exactly one is in modules; empty when several are, and then it names no library.",
                   "type": "string"
                 },
+                "modules": {
+                  "description": "Sorted, at most 8. For a flirt candidate: the libraries whose signature sets DECLARE its first real name, not the libraries whose pattern matched at this address. For crt and import candidates: the one library their evidence names.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "more_modules": {
+                  "description": "How many more libraries declare the name than modules lists.",
+                  "type": "integer"
+                },
                 "name": {
+                  "type": "string"
+                },
+                "names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "signature_file": {
                   "type": "string"
                 },
                 "va": {
@@ -7542,7 +7745,9 @@
                 "name",
                 "module",
                 "kind",
-                "confidence"
+                "confidence",
+                "modules",
+                "more_modules"
               ],
               "type": "object"
             },
@@ -7577,6 +7782,15 @@
             ],
             "type": "object"
           },
+          "skipped_same_name_overlap": {
+            "type": "integer"
+          },
+          "skipped_unknown_architecture": {
+            "type": "integer"
+          },
+          "skipped_zero_fill": {
+            "type": "integer"
+          },
           "to_write": {
             "type": "integer"
           },
@@ -7596,6 +7810,9 @@
           "already_annotated",
           "to_write",
           "written",
+          "skipped_zero_fill",
+          "skipped_same_name_overlap",
+          "skipped_unknown_architecture",
           "candidates",
           "unreadable_signatures"
         ],
@@ -7947,6 +8164,11 @@
       "timeout_seconds": 600
     },
     "rebrew.import_archive": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
+      "commands": "none",
       "errors": {
         "analysis-capture-failed": {
           "status": [
@@ -8010,6 +8232,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -8032,6 +8259,8 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "none",
+      "peak_rss_bytes": 177209344,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -10883,6 +11112,11 @@
       "timeout_seconds": 600
     },
     "rebrew.reference_flirt": {
+      "ceilings": {
+        "address_space_bytes": 2147483648,
+        "cpu_seconds": 600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -10936,6 +11170,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -10958,6 +11197,8 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "none",
+      "peak_rss_bytes": 658505728,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11077,6 +11318,12 @@
           "skipped_ambiguous": {
             "type": "integer"
           },
+          "skipped_same_name_overlap": {
+            "type": "integer"
+          },
+          "skipped_zero_fill": {
+            "type": "integer"
+          },
           "text_size": {
             "type": "integer"
           },
@@ -11090,6 +11337,8 @@
           "min_size",
           "match_count",
           "skipped_ambiguous",
+          "skipped_zero_fill",
+          "skipped_same_name_overlap",
           "matches",
           "ambiguous_matches"
         ],
@@ -11188,6 +11437,11 @@
       "timeout_seconds": 600
     },
     "rebrew.rename_identifier": {
+      "ceilings": {
+        "address_space_bytes": 1073741824,
+        "cpu_seconds": 60
+      },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -11231,6 +11485,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -11253,6 +11512,8 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
+      "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11741,6 +12002,11 @@
       "timeout_seconds": 600
     },
     "rebrew.retained_source_operation": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -11765,6 +12031,11 @@
         "deadline-exceeded": {
           "status": [
             504
+          ]
+        },
+        "decompme-context-changed": {
+          "status": [
+            409
           ]
         },
         "engine-error": {
@@ -11809,6 +12080,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -11831,6 +12107,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -11879,6 +12156,16 @@
             "type": "string"
           },
           "candidate_sha256": {
+            "type": "string"
+          },
+          "context_mode": {
+            "enum": [
+              "none",
+              "project"
+            ],
+            "type": "string"
+          },
+          "context_sha256": {
             "type": "string"
           },
           "count_only": {
@@ -11998,7 +12285,14 @@
             "type": "string"
           },
           "va": {
-            "type": "integer"
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -12627,8 +12921,11 @@
                   "compiler": {
                     "type": "string"
                   },
-                  "context_bytes": {
-                    "type": "integer"
+                  "context": {
+                    "type": "string"
+                  },
+                  "context_sha256": {
+                    "type": "string"
                   },
                   "dry_run": {
                     "type": "boolean"
@@ -12654,7 +12951,8 @@
                   "compiler",
                   "platform",
                   "flags",
-                  "context_bytes",
+                  "context",
+                  "context_sha256",
                   "source_file",
                   "va",
                   "target_obj_bytes"
@@ -13206,6 +13504,11 @@
       "timeout_seconds": 600
     },
     "rebrew.skeleton": {
+      "ceilings": {
+        "address_space_bytes": 536870912,
+        "cpu_seconds": 30
+      },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -13249,6 +13552,11 @@
             405
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -13271,6 +13579,8 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
+      "peak_rss_bytes": 156237824,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13949,6 +14259,11 @@
       "timeout_seconds": 600
     },
     "rebrew.verify_function": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -14027,6 +14342,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14049,6 +14369,8 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "one",
+      "peak_rss_bytes": 143654912,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -14862,6 +15184,11 @@
       "timeout_seconds": 600
     },
     "rebrew.verify_target": {
+      "ceilings": {
+        "address_space_bytes": 8589934592,
+        "cpu_seconds": 3600
+      },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -14925,6 +15252,11 @@
             422
           ]
         },
+        "resource-limit": {
+          "status": [
+            422
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14947,6 +15279,8 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
+      "peak_rss_bytes": 136314880,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,

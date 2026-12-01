@@ -15,8 +15,11 @@ best source match above ``--min-score``, clearly ahead of the runner-up
 VA/SIZE in metadata, the source is written into the destination's ``reversed_dir``, then
 the function is compiled + verified against the destination binary and
 STATUS is recorded through the standard verify flow. A copied body that
-fails verification is reported as ``imported-unverified``. Shared imports
-leave failed new bindings unpublished.
+fails verification is reported as ``imported-unverified`` when it made a new
+file; a copy over the destination's own source is rolled back and reported
+as ``skipped-unverified``, and a verified one leaves the replaced source under
+``.rebrew/source-backups/``. Shared imports leave failed new bindings
+unpublished.
 
 Functions that differ between the targets, or that have no counterpart,
 are left untouched and reported.
@@ -25,6 +28,7 @@ are left untouched and reported.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+lazy from pathlib import Path
 
 import typer
 
@@ -318,6 +322,12 @@ def main(
         "--dry-run to answer 'is this code already reversed in another target, "
         "and where?')",
     ),
+    pair_evidence: bool = typer.Option(
+        False, "--pair-evidence", help="Preview caller and link-order pairing evidence"
+    ),
+    pair_anchors: Path | None = typer.Option(
+        None, "--pair-anchors", help="CSV of reviewed source_va,destination_va anchors"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -328,6 +338,37 @@ def main(
     cfg_src = require_config(target=from_target, json_mode=json_output)
     if cfg_src.target_name == cfg.target_name:
         error_exit("--from must name a different target", json_mode=json_output)
+
+    if pair_anchors is not None and not pair_evidence:
+        error_exit("--pair-anchors requires --pair-evidence", json_mode=json_output)
+    if pair_evidence:
+        from rebrew.cross_import.evidence import collect_pairing_evidence
+
+        if any(
+            (
+                va,
+                source_va,
+                limit is not None,
+                shared,
+                promote,
+                same_va_preview,
+                interior_preview,
+                require_resolved,
+                candidates_only,
+            )
+        ):
+            error_exit("--pair-evidence is a separate read-only report", json_mode=json_output)
+        try:
+            report = collect_pairing_evidence(
+                cfg_src, cfg, pair_anchors, min_score=min_score, min_gap=min_gap
+            )
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            error_exit(str(exc), json_mode=json_output)
+        if json_output:
+            json_print(report)
+        else:
+            console.print(report, markup=False)
+        return
 
     if va and len(va) > 1 and not same_va_preview and not interior_preview:
         error_exit(

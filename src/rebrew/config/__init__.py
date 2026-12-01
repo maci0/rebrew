@@ -26,6 +26,9 @@ To load a specific target::
 from __future__ import annotations
 
 from rebrew.config.address_comments import (
+    ADDRESS_COMMENT_BODY_MAX_CHARS as ADDRESS_COMMENT_BODY_MAX_CHARS,
+)
+from rebrew.config.address_comments import (
     DEFAULT_ADDRESS_COMMENTS as DEFAULT_ADDRESS_COMMENTS,
 )
 from rebrew.config.address_comments import (
@@ -36,6 +39,9 @@ from rebrew.config.address_comments import (
 )
 from rebrew.config.address_comments import (
     PROJECT_TOML as PROJECT_TOML,
+)
+from rebrew.config.address_comments import (
+    WORKER_ADDRESS_COMMENTS_ENV as WORKER_ADDRESS_COMMENTS_ENV,
 )
 from rebrew.config.address_comments import (
     AddressCommentFormat as AddressCommentFormat,
@@ -56,6 +62,12 @@ from rebrew.config.address_comments import (
     cached_address_comment_layout as cached_address_comment_layout,
 )
 from rebrew.config.address_comments import (
+    check_address_comment_pattern as check_address_comment_pattern,
+)
+from rebrew.config.address_comments import (
+    check_project_address_comment_patterns as check_project_address_comment_patterns,
+)
+from rebrew.config.address_comments import (
     parse_address_comment_format as parse_address_comment_format,
 )
 from rebrew.config.address_comments import (
@@ -64,6 +76,7 @@ from rebrew.config.address_comments import (
 from rebrew.config.address_comments import (
     remember_project_cache as remember_project_cache,
 )
+from rebrew.config.address_comments import worker_address_comments as worker_address_comments
 from rebrew.config.constants import (
     ADDRESS_COMMENT_TEMPLATES as ADDRESS_COMMENT_TEMPLATES,
 )
@@ -75,12 +88,6 @@ from rebrew.config.constants import (
 )
 from rebrew.config.constants import (
     DECOMPME_API_ENV as DECOMPME_API_ENV,
-)
-from rebrew.config.constants import (
-    DECOMPME_UPLOADS_PATH_ENV as DECOMPME_UPLOADS_PATH_ENV,
-)
-from rebrew.config.constants import (
-    DECOMPME_UPLOADS_SCOPE_ENV as DECOMPME_UPLOADS_SCOPE_ENV,
 )
 from rebrew.config.constants import (
     DEFAULT_ADDRESS_COMMENT_REGEX as DEFAULT_ADDRESS_COMMENT_REGEX,
@@ -356,6 +363,9 @@ from rebrew.config.env import (
     warn_env_dir as warn_env_dir,
 )
 from rebrew.config.project import (
+    WORKER_MAX_JOBS_ENV as WORKER_MAX_JOBS_ENV,
+)
+from rebrew.config.project import (
     ProjectConfig as ProjectConfig,
 )
 from rebrew.config.project import (
@@ -390,6 +400,12 @@ from rebrew.config.project import (
 )
 from rebrew.config.project import (
     validate_source_directories as validate_source_directories,
+)
+from rebrew.config.project import (
+    worker_jobs_limit as worker_jobs_limit,
+)
+from rebrew.config.project import (
+    worker_max_jobs as worker_max_jobs,
 )
 from rebrew.config.schema import (
     DEFINE_NAME_RE as DEFINE_NAME_RE,
@@ -517,11 +533,10 @@ from rebrew.errors import ConfigNotFoundError as ConfigNotFoundError
 from rebrew.errors import RebrewError as RebrewError
 
 __all__ = [
+    "ADDRESS_COMMENT_BODY_MAX_CHARS",
     "ALLOW_PRIVATE_DOWNLOAD_ENV",
     "ARCH_PRESETS",
     "DECOMPME_API_ENV",
-    "DECOMPME_UPLOADS_PATH_ENV",
-    "DECOMPME_UPLOADS_SCOPE_ENV",
     "DEFAULT_ADDRESS_COMMENTS",
     "DEFAULT_ADDRESS_COMMENT_REGEX",
     "DEFAULT_COMPILE_TIMEOUT",
@@ -541,6 +556,8 @@ __all__ = [
     "REBREW_PROJECTS_ROOT_ENV",
     "REBREW_SKILLS_DIR_ENV",
     "TOOLCHAIN_OVERLAY_ENV",
+    "WORKER_ADDRESS_COMMENTS_ENV",
+    "WORKER_MAX_JOBS_ENV",
     "XVFB_DISPLAY_ENV",
     "AddressCommentFormat",
     "ConfigError",
@@ -555,6 +572,7 @@ __all__ = [
     "arch_is_big_endian",
     "arch_padding_bytes",
     "arch_pointer_size",
+    "check_address_comment_pattern",
     "check_env_absolute_executable",
     "check_env_dir",
     "check_env_display",
@@ -574,6 +592,7 @@ __all__ = [
     "check_env_source_date_epoch",
     "check_env_toolchain_pin",
     "check_env_wineprefix",
+    "check_project_address_comment_patterns",
     "check_project_document",
     "compiler_dir",
     "detect_crt_sources",
@@ -604,4 +623,7 @@ __all__ = [
     "validate_source_directories",
     "validate_target_name",
     "warn_env_dir",
+    "worker_address_comments",
+    "worker_jobs_limit",
+    "worker_max_jobs",
 ]

@@ -71,6 +71,26 @@ class TestMatchTextDedup:
         assert vas[0] == 0x1000
 
 
+class TestNamesAtStart:
+    @pytest.mark.parametrize(
+        "starts",
+        [[("?",), ("__allmul",)], [("__allmul",), ("?",)]],
+        ids=["placeholder-first", "placeholder-last"],
+    )
+    def test_real_names_lead_whatever_order_the_matcher_returned(
+        self, starts: list[tuple[str, ...]]
+    ) -> None:
+        from rebrew.library.flirt import _names_at_start
+
+        assert _names_at_start(starts) == ["__allmul", "?"]
+
+    def test_real_names_are_sorted_and_a_lone_placeholder_kept(self) -> None:
+        from rebrew.library.flirt import _names_at_start
+
+        assert _names_at_start([("_b", "?"), ("_a",)]) == ["_a", "_b", "?"]
+        assert _names_at_start([("?",), ("?",)]) == ["?"]
+
+
 class TestLoadSignaturesErrors:
     def test_bad_file_warns(self, tmp_path: Path) -> None:
         from rebrew.library.flirt import load_signatures_for

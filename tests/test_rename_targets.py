@@ -991,6 +991,20 @@ class TestTypeRename:
 
 
 class TestFieldRename:
+    def test_field_rename_resolves_an_access_2000_parentheses_deep(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Resolving the owning struct recursed once per parenthesis and raised RecursionError."""
+        root = _project(tmp_path)
+        access = "(" * 2000 + "slot" + ")" * 2000
+        (root / "src" / "deep.c").write_text(
+            f'#include "game.h"\nvoid deep(OfficeSlot* slot)\n{{\n    {access}->entityId = 0;\n}}\n',
+            encoding="utf-8",
+        )
+        result = _run(root, monkeypatch, "OfficeSlot.entityId", "mplayerid", "--field")
+        assert result.exit_code == 0, result.output
+        assert f"{access}->mplayerid = 0;" in _text(root, "deep.c")
+
     def test_field_rename_resolves_the_owning_struct(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

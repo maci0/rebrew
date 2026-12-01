@@ -21,6 +21,8 @@ import pytest
 from rebrew.config import DEFAULT_COMPILE_TIMEOUT
 from rebrew.ops import CHILD_REPORT_SECONDS, WorkerConfig, dispatch
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
 SHA256 = hashlib.sha256(BINARY.read_bytes()).hexdigest()
@@ -38,6 +40,7 @@ FUNCTIONS = (
     b'["MINI.0x00401020"]\nfile = "src/other.c"\nsymbol = "_other"\nname = "other"\nkind = "STUB"\nsize = 4\nstatus = "STUB"\n'
 )
 CANDIDATE = "int __stdcall add(int a, int b) { return a + b; }\n"
+_NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
 
 def _stage(
@@ -168,6 +171,40 @@ def test_an_exact_candidate_returns_its_source_and_registry(
             and f["digest"] == hashlib.sha256(base64.b64decode(f["data"])).hexdigest()
         )
     assert not any(p.name == "applied" for p in tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize("op", ["rebrew.verify_function", "rebrew.apply_candidate"])
+def test_a_candidate_on_an_address_two_targets_share_follows_its_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, promote_in_process: list[list[str]], op: str
+) -> None:
+    """A shared source anchors one address for a game and its setup program; the request's
+    `rebrew_target` names which function the candidate is."""
+    shared = STUB.replace(
+        b"/* ADDRESS: MINI 0x00401000 */\n",
+        b"/* ADDRESS: MINI 0x00401000 */\n/* ADDRESS: SETUP 0x00401000 */\n",
+    )
+    monkeypatch.setitem(globals(), "STUB", shared)
+    config, entries = _stage(tmp_path)
+    request = _request(entries)
+    status, reply = dispatch(config, op, request)
+    assert status == 200, reply
+    body = json.loads(reply)
+    # A verification answers the comparison itself; an apply wraps it with the changed files.
+    assert (body["result"] if op == "rebrew.apply_candidate" else body)["status"] == "EXACT"
+
+
+def test_a_shared_address_no_anchor_of_the_requested_target_names_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared = STUB.replace(
+        b"/* ADDRESS: MINI 0x00401000 */\n",
+        b"/* ADDRESS: GAME 0x00401000 */\n/* ADDRESS: SETUP 0x00401000 */\n",
+    )
+    monkeypatch.setitem(globals(), "STUB", shared)
+    config, entries = _stage(tmp_path)
+    status, reply = dispatch(config, "rebrew.verify_function", _request(entries))
+    assert status == 400, reply
+    assert b"anchors 0x401000 for other targets than MINI" in reply
 
 
 def test_the_anchor_goes_directly_above_the_function_not_above_the_includes(
@@ -695,7 +732,7 @@ def test_a_candidate_a_person_can_correct_is_refused_under_its_own_code(
     status, reply = dispatch(config, op, _request(entries, candidate=candidate))
     assert (status, json.loads(reply)) == (
         400,
-        {"error": code, "detail": detail, "status": 400},
+        {"error": code, "detail": detail, "status": 400, "remote_compile": _NO_REMOTE_COMPILES},
     )
 
 
@@ -1095,10 +1132,11 @@ def test_only_a_variant_search_can_be_counted(
 
     monkeypatch.setattr(ops, "run_rebrew", forbidden)
     config, entries = _stage(tmp_path)
+    context = {"context_mode": "none"} if operation == "decompme" else {}
     status, raw = dispatch(
         config,
         "rebrew.retained_source_operation",
-        _variants(entries, operation=operation, count_only=True),
+        _variants(entries, operation=operation, count_only=True, **context),
     )
     assert (status, json.loads(raw)["detail"]) == (
         400,
@@ -1479,7 +1517,7 @@ def test_a_compile_of_a_compiler_the_service_has_not_installed_is_refused_unsent
     refusal = json.loads(raw)
     assert (status, refusal["error"]) == (400, "compiler-not-offered"), refusal
     assert not seen
-    assert refusal.get("remote_compile", {"count": 0, "unsettled": 0})["count"] == 0
+    assert refusal["remote_compile"] == _NO_REMOTE_COMPILES
 
 
 def test_a_compile_the_service_refuses_as_not_installed_is_final_and_free(

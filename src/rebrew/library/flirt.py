@@ -4,11 +4,14 @@ Usage: rebrew library scan-signatures [sig_dir]
 """
 
 from pathlib import Path
+from threading import Lock
 lazy import json
 lazy import logging
 lazy import os
 lazy import warnings
+lazy import zlib
 lazy from collections.abc import Mapping
+lazy from hashlib import sha256
 lazy from typing import Any
 
 try:
@@ -18,14 +21,42 @@ except ImportError:  # optional dependency
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, parse_va, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    parse_va,
+    require_config,
+    untrusted_text,
+)
 from rebrew.errors import RebrewError
 lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.utils import SOURCE_CHECKOUT, atomic_write_bytes, read_json_text
+lazy from rebrew.utils import (
+    SOURCE_CHECKOUT,
+    atomic_write_bytes,
+    atomic_write_text,
+    file_lock,
+    portable_path_parts,
+    read_json_text,
+    sha256_file,
+)
 
 _MAX_FUNC_SCAN = 4096
 _MIN_MATCH_WINDOW = 32
+#: Bytes of a probe that, all zero, make a hit zero fill: only a signature whose
+#: fixed lead bytes there are all zero can match (fragments of library members
+#: cut wrongly, D3-data8-050), so such a hit is skipped and counted.  16, not
+#: the 32-byte lead: a released all-zero lead of 16 bytes (`COPYLZFILE`)
+#: matched at a zero run's end, where 32 bytes reach into code (D3-data8-065).
+#: Measured: of the real function starts of two linked MSC 6.0 programs, 1
+#: begins with 8 zero bytes and none with 12 or more; of 49,347 x86 patterns
+#: in recondb's regenerated OMF tree, 6 leads begin with 4 zero bytes and only
+#: the all-zero lead with 8 or more.  A degenerate lead shorter than 16 bytes
+#: still matches at a zero run's end.
+_ZERO_LEAD_BYTES = 16
+_ZERO_LEAD = bytes(_ZERO_LEAD_BYTES)
 _FUNC_ALIGNMENT = 16
 _MAX_AMBIGUOUS = 3
 _MAX_AMBIGUOUS_REPORT = 12  # cap on candidate names kept per ambiguous match
@@ -41,12 +72,17 @@ NO_SIGS_CHECKOUT = Path("__no_rebrew_flirt_sigs_checkout__")
 #: checkout needs access to it.
 FLIRT_SIGS_REPO_URL = "https://github.com/relumea/recondb"
 
+#: The recondb release tag to clone. It publishes the ``withdrawn`` entries and the
+#: unstated-architecture marker this rebrew acts on; every release from
+#: :data:`RECONDB_INDEX_RELEASE` still loads.
+RECONDB_RELEASE = "v4.0.0"
+
 #: What a user without a recondb checkout is told: the library is not public,
 #: and what rebrew reads instead.
 _NO_LIBRARY_HINT = (
     f"the recondb signature library ({FLIRT_SIGS_REPO_URL}) is not public: point "
-    f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout you have access to; without one only the "
-    "project's own flirt_sigs/ is read"
+    f"{REBREW_FLIRT_SIGS_DIR_ENV} at a checkout of release {RECONDB_RELEASE} you have access "
+    "to; without one only the project's own flirt_sigs/ is read"
 )
 
 #: The ``schema_version`` of the ``sigs/index.json`` rebrew reads (published as
@@ -59,6 +95,10 @@ RECONDB_INDEX_RELEASE = "3.0.0"
 #: recondb 3.0.0's table of the signature files it renamed (old and new key,
 #: tab-separated, ``#`` comment lines), relative to the checkout.
 RECONDB_RENAME_TABLE = "docs/renamed-3.0.0.tsv"
+_INSTALLED_SIGNATURES = ".rebrew-installed.json"
+_SIGNATURE_INSTALL_LOCK = Lock()
+#: The reason `init-signatures` gives for removing a stock copy of a key the index no longer lists.
+_DROPPED_FROM_INDEX = "the checkout's index no longer lists it"
 
 
 def _flirt_sigs_repo() -> Path:
@@ -104,12 +144,16 @@ def _sig_key(path: Path, base: Path) -> str:
 
 
 def _sig_entries(
-    dirs: list[Path], listed: Mapping[Path, list[str]] | None = None
+    dirs: list[Path],
+    listed: Mapping[Path, list[str]] | None = None,
+    excluded: frozenset[tuple[Path, str]] = frozenset(),
 ) -> list[tuple[Path, str]]:
     """``(base, key)`` for the signature files of *dirs* a scan loads; the file is ``base / key``.
 
     A base in *listed* is not walked: its files are the keys its ``index.json``
-    lists (:func:`_arch_index`), in the order a walk would find them.
+    lists (:func:`_arch_index`), in the order a walk would find them.  A
+    ``(base, key)`` in *excluded* is passed over, so the next root's file of
+    that directory and stem can load.
 
     One file per stem in each directory, the ``.sig`` preferred (it carries the
     patterns of the ``.pat`` it was built from, and python-flirt parses it
@@ -136,7 +180,8 @@ def _sig_entries(
             # Sorted by path components, as sorting the paths themselves orders them.
             for key in sorted(found, key=lambda k: k.split("/")):
                 parent, _, name = key.rpartition("/")
-                seen.setdefault((parent, name[: -len(suffix)]), (base, key))
+                if (base, key) not in excluded:
+                    seen.setdefault((parent, name[: -len(suffix)]), (base, key))
     return list(seen.values())
 
 
@@ -148,17 +193,14 @@ def signature_files(dirs: list[Path]) -> list[Path]:
 def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) -> None:
     """Copy the shared sig checkout into the project's ``flirt_sigs/``.
 
-    Explicit, versioned per project: later upstream additions don't silently
-    change a project's matches.  Existing project files win (never
-    overwritten) — delete one to re-sync it.
+    Record the bytes of each copy. A published withdrawal can replace a
+    known stock copy. A local edit takes precedence and is reported.
 
     With *matched_only*, copy just the CRT family matching the target's
     detected linkage (static→``libcmt*``, dynamic→``msvcrt*``/``crtdll*``;
     unknown linkage copies both) plus the WinAPI import sigs — typically a
     third of the checkout instead of all 260+ files.
     """
-    from rebrew.cli import error_exit, json_print
-
     try:
         repo = _flirt_sigs_repo()
     except ConfigError as exc:
@@ -177,23 +219,17 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
         linkage = _detect_crt_linkage(cfg)
         wanted = _matched_sig_names(linkage)
     dest = Path(cfg.root) / "flirt_sigs"
+    if dest.is_symlink():
+        error_exit("flirt_sigs/ cannot be a symlink", json_mode=json_output)
     dest.mkdir(parents=True, exist_ok=True)
-    renamed = _follow_renames(repo, dest)
-    copied = 0
-    for base, key in _sig_entries([repo]):
-        src = base / key
-        if wanted is not None and key not in wanted:
-            continue
-        # The copy keeps the file's key, so the checkout's index still names it
-        # and two files of one name in different directories both arrive.
-        target = dest / key
-        if target.exists():
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # atomic_write_bytes replaces a dangling symlink planted at *target*
-        # instead of writing through it.
-        atomic_write_bytes(target, src.read_bytes())
-        copied += 1
+    try:
+        lock = dest / f"{_INSTALLED_SIGNATURES}.lock"
+        if lock.is_symlink():
+            raise ConfigError(f"signature install lock {lock} cannot be a symlink")
+        with _SIGNATURE_INSTALL_LOCK, file_lock(lock):
+            renamed, copied, replaced, removed, preserved = _sync_project_sigs(repo, dest, wanted)
+    except (ConfigError, OSError) as exc:
+        error_exit(str(exc), json_mode=json_output)
     total = len(signature_files([dest]))
     if json_output:
         json_print(
@@ -203,13 +239,229 @@ def _init_project_sigs(cfg: Any, json_output: bool, matched_only: bool = False) 
                 "total": total,
                 "dir": str(dest),
                 "linkage": linkage,
+                "replaced_withdrawn": replaced,
+                "removed_withdrawn": removed,
+                "preserved_withdrawn": preserved,
             }
         )
         return
     console.print(f"[green]flirt_sigs/: {copied} copied, {total} total[/green]")
+    for entry in replaced:
+        console.print(
+            untrusted_text(f"Replaced withdrawn {entry['old']} with {entry['replacement']}")
+        )
+    for entry in removed:
+        console.print(untrusted_text(f"Removed withdrawn {entry['old']}: {entry['reason']}"))
+    for key, reason in preserved.items():
+        console.print(untrusted_text(f"Kept withdrawn {key}: {reason}"))
 
 
-def _follow_renames(repo: Path, dest: Path) -> int:
+def _signature_version(meta: Any) -> tuple[int, int]:
+    """The index's two OMF version fields, with zero for pre-versioned files."""
+    if not isinstance(meta, dict):
+        return 0, 0
+    generator = meta.get("omf_generator")
+    rule = meta.get("omf_collision_rule")
+    return (
+        generator if type(generator) is int and generator > 0 else 0,
+        rule if type(rule) is int and rule > 0 else 0,
+    )
+
+
+def _local_signature_path(base: Path, key: str) -> Path:
+    path = base / key
+    if not portable_path_parts(key) or not path.parent.resolve().is_relative_to(base.resolve()):
+        raise ConfigError(f"signature path {key!r} leaves {base}")
+    return path
+
+
+def _installed_copies(dest: Path) -> dict[str, dict[str, Any]]:
+    """The install record of a project's ``flirt_sigs/`` *dest*: ``key -> {sha256, arch, ...}``.
+
+    Empty when there is none (copies made before rebrew kept one).  Raises
+    :class:`ConfigError` for a record that is a symlink, unreadable or malformed.
+    """
+    ledger = dest / _INSTALLED_SIGNATURES
+    if ledger.is_symlink():
+        raise ConfigError(f"signature install record {ledger} must not be a symlink")
+    if not ledger.is_file():
+        return {}
+    try:
+        installed = json.loads(read_json_text(ledger))
+    except ValueError as exc:
+        raise ConfigError(f"signature install record {ledger} cannot be read: {exc}") from None
+    if not isinstance(installed, dict) or any(
+        not isinstance(entry, dict) or not isinstance(entry.get("sha256"), str)
+        for entry in installed.values()
+    ):
+        raise ConfigError(f"signature install record {ledger} is invalid")
+    return installed
+
+
+def _sync_project_sigs(
+    repo: Path, dest: Path, wanted: set[str] | None
+) -> tuple[int, int, list[dict[str, str]], list[dict[str, str]], dict[str, str]]:
+    """Bring *dest* in step with the checkout: renames, withdrawals, new copies.
+
+    Returns ``(renamed, copied, replaced, removed, preserved)``.
+    """
+    base = _sig_base(repo)
+    index = _read_sig_index(base)
+    files = index["files"] if index is not None else {}
+    listed = {base: list(files)} if index is not None else None
+    ledger = dest / _INSTALLED_SIGNATURES
+    installed = _installed_copies(dest)
+    renamed = _follow_renames(repo, dest, installed)
+    withdrawn = index.get("withdrawn", {}) if index is not None else {}
+    if not isinstance(withdrawn, dict):
+        raise ConfigError("signature index withdrawal table must be an object")
+    replaced: list[dict[str, str]] = []
+    removed: list[dict[str, str]] = []
+    preserved: dict[str, str] = {}
+    for key, entry in sorted(withdrawn.items()):
+        digest, replacement, reason = _withdrawal(key, entry, files)
+        if replacement is None:
+            if _remove_withdrawn(dest, key, digest, reason, installed, preserved):
+                removed.append({"old": key, "reason": reason})
+        elif _refresh_withdrawn(base, dest, key, digest, replacement, files, installed, preserved):
+            replaced.append({"old": key, "replacement": replacement})
+    if index is not None:
+        # A stock copy of a key the index lists neither as a file nor as withdrawn: a later
+        # index dropped it.  An edited copy stays and keeps its recorded architecture.
+        for key, record in sorted(installed.items()):
+            path = _local_signature_path(dest, key)
+            if key not in files and key not in withdrawn and _stock_copy(path, record["sha256"]):
+                path.unlink()
+                del installed[key]
+                removed.append({"old": key, "reason": _DROPPED_FROM_INDEX})
+
+    copied = 0
+    for source_base, key in _sig_entries([repo], listed):
+        if wanted is not None and key not in wanted:
+            continue
+        src = _local_signature_path(source_base, key)
+        target = _local_signature_path(dest, key)
+        if target.exists() or target.is_symlink():
+            continue
+        data = src.read_bytes()
+        atomic_write_bytes(target, data)
+        generator, rule = _signature_version(files.get(key))
+        installed[key] = {
+            "sha256": sha256(data).hexdigest(),
+            "omf_generator": generator,
+            "omf_collision_rule": rule,
+            "arch": _indexed_arch(files.get(key)),
+        }
+        copied += 1
+    if copied or renamed or replaced or removed:
+        atomic_write_text(ledger, json.dumps(installed, sort_keys=True, indent=2) + "\n")
+    return renamed, copied, replaced, removed, preserved
+
+
+def _withdrawal(key: str, entry: Any, files: dict[str, Any]) -> tuple[str, str | None, str]:
+    """``(sha256, replacement, reason)`` of one ``withdrawn`` entry of the index.
+
+    recondb writes one of two forms: a ``replacement`` ``.pat``, or a removal
+    with a ``reason`` and its ``evidence`` (then *replacement* is None and
+    *reason* is the index's text).
+    """
+    fields = entry if isinstance(entry, dict) else {}
+    digest = fields.get("sha256")
+    replacement = fields.get("replacement")
+    reason, evidence = fields.get("reason"), fields.get("evidence")
+    removal = replacement is None and all(
+        isinstance(text, str) and text.strip() for text in (reason, evidence)
+    )
+    if (
+        not key.endswith(".sig")
+        or key in files
+        or not isinstance(digest, str)
+        or len(digest) != 64
+        or any(c not in "0123456789abcdef" for c in digest)
+        or not (removal or (isinstance(replacement, str) and replacement.endswith(".pat")))
+    ):
+        raise ConfigError(f"invalid signature index withdrawal for {key!r}")
+    return digest, replacement, str(reason) if removal else ""
+
+
+def _stock_copy(path: Path, digest: str) -> bool:
+    """True when *path* is a regular file holding exactly the bytes of *digest*."""
+    return not path.is_symlink() and path.is_file() and sha256_file(path) == digest
+
+
+def _remove_withdrawn(
+    dest: Path,
+    key: str,
+    digest: str,
+    reason: str,
+    installed: dict[str, dict[str, Any]],
+    preserved: dict[str, str],
+) -> bool:
+    """Remove one proven stock copy of a collection recondb withdrew without a replacement."""
+    local_sig = _local_signature_path(dest, key)
+    if not local_sig.exists() and not local_sig.is_symlink():
+        return False
+    if not _stock_copy(local_sig, installed.get(key, {}).get("sha256", digest)):
+        preserved[key] = f"the local copy has been edited; recondb withdrew it: {reason}"
+        return False
+    local_sig.unlink()
+    installed.pop(key, None)
+    return True
+
+
+def _refresh_withdrawn(
+    base: Path,
+    dest: Path,
+    key: str,
+    digest: str,
+    replacement: str,
+    files: dict[str, Any],
+    installed: dict[str, dict[str, Any]],
+    preserved: dict[str, str],
+) -> bool:
+    """Replace one proven stock copy only after its published replacement is ready."""
+    source_pat = _local_signature_path(base, replacement)
+    local_sig = _local_signature_path(dest, key)
+    local_pat = _local_signature_path(dest, replacement)
+    new_version = _signature_version(files.get(replacement))
+    if not all(new_version):
+        raise ConfigError(f"withdrawn {key!r} has no indexed OMF pattern replacement with versions")
+    if not local_sig.exists() and not local_sig.is_symlink():
+        return False
+    old = installed.get(key, {})
+    if not _stock_copy(local_sig, old.get("sha256", digest)):
+        preserved[key] = "the local copy does not match its installed or published digest"
+        return False
+    if new_version <= _signature_version(old):
+        preserved[key] = "the replacement does not have a newer generator or collision rule"
+        return False
+    if source_pat.is_symlink() or not source_pat.is_file():
+        raise ConfigError(f"withdrawn {key!r} has no published replacement at {replacement!r}")
+
+    data = source_pat.read_bytes()
+    replacement_digest = sha256(data).hexdigest()
+    if local_pat.is_symlink() or (local_pat.exists() and not local_pat.is_file()):
+        preserved[key] = f"the replacement path {replacement} already holds an unmanaged file"
+        return False
+    if local_pat.is_file() and sha256_file(local_pat) not in (
+        replacement_digest,
+        installed.get(replacement, {}).get("sha256"),
+    ):
+        preserved[key] = f"the local replacement {replacement} has been edited"
+        return False
+    atomic_write_bytes(local_pat, data)
+    installed[replacement] = {
+        "sha256": replacement_digest,
+        "omf_generator": new_version[0],
+        "omf_collision_rule": new_version[1],
+        "arch": _indexed_arch(files.get(replacement)),
+    }
+    local_sig.unlink()
+    installed.pop(key, None)
+    return True
+
+
+def _follow_renames(repo: Path, dest: Path, installed: dict[str, dict[str, Any]]) -> int:
     """Move the project's copies of files the checkout renamed to their new keys; how many moved.
 
     A copy keeps its checkout key (``flirt_sigs/<key>``), and the key is what the
@@ -226,10 +478,15 @@ def _follow_renames(repo: Path, dest: Path) -> int:
         if not line.strip() or line.startswith("#"):
             continue
         old, new = line.split("\t")
-        source, target = dest / old, dest / new
+        source = _local_signature_path(dest, old)
+        target = _local_signature_path(dest, new)
+        if source.suffix != target.suffix:
+            raise ConfigError(f"signature rename {old!r} to {new!r} changes the format")
         if source.is_file() and not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(source, target)
+            if old in installed:
+                installed[new] = installed.pop(old)
             moved += 1
     return moved
 
@@ -294,25 +551,88 @@ class SignatureFileError(RebrewError, ValueError):
 _EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 
 
+#: Most bytes a compressed ``.sig`` body may inflate to.  The largest of the
+#: 3,165 compressed files in the recondb corpus (2026-12-01),
+#: ``flare_msvc_atlmfc_32_64.sig``, inflates to 42,928,316 bytes.
+MAX_SIG_INFLATED_BYTES = 64 * 1024 * 1024
+_SIG_COMPRESSED = 0x10
+#: Header bytes between the fixed 0x25-byte part and the library name, by version.
+_SIG_HEADER_EXTRA = {5: 0, 6: 4, 7: 4, 8: 6, 9: 6, 10: 8}
+
+
+def inflated_sig(content: bytes, name: str) -> bytes:
+    """The ``.sig`` *content* (file *name*) with a compressed body inflated.
+
+    python-flirt inflates a compressed body (feature bit 0x10, zlib) whole,
+    without a limit; this inflates it to at most :data:`MAX_SIG_INFLATED_BYTES`
+    and clears the bit, and python-flirt parses the result as it would have
+    parsed its own inflate.  Bytes python-flirt refuses as a header are returned
+    as given.  Raises :class:`SignatureFileError` for a body that does not
+    inflate or inflates past the bound.
+    """
+    if (
+        len(content) < 0x25
+        or content[:6] != b"IDASGN"
+        or content[6] not in _SIG_HEADER_EXTRA
+        or not content[0x10] & _SIG_COMPRESSED
+    ):
+        return content
+    header_size = 0x25 + _SIG_HEADER_EXTRA[content[6]] + content[0x22]
+    inflater = zlib.decompressobj()
+    try:
+        body = inflater.decompress(content[header_size:], MAX_SIG_INFLATED_BYTES + 1)
+    except zlib.error as exc:
+        raise SignatureFileError(f"{name} has a body that does not inflate") from exc
+    if len(body) > MAX_SIG_INFLATED_BYTES:
+        raise SignatureFileError(f"{name} inflates past {MAX_SIG_INFLATED_BYTES} bytes")
+    if not inflater.eof:
+        raise SignatureFileError(f"{name} has a truncated compressed body")
+    header = bytearray(content[:header_size])
+    header[0x10] &= ~_SIG_COMPRESSED & 0xFF
+    return bytes(header) + body
+
+
 def parse_signature_file(path: Path) -> list[Any]:
     """The signatures of one ``.sig`` (binary) or ``.pat`` (text) file.
 
     Raises :class:`SignatureFileError` for a file python-flirt cannot parse:
     its errors, and its panics, which pyo3 raises as a ``BaseException``
-    (``pyo3_runtime.PanicException``) that ``except Exception`` does not catch.
+    (``pyo3_runtime.PanicException``) that ``except Exception`` does not catch,
+    and a compressed body :func:`inflated_sig` refuses.
     A ``.pat`` is decoded with ``errors="replace"``, not ``"ignore"``: dropping a
     byte merges distinct names (``b"foo\xe9"`` would become the unrelated ``"foo"``).
     Raises :class:`OSError` when the file cannot be read.
     """
     content = path.read_bytes()
+    is_sig = path.suffix.lower() == ".sig"
+    if is_sig:
+        content = inflated_sig(content, path.name)
     try:
-        if path.suffix.lower() == ".sig":
+        if is_sig:
             return list(flirt.parse_sig(content))
         return list(flirt.parse_pat(content.decode("utf-8", errors="replace")))
     except _EXITS:
         raise
     except BaseException as exc:  # a python-flirt panic is a BaseException
         raise SignatureFileError(f"{path.name} is not a signature file python-flirt reads") from exc
+
+
+def compile_signatures(sigs: list[Any]) -> Any:
+    """python-flirt's matcher for *sigs*.
+
+    A signature whose pattern python-flirt parsed but cannot compile (an empty
+    one) makes ``flirt.compile`` panic; pyo3 raises that as
+    ``pyo3_runtime.PanicException``, a direct ``BaseException`` subclass whose
+    module cannot be imported, so it is matched by module and name and becomes
+    :class:`SignatureFileError`.  Anything else propagates.
+    """
+    try:
+        return flirt.compile(sigs)
+    except BaseException as exc:
+        kind = type(exc)
+        if (kind.__module__, kind.__qualname__) != ("pyo3_runtime", "PanicException"):
+            raise
+        raise SignatureFileError("the signatures do not compile into a matcher") from exc
 
 
 def _parse_sig_files(files: list[Path]) -> list[Any]:
@@ -348,13 +668,45 @@ ARCH_FAMILIES: dict[str, str] = {
 }
 
 
-def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]]]:
-    """``key -> arch`` from the ``index.json`` beside the signatures, and each base that ships one with its keys.
+def _read_sig_index(base: Path) -> dict[str, Any] | None:
+    candidate = base / "index.json"
+    if not candidate.is_file():
+        return None
+    try:
+        data = json.loads(read_json_text(candidate))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"signature index {candidate} cannot be read: {exc}") from None
+    version = data.get("schema_version") if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or type(version) is not int
+        or version != SIGNATURE_INDEX_SCHEMA_VERSION
+    ):
+        raise ConfigError(
+            f"signature index {candidate} is not schema_version "
+            f"{SIGNATURE_INDEX_SCHEMA_VERSION}; update the checkout to recondb "
+            f"{RECONDB_INDEX_RELEASE} or later"
+        )
+    if not isinstance(data.get("files"), dict):
+        raise ConfigError(f"signature index {candidate} has no object of files")
+    return data
+
+
+def _indexed_arch(meta: Any) -> str:
+    """The architecture an index entry *meta* states; ``""`` when it states none."""
+    return str(meta.get("arch", "")) if isinstance(meta, dict) else ""
+
+
+def _arch_index(
+    dirs: list[Path],
+) -> tuple[dict[str, str], dict[Path, list[str]], dict[str, str]]:
+    """``key -> arch`` from the ``index.json`` beside the signatures, each base that ships one with its keys,
+    and ``key -> sha256`` of the files its ``withdrawn`` table names.
 
     recondb publishes the architecture of every file it loads (its own
     ``tools/index_sigs.py``) in ``sigs/index.json``, keyed by the file's path
-    relative to ``sigs/`` (:func:`_sig_key`); ``""`` is an architecture it could
-    not tell, and such a file always loads.  An earlier root's entry wins.  A
+    relative to ``sigs/`` (:func:`_sig_key`); ``""`` is an architecture it does
+    not state (:func:`select_signature_files`).  An earlier root's entry wins.  A
     root without an index (a project's ``flirt_sigs/``, a user's own directory)
     has none to read.  Raises :class:`ConfigError` for an index that cannot be
     read, or whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
@@ -362,67 +714,148 @@ def _arch_index(dirs: list[Path]) -> tuple[dict[str, str], dict[Path, list[str]]
     """
     index: dict[str, str] = {}
     indexed: dict[Path, list[str]] = {}
+    withdrawn: dict[str, str] = {}
     for root in dirs:
         if not root.is_dir():
             continue
         base = _sig_base(root)
-        candidate = base / "index.json"
-        if not candidate.is_file():
+        data = _read_sig_index(base)
+        if data is None:
             continue
-        try:
-            data = json.loads(read_json_text(candidate))
-        except (OSError, ValueError) as exc:
-            raise ConfigError(f"signature index {candidate} cannot be read: {exc}") from None
-        version = data.get("schema_version") if isinstance(data, dict) else None
-        if type(version) is not int or version != SIGNATURE_INDEX_SCHEMA_VERSION:
-            raise ConfigError(
-                f"signature index {candidate} is not schema_version "
-                f"{SIGNATURE_INDEX_SCHEMA_VERSION}; update the checkout to recondb "
-                f"{RECONDB_INDEX_RELEASE} or later"
-            )
-        files = data.get("files")
-        if not isinstance(files, dict):
-            raise ConfigError(f"signature index {candidate} has no object of files")
+        files = data["files"]
         indexed[base] = list(files)
         for key, meta in files.items():
-            index.setdefault(key, str(meta.get("arch", "") if isinstance(meta, dict) else ""))
-    return index, indexed
+            index.setdefault(key, _indexed_arch(meta))
+        table = data.get("withdrawn", {})
+        for key, entry in (table if isinstance(table, dict) else {}).items():
+            if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+                withdrawn.setdefault(key, entry["sha256"])
+    return index, indexed, withdrawn
 
 
-def load_signatures_for(dirs: list[Path], arch: str = "") -> list[Any]:
-    """Load the signatures worth trying for *arch* from *dirs*.
+def signature_roots(project_root: Path) -> list[Path]:
+    """The roots every FLIRT scan of a project reads: its ``flirt_sigs/`` copies, then the recondb checkout.
 
-    The whole library is ~12 M patterns and python-flirt builds one matcher
-    for everything loaded, which does not fit in memory.  A file the index
-    lists under another architecture is skipped when *arch* is known; one it
-    lists with an unknown architecture (``""``) loads.  A root with an index is
-    not walked: the index is that checkout's list of what it ships, so a file
-    it does not list is not loaded and one it lists but the checkout lacks is
-    reported unreadable by the parse.  A file under a root
-    without an index loads unless another root's index lists its key under
-    another architecture (a project's copy of a checkout file).  Raises
-    :class:`ConfigError` for an index :func:`_arch_index` refuses.
+    `rebrew library scan-signatures`, `rebrew library identify` and `rebrew
+    binary analyze` all select from these (:func:`select_signature_files`), so
+    they answer from the same files; the project's copy of a directory and
+    stem wins over the checkout's.
     """
-    index, indexed = _arch_index(dirs)
-    entries = _sig_entries(dirs, indexed)
-    files: list[Path] = []
+    return [project_root / "flirt_sigs", _flirt_sigs_repo()]
+
+
+def select_signature_files(
+    dirs: list[Path],
+    arch: str = "",
+    *,
+    unstated: list[tuple[Path, str]] | None = None,
+) -> list[tuple[Path, str]]:
+    """``(base, key)`` of each signature file of *dirs* worth trying for *arch*; the file is ``base / key``.
+
+    A file an index lists under another architecture is skipped when *arch*
+    is known.  One it lists without an architecture (absent or ``""``) is not
+    selected, whatever *arch* is: its ``(base, key)`` goes to *unstated* when
+    given, for a caller that loads it on request and marks what it matched.
+    A root with an index is not walked: the index is that checkout's list of
+    what it ships, so a file it does not list is not selected and one it
+    lists but the checkout lacks is reported unreadable by the parse.
+
+    A file under a root without an index (a project's ``flirt_sigs/``, a
+    user's own directory) is selected unless:
+
+    - it holds exactly the bytes of a file an index withdrew, or the bytes its
+      install record (:func:`_installed_copies`) holds for a key no index lists
+      at all (a stock copy ``rebrew library init-signatures`` has not yet
+      replaced or removed): the next root's file of that stem is selected;
+    - an index lists its key under another architecture;
+    - no index lists its key and its install record states another
+      architecture, or none (then it is an unstated one, as above).  A file
+      the install record does not name is the user's own and is selected.
+
+    Raises :class:`ConfigError` for an index :func:`_arch_index` refuses or an
+    install record :func:`_installed_copies` refuses.
+    """
+    index, indexed, withdrawn = _arch_index(dirs)
+    stale: set[tuple[Path, str]] = set()
+    dropped: set[tuple[Path, str]] = set()
+    recorded: dict[str, str] = {}
+    for root in dirs:
+        if not root.is_dir() or (base := _sig_base(root)) in indexed:
+            continue
+        stale.update(
+            (base, key) for key, digest in withdrawn.items() if _stock_copy(base / key, digest)
+        )
+        for key, record in _installed_copies(base).items():
+            if key in index:
+                continue
+            if indexed and key not in withdrawn and _stock_copy(base / key, record["sha256"]):
+                dropped.add((base, key))
+            else:
+                recorded.setdefault(key, str(record.get("arch", "")))
+    if stale:
+        console.print(
+            f"Skipped {len(stale)} signature file(s) recondb withdrew; run "
+            "`rebrew library init-signatures` to replace or remove them"
+        )
+    if dropped:
+        console.print(
+            f"Skipped {len(dropped)} signature file(s) the checkout's index no longer lists; "
+            "`rebrew library init-signatures` removes them"
+        )
+    selected: list[tuple[Path, str]] = []
     other_arch = 0
-    for base, key in entries:
-        if key not in index or not arch or index[key] in ("", arch):
-            # A key no index lists is under a root without one: every key an index lists is in index.
-            files.append(base / key)
+    for base, key in _sig_entries(dirs, indexed, frozenset(stale | dropped)):
+        stated = index.get(key, recorded.get(key))
+        if stated == "":
+            if unstated is not None:
+                unstated.append((base, key))
+        elif stated is None or not arch or stated == arch:
+            selected.append((base, key))
         else:
             other_arch += 1
     if other_arch:
         console.print(
             f"Architecture {arch}: skipped {other_arch} signature file(s) that cannot match"
         )
-    if not files:
+    return selected
+
+
+def load_signatures_for(
+    dirs: list[Path],
+    arch: str = "",
+    *,
+    unstated: list[tuple[Path, str]] | None = None,
+) -> list[Any]:
+    """Parse the signatures :func:`select_signature_files` selects for *arch* from *dirs*.
+
+    The whole library is ~12 M patterns and python-flirt builds one matcher
+    for everything loaded, which does not fit in memory, hence the selection.
+    """
+    selected = select_signature_files(dirs, arch, unstated=unstated)
+    if not selected:
         console.print(
             f"No signature files in {', '.join(str(d) for d in dirs)}; {_NO_LIBRARY_HINT}."
         )
         return []
-    return _parse_sig_files(files)
+    return _parse_sig_files([base / key for base, key in selected])
+
+
+def unstated_matchers(unstated: list[tuple[Path, str]]) -> list[tuple[Any, str]]:
+    """A compiled matcher and the key of each file in *unstated*, for a scan that loads them on request.
+
+    One matcher per file, so each match names the file it rests on.
+    """
+    matchers: list[tuple[Any, str]] = []
+    for base, key in unstated:
+        sigs = _parse_sig_files([base / key])
+        if sigs:
+            matchers.append((compile_signatures(sigs), key))
+    return matchers
+
+
+def unstated_marks(source: str) -> dict[str, Any]:
+    """The members a match from the unstated-architecture file *source* carries; none for ``""``."""
+    return {"signature_file": source, "architecture_not_stated": True} if source else {}
 
 
 def _capstone_for_arch(arch: str, endian: str = "") -> tuple[int, int]:
@@ -435,10 +868,14 @@ def _capstone_for_arch(arch: str, endian: str = "") -> tuple[int, int]:
     return capstone_config_for(info)
 
 
-#: Probe stride per arch: RISC functions start on an instruction boundary
-#: (4 bytes; SH2 instructions are 2), so a 16-byte stride would miss most of
-#: them.  x86 keeps the historical 16.
+#: Probe stride per arch: a function's start alignment.  RISC functions start
+#: on an instruction boundary (4 bytes; SH2 instructions are 2).  16-bit x86
+#: compilers align a library member's segment to a byte or a word and pack
+#: its functions without padding (39 of 198 library starts in an MSC 6.0
+#: program are odd), so every byte is probed.  32- and 64-bit x86 keep 16, the
+#: section alignment of the COFF objects their libraries ship.
 _ARCH_STRIDE: dict[str, int] = {
+    "x86_16": 1,
     "mips32": 4,
     "mips64": 4,
     "arm32": 4,
@@ -532,19 +969,93 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
     return max_scan
 
 
-def _names_at_start(hits: list[Any]) -> list[str]:
-    """Distinct names the matched signatures give their first byte, in order.
+def _hit_starts(hits: list[Any]) -> list[tuple[str, ...]]:
+    """The names each matched signature gives its first byte, in the signature's order.
 
     A signature's names at other offsets (``:0064@ LeadUpVec``, a label of
     the module or a second entry point) name other addresses, not the match.
     """
-    names: dict[str, None] = {}
+    starts: list[tuple[str, ...]] = []
     for m in hits:
+        names: dict[str, None] = {}
         for n in m.names:
             label, offset = (n[0], n[2]) if isinstance(n, tuple) else (str(n), 0)
             if label and offset == 0:
                 names.setdefault(label)
-    return list(names)
+        starts.append(tuple(names))
+    return starts
+
+
+#: The name a FLIRT signature gives a function it has no name for.  It is no name: it never
+#: leads a match's names, whose first one a person and the backend read.
+FLIRT_PLACEHOLDER = "?"
+
+
+def _names_at_start(starts: list[tuple[str, ...]]) -> list[str]:
+    """Distinct names of a match's signatures (:func:`_hit_starts`): every real name in
+    sorted order, then :data:`FLIRT_PLACEHOLDER` when a signature gave it.
+
+    python-flirt returns a match's signatures in no fixed order (two runs of one matcher
+    over the same bytes listed `__allmul` and `?` both ways), so the order is made here:
+    the names, and the module the first one gives, do not change between runs or with
+    how the signature files were split into matchers.
+    """
+    names = {name for start in starts for name in start}
+    real = sorted(names - {FLIRT_PLACEHOLDER})
+    return real + ([FLIRT_PLACEHOLDER] if FLIRT_PLACEHOLDER in names else [])
+
+
+def code_regions(info: Any) -> list[tuple[int, bytes, str]]:
+    """``(va, bytes, name)`` of each region a signature scan probes, in address order.
+
+    The sections the loader marks code: PE, ELF and Mach-O flags, NE segments
+    its probe calls code.  A plain MZ image is one pseudo section, the whole
+    load module, so its code comes from
+    :func:`rebrew.formats.binary_loader.mz_code_spans`.  Without either,
+    ``.text`` or ``__text``; empty when there is none.
+    """
+    from rebrew.formats.binary_loader import mz_code_spans
+
+    if getattr(info, "format", "") == "mz":
+        text = info.sections[".text"]
+        return [
+            (
+                text.va + start,
+                info.data[text.file_offset + start : text.file_offset + end],
+                f"code 0x{text.va + start:x}..0x{text.va + end:x}",
+            )
+            for start, end in mz_code_spans(info)
+        ]
+    regions: list[tuple[int, bytes, str]] = []
+    for name, sec in info.sections.items():
+        if not getattr(sec, "is_code", False):
+            continue
+        end = min(sec.file_offset + sec.raw_size, len(info.data))
+        if end > sec.file_offset:
+            regions.append((sec.va, info.data[sec.file_offset : end], name))
+    if not regions:
+        for name in (".text", "__text"):
+            if name in info.sections:
+                sec = info.sections[name]
+                end = min(sec.file_offset + sec.raw_size, len(info.data))
+                regions.append((sec.va, info.data[sec.file_offset : end], name))
+                break
+    return sorted(regions, key=lambda region: region[0])
+
+
+def same_name_overlap(va: int, names: list[str], reported: list[tuple[int, list[str]]]) -> bool:
+    """True when a match in *reported* (address order) starts within the 32-byte lead before *va*
+    and carries one of *names*.
+
+    That is the same function seen through a sibling pattern loaded beside it (another
+    memory model's, D3-data8-059), not a second function.
+    """
+    for earlier, earlier_names in reversed(reported):
+        if va - earlier >= _MIN_MATCH_WINDOW:
+            return False
+        if earlier < va and any(name in earlier_names for name in names):
+            return True
+    return False
 
 
 def iter_match_offsets(code_size: int, *, stride: int = 16, min_window: int = 32) -> range:
@@ -564,14 +1075,23 @@ def match_text(
     arch: str = "x86_32",
     endian: str = "",
     max_ambiguous: int = _MAX_AMBIGUOUS,
+    zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
+    source: str = "",
 ) -> list[dict[str, Any]]:
     """Scan *code_data* with a compiled FLIRT *matcher*.
 
-    Returns one dict per unambiguous match: ``{"va", "size", "name"}`` where
-    *va* is ``base_va + offset``.  Broad signatures (more than
+    Returns one dict per match: ``{"va", "size", "name"}`` where *va* is
+    ``base_va + offset``.  A match of several names has an empty ``name`` and
+    lists them (:func:`_names_at_start`) as ``names``; no single name is
+    taken from it.  Broad signatures (more than
     *max_ambiguous* candidate names at one offset) are skipped so library
-    identification never guesses.  Shared by ``rebrew library scan-signatures``, ``rebrew
-    binary analyze``, and ``rebrew library identify``.
+    identification never guesses.  A hit on zero fill (an all-zero lead) is
+    skipped, and its VA goes to *zero_fill* when given; so is a match that
+    :func:`same_name_overlap` calls an earlier match's sibling, to *same_name*.
+    Each match of a *source* file (an unstated architecture) carries
+    :func:`unstated_marks`.
+    Shared by ``rebrew binary analyze`` and ``rebrew library identify``.
 
     *stride* defaults to :func:`arch_stride` for *arch* (2 for SH2, 4 for the
     other RISC arches, 16 for x86); function sizes are decoded with the same
@@ -580,24 +1100,72 @@ def match_text(
     """
     if stride is None:
         stride = arch_stride(arch)
-    matches: list[dict[str, Any]] = []
-    seen_vas: set[int] = set()
+    return matches_at(
+        offset_hits(matcher, code_data, stride=stride),
+        code_data,
+        base_va,
+        arch=arch,
+        endian=endian,
+        max_ambiguous=max_ambiguous,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        source=source,
+    )
+
+
+def offset_hits(matcher: Any, code_data: bytes, *, stride: int) -> dict[int, list[tuple[str, ...]]]:
+    """Each probed offset of *code_data* that a signature of *matcher* matches, with the
+    names each matching signature gives its first byte (:func:`_hit_starts`).  The hits
+    of several matchers over the same code merge offset by offset, and
+    :func:`matches_at` filters them as one matcher's."""
+    found: dict[int, list[tuple[str, ...]]] = {}
     for offset in iter_match_offsets(len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW):
         hits = matcher.match(code_data[offset : offset + 1024])
-        if not hits:
+        if hits:
+            found[offset] = _hit_starts(hits)
+    return found
+
+
+def matches_at(
+    found: Mapping[int, list[tuple[str, ...]]],
+    code_data: bytes,
+    base_va: int,
+    *,
+    arch: str = "x86_32",
+    endian: str = "",
+    max_ambiguous: int = _MAX_AMBIGUOUS,
+    zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
+    source: str = "",
+) -> list[dict[str, Any]]:
+    """:func:`match_text`'s matches from the hits :func:`offset_hits` found."""
+    matches: list[dict[str, Any]] = []
+    reported: list[tuple[int, list[str]]] = []
+    seen_vas: set[int] = set()
+    for offset in sorted(found):
+        va = base_va + offset
+        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
+            if zero_fill is not None:
+                zero_fill.append(va)
             continue
-        names = _names_at_start(hits)
+        names = _names_at_start(found[offset])
         if not names or len(names) > max_ambiguous:
             continue  # ambiguous — never guess
-        va = base_va + offset
         if va in seen_vas:
             continue  # overlapping stride windows can report the same VA
         seen_vas.add(va)
+        if same_name_overlap(va, names, reported):
+            if same_name is not None:
+                same_name.append(va)
+            continue
+        reported.append((va, names))
         matches.append(
             {
                 "va": va,
                 "size": find_func_size(code_data, offset, arch, endian),
-                "name": names[0],
+                "name": names[0] if len(names) == 1 else "",
+                **unstated_marks(source),
+                **({"names": names} if len(names) > 1 else {}),
             }
         )
     return matches
@@ -635,6 +1203,14 @@ def main(
         "--show-ambiguous",
         help=(f"Report ambiguous matches (offsets with >{_MAX_AMBIGUOUS} candidate names) as well"),
     ),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -660,54 +1236,46 @@ def main(
     # 2. Load FLIRT signatures: an explicit dir, else the project flirt_sigs/
     # merged with the recondb checkout (standard library sigs).
     try:
-        if sig_dir is not None:
-            sig_roots = [Path(sig_dir)]
-        else:
-            sig_roots = [cfg.root / "flirt_sigs", _flirt_sigs_repo()]
-        sigs = load_signatures_for(sig_roots, arch)
+        sig_roots = [Path(sig_dir)] if sig_dir is not None else signature_roots(cfg.root)
+        unstated: list[tuple[Path, str]] = []
+        sigs = load_signatures_for(sig_roots, arch, unstated=unstated)
     except ConfigError as exc:
         error_exit(str(exc), json_mode=json_output)
     sig_sources = [str(root) for root in sig_roots]
-    if not sigs:
+    skipped_unknown_architecture = 0 if include_unknown_architecture else len(unstated)
+    if skipped_unknown_architecture:
+        console.print(
+            f"Left out {skipped_unknown_architecture} signature file(s) whose architecture "
+            "the index does not state; --with-unknown-arch loads them"
+        )
+    if not sigs and not (include_unknown_architecture and unstated):
         error_exit("No signatures loaded", json_mode=json_output)
 
     console.print("Compiling FLIRT matching engine...")
-    matcher = flirt.compile(sigs)
+    # Each match names the matcher's source: "" for the stated set, else the file's key.
+    matchers: list[tuple[Any, str]] = []
+    try:
+        if sigs:
+            matchers.append((compile_signatures(sigs), ""))
+        if include_unknown_architecture:
+            matchers += unstated_matchers(unstated)
+    except SignatureFileError as exc:
+        error_exit(str(exc), json_mode=json_output)
 
     # 3. Extract function bytes from the binary
 
-    # Find the code section: PE/ELF/Mach-O name it .text/__text, but a 16-bit
-    # NE or MZ image has only numbered segments, and the largest one holds the
-    # code in practice (SEG1 of a NE executable; the MZ loader emits a single
-    # pseudo code section).
-    # Every executable section, not only `.text`.  Linkers with
-    # -ffunction-sections put the code in `.text.<name>` and leave `.text`
-    # itself nearly empty: U-Boot's own `.text` is 376 bytes out of 489 KB of
-    # code, so a `.text`-only scan finds 2 of its functions instead of 712.
-    # `is_code` is set by the ELF loader; formats that do not set it fall back
-    # to the single-section heuristic below.
-    regions: list[tuple[int, bytes, str]] = []
-    for sec_name, sec in info.sections.items():
-        if not getattr(sec, "is_code", False):
-            continue
-        end = min(sec.file_offset + sec.raw_size, len(info.data))
-        if end > sec.file_offset:
-            regions.append((sec.va, info.data[sec.file_offset : end], sec_name))
-    regions.sort(key=lambda region: region[0])
-
+    # Every code section, not only `.text`: linkers with -ffunction-sections
+    # leave `.text` itself nearly empty (U-Boot's is 376 bytes of 489 KB).
+    regions = code_regions(info)
     if not regions:
-        text_name = ".text" if ".text" in info.sections else "__text"
-        if text_name not in info.sections:
-            if getattr(info, "arch", "") == "x86_16" and info.sections:
-                text_name = max(info.sections, key=lambda n: info.sections[n].raw_size)
-                console.print(f"16-bit image: scanning largest segment {text_name}")
-            else:
-                error_exit("Could not find .text section", json_mode=json_output)
-        text_sec = info.sections[text_name]
-        end = min(text_sec.file_offset + text_sec.raw_size, len(info.data))
-        regions = [(text_sec.va, info.data[text_sec.file_offset : end], text_name)]
+        error_exit("Could not find .text section", json_mode=json_output)
 
     total_code = sum(len(data) for _va, data, _name in regions)
+    if getattr(info, "format", "") == "mz" and total_code < info.sections[".text"].raw_size:
+        console.print(
+            f"MZ image: scanning {total_code} of {info.sections['.text'].raw_size} load-module "
+            "bytes; the rest is not proven code"
+        )
     sig_count = len(sigs)
     if len(regions) == 1:
         console.print(
@@ -722,6 +1290,9 @@ def main(
 
     found = 0
     skipped = 0
+    skipped_zero_fill = 0
+    skipped_same_name = 0
+    reported: list[tuple[int, list[str]]] = []
     matches_list: list[dict[str, Any]] = []
     ambiguous_list: list[dict[str, Any]] = []
     stride = arch_stride(native_arch or arch)
@@ -736,18 +1307,29 @@ def main(
             "for FLIRT matching"
         )
 
-    def _check_offset(base_va: int, code_data: bytes, offset: int, *, force: bool = False) -> None:
-        """Match one code-section offset against the signature index.
+    def _check_offset(
+        matcher: Any,
+        source: str,
+        base_va: int,
+        code_data: bytes,
+        offset: int,
+        *,
+        force: bool = False,
+    ) -> None:
+        """Match one code-section offset against one matcher of *source* (``""``: the stated set).
 
         *force* bypasses the size gate — the explicit ``--va`` probe is about
         one function the user named, so a short function must not silently
         report "no match" because the scan heuristic suppressed it.
         """
-        nonlocal found, skipped
+        nonlocal found, skipped, skipped_zero_fill, skipped_same_name
         hits = matcher.match(code_data[offset : offset + 1024])
         if not hits:
             return
-        names = _names_at_start(hits)
+        if code_data[offset : offset + _ZERO_LEAD_BYTES] == _ZERO_LEAD:
+            skipped_zero_fill += 1
+            return
+        names = _names_at_start(_hit_starts(hits))
         if not names:
             return
         va = base_va + offset
@@ -777,10 +1359,17 @@ def main(
         func_size = find_func_size(code_data, offset, native_arch, native_endian)
         if not force and func_size < min_size:
             return
+        if same_name_overlap(va, names, reported):
+            skipped_same_name += 1
+            return
+        reported.append((va, names))
         if json_output:
-            matches_list.append({"va": f"0x{va:08x}", "size": func_size, "names": names})
+            matches_list.append(
+                {"va": f"0x{va:08x}", "size": func_size, "names": names, **unstated_marks(source)}
+            )
         else:
-            console.print(f"[+] 0x{va:08x} ({func_size:4d}B): {', '.join(names)}")
+            marked = f" (architecture not stated: {source})" if source else ""
+            console.print(f"[+] 0x{va:08x} ({func_size:4d}B): {', '.join(names)}{marked}")
         found += 1
 
     if va_filter:
@@ -790,7 +1379,8 @@ def main(
         for base_va, code_data, _name in regions:
             offset = va_int - base_va
             if 0 <= offset < len(code_data):
-                _check_offset(base_va, code_data, offset, force=True)
+                for matcher, source in matchers:
+                    _check_offset(matcher, source, base_va, code_data, offset, force=True)
                 break
         else:
             spans = ", ".join(
@@ -806,7 +1396,8 @@ def main(
             for offset in iter_match_offsets(
                 len(code_data), stride=stride, min_window=_MIN_MATCH_WINDOW
             ):
-                _check_offset(base_va, code_data, offset)
+                for matcher, source in matchers:
+                    _check_offset(matcher, source, base_va, code_data, offset)
 
     if json_output:
         output: dict[str, Any] = {
@@ -817,6 +1408,9 @@ def main(
             "min_size": min_size,
             "match_count": found,
             "skipped_ambiguous": skipped,
+            "skipped_zero_fill": skipped_zero_fill,
+            "skipped_same_name_overlap": skipped_same_name,
+            "skipped_unknown_architecture": skipped_unknown_architecture,
             "matches": matches_list,
             "ambiguous_matches": ambiguous_list,
         }
@@ -827,6 +1421,13 @@ def main(
         console.print(f"\nTotal matches found: {found}")
         if skipped:
             console.print(f"Skipped {skipped} ambiguous matches (>{max_ambiguous} candidate names)")
+        if skipped_zero_fill:
+            console.print(f"Skipped {skipped_zero_fill} matches on zero fill (all-zero lead bytes)")
+        if skipped_same_name:
+            console.print(
+                f"Skipped {skipped_same_name} matches of a name already matched "
+                "within the 32 bytes before them"
+            )
 
 
 def init_signatures(
@@ -838,7 +1439,7 @@ def init_signatures(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Copy the shared signatures into flirt_sigs/; keep existing project files."""
+    """Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies."""
     cfg = require_config(target=target, json_mode=json_output)
     _init_project_sigs(cfg, json_output, matched_only=matched_only)
 

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 lazy import io
 lazy from typing import Any
 
-lazy from rebrew.formats.pe_headers import pe_header
+lazy from rebrew.formats.pe_headers import pe_header, sections_at
 
 #: Cap on import name-table / descriptor slots read from one PE.
 _MAX_IMPORT_SLOTS = 65536
@@ -67,16 +67,21 @@ def parse_pe(
 
     hdr = binary.header
     opt = binary.optional_header
+    # LIEF hands names back decoded as UTF-8, which changes non-ASCII bytes; the section
+    # table's own names are byte-preserving (Latin-1).
+    table = sections_at(data, _opt + optsz, nsec)
+    if len(table) != len(binary.sections):
+        raise ValueError("PE section table disagrees with its parse")
     sections: list[_Section] = [
         _Section(
-            s.name.decode("latin1") if isinstance(s.name, bytes) else str(s.name),
+            raw.name.split("\x00", 1)[0],
             int(s.virtual_address),
             int(s.virtual_size),
             int(s.sizeof_raw_data),
             int(s.pointerto_raw_data),
             int(s.characteristics),
         )
-        for s in binary.sections
+        for raw, s in zip(table, binary.sections, strict=True)
     ]
 
     # ---- exports ----

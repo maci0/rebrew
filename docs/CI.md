@@ -6,9 +6,9 @@ when verifying a project that uses it.
 ## Package CI (this repo)
 
 [CI](../.github/workflows/ci.yml) runs lint, tests, hook parity, package
-checks, and CLI contract checks on Ubuntu 24.04. The jobs service has its
-own Go gate. Python jobs use the patch pinned in `.python-version`. The
-test job fetches full Git history and tags for release-contract tests.
+checks, and CLI contract checks on Ubuntu 24.04. Python jobs use the
+patch pinned in `.python-version`. The test job fetches full Git history
+and tags for release-contract tests.
 
 ### Dependencies and host tools
 
@@ -85,12 +85,11 @@ sibling clone and drift check. It reports drift for manual review.
 Branch protection on `main` must require every job in `ci.yml`; a rule that
 lists a subset leaves the rest advisory. GitHub names the checks after the job
 id, with the `test` matrix expanded per entry, so the required contexts are
-`jobs-service`, `lint`, `test (3.15.2)`, `pre-commit`, `package`, and
+`lint`, `test (3.15.2)`, `pre-commit`, `package`, and
 `cli-contract`.
 
 | Job | Gate |
 |-----|------|
-| `jobs-service` | Go formatting, vet, and race tests for the [jobs service](../services/jobs/README.md), using a SHA-256 verified Go release |
 | `lint` | ruff, ruff format, mypy, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |

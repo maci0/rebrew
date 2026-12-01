@@ -1,6 +1,8 @@
 """Tests for rebrew.c_syntax.parser: tree-sitter C parsing helpers."""
 
 from typing import Any, ClassVar
+lazy from pathlib import Path
+lazy from types import FrameType
 
 import pytest
 
@@ -236,6 +238,38 @@ class TestFindFunctionDefinitions:
         # The attribute is masked; the first C type begins on original line 3.
         assert find_c_function_definitions(src) == [("first", 3), ("second", 4)]
 
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            "__declspec(align((16)))__declspec(\r\nnoinline)",
+            '__declspec(deprecated("call f("))__declspec(align(16 /* ) */))',
+        ],
+    )
+    def test_nested_and_adjacent_declspecs_preserve_offsets(self, prefix: str) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        tail = " extern int next(void);\n"
+        masked_prefix = "".join(char if char in "\r\n" else " " for char in prefix)
+        assert mask_msvc_syntax(prefix + tail) == masked_prefix + tail
+        assert strip_cc(prefix + tail) == tail
+        assert find_extern_function_names(prefix + tail) == ["next"]
+
+    def test_incomplete_declspec_is_kept_for_the_parser(self) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        source = "int first(void);\n__declspec("
+        assert mask_msvc_syntax(source) == source
+        assert strip_cc(source) == source
+
+    def test_large_complete_declspec_preserves_byte_offsets(self) -> None:
+        from rebrew.c_syntax.parser import mask_msvc_syntax, strip_cc
+
+        attribute = '__declspec(deprecated("' + "x" * 100_000 + '"))'
+        declaration = " int current(void);"
+        source = attribute + declaration
+        assert mask_msvc_syntax(source) == " " * len(attribute) + declaration
+        assert strip_cc(source) == declaration
+
 
 class TestFindExternFunctionNames:
     def test_large_function_body_leaves_extern_work_bounded(self) -> None:
@@ -274,6 +308,15 @@ class TestFindExternFunctionNames:
 
     def test_no_externs(self) -> None:
         assert find_extern_function_names("int local(void) { return 0; }") == []
+
+
+def test_msvc_symbol_uses_the_actual_calling_convention() -> None:
+    from rebrew.metadata.bindings import derive_c_symbol
+
+    attr = '__declspec(deprecated("use f() and remove __stdcall"))'
+    assert derive_c_symbol("f", f"{attr} int f(void)") == "_f"
+    prototype = "int __stdcall f(std::vector<std::pair<int, int>> *items)"
+    assert derive_c_symbol("f", prototype) == "_f@4"
 
 
 class TestFindExternVariables:
@@ -965,3 +1008,194 @@ def test_variable_inventory_reuses_walk_but_isolates_results(
     assert [v.name for v in find_extern_variables(source)] == ["cache_inventory_external"]
     changed = source.replace("cache_inventory_global", "changed_global")
     assert find_extern_variables(changed, include_definitions=True)[0].name == "changed_global"
+
+
+def test_an_unclosed_asm_block_is_skipped_and_a_later_closed_one_is_masked() -> None:
+    import rebrew.c_syntax.parser as parser
+
+    source = "int f(void) {\n__asm {\n__asm { nop }\nreturn 0;\n"
+    masked = parser.mask_msvc_syntax(source)
+    assert len(masked) == len(source)
+    assert "nop" not in masked
+    assert "return 0;" in masked
+
+
+@pytest.mark.parametrize(
+    ("scan", "expected"),
+    [("msvc_asm_spans", []), ("find_variable_roles", (set(), set(), {"f"}))],
+)
+def test_unclosed_asm_blocks_cost_linear_work(scan: str, expected: object) -> None:
+    """k unclosed ``__asm {`` lines make about k steps, not a scan to the end per block.
+
+    Both the masking and the variable-scope walk match an ``__asm {`` to its ``}``. Python line
+    events inside the parser module count the work, so the bound does not depend on the host's
+    speed.
+    """
+    import sys
+
+    import rebrew.c_syntax.parser as parser
+
+    lines = 400
+    source = "int f(void) {\n" + "__asm {\n" * lines
+    events = [0]
+
+    def tracer(frame: FrameType, event: str, _arg: object) -> Any:
+        if frame.f_code.co_filename != parser.__file__:
+            return None
+        if event == "line":
+            events[0] += 1
+        return tracer
+
+    previous = sys.gettrace()
+    sys.settrace(tracer)
+    try:
+        found = getattr(parser, scan)(source)
+    finally:
+        sys.settrace(previous)
+    assert found == expected
+    # Measured 46 (masking) and 72 (roles) per line at 400 to 1,600 lines; ~2,460 before the fix.
+    assert events[0] <= 100 * lines
+
+
+def test_rewrite_casts_finds_a_cast_beside_a_long_expression() -> None:
+    """A 2,000-term sum is a tree 2,000 levels deep; a per-level walk raised RecursionError."""
+    from rebrew.c_syntax.cast_rewrite import rewrite_casts
+
+    terms = " + ".join(f"z{k}" for k in range(2000))
+    source = "".join(f"extern int z{k};\n" for k in range(2000)) + (
+        f"int f(void) {{ int *p = (int *)0x1000; return *p + {terms}; }}\n"
+    )
+    text, rows = rewrite_casts(source, {"f": {0x1000: "&g_table"}}, set())
+    assert "(int *)&g_table" in text
+    assert [row["count"] for row in rows] == [1]
+
+
+#: Levels of nesting that passed Python's recursion limit in a per-level tree walk.
+_DEEP = 2000
+_DEEP_INIT = "int x = " + "(" * _DEEP + "1" + ")" * _DEEP + ";\n"
+#: A decompiled function the known-names pass rewrites (a0 is a command_s), with a deep expression.
+_DEEP_FUNCTION = (
+    "unsigned int named_sample(void *a0)\n{\n  int v = "
+    + "(" * _DEEP
+    + "1"
+    + ")" * _DEEP
+    + ";\n  return ((unsigned int *)a0)[4];\n}\n"
+)
+
+
+def _deep_entry(name: str, tmp_path: Path) -> object:
+    """Run the named C-tree entry point on a 2,000-deep input; its result."""
+    from rebrew.c_syntax.name_decomp import apply_known_names
+    from rebrew.c_syntax.parser import iter_function_name_and_proto, protected_spans
+    from rebrew.c_syntax.signature_parser import (
+        extract_function_prototypes,
+        extract_function_signatures,
+    )
+    from rebrew.c_syntax.types import parse_structs, rewrite_param_type
+    from rebrew.source.layout import source_layout
+
+    source = tmp_path / "deep.c"
+    function = "int f(void) { return 0; }\n"
+    match name:
+        case "protected_spans":
+            return protected_spans(_DEEP_INIT)
+        case "iter_function_name_and_proto":
+            return [n for n, _p in iter_function_name_and_proto(_DEEP_INIT + function)]
+        case "find_c_function_definitions":
+            return find_c_function_definitions(_DEEP_INIT + function)
+        case "find_extern_variables":
+            return [v.name for v in find_extern_variables(_DEEP_INIT + "extern int y;\n")]
+        case "type_from_declaration":
+            return type_from_declaration("int " + "*" * _DEEP + "p", "p")
+        case "parse_structs":
+            return parse_structs("struct S { int " + "*" * _DEEP + "p; };\n")["S"].size
+        case "rewrite_param_type":
+            rewritten = rewrite_param_type(
+                _DEEP_INIT + "int f(int a) { return a; }\n", "f", 0, "long"
+            )
+            return rewritten is not None and "int f(long a)" in rewritten
+        case "extract_function_signatures":
+            source.write_text(_DEEP_INIT + function, encoding="utf-8")
+            return [n for n, _sig in extract_function_signatures(source)]
+        case "function_pointer_parameter":
+            source.write_text("void f(int (" + "*" * _DEEP + "fp)(void)) { }\n", encoding="utf-8")
+            return [n for n, _sig in extract_function_signatures(source)]
+        case "extract_function_prototypes":
+            source.write_text("int " + "*" * _DEEP + "f(void);\n", encoding="utf-8")
+            return len(list(extract_function_prototypes(source)))
+        case "apply_known_names":
+            definitions = {
+                "command_s": "typedef struct command_s { char gap[16]; int named; } command_s;"
+            }
+            return (
+                "a0->named" in apply_known_names(_DEEP_FUNCTION, definitions, pointer_width=8).code
+            )
+        case "source_layout":
+            text = "#if A\n" * _DEEP + function + "#endif\n" * _DEEP
+            return [s.kind for s in source_layout(text)[1] if s.kind == "function"]
+    raise AssertionError(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("protected_spans", []),
+        ("iter_function_name_and_proto", ["f"]),
+        ("find_c_function_definitions", [("f", 2)]),
+        ("find_extern_variables", ["y"]),
+        ("type_from_declaration", "int " + "*" * _DEEP),
+        ("parse_structs", 4),
+        ("rewrite_param_type", True),
+        ("extract_function_signatures", ["f"]),
+        ("function_pointer_parameter", ["f"]),
+        ("extract_function_prototypes", 1),
+        ("apply_known_names", True),
+        ("source_layout", ["function"]),
+    ],
+)
+def test_a_tree_2000_levels_deep_is_walked(name: str, expected: object, tmp_path: Path) -> None:
+    """Each walk over a C tree kept one Python frame per level and raised RecursionError here."""
+    assert _deep_entry(name, tmp_path) == expected
+
+
+def test_nested_sizeof_array_bounds_fold_to_a_cap() -> None:
+    """Each ``sizeof(int[...])`` re-entered the array shape; 2,000 of them raised RecursionError."""
+    from rebrew.c_syntax.parser import array_type_shape
+
+    def nested(depth: int) -> str:
+        bound = "1"
+        for _ in range(depth):
+            bound = f"sizeof(int[{bound}])"
+        return f"int[{bound}]"
+
+    assert array_type_shape(nested(10)) == ("int", (4**10,))
+    # Past the cap the bound is unknown and stays its text, as an over-large value does.
+    base, (bound,) = array_type_shape(nested(2000))
+    assert base == "int"
+    assert isinstance(bound, str)
+
+
+@pytest.mark.parametrize("blocks", [100, 200, 400, 800])
+def test_brace_split_conditionals_parse_a_bounded_number_of_variants(
+    blocks: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each block whose opening line differs between #ifdef branches was its own whole-source parse."""
+    import rebrew.c_syntax.parser as parser
+
+    source = "".join(
+        f"#ifdef A\nvoid f{k}(void) {{\n#else\nvoid f{k}(int x) {{\n#endif\n    return;\n}}\n"
+        for k in range(blocks)
+    )
+    parses = [0]
+    real_parse = parser.parse_c_source
+
+    def counted(text: Any) -> Any:
+        parses[0] += 1
+        return real_parse(text)
+
+    monkeypatch.setattr(parser, "parse_c_source", counted)
+    found = parser.find_c_function_definitions(source)
+    # Each block defines f<k> twice: the #ifdef prototype on its line 2, the #else one on line 4.
+    expected = {(f"f{k}", 7 * k + line) for k in range(blocks) for line in (2, 4)}
+    assert set(found) == expected
+    assert parses[0] <= 8

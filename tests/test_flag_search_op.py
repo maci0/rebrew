@@ -16,6 +16,8 @@ from rebrew import ops
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 
 def test_flag_search_snapshot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     root = tmp_path / "live"

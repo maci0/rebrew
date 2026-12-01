@@ -48,11 +48,12 @@ _KEPT_IDENT_RE = re.compile(r"[A-Za-z0-9]")
 #: one-or-more-word type name (``unsigned char``, ``struct my_type``), then
 #: ``const``/``volatile`` qualifiers and pointer stars, each optionally
 #: qualified.  Ghidra's ``dataType`` comes from the analysed program's type
-#: manager, so anything outside this grammar is dropped rather than compiled.
+#: manager, so anything outside this grammar is dropped rather than compiled.  One star per
+#: repetition: ``\*+`` inside the repeated group split a run of stars every way.
 _C_TYPE_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)*"
     r"(?:\s+(?:const|volatile))*"
-    r"(?:\s*\*+(?:\s+(?:const|volatile))*)*"
+    r"(?:\s*\*(?:\s+(?:const|volatile))*)*"
 )
 
 #: An array dimension: a decimal or ``0x`` integer, nothing else.

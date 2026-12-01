@@ -30,7 +30,9 @@ def _unpack(tmp_path: Path, data: bytes) -> Path:
     archive.write_bytes(data)
     into = tmp_path / "into"
     into.mkdir()
-    return unpack_project_archive(archive, into)
+    root, skipped = unpack_project_archive(archive, into)
+    assert skipped == 0
+    return root
 
 
 class TestFormats:
@@ -48,6 +50,48 @@ class TestFormats:
         root = _unpack(tmp_path, _tar({**_PROJECT, **files}, "w:gz"))
         for name, data in files.items():
             assert (root / name).read_bytes() == data
+
+    def test_engine_state_is_counted_and_not_written(self, tmp_path: Path) -> None:
+        archive = tmp_path / "upload"
+        archive.write_bytes(
+            _tar({**_PROJECT, ".rebrew/verify_cache.toml": b"x", "src/.rebrew/y.json": b"y"})
+        )
+        into = tmp_path / "into"
+        into.mkdir()
+        root, skipped = unpack_project_archive(archive, into)
+        assert skipped == 2
+        assert sorted(p.relative_to(root).as_posix() for p in root.rglob("*")) == [
+            "rebrew-project.toml",
+            "src",
+            "src/a.c",
+        ]
+
+    @pytest.mark.parametrize("mode", ["w", "w:gz"])
+    def test_large_engine_state_is_skipped_not_refused(self, tmp_path: Path, mode: str) -> None:
+        """A tar member under .rebrew larger than the header allowance (a compile cache) is
+        read past, not refused as an oversized header."""
+        archive = tmp_path / "upload"
+        cache = bytes(range(256)) * ((200 << 10) // 256)
+        archive.write_bytes(_tar({".rebrew/compile_cache.bin": cache, **_PROJECT}, mode))
+        into = tmp_path / "into"
+        into.mkdir()
+        root, skipped = unpack_project_archive(archive, into)
+        assert skipped == 1
+        assert (root / "src" / "a.c").read_bytes() == b"int a;\n"
+        assert not (root / ".rebrew").exists()
+
+    def test_skipped_engine_state_counts_toward_the_byte_bound(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.project_archive as project_archive
+
+        monkeypatch.setattr(project_archive, "ARCHIVE_MAX_BYTES", 100 << 10)
+        archive = tmp_path / "upload"
+        archive.write_bytes(_tar({".rebrew/cache.bin": b"x" * (200 << 10), **_PROJECT}, "w:gz"))
+        into = tmp_path / "into"
+        into.mkdir()
+        with pytest.raises(ProjectArchiveError, match="unpacks to more than"):
+            unpack_project_archive(archive, into)
 
     def test_zip_unpacks(self, tmp_path: Path) -> None:
         buffer = io.BytesIO()

@@ -30,6 +30,7 @@ from rebrew.ops.requests import (
     CoverageReportRequest,
     DataListRequest,
     ReportRequest,
+    SnapshotMutationRequest,
 )
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
@@ -268,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "d14a7f3688a4234dc0d313f5e91c629a6ab2c8ffd4f875221552d603b3e41858"
+DISPATCH_SCHEMA_SHA256 = "5094fcb70becdad687b04dc5f137c4463454013fffb50e6f90f5f945130b2da0"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -309,6 +310,11 @@ DISPATCH_PROGRESS_FD_ENV = "RELUMEA_DISPATCH_PROGRESS_FD"
 #: Default of ``--max-download``: the largest binary a ``url`` may name.
 #: It matches the backend's default upload cap (``max_upload_bytes``).
 DEFAULT_MAX_DOWNLOAD_BYTES = 256 << 20
+#: Default of ``--max-jobs``: the parallel jobs and concurrent remote compiles
+#: one call may use, whatever its project's ``[project] jobs`` and
+#: ``[compiler] recompile_concurrency`` ask for.  It is ``rebrew``'s own
+#: default for ``jobs``.
+DEFAULT_WORKER_MAX_JOBS = 4
 
 #: Seconds a ``url`` download may stall connecting or between reads.
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -327,8 +333,17 @@ DNS_SLOTS = threading.BoundedSemaphore(DNS_RESOLUTION_LIMIT)
 #: Bytes read per chunk of a ``url`` download.
 DOWNLOAD_CHUNK_BYTES = 1 << 20
 
-#: Directory under the workspace that holds ``url`` downloads while a call runs.
+#: Directory under the workspace that holds a call's stage directories and ``url``
+#: downloads while it runs.
 SCRATCH_DIR = ".scratch"
+#: Prefix of the directory under :data:`SCRATCH_DIR` that the supervisor makes for one
+#: supervised call and removes when its child has ended.
+CALL_DIR_PREFIX = "call-"
+#: Directories under a project or snapshot root that hold the engine's own state
+#: (caches, ledgers, run logs, source backups).  A retained manifest naming a path in
+#: one is refused, a retained proposal returns none, and an imported archive's entries
+#: in one are not extracted.  The dispatch schema publishes it as ``engine_state_dirs``.
+ENGINE_STATE_DIRS = frozenset({".rebrew"})
 
 #: Detail characters kept from a rebrew refusal.
 DETAIL_MAX_CHARS = 400
@@ -417,6 +432,10 @@ CALLER_GONE = "caller-gone"
 #: The call outlived its op's deadline (``Op.timeout_seconds``) or the seconds
 #: its caller named in :data:`TIMEOUT_HEADER`.
 DEADLINE_EXCEEDED = "deadline-exceeded"
+#: A supervised call ended by one of its op's ceilings (CPU time, address space) or by a
+#: signal (422): the input needs more than the op allows. The detail names the ceiling; the
+#: same input meets it again, so it is not retryable.
+RESOURCE_LIMIT = "resource-limit"
 #: A remote compile of a source whose project headers cannot ship (relumea ADR 0010, decision 4).
 REMOTE_HEADERS = "remote-compile-headers"
 #: A supplied ``rebrew-project.toml`` rebrew cannot read (400); the detail
@@ -453,6 +472,10 @@ CANDIDATE_ADDRESS_COMMENT = "candidate-address-comment"
 #: A candidate naming its function as another function of the target is named (409):
 #: the detail names both functions.
 CANDIDATE_NAME_TAKEN = "candidate-name-taken"
+
+
+class DecompmeContextChanged(RebrewError):
+    """The decomp.me child refused a context that differed from the preview."""
 
 
 class OpsError(RebrewError):
@@ -643,6 +666,8 @@ MAX_REPORT_BYTES = 64 * 1024 * 1024
 UNSUPPORTED_BINARY_FORMAT = "unsupported-binary-format"
 #: A ``.sig`` or ``.pat`` file the caller supplied that python-flirt cannot parse (422).
 MALFORMED_SIGNATURES = "malformed-signatures"
+#: The context changed between the preview and an attempted decomp.me upload.
+DECOMPME_CONTEXT_CHANGED = "decompme-context-changed"
 #: A project archive the worker will not import: an unsafe or oversized entry, no matching
 #: target binary, or a setting that would run something.  The caller's to fix.
 PROJECT_IMPORT_REFUSED = "project-import-refused"
@@ -661,6 +686,7 @@ METHOD_NOT_ALLOWED = "method-not-allowed"
 #: ``invalid-request`` takes the statuses the HTTP server answers a malformed
 #: request with (``BaseHTTPRequestHandler.send_error``) besides 400.
 PROBLEMS: dict[str, tuple[int, ...]] = {
+    DECOMPME_CONTEXT_CHANGED: (409,),
     INVALID_REQUEST: (400, 411, 413, 414, 415, 431, 501, 505),
     UNKNOWN_OP: (404,),
     METHOD_NOT_ALLOWED: (405,),
@@ -671,6 +697,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     WORKER_BUSY: (503,),
     CALLER_GONE: (499,),
     DEADLINE_EXCEEDED: (504,),
+    RESOURCE_LIMIT: (422,),
     REMOTE_HEADERS: (422,),
     INVALID_PROJECT_CONFIG: (400,),
     COMPILE_NOT_RUN: (503,),
@@ -711,7 +738,9 @@ DISPATCH_PROBLEMS = frozenset(
 )
 
 _RETAINED_PROBLEMS = frozenset({INVALID_PROJECT_CONFIG, READSET_TOO_LARGE})
-_COMPILE_PROBLEMS = frozenset({COMPILER_NOT_OFFERED, READSET_TOO_LARGE, REMOTE_HEADERS})
+_COMPILE_PROBLEMS = frozenset(
+    {COMPILER_NOT_OFFERED, READSET_TOO_LARGE, REMOTE_HEADERS, RESOURCE_LIMIT}
+)
 _CANDIDATE_PROBLEMS = _COMPILE_PROBLEMS | {
     CANDIDATE_ADDRESS_COMMENT,
     CANDIDATE_NAME_TAKEN,
@@ -731,21 +760,28 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.build": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_target": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.retained_source_operation": _COMPILE_PROBLEMS
-    | {INVALID_PROJECT_CONFIG, CANDIDATE_NAME_TAKEN},
+    | {INVALID_PROJECT_CONFIG, CANDIDATE_NAME_TAKEN, DECOMPME_CONTEXT_CHANGED},
     "rebrew.flag_search": _COMPILE_PROBLEMS,
     "rebrew.coverage_report": _COVERAGE_PROBLEMS,
     "rebrew.report": _COVERAGE_PROBLEMS | {REPORT_OUTPUT_INVALID},
     "rebrew.data_list": _COVERAGE_PROBLEMS | {COMPILER_NOT_OFFERED},
     "rebrew.data_set": frozenset({COMPILER_NOT_OFFERED}),
-    "rebrew.reference_flirt": frozenset({COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES}),
+    "rebrew.reference_flirt": frozenset(
+        {COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES, RESOURCE_LIMIT}
+    ),
     "rebrew.decompile": _DECOMPILE_PROBLEMS,
     "rebrew.decompile_snapshot": _DECOMPILE_PROBLEMS,
     "rebrew.structs": _DECOMPILE_PROBLEMS,
-    "rebrew.import_archive": _RETAINED_PROBLEMS | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED},
+    "rebrew.import_archive": _RETAINED_PROBLEMS
+    | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED, RESOURCE_LIMIT},
     "rebrew.project_targets": _RETAINED_PROBLEMS,
     "rebrew.metadata_carry": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_describe": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_diff": frozenset({READSET_TOO_LARGE}),
+    "rebrew.skeleton": frozenset({RESOURCE_LIMIT}),
+    "rebrew.identify_library": frozenset({RESOURCE_LIMIT}),
+    "rebrew.rename_identifier": frozenset({RESOURCE_LIMIT}),
+    "rebrew.call_references": frozenset({RESOURCE_LIMIT}),
 }
 
 
@@ -984,6 +1020,11 @@ class Cancellation:
             if self._deadline is None or deadline < self._deadline[0]:
                 self._deadline = (deadline, detail)
 
+    def deadline(self) -> tuple[float, str] | None:
+        """The call's deadline in ``time.monotonic()`` seconds and its refusal detail, if any."""
+        with self._lock:
+            return self._deadline
+
     def remaining(self) -> float | None:
         """Seconds left before the call's deadline, or ``None`` without one."""
         with self._lock:
@@ -1029,12 +1070,33 @@ def check_cancelled() -> None:
         cancellation.check()
 
 
+#: The ops that may compile through recompile. Their requests take attribution,
+#: and their replies and refusals carry remote compile totals.
+COMPILING_OPS = frozenset(
+    {
+        "rebrew.verify_function",
+        "rebrew.apply_candidate",
+        "rebrew.verify_target",
+        "rebrew.build",
+        "rebrew.flag_search",
+        "rebrew.retained_source_operation",
+    }
+)
+
+
 def error_body(
-    code: str, detail: str, status: int, remote_compile: dict[str, int] | None = None
+    code: str,
+    detail: str,
+    status: int,
+    remote_compile: dict[str, int] | None = None,
+    *,
+    op: str | None = None,
 ) -> bytes:
-    """The refusal reply both transports write; a compiling op's carries its ``remote_compile``."""
+    """Build a refusal, with explicit zero totals for a compiling op refused without any calls."""
     from rebrew.utils import strip_bidi_format
 
+    if remote_compile is None and op in COMPILING_OPS:
+        remote_compile = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
     return msgspec.json.encode(
         {
             "error": code,
@@ -1072,7 +1134,8 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
 
     A path under one of *roots* (a project, the workspace, the filestore) is
     named relative to it, a scratch directory under ``.scratch`` dropped (it
-    is the private copy of a snapshot); any other absolute path is its file
+    is the private copy of a snapshot), and a supervised call's own directory
+    above it; any other absolute path is its file
     name.
     """
     known = sorted({str(root) for root in roots}, key=len, reverse=True)
@@ -1082,8 +1145,11 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
         for root in known:
             if path.startswith(f"{root}/"):
                 relative = path[len(root) + 1 :]
-                if relative.startswith(f"{SCRATCH_DIR}/"):
-                    relative = relative.split("/", 2)[2] if relative.count("/") >= 2 else ""
+                parts = relative.split("/")
+                if len(parts) > 1 and parts[0] == SCRATCH_DIR:
+                    # Drop the stage directory, and before it a supervised call's own.
+                    drop = 3 if parts[1].startswith(CALL_DIR_PREFIX) else 2
+                    relative = "/".join(parts[drop:])
                 return relative or "."
             if path == root:
                 return "."
@@ -1137,17 +1203,98 @@ def failure_detail(config: WorkerConfig, name: str, exc: BaseException) -> str:
 # Worker configuration
 # ---------------------------------------------------------------------------
 
+#: Most ``call_references`` answers a worker keeps, and most bytes they hold together as
+#: JSON (provisional until RFC 001 stage (d) measures them).
+CALL_SCANS_MAX_ENTRIES = 8
+CALL_SCANS_MAX_BYTES = 64 << 20
+
+#: A :class:`CallScans` key: the project root and the SHA-256 of its binary's bytes.
+type CallScanKey = tuple[str, str]
+
+
+class CallScans:
+    """A worker's ``call_references`` answers, least recently used first.
+
+    Keyed by :data:`CallScanKey`, so no project's call reads or warms another
+    project's entry, nor learns from a fast answer that another project on the
+    worker holds the same binary.  An answer is held as its JSON encoding and decoded
+    for each call that reads it, so *max_bytes* bounds what is held, with
+    *max_entries*; an answer larger than *max_bytes* is answered and not kept.  One
+    scan per key runs at a time: a concurrent call waits for it.
+    """
+
+    def __init__(self, max_entries: int, max_bytes: int) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._lock = threading.Lock()
+        self._entries: dict[CallScanKey, bytes] = {}
+        self._bytes = 0
+        self._scanning: dict[CallScanKey, threading.Event] = {}
+
+    def answer(
+        self, key: CallScanKey, scan: Callable[[], tuple[Mapping[str, Any], bool]]
+    ) -> Mapping[str, Any]:
+        """The kept answer for *key*, else *scan*'s, kept when *scan* says it may be."""
+        event = threading.Event()
+        while True:
+            with self._lock:
+                kept = self._entries.pop(key, None)
+                if kept is not None:
+                    self._entries[key] = kept
+                scanning = self._scanning.setdefault(key, event) if kept is None else event
+            if kept is not None:
+                cached: Mapping[str, Any] = msgspec.json.decode(kept)
+                return cached
+            if scanning is event:
+                break
+            # The scan in flight publishes its answer or fails; either way look again.
+            scanning.wait()
+        try:
+            answer, keep = scan()
+            if keep:
+                self._keep(key, answer)
+            return answer
+        finally:
+            with self._lock:
+                del self._scanning[key]
+            event.set()
+
+    def _keep(self, key: CallScanKey, answer: Mapping[str, Any]) -> None:
+        encoded = msgspec.json.encode(answer)
+        if len(encoded) > self._max_bytes:
+            return
+        with self._lock:
+            self._entries[key] = encoded
+            self._bytes += len(encoded)
+            while len(self._entries) > self._max_entries or self._bytes > self._max_bytes:
+                self._bytes -= len(self._entries.pop(next(iter(self._entries))))
+
+    def clear(self) -> None:
+        """Release every kept answer (the worker is stopping)."""
+        with self._lock:
+            self._entries.clear()
+            self._bytes = 0
+
 
 @dataclass(frozen=True)
 class WorkerConfig:
     """Where the worker reads stored binaries and writes projects and reports.
 
     ``max_download_bytes`` bounds a binary fetched from a request ``url``.
+    ``max_jobs`` clamps the parallel jobs and concurrent remote compiles a
+    project's configuration asks for, in process and in child commands.
+    ``scratch`` is where a call stages; the supervisor sets it to a supervised
+    call's own directory.  ``call_scans`` is the worker's ``call_references``
+    cache, made and released with the server; without one every call scans, and a
+    supervised child never gets one.
     """
 
     filestore: Path | None = None
     workspace: Path | None = None
     max_download_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES
+    max_jobs: int = DEFAULT_WORKER_MAX_JOBS
+    scratch: Path | None = None
+    call_scans: CallScans | None = None
 
     def require_filestore(self) -> Path:
         if self.filestore is None:
@@ -1158,6 +1305,10 @@ class WorkerConfig:
         if self.workspace is None:
             raise OpsError("the rebrew worker has no workspace configured (--workspace)")
         return self.workspace
+
+    def scratch_dir(self) -> Path:
+        """Where a call stages: ``scratch``, else ``<workspace>/.scratch``."""
+        return self.scratch if self.scratch is not None else self.require_workspace() / SCRATCH_DIR
 
 
 def existing_dir(value: Path | None, flag: str) -> Path | None:
@@ -1285,6 +1436,8 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
     _check_unknown_fields(cls, raw, where)
     if cls is AnalyseRequest and raw.get("project_id") == "":
         raise invalid_request(f"{where}.project_id must not be empty")
+    if cls is SnapshotMutationRequest:
+        _check_decompme_context(raw)
     _check_json_value(raw, where)
     try:
         return msgspec.convert(raw, cls, strict=True)
@@ -1297,6 +1450,23 @@ def parse_request[T](cls: type[T], raw: Any, where: str = "request") -> T:
         raise invalid_request(f"{where}: {msg}") from None
     except ValueError as exc:  # a type that checks its own values (Attribution)
         raise invalid_request(f"{where}: {exc}") from None
+
+
+def _check_decompme_context(raw: dict[str, Any]) -> None:
+    """Require consent for the exact nonempty context a retained upload would send."""
+    if raw.get("operation") != "decompme":
+        if {"context_mode", "context_sha256"} & raw.keys():
+            raise invalid_request("context_mode and context_sha256 apply only to decompme")
+        return
+    mode = raw.get("context_mode")
+    if mode not in ("none", "project"):
+        raise invalid_request("decompme requires context_mode to be none or project")
+    if mode == "project" and raw.get("dry_run") is not True:
+        digest = raw.get("context_sha256")
+        if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+            raise invalid_request("a project-context upload requires a 64-digit context_sha256")
+    elif "context_sha256" in raw:
+        raise invalid_request("context_sha256 applies only to project-context uploads")
 
 
 APPLY_METADATA_FILE = "rebrew-functions.toml"

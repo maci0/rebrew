@@ -735,9 +735,18 @@ class TestCheckGhidraSync:
         cfg = self._cfg(tmp_path, ghidra_backend="cli")
         assert cb.resolve_ghidra_cli(cfg) is None
 
-    def test_cli_backend_binary_in_tools(self, tmp_path: Path) -> None:
+    def _no_ghidra_cli_on_path(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The lookup reads PATH first; a host's own ghidra-cli must not answer for tools/."""
+        empty = tmp_path / "empty-path"
+        empty.mkdir()
+        monkeypatch.setenv("PATH", str(empty))
+
+    def test_cli_backend_binary_in_tools(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.doctor import check_ghidra_sync
 
+        self._no_ghidra_cli_on_path(tmp_path, monkeypatch)
         tools_bin = tmp_path / "tools"
         tools_bin.mkdir()
         bin_file = tools_bin / "ghidra-cli"
@@ -746,11 +755,14 @@ class TestCheckGhidraSync:
         cfg = self._cfg(tmp_path, ghidra_backend="cli")
         result = check_ghidra_sync(cfg)  # type: ignore[arg-type]
         assert result.status == OK
-        assert "ghidra-cli" in result.message
+        assert str(bin_file) in result.message
 
-    def test_cli_backend_non_executable_tools_warns(self, tmp_path: Path) -> None:
+    def test_cli_backend_non_executable_tools_warns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from rebrew.doctor import check_ghidra_sync
 
+        self._no_ghidra_cli_on_path(tmp_path, monkeypatch)
         tools_bin = tmp_path / "tools"
         tools_bin.mkdir()
         (tools_bin / "ghidra-cli").write_bytes(b"not executable")  # no chmod
@@ -1147,12 +1159,15 @@ class TestCheckBinsyncState:
         state = tmp_path / "state"
         state.mkdir()
         exists = Path.exists
+
+        def git(argv: list[str], **_kwargs: object) -> SimpleNamespace:
+            # The state directory's config lists no keys and has no info/attributes.
+            stdout = timestamp if "log" in argv else ""
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
         with (
             patch.object(Path, "exists", lambda p: p == state / ".git" or exists(p)),
-            patch(
-                "rebrew.binsync.git.run_process_group",
-                return_value=SimpleNamespace(returncode=0, stdout=timestamp, stderr=""),
-            ) as run,
+            patch("rebrew.binsync.git.run_process_group", side_effect=git) as run,
         ):
             result = self._check(tmp_path, binsync_state_dir=str(state))
         assert run.call_args.args[0] == git_argv(state, "log", "-1", "--format=%ct")

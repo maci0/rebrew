@@ -24,6 +24,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import override
+lazy import itertools
 lazy import struct
 lazy from pathlib import Path
 
@@ -37,6 +38,8 @@ NE_MAGIC = b"NE"
 # Segment flags (OS/2 NE spec, as in wine's winbase16.h): ALLOCATED 0x0002,
 # LOADED 0x0004, ITERATED 0x0008.  Iterated data has no on-disk raw form.
 SEG_ITERATED = 0x0008
+#: Segment type bit: set for a data segment, clear for code.
+SEG_DATA = 0x0001
 
 
 @dataclass
@@ -71,7 +74,7 @@ class NeSegment:
     length: int  # length of the segment data on disk
     flags: int
     min_allocation: int
-    is_code: bool = False  # set by load_ne_binary via a content probe
+    is_code: bool = False  # set by load_ne_binary from the DATA flag
     on_disk: bool = True  # sector offset 0 == "not present in the file" (zero-filled)
 
     @property
@@ -108,6 +111,11 @@ PROBE_DECODE_INSTRUCTIONS = 24
 #: hours.  A candidate is charged the bytes it decoded: real code hits its
 #: epilog in a few dozen bytes, so a genuine function set never reaches it.
 SWEEP_DECODE_BUDGET = 1 << 20
+#: Bytes the sweep may decode per byte of a segment, below :data:`SWEEP_DECODE_BUDGET`: without it a
+#: file of many short ret-free segments decodes each one's length squared.  Unbudgeted, the 428 code
+#: segments of the real NE programs on hand (MSVC 1.52 tools, fixtures) decode at most 7.34x their
+#: length (DISPTEST.EXE SEG59), most under 2x.
+SWEEP_DECODE_PER_BYTE = 16
 
 
 def _looks_like_name_string(data: bytes, off: int) -> bool:
@@ -318,7 +326,7 @@ def ne_entry_seeds(data: bytes, header: NeHeader) -> set[tuple[int, int]]:
 def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
     """Linear-sweep function discovery over an NE binary's code segments.
 
-    Scans each code segment (as classified by :func:`probe_is_code`) for
+    Scans each code segment (DATA flag clear in the segment table) for
     prologs (``push bp`` / ``enter``) and walks the instruction stream to the
     next ``ret``/``retf`` to size each function.  Handles both Borland
     segments (``[index\\x00][name-string][content]``) and MSVC 16-bit
@@ -366,23 +374,22 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
         # Disassemble from each candidate; the function ends at the first
         # ret/retf that terminates a balanced run (bounded to segment end
         # and to the segment's decode budget).
-        budget = SWEEP_DECODE_BUDGET
+        budget = min(SWEEP_DECODE_BUDGET, SWEEP_DECODE_PER_BYTE * len(raw))
         warned = False
-        for start in sorted(candidates):
-            # A seeded entry is decoded whatever the budget says: it is a known function start, and the
-            # sweep budget exists to bound the guessed prologs.
-            seeded = seg.base_va + start in seeded_vas
-            if budget <= 0 and not seeded:
+        # Seeded entries are known function starts: they are decoded first and charged like the
+        # guessed prologs, since the file sets how many there are.
+        for start in sorted(candidates, key=lambda off: (seg.base_va + off not in seeded_vas, off)):
+            if budget <= 0:
                 if not warned:
                     logger.warning(
-                        "NE segment %d: decode budget exhausted after offset 0x%x, "
-                        "later functions in this segment are not listed",
+                        "NE segment %d: decode budget exhausted at offset 0x%x, "
+                        "the candidates not yet decoded in this segment are not listed",
                         seg.index,
                         start,
                     )
                     warned = True
                 continue
-            body = raw[start : start + (len(raw) if seeded else budget)]
+            body = raw[start : start + budget]
             va = seg.base_va + start
             size = 0
             insn_count = 0
@@ -393,8 +400,7 @@ def enumerate_ne_functions(info: BinaryInfo) -> list[NeFunction]:
                 if _is_epilog(insn.mnemonic):
                     found_epilog = True
                     break
-            if not seeded:
-                budget -= size
+            budget -= size
             # Keep the function only when the body is credible: a real epilog
             # (ret/retf) or a long decoded run.  A lone `enter`/`push bp` in
             # data decodes to 1-2 instructions and is a false positive.
@@ -543,6 +549,15 @@ def parse_segments(data: bytes, ne_offset: int, header: NeHeader) -> list[NeSegm
             )
     except (struct.error, IndexError, OverflowError) as exc:
         raise NeParseError("corrupt NE segment table") from exc
+    # No linker lays two segments over the same bytes, and every per-segment pass (the prolog sweep,
+    # the dispatch-table scan) would read them once per entry.
+    on_disk = sorted((s for s in segments if s.on_disk), key=lambda s: s.file_offset)
+    for prev, nxt in itertools.pairwise(on_disk):
+        if nxt.file_offset < min(prev.file_offset + prev.length, len(data)):
+            first, second = sorted((prev.index, nxt.index))
+            raise NeParseError(
+                f"corrupt NE segment table: segments {first} and {second} share file bytes"
+            )
     return segments
 
 
@@ -721,19 +736,15 @@ def load_ne_binary(path: Path) -> BinaryInfo:
         # byte-extraction and coverage math.
         raw_on_disk = max(0, len(data) - seg.file_offset)
         raw_size = 0 if (seg.is_iterated or not seg.on_disk) else min(seg.length, raw_on_disk)
-        # Iterated bytes need expansion before an instruction probe.
-        seg.is_code = (
-            seg.on_disk
-            and not seg.is_iterated
-            and probe_is_code(data, seg.file_offset, seg.length, seg.index)
-        )
+        # The segment table states the type; iterated or absent bytes have no raw form.
+        seg.is_code = seg.on_disk and not seg.is_iterated and not seg.flags & SEG_DATA
         sections[f"SEG{seg.index}"] = SectionInfo(
             name=f"SEG{seg.index}",
             va=seg.base_va,
             size=max(seg.length, seg.min_allocation),
             file_offset=seg.file_offset,
             raw_size=raw_size,
-            # Numbered NE sections need the probe result because their names
+            # Numbered NE sections need the table's type because their names
             # provide no code classification.
             is_code=seg.is_code,
         )

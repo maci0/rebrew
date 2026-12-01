@@ -54,6 +54,8 @@ _SCHEMA_KEYWORDS = frozenset(
         "enum",
         "contentEncoding",
         "format",
+        # An annotation for the reader; it constrains nothing.
+        "description",
     }
 )
 _JSON_TYPES = {
@@ -165,6 +167,23 @@ class RemoteCompile(TypedDict):
     billed_undelivered: int
     unsettled: int
     wait_ms: int
+
+
+class RefusalReply(TypedDict):
+    """The JSON body returned when a dispatch call is refused."""
+
+    error: str
+    detail: str
+    status: int
+    remote_compile: NotRequired[
+        Annotated[
+            RemoteCompile,
+            {
+                "description": "Every refusal of an op that can compile carries these totals, "
+                "with four zeros if it made no remote compile calls. Other ops omit this member."
+            },
+        ]
+    ]
 
 
 class ByteMismatch(TypedDict):
@@ -520,9 +539,32 @@ class BuildReply(TargetReportReply, total=False):
 class LibraryCandidate(TypedDict):
     va: str
     name: str
-    module: str
+    module: Annotated[
+        str,
+        {
+            "description": "The library, when exactly one is in modules; empty when several "
+            "are, and then it names no library."
+        },
+    ]
     kind: Literal["crt", "flirt", "import"]
     confidence: float
+    modules: Annotated[
+        list[str],
+        {
+            "description": "Sorted, at most 8. For a flirt candidate: the libraries whose "
+            "signature sets DECLARE its first real name, not the libraries whose pattern "
+            "matched at this address. For crt and import candidates: the one library their "
+            "evidence names.",
+            "maxItems": 8,
+        },
+    ]
+    more_modules: Annotated[
+        int, {"description": "How many more libraries declare the name than modules lists."}
+    ]
+    names: NotRequired[list[str]]
+    #: key of the file whose architecture the index does not state; the flag is then true
+    signature_file: NotRequired[str]
+    architecture_not_stated: NotRequired[bool]
 
 
 class IdentifyLibraryReply(TypedDict):
@@ -531,6 +573,12 @@ class IdentifyLibraryReply(TypedDict):
     already_annotated: int
     to_write: int
     written: int
+    #: distinct code addresses where a FLIRT hit was skipped as zero fill (an all-zero lead)
+    skipped_zero_fill: int
+    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    skipped_same_name_overlap: int
+    #: signature files whose architecture the index does not state, left out by default
+    skipped_unknown_architecture: int
     candidates: list[LibraryCandidate]
     unreadable_signatures: list[str]
     skipped_records: NotRequired[SkippedRecords]
@@ -892,10 +940,20 @@ class FlirtSignatureMatch(TypedDict):
     va: str
     size: int
     name: str
+    names: NotRequired[list[str]]
+    #: key of the file whose architecture the index does not state; the flag is then true
+    signature_file: NotRequired[str]
+    architecture_not_stated: NotRequired[bool]
 
 
 class FlirtSection(TypedDict):
     signature_count: int
+    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
+    skipped_zero_fill: int
+    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    skipped_same_name_overlap: int
+    #: signature files whose architecture the index does not state, left out by default
+    skipped_unknown_architecture: int
     matches: list[FlirtSignatureMatch]
 
 
@@ -1140,6 +1198,10 @@ class ReferenceFlirtReply(TypedDict):
     min_size: int
     match_count: int
     skipped_ambiguous: int
+    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
+    skipped_zero_fill: int
+    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    skipped_same_name_overlap: int
     matches: list[FlirtMatch]
     ambiguous_matches: list[FlirtAmbiguousMatch]
     # code sections smaller than a match window
@@ -1553,7 +1615,8 @@ class DecompmePreview(TypedDict):
     compiler: str
     platform: str
     flags: str
-    context_bytes: int
+    context: str
+    context_sha256: str
     source_file: str
     va: str
     target_obj_bytes: int

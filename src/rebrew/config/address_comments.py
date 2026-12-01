@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
+lazy from collections.abc import Iterator
 lazy from os import stat_result
 lazy from pathlib import Path
 lazy from stat import S_ISREG
@@ -21,12 +25,46 @@ from rebrew.config.schema import (
 )
 from rebrew.errors import (
     ConfigError,
+    WorkerAddressCommentPatternError,
 )
 lazy from rebrew.utils import (
     path_is_relative_to,
     preset_module_key,
     resolved_path,
 )
+
+ADDRESS_COMMENT_BODY_MAX_CHARS = 4096
+WORKER_ADDRESS_COMMENTS_ENV = "REBREW_WORKER_ADDRESS_COMMENTS"
+_WORKER_ADDRESS_COMMENTS: ContextVar[bool] = ContextVar("worker_address_comments", default=False)
+
+
+@contextmanager
+def worker_address_comments() -> Iterator[None]:
+    """Use only the built-in address-comment pattern in the calling worker."""
+    token = _WORKER_ADDRESS_COMMENTS.set(True)
+    try:
+        yield
+    finally:
+        _WORKER_ADDRESS_COMMENTS.reset(token)
+
+
+def check_address_comment_pattern(regex: object, *, worker: bool = False) -> None:
+    """Refuse custom expressions before a worker compiles or matches them."""
+    if regex != DEFAULT_ADDRESS_COMMENT_REGEX and (
+        worker or _WORKER_ADDRESS_COMMENTS.get() or os.environ.get(WORKER_ADDRESS_COMMENTS_ENV)
+    ):
+        raise WorkerAddressCommentPatternError(
+            "address_comments.regex must use the built-in pattern in a shared worker"
+        )
+
+
+def check_project_address_comment_patterns(raw: dict[str, Any]) -> None:
+    """Check every pattern declared by an untrusted project before selecting a target."""
+    targets = raw.get("targets")
+    for entry in (raw.get("project"), *(targets.values() if isinstance(targets, dict) else ())):
+        comments = entry.get("address_comments") if isinstance(entry, dict) else None
+        if isinstance(comments, dict) and "regex" in comments:
+            check_address_comment_pattern(comments["regex"], worker=True)
 
 
 @dataclass(frozen=True)
@@ -42,6 +80,7 @@ class AddressCommentFormat:
 
         if self.style not in ADDRESS_COMMENT_TEMPLATES:
             raise ConfigError("address_comments.style must be c89, cpp or delphi")
+        check_address_comment_pattern(self.regex)
         try:
             pattern = re.compile(self.regex)
         except re.error as exc:
@@ -61,7 +100,11 @@ class AddressCommentFormat:
                 if closing and closing in body:
                     break
                 sample = Template(body).substitute(module="TARGET", va="0x00001000").strip()
-                match = pattern.fullmatch(sample)
+                match = (
+                    pattern.fullmatch(sample)
+                    if len(sample) <= ADDRESS_COMMENT_BODY_MAX_CHARS
+                    else None
+                )
                 if match and match["module"] == "TARGET" and match["va"] == "0x00001000":
                     return
         raise ConfigError("address_comments.template must round-trip through its dialect and regex")

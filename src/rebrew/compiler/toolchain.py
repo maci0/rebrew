@@ -1431,6 +1431,27 @@ _COMPILER_NOT_RUN_STATUSES: dict[int, bool] = {
     -9: True,
 }
 
+#: A stderr line of the toolchain image's wrapper saying it did not run the compiler, or
+#: could not put the object it compiled in place (recompile-toolchains
+#: ``base/wrapper-common.sh``, its ``rebrew_die`` lines: staging, invocation, KVM, and
+#: copying the object back to ``/work`` when the disk is full).  None is the compiler's
+#: verdict on the source.  The wrapper's other ``rebrew:`` lines can carry one ("compiler
+#: pipeline produced no ELF object", a DOS compiler's log), so they are not here.
+WRAPPER_NOT_RUN = re.compile(
+    r"rebrew: (?:"
+    r"compiler produced \S+ but (?:copying it to|putting it in place at) /work/"
+    r"|mktemp failed"
+    r"|cannot stage (?:toolchain tree|source) "
+    r"|cannot create a temporary directory"
+    r"|unknown REBREW_RUNNER "
+    r"|SOURCE_DATE_EPOCH clock requires the wine runner"
+    r"|usage: <source>"
+    r"|no readable source file in: "
+    r"|argument with control characters rejected: "
+    r"|this image runs 16-bit DOS compilers under dosemu2, which needs KVM"
+    r")"
+)
+
 #: The longest runtime stderr line a not-run error quotes.
 _NOT_RUN_LINE_CHARS = 300
 

@@ -62,6 +62,17 @@ def test_map_resolves_each_symbol_section_from_the_segment_table() -> None:
     ]
 
 
+def test_map_keeps_flags_and_paths_with_wide_columns() -> None:
+    line = " 0001:00000000 _init 10001000 f f" + " " * 256 + "C:\\My SDK\\CRT.lib:heap.obj  "
+    [row] = parse_link_map(line)
+    assert (row.name, row.library, row.member, row.is_function) == (
+        "_init",
+        "CRT.lib",
+        "heap.obj",
+        True,
+    )
+
+
 def test_map_matches_symbol_name_even_if_reference_va_drifted(tmp_path: Path) -> None:
     link_map = tmp_path / "server.map"
     link_map.write_text(" 0003:00000000 ___argc 117663d4 LIBCMT:crt0dat.obj\n")

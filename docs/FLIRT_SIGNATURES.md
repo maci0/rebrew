@@ -22,13 +22,17 @@ the import name is still `flirt`.
 | **SIG** (signature) | `.sig` | Binary, compiled from `.pat` | Produced by IDA's `sigmake` tool. Faster to load for large databases |
 
 Both formats are loaded transparently by `rebrew library scan-signatures`.
+A compressed `.sig` body inflates to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`);
+a larger one is refused as a file python-flirt cannot read. The largest of the
+3,165 compressed files in ReconDB inflates to about 41 MiB.
 
 ## Obtaining Pre-made Signatures
 
 ### Shared ReconDB signatures
 
-ReconDB is a private signature collection. If you have access, use release
-3.0.0 or later. A Rebrew source checkout finds a sibling `../recondb` next to
+ReconDB is a private signature collection. If you have access, clone release
+`v4.0.0`, which publishes withdrawn files and the unstated-architecture marker;
+any release from 3.0.0 still loads. A Rebrew source checkout finds a sibling `../recondb` next to
 Rebrew. With a wheel install or a checkout elsewhere, set
 `REBREW_FLIRT_SIGS_DIR` to an absolute directory path. An invalid directory
 causes the scan to fail. See [configuration](CONFIG.md#paths--overlays).
@@ -297,6 +301,43 @@ library identification backends, then apply after reviewing the evidence.
 For a stricter check against a known archive, use
 `rebrew library match --lib <archive> --va <VA>`.
 
+A hit whose first 16 bytes are all zero is zero fill, not a function: only a
+signature whose fixed bytes there are all zero can match, as fragments of
+wrongly cut library members do. `scan-signatures`, `rebrew library identify`
+and `rebrew binary analyze` skip such hits and count them as
+`skipped_zero_fill` in their JSON output. python-flirt does not expose a
+signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
+not zero, where the backend's matcher, which drops a hit only when every byte
+the signature compared is zero, would report it. The window is 16 bytes, not the
+32-byte lead, because a released all-zero lead of 16 bytes (`COPYLZFILE`) matched
+where a zero run ends; measured, no real function start of two linked MSC 6.0
+programs begins with 12 or more zero bytes (one with 8), and of 49,347 x86
+patterns in recondb's regenerated OMF tree only the all-zero lead begins with 8
+or more. A degenerate lead shorter than 16 bytes still matches at the end of a
+zero run; the signature's lead length, which the binding does not expose, would
+close that too.
+
+A match of several names (recondb merges same-pattern members into one record,
+its names in byte order) is a set of candidates, not a name: every reply lists
+them in `names` with an empty `name`, and `rebrew library identify` leaves the
+function unnamed. The order is the record's, not a ranking.
+
+Signature files whose architecture recondb's index does not state (`arch` absent or empty) are not loaded for any target. `--with-unknown-arch` (`include_unknown_architecture` for `rebrew.identify_library`) loads them, and every match they give names its file in `signature_file` with `architecture_not_stated: true`; `rebrew library identify` never writes a library entry from one. Read the cost before turning it on: on a linked MSC 6.0 test program, recondb's 238 such files added 5,525 marked matches, of which 2 named a real function rightly; without them the scan named 135 functions, all at their real starts.
+
+A collection that ships one pattern per memory model can name one function
+twice a few bytes apart (the compact-model `__setargv` matches 4 bytes into the
+large-model one). A match that carries a name an earlier match already carries,
+and starts within that match's 32-byte lead, is the same function: it is
+skipped and counted as `skipped_same_name_overlap` beside `skipped_zero_fill`.
+Differently named matches that overlap are all reported.
+
+Not built: dropping any match that starts inside another reported match's
+extent. The extent would have to be the bytes the earlier signature compared,
+and python-flirt does not expose a signature's length; rebrew's decoded
+function size and the 32-byte lead both cover real neighbouring functions (in
+two linked MSC 6.0 programs, real library starts lie 1 and 3 bytes apart).
+Exposing the length in the binding would be the fuller answer.
+
 ### Directory Layout
 
 Place all signatures in a `flirt_sigs/` directory at your project root:
@@ -322,4 +363,4 @@ your-project/
 | Too many ambiguous matches | Overly broad signature database | Use `--min-size 32` to skip tiny functions, or use more targeted `.pat` files |
 | `flirt` module not found | Dependency missing from the environment | Reinstall Rebrew, or run `make setup` in a checkout; the maintained binding comes from its pinned release archive, not PyPI |
 | `.sig` file won't load | Incompatible format or corrupt file | Try the `.pat` equivalent; `python-flirt` supports both but older `.sig` versions may fail |
-| Functions not detected at expected VAs | Scan stride: 16 bytes on x86 or unknown architectures, 2 on SH2, and 4 on the other listed RISC architectures | Probe the exact start with `rebrew library scan-signatures --va <VA>` to bypass the scan stride and minimum-size filter. |
+| Functions not detected at expected VAs | Scan stride: every byte on 16-bit x86, 16 bytes on 32- and 64-bit x86 or unknown architectures, 2 on SH2, and 4 on the other listed RISC architectures | Probe the exact start with `rebrew library scan-signatures --va <VA>` to bypass the scan stride and minimum-size filter. |

@@ -415,21 +415,14 @@ class TestLibrarySection:
 
     def test_dossier_includes_library(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.binary.analyze import build_dossier
+        from rebrew.library.identify import LibCandidate
 
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg: [
-                type(
-                    "C",
-                    (),
-                    {
-                        "va": 0x40DCE0,
-                        "name": "DirectDrawCreate",
-                        "module": "DDRAW",
-                        "kind": "import",
-                        "confidence": 0.3,
-                    },
-                )()
+            lambda cfg, **_kw: [
+                LibCandidate(
+                    0x40DCE0, "DirectDrawCreate", "DDRAW", "import", 0.3, modules=("DDRAW",)
+                )
             ],
         )
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
@@ -440,6 +433,8 @@ class TestLibrarySection:
                 "module": "DDRAW",
                 "kind": "import",
                 "confidence": 0.3,
+                "modules": ["DDRAW"],
+                "more_modules": 0,
             }
         ]
 
@@ -454,7 +449,7 @@ class TestFarCalls:
 
         # Code: marker + push bp; mov bp,sp; lcall 1:2 twice; pop bp; ret
         code = bytes.fromhex("55 8b ec 9a 02 00 01 00 9a 02 00 01 00 5d c3")
-        raw = make_ne(segments=[(b"\x01\x00" + code, 0x01)], autodata=1)
+        raw = make_ne(segments=[(b"\x01\x00" + code, 0x00)], autodata=1)
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         out = _collect_far_calls(p)

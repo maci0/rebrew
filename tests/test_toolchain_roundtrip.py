@@ -21,6 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from rebrew.compiler.compile import _extract_and_compare, compile_to_obj
+lazy from rebrew.errors import RebrewError
 
 _REPO = Path(__file__).resolve().parents[1]
 
@@ -76,8 +77,14 @@ def _compile_extract_compare(tmp_path: Path, profile: str, cflags: list[str]) ->
     workdir = _REPO / ".cache" / "rt" / f"{profile}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     workdir.mkdir(parents=True, exist_ok=True)
 
-    obj_path, err = compile_to_obj(cfg, src, cflags, workdir, use_cache=False)
-    assert obj_path is not None, f"compile failed: {err}"
+    not_run: list[RebrewError] = []
+    obj_path, err = compile_to_obj(
+        cfg, src, cflags, workdir, use_cache=False, backend_errors=not_run
+    )
+    # A runtime that could not start the container (docker exit 125) is no verdict on the
+    # source: the product records it as a backend error, and so does this message.
+    assert not not_run, f"the compiler did not run (no compile verdict): {not_run[0]}"
+    assert obj_path is not None, f"the compiler rejected the source: {err}"
 
     from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 

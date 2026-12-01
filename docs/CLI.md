@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 245 surfaces: 211 leaf commands and 34 groups, including the
+The CLI exposes 251 surfaces: 217 leaf commands and 34 groups, including the
 root. Run `rebrew <command> --help` (or `-h`) for the installed command's
 arguments, defaults, and examples. See [CLI migration](CLI_MIGRATION.md) for
 renamed routes and [Getting started](GETTING_STARTED.md) for the first match.
@@ -151,11 +151,11 @@ itself and its nested operations.
 | [`rebrew library`](#rebrew-library) | 17 | Identify libraries, compare code, and manage source providers and compiler settings. |
 | [`rebrew toolchain`](#rebrew-toolchain) | 11 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
-| [`rebrew source`](#rebrew-source) | 28 | Organize, import, and inspect C sources. |
-| [`rebrew build`](#rebrew-build) | 25 | Generate build inputs and inspect linked artifacts. |
+| [`rebrew source`](#rebrew-source) | 29 | Organize, import, and inspect C sources. |
+| [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
-| [`rebrew binary`](#rebrew-binary) | 32 | Inspect binaries and extract functions or resources. |
-| [`rebrew coverage`](#rebrew-coverage) | 6 | Inspect live coverage, manage portable exports/history, and serve reports. |
+| [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
+| [`rebrew coverage`](#rebrew-coverage) | 7 | Inspect live coverage, manage portable exports/history, and serve reports. |
 | [`rebrew match`](#rebrew-match) | 10 | Search source mutations, compiler flags, and toolchains for byte matches. |
 | [`rebrew similarity`](#rebrew-similarity) | 3 | Compare function structure within or between binaries. |
 | [`rebrew dev`](#rebrew-dev) | 2 | Inspect the Python repository for contributor maintenance. |
@@ -615,7 +615,10 @@ The generated stub signature follows the target's calling convention
 (thiscall → `__fastcall`/naked `__declspec(naked)` with `ret N`, stdcall →
 `__stdcall` with N args), inferred from the disassembly extent: the window is the exact extent when it
 ends on `ret` (or a jmp thunk of 16 bytes or less), otherwise
-`max(extent, 48) + 96` bytes, capped at 256.  When the resolved size is stale (the
+`max(extent, 48) + 96` bytes, capped at 256.  A tail call forwards N/4 arguments when
+the jump target's name ends in `@N`; an `@N` above 65,543 bytes (the most `ret imm16`
+pops plus two fastcall register words) is not a decoration, and the stub keeps a plain
+signature with a note.  When the resolved size is stale (the
 disassembly extent runs past it; a truncated discovery entry),
 skeleton warns with the real extent and suggests `rebrew binary asm show --size <extent>` /
 `rebrew test --fix-sizes`; JSON output carries `size_warning`.
@@ -1184,6 +1187,7 @@ Use `rebrew source <operation> --help` for exact arguments and examples.
 | `rebrew source import-related` | Import matched functions from another target (same code, different VAs). |
 | `rebrew source import-splat` | Seed a Rebrew project from splat YAML: names, layout, and metadata. |
 | `rebrew source rehome` | Point function and data rows at the source file that now defines them. |
+| `rebrew source check-symbol-rewrites` | Check new external symbol uses after C preprocessing and compilation. |
 | `rebrew source symbolize` | Rewrite raw (T *) 0xVA casts to the data symbols the reference relocates. |
 | `rebrew source document-assembly` | Record target-scoped original assembly evidence for a named C definition. |
 | `rebrew source binding` | Review and apply target-scoped source retirement or rebinding. |
@@ -1715,6 +1719,12 @@ shipping a fix that does not compile.
 
 ### `rebrew source inline-strings`
 
+For raw string pointers, run
+`rebrew source inline-strings --raw-addresses --files src/unit.c --json`.
+The preview checks that the referenced text is initialized, NUL-terminated,
+has one source use across the project and has no managed storage owner.
+Apply with the returned `--expected-digest` and remeasure all affected targets.
+
 `rebrew source inline-strings [OPTIONS]`
 
 Materialize `s_<hint>_<0xADDR>` string-literal globals from the reference
@@ -1756,6 +1766,8 @@ re-run `rebrew verify --data` and record the literal's `??_C@` symbol with
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--files` | path (repeatable) | none | Restrict to these files |
+| `--raw-addresses` | flag | `False` | Preview unique raw address casts as string literals |
+| `--expected-digest` | str | none | Require the digest from a raw-address preview when writing |
 | `--source-dir` | path | none | Directory of reversed sources (default: config reversed_dir) |
 | `--binary` | path | none | Reference binary (default: config target_binary) |
 | `--token-prefix` | str | `s_` | Placeholder token prefix (s_<hint>_<ADDR>) |
@@ -1911,12 +1923,18 @@ wants the hoisted, conflict-resolving merge instead.
 
 ### `rebrew source import-related`
 
+`--pair-evidence` reports candidates without importing. Matched shared
+callers supply operand pairs. Reviewed `--pair-anchors pairs.csv` with
+`source_va,destination_va` hex columns also bound link-order gaps.
+The report includes competing references and contiguous split-body
+candidates. Both targets must be 32-bit x86.
+
 `rebrew source import-related [OPTIONS]`
 
 `--limit 0` selects no imports; omit it to use the command
 default.
 
-Import functions already matched in **another target** of the same project into the target the command runs against: for binary versions (same code, different VAs) or a DLL+EXE pair sharing code. The source target's EXACT/RELOC functions are structurally matched (from their target bytes; no compile needed) against this target's unmatched functions; an unambiguous match above the threshold is imported, then **compiled + verified against this target** before STATUS is promoted via the standard verify flow. In the default copy mode, a failed comparison leaves the imported source on disk, reports `imported-unverified`, and records the comparison verdict.
+Import functions already matched in **another target** of the same project into the target the command runs against: for binary versions (same code, different VAs) or a DLL+EXE pair sharing code. The source target's EXACT/RELOC functions are structurally matched (from their target bytes; no compile needed) against this target's unmatched functions; an unambiguous match above the threshold is imported, then **compiled + verified against this target** before STATUS is promoted via the standard verify flow. In the default copy mode, a failed comparison of a new file leaves the imported source on disk, reports `imported-unverified`, and records the comparison verdict. A copy over the destination's own source for that address is kept only when it verifies: a failed one is rolled back (source, metadata and STATUS as they were) and reported `skipped-unverified`, and a verified one leaves the replaced source in `.rebrew/source-backups/`, named in the row's message.
 
 Signatures exclude trailing x86 `0x90`/`0xCC` alignment bytes only when a bounded disassembly walk reaches a real return covering all observed forward conditional targets and the entire suffix is padding. Reachable NOPs and later return blocks remain in the body; jumps, incomplete extents and non-padding tails keep the supplied span. BinSync related-target overlays use the same signature rule. The original inventory span still reaches compile verification; a structural score alone never establishes a byte match.
 
@@ -1944,6 +1962,8 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--promote` | flag | `False` | Move the source file into src/shared (preserving relative path) without importing, the manual step before --shared |
 | `--same-va-preview` | flag | `False` | Read-only byte check only: report exact/reloc-equal/differ/unreadable/unavailable per `--va` against the `--from` target's matched function at the same VA (or `--source-va`), relocation-masked from the linked image's own base-relocation table, with an inputs digest. Writes nothing, never registers or imports. A same-VA row missing from the destination inventory is still compared directly; structural search for a destination VA is out of scope |
 | `--interior-preview` | flag | `False` | Read-only interior-entry evidence only: report the containing inventory head (greatest function start at or below the VA), offset, head end, external call/jmp callers outside the head and prologue per `--va`, with an inputs digest. Writes nothing and records no alias |
+| `--pair-evidence` | flag | `False` | Report caller, link-order and split-body candidates without importing |
+| `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs |
 | `--require-resolved` | flag | `False` | Record an import only when every relocation operand binds in the destination; otherwise report it as skipped-unresolved and write nothing |
 | `--candidates-only` | flag | `False` | Report only destination functions with a match: the per-function 'no match' rows for the whole inventory are hidden (use with --dry-run to answer 'is this code already reversed in another target, and where?') |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -2040,7 +2060,33 @@ Set a function row's `file` to PATH after a definition moved by hand between mul
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
+### `rebrew source check-symbol-rewrites`
+
+`rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json`
+compiles the selected files before and after an edit. Omit `--file` to check
+changed C sources, and omit `--target` to check all targets that select each
+file. The baseline uses a disposable Git worktree with its own headers.
+
+The audit checks that new names survive preprocessing, that each added use
+gains an external COFF relocation, and that the native comparison reports
+compatible bindings. Changed headers, unresolved references, and unfamiliar
+compiler contexts produce review items. Exit 1 means a failure or a review
+item. `--allow-unvalidated` still fails when a verified check fails.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--base` | str | `HEAD` | Git revision to compile and compare |
+| `--file` | path (repeatable) | none | C source to check |
+| `--allow-unvalidated` | flag | `False` | Allow review items when every completed check passes |
+| `--json` | flag | `False` | Output results as JSON |
+| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
 ### `rebrew source symbolize`
+
+`--kind code` and `--kind imports` use the selected 32-bit x86 target's
+missing relocation sites and active compiler declarations. They preview
+function pointer and IAT call rewrites with `--dry-run`. The command
+leaves shadowed names and incompatible source expressions for review.
 
 `rebrew source symbolize [OPTIONS] SOURCE`
 
@@ -2053,6 +2099,7 @@ Re-test the file afterwards (`rebrew test <file>`). A symbol can change register
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | C source to rewrite |
+| `--kind` | str | `data` | Rewrite data addresses, code addresses or import calls |
 | `--skip` | str (repeatable) | `[]` | Leave this function's body unchanged (repeatable) |
 | `--declare` | str (repeatable) | `[]` | Append 'extern char NAME[];' to the first top-level extern line (repeatable) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -2660,6 +2707,7 @@ Use `rebrew binary <operation> --help` for exact arguments and examples.
 | `rebrew binary ne-compare` | Compare NE file/segment bytes and report separate content overlap. |
 | `rebrew binary forms` | Decode Delphi 1 form streams and verify lossless re-encoding. |
 | `rebrew binary switches` | Decode jump-table switch dispatches in a function (case → handler map). |
+| `rebrew binary preview-extents` | Preview differences between native extents and stored byte verdicts. |
 | `rebrew binary repair-extents` | Repair selected native inventory extents from reviewed binary evidence. |
 | `rebrew binary functions` | Enumerate functions: rizin aaa/aap + capstone sweep, sizes validated. |
 | `rebrew binary unpack-lzexe` | Unpack an LZEXE 0.90/0.91 compressed DOS executable. |
@@ -3097,6 +3145,7 @@ intelligence step on a binary you haven't onboarded yet.
 | `--top-strings` | int | `10` | How many most-referenced strings to list |
 | `--function` | str | none | Drill into one function (hex VA): callers, callees, strings, imports |
 | `--output` / `-o` | path | none | Write a Markdown report to this path (mutually exclusive with --json) |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -3524,6 +3573,18 @@ Extract the .rsrc section raw bytes to output.
 | `--output` / `-o` | path | `resource.rsrc` | Output file |
 | `--json` | flag | `False` | Output results as JSON |
 
+### `rebrew binary preview-extents`
+
+`rebrew binary preview-extents --json` previews inventory differences using stored EXACT/RELOC
+comparison receipts against the current reference bytes. It reports padding,
+unverified rows and trailing code separately. Review the proposed changes,
+then use `rebrew binary repair-extents` for selected rows.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag | `False` | Output results as JSON |
+| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
 ### `rebrew binary repair-extents`
 
 `rebrew binary repair-extents 0xVA=SIZE... --reason TEXT [--merge 0xHEAD=0xTAIL] [--retire 0xVA] [--add-missing] [--sync-rows] [--expected-digest HASH] [--dry-run]`
@@ -3580,7 +3641,7 @@ and verdicts are unchanged.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SPECIFICATIONS` | str… | none | Native 0xVA=SIZE repairs (optional with --merge/--retire) |
-| `--reason` | str | none | Reviewed native boundary evidence |
+| `--reason` | str | required | Reviewed native boundary evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--add-missing` | flag | `False` | Explicitly admit reviewed functions absent from the inventory |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -4424,6 +4485,9 @@ Use `rebrew build <operation> --help` for exact arguments and examples.
 
 | Operation | Purpose |
 | --- | --- |
+| `rebrew build compare-objects` | Compare two COFF build directories. |
+| `rebrew build link-providers` | Report linked symbol providers from an MSVC map. |
+| `rebrew build wine-load` | Load a trusted DLL in Wine and resolve named exports. |
 | `rebrew build anchors` | Generate VA-ordered native function anchors and explicitly selected data anchors. |
 | `rebrew build delphi` | Compile a complete Delphi 1.0 Pascal program through its Docker image. |
 | `rebrew build postlink` | Normalize a built binary's layout onto a reference (post-link fixes). |
@@ -4448,6 +4512,43 @@ Use `rebrew build <operation> --help` for exact arguments and examples.
 | `rebrew build residue` | Measure linked byte-identity residue after postlink fixers. |
 | `rebrew build layout-map` | Dump reference-side layout measurements (sections, gaps, IAT, exports). |
 | `rebrew build check-tu-data` | Flag linked objects whose .data/.rdata breaks the MSVC6 one-TU shape. |
+
+### `rebrew build compare-objects`
+
+`rebrew build compare-objects OLD_DIR NEW_DIR --json` lists added, removed
+and changed COFF objects. It observes section data, attributes, link
+directives, public definitions and relocation targets. It ignores timestamps
+and debug sections. Exit 1 means there were differences.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag | `False` | Output results as JSON |
+
+### `rebrew build link-providers`
+
+`rebrew build link-providers build/game.map --symbol '_Init*' --scaffold-object abi_stubs.c.obj --json`
+reports matching symbols and their link-map providers. Repeat both options
+to review several symbol patterns or scaffold object basenames. Missing
+patterns exit 1. Map providers express link provenance.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--scaffold-object` | str (repeatable) | none | Object basename to count as scaffold |
+| `--symbol` | str (repeatable) | none | Public symbol or glob to check |
+| `--json` | flag | `False` | Output results as JSON |
+
+### `rebrew build wine-load`
+
+`rebrew build wine-load build/game.dll Init Exit` uses Wine and a matching
+MinGW cross-compiler to load a PE DLL and resolve the named exports. The
+exports are left uncalled, and Windows runs DLL initialization. Use this
+command only for a trusted build. It uses the configured `WINEPREFIX`, or a
+temporary prefix, and checks each export before returning success.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--timeout` | int | `60` | Timeout per compiler or Wine call, in seconds |
+| `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew build anchors`
 
@@ -5204,11 +5305,26 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 
 | Operation | Purpose |
 | --- | --- |
+| `rebrew coverage progress-svg` | Render an SVG from status JSON. |
 | `rebrew coverage report` | Generate a static HTML documentation site for a decomp project. |
 | `rebrew coverage export --output snapshots/` | Write explicit portable coverage documents from project inputs. |
 | `rebrew coverage import-history` | Import exported status history without changing current verdicts. |
 | `rebrew coverage serve` | Serve live project coverage or explicitly selected offline snapshots. |
 | `rebrew coverage catalog` | Validate source bindings and summarize function catalog and coverage data. |
+
+### `rebrew coverage progress-svg`
+
+`rebrew coverage progress-svg status.json --mode summary --output progress.svg`
+renders the status summary. Use `--mode map` for the address-ordered map or
+`--mode data` for separate data-byte and placement accounting. With no input
+path it reads stdin. The map also checks current project inventory against
+the status snapshot. Use `--date` for a fixed snapshot label.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--mode` | str | `summary` | Render summary, map or data |
+| `--date` | str | none | Snapshot label, defaults to the current UTC time |
+| `--output` / `-o` | path | none | SVG file, defaults to stdout |
 
 ### `rebrew coverage report`
 
@@ -5610,6 +5726,14 @@ created from the root if missing. That covers a second user joining and a
 rerun after a crash past the root commit. A root `binary_hash` that differs
 from the target binary's MD5 errors.
 
+A directory that is already a git repository with commits or staged files, and
+no `binsync/__root__`, is refused (with `--dry-run` too): the root is an orphan
+commit, which would carry that index, so the project's sources and binary would
+reach the BinSync remote on `push --git-push`. So is a directory whose
+`.gitignore` or `binary_hash` the root commit would replace. Name a new
+directory such as `.binsync`, which gets its own repository. The two root files
+an interrupted init wrote or staged are its own, so a rerun completes it.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to initialize |
@@ -5953,7 +6077,15 @@ prints the same claim URL and reports `"reused": true` under `--json`.
 Entries older than 90 days are dropped on write, and the file is capped at
 500 entries.  `--reupload` uploads anyway.
 
-Retained `rebrew ops` exports keep the ledger in the worker workspace and mix a
+Retained `rebrew ops` exports create a public scratch. Send `context_mode`
+as `none` to send an empty context or `project` to include the target's
+declarations. The dry run returns the exact `context` and its
+UTF-8 `context_sha256`. For a project-context upload, send that digest.
+An upload with a different context answers 409 `decompme-context-changed`
+before contacting decomp.me. Omit `context_sha256` when using `none`
+or previewing.
+
+Retained exports keep the ledger in the worker workspace and mix a
 scope into the digest: target, binary and source snapshot, plus organization,
 project and user when attribution is supplied. Replay after snapshot cleanup
 therefore reuses the scratch without crossing projects. The internal environment
@@ -5969,6 +6101,8 @@ overrides are listed in [CONFIG.md](CONFIG.md#environment-variables).
 | `--cflags` | str | none | Compiler flags (default: the function's resolved cflags) |
 | `--context` | path | none | C context file (default: auto-generated via `rebrew export context`) |
 | `--no-context` | flag | `False` | Send an empty context |
+| `--show-context` | flag | `False` | Include the exact context and its SHA-256 in a JSON dry run |
+| `--context-sha256` | str | none | Refuse unless the context has this SHA-256 |
 | `--api` | str | none | API base URL (default: REBREW_DECOMPME_API, then https://decomp.me) |
 | `--reupload` | flag | `False` | Create a new scratch even if this payload was uploaded before |
 | `--dry-run` | flag | `False` | Preview changes without writing |
@@ -5999,7 +6133,7 @@ source subtrees. For preset contents and compiler precedence, see
 | `rebrew library presence` | Locate one COFF object's function bodies in the reference binary and report present/absent per symbol. |
 | `rebrew library match` | Byte-compare reversed functions against linked static libraries (.lib/.a). Flags code the linker supplies, so it is not worth reversing. |
 | `rebrew library scan-signatures` | FLIRT signature scanner for binaries. |
-| `rebrew library init-signatures` | Copy the shared signatures into flirt_sigs/; keep existing project files. |
+| `rebrew library init-signatures` | Copy shared signatures into flirt_sigs/ and replace withdrawn stock copies. |
 | `rebrew library identify` | Identify library functions (FLIRT + imports + CRT) into library_*.h. |
 | `rebrew library signatures` | Generate FLIRT .pat files from COFF .lib and ELF .a archives. |
 | `rebrew library inspect` | List COFF archive members: sections (size, alignment, COMDAT), defined, COMMON, and undefined symbols, and short import members. |
@@ -6252,6 +6386,22 @@ Every executable section is scanned, not only `.text`: a linker run with
 `.text` almost empty while the code sits in `.text.<name>`.  `text_size` in
 the JSON output is the summed size of those sections.  For formats whose
 loader does not classify sections (PE, Mach-O) the scan stays on `.text`.
+An NE image is scanned over its code segments (DATA bit clear in its segment
+table). A plain DOS MZ header does not say where code ends, so the load
+module is split at the segment frames its relocation table names: a span is
+scanned when it holds the entry point, a far call or jump names its frame, or the NE segment
+probe finds code in it (at most 64 spans are probed). Data, the stack, and code
+reached only through a far pointer the probe misses are not scanned. Nor is
+anything past the first 640 KiB of the load module, the most DOS can load,
+though a header may declare about 32 MiB. The scan says how many load-module
+bytes it left out. `rebrew library identify` and `rebrew binary analyze` scan
+the same regions.
+
+16-bit x86 is probed at every byte: its compilers pack functions without
+alignment. 32- and 64-bit x86 is probed every 16 bytes, 2 on SH2 and 4 on the
+other RISC architectures. A stride of 1 costs about 1 µs of CPU per code byte
+with a 3,114-pattern set: about 0.6 s for a 640 KiB MZ load module. An NE
+image's code segments have no such bound; the operation's deadline bounds them.
 
 The scan loads one file per stem in each directory, the `.sig` preferred over the
 `.pat` it was built from (the set recondb indexes). A directory that ships a
@@ -6266,7 +6416,13 @@ named, as is an index that cannot be read. The recondb library is not public: a
 checkout needs access to it; without one the scan reads only the project's
 `flirt_sigs/`. A directory without an index (a project's
 `flirt_sigs/`, your own) loads every file, except a copy whose path the
-checkout's index lists under another architecture.
+checkout's index lists under another architecture. A file the index lists without an
+architecture (`arch` absent or empty) is not loaded for any target unless
+`--with-unknown-arch` is given; the scan counts those it left out in
+`skipped_unknown_architecture`, and with the flag each of their matches carries
+`signature_file` (its key) and `architecture_not_stated: true`. On two linked
+MSC 6.0 programs, recondb's 238 such files added 231 and 220 reports at
+offsets that start no function, and some of their names were wrong.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6275,6 +6431,7 @@ checkout's index lists under another architecture.
 | `--min-size` | int | `16` | Minimum function size in bytes to report |
 | `--va` | str | none | Check a single function VA (hex) instead of the whole .text |
 | `--show-ambiguous` | flag | `False` | Report ambiguous matches (offsets with >3 candidate names) as well |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -6282,15 +6439,31 @@ checkout's index lists under another architecture.
 
 `rebrew library init-signatures [OPTIONS]`
 
-Copy shared signature files from the `recondb` checkout (3.0.0 or later; the library is
+Copy shared signature files from the `recondb` checkout (release `v4.0.0`, 3.0.0 or later
+loads; the library is
 not public, so this needs a checkout you have access to) into the
 project's `flirt_sigs/`, each under its path relative to the checkout's `sigs/`
 (`flirt_sigs/msvc/vc6/libcmt_vc6.sig`), so two files of one name in different
 directories both arrive and the checkout's index still filters the copies.
-Existing project files are retained; a copy at a key recondb renamed (its
+Ordinary project copies are retained. A copy at a key recondb renamed (its
 `docs/renamed-3.0.0.tsv`) is moved to the new key first, so the checkout's index
-names it, and `--json` counts those in `renamed`. This is a setup operation,
-separate from scanning the binary.
+names it, and `--json` counts those in `renamed`. When the published index
+withdraws a compiled OMF signature, this command installs the newer pattern
+and removes the compiled copy after checking its digest. It compares managed
+copies with `flirt_sigs/.rebrew-installed.json` and older copies with the
+withdrawn file's published digest. When the index withdraws a file without a
+replacement (a `reason` and `evidence` in place of `replacement`), the
+verified copy is removed and the index's reason printed. It reports
+replacements in `replaced_withdrawn`, removals with their reason in
+`removed_withdrawn`, and preserved local edits in `preserved_withdrawn`.
+Until it runs, a scan does not load a project copy that still holds a
+withdrawn file's exact bytes and says how many it skipped; an edited copy
+loads. A stock copy of a key a later index lists neither as a file nor as
+withdrawn is removed the same way (reason "the checkout's index no longer lists
+it") and, until then, not loaded. The install record keeps each copy's
+architecture: a kept, edited copy no index lists loads only for that
+architecture, and one without a recorded architecture only with
+`--with-unknown-arch`. This is a setup operation, separate from scanning the binary.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6307,7 +6480,9 @@ backends: powers `rebrew binary analyze`'s library section. An import stub of an
 import by ordinal takes the decorated symbol its configured import library
 (`external_libs`, path specs and cached stock archives) records for that DLL and
 ordinal, such as `_bind@12` for WS2_32 ordinal 2; without one it stays
-`ordinal_N`.
+`ordinal_N`. FLIRT candidates come from the signature files `rebrew library
+scan-signatures` selects for the target: the project's `flirt_sigs/` copies, then
+the recondb checkout, so a project needs no `init-signatures` to be identified.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -6315,6 +6490,7 @@ ordinal, such as `_bind@12` for WS2_32 ordinal 2; without one it stays
 | `--build-sigs` | flag | `False` | Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them |
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
+| `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -7190,7 +7366,7 @@ and the server keeps serving), `unsupported-binary-format` (422: a binary of a
 format rebrew does not read, or a PE, ELF, Mach-O or MZ file that is truncated or
 malformed; the detail names the file, not its path), `malformed-signatures` (422,
 `rebrew.reference_flirt`: the uploaded `.sig` or `.pat` is not one python-flirt
-reads), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
+reads, does not compile into a matcher, or has a compressed body that inflates past 64 MiB), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
 ran and rejected the source; the detail is `COMPILE_ERROR: ` and its diagnostics,
 one per line, and there is no verdict), `invalid-project-config` (400: also
 `rebrew.retained_source_operation` over a function record its source's anchor disagrees with, see
@@ -7221,7 +7397,7 @@ code for 0x401000`, or for any function `rebrew.structs` selected; the same requ
 is answered the same),
 `candidate-not-one-function` (400),
 `candidate-address-comment` (400) and `candidate-name-taken` (409, see `apply_candidate`
-below), `deadline-exceeded` (504, see the deadlines below), or, from `serve` only, `worker-busy` (503) and `caller-gone` (499,
+below), `deadline-exceeded` (504, see the deadlines below), `resource-limit` (422, a supervised op's ceiling, see the deadlines below), or, from `serve` only, `worker-busy` (503) and `caller-gone` (499,
 written to a caller that has already closed). An engine failure no refusal
 above explains answers `<op> failed while <step>: <cause>` (`<op> failed: <cause>`
 outside a named step, such as staging the retained snapshot or checking the
@@ -7294,8 +7470,14 @@ can stop it, on both transports: a child command is stopped with its process
 tree (checked every 0.5 s), and no further download chunk, retained-snapshot
 file or checked step starts. An interruptible op's long work is all such
 points, so it outlives its deadline only by the in-process step already
-running. The other ops work in the worker process, which nothing stops; their
-`timeout_seconds` is how long to wait for them.
+running. A supervised op (`rebrew.skeleton`, `rebrew.import_archive`, `rebrew.reference_flirt`, `rebrew.identify_library`, `rebrew.rename_identifier`, the compiling ops, and `rebrew.call_references`' scan; RFC 001) runs each call in a child
+forked from the worker's fork server, under its own CPU-time and address-space
+ceilings, and the worker kills the child at the deadline. A child that meets a
+ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
+named; the same input meets it again, so it is not retryable. A compiling
+op's `resource-limit` carries `remote_compile` and counts every recompile call in flight at the kill as unsettled. Supervised ops
+need a POSIX worker and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and refuses to start when it compiles locally (`REBREW_RECOMPILE_URL` unset or empty) under a compiling ceiling below the 3.5 GiB of address space a local wine toolchain needs, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
+stops; their `timeout_seconds` is how long to wait for them.
 
 | Ops | `timeout_seconds` | `interruptible` |
 | --- | --- | --- |
@@ -7344,9 +7526,11 @@ Op details the contract leaves open:
   and `iat_jmp` references of the `.text` scan, including a `call reg` /
   `jmp reg` through a register that holds an import slot's pointer on every
   path (rules and limits under [`rebrew binary xrefs`](#rebrew-binary-xrefs)).
-  A worker keeps the answers of the last 8 binaries it scanned by the sha256 of
-  their bytes, read before and after the scan; a binary whose bytes change is
-  scanned again.
+  `rebrew ops serve` keeps the answers of the last 8 project binaries it scanned
+  (held as JSON, 64 MiB at most; `CALL_SCANS_MAX_ENTRIES`, `CALL_SCANS_MAX_BYTES`)
+  by the project root and the sha256 of the binary's bytes, read before and
+  after the scan: no project reads or warms another project's answer, and a
+  binary whose bytes change is scanned again. `rebrew ops call` keeps none.
 - `rebrew.report`, `rebrew.coverage_report` and `rebrew.data_list`: a
   `coverage_input` carries all eight fields or answers 400.
 - `rebrew.structs`: `limit` caps the annotated functions decompiled; `0`
@@ -7381,11 +7565,17 @@ Op details the contract leaves open:
   32768 entries and 256 MiB unpacked, 64 KiB of headers per tar member, names
   up to 1024 UTF-8 bytes with no part over 255, regular files and directories only,
   under portable relative names; a link, device, FIFO, absolute or `..` name,
-  repeated or case-colliding name, or a member under a file refuses it. The
+  repeated or case-colliding name, or a member under a file refuses it. A
+  member under an engine state directory (`.rebrew/`, the schema's
+  `engine_state_dirs`) passes the same checks and is not extracted;
+  `intake.skipped_engine_state` counts them. The
   one target whose binary inside the archive hashes to `sha256` is imported;
   it may not set `raw_link`. No compiler table may set `command`, `runner`,
   `execution_backend` or `recompile_url`, and metadata must be TOML. The
-  function and data records of other modules are dropped (`intake.dropped_records`
+  target's function inventory must be valid JSON whose names are at most 4096
+  characters with no control character or line break; the refusal counts the
+  names by reason. (Reading an inventory elsewhere empties such names and
+  warns with the same counts.) The function and data records of other modules are dropped (`intake.dropped_records`
   counts them), the metadata moves to SQLite, and the project is captured as an
   analysis is, with every source file the report names (a library row's
   reference source outside the reversed directory included) captured as a
@@ -7513,7 +7703,9 @@ Op details the contract leaves open:
   `rebrew.splat_parse` read a stored file or the request text, never a
   project. `splat_parse` opens nothing the config names and refuses a config
   over 256 KiB.
-- The dispatch schema declares the refusal codes and the statuses each is answered
+- The dispatch schema declares the refusal body in `error_response`. Refusals of
+  compiling ops include `remote_compile` totals, with four zeros if no remote
+  calls ran. It declares the refusal codes and the statuses each is answered
   with (`errors`, from `rebrew.ops.PROBLEMS`), and per op the codes that op answers
   (its entry's `errors`: `rebrew.ops.DISPATCH_PROBLEMS`, which every op can answer,
   and its `rebrew.ops.OP_PROBLEMS`). Every reply is a closed object: the ones
@@ -7539,6 +7731,16 @@ Op details the contract leaves open:
   `retained_source_operation` answers `split`'s `source` and `output_dir`, `merge`'s
   `output` and the keys of `rename`'s `input_hashes` as project paths, and projects
   each operation's result onto its shape (`rebrew.ops.replies.RETAINED_RESULTS`).
+  Its `files` hold no path under an engine state directory (`engine_state_dirs`
+  in the dispatch schema), and a retained manifest naming such a path is
+  refused 400 `invalid-request`.
+- `rebrew.identify_library` (and `binary analyze`'s `library`): each candidate's `modules`
+  lists, sorted, at most 8 (`more_modules` counts the rest), the libraries whose
+  signature sets DECLARE its first real name, not those whose pattern matched at
+  that address; `module` is that library when there is exactly one, and `""` when
+  there are several. A candidate with an empty `module` names no library and is
+  never written as one. A FLIRT match lists its real names sorted, the placeholder
+  `?` last.
 - `rebrew.identify_library` answers `unreadable_signatures`: the paths in the
   project's `flirt_sigs/` of the signature files it skipped because they could not
   be read or parsed (python-flirt's panics included).
@@ -7554,6 +7756,11 @@ Op details the contract leaves open:
   3600 s for `verify_target`, `build`, `flag_search` and the retained variant
   search, 600 s for the others. For `verify_target`, `build` and the variant
   search, exit 1 (a mismatch) still answers the report.
+- `rebrew.retained_source_operation` `split` extracts the function at the supplied
+  `va`, including zero. Omit `va` or send null to split the whole file.
+- `rebrew.decompile` accepts an optional `rebrew_target` name. With a name,
+  the worker checks that target's binary against `sha256` and confines it to
+  `project_dir`.
 - `rebrew.retained_source_operation` `variants` takes `generations` and
   `population` from 1 to 100 each (`rebrew.ops.VARIANT_MAX_GENERATIONS`,
   `VARIANT_MAX_POPULATION`), checked before the snapshot is staged; a value
@@ -7687,6 +7894,7 @@ command exits 143.
 | `--filestore` | path | `REBREW_OPS_FILESTORE` | The backend's local filestore directory; request file keys resolve under it |
 | `--workspace` | path | `REBREW_OPS_WORKSPACE` | Directory analyse creates projects/<sha256> in, report output_dir resolves under, url downloads land in, and project paths must lie inside |
 | `--max-download` | int | `REBREW_OPS_MAX_DOWNLOAD`, else 268435456 | Largest binary in bytes a request url may name |
+| `--max-jobs` | int | `REBREW_OPS_MAX_JOBS`, else 4 | Most parallel jobs and concurrent remote compiles one call may use; a project asking for more gets this many |
 
 ### `rebrew ops serve`
 
@@ -7732,6 +7940,7 @@ client's `Host` header carries it.
 | `--filestore` | path | `REBREW_OPS_FILESTORE` | The backend's local filestore directory; request file keys resolve under it |
 | `--workspace` | path | `REBREW_OPS_WORKSPACE` | Directory analyse creates projects/<sha256> in, report output_dir resolves under, url downloads land in, and project paths must lie inside (required) |
 | `--max-download` | int | `REBREW_OPS_MAX_DOWNLOAD`, else 268435456 | Largest binary in bytes a request url may name |
+| `--max-jobs` | int | `REBREW_OPS_MAX_JOBS`, else 4 | Most parallel jobs and concurrent remote compiles one call may use; a project asking for more gets this many |
 | `--concurrency` | int | `REBREW_OPS_CONCURRENCY`, else 4 | Calls answered at once; the next is refused 503 with Retry-After |
 
 ## Similarity

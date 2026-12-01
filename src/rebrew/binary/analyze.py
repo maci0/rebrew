@@ -362,18 +362,16 @@ def _collect_dispatch(info: Any, cfg: Any, *, strict: bool = False) -> list[dict
     ]
 
 
-def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
-    """FLIRT library identification — only when the project has signatures.
+def _collect_flirt(
+    cfg: Any, info: Any, *, include_unknown_architecture: bool = False
+) -> dict[str, Any] | None:
+    """FLIRT library identification over the project's signature roots, as a scan reads them.
 
-    Returns None (section skipped) when no .sig/.pat files exist, the scan
-    finds no .text, or anything in the pipeline fails — a dossier never
-    aborts over missing optional data.
+    Returns None (section skipped) outside a project, when no signature file is
+    selected, the scan finds no code, or anything in the pipeline fails — a
+    dossier never aborts over missing optional data.
     """
-    sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
-    if sig_dir is None or not sig_dir.is_dir():
-        return None
-    sig_files = list(sig_dir.rglob("*.sig")) + list(sig_dir.rglob("*.pat"))
-    if not sig_files:
+    if not getattr(cfg, "root", None):
         return None
 
     import warnings
@@ -381,7 +379,14 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import ARCH_FAMILIES, load_signatures_for, match_text
+    from rebrew.library.flirt import (
+        ARCH_FAMILIES,
+        code_regions,
+        load_signatures_for,
+        match_text,
+        signature_roots,
+        unstated_matchers,
+    )
 
     try:
         info = load_binary(cfg.target_binary)
@@ -389,51 +394,76 @@ def _collect_flirt(cfg: Any, info: Any) -> dict[str, Any] | None:
         # one matcher for everything loaded, so loading a mixed-arch flirt_sigs/
         # is the documented out-of-memory case and probes far slower.
         arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-        sigs = load_signatures_for([sig_dir], arch)
-        if not sigs:
+        unstated: list[tuple[Path, str]] = []
+        sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
+        matchers = [(flirt.compile(sigs), "")] if sigs else []
+        if include_unknown_architecture:
+            matchers += unstated_matchers(unstated)
+        if not matchers:
             return None
-        matcher = flirt.compile(sigs)
-        text_sec = info.sections.get(".text") or info.sections.get("__text")
-        if text_sec is None:
+        regions = code_regions(info)
+        if not regions:
             return None
-        code_data = info.data[text_sec.file_offset : text_sec.file_offset + text_sec.raw_size]
         matches: list[dict[str, Any]] = []
-        names_seen: set[str] = set()
-        for m in match_text(
-            matcher,
-            code_data,
-            text_sec.va,
-            arch=getattr(info, "arch", ""),
-            endian=getattr(info, "endian", ""),
-        ):
-            if m["name"] not in names_seen:
-                names_seen.add(m["name"])
-                matches.append({"va": f"0x{m['va']:08x}", "size": m["size"], "name": m["name"]})
-        return {"signature_count": len(sigs), "matches": matches}
+        names_seen: set[tuple[str, str]] = set()
+        zero_fill: list[int] = []
+        same_name: list[int] = []
+        for matcher, source in matchers:
+            for base_va, code_data, _name in regions:
+                for m in match_text(
+                    matcher,
+                    code_data,
+                    base_va,
+                    arch=getattr(info, "arch", ""),
+                    endian=getattr(info, "endian", ""),
+                    zero_fill=zero_fill,
+                    same_name=same_name,
+                    source=source,
+                ):
+                    if not m["name"] or (source, m["name"]) not in names_seen:
+                        names_seen.add((source, m["name"]))
+                        matches.append({**m, "va": f"0x{m['va']:08x}"})
+        return {
+            "signature_count": len(sigs),
+            "skipped_zero_fill": len(zero_fill),
+            "skipped_same_name_overlap": len(same_name),
+            "skipped_unknown_architecture": 0 if include_unknown_architecture else len(unstated),
+            "matches": matches,
+        }
     except Exception as exc:
         warnings.warn(f"FLIRT section skipped: {exc}", stacklevel=2)
         return None
 
 
-def _collect_library(cfg: Any) -> list[dict[str, Any]]:
+def _collect_library(
+    cfg: Any, *, include_unknown_architecture: bool = False
+) -> list[dict[str, Any]]:
     """Library-glue view: which VAs are library functions (identify-library)."""
     from rebrew.library.identify import collect_candidates
 
     try:
-        candidates = collect_candidates(cfg)
+        candidates = collect_candidates(
+            cfg, include_unknown_architecture=include_unknown_architecture
+        )
     except Exception:  # best-effort section
         logger.debug("library candidate scan failed", exc_info=True)
         return []
-    return [
-        {
-            "va": f"0x{c.va:08x}",
-            "name": c.name,
-            "module": c.module,
-            "kind": c.kind,
-            "confidence": round(c.confidence, 2),
-        }
-        for c in candidates
-    ]
+    return [candidate.as_dict() for candidate in candidates]
+
+
+def _match_label(match: dict[str, Any]) -> str:
+    """A single known name or the ordered alternatives for an unresolved hit."""
+    return str(match["name"]) or "candidates: " + ", ".join(match.get("names", ()))
+
+
+def _library_label(candidate: dict[str, Any]) -> str:
+    """The candidate's library, or the libraries that declare its name when there are several."""
+    if candidate["module"]:
+        return str(candidate["module"])
+    more = candidate.get("more_modules", 0)
+    return (
+        "one of " + ", ".join(candidate.get("modules", ())) + (f" and {more} more" if more else "")
+    )
 
 
 def _is_exec_section(sec: Any) -> bool:
@@ -536,6 +566,7 @@ def build_dossier(
     min_len: int = 4,
     top_n: int = 10,
     strict_dispatch: bool = False,
+    include_unknown_architecture: bool = False,
 ) -> dict[str, Any]:
     """Assemble the full intelligence dossier for *binary*.
 
@@ -568,8 +599,10 @@ def build_dossier(
         "dispatch_tables": _collect_dispatch(info, cfg, strict=strict_dispatch),
         "vtordisp": _collect_vtordisp(info),
         "float_consts": _collect_float_consts(info),
-        "flirt": _collect_flirt(cfg, info),
-        "library": _collect_library(cfg),
+        "flirt": _collect_flirt(
+            cfg, info, include_unknown_architecture=include_unknown_architecture
+        ),
+        "library": _collect_library(cfg, include_unknown_architecture=include_unknown_architecture),
     }
     if strict_dispatch:
         dossier["dispatch_name_context"] = "unavailable"
@@ -707,7 +740,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## Library functions", ""]
         for lib in library:
             out.append(
-                f"- `{lib['va']}` — {lib['name']} ({lib['module']}, {lib['kind']}, "
+                f"- `{lib['va']}` — {_match_label(lib)} ({_library_label(lib)}, {lib['kind']}, "
                 f"conf {lib['confidence']:.2f})"
             )
 
@@ -717,8 +750,15 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out.append(
             f"{len(flirt_result['matches'])} library function(s) from {flirt_result['signature_count']} signatures."
         )
+        if flirt_result["skipped_zero_fill"]:
+            out.append(f"{flirt_result['skipped_zero_fill']} match(es) on zero fill skipped.")
+        if flirt_result["skipped_same_name_overlap"]:
+            out.append(
+                f"{flirt_result['skipped_same_name_overlap']} match(es) of a name "
+                "matched just before skipped."
+            )
         for m in flirt_result["matches"][:50]:
-            out.append(f"- `{m['va']}` — {m['name']} ({m['size']}B)")
+            out.append(f"- `{m['va']}` — {_match_label(m)} ({m['size']}B)")
     else:
         out.append("Skipped (no `flirt_sigs/` in project).")
 
@@ -768,6 +808,14 @@ def main(
         "-o",
         help="Write a Markdown report to this path (mutually exclusive with --json)",
     ),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -804,7 +852,13 @@ def main(
 
     fn_dossier: dict[str, Any] | None = None
     try:
-        dossier = build_dossier(cfg, binary, min_len=min_len, top_n=top_strings)
+        dossier = build_dossier(
+            cfg,
+            binary,
+            min_len=min_len,
+            top_n=top_strings,
+            include_unknown_architecture=include_unknown_architecture,
+        )
         if function_va is not None:
             from rebrew.binary.describe import build_dossier as build_function_dossier
             from rebrew.cli import parse_va
@@ -914,8 +968,8 @@ def main(
         console.print(f"[bold]Library functions:[/bold] {len(library)} identified")
         for lib in library[:10]:
             console.print(
-                f"  [dim]{lib['va']}[/dim] {untrusted_ident(lib['name'])} "
-                f"({untrusted_ident(lib['module'])}, {lib['kind']}, conf {lib['confidence']:.2f})"
+                f"  [dim]{lib['va']}[/dim] {untrusted_ident(_match_label(lib))} "
+                f"({untrusted_ident(_library_label(lib))}, {lib['kind']}, conf {lib['confidence']:.2f})"
             )
 
     flirt_result = dossier["flirt"]
@@ -924,6 +978,9 @@ def main(
             f"[bold]FLIRT:[/bold] {len(flirt_result['matches'])} library function(s) "
             f"identified from {flirt_result['signature_count']} signatures"
         )
+        for match in flirt_result["matches"]:
+            if match.get("names"):
+                console.print(f"  [dim]{match['va']}[/dim] {untrusted_ident(_match_label(match))}")
     else:
         console.print("[dim]FLIRT: skipped (no flirt_sigs/ in project)[/dim]")
 

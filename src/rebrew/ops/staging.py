@@ -26,8 +26,8 @@ from rebrew.ops.core import (
     DNS_TIMEOUT_SECONDS,
     DOWNLOAD_CHUNK_BYTES,
     DOWNLOAD_TIMEOUT_SECONDS,
+    ENGINE_STATE_DIRS,
     MAX_READSET_FILE_BYTES,
-    SCRATCH_DIR,
     SHA256_RE,
     OpsError,
     WorkerConfig,
@@ -262,7 +262,7 @@ def binary_file(
         yield path
         return
     wanted = sha256_hex(sha256)
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     handle, name = tempfile.mkstemp(prefix="download-", dir=scratch)
     os.close(handle)
@@ -294,21 +294,30 @@ def project_root(config: WorkerConfig, project_dir: str) -> Path:
     return root
 
 
-def target_config(root: Path, sha256: str) -> Any:
+def target_config(root: Path, sha256: str, *, rebrew_target: str = "") -> Any:
     """The project config of the target whose binary hashes to *sha256*.
 
-    An empty *sha256* selects the project's default target.
+    A named target must have that digest and a binary inside *root*.
+    With neither field, load the project's default target.
     """
     from rebrew.config import load_config
     from rebrew.workspace import read_config, target_binary, targets_table
 
-    if not sha256:
+    if not sha256 and not rebrew_target:
         return load_config(root)
     wanted = sha256_hex(sha256)
     for name, entry in targets_table(read_config(root)).items():
+        if rebrew_target and name != rebrew_target:
+            continue
         binary = target_binary(root, entry)
+        if rebrew_target and binary is not None and not binary.resolve().is_relative_to(root):
+            break
         if binary is not None and binary.is_file() and sha256_file(binary) == wanted:
             return load_config(root, target=name)
+    if rebrew_target:
+        raise invalid_request(
+            "the named target of project_dir does not have a binary with that sha256"
+        )
     raise invalid_request("no target of project_dir has a binary with that sha256")
 
 
@@ -352,6 +361,8 @@ def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclus
             or not re.fullmatch(r"[0-9a-f]{64}", entry.digest)
         ):
             raise invalid_request("invalid retained source manifest entry")
+        if ENGINE_STATE_DIRS.intersection(entry.path.split("/")):
+            raise invalid_request("retained source manifest names engine state")
         dest = inside_dir(root, entry.path, "source file", "snapshot")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if exclusive:
@@ -411,10 +422,17 @@ def stage_retained_snapshot(
     exclusive: bool,
 ) -> Path:
     """Stage files and binary; return the destination."""
+    from rebrew.config import check_project_address_comment_patterns
+    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.workspace import read_config, targets_table
 
     stage_retained_files(config, root, files, exclusive=exclusive)
-    target = targets_table(read_config(root)).get(target_name)
+    raw = read_config(root)
+    try:
+        check_project_address_comment_patterns(raw)
+    except WorkerAddressCommentPatternError as exc:
+        raise invalid_request(str(exc)) from None
+    target = targets_table(raw).get(target_name)
     if not isinstance(target, dict) or not isinstance(target.get("binary"), str):
         raise invalid_request("retained project has no selected target binary")
     return stage_retained_binary(config, root, target, sha256, binary_key, binary_url)
@@ -487,7 +505,7 @@ def retained_target_snapshot(
     when set, become the project cflags of the private copy
     (``apply_project_cflags``).
     """
-    from rebrew.config import inventory_path_for
+    from rebrew.config import inventory_path_for, worker_address_comments
     from rebrew.utils import portable_path_parts
 
     if not target_name or not files:
@@ -497,9 +515,12 @@ def retained_target_snapshot(
         not portable_path_parts(f.path) for f in files
     ):
         raise invalid_request("duplicate retained source path")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="retained-target-", dir=scratch) as temp:
+    with (
+        worker_address_comments(),
+        tempfile.TemporaryDirectory(prefix="retained-target-", dir=scratch) as temp,
+    ):
         root = Path(temp).resolve()
         with step("staging the retained snapshot"):
             destination = ops_binding("_stage_retained_snapshot", stage_retained_snapshot)(

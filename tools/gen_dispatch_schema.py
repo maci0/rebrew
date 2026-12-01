@@ -5,8 +5,8 @@ backend mirrors byte for byte (``NOTE.txt``). The generator reads the accepted
 request values and declared reply values into ``enum`` fields. It writes replies
 from :mod:`rebrew.ops.replies` as each operation's ``response`` and marks the
 members in ``WORKSPACE_PATHS`` with the ``workspace-path`` format. It also writes
-the shared refusal codes and statuses to top-level ``errors`` and the applicable
-codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
+the shared refusal body to ``error_response``, codes and statuses to ``errors``,
+and applicable codes to each operation's ``errors``. ``tests/test_ops.py`` checks the generated
 schema against the checked-in fixture.
 
 The schema is written the way the backend's generator writes it: two-space
@@ -95,16 +95,30 @@ def enforced_sets() -> Iterator[tuple[str, tuple[str, ...], Collection[str]]]:
 def render(text: str) -> str:
     """Update the dispatch schema in *text* from the code declarations."""
     from rebrew import ops
-    from rebrew.ops.replies import DECLARED, WORKSPACE_PATHS, SkippedRecords, json_schema
+    from rebrew.ops.replies import (
+        DECLARED,
+        WORKSPACE_PATHS,
+        RefusalReply,
+        SkippedRecords,
+        json_schema,
+    )
 
     schema = json.loads(text)
+    schema["error_response"] = json_schema(RefusalReply)
+    retained_op = "rebrew.retained_source_operation"
+    retained = schema["ops"][retained_op]["request"]
+    hints = get_type_hints(ops.OPS[retained_op].request)
+    for name in ("va", "context_mode", "context_sha256"):
+        retained["properties"][name] = json_schema(hints[name])
     analyse = schema["ops"]["rebrew.analyse"]["response"]["properties"]
     analyse["skipped_records"] = json_schema(SkippedRecords)
     for op in (
         "rebrew.describe",
+        "rebrew.decompile",
         "rebrew.control_flow_graph",
         "rebrew.instruction_listing",
         "rebrew.xrefs",
+        "rebrew.identify_library",
     ):
         request = schema["ops"][op]["request"]
         model = ops.OPS[op].request
@@ -131,6 +145,47 @@ def render(text: str) -> str:
             parent["properties"][member] = (
                 {"oneOf": [WORKSPACE_PATH, {"type": "null"}]} if nullable else WORKSPACE_PATH
             )
+    schema["engine_state_dirs"] = sorted(ops.ENGINE_STATE_DIRS)
+    from rebrew.ops.supervise import (
+        FORK_SERVER_RSS_BYTES,
+        PARTLY_SUPERVISED,
+        PEAK_RSS_BYTES,
+        WORKER_RSS_BYTES,
+    )
+
+    for op, spec in ops.OPS.items():
+        entry = schema["ops"][op]
+        entry.pop("ceilings", None)
+        entry.pop("peak_rss_bytes", None)
+        entry.pop("commands", None)
+        entry.pop("local_compilers", None)
+        ceilings = spec.ceilings or PARTLY_SUPERVISED.get(op)
+        if ceilings is not None:
+            entry["commands"] = spec.commands
+            entry["local_compilers"] = spec.local_compilers
+            entry["ceilings"] = {
+                "cpu_seconds": ceilings.cpu_seconds,
+                "address_space_bytes": ceilings.address_space_bytes,
+            }
+        if op in PEAK_RSS_BYTES:
+            entry["peak_rss_bytes"] = PEAK_RSS_BYTES[op]
+    schema["memory"] = {
+        "description": (
+            "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + "
+            "fork_server_rss_bytes + C x (2 + J) x P resident, P the largest peak_rss_bytes of "
+            "the ops it serves: each call is one supervised child, which runs at most one "
+            "command at a time, whose J jobs may each start a local compiler. "
+            "peak_rss_bytes is measured on the largest real inputs at hand; an op without it "
+            "was not measured, and a process is never resident beyond its "
+            "ceilings.address_space_bytes. Per op it is tighter: worker_rss_bytes + "
+            "fork_server_rss_bytes + C x the largest F x peak_rss_bytes of the ops it serves, "
+            "F = 1 + (1 if commands is one) + (with a local compile backend only: 0, 1 or J "
+            "for local_compilers none, one or per_job). A worker that compiles remotely starts "
+            "no compiler, so F is 1 or 2."
+        ),
+        "worker_rss_bytes": WORKER_RSS_BYTES,
+        "fork_server_rss_bytes": FORK_SERVER_RSS_BYTES,
+    }
     schema["errors"] = {
         code: {"status": list(statuses)} for code, statuses in sorted(ops.PROBLEMS.items())
     }

@@ -5,6 +5,7 @@ and scans reversed directories for annotated source files.
 """
 
 import threading
+from collections import Counter
 from typing import Any
 lazy import warnings
 lazy from collections.abc import Sequence
@@ -12,7 +13,7 @@ lazy from pathlib import Path
 
 lazy import msgspec
 
-lazy from rebrew.catalog.models import FunctionEntry, GhidraDataLabel
+lazy from rebrew.catalog.models import FunctionEntry, GhidraDataLabel, function_name_problem
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.metadata.bindings import (
     SourceBinding,
@@ -74,27 +75,62 @@ def _structure_json(path: Path) -> list[Any]:
     return data
 
 
-def load_function_structure(path: Path) -> list[FunctionEntry]:
-    """Load the function structure cache (``function_structure.json``).
+def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[str]]:
+    """The function structure cache (``function_structure.json``) and its dropped names.
 
-    Returns an empty list if the file does not exist.
+    A ``name`` or ``tool_name`` that is not a function name
+    (:func:`~rebrew.catalog.models.function_name_problem`) is emptied; the
+    counter holds how many were, by reason.  No file gives ``([], Counter())``.
     Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
     """
+    dropped: Counter[str] = Counter()
     if not path.exists():
-        return []
+        return [], dropped
 
     try:
         data = _structure_json(path)
         # Entries stamped `_generated_by: "rebrew coverage catalog"` are the catalog's
         # OWN compatibility export — consuming them as Ghidra evidence on the
         # next run would inflate detection stats with our own output.
-        return [
+        entries = [
             FunctionEntry.from_dict(d)
             for d in data
             if isinstance(d, dict) and d.get("_generated_by") != "rebrew coverage catalog"
         ]
     except msgspec.DecodeError as e:
         raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
+    for entry in entries:
+        for problem, field in (
+            (function_name_problem(entry.name), "name"),
+            (function_name_problem(entry.tool_name), "tool_name"),
+        ):
+            if problem is not None:
+                dropped[problem] += 1
+                setattr(entry, field, "")
+    return entries, dropped
+
+
+def load_function_structure(path: Path) -> list[FunctionEntry]:
+    """Load the function structure cache (``function_structure.json``).
+
+    Names :func:`read_function_structure` drops are reported in one warning.
+    Returns an empty list if the file does not exist.
+    Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
+    """
+    entries, dropped = read_function_structure(path)
+    if dropped:
+        warnings.warn(
+            f"Dropped function names from {path}: {name_problem_counts(dropped)}", stacklevel=2
+        )
+    return entries
+
+
+def name_problem_counts(dropped: Counter[str]) -> str:
+    """``"2 names longer than 4096 characters, 1 name with ..."`` for *dropped*."""
+    return ", ".join(
+        f"{count} {'name' if count == 1 else 'names'} {problem}"
+        for problem, count in sorted(dropped.items())
+    )
 
 
 def _classify_ghidra_label(label: str) -> str:

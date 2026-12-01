@@ -17,7 +17,7 @@ lazy from collections.abc import Callable, Iterable, Iterator
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
-lazy from rebrew.c_syntax.parser import extract_function_name_from_line
+lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
 lazy from rebrew.utils import (
     fold_ident,
@@ -29,6 +29,12 @@ lazy from rebrew.utils import (
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 logger = logging.getLogger(__name__)
+
+
+class SourceRefusal(RebrewError, ValueError):
+    """A source the person can correct: a metadata word in a comment, an unreadable,
+    ambiguous or conflicting address anchor, or an anchor whose stored record binds
+    another file.  Its message names the file and line."""
 
 
 class BindingConflictError(RebrewError, ValueError):
@@ -179,8 +185,7 @@ _STDCALL_RE = re.compile(r"\b(?:__stdcall|WINAPI|CALLBACK|APIENTRY)\b")
 _FASTCALL_RE = re.compile(r"\b__fastcall\b")
 _VECTORCALL_RE = re.compile(r"\b__vectorcall\b")
 _CFLAGS_GLUED_RE = re.compile(r"^/\w+/\w+")
-_TEMPLATE_STRIP_RE = re.compile(r"<[^<>]*>")
-_DECLSPEC_STRIP_RE = re.compile(r"__declspec\s*\([^)]*\)")
+_ANGLE_BRACKET_RE = re.compile(r"[<>]")
 
 
 def min_valid_va_for(cfg: Any) -> int:
@@ -659,6 +664,26 @@ def _param_base_type(param_node: Any, data: bytes) -> str:
     return " ".join(parts)
 
 
+def _without_template_arguments(text: str) -> str:
+    """Remove matched angle brackets and their contents in one pass."""
+    parts: list[str] = []
+    openings: list[int] = []
+    previous = 0
+    for bracket in _ANGLE_BRACKET_RE.finditer(text):
+        offset = bracket.start()
+        parts.append(text[previous:offset])
+        previous = bracket.end()
+        if bracket[0] == "<":
+            openings.append(len(parts))
+            parts.append("<")
+        elif openings:
+            del parts[openings.pop() :]
+        else:
+            parts.append(">")
+    parts.append(text[previous:])
+    return "".join(parts)
+
+
 def _calc_stdcall_param_size(proto: str) -> int | None:
     """Calculate the total parameter stack size for a __stdcall prototype.
 
@@ -682,10 +707,7 @@ def _calc_stdcall_param_size(proto: str) -> int | None:
     cleaned = proto.strip()
     if cleaned.endswith(";"):
         cleaned = cleaned[:-1].rstrip()
-    prev = None
-    while prev != cleaned:
-        prev = cleaned
-        cleaned = _TEMPLATE_STRIP_RE.sub("", cleaned)
+    cleaned = _without_template_arguments(cleaned)
 
     # Normalise C++ scope qualifiers (``::``) and reference declarators (``&``)
     # so the C grammar parses C++ prototypes cleanly (references push 4 bytes
@@ -735,7 +757,7 @@ def _convention_head(proto: str) -> str:
     A convention inside a parameter (``void (__vectorcall *cb)(int)``) is
     not the function's own convention.
     """
-    cleaned = _DECLSPEC_STRIP_RE.sub("", proto)
+    cleaned = strip_declspecs(proto)
     paren = cleaned.find("(")
     return cleaned if paren < 0 else cleaned[:paren]
 
@@ -1537,13 +1559,13 @@ def source_bindings(
     forbidden = metadata_comments(text, syntax=syntax)
     if forbidden:
         line, forbidden_key = forbidden[0]
-        raise ValueError(
+        raise SourceRefusal(
             f"{filepath}:{line}: {forbidden_key} is not a source field; use dedicated metadata"
         )
     try:
         anchors = parse_address_anchors(text, syntax=syntax)
     except ValueError as exc:
-        raise ValueError(f"{filepath}: {exc}") from exc
+        raise SourceRefusal(f"{filepath}: {exc}") from exc
     rows = _annotations_from_metadata(
         filepath,
         target_name,
@@ -1593,7 +1615,9 @@ def source_bindings(
             if not stored:
                 matches = _metadata_module_index(functions).get((key[0], anchor.va), [])
                 if len(matches) > 1:
-                    raise ValueError(f"{filepath}:{anchor.line}: ambiguous address anchor module")
+                    raise SourceRefusal(
+                        f"{filepath}:{anchor.line}: ambiguous address anchor module"
+                    )
                 if matches:
                     stored_module, stored = matches[0]
             if stored.get("binding_history"):
@@ -1638,7 +1662,7 @@ def source_bindings(
         if not is_data:
             claimed_name = function_claims.setdefault(key, anchor.name)
             if claimed_name != anchor.name:
-                raise ValueError(
+                raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor names {anchor.name!r}, "
                     f"but another address anchor names {claimed_name!r}"
                 )
@@ -1663,7 +1687,7 @@ def source_bindings(
                     f"but the metadata names {existing.name!r}"
                 )
                 if is_data:
-                    raise ValueError(message)
+                    raise SourceRefusal(message)
                 _record_conflict(existing.module, anchor.va)
                 if _STRICT_BINDINGS.get():
                     raise BindingConflictError(message, module=existing.module, va=anchor.va)
@@ -1724,7 +1748,7 @@ def source_bindings(
                         stored, anchor.name, filepath, metadata_dir, conflict_root
                     ):
                         continue
-                raise ValueError(
+                raise SourceRefusal(
                     f"{filepath}:{anchor.line}: address anchor conflicts with the "
                     f"stored source binding {stored['file']!r}"
                 )
@@ -1883,6 +1907,7 @@ __all__ = [
     "SYMBOL_KINDS",
     "BindingConflictError",
     "SourceBinding",
+    "SourceRefusal",
     "address_pairs",
     "binding_conflicts",
     "derive_c_symbol",

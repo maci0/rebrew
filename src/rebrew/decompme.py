@@ -53,6 +53,7 @@ lazy import tenacity
 
 from rebrew.cli import (
     CFLAGS_HELP,
+    DECOMPME_CONTEXT_CHANGED_KIND,
     SIZE_HELP,
     SOURCE_HELP,
     TargetOption,
@@ -67,8 +68,6 @@ from rebrew.cli import (
 from rebrew.errors import RebrewError
 lazy from rebrew.config import (
     DECOMPME_API_ENV,
-    DECOMPME_UPLOADS_PATH_ENV,
-    DECOMPME_UPLOADS_SCOPE_ENV,
     validate_http_url,
 )
 lazy from rebrew.metadata.locking import file_transaction
@@ -528,12 +527,11 @@ def _uploads_transaction(root: Path) -> Iterator[None]:
         yield
 
 
-def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str:
+def scratch_digest(payload: dict[str, Any], api: str) -> str:
     """Content digest of a scratch payload, the ledger's idempotency key.
 
     Hashes the API URL, form field names and values, and attachment keys,
-    filenames and bytes. The ledger scope separates projects and users
-    without changing the request.
+    filenames and bytes.
 
     ``surrogateescape`` on the text fields, as everywhere else a path or a
     name off disk is hashed (``rebrew.compiler.cache``,
@@ -542,9 +540,6 @@ def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str
     idempotency check.
     """
     h = hashlib.sha256()
-    if scope:
-        h.update(scope.encode("utf-8", errors="surrogateescape"))
-        h.update(b"\0")
     h.update(api.encode("utf-8"))
     for key in sorted(payload.get("data", {})):
         h.update(key.encode("utf-8"))
@@ -564,8 +559,7 @@ def scratch_digest(payload: dict[str, Any], api: str, *, scope: str = "") -> str
 
 
 def _uploads_path(root: Path) -> Path:
-    override = os.environ.get(DECOMPME_UPLOADS_PATH_ENV, "").strip()
-    return Path(override) if override else root / _UPLOADS_REL_PATH
+    return root / _UPLOADS_REL_PATH
 
 
 def read_uploads(root: Path) -> dict[str, dict[str, str]]:
@@ -871,6 +865,12 @@ def main(
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
+    show_context: bool = typer.Option(
+        False, "--show-context", help="Include the exact context and its SHA-256 in a JSON dry run"
+    ),
+    expect_context_sha256: str | None = typer.Option(
+        None, "--context-sha256", help="Refuse unless the context has this SHA-256"
+    ),
 ) -> None:
     """Upload SOURCE's function to decomp.me as a collaborative scratch."""
     cfg = require_config(target=target, json_mode=json_output)
@@ -924,11 +924,17 @@ def main(
     flags_str = cflags or ""
 
     context_text = _build_context(cfg, context, no_context)
-    # UTF-8 bytes, not code points: the field is posted as form data, so that
-    # is what decomp.me receives.  A context with a non-ASCII comment (a `é`
-    # in a cp1252 source, an emoji) counted short under len(), and the figure
-    # sat beside target_obj_bytes, which really is a byte count.
-    context_bytes = len(context_text.encode("utf-8"))
+    context_sha256 = (
+        hashlib.sha256(context_text.encode("utf-8")).hexdigest()
+        if show_context or expect_context_sha256 is not None
+        else ""
+    )
+    if expect_context_sha256 is not None and context_sha256 != expect_context_sha256:
+        error_exit(
+            "the context changed since the preview; preview again",
+            json_mode=json_output,
+            kind=DECOMPME_CONTEXT_CHANGED_KIND,
+        )
     try:
         payload = build_scratch_payload(
             cfg,
@@ -953,7 +959,11 @@ def main(
                     "compiler": compiler,
                     "platform": platform,
                     "flags": flags_str,
-                    "context_bytes": context_bytes,
+                    **(
+                        {"context": context_text, "context_sha256": context_sha256}
+                        if show_context
+                        else {"context_bytes": len(context_text.encode("utf-8"))}
+                    ),
                     "source_file": str(source_path),
                     "va": f"0x{ann_va:08x}",
                     "target_obj_bytes": len(payload["files"]["target_obj"][1]),
@@ -965,7 +975,7 @@ def main(
         console.print(f"  platform:    {platform}")
         console.print(f"  flags:       {untrusted_text(flags_str) or '(none)'}")
         console.print(f"  function:    {untrusted_text(symbol)} @ 0x{ann_va:08x} ({size_val}B)")
-        console.print(f"  context:     {context_bytes} bytes")
+        console.print(f"  context:     {len(context_text.encode('utf-8'))} bytes")
         console.print(f"  target_obj:  {len(payload['files']['target_obj'][1])} bytes (COFF)")
         return
 
@@ -978,11 +988,7 @@ def main(
         error_exit(str(exc), json_mode=json_output)
 
     root = Path(getattr(cfg, "root", ".") or ".")
-    digest = scratch_digest(
-        payload,
-        api,
-        scope=os.environ.get(DECOMPME_UPLOADS_SCOPE_ENV, ""),
-    )
+    digest = scratch_digest(payload, api)
     # Hold the ledger lock across check-upload-record: ``record_upload``
     # locks only its own write, so without this a concurrent duplicate
     # (double-click, two terminals, a retried worker) passes the

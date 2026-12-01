@@ -45,6 +45,35 @@ def _checked(result: subprocess.CompletedProcess[str], *, json_mode: bool) -> No
         error_exit(f"git failed: {detail}", json_mode=json_mode)
 
 
+def _foreign_content(directory: Path, digest: str) -> str:
+    """Why *directory* cannot take a BinSync root commit, or ``""`` when it can.
+
+    The root is an orphan commit, and an orphan checkout keeps the index: in a repository
+    with commits or staged files the root commit would carry them (the project's sources and
+    binary, pushed by ``push --git-push``).  A ``.gitignore`` or ``binary_hash`` other than the
+    ones the root commit writes would be replaced.  What an interrupted init left (those two
+    files, written or staged) is not foreign, so a rerun completes it.
+    """
+    own = {".gitignore": _GITIGNORE_CONTENT, "binary_hash": digest}
+    if (directory / ".git").exists():
+        has_commits = run_git(directory, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+        staged = set(run_git(directory, "ls-files").stdout.splitlines()) - set(own)
+        if has_commits or staged:
+            return (
+                f"refusing to initialize {directory}: it is already a git repository with "
+                f"{'commits' if has_commits else 'staged files'}, which the BinSync root commit "
+                "would carry; name a new directory for the state, such as .binsync"
+            )
+    for name, content in own.items():
+        path = directory / name
+        if path.exists() and (not path.is_file() or path.read_bytes() != content.encode()):
+            return (
+                f"refusing to initialize {directory}: its {name} would be replaced by the "
+                "BinSync root commit's; move it or name a new directory"
+            )
+    return ""
+
+
 def _write_root_files(directory: Path, digest: str) -> None:
     """Write the two files the root commit must carry (writable: BinSync rewrites them)."""
     atomic_write_text(directory / ".gitignore", _GITIGNORE_CONTENT, encoding="utf-8")
@@ -157,6 +186,10 @@ def main(
             json_output=json_output,
         )
         return
+
+    refusal = _foreign_content(resolved, digest)
+    if refusal:
+        error_exit(refusal, json_mode=json_output)
 
     if dry_run:
         _report(

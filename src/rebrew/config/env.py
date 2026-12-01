@@ -348,8 +348,7 @@ def check_env_job_token(raw: str) -> None:
 def check_env_jobs_addr(raw: str) -> None:
     """Raise when ``REBREW_JOBS_ADDR`` is not a loopback ``host:port``.
 
-    The Go owner (``services/jobs/cmd/rebrew-jobs/main.go``
-    ``isLoopbackAddr``) refuses any non-loopback bind with a fatal log;
+    The Relumea jobs owner's ``isLoopbackAddr`` check refuses any non-loopback bind with a fatal log;
     without this check a typo such as ``0.0.0.0:8089`` or ``bad-addr``
     is invisible to ``rebrew cfg effective`` until the owner dies.
     Unset stays valid: the owner then binds ``127.0.0.1:8089``.
@@ -633,6 +632,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (
             "REBREW_OPS_CONCURRENCY",
             partial(check_env_ops_positive_int, name="REBREW_OPS_CONCURRENCY"),
+        ),
+        (
+            "REBREW_OPS_MAX_JOBS",
+            partial(check_env_ops_positive_int, name="REBREW_OPS_MAX_JOBS"),
         ),
         (
             "REBREW_OPS_FILESTORE",

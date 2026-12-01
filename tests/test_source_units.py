@@ -114,3 +114,41 @@ class TestReachableCodeBounds:
 
         with pytest.raises(ValueError, match="cannot decode"):
             reachable_code(_image(tmp_path, b"\x68\x01"), 0x401000, 2)
+
+
+#: Source-path strings and whether they are one: absolute, UNC, drive-letter and doubled-separator
+#: paths are; a bare name, a trailing separator or another extension is not.
+_PATH_CASES = [
+    ("/usr/src/x.c", True),
+    ("\\\\srv\\share\\x.cpp", True),
+    ("C:\\src\\x.c", True),
+    ("a//b.c", True),
+    ("src/x.C", True),
+    ("d:/w/../x.asm", True),
+    ("a/b.c.c", True),
+    ("a/b c.pas", True),
+    ("x.c", False),
+    ("a/b/", False),
+    ("a/b.h", False),
+    ("a/.c", False),
+]
+
+
+def test_source_path_strings_are_recognized() -> None:
+    from rebrew.source.units import _SOURCE_PATH
+
+    assert [bool(_SOURCE_PATH.fullmatch(text)) for text, _ in _PATH_CASES] == [
+        expected for _, expected in _PATH_CASES
+    ]
+
+
+def test_a_path_like_string_does_not_backtrack() -> None:
+    """``a/a/.../x`` split every way under the old nested repetition; a binary string of 80 hung ``source units``.
+
+    The match runs in a child with a timeout, so a pattern that backtracks fails this test rather than hanging it.
+    """
+    import subprocess
+    import sys
+
+    code = "from rebrew.source.units import _SOURCE_PATH\nassert not _SOURCE_PATH.fullmatch('a/' * 40 + 'x')\n"
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)

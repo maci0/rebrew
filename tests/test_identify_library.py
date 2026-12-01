@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from bin_util import DOS_LIB_FUNC, DOS_LIB_FUNC_OFFSET, make_linked_dos_program
 from cli_json import cli_payload
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -72,7 +73,8 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: crt)
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: flirt
+            "rebrew.library.identify._flirt_candidates",
+            lambda cfg, m, *_out, **_kw: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -86,7 +88,7 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: []
+            "rebrew.library.identify._flirt_candidates", lambda cfg, m, *_out, **_kw: []
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -103,7 +105,8 @@ class TestCollectCandidates:
         ]
         monkeypatch.setattr("rebrew.library.identify._crt_candidates", lambda cfg: [])
         monkeypatch.setattr(
-            "rebrew.library.identify._flirt_candidates", lambda cfg, m, _unreadable: flirt
+            "rebrew.library.identify._flirt_candidates",
+            lambda cfg, m, *_out, **_kw: flirt,
         )
         monkeypatch.setattr("rebrew.library.identify._import_candidates", lambda cfg, m: imp)
         out = collect_candidates(_cfg(tmp_path))
@@ -207,6 +210,27 @@ class TestWriteCandidates:
         # Everything is now annotated → second run writes 0.
         existing = {c.va for c in cands}
         assert write_candidates(cfg, cands, existing=existing) == 0
+
+    def test_a_name_several_libraries_declare_is_written_as_no_library(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.metadata.functions import get_entry
+
+        cfg = _cfg(tmp_path)
+        (cfg.reversed_dir).mkdir()
+        cands = [
+            LibCandidate(
+                va=0x1000,
+                name="__allmul",
+                module="",
+                kind="flirt",
+                confidence=0.5,
+                modules=("BORLAND", "WXWIDGETS"),
+            )
+        ]
+        assert write_candidates(cfg, cands, existing=set()) == 0
+        assert not get_entry(cfg.metadata_dir, 0x1000, "SERVER")
+        assert list(cfg.reversed_dir.iterdir()) == []
 
     def test_high_confidence_crt_writes_source(self, tmp_path: Path, monkeypatch) -> None:
         cfg = _cfg(tmp_path)
@@ -351,7 +375,7 @@ class TestDefaultModuleDeterminism:
         monkeypatch.setattr(il, "_import_candidates", lambda cfg, m: [])
         seen: dict[str, str] = {}
 
-        def _flirt(cfg: Any, default_module: str, _unreadable: Any) -> list[Any]:
+        def _flirt(cfg: Any, default_module: str, *_out: Any, **_kw: Any) -> list[Any]:
             seen["module"] = default_module
             return []
 
@@ -389,7 +413,164 @@ class TestCrtSourceRef:
         assert [c.source_ref for c in cands] == ["crt/malloc.c:42"]
 
 
+class TestDosProgram:
+    def test_flirt_names_the_function_and_not_its_copy_in_data(self, tmp_path: Path) -> None:
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        found = [(c.va, c.name, c.kind) for c in collect_candidates(cfg)]
+        assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc", "flirt")]
+
+    def test_a_sibling_file_s_pattern_inside_the_lead_is_not_a_second_function(
+        self, tmp_path: Path
+    ) -> None:
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        sibling = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC[4:], set())
+        (tmp_path / "flirt_sigs" / "sibling.pat").write_text(f"{sibling}\n---\n", encoding="utf-8")
+        same_name: list[int] = []
+        found = [(c.va, c.name) for c in collect_candidates(cfg, same_name=same_name)]
+        assert found == [(DOS_LIB_FUNC_OFFSET, "_libfunc")]
+        assert same_name == [DOS_LIB_FUNC_OFFSET + 4]
+
+    @pytest.mark.parametrize("others", [2, 3])
+    def test_batches_of_signature_files_answer_as_one_matcher(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, others: int
+    ) -> None:
+        """Names that several files give one start merge before they are filtered: three are
+        reported together, four are ambiguous, whether one batch or one per file holds them."""
+        from rebrew.library import identify as il
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        for index in range(others):
+            line = bytes_to_pat_line(f"_other{index}", DOS_LIB_FUNC, set())
+            (tmp_path / "flirt_sigs" / f"other{index}.pat").write_text(f"{line}\n---\n")
+        answers = []
+        for batch_bytes in (1, 1 << 30):
+            monkeypatch.setattr(il, "IDENTIFY_BATCH_BYTES", batch_bytes)
+            answers.append([(c.va, c.name, c.names) for c in collect_candidates(cfg)])
+        one_per_file, one_batch = answers
+        assert one_per_file == one_batch
+        if others == 2:
+            [(va, name, names)] = one_batch
+            # The hits in a fixed order, whatever order python-flirt returned them in.
+            assert (va, name, names) == (
+                DOS_LIB_FUNC_OFFSET,
+                "",
+                ("_libfunc", "_other0", "_other1"),
+            )
+        else:
+            assert one_batch == []
+
+    @pytest.mark.parametrize("batch_bytes", [1, 1 << 30])
+    def test_a_placeholder_name_comes_after_every_real_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch_bytes: int
+    ) -> None:
+        """`?` is no name: at 0x414520 of tcmd1100x32.exe a Delphi file's `?` and a wxWidgets
+        file's `__allmul` matched one start, and the answer led with either in turn."""
+        from rebrew.library import identify as il
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        monkeypatch.setattr(il, "IDENTIFY_BATCH_BYTES", batch_bytes)
+        cfg = _cfg(tmp_path)
+        sigs = tmp_path / "flirt_sigs"
+        cfg.target_binary = make_linked_dos_program(sigs)
+        (sigs / "lib.pat").unlink()
+        # The placeholder's file sorts first, as the Delphi file did.
+        (sigs / "aaa_delphi.pat").write_text(
+            f"{bytes_to_pat_line('?', DOS_LIB_FUNC, set())}\n---\n", encoding="utf-8"
+        )
+        (sigs / "wx.pat").write_text(
+            f"{bytes_to_pat_line('__allmul', DOS_LIB_FUNC, set())}\n---\n", encoding="utf-8"
+        )
+        [candidate] = collect_candidates(cfg)
+        assert (candidate.va, candidate.names, candidate.module) == (
+            DOS_LIB_FUNC_OFFSET,
+            ("__allmul", "?"),
+            "WX",
+        )
+
+    def test_a_fresh_project_identifies_what_the_scan_finds(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from cli_json import cli_payload
+        from typer.testing import CliRunner
+
+        from rebrew.library.flirt import app as scan_app
+
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        binary = make_linked_dos_program(checkout)  # PROG.EXE beside sigs/, lib.pat inside
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = binary
+        assert not (tmp_path / "flirt_sigs").exists()
+
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        scanned = cli_payload(CliRunner().invoke(scan_app, ["--json"]))
+        found = collect_candidates(cfg)
+        assert [int(m["va"], 16) for m in scanned["matches"]] == [DOS_LIB_FUNC_OFFSET]
+        assert [(c.va, c.name, c.kind) for c in found] == [
+            (DOS_LIB_FUNC_OFFSET, "_libfunc", "flirt")
+        ]
+
+    def test_a_copy_whose_architecture_the_index_does_not_state_loads_only_on_request(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        cfg = _cfg(tmp_path)
+        cfg.target_binary = make_linked_dos_program(tmp_path / "flirt_sigs")
+        wrong = bytes_to_pat_line("_wrong", DOS_LIB_FUNC, set())
+        (tmp_path / "flirt_sigs" / "other.pat").write_text(f"{wrong}\n---\n", encoding="utf-8")
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}, "other.pat": {}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+
+        left_out: list[str] = []
+        found = collect_candidates(cfg, unknown_architecture=left_out)
+        assert [(c.va, c.name, c.writable) for c in found] == [
+            (DOS_LIB_FUNC_OFFSET, "_libfunc", True)
+        ]
+        assert left_out == ["other.pat"]
+
+        [included] = collect_candidates(cfg, include_unknown_architecture=True)
+        row = included.as_dict()
+        assert (row["name"], row["names"]) == ("", ["_libfunc", "_wrong"])
+        assert (row["signature_file"], row["architecture_not_stated"]) == ("other.pat", True)
+        assert not included.writable
+
+
 class TestIdentifyLibraryCli:
+    def test_aliases_are_printed_and_left_unnamed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _cfg(tmp_path)
+        monkeypatch.setattr("rebrew.library.identify.require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr("rebrew.library.identify._existing_vas", lambda cfg: set())
+        monkeypatch.setattr(
+            "rebrew.library.identify.collect_candidates",
+            lambda cfg, module, **_kw: [
+                LibCandidate(0x1000, "", "MSVCRT", "flirt", 0.5, names=("_zeta", "_alpha"))
+            ],
+        )
+        result = CliRunner().invoke(app, ["library", "identify"])
+        assert result.exit_code == 0, result.output
+        assert "candidates: _zeta, _alpha" in result.output
+        assert not (cfg.reversed_dir / "library_msvcrt.h").exists()
+        assert not (cfg.metadata_dir / "rebrew-functions.toml").exists()
+
     def test_json_purity_on_fixture(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """With no CRT indexes / flirt_sigs, the report is still pure JSON."""
         root = tmp_path / "proj"
@@ -440,7 +621,7 @@ timeout = 60
         )
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg, module: [
+            lambda cfg, module, **_kw: [
                 LibCandidate(
                     va=0x1000, name="_malloc", module="MSVCRT", kind="flirt", confidence=0.5
                 )
@@ -467,7 +648,7 @@ timeout = 60
         )
         monkeypatch.setattr(
             "rebrew.library.identify.collect_candidates",
-            lambda cfg, module: [
+            lambda cfg, module, **_kw: [
                 LibCandidate(
                     va=0x1000, name="_malloc", module="MSVCRT", kind="flirt", confidence=0.5
                 )
@@ -662,7 +843,9 @@ class TestBuildSigs:
         monkeypatch.setattr(
             "rebrew.library.identify.require_config", lambda target=None, json_mode=False: cfg
         )
-        monkeypatch.setattr("rebrew.library.identify.collect_candidates", lambda cfg, module: [])
+        monkeypatch.setattr(
+            "rebrew.library.identify.collect_candidates", lambda cfg, module, **_kw: []
+        )
         monkeypatch.setattr("rebrew.library.identify._existing_vas", lambda cfg: set())
         result = CliRunner().invoke(app, ["--build-sigs", "--dry-run", "--json"])
         assert result.exit_code == 0, result.output

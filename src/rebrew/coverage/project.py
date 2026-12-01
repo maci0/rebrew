@@ -31,6 +31,7 @@ lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.coverage.db import import_verify_rows
 lazy from rebrew.data.ownership import ownership_inputs
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.metadata.bindings import SourceRefusal
 lazy from rebrew.metadata.functions import load_status_history
 lazy from rebrew.metadata.storage import (
     metadata_inputs,
@@ -63,6 +64,8 @@ class ProjectCoverageView:
 
     snapshots: Mapping[str, CoverageSnapshot]
     failures: Mapping[str, str]
+    #: targets whose failure is a source the person can correct (:class:`SourceRefusal`)
+    refused: frozenset[str]
     versions: tuple[tuple[str, str, int], ...]
     input_stats: tuple[tuple[str, int, int], ...]
 
@@ -80,6 +83,7 @@ class _Project:
     configs: dict[str, ProjectConfig]
     targets: dict[str, _Target] = field(default_factory=dict)
     failures: dict[str, str] = field(default_factory=dict)
+    refused: set[str] = field(default_factory=set)
     view: ProjectCoverageView | None = None
     checked_at: float = 0.0
     lock: Any = field(default_factory=threading.RLock)
@@ -258,12 +262,14 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 state.configs = configs
                 state.targets.clear()
                 state.failures = failures
+                state.refused = set()
                 state.view = None
         except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
             state.config_key = (0, 0, 0, 0)
             raise ProjectCoverageError(f"{root}: cannot read project coverage: {exc}") from exc
         changed = state.view is None
         failures = dict(state.failures)
+        refused = set(state.refused)
         scans: dict[Path, tuple[Path, ...]] = {}
         for target in sorted(state.configs.keys() | state.failures.keys()):
             cfg = state.configs.get(target)
@@ -272,6 +278,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 fingerprint = _inputs(cfg, scans) if cfg is not None else None
                 if old is not None and old.fingerprint == fingerprint:
                     failures.pop(target, None)
+                    refused.discard(target)
                     continue
                 if cfg is None:
                     cfg = load_config(root, target=target)
@@ -279,6 +286,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                 current = _target_view(cfg, old)
                 state.targets[target] = current
                 failures.pop(target, None)
+                refused.discard(target)
                 changed = True
             except (OSError, ValueError, KeyError, TypeError, RebrewError) as exc:
                 is_new_failure = target in state.targets or failures.get(target) != str(exc)
@@ -286,6 +294,10 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     changed = True
                 state.targets.pop(target, None)
                 failures[target] = str(exc)
+                if isinstance(exc, SourceRefusal):
+                    refused.add(target)
+                else:
+                    refused.discard(target)
                 # Log on transition only: a broken target is retried every
                 # poll, and the wire payload withholds the reason on a
                 # non-loopback bind ("inspect the server log"), so the log
@@ -307,10 +319,12 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
                     log.warning("coverage_project: target %s failed: %s", target, reason)
                 state.targets.pop(target)
                 failures[target] = reason
+                refused.discard(target)
                 changed = True
         if failures != state.failures:
             changed = True
         state.failures = failures
+        state.refused = refused
         if stat_identity(root / "rebrew-project.toml") != state.config_key:
             state.config_key = (0, 0, 0, 0)
             raise ProjectCoverageError(
@@ -335,6 +349,7 @@ def load_project_coverage(root: Path, *, refresh: bool = False) -> ProjectCovera
             state.view = ProjectCoverageView(
                 MappingProxyType({target: item.snapshot for target, item in state.targets.items()}),
                 MappingProxyType(dict(failures)),
+                frozenset(refused),
                 versions,
                 tuple(
                     sorted(

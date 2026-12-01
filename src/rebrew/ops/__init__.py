@@ -35,16 +35,16 @@ command as a child process in the project (:func:`run_rebrew`).  Ops that
 compile refuse, while a remote compile backend is configured, a source whose
 project headers cannot ship to it (:func:`remote_header_refusal`).
 
-Engines that serve retained requests beside rebrew (recoverage) import three
-names from here, documented in ``docs/PYTHON_API.md``: :class:`RetainedFile`,
-:class:`WorkerConfig` and :func:`retained_target_snapshot`, whose refusals are
-:class:`OpsError` (also exported by :mod:`rebrew.errors`).  The rest of this
-module is the op worker's own.
+Retained request engines use :class:`RetainedFile`, :class:`WorkerConfig`
+and :func:`retained_target_snapshot`, whose refusals are :class:`OpsError`
+(also exported by :mod:`rebrew.errors`). The analysis runner uses
+:func:`target_name` to derive the target key from an uploaded file's display
+name. See ``docs/PYTHON_API.md``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 lazy import contextlib
 lazy import json
 lazy import logging
@@ -76,6 +76,12 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     BUSY_RETRY_AFTER_SECONDS as BUSY_RETRY_AFTER_SECONDS,
+)
+from rebrew.ops.core import (
+    CALL_SCANS_MAX_BYTES as CALL_SCANS_MAX_BYTES,
+)
+from rebrew.ops.core import (
+    CALL_SCANS_MAX_ENTRIES as CALL_SCANS_MAX_ENTRIES,
 )
 from rebrew.ops.core import (
     CALLER_GONE as CALLER_GONE,
@@ -111,6 +117,9 @@ from rebrew.ops.core import (
     COMPILER_NOT_OFFERED as COMPILER_NOT_OFFERED,
 )
 from rebrew.ops.core import (
+    COMPILING_OPS as COMPILING_OPS,
+)
+from rebrew.ops.core import (
     COVERAGE_INPUT_UNVERIFIED as COVERAGE_INPUT_UNVERIFIED,
 )
 from rebrew.ops.core import (
@@ -135,10 +144,16 @@ from rebrew.ops.core import (
     DECOMPILER_UNREACHABLE as DECOMPILER_UNREACHABLE,
 )
 from rebrew.ops.core import (
+    DECOMPME_CONTEXT_CHANGED as DECOMPME_CONTEXT_CHANGED,
+)
+from rebrew.ops.core import (
     DEFAULT_CONCURRENCY as DEFAULT_CONCURRENCY,
 )
 from rebrew.ops.core import (
     DEFAULT_MAX_DOWNLOAD_BYTES as DEFAULT_MAX_DOWNLOAD_BYTES,
+)
+from rebrew.ops.core import (
+    DEFAULT_WORKER_MAX_JOBS as DEFAULT_WORKER_MAX_JOBS,
 )
 from rebrew.ops.core import (
     DETAIL_MAX_CHARS as DETAIL_MAX_CHARS,
@@ -184,6 +199,9 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     ENGINE_ERROR as ENGINE_ERROR,
+)
+from rebrew.ops.core import (
+    ENGINE_STATE_DIRS as ENGINE_STATE_DIRS,
 )
 from rebrew.ops.core import (
     EXITS as EXITS,
@@ -369,6 +387,9 @@ from rebrew.ops.core import (
     XREFS_MAX_KINDS as XREFS_MAX_KINDS,
 )
 from rebrew.ops.core import (
+    CallScans as CallScans,
+)
+from rebrew.ops.core import (
     Cancellation as Cancellation,
 )
 from rebrew.ops.core import (
@@ -502,15 +523,6 @@ from rebrew.ops.core import (
 )
 from rebrew.ops.core import (
     without_host_paths as without_host_paths,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCAN_INFLIGHT as CALL_SCAN_INFLIGHT,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCANS as CALL_SCANS,
-)
-from rebrew.ops.handlers_analysis import (
-    CALL_SCANS_LOCK as CALL_SCANS_LOCK,
 )
 from rebrew.ops.handlers_analysis import (
     MAX_IDENTIFIER_RENAMES as MAX_IDENTIFIER_RENAMES,
@@ -780,6 +792,9 @@ from rebrew.ops.requests import (
     IdentifierRename as IdentifierRename,
 )
 from rebrew.ops.requests import (
+    IdentifyLibraryRequest as IdentifyLibraryRequest,
+)
+from rebrew.ops.requests import (
     ImportArchiveRequest as ImportArchiveRequest,
 )
 from rebrew.ops.requests import (
@@ -914,6 +929,16 @@ from rebrew.ops.staging import (
 from rebrew.ops.staging import (
     target_options as target_options,
 )
+from rebrew.ops.supervise import (
+    COMPILE_CEILINGS,
+    FLIRT_CEILINGS,
+    IMPORT_ARCHIVE_CEILINGS,
+    RENAME_CEILINGS,
+    SKELETON_CEILINGS,
+    Ceilings,
+    Commands,
+    LocalCompilers,
+)
 from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit
@@ -925,9 +950,6 @@ logger = logging.getLogger(__name__)
 # Read by name through ``ops_binding`` (and ``_invalid`` by ``named_snapshot``).
 _DNS_SLOTS = DNS_SLOTS
 _invalid = invalid_request
-_call_scan_inflight = CALL_SCAN_INFLIGHT
-_call_scans = CALL_SCANS
-_call_scans_lock = CALL_SCANS_LOCK
 _communicate = communicate
 _run_rebrew_child = run_rebrew_child
 _stage_retained_snapshot = stage_retained_snapshot
@@ -946,29 +968,23 @@ class Op:
     command is killed (checked every ``CANCEL_POLL_SECONDS``), and no further
     download chunk, retained file or checked step starts.  An
     ``interruptible`` op's long work is all such points, so it outlives its
-    deadline only by the in-process step already running.  Any other op works
-    in the worker process, which nothing stops: ``timeout_seconds`` is how
-    long a caller waits for it.
+    deadline only by the in-process step already running.  An op with
+    ``ceilings`` runs in a supervised child (:mod:`rebrew.ops.supervise`) that
+    the worker kills at the deadline and the kernel stops at its CPU and
+    address-space ceilings.  Any other op works in the worker process, which
+    nothing stops: ``timeout_seconds`` is how long a caller waits for it.
+    ``commands`` and ``local_compilers`` are the processes one call runs beside
+    its child (:data:`Commands`, :data:`LocalCompilers`); a test holds them to the
+    handler's code.
     """
 
     request: type
     run: Callable[[WorkerConfig, Any], Mapping[str, Any]]
     timeout_seconds: int
     interruptible: bool = False
-
-
-#: The ops that may compile through recompile: each request takes an ``attribution``
-#: and each reply carries ``remote_compile`` (``{count, billed_undelivered, unsettled, wait_ms}``).
-COMPILING_OPS = frozenset(
-    {
-        "rebrew.verify_function",
-        "rebrew.apply_candidate",
-        "rebrew.verify_target",
-        "rebrew.build",
-        "rebrew.flag_search",
-        "rebrew.retained_source_operation",
-    }
-)
+    ceilings: Ceilings | None = None
+    commands: Commands = "none"
+    local_compilers: LocalCompilers = "none"
 
 
 #: Every op of the backend's rebrew contract, by wire name.
@@ -990,7 +1006,12 @@ OPS: dict[str, Op] = {
     "rebrew.decompile_snapshot": Op(
         DecompileSnapshotRequest, decompile_snapshot, IN_PROCESS_TIMEOUT_SECONDS
     ),
-    "rebrew.identify_library": Op(ProjectRequest, identify_library, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.identify_library": Op(
+        IdentifyLibraryRequest,
+        identify_library,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=FLIRT_CEILINGS,
+    ),
     "rebrew.structs": Op(StructsRequest, structs, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.binary_operand_locations": Op(
         OperandLocationsRequest, binary_operand_locations, IN_PROCESS_TIMEOUT_SECONDS
@@ -1015,29 +1036,73 @@ OPS: dict[str, Op] = {
     "rebrew.analyse": Op(AnalyseRequest, analyse, ANALYSE_TIMEOUT_SECONDS, interruptible=True),
     "rebrew.import-project": Op(ImportRequest, import_project, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.import_archive": Op(
-        ImportArchiveRequest, import_archive, IMPORT_TIMEOUT_SECONDS, interruptible=True
+        ImportArchiveRequest,
+        import_archive,
+        IMPORT_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=IMPORT_ARCHIVE_CEILINGS,
     ),
     "rebrew.project_targets": Op(FileSetRequest, project_targets, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_carry": Op(MetadataCarryRequest, metadata_carry, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_describe": Op(FileSetRequest, metadata_describe, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.metadata_diff": Op(MetadataDiffRequest, metadata_diff, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.reference_flirt": Op(
-        ReferenceFlirtRequest, reference_flirt, COMMAND_TIMEOUT_SECONDS, interruptible=True
+        ReferenceFlirtRequest,
+        reference_flirt,
+        COMMAND_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=FLIRT_CEILINGS,
+        commands="one",
     ),
-    "rebrew.verify_function": Op(VerifyRequest, verify_function, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.verify_function": Op(
+        VerifyRequest,
+        verify_function,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="one",
+    ),
     "rebrew.apply_candidate": Op(
-        ApplyCandidateRequest, apply_candidate, COMMAND_TIMEOUT_SECONDS, interruptible=True
+        ApplyCandidateRequest,
+        apply_candidate,
+        COMMAND_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="one",
     ),
     "rebrew.verify_target": Op(
-        VerifyTargetRequest, verify_target, SEARCH_TIMEOUT_SECONDS, interruptible=True
+        VerifyTargetRequest,
+        verify_target,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
-    "rebrew.build": Op(BuildRequest, build, SEARCH_TIMEOUT_SECONDS, interruptible=True),
-    "rebrew.skeleton": Op(SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS),
+    "rebrew.build": Op(
+        BuildRequest,
+        build,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
+    ),
+    "rebrew.skeleton": Op(
+        SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS, ceilings=SKELETON_CEILINGS
+    ),
     "rebrew.coverage_report": Op(
         CoverageReportRequest, coverage_report, IN_PROCESS_TIMEOUT_SECONDS
     ),
     "rebrew.flag_search": Op(
-        FlagSearchRequest, flag_search, SEARCH_TIMEOUT_SECONDS, interruptible=True
+        FlagSearchRequest,
+        flag_search,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
     "rebrew.data_list": Op(DataListRequest, data_list, COMMAND_TIMEOUT_SECONDS, interruptible=True),
     "rebrew.data_set": Op(DataSetRequest, data_set, COMMAND_TIMEOUT_SECONDS, interruptible=True),
@@ -1045,13 +1110,19 @@ OPS: dict[str, Op] = {
     "rebrew.release": Op(ReleaseRequest, release, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.check_cflags": Op(CheckCflagsRequest, check_cflags, IN_PROCESS_TIMEOUT_SECONDS),
     "rebrew.rename_identifier": Op(
-        RenameIdentifierRequest, rename_identifier, IN_PROCESS_TIMEOUT_SECONDS
+        RenameIdentifierRequest,
+        rename_identifier,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=RENAME_CEILINGS,
     ),
     "rebrew.retained_source_operation": Op(
         SnapshotMutationRequest,
         retained_source_operation,
         SEARCH_TIMEOUT_SECONDS,
         interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
 }
 
@@ -1102,12 +1173,15 @@ def _counting_remote_compiles(
         ledger.touch()
         with counting_remote_compiles(RemoteCompiles(ledger, request.attribution)) as remote:
             try:
-                reply = dict(_run_parsed(config, name, op, request))
+                reply = dict(run_parsed(config, name, op, request))
             except OpsError as exc:
-                if remote.recorded():
-                    exc.remote_compile = remote.totals()
+                exc.remote_compile = remote.close()
                 raise
-            reply["remote_compile"] = remote.totals()
+            except (TypeError, ValueError) as exc:
+                refusal = OpsError(f"{name} produced a reply that is not JSON")
+                refusal.remote_compile = remote.close()
+                raise refusal from exc
+            reply["remote_compile"] = remote.close()
         return reply
     finally:
         remove_temp_dir(directory)
@@ -1126,7 +1200,7 @@ def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str
     request: Any = parse_request(op.request, raw)
     if name in COMPILING_OPS:
         return _counting_remote_compiles(config, name, op, request)
-    return _run_parsed(config, name, op, request)
+    return run_parsed(config, name, op, request)
 
 
 #: Exceptions an op never turns into a refusal: the process is ending.
@@ -1157,17 +1231,47 @@ def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> Non
     )
 
 
-def _run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
-    """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one."""
+def answer_unsupervised(
+    config: WorkerConfig,
+    name: str,
+    run: Callable[[WorkerConfig, Any], Mapping[str, Any]],
+    request: Any,
+) -> Mapping[str, Any]:
+    """:func:`run_parsed` of op *name* with *run* as its function, here and without ceilings.
+
+    A supervised child answers its call with it (:mod:`rebrew.ops.supervise`).
+    """
+    return run_parsed(config, name, replace(OPS[name], run=run, ceilings=None), request)
+
+
+def run_parsed(config: WorkerConfig, name: str, op: Op, request: Any) -> Mapping[str, Any]:
+    """*op*'s reply to *request*, as its declared reply when :mod:`rebrew.ops.replies` declares one.
+
+    An op with ``ceilings`` answers from a supervised child (:mod:`rebrew.ops.supervise`),
+    which runs this function for it without them.
+    """
+    if op.ceilings is not None:
+        from rebrew.ops.supervise import run_supervised
+
+        return run_supervised(config, name, op.run, op.ceilings, request, answer_unsupervised)
+    from rebrew.config import worker_address_comments, worker_max_jobs
+    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.bindings import binding_conflicts
     from rebrew.metadata.sqlite import reading
     from rebrew.ops.replies import DECLARED
 
-    with binding_conflicts() as skipped, reading():
+    with (
+        binding_conflicts() as skipped,
+        reading(),
+        worker_address_comments(),
+        worker_max_jobs(config.max_jobs),
+    ):
         try:
             reply = op.run(config, request)
         except OpsError:
             raise
+        except WorkerAddressCommentPatternError as exc:
+            raise invalid_request(str(exc)) from None
         except typer.Exit as exc:
             from rebrew.cli import TOOLCHAIN_REJECTED_KIND, CommandExit
 
@@ -1210,8 +1314,15 @@ def _skipped_records(skipped: set[tuple[str, int]]) -> dict[str, Any]:
 
 def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
     """Answer one call: ``(200, reply)`` or ``(status, refusal)``."""
+    from rebrew.ops.replies import reply_schema_error
+
+    status, code = 500, ENGINE_ERROR
+    remote_compile: dict[str, int] | None = None
     try:
-        reply = json.dumps(_answer(config, name, body), allow_nan=False).encode("utf-8")
+        answer = _answer(config, name, body)
+        if name in COMPILING_OPS:
+            remote_compile = answer["remote_compile"]
+        reply = json.dumps(answer, allow_nan=False).encode("utf-8")
     except OpsError as exc:
         headers = REPLY_HEADERS_VAR.get()
         if exc.retry_after is not None and headers is not None:
@@ -1224,33 +1335,35 @@ def dispatch(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
             logger.exception(
                 "%s %s refused (%d) trace_id=%s", request_id(), name, exc.status, trace_id()
             )
-        return exc.status, error_body(exc.code, str(exc), exc.status, exc.remote_compile)
+        status, code, detail = exc.status, exc.code, str(exc)
+        remote_compile = exc.remote_compile
     except TypeError, ValueError:
         logger.exception(
             "%s %s produced a reply that is not JSON trace_id=%s", request_id(), name, trace_id()
         )
-        return 500, error_body(ENGINE_ERROR, f"{name} produced a reply that is not JSON", 500)
-    if len(reply) > MAX_REPLY_BYTES:
-        logger.error(
-            "%s %s produced a reply over %d bytes trace_id=%s",
-            request_id(),
-            name,
-            MAX_REPLY_BYTES,
-            trace_id(),
-        )
-        return 500, error_body(ENGINE_ERROR, f"reply exceeds {MAX_REPLY_BYTES} bytes", 500)
-    from rebrew.ops.replies import reply_schema_error
-
-    if violation := reply_schema_error(name, reply):
-        logger.error(
-            "%s %s produced a reply outside its schema (%s) trace_id=%s",
-            request_id(),
-            name,
-            violation,
-            trace_id(),
-        )
-        return 500, error_body(ENGINE_ERROR, f"{name} produced a reply outside its schema", 500)
-    return 200, reply
+        detail = f"{name} produced a reply that is not JSON"
+    else:
+        if len(reply) > MAX_REPLY_BYTES:
+            logger.error(
+                "%s %s produced a reply over %d bytes trace_id=%s",
+                request_id(),
+                name,
+                MAX_REPLY_BYTES,
+                trace_id(),
+            )
+            detail = f"reply exceeds {MAX_REPLY_BYTES} bytes"
+        elif violation := reply_schema_error(name, reply):
+            logger.error(
+                "%s %s produced a reply outside its schema (%s) trace_id=%s",
+                request_id(),
+                name,
+                violation,
+                trace_id(),
+            )
+            detail = f"{name} produced a reply outside its schema"
+        else:
+            return 200, reply
+    return status, error_body(code, detail, status, remote_compile, op=name)
 
 
 # ---------------------------------------------------------------------------
@@ -1280,6 +1393,10 @@ _WORKSPACE_HELP = (
     " project paths must lie inside"
 )
 _MAX_DOWNLOAD_HELP = "Largest binary in bytes a request url may name"
+_MAX_JOBS_HELP = (
+    "Most parallel jobs and concurrent remote compiles one call may use;"
+    " a project asking for more gets this many"
+)
 
 
 @app.command(
@@ -1302,6 +1419,13 @@ def call_command(
         min=1,
         help=_MAX_DOWNLOAD_HELP,
     ),
+    max_jobs: int = typer.Option(
+        DEFAULT_WORKER_MAX_JOBS,
+        "--max-jobs",
+        envvar="REBREW_OPS_MAX_JOBS",
+        min=1,
+        help=_MAX_JOBS_HELP,
+    ),
 ) -> None:
     """Answer one op: the JSON request on stdin, the reply on stdout.
 
@@ -1311,6 +1435,7 @@ def call_command(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),
         max_download_bytes,
+        max_jobs,
     )
     body = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
     # read(MAX+1) lets dispatch answer over-limit input with 413; truncating
@@ -1385,6 +1510,13 @@ def serve_command(
         min=1,
         help=_MAX_DOWNLOAD_HELP,
     ),
+    max_jobs: int = typer.Option(
+        DEFAULT_WORKER_MAX_JOBS,
+        "--max-jobs",
+        envvar="REBREW_OPS_MAX_JOBS",
+        min=1,
+        help=_MAX_JOBS_HELP,
+    ),
     concurrency: int = typer.Option(
         DEFAULT_CONCURRENCY,
         "--concurrency",
@@ -1411,11 +1543,23 @@ def serve_command(
         error_exit(f"{TOKEN_ENV} must contain at least 32 bytes")
     if workspace is None:
         error_exit("serve needs --workspace (or REBREW_OPS_WORKSPACE) to confine project paths")
+    # The worker's call_references cache: made with the server, released when it stops.
+    call_scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
     config = WorkerConfig(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),
         max_download_bytes,
+        max_jobs,
+        call_scans=call_scans,
     )
+    from rebrew.ops import supervise
+
+    try:
+        # Before anything else here can start this process's fork server without the preload.
+        supervise.start()
+        supervise.check_local_compile_ceiling()
+    except OpsError as exc:
+        error_exit(str(exc))
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())
     if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?", item) for item in hosts):
         error_exit("--allowed-hosts must contain exact DNS names and optional ports")
@@ -1453,6 +1597,7 @@ def serve_command(
     finally:
         server.server_close()
         server.drain(SERVE_DRAIN_SECONDS)
+        call_scans.clear()
         restore_log()
         stop_telemetry()
         if sigterm is not None:

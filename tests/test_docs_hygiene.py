@@ -806,9 +806,7 @@ _MAKE_HELP_INTERNAL = frozenset({"help", "require-dist"})
 def test_every_contributor_target_is_in_make_help() -> None:
     """``make help`` is the one target list CONTRIBUTING and README defer to.
 
-    ``jobs-build`` was a real target that ``make help`` left out, so the docs
-    that call ``make help`` the complete list were wrong without any check
-    noticing.
+    Check that every contributor target appears in that list.
     """
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     defined = set(re.findall(r"^([a-z][a-z0-9-]*):", makefile, re.MULTILINE))

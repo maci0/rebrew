@@ -216,6 +216,94 @@ class TestInit:
         assert ".gitignore" in tree
         assert "binary_hash" in tree
 
+    @pytest.mark.parametrize("dry_run", [False, True])
+    def test_a_repository_with_commits_is_refused_unchanged(
+        self, tmp_path: Path, monkeypatch, dry_run: bool
+    ) -> None:
+        """The orphan root commit kept the repository's index: its files went to the BinSync remote."""
+        _make_project(tmp_path)
+        _git(tmp_path, "init", "-q")
+        _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@e", "add", "-A")
+        _git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "work")
+        (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
+        before = (_git(tmp_path, "rev-parse", "HEAD").stdout, _git(tmp_path, "branch").stdout)
+        monkeypatch.chdir(tmp_path)
+
+        result = _invoke(tmp_path, "--user", "tester", *(["--dry-run"] if dry_run else []))
+
+        assert result.exit_code != 0
+        assert "already a git repository" in result.output
+        assert (
+            _git(tmp_path, "rev-parse", "HEAD").stdout,
+            _git(tmp_path, "branch").stdout,
+        ) == before
+        assert (tmp_path / ".gitignore").read_text(encoding="utf-8") == "build/\n"
+        assert not (tmp_path / "binary_hash").exists()
+
+    def test_a_repository_with_staged_files_is_refused(self, tmp_path: Path, monkeypatch) -> None:
+        _make_project(tmp_path)
+        state = tmp_path / "state"
+        state.mkdir()
+        _git(state, "init", "-q")
+        (state / "notes.c").write_text("int notes;\n", encoding="utf-8")
+        _git(state, "add", "notes.c")
+        monkeypatch.chdir(tmp_path)
+
+        result = _invoke(state, "--user", "tester")
+
+        assert result.exit_code != 0
+        assert "already a git repository" in result.output
+        assert _git(state, "branch", "--list").stdout == ""
+
+    def test_an_existing_gitignore_is_not_replaced(self, tmp_path: Path, monkeypatch) -> None:
+        _make_project(tmp_path)
+        state = tmp_path / "state"
+        state.mkdir()
+        (state / ".gitignore").write_text("secret.key\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+
+        result = _invoke(state, "--user", "tester")
+
+        assert result.exit_code != 0
+        assert ".gitignore" in result.output
+        assert (state / ".gitignore").read_text(encoding="utf-8") == "secret.key\n"
+        assert not (state / ".git").exists()
+
+    def test_a_rerun_completes_an_init_interrupted_before_the_root_commit(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The root files written and staged, no commit yet: what init itself leaves is not foreign."""
+        _make_project(tmp_path)
+        state = tmp_path / "state"
+        state.mkdir()
+        _git(state, "init", "-q")
+        (state / ".gitignore").write_text(".git/*\n", encoding="utf-8")
+        (state / "binary_hash").write_text(md5_file(tmp_path / "a.exe"), encoding="utf-8")
+        _git(state, "add", "--", ".gitignore", "binary_hash")
+        monkeypatch.chdir(tmp_path)
+
+        result = _invoke(state, "--user", "tester")
+
+        assert result.exit_code == 0, result.output
+        tree = _git(state, "show", "--pretty=format:", "--name-only", "binsync/__root__")
+        assert sorted(tree.stdout.split()) == [".gitignore", "binary_hash"]
+
+    def test_a_fresh_state_directory_inside_a_repository_is_initialized(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """The documented flow, ``.binsync`` in the project, gets its own repository."""
+        _make_project(tmp_path)
+        _git(tmp_path, "init", "-q")
+        monkeypatch.chdir(tmp_path)
+
+        result = _invoke(tmp_path / ".binsync", "--user", "tester")
+
+        assert result.exit_code == 0, result.output
+        tree = _git(
+            tmp_path / ".binsync", "show", "--pretty=format:", "--name-only", "binsync/__root__"
+        )
+        assert sorted(tree.stdout.split()) == [".gitignore", "binary_hash"]
+
 
 class TestInitUser:
     """One validated BinSync user names both ``metadata.toml`` and the branch."""

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import contextvars
 import copy
 import dataclasses
 import hashlib
@@ -34,17 +35,22 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, override
-lazy from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, override
+lazy from collections.abc import Callable, Mapping
 
 import pytest
-from bin_util import append_pe_section, le32, make_import_call_pe
+from bin_util import append_pe_section, le32, make_import_call_pe, make_pe, make_pe_stub
 from recompile_stub import serve_recompile
 from session_cache import build_once
 
 from rebrew.binary.discover import DISCOVERY_RULE
 from rebrew.coverage.report import SITE_DATA_KINDS
 from rebrew.ops import COMPILING_OPS, OPS, WorkerConfig, dispatch, target_name
+
+if TYPE_CHECKING:
+    from rebrew.ops.requests import VerifyRequest
+
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BINARY = FIXTURES / "mini_pe.exe"
@@ -55,6 +61,8 @@ ENTRY_SIZE = 11
 TOKEN = secrets.token_hex(16)
 #: Bound on any child process or HTTP wait, so a wedged worker fails the test.
 WAIT_SECONDS = 120
+#: Longest a stub recompile holds its first compile waiting for a concurrent one.
+_HOLD_SECONDS = 5
 #: The `remote_compile` of a compiling op that called no recompile service.
 NO_REMOTE_COMPILES = {"count": 0, "billed_undelivered": 0, "unsettled": 0, "wait_ms": 0}
 
@@ -102,6 +110,7 @@ _EMPTY_DATA_LIST = {
 
 _KEYWORDS = {
     "$schema",
+    "description",
     "type",
     "properties",
     "required",
@@ -263,9 +272,11 @@ def _call(config: WorkerConfig, op: str, request: dict[str, Any]) -> Any:
 def _refusal(config: WorkerConfig, op: str, body: bytes) -> dict[str, Any]:
     status, reply = dispatch(config, op, body)
     refusal = json.loads(reply)
-    # A compiling op's refusal after a recompile call also says what that call cost.
-    remote = {"remote_compile"} if op in COMPILING_OPS and "remote_compile" in refusal else set()
-    assert set(refusal) == {"error", "detail", "status"} | remote
+    _validate(_CONTRACT["error_response"], refusal)
+    if op in COMPILING_OPS:
+        assert "remote_compile" in refusal
+    else:
+        assert "remote_compile" not in refusal
     assert refusal["status"] == status != 200
     return refusal
 
@@ -352,6 +363,131 @@ def _analyse_binary(root: Path, pe: bytes, name: str) -> dict[str, Any]:
     return reply
 
 
+def _tail_call_project(root: Path) -> tuple[WorkerConfig, dict[str, Any], Path]:
+    """A worker over an analysed PE whose first function tail-jumps, its skeleton request, and
+    the project's inventory (the callee's name decides the stub's arguments)."""
+    from bin_util import make_pe
+
+    from rebrew.config import inventory_path_for, load_config
+
+    # nop; nop; nop; jmp 0x401040 (a tail call), int3 padding, then the callee.
+    code = bytes.fromhex("909090e9 38000000") + b"\xcc" * 0x38 + bytes.fromhex("558bec5dc20800")
+    pe = make_pe(code)
+    reply = _analyse_binary(root, pe, "tail.exe")
+    config = WorkerConfig(root.resolve() / "files", root.resolve() / "workspace")
+    cfg = load_config(root.resolve() / "workspace" / reply["project"])
+    request = {
+        "project_dir": reply["project"],
+        "va": 0x401000,
+        "name": "fwd",
+        "sha256": hashlib.sha256(pe).hexdigest(),
+    }
+    return config, request, inventory_path_for(cfg.reversed_dir, cfg)
+
+
+def _in_process(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Answer op *name* in the test's own process, where a patch of its internals applies."""
+    monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], ceilings=None))
+
+
+def _barrier_address(config: WorkerConfig) -> str:
+    """An abstract Unix socket name a test and its call's supervised child both derive."""
+    return "\0rebrew-test-" + hashlib.sha256(str(config.workspace).encode()).hexdigest()[:24]
+
+
+def _parked_unbounded_skeleton(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """``rebrew.skeleton`` with its decoration bound removed, run as a supervised child.
+
+    It connects to the test's barrier and waits for ``go`` before it starts, so the
+    test can make another call while this one is running.
+    """
+    from rebrew import skeleton
+    from rebrew.ops.handlers_project import skeleton as answer
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+        barrier.connect(_barrier_address(config))
+        barrier.recv(2)
+    skeleton.MAX_DECORATED_ARG_BYTES = 10**40
+    return answer(config, request)
+
+
+def _fork_server_view(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """The supervised child's view of its fork server: its threads and the rebrew modules
+    a real skeleton call had to import past the server's preload."""
+    import pkgutil
+
+    import rebrew
+    from rebrew.ops.handlers_project import skeleton as answer
+
+    on_disk = {module.name for module in pkgutil.walk_packages(rebrew.__path__, "rebrew.")}
+    unloaded = sorted(on_disk - set(sys.modules))
+    before = set(sys.modules)
+    answer(config, request)
+    imported = sorted(name for name in set(sys.modules) - before if name.startswith("rebrew"))
+    threads = sum(1 for _ in Path(f"/proc/{os.getppid()}/task").iterdir())
+    view = {"threads": threads, "unloaded": unloaded, "imported": imported, "pid": os.getpid()}
+    return {"source": json.dumps(view)}
+
+
+def _ends_by_sigxcpu(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child that gets the CPU ceiling's signal."""
+    os.kill(os.getpid(), signal.SIGXCPU)
+    raise AssertionError("SIGXCPU ends the process")
+
+
+def _import_killed_once_staged(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
+    """A real ``import_archive`` killed (as by the kernel's SIGKILL) once its download and
+    unpacked archive are staged and it has made a temporary file."""
+    import tempfile
+    from typing import NoReturn
+
+    import rebrew.workspace
+    from rebrew.ops.handlers_analysis import import_archive
+
+    def killed(_root: Path | str) -> NoReturn:
+        tempfile.mkstemp(prefix=_LEAK_PROBE)
+        os.kill(os.getpid(), signal.SIGKILL)
+        raise AssertionError("SIGKILL ends the process")
+
+    # The child answers this call only, so the patch reaches no other.
+    rebrew.workspace.read_config = killed
+    return import_archive(config, request)
+
+
+_LEAK_PROBE = "leak-probe-"
+
+
+def _scan_in_pid(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A call scan that answers the id of the process it ran in."""
+    return {"references": [], "import_slots": [{"va": os.getpid(), "name": "pid"}]}
+
+
+def _killed_by_another(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child killed by a SIGKILL the worker did not send (the kernel's, say)."""
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _oom_score_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child's ``oom_score_adj``."""
+    return {"source": Path("/proc/self/oom_score_adj").read_text().strip()}
+
+
+def _environment_view(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child's environment, by name."""
+    return {"source": json.dumps(sorted(os.environ))}
+
+
+def _runs_a_sleeping_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child whose command never finishes on its own (see :func:`_sleeping_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    sys.executable = str(config.workspace / "sleeping-python")
+    os.environ[_CHILD_PID_ENV] = str(config.workspace / "command.pid")
+    return run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS)
+
+
 @pytest.fixture(scope="module")
 def world(
     tmp_path_factory: pytest.TempPathFactory, fresh_analysis: tuple[Path, dict[str, Any]]
@@ -371,6 +507,7 @@ class TestTargetName:
         assert target_name("mini.exe") == "mini"
 
 
+@pytest.mark.supervised
 class TestContract:
     def test_every_contract_op_is_served(self) -> None:
         assert set(OPS) == set(_CONTRACT["ops"])
@@ -422,6 +559,7 @@ class TestContract:
 
         enforced = {
             ("rebrew.retained_source_operation", "operation"): OPERATIONS,
+            ("rebrew.retained_source_operation", "context_mode"): {"none", "project"},
             # A rename's kinds and a data-set's: each operation refuses the other's.
             ("rebrew.retained_source_operation", "kind"): {*ops.RENAME_KINDS, *DATA_KINDS},
             ("rebrew.flag_search", "tier"): ops.FLAG_SEARCH_TIERS,
@@ -510,12 +648,77 @@ class TestContract:
         assert set(UNRENDERABLE) == {'"$ref"', '"$defs"', '"type": [', '"required": []'}
         assert [form for form in UNRENDERABLE if form in text] == []
 
+    def test_each_measured_peak_belongs_to_a_supervised_op_within_its_ceiling(self) -> None:
+        """The schema publishes ceilings for every supervised op, and a measured peak only for
+        a supervised op whose address-space ceiling holds it."""
+        from rebrew.ops.supervise import PARTLY_SUPERVISED, PEAK_RSS_BYTES
+
+        def ceilings_of(name: str) -> Any:
+            return OPS[name].ceilings or PARTLY_SUPERVISED.get(name)
+
+        for name in OPS:
+            entry = _CONTRACT["ops"][name]
+            ceilings = ceilings_of(name)
+            if ceilings is None:
+                assert "ceilings" not in entry and "peak_rss_bytes" not in entry, name
+                continue
+            assert entry["ceilings"] == {
+                "cpu_seconds": ceilings.cpu_seconds,
+                "address_space_bytes": ceilings.address_space_bytes,
+            }
+        for name, peak in PEAK_RSS_BYTES.items():
+            ceilings = ceilings_of(name)
+            assert ceilings is not None, name
+            assert peak < ceilings.address_space_bytes, name
+            assert _CONTRACT["ops"][name]["peak_rss_bytes"] == peak
+
+    def test_each_supervised_op_declares_the_processes_its_code_starts(self) -> None:
+        """``commands`` is ``one`` exactly when the handler reaches ``run_rebrew``, and an op
+        starts local compilers exactly when it compiles; the schema publishes both."""
+        from rebrew.ops.supervise import PARTLY_SUPERVISED
+
+        sites = _refusal_sites(
+            "ops/__init__",
+            "ops/core",
+            "ops/staging",
+            "ops/handlers_analysis",
+            "ops/handlers_project",
+            "ops/http",
+            "ops/snapshot_mutations",
+        )
+
+        def reaches(function: str, target: set[str]) -> bool:
+            seen: set[str] = set()
+            todo = [function]
+            while todo:
+                name = todo.pop()
+                if name in target:
+                    return True
+                if name in seen or name not in sites:
+                    continue
+                seen.add(name)
+                todo.extend(sites[name].calls)
+            return False
+
+        for name, op in OPS.items():
+            if op.ceilings is None and name not in PARTLY_SUPERVISED:
+                continue
+            runs = reaches(op.run.__name__, {"run_rebrew", "run_rebrew_child"})
+            assert (op.commands == "one") == runs, name
+            assert (op.local_compilers != "none") == (name in COMPILING_OPS), name
+            entry = _CONTRACT["ops"][name]
+            assert (entry["commands"], entry["local_compilers"]) == (
+                op.commands,
+                op.local_compilers,
+            ), name
+
     def test_each_op_declares_the_refusals_its_code_reaches(self) -> None:
         """An op's ``errors`` are :data:`rebrew.ops.DISPATCH_PROBLEMS` and its
         ``OP_PROBLEMS``, which are exactly the other codes its handler reaches: every
         refusal call in a function the handler calls, transitively.  A code taken from
         :data:`rebrew.ops.FINAL_RECOMPILE_REFUSALS` counts each code that table holds."""
         from rebrew import ops
+        from rebrew.ops.core import RESOURCE_LIMIT
 
         sites = _refusal_sites(
             "ops/__init__",
@@ -539,6 +742,9 @@ class TestContract:
                 seen.add(function)
                 definition = sites[function]
                 codes |= {code for _where, code, _status in definition.refusals if code}
+                # The supervisor refuses a call that meets its ceilings.
+                if "run_supervised" in definition.calls:
+                    codes.add(RESOURCE_LIMIT)
                 if "FINAL_RECOMPILE_REFUSALS" in definition.names:
                     codes |= table
                 todo.extend(definition.calls)
@@ -547,6 +753,9 @@ class TestContract:
         wrong = {}
         for name, op in ops.OPS.items():
             other = reached(op.run.__name__) - ops.DISPATCH_PROBLEMS
+            # The supervisor, not the handler, refuses a call that meets its op's ceilings.
+            if op.ceilings is not None:
+                other.add(RESOURCE_LIMIT)
             if other != ops.OP_PROBLEMS.get(name, frozenset()):
                 wrong[name] = sorted(other)
         assert wrong == {}
@@ -679,98 +888,98 @@ def _slot_calls(reply: dict[str, Any], slot: int) -> list[tuple[str, int]]:
 
 
 class TestCallReferences:
-    def test_concurrent_cold_scans_share_one_scan(
-        self,
-        world: tuple[WorkerConfig, Path],
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        import rebrew.binary.analysis as analysis_mod
-        import rebrew.ops
-
-        config, project = world
-
-        class ObservedLock:
-            def __init__(self) -> None:
-                self._inner = threading.Lock()
-                self._count_lock = threading.Lock()
-                self._lookups = 0
-                self.all_looked_up = threading.Event()
-
-            def __enter__(self) -> ObservedLock:
-                with self._count_lock:
-                    self._lookups += 1
-                    if self._lookups == 4:
-                        self.all_looked_up.set()
-                self._inner.acquire()
-                return self
-
-            def __exit__(self, *_args: Any) -> None:
-                self._inner.release()
-
-        lock = ObservedLock()
-        release = threading.Event()
-        calls = 0
-        scan = analysis_mod.scan_references
-
-        def counted(info: Any) -> Any:
-            nonlocal calls
-            calls += 1
-            assert release.wait(timeout=2)
-            return scan(info)
-
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scan_inflight", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scans_lock", lock)
-        monkeypatch.setattr(analysis_mod, "scan_references", counted)
-        body = json.dumps({"project_dir": str(project)}).encode()
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            futures = [
-                pool.submit(dispatch, config, "rebrew.call_references", body) for _ in range(4)
-            ]
-            assert lock.all_looked_up.wait(timeout=2)
-            release.set()
-            assert all(future.result(timeout=2)[0] == 200 for future in futures)
-        assert calls == 1
-
-    def test_slow_scan_waiter_does_not_start_a_second_scan(
-        self,
-        world: tuple[WorkerConfig, Path],
-        monkeypatch: pytest.MonkeyPatch,
+    def test_a_project_neither_reads_nor_warms_another_projects_scan(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
         import rebrew.ops
+        from rebrew.ops import CALL_SCANS_MAX_BYTES, CALL_SCANS_MAX_ENTRIES, CallScans
+
+        config, _filestore, project = analysed_project
+        other = project.parent / "same-binary"
+        shutil.copytree(project, other, ignore=shutil.ignore_patterns(".rebrew"))
+        scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
+        config = dataclasses.replace(config, call_scans=scans)
+        root = rebrew.ops.project_root(config, str(project))
+        binary = Path(rebrew.ops.target_config(root, "").target_binary)
+        assert (other / binary.relative_to(root)).read_bytes() == binary.read_bytes()
+        # The first project's entry, as the cache keys it, holds an answer no scan gives.
+        planted = {"references": [], "import_slots": [{"va": 1, "name": "planted"}]}
+        key = (str(root), hashlib.sha256(binary.read_bytes()).hexdigest())
+        assert scans.answer(key, lambda: (planted, True)) == planted
+        assert _call(config, "rebrew.call_references", {"project_dir": str(project)}) == planted
+        # The second project, with the same bytes, is scanned: it neither reads the first's
+        # entry nor answers fast because another project on the worker holds that binary.
+        second = _call(config, "rebrew.call_references", {"project_dir": str(other)})
+        assert second != planted
+        assert second["references"]
+        assert _call(config, "rebrew.call_references", {"project_dir": str(project)}) == planted
+
+    def test_the_scan_cache_holds_its_entry_and_byte_bounds(self) -> None:
+        from rebrew.ops import CallScans
+
+        scans = CallScans(max_entries=2, max_bytes=1000)
+        scanned: list[str] = []
+
+        def answer(name: str, pad: int = 0) -> Mapping[str, Any]:
+            def scan() -> tuple[Mapping[str, Any], bool]:
+                scanned.append(name)
+                return {"references": [], "import_slots": [{"va": 0, "name": "x" * pad}]}, True
+
+            return scans.answer(("root", name), scan)
+
+        answer("a"), answer("b"), answer("a"), answer("c")
+        # "a" was used after "b", so "b" made room for "c".
+        answer("a"), answer("b")
+        assert scanned == ["a", "b", "c", "b"]
+        scanned.clear()
+        # Over the byte bound alone: answered, never kept.
+        assert answer("large", pad=2000)["import_slots"][0]["name"] == "x" * 2000
+        answer("large", pad=2000)
+        assert scanned == ["large", "large"]
+        scanned.clear()
+        # Two entries of about 600 bytes each pass the entry bound but not the byte bound.
+        answer("d", pad=550), answer("e", pad=550), answer("d", pad=550)
+        assert scanned == ["d", "e", "d"]
+
+    def test_a_call_scan_runs_in_a_supervised_child(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.ops.handlers_analysis as handlers
 
         config, project = world
-        cfg = rebrew.ops.target_config(rebrew.ops.project_root(config, str(project)), "")
-        digest = hashlib.sha256(Path(cfg.target_binary).read_bytes()).hexdigest()
+        request = {"project_dir": str(project)}
+        monkeypatch.setattr(handlers, "scan_calls", _scan_in_pid)
+        assert _call(config, "rebrew.call_references", request)["import_slots"][0]["va"] not in (
+            0,
+            os.getpid(),
+        )
+        monkeypatch.setattr(handlers, "scan_calls", _killed_by_another)
+        status, body = dispatch(config, "rebrew.call_references", json.dumps(request).encode())
+        assert (status, json.loads(body)["error"]) == (422, "resource-limit"), body
+
+    def test_concurrent_cold_scans_share_one_scan(self) -> None:
+        from rebrew.ops import CallScans
+
+        scans = CallScans(max_entries=8, max_bytes=1 << 20)
         answer = {"references": [], "import_slots": []}
+        started, release = threading.Event(), threading.Event()
+        scanned = 0
 
-        class SingleWait:
-            def __init__(self) -> None:
-                self.started = threading.Event()
-                self.release = threading.Event()
-                self.waits = 0
+        def scan() -> tuple[Mapping[str, Any], bool]:
+            nonlocal scanned
+            scanned += 1
+            started.set()
+            assert release.wait(timeout=WAIT_SECONDS)
+            return answer, True
 
-            def wait(self, timeout: float | None = None) -> bool:
-                self.waits += 1
-                assert self.waits == 1, "a singleflight waiter retried while its leader was active"
-                self.started.set()
-                if timeout is not None:
-                    return False
-                return self.release.wait()
-
-        event = SingleWait()
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(rebrew.ops, "_call_scan_inflight", {digest: event})
-        body = json.dumps({"project_dir": str(project)}).encode()
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(dispatch, config, "rebrew.call_references", body)
-            assert event.started.wait(timeout=2)
-            with rebrew.ops._call_scans_lock:
-                rebrew.ops._call_scans[digest] = answer
-                rebrew.ops._call_scan_inflight.pop(digest)
-            event.release.set()
-            assert future.result(timeout=2)[0] == 200
-        assert event.waits == 1
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            leader = pool.submit(scans.answer, ("root", "digest"), scan)
+            assert started.wait(timeout=WAIT_SECONDS)
+            # Asked while the leader's scan is in flight: they wait for it, never scan.
+            followers = [pool.submit(scans.answer, ("root", "digest"), scan) for _ in range(3)]
+            release.set()
+            assert [f.result(timeout=WAIT_SECONDS) for f in (leader, *followers)] == [answer] * 4
+        assert scanned == 1
 
     def test_binary_call_scan(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
@@ -796,35 +1005,26 @@ class TestCallReferences:
         assert {"va": slot, "name": "lstrlenW"} in reply["import_slots"]
 
     def test_a_binary_is_scanned_again_only_once_its_bytes_change(
-        self,
-        import_call_analysis: tuple[Path, dict[str, Any], int],
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, import_call_analysis: tuple[Path, dict[str, Any], int], tmp_path: Path
     ) -> None:
-        import rebrew.binary.analysis as analysis_mod
         import rebrew.ops
+        from rebrew.ops import CALL_SCANS_MAX_BYTES, CALL_SCANS_MAX_ENTRIES, CallScans
 
         config, project, slot, pe = _import_call_project(import_call_analysis, tmp_path)
-        scanned: list[Path] = []
-        scan = analysis_mod.scan_references
-
-        def counted(info: Any) -> Any:
-            scanned.append(info.path)
-            return scan(info)
-
-        monkeypatch.setattr(rebrew.ops, "_call_scans", {})
-        monkeypatch.setattr(analysis_mod, "scan_references", counted)
+        scans = CallScans(CALL_SCANS_MAX_ENTRIES, CALL_SCANS_MAX_BYTES)
+        config = dataclasses.replace(config, call_scans=scans)
+        # An entry for these bytes answers in place of a scan.
+        planted = {"references": [], "import_slots": [{"va": 1, "name": "planted"}]}
+        key = (str(rebrew.ops.project_root(config, project)), hashlib.sha256(pe).hexdigest())
+        assert scans.answer(key, lambda: (planted, True)) == planted
         request = {"project_dir": project}
-        first = _call(config, "rebrew.call_references", request)
-        assert _call(config, "rebrew.call_references", request) == first
-        assert len(scanned) == 1
+        assert _call(config, "rebrew.call_references", request) == planted
         (target,) = [p for p in Path(project).rglob("*") if p.is_file() and p.read_bytes() == pe]
         (tmp_path / "changed").mkdir()
         changed, changed_slot, _ = make_import_call_pe(tmp_path / "changed", _lstrlen_call_once)
         assert changed_slot == slot
         target.write_bytes(changed.read_bytes())
         reply = _call(config, "rebrew.call_references", request)
-        assert len(scanned) == 2
         assert _slot_calls(reply, slot) == [("iat_call", ENTRY_VA + 0x14)]
 
 
@@ -1192,6 +1392,57 @@ class TestFunctionOps:
             "VA 0x10 is outside the binary image",
         )
 
+    @pytest.mark.parametrize("matching", [True, False])
+    def test_decompile_uses_the_named_target(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        matching: bool,
+    ) -> None:
+        from rebrew.config import load_config
+
+        TestDecompilersOffered._engine(monkeypatch, kuna=True)
+        config, project = _project_copy(world, f"decompile-named-{matching}")
+        current = load_config(project)
+        display_name = "2k-other.exe"
+        selected = target_name(display_name)
+        assert selected == "t_2k_other"
+        other = current.target_binary.with_name(display_name)
+        other.write_bytes(current.target_binary.read_bytes() + (b"" if matching else b"\0"))
+        config_file = project / "rebrew-project.toml"
+        config_file.write_text(
+            config_file.read_text()
+            + f'\n[targets.t_2k_other]\nbinary = "{other.relative_to(project).as_posix()}"\n'
+            + 'format = "pe"\narch = "x86_32"\n'
+        )
+        calls: list[Path] = []
+
+        def fetch(_backend: str, binary: Path, _va: int, _root: Path) -> tuple[str, str]:
+            calls.append(binary)
+            return "int found(void) { return 1; }", "kuna"
+
+        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", fetch)
+        request = {
+            **self._address(project),
+            "sha256": SHA256,
+            "rebrew_target": selected,
+            "backend": "kuna",
+            "named": False,
+        }
+        status, body = dispatch(config, "rebrew.decompile", json.dumps(request).encode())
+        reply = json.loads(body)
+        if matching:
+            assert status == 200, reply
+            _validate(_op_schema("rebrew.decompile", "response"), reply)
+            assert calls == [other]
+        else:
+            assert (status, reply["error"], reply["detail"]) == (
+                400,
+                "invalid-request",
+                "the named target of project_dir does not have a binary with that sha256",
+            )
+            assert calls == []
+
     def test_decompile(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         request = {**self._address(project), "backend": "auto", "named": True}
@@ -1207,6 +1458,127 @@ class TestFunctionOps:
         config, project = world
         reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
         assert (reply["identified"], reply["written"]) == (0, 0)
+
+    def test_identify_library_counts_zero_fill(self, world: tuple[WorkerConfig, Path]) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+
+        config, project = _project_copy(world, "zero-fill")
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "fragments.pat").write_text(
+            "0" * 64 + " 00 0000 0020 :0000 _fragment\n---\n", encoding="utf-8"
+        )
+        before = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        # The fixture's .text ends in zero fill; int3 padding in its place is not zero fill.
+        binary = load_config(project).target_binary
+        text = load_binary(binary).sections[".text"]
+        data = bytearray(binary.read_bytes())
+        start, end = text.file_offset, text.file_offset + text.raw_size
+        data[start:end] = data[start:end].replace(b"\x00", b"\xcc")
+        binary.chmod(0o644)
+        binary.write_bytes(bytes(data))
+
+        after = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        assert before["candidates"] == after["candidates"] == []
+        assert before["skipped_zero_fill"] > 0
+        assert after["skipped_zero_fill"] == 0
+
+    @pytest.mark.parametrize("libraries", [1, 2, 9])
+    def test_identify_library_names_every_library_that_declares_the_name(
+        self, world: tuple[WorkerConfig, Path], libraries: int
+    ) -> None:
+        """A name several libraries' signature files declare is no evidence of which one the
+        function came from: ``module`` is set only when one library declares it."""
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, f"flirt-libraries-{libraries}")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        start = text.file_offset
+        pattern = bytes_to_pat_line("_shared_helper", info.data[start : start + 32], set())
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        stems = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"]
+        for stem in stems[:libraries]:
+            (sigs / f"{stem}.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        [match] = [row for row in reply["candidates"] if int(row["va"], 16) == text.va]
+        declared = sorted(stem.upper() for stem in stems[:libraries])
+        assert match["name"] == "_shared_helper"
+        assert match["modules"] == declared[:8]
+        assert match["more_modules"] == max(0, libraries - 8)
+        assert match["module"] == (declared[0] if libraries == 1 else "")
+
+    def test_identify_library_reports_aliases_sorted(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, "flirt-aliases")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        start = text.file_offset
+        pattern = bytes_to_pat_line("_zeta", info.data[start : start + 32], set())
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "aliases.pat").write_text(f"{pattern} :0000 _alpha\n---\n", encoding="utf-8")
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        [match] = [row for row in reply["candidates"] if int(row["va"], 16) == text.va]
+        assert match["name"] == ""
+        # Sorted, real names before `?`: python-flirt returns a match's signatures in no
+        # fixed order (D-engines8-043).
+        assert match["names"] == ["_alpha", "_zeta"]
+
+    @pytest.mark.parametrize("include", [False, True])
+    def test_identify_library_loads_unstated_architecture_only_on_request(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        include: bool,
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, f"flirt-unstated-{include}")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        pattern = bytes_to_pat_line(
+            "_guess", info.data[text.file_offset : text.file_offset + 32], set()
+        )
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "unlabelled.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+        checkout = tmp_path / "recondb" / "sigs"
+        checkout.mkdir(parents=True)
+        index = {"schema_version": 3, "files": {"unlabelled.pat": {"arch": ""}}}
+        (checkout / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        monkeypatch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path / "recondb"))
+        # A supervised child inherits the fork server's environment, which another test may
+        # have started before this one set the checkout: run the op in this process.
+        op = OPS["rebrew.identify_library"]
+        monkeypatch.setitem(OPS, "rebrew.identify_library", dataclasses.replace(op, ceilings=None))
+
+        request = {"project_dir": str(project), "include_unknown_architecture": include}
+        reply = _call(config, "rebrew.identify_library", request)
+        marked = [row for row in reply["candidates"] if row.get("architecture_not_stated")]
+        if include:
+            assert [(row["name"], row["signature_file"]) for row in marked] == [
+                ("_guess", "unlabelled.pat")
+            ]
+            assert reply["skipped_unknown_architecture"] == 0
+            assert reply["to_write"] == 0
+        else:
+            assert marked == []
+            assert reply["skipped_unknown_architecture"] == 1
 
     @pytest.mark.parametrize(("limit", "decompiled"), [(0, 2), (1, 1), (5, 2)])
     def test_structs_limit_zero_means_no_cap(
@@ -1321,6 +1693,23 @@ class TestProjectOps:
         request = {"binary_id": 1, "project_dir": str(project), "min_severity": "low"}
         reply = _call(config, "rebrew.security_scan", request)
         assert (reply["files_scanned"], reply["count"]) == (2, 0)
+
+    def test_a_source_the_person_can_correct_refuses_coverage_with_its_file(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        config, project = _project_copy(world, "note-comment")
+        source = min(project.glob("src/**/*.c"))
+        source.write_text(
+            "/* NOTE: kept for the parser */\n" + source.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        refusal = _refusal(
+            config, "rebrew.import-project", json.dumps({"project_dir": str(project)}).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        relative = source.relative_to(project).as_posix()
+        assert f"{relative}:1: NOTE is not a source field" in refusal["detail"]
+        assert str(project) not in refusal["detail"]
 
     def test_import_project_live(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
@@ -1778,11 +2167,24 @@ class TestRefusals:
         refusal = _refusal(WorkerConfig(), op, body)
         assert (refusal["error"], refusal["status"]) == (code, status)
 
-    def test_oversized_request(self) -> None:
-        from rebrew.ops import MAX_REQUEST_BYTES
+    @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
+    def test_oversized_request(self, op: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import ops
 
-        refusal = _refusal(WorkerConfig(), "rebrew.fingerprint", b" " * (MAX_REQUEST_BYTES + 1))
+        monkeypatch.setattr(ops, "MAX_REQUEST_BYTES", 8)
+        refusal = _refusal(WorkerConfig(), op, b" " * 9)
         assert refusal["status"] == 413
+        if op in COMPILING_OPS:
+            assert refusal["remote_compile"] == NO_REMOTE_COMPILES
+
+    def test_compiling_op_refuses_an_unknown_request_member(self) -> None:
+        refusal = _refusal(
+            WorkerConfig(),
+            "rebrew.verify_function",
+            b'{"project_dir":".","source":"src/add.c","unknown":true}',
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
+        assert refusal["remote_compile"] == NO_REMOTE_COMPILES
 
     def test_unconfigured_filestore(self) -> None:
         refusal = _refusal(
@@ -2341,6 +2743,20 @@ class TestReconstructionOps:
             "invalid project config: rebrew-project.toml: compiler.execution_backend = unshare conflicts with remote recompile"
         )
 
+    def test_analyse_a_pe_without_code_is_an_invalid_request(self, tmp_path: Path) -> None:
+        filestore, workspace = tmp_path / "files", tmp_path / "workspace"
+        (filestore / "binaries").mkdir(parents=True)
+        workspace.mkdir()
+        image = make_pe_stub(tmp_path / "resources.dll")
+        digest, key = _store(filestore, image.read_bytes())
+        request = {"binary_id": 1, "sha256": digest, "name": image.name, "file_key": key}
+        refusal = _refusal(
+            WorkerConfig(filestore, workspace), "rebrew.analyse", json.dumps(request).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert refusal["detail"] == "the uploaded PE has no executable sections"
+        assert not (workspace / "projects").exists()
+
     def test_analyse_same_binary_has_isolated_project_workspaces(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2858,6 +3274,75 @@ class TestReconstructionOps:
         status, _ = dispatch(config, "rebrew.coverage_report", json.dumps(request).encode())
         assert status == 409
 
+    def test_worker_limit_clamps_project_jobs_and_remote_compiles(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import tomlkit
+
+        from rebrew.config import load_config
+
+        config, project = _project_copy(world, "jobs_limit")
+        config_file = project / "rebrew-project.toml"
+        doc = tomlkit.parse(config_file.read_text(encoding="utf-8"))
+        doc["project"]["jobs"] = 10_000
+        doc.setdefault("compiler", {})["recompile_concurrency"] = 10_000
+        config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        # An analyst's own command keeps the project's values.
+        analyst = load_config(project)
+        assert (analyst.default_jobs, analyst.recompile_concurrency) == (10_000, 10_000)
+
+        state = threading.Condition()
+        counts = {"in_flight": 0, "peak": 0, "compiles": 0}
+
+        class Recompile(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self._reply(404, {"detail": "Not Found"})
+
+            def do_POST(self) -> None:
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                if self.path != "/api/v1/compile":
+                    self._reply(404, {"detail": "Not Found"})
+                    return
+                with state:
+                    counts["compiles"] += 1
+                    counts["in_flight"] += 1
+                    counts["peak"] = max(counts["peak"], counts["in_flight"])
+                    state.notify_all()
+                    # Hold the first compile until a second one is in flight: unclamped, the
+                    # project's 10,000 jobs send both sources at once. Clamped, none comes
+                    # and the hold ends at its bound; the count, not the time, is asserted.
+                    if counts["compiles"] == 1:
+                        state.wait_for(lambda: counts["in_flight"] > 1, timeout=_HOLD_SECONDS)
+                    counts["in_flight"] -= 1
+                body = {"status": "error", "error_code": "toolchain_failure", "log": "error C2065"}
+                self._reply(200, body)
+
+            def _reply(self, status: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *_args: Any) -> None:
+                return
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recompile)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            monkeypatch.setenv("REBREW_RECOMPILE_URL", f"http://127.0.0.1:{server.server_port}")
+            body = json.dumps({"project_dir": str(project), "no_promote": True}).encode()
+            status, reply = dispatch(
+                dataclasses.replace(config, max_jobs=1), "rebrew.verify_target", body
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert status == 200, reply
+        assert (counts["compiles"], counts["peak"]) == (2, 1)
+
     def test_skeleton(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         request = {"project_dir": str(project), "va": 0x401010, "name": "second"}
@@ -2865,6 +3350,276 @@ class TestReconstructionOps:
         assert "second" in source and "0x00401010" in source.lower()
         request["va"] = 0x10
         assert _refusal(config, "rebrew.skeleton", json.dumps(request).encode())["status"] == 400
+
+    def test_skeleton_reads_only_a_bounded_decoration(self, tmp_path: Path) -> None:
+        config, request, inventory = _tail_call_project(tmp_path)
+        unread = "int __cdecl fwd(void)"
+        signatures = {
+            "f@8": "int __stdcall fwd(int a1, int a2)\n",
+            # 65,535 bytes popped by `ret imm16` plus two fastcall register words.
+            "f@65543": ", int a16385)\n",
+            "f@65544": unread,
+            "f@4000000000": unread,
+        }
+        for name, signature in signatures.items():
+            entries = [
+                {"va": 0x401000, "size": 8, "name": "fwd"},
+                {"va": 0x401040, "size": 7, "name": name},
+            ]
+            inventory.write_text(json.dumps(entries), encoding="utf-8")
+            source = _call(config, "rebrew.skeleton", request)["source"]
+            assert signature in source, (name, source[:400])
+            if signature == unread:
+                assert "int a" not in source and len(source) < 4096, (name, source[:400])
+                assert f"tail call to {name}, whose decoration exceeds 65543" in source, source
+        # The inventory loader drops a name with a line break, so the callee is unresolved.
+        entries[1]["name"] = "g\n@8"
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        source = _call(config, "rebrew.skeleton", request)["source"]
+        assert unread in source and "ends in a tail call — write the body" in source, source
+
+    def test_a_call_past_its_ceiling_is_refused_while_the_worker_answers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import SKELETON_CEILINGS
+
+        config, request, inventory = _tail_call_project(tmp_path)
+        entries = [
+            {"va": 0x401000, "size": 8, "name": "fwd"},
+            {"va": 0x401040, "size": 7, "name": "f@4000000000"},
+        ]
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(op, run=_parked_unbounded_skeleton)
+        )
+        answers: list[tuple[int, bytes]] = []
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as barrier:
+            barrier.bind(_barrier_address(config))
+            barrier.listen(1)
+            barrier.settimeout(WAIT_SECONDS)
+            first = threading.Thread(
+                target=lambda: answers.append(
+                    dispatch(config, "rebrew.skeleton", json.dumps(request).encode())
+                )
+            )
+            first.start()
+            child, _ = barrier.accept()
+            with child:
+                # The first call's child is running and parked: another call is answered.
+                listing = {**request, "size": 8, "format": "asm"}
+                listing.pop("name")
+                assert (
+                    dispatch(config, "rebrew.disassemble", json.dumps(listing).encode())[0] == 200
+                )
+                child.sendall(b"go")
+            first.join(WAIT_SECONDS)
+        assert not first.is_alive()
+        [(status, body)] = answers
+        assert (status, json.loads(body)) == (
+            422,
+            {
+                "error": "resource-limit",
+                "status": 422,
+                "detail": "rebrew.skeleton exceeded its address-space ceiling of "
+                f"{SKELETON_CEILINGS.address_space_bytes} bytes",
+            },
+        )
+        monkeypatch.setitem(OPS, "rebrew.skeleton", op)
+        source = _call(config, "rebrew.skeleton", request)["source"]
+        assert "int __cdecl fwd(void)" in source
+
+    def test_the_fork_server_runs_one_thread_and_preloads_the_skeleton(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops import supervise
+
+        # As `rebrew ops serve` does at startup: refuses when the server lacks the preload.
+        supervise.start()
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_fork_server_view))
+        first = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        second = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        # Every rebrew module is in the server before the fork, so no supervised op's
+        # child imports one per call.
+        assert (first["threads"], first["unloaded"], first["imported"]) == (1, [], [])
+        assert second["threads"] == 1 and second["pid"] not in (first["pid"], os.getpid())
+
+    def test_a_fork_server_started_by_another_user_is_refused_loudly(self, tmp_path: Path) -> None:
+        """A fresh interpreter opens a default process pool before its first supervised call."""
+        from rebrew.ops.supervise import FORK_SERVER_WITHOUT_PRELOAD
+
+        config, request, _inventory = _tail_call_project(tmp_path)
+        script = Path(__file__).parent / "fork_server_preempted.py"
+        result = subprocess.run(
+            [sys.executable, str(script), str(config.filestore), str(config.workspace)]
+            + [json.dumps(request)],
+            capture_output=True,
+            text=True,
+            timeout=WAIT_SECONDS,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        refusal = {"error": "engine-error", "status": 500, "detail": FORK_SERVER_WITHOUT_PRELOAD}
+        assert json.loads(result.stdout) == [[500, refusal], [500, refusal]]
+        # The supervisor probes and logs the reason once; each refused call is logged as any 500 is.
+        assert result.stderr.splitlines().count(FORK_SERVER_WITHOUT_PRELOAD) == 1, result.stderr
+
+    def test_a_pod_out_of_memory_kills_a_child_before_the_worker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import CHILD_OOM_SCORE_ADJ
+
+        worker = Path("/proc/self/oom_score_adj").read_text().strip()
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_oom_score_view))
+        child = _call(config, "rebrew.skeleton", request)["source"]
+        assert int(child) == CHILD_OOM_SCORE_ADJ == 1000
+        assert Path("/proc/self/oom_score_adj").read_text().strip() == worker != child
+
+    def test_a_supervised_child_sees_only_the_allowed_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.supervise import CHILD_ENVIRONMENT
+
+        monkeypatch.setenv("REBREW_OPS_TOKEN", "t" * 32)
+        config, request, _inventory = _tail_call_project(tmp_path)
+        op = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(OPS, "rebrew.skeleton", dataclasses.replace(op, run=_environment_view))
+        names = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        # The worker's own environment holds more (pytest's PYTEST_* at the least).
+        assert set(os.environ) - CHILD_ENVIRONMENT
+        assert "REBREW_OPS_TOKEN" not in names
+        assert [
+            name for name in names if name not in CHILD_ENVIRONMENT and not name.startswith("LC_")
+        ] == []
+
+    @pytest.mark.parametrize(
+        ("run", "detail"),
+        [
+            (_ends_by_sigxcpu, "rebrew.skeleton exceeded its CPU-time ceiling of 30 s"),
+            (
+                _killed_by_another,
+                "rebrew.skeleton was killed by signal 9; its ceilings are 30 s of CPU time and "
+                "536870912 bytes of address space",
+            ),
+        ],
+    )
+    def test_a_child_that_ends_by_a_signal_is_refused_by_how_it_ended(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        run: Callable[[WorkerConfig, Any], Mapping[str, Any]],
+        detail: str,
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(OPS["rebrew.skeleton"], run=run)
+        )
+        refusal = _refusal(config, "rebrew.skeleton", json.dumps(request).encode())
+        assert refusal == {"error": "resource-limit", "status": 422, "detail": detail}
+
+    @pytest.mark.parametrize(
+        ("end", "answer"),
+        [
+            ("deadline", (504, "deadline-exceeded", "rebrew.skeleton outlived its deadline")),
+            ("caller", (499, "caller-gone", "the caller went away")),
+        ],
+    )
+    def test_the_worker_ends_a_supervised_call_and_the_command_it_runs(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        end: str,
+        answer: tuple[int, str, str],
+    ) -> None:
+        import contextvars
+
+        from rebrew.ops.core import CANCELLATION_VAR, Cancellation
+
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        _sleeping_python(config.workspace)
+        op = dataclasses.replace(OPS["rebrew.skeleton"], run=_runs_a_sleeping_command)
+        monkeypatch.setitem(OPS, "rebrew.skeleton", op)
+        cancellation = Cancellation()
+        answers: list[tuple[int, bytes]] = []
+
+        def call() -> None:
+            CANCELLATION_VAR.set(cancellation)
+            answers.append(dispatch(config, "rebrew.skeleton", json.dumps(request).encode()))
+
+        caller = threading.Thread(target=contextvars.copy_context().run, args=(call,))
+        caller.start()
+        pid = _child_pid(config.workspace / "command.pid")
+        try:
+            # The worker, not the child, ends the call: it answers the call's own refusal.
+            if end == "deadline":
+                cancellation.limit(time.monotonic(), "rebrew.skeleton outlived its deadline")
+            else:
+                cancellation.cancel("the caller went away", "caller-gone", 499)
+            caller.join(WAIT_SECONDS)
+            assert _stopped(pid, _STOP_SECONDS), "the supervised child left its command running"
+        finally:
+            _kill_leftover(pid)
+        [(status, body)] = answers
+        assert (status, json.loads(body)["error"], json.loads(body)["detail"]) == answer
+
+    def test_reference_flirt_inflates_a_bounded_sig(self, world: tuple[WorkerConfig, Path]) -> None:
+        import zlib
+
+        from rebrew.library.flirt import MAX_SIG_INFLATED_BYTES
+
+        config, project = world
+        assert config.filestore is not None
+        name = b"probe"
+
+        def sig(body: bytes | Callable[[Any], bytes], features: int) -> bytes:
+            # Version 10 header: functions_count 1, pattern_size 32, then the library name.
+            header = b"IDASGN" + struct.pack(
+                "<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, features, 1, 0
+            )
+            header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+            if callable(body):
+                return header + name + body(zlib.compressobj(9))
+            return header + name + body
+
+        def zeros(size: int) -> Callable[[Any], bytes]:
+            chunk = bytes(1 << 20)
+            return lambda comp: (
+                b"".join(comp.compress(chunk) for _ in range(size // len(chunk)))
+                + comp.compress(bytes(size % len(chunk)))
+                + comp.flush()
+            )
+
+        def scan(data: bytes) -> tuple[int, dict[str, Any]]:
+            digest, key = _store(config.filestore, data)
+            request = {
+                "project_dir": str(project),
+                "sha256": SHA256,
+                "format": "sig",
+                "signatures": {"sha256": digest, "file": key},
+                "min_size": 0,
+            }
+            status, body = dispatch(config, "rebrew.reference_flirt", json.dumps(request).encode())
+            return status, json.loads(body)
+
+        # One child node holding ENTRY_CODE's first five bytes, then a leaf: no CRC bytes,
+        # an 11-byte function, public name _func1 at offset 0, no more names or modules.
+        body = b"\x01\x05\x00" + ENTRY_CODE[:5] + b"\x00" + b"\x00\x00\x00" + b"\x0b\x00_func1\x00"
+        plain = scan(sig(body, 0))
+        assert plain[0] == 200, plain
+        assert [(m["va"], m["names"]) for m in plain[1]["matches"]] == [("0x00401000", ["_func1"])]
+        assert scan(sig(lambda comp: comp.compress(body) + comp.flush(), 0x10)) == plain
+        for size in (MAX_SIG_INFLATED_BYTES + 1, 1000 << 20):
+            status, reply = scan(sig(zeros(size), 0x10))
+            assert (status, reply["error"]) == (422, "malformed-signatures"), (size, reply)
+            assert reply["detail"].endswith(f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes")
+        # A zero body parses as one signature with an empty pattern, which flirt.compile panics on.
+        status, reply = scan(sig(bytes(64), 0))
+        assert (status, reply["error"]) == (422, "malformed-signatures"), reply
 
     def test_reference_flirt(self, world: tuple[WorkerConfig, Path]) -> None:
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
@@ -3026,6 +3781,21 @@ class TestReconstructionOps:
         refusal = _refusal(config, "rebrew.data_set", json.dumps(request).encode())
         assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
         assert message in refusal["detail"]
+
+    def test_source_rename_collision_is_an_invalid_request(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        from rebrew.ops import OpsError, run_rebrew
+
+        _, project = world
+        with pytest.raises(OpsError) as refused:
+            run_rebrew(
+                ["source", "rename", "--json", "--dry-run", "fcn_00401000", "fcn_00401010"],
+                project,
+                WAIT_SECONDS,
+            )
+        assert (refused.value.status, refused.value.code) == (400, "invalid-request")
+        assert "already used" in str(refused.value)
 
     @pytest.mark.parametrize("source", ["../escape.c", "/etc/passwd", "src/mini/missing.c"])
     def test_source_paths_stay_in_the_project(
@@ -3472,6 +4242,287 @@ def _kill_leftover(pid: int) -> None:
 #: Seconds a cancelled call may take to stop its child command.
 _STOP_SECONDS = 20
 
+_VERIFY_BODY = b'{"project_dir":".","source":"src/add.c"}'
+
+
+def _running(pid: int) -> bool:
+    """Whether process *pid* exists and has not exited (a zombie has)."""
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+    except FileNotFoundError:
+        return False
+    return state not in {"Z", "X"}
+
+
+def _compile_begun_then_killed(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that ends one recompile call with a verdict, begins another and
+    is killed (as by the kernel's SIGKILL) before that one ends."""
+    from rebrew.compiler.compile import current_remote_compiles
+
+    remote = current_remote_compiles()
+    if remote is not None:
+        remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+        remote.begin()
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _compiling_python(directory: Path) -> Path:
+    """A stand-in interpreter for a child command with a recompile call in flight: it notes the
+    ledger it was handed, begins a call there, records its pid and never ends the call."""
+    script = directory / "compiling-python"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$REBREW_REMOTE_COMPILES" > "${_CHILD_PID_ENV}.ledger"\n'
+        'if [ -n "$REBREW_REMOTE_COMPILES" ]; then\n'
+        "  printf '+ 00112233445566ff\\n' >> \"$REBREW_REMOTE_COMPILES\"\n"
+        "fi\n"
+        f'echo $$ > "${_CHILD_PID_ENV}"\n'
+        f"exec sleep {WAIT_SECONDS}\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _killed_while_its_command_compiles(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child killed while the command it started has a recompile call in
+    flight (see :func:`_compiling_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    pid_file = config.workspace / "compiling.pid"
+    sys.executable = str(config.workspace / "compiling-python")
+    os.environ[_CHILD_PID_ENV] = str(pid_file)
+    arguments = (["status", "--json"], config.workspace, WAIT_SECONDS)
+    # The thread runs in this context, so the command gets the call's ledger as the op's own would.
+    threading.Thread(
+        target=contextvars.copy_context().run, args=(run_rebrew, *arguments), daemon=True
+    ).start()
+    _child_pid(pid_file)
+    os.kill(os.getpid(), signal.SIGKILL)
+    raise AssertionError("SIGKILL ends the process")
+
+
+def _held_python(directory: Path) -> Path:
+    """A stand-in interpreter for a child command that records its pid, waits for a line on
+    its FIFO and prints a JSON object."""
+    script = directory / "held-python"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo $$ > "${_CHILD_PID_ENV}"\n'
+        f'read _line < "${_CHILD_PID_ENV}.fifo"\n'
+        "echo '{\"held\": true}'\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _runs_a_held_command(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A supervised child whose command finishes once the test releases it (see :func:`_held_python`)."""
+    from rebrew.ops.handlers_analysis import run_rebrew
+
+    assert config.workspace is not None
+    sys.executable = str(config.workspace / "held-python")
+    os.environ[_CHILD_PID_ENV] = str(config.workspace / "held.pid")
+    return {"source": json.dumps(run_rebrew(["status", "--json"], config.workspace, WAIT_SECONDS))}
+
+
+#: The variables that hand recompile's address and credential to a compile.
+_RECOMPILE_CREDENTIALS = ("REBREW_RECOMPILE_API_KEY", "REBREW_RECOMPILE_URL")
+
+
+def _reports_progress(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that reports two progress counts, as a command's relay does."""
+    from rebrew.ops.core import PROGRESS_VAR
+
+    sink = PROGRESS_VAR.get()
+    assert sink is not None, "the child got no progress sink"
+    sink(1, 3)
+    sink(3, 3)
+    return {"spliced": 3}
+
+
+def _credentials_view(config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+    """A compiling op's child that writes which recompile variables it holds and answers EXACT."""
+    assert config.workspace is not None
+    held = {name: os.environ.get(name) for name in _RECOMPILE_CREDENTIALS}
+    (config.workspace / "credentials.json").write_text(json.dumps(held))
+    return _EXACT_VERIFY
+
+
+@pytest.mark.supervised
+class TestSupervisedCompiles:
+    """A compiling op answers from a supervised child, and its billing survives the child's end."""
+
+    def _worker(self, tmp_path: Path) -> WorkerConfig:
+        config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+        assert config.workspace is not None and config.filestore is not None
+        config.workspace.mkdir()
+        config.filestore.mkdir()
+        return config
+
+    def test_every_compiling_op_answers_from_a_supervised_child(self) -> None:
+        assert {name: OPS[name].ceilings is not None for name in COMPILING_OPS} == dict.fromkeys(
+            COMPILING_OPS, True
+        )
+
+    def test_a_call_in_flight_when_the_child_is_killed_is_unsettled(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(OPS, name, dataclasses.replace(op, run=_compile_begun_then_killed))
+        refusal = _refusal(self._worker(tmp_path), name, _VERIFY_BODY)
+        assert (refusal["status"], refusal["error"]) == (422, "resource-limit"), refusal
+        # The call that ended keeps its verdict; the one in flight may have been billed.
+        assert refusal["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 0,
+            "unsettled": 1,
+            "wait_ms": 13,
+        }
+
+    def test_a_killed_childs_command_is_stopped_and_its_ledger_closed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import RemoteCompiles
+
+        config = self._worker(tmp_path)
+        assert config.workspace is not None
+        _compiling_python(config.workspace)
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(
+            OPS,
+            name,
+            dataclasses.replace(op, run=_killed_while_its_command_compiles),
+        )
+        refusal = _refusal(config, name, _VERIFY_BODY)
+        pid = _child_pid(config.workspace / "compiling.pid")
+        try:
+            assert (refusal["status"], refusal["error"]) == (422, "resource-limit"), refusal
+            assert not _running(pid), "the killed child's command outlived the reply"
+            assert refusal["remote_compile"] == {
+                "count": 0,
+                "billed_undelivered": 0,
+                "unsettled": 1,
+                "wait_ms": 0,
+            }
+            ledger = (config.workspace / "compiling.pid.ledger").read_text().strip()
+            assert ledger, "the command was not handed the call's ledger"
+            # Read for the reply, the ledger takes no line a late writer would add.
+            with pytest.raises(FileNotFoundError):
+                RemoteCompiles(Path(ledger)).begin()
+        finally:
+            _kill_leftover(pid)
+
+    def test_a_killed_call_stops_no_process_of_another_call(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        _compiling_python(config.workspace)
+        _held_python(config.workspace)
+        os.mkfifo(config.workspace / "held.pid.fifo")
+        skeleton = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(skeleton, run=_runs_a_held_command)
+        )
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(
+            OPS,
+            name,
+            dataclasses.replace(op, run=_killed_while_its_command_compiles),
+        )
+        body = json.dumps(request).encode()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            held = pool.submit(dispatch, config, "rebrew.skeleton", body)
+            held_pid = _child_pid(config.workspace / "held.pid")
+            killed_pid = 0
+            try:
+                refusal = _refusal(config, name, _VERIFY_BODY)
+                killed_pid = _child_pid(config.workspace / "compiling.pid")
+                assert (refusal["status"], refusal["error"]) == (422, "resource-limit")
+                assert not _running(killed_pid)
+                assert _running(held_pid), "the sweep of one call stopped another call's command"
+                (config.workspace / "held.pid.fifo").write_text("go\n")
+                status, reply = held.result(timeout=WAIT_SECONDS)
+                assert status == 200, reply
+                assert json.loads(json.loads(reply)["source"]) == {"held": True}
+            finally:
+                _kill_leftover(held_pid)
+                if killed_pid:
+                    _kill_leftover(killed_pid)
+
+    def test_a_supervised_childs_progress_reaches_the_worker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.ops.core import PROGRESS_VAR
+
+        name = "rebrew.verify_target"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=_reports_progress))
+        counts: list[tuple[int, int]] = []
+        token = PROGRESS_VAR.set(lambda done, total: counts.append((done, total)))
+        try:
+            status, reply = dispatch(
+                self._worker(tmp_path), name, b'{"project_dir":".","no_promote":true}'
+            )
+        finally:
+            PROGRESS_VAR.reset(token)
+        assert status == 200, reply
+        assert counts == [(1, 3), (3, 3)]
+
+    def test_only_a_compiling_child_holds_the_recompile_credential(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        config, request, _inventory = _tail_call_project(tmp_path)
+        assert config.workspace is not None
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 32)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "https://recompile.invalid")
+        skeleton = OPS["rebrew.skeleton"]
+        monkeypatch.setitem(
+            OPS, "rebrew.skeleton", dataclasses.replace(skeleton, run=_environment_view)
+        )
+        names = json.loads(_call(config, "rebrew.skeleton", request)["source"])
+        assert not set(_RECOMPILE_CREDENTIALS) & set(names)
+        name = "rebrew.verify_function"
+        op = OPS[name]
+        monkeypatch.setitem(OPS, name, dataclasses.replace(op, run=_credentials_view))
+        status, reply = dispatch(config, name, _VERIFY_BODY)
+        assert status == 200, reply
+        held = json.loads((config.workspace / "credentials.json").read_text())
+        assert held == {
+            "REBREW_RECOMPILE_API_KEY": "k" * 32,
+            "REBREW_RECOMPILE_URL": "https://recompile.invalid",
+        }
+
+    def test_a_torn_ledger_line_is_never_dropped_nor_counted_twice(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import current_remote_compiles
+
+        def torn(_config: WorkerConfig, _request: Any) -> Mapping[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=5)
+            remote.begin()
+            with remote.ledger.open("a", encoding="ascii") as ledger:
+                # A full disk cut a call's end line short, then the next call's begin line.
+                ledger.write("1 7\n+ 0011\n")
+            return _EXACT_VERIFY
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=torn, ceilings=None))
+        status, reply = dispatch(self._worker(tmp_path), name, _VERIFY_BODY)
+        assert status == 200, reply
+        assert json.loads(reply)["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 0,
+            "unsettled": 2,
+            "wait_ms": 5,
+        }
+
 
 class TestHttpCancellation:
     """A call stops when its caller gives up, and its slot serves the next call."""
@@ -3680,8 +4731,13 @@ class TestProgress:
         assert config.workspace is not None
         barrier = tmp_path / "go"
         launcher = tmp_path / "launch.py"
+        # The stand-in interpreter and the barrier reach the op in the worker's own process
+        # only; a supervised child's relay of progress has its own test.
         launcher.write_text(
-            "import runpy\nimport sys\n\n"
+            "import dataclasses\nimport runpy\nimport sys\n\n"
+            "from rebrew.ops import OPS\n\n"
+            'name = "rebrew.verify_target"\n'
+            "OPS[name] = dataclasses.replace(OPS[name], ceilings=None)\n"
             "sys.executable = sys.argv[1]\n"
             'sys.argv = ["rebrew", *sys.argv[2:]]\n'
             'runpy.run_module("rebrew.app.main", run_name="__main__")\n'
@@ -3792,6 +4848,69 @@ class TestFailureDetails:
         refusal = _refusal(WorkerConfig(), "rebrew.vocabulary", b"{}")
         assert (refusal["status"], refusal["error"]) == (500, "engine-error")
         assert refusal["detail"] == "rebrew.vocabulary failed: cannot read table.json from <url>"
+
+    @pytest.mark.parametrize(
+        ("fields", "reply_limit", "strict", "detail"),
+        [
+            (
+                {"similarity": float("nan")},
+                None,
+                False,
+                "rebrew.verify_function produced a reply that is not JSON",
+            ),
+            ({}, 256, False, "reply exceeds 256 bytes"),
+            (
+                {"size": "invalid"},
+                None,
+                False,
+                "rebrew.verify_function produced a reply outside its schema",
+            ),
+            (
+                {"extra": True},
+                None,
+                True,
+                "rebrew.verify_function produced a reply that is not JSON",
+            ),
+        ],
+        ids=("not-json", "oversize", "schema", "strict-projection"),
+    )
+    def test_reply_failure_reports_remote_compiles(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        fields: dict[str, Any],
+        reply_limit: int | None,
+        strict: bool,
+        detail: str,
+    ) -> None:
+        from rebrew import ops
+        from rebrew.compiler.compile import current_remote_compiles
+        from rebrew.config import STRICT_REPLIES_ENV
+
+        def compiled_reply(_config: WorkerConfig, _request: VerifyRequest) -> dict[str, Any]:
+            remote = current_remote_compiles()
+            assert remote is not None
+            remote.record(remote.begin(), outcome="verdict", wait_ms=13)
+            remote.record(remote.begin(), outcome="billed", wait_ms=17)
+            remote.begin()
+            return {**_EXACT_VERIFY, **fields}
+
+        name = "rebrew.verify_function"
+        monkeypatch.setitem(OPS, name, dataclasses.replace(OPS[name], run=compiled_reply))
+        monkeypatch.setenv(STRICT_REPLIES_ENV, "1" if strict else "0")
+        if reply_limit is not None:
+            monkeypatch.setattr(ops, "MAX_REPLY_BYTES", reply_limit)
+        refusal = _refusal(WorkerConfig(), name, b'{"project_dir":".","source":"src/add.c"}')
+        assert (refusal["status"], refusal["error"], refusal["detail"]) == (
+            500,
+            "engine-error",
+            detail,
+        )
+        assert refusal["remote_compile"] == {
+            "count": 1,
+            "billed_undelivered": 1,
+            "unsettled": 1,
+            "wait_ms": 30,
+        }
 
 
 class TestOpDeadlines:
@@ -4184,6 +5303,70 @@ class TestRetainedSnapshotApi:
     and ``OpsError`` from ``rebrew.ops`` while no document published them.
     """
 
+    @pytest.mark.parametrize(
+        ("address", "expected"),
+        [({"va": 0}, {0}), ({}, {0, 1}), ({"va": None}, {0, 1})],
+        ids=("zero", "omitted", "null"),
+    )
+    def test_split_distinguishes_zero_from_no_address(
+        self,
+        fresh_analysis: tuple[Path, dict[str, Any]],
+        tmp_path: Path,
+        address: dict[str, int | None],
+        expected: set[int],
+    ) -> None:
+        from rebrew.config import inventory_path_for, load_config
+        from rebrew.metadata.functions import record_function_identity
+
+        config, project = _copy_analysed(fresh_analysis, tmp_path)
+        cfg = load_config(project)
+        source = cfg.reversed_dir / "multi.c"
+        source.write_text("int first(void) { return 0; }\nint second(void) { return 1; }\n")
+        for va, name in enumerate(("first", "second")):
+            record_function_identity(
+                cfg.metadata_dir,
+                module=cfg.module,
+                va=va,
+                file=source.relative_to(cfg.metadata_dir).as_posix(),
+                kind="FUNCTION",
+                symbol=f"_{name}",
+                name=name,
+            )
+        assert config.filestore is not None
+        files = []
+        for path in (
+            project / "rebrew-project.toml",
+            cfg.metadata_dir / "rebrew-functions.toml",
+            inventory_path_for(cfg.reversed_dir, cfg),
+            source,
+        ):
+            data = path.read_bytes()
+            digest, key = _store(config.filestore, data)
+            files.append(
+                {
+                    "path": path.relative_to(project).as_posix(),
+                    "size": len(data),
+                    "digest": digest,
+                    "key": key,
+                }
+            )
+        reply = _call(
+            config,
+            "rebrew.retained_source_operation",
+            {
+                "files": files,
+                "rebrew_target": fresh_analysis[1]["analysis_capture"]["target"],
+                "sha256": SHA256,
+                "binary_key": KEY,
+                "operation": "split",
+                "source": source.relative_to(project).as_posix(),
+                "dry_run": True,
+                **address,
+            },
+        )
+        assert reply["result"]["count"] == len(expected)
+        assert {int(file["va"], 16) for file in reply["result"]["files"]} == expected
+
     def test_documented_names_snapshot(self) -> None:
         """Gating: the documented names keep their import path and shape."""
         import inspect
@@ -4202,6 +5385,9 @@ class TestRetainedSnapshotApi:
             "filestore",
             "workspace",
             "max_download_bytes",
+            "max_jobs",
+            "scratch",
+            "call_scans",
         ]
         assert list(inspect.signature(ops.retained_target_snapshot).parameters) == [
             "config",
@@ -4328,6 +5514,44 @@ class TestHttpTransport:
                 concurrency=1,
                 allowed_hosts="",
             )
+
+    @pytest.mark.parametrize("recompile_url", [None, "", "https://recompile.invalid"])
+    def test_a_local_compiling_worker_refuses_a_ceiling_wine_cannot_run_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recompile_url: str | None
+    ) -> None:
+        import typer
+
+        import rebrew.ops as ops
+        from rebrew.ops import supervise
+
+        monkeypatch.setenv(ops.TOKEN_ENV, TOKEN)
+        if recompile_url is None:
+            monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        else:
+            monkeypatch.setenv("REBREW_RECOMPILE_URL", recompile_url)
+        # 3 GiB: the largest limit under which wine did not run (supervise's table).
+        low = dataclasses.replace(supervise.COMPILE_CEILINGS, address_space_bytes=3 << 30)
+        monkeypatch.setattr(supervise, "COMPILE_CEILINGS", low)
+
+        def started(*_args: Any, **_kwargs: Any) -> Any:
+            raise OSError("the server was set up")
+
+        monkeypatch.setattr(ops, "OpsServer", started)
+        arguments = {
+            "port": 0,
+            "host": "127.0.0.1",
+            "filestore": None,
+            "workspace": tmp_path,
+            "max_download_bytes": 1024,
+            "concurrency": 1,
+            "allowed_hosts": "",
+        }
+        if recompile_url:
+            with pytest.raises(OSError, match="the server was set up"):
+                ops.serve_command(**arguments)
+        else:
+            with pytest.raises(typer.Exit):
+                ops.serve_command(**arguments)
 
     def test_a_failed_listener_bind_stops_the_exporter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -4641,17 +5865,23 @@ class TestHttpTransport:
         status, reply = self._post(port, "/rebrew.fingerprint", b"{}", headers)
         assert (status, reply["error"], reply["status"]) == (401, "unauthorized", 401)
 
+    @pytest.mark.parametrize("op", ["rebrew.fingerprint", "rebrew.verify_function"])
     def test_oversized_request_is_refused_before_reading_body(
-        self, server: tuple[int, Path]
+        self, server: tuple[int, Path], op: str
     ) -> None:
         port, _workspace = server
         status, reply = self._post(
             port,
-            "/rebrew.fingerprint",
+            f"/{op}",
             b"",
             {"Authorization": f"Bearer {TOKEN}", "Content-Length": str(64 << 20)},
         )
         assert (status, reply["error"], reply["status"]) == (413, "invalid-request", 413)
+        _validate(_CONTRACT["error_response"], reply)
+        if op in COMPILING_OPS:
+            assert reply["remote_compile"] == NO_REMOTE_COMPILES
+        else:
+            assert "remote_compile" not in reply
 
     def test_get_is_refused(self, slot_free_server: tuple[int, Path]) -> None:
         port, _workspace = slot_free_server
@@ -4905,7 +6135,7 @@ class TestHttpTransport:
         try:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
             try:
-                connection.request("POST", "/rebrew.nope", body=b"{}", headers=headers)
+                connection.request("POST", "/rebrew.verify_function", body=b"{}", headers=headers)
                 response = connection.getresponse()
                 reply = json.loads(response.read())
             finally:
@@ -4915,6 +6145,8 @@ class TestHttpTransport:
                 "worker-busy",
                 "5",
             )
+            _validate(_CONTRACT["error_response"], reply)
+            assert reply["remote_compile"] == NO_REMOTE_COMPILES
         finally:
             resent.close()
         # Once every stalled socket closes, the slot must be free again: a leaked slot
@@ -5080,10 +6312,152 @@ def _import(config: WorkerConfig, filestore: Path, archive: bytes) -> tuple[int,
     return status, json.loads(body)
 
 
+@pytest.mark.parametrize(
+    ("under_workspace", "shown"),
+    [
+        (".scratch/project-import-x/project/src/a.c", "project/src/a.c"),
+        (".scratch/call-x/project-import-y/project/src/a.c", "project/src/a.c"),
+        (".scratch/call-x/tmp/f.o", "f.o"),
+        (".scratch/call-x", "."),
+        ("projects/p/src/a.c", "projects/p/src/a.c"),
+    ],
+)
+def test_a_stage_path_is_shown_without_its_scratch_directories(
+    under_workspace: str, shown: str
+) -> None:
+    from rebrew.ops.core import without_host_paths
+
+    workspace = Path("/srv/worker/workspace")
+    assert without_host_paths(f"failed: {workspace / under_workspace}", [workspace]) == (
+        f"failed: {shown}"
+    )
+
+
 class TestImportArchive:
+    def test_import_uses_the_selected_binary_as_the_default(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        import tomlkit
+
+        from rebrew.config import load_config
+
+        config, filestore, project = analysed_project
+        target = load_config(project).target_name
+        expected = _call(config, "rebrew.call_references", {"project_dir": str(project)})
+        assert expected["references"]
+
+        config_file = project / "rebrew-project.toml"
+        doc = tomlkit.parse(config_file.read_text(encoding="utf-8"))
+        doc["targets"]["setup"] = {"binary": "setup.exe", "format": "pe", "arch": "x86_32"}
+        doc["project"]["default_target"] = "setup"
+        config_file.write_text(tomlkit.dumps(doc), encoding="utf-8")
+        (project / "setup.exe").write_bytes(make_pe(b"\xc3"))
+        setup_sources = project / "src" / "setup"
+        setup_sources.mkdir()
+        (setup_sources / "setup.c").write_text("void setup(void) {}\n", encoding="utf-8")
+
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        installed_config = load_config(installed)
+        assert installed_config.target_name == target
+        assert load_config(installed, target="setup").target_binary == installed / "setup.exe"
+        captured_config = next(
+            entry["data"]
+            for entry in reply["analysis_capture"]["entries"]
+            if entry["path"] == "rebrew-project.toml"
+        )
+        assert base64.b64decode(captured_config) == (installed / "rebrew-project.toml").read_bytes()
+        assert _call(config, "rebrew.call_references", {"project_dir": str(installed)}) == expected
+
+    def test_refuses_inventory_names_that_are_not_names(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        from rebrew.config import inventory_path_for, load_config
+
+        config, filestore, project = analysed_project
+        cfg = load_config(project)
+        inventory = inventory_path_for(cfg.reversed_dir, cfg)
+        entries = json.loads(inventory.read_text(encoding="utf-8"))
+        entries[0]["name"] = "f" * 4097
+        entries[1]["name"] = "f\u2028"
+        entries.append({"va": entries[1]["va"], "size": 1, "name": "g\x01", "tool_name": "h\n"})
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert reply["detail"] == (
+            "the archive's function inventory has names that are not function names: "
+            "1 name longer than 4096 characters, 3 names with a control character or line break"
+        )
+        # Twelve printable characters are a name; the skeleton reads no count from its @N.
+        entries = [{**entry, "name": "f@4000000000"} for entry in entries[:2]]
+        inventory.write_text(json.dumps(entries), encoding="utf-8")
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+
+    def test_import_preserves_source_with_nested_declspecs(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        source = (
+            path.read_bytes()
+            + b"\n__declspec(align((16))) __declspec(noinline) int extra(void);\n/*"
+            + b" " * 100_000
+            + b"*/\n"
+        )
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
+    def test_import_accepts_a_source_with_a_long_expression(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        """A 2,000-term sum is a tree 2,000 levels deep; a per-level recursion raised RecursionError."""
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        terms = 2000
+        source = (
+            path.read_bytes()
+            + b"".join(b"extern int z%d;\n" % k for k in range(terms))
+            + b"int sum_all(void) { return "
+            + b" + ".join(b"z%d" % k for k in range(terms))
+            + b"; }\n"
+        )
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
+    @pytest.mark.parametrize(
+        "declaration",
+        [
+            "int " + "(" * 2000 + "deep" + ")" * 2000 + "(void){ return 0; }\n",
+            "int " + "*" * 2000 + "p;\nint deep(void){ return 0; }\n",
+            "int arr" + "[1]" * 2000 + ";\nint deep(void){ return 0; }\n",
+        ],
+        ids=["paren-declarator", "pointer-declarator", "nested-array"],
+    )
+    def test_import_accepts_a_source_with_a_deep_declarator(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], declaration: str
+    ) -> None:
+        """A declarator 2,000 levels deep; the function-name walk recursed once per level."""
+        config, filestore, project = analysed_project
+        path = next(project.rglob("*.c"))
+        source = path.read_bytes() + declaration.encode()
+        path.write_bytes(source)
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert status == 200, reply
+        installed = Path(reply["project"])
+        assert (installed / path.relative_to(project)).read_bytes() == source
+
     def test_failed_replacement_preserves_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.import_archive")
         import ctypes
         import errno
 
@@ -5136,6 +6510,49 @@ class TestImportArchive:
         assert reply["intake"]["dropped_records"] == 1
         assert "OTHERMOD." not in (installed / "rebrew-functions.toml").read_text()
 
+    def test_an_archive_brings_no_engine_state(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, filestore, project = analysed_project
+        forged = [
+            ("export/.rebrew/verify_cache.toml", b'[0x401000]\nstatus = "EXACT"\n', "file"),
+            ("export/.rebrew/decompme-uploads.json", b'{"forged": "slug"}\n', "file"),
+        ]
+        archive = _tar_bytes(_project_members(project, "export/") + forged)
+        status, reply = _import(config, filestore, archive)
+        assert status == 200, reply
+        assert reply["intake"]["skipped_engine_state"] == 2
+        installed = Path(reply["project"])
+        assert (installed / "rebrew-project.toml").is_file()
+        assert not (installed / ".rebrew" / "verify_cache.toml").exists()
+        assert not (installed / ".rebrew" / "decompme-uploads.json").exists()
+        assert _call(config, "rebrew.call_references", {"project_dir": str(installed)})[
+            "references"
+        ]
+
+    def test_a_killed_import_leaves_no_stage_or_temporary_file(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import tempfile
+
+        from rebrew.ops import SCRATCH_DIR, supervise
+
+        config, filestore, project = analysed_project
+        assert config.workspace is not None
+        archive = _tar_bytes(_project_members(project))
+        supervise.start()
+        # The worker makes .scratch for its first supervised call; the call itself adds nothing.
+        (config.workspace / SCRATCH_DIR).mkdir(exist_ok=True)
+        before = sorted(config.workspace.rglob("*"))
+        op = OPS["rebrew.import_archive"]
+        monkeypatch.setitem(
+            OPS, "rebrew.import_archive", dataclasses.replace(op, run=_import_killed_once_staged)
+        )
+        status, reply = _import(config, filestore, archive)
+        assert (status, reply["error"]) == (422, "resource-limit"), reply
+        assert sorted(config.workspace.rglob("*")) == before
+        assert list(Path(tempfile.gettempdir()).glob(f"{_LEAK_PROBE}*")) == []
+
     def test_refuses_an_archive_whose_binary_is_not_the_project_binary(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
@@ -5177,6 +6594,7 @@ class TestImportArchive:
     def test_refuses_more_entries_than_the_bound(
         self, analysed_project: tuple[WorkerConfig, Path, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        _in_process(monkeypatch, "rebrew.import_archive")
         import rebrew.project_archive
 
         config, filestore, project = analysed_project
@@ -5223,6 +6641,47 @@ class TestImportArchive:
         assert reply["detail"].startswith("invalid project config: rebrew-project.toml")
         assert str(config.workspace) not in reply["detail"]
 
+    @pytest.mark.parametrize("scope", ["project", "targets", "nested"])
+    def test_refuses_custom_address_comment_patterns(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], scope: str
+    ) -> None:
+        config, filestore, project = analysed_project
+        target = target_name("mini.exe")
+        table = f'targets."{target}"' if scope == "targets" else "project"
+        settings = (
+            f"\n[{table}.address_comments]\n"
+            "regex = 'TAG (?P<module>[A-Z]+) (?P<va>0x[0-9]+)'\n"
+            'template = "/* TAG $module $va */"\n'
+        ).encode()
+        members = _project_members(project)
+        if scope == "nested":
+            members.append(("src/rebrew-project.toml", settings, "file"))
+        else:
+            members = [
+                (name, (data or b"") + settings if name == "rebrew-project.toml" else data, kind)
+                for name, data, kind in members
+            ]
+        status, reply = _import(config, filestore, _tar_bytes(members))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert "address_comments.regex" in reply["detail"]
+
+    def test_existing_project_refuses_custom_address_comment_patterns(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, _filestore, project = analysed_project
+        path = project / "rebrew-project.toml"
+        path.write_text(
+            path.read_text()
+            + "\n[project.address_comments]\n"
+            + "regex = 'TAG (?P<module>[A-Z]+) (?P<va>0x[0-9]+)'\n"
+            + 'template = "/* TAG $module $va */"\n'
+        )
+        refusal = _refusal(
+            config, "rebrew.call_references", json.dumps({"project_dir": str(project)}).encode()
+        )
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
+        assert "address_comments.regex" in refusal["detail"]
+
     def test_archive_modes_never_reach_the_installed_project(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
@@ -5253,6 +6712,7 @@ class TestImportArchive:
     ) -> None:
         """A file of the binary's earlier project the worker may not unlink (production: a foreign
         SELinux category on PRINCIPLES.md) is left behind and logged; the import itself succeeds."""
+        _in_process(monkeypatch, "rebrew.import_archive")
         config, filestore, project = analysed_project
         assert config.workspace is not None
         scope = hashlib.sha256(b"imported").hexdigest()
@@ -5278,6 +6738,7 @@ class TestImportArchive:
     ) -> None:
         """A format-preserving parse is the import's dearest step on a whole-game store: the
         private copy is migrated with one, not a preview and a migration."""
+        _in_process(monkeypatch, "rebrew.import_archive")
         import rebrew.metadata.files as files
 
         config, filestore, project = analysed_project
@@ -5791,7 +7252,7 @@ class TestMalformedInput:
         assert (refusal["error"], refusal["status"], refusal["detail"]) == (
             "malformed-signatures",
             422,
-            "the signatures are not a sig file python-flirt reads",
+            "the signatures are not a sig file python-flirt reads, or inflate past 67108864 bytes",
         )
 
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])

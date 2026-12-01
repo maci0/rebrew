@@ -470,6 +470,27 @@ class TestLoadBinaryCache:
         overflow_key = (str(overflow.resolve()), "auto")
         assert overflow_key in _load_binary_cache
 
+    def test_cache_holds_at_most_its_byte_budget(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.formats import binary_loader
+        from rebrew.formats.binary_loader import _load_binary_cache, load_binary
+
+        stubs = [make_pe_stub(tmp_path / f"test_{i}.exe") for i in range(5)]
+        size = stubs[0].stat().st_size
+        monkeypatch.setattr(binary_loader, "_LOAD_BINARY_CACHE_MAX_BYTES", 3 * size)
+        for stub in stubs:
+            assert len(load_binary(stub).data) == size
+        assert [Path(key[0]).name for key in _load_binary_cache] == [
+            stub.name for stub in stubs[2:]
+        ]
+
+        large = tmp_path / "large.exe"
+        large.write_bytes(stubs[0].read_bytes() + bytes(3 * size))
+        assert load_binary(large).data
+        assert (str(large.resolve()), "auto") not in _load_binary_cache
+        assert len(_load_binary_cache) == 3
+
     def test_same_size_rename_over_same_mtime_reloads(self, tmp_path: Path) -> None:
         """A same-size rename-over in one mtime tick must not serve the old image.
 
@@ -520,6 +541,35 @@ class TestLoadBinaryCache:
         current = load_binary(binary)
         assert current is not stale
         assert current.data == bytes(changed)
+
+    def test_windows_stat_uses_change_time_for_the_cache_and_lazy_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows reports creation time by path and change time by descriptor."""
+        import os
+
+        from rebrew.formats import binary_loader
+
+        binary = make_pe_stub(tmp_path / "test.exe")
+        expected = binary.read_bytes()
+        old_mtime = 1_600_000_000_000_000_000
+        os.utime(binary, ns=(old_mtime, old_mtime))
+        real_stat = Path.stat
+
+        def path_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+            stat = real_stat(path, follow_symlinks=follow_symlinks)
+            if path != binary:
+                return stat
+            return os.stat_result(
+                stat,
+                {"st_mtime_ns": stat.st_mtime_ns, "st_ctime_ns": old_mtime - 100},
+            )
+
+        monkeypatch.setattr(Path, "stat", path_stat)
+        monkeypatch.setattr(binary_loader, "_WINDOWS", True)
+        parsed = binary_loader.load_binary(binary)
+        assert parsed.data == expected
+        assert binary_loader.load_binary(binary) is parsed
 
     def test_load_binary_rejects_an_image_replaced_during_parse(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -894,6 +944,28 @@ def test_mz_code_size_clamped_to_truncated_file(tmp_path: Path) -> None:
 
     h = parse_mz_header(exe)
     assert h["code_offset"] + h["code_size"] == 600
+
+
+def test_mz_code_spans_probe_a_bounded_number_of_spans(tmp_path: Path) -> None:
+    """Spans named only by a relocation are probed up to ``MZ_PROBED_SPANS_MAX``;
+    later ones are not counted as code, however code-like."""
+    from bin_util import make_mz
+
+    from rebrew.formats.binary_loader import MZ_PROBED_SPANS_MAX, load_binary, mz_code_spans
+
+    entry_span, span = 0x400, 0x40
+    count = MZ_PROBED_SPANS_MAX + 2
+    image = bytearray(b"\x90" * entry_span)
+    relocations = []
+    for i in range(count):
+        word = 0x100 + 2 * i
+        image[word : word + 2] = ((entry_span + i * span) // 16).to_bytes(2, "little")
+        relocations.append((0, word))
+        image += b"\x55\x8b\xec\x33\xc0\x5d\xc3".ljust(span, b"\x90")  # push bp ... ret
+    exe = tmp_path / "many.exe"
+    exe.write_bytes(make_mz(bytes(image), relocations))
+
+    assert mz_code_spans(load_binary(exe)) == [(0, entry_span + MZ_PROBED_SPANS_MAX * span)]
 
 
 # -------------------------------------------------------------------------

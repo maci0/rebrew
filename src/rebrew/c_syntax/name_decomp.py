@@ -34,6 +34,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from typing import Any
+lazy from collections.abc import Generator
 lazy from pathlib import Path
 
 import typer
@@ -425,7 +426,7 @@ def apply_known_names(
     (``a0 + 0x10`` where ``a0`` is never dereferenced as a pointer) is left
     alone, since a bare ``var + N`` is address arithmetic on an unknown base.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source, walk_tree
     from rebrew.c_syntax.types import rewrite_param_type
 
     layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
@@ -526,7 +527,7 @@ def apply_known_names(
     # Collect non-overlapping AST expression rewrites (outermost wins).
     edits: list[tuple[int, int, str]] = []
 
-    def _collect_rewrites(node: Any) -> None:
+    def _collect_rewrites(node: Any) -> Generator[Any]:
         if node.type in ("comment", "string_literal", "char_literal"):
             return
         replacement = _rewrite_expr_node(
@@ -541,10 +542,9 @@ def apply_known_names(
         if replacement is not None:
             edits.append((int(node.start_byte), int(node.end_byte), replacement))
             return
-        for child in node.named_children:
-            _collect_rewrites(child)
+        yield from node.named_children
 
-    _collect_rewrites(tree.root_node)
+    walk_tree(tree.root_node, _collect_rewrites)
 
     out_bytes = bytearray(raw_bytes)
     for start, end, repl in sorted(edits, key=lambda item: item[0], reverse=True):

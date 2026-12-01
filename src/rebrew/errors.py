@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from rebrew.library.vendor import VendorError as VendorError
     from rebrew.matcher.scoring import SimilarityUnavailable as SimilarityUnavailable
     from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
+    from rebrew.metadata.bindings import SourceRefusal as SourceRefusal
     from rebrew.metadata.functions import LibraryOverrideError as LibraryOverrideError
     from rebrew.metadata.model import MetadataValidationError as MetadataValidationError
     from rebrew.metadata.replication import MetadataConflictError as MetadataConflictError
@@ -92,6 +93,7 @@ if TYPE_CHECKING:
     from rebrew.metadata.sqlite import MetadataUnavailableError as MetadataUnavailableError
     from rebrew.metadata_sets import MetadataSetError as MetadataSetError
     from rebrew.ops import OpsError as OpsError
+    from rebrew.ops.core import DecompmeContextChanged as DecompmeContextChanged
     from rebrew.orphans import OrphanInventoryError as OrphanInventoryError
     from rebrew.project_archive import ProjectArchiveError as ProjectArchiveError
     from rebrew.registry import RegistryError as RegistryError
@@ -250,6 +252,10 @@ class ConfigKeyError(ConfigError, KeyError):
     """A required key or the requested target is missing from the config."""
 
 
+class WorkerAddressCommentPatternError(ConfigError):
+    """A project supplied custom address syntax to a shared worker."""
+
+
 #: Every public error class in the package, keyed by the name a consumer
 #: imports from ``rebrew.errors``.  A new ``RebrewError`` subclass must be added
 #: here in the same change (``test_errors.py`` scans the package for strays).
@@ -259,14 +265,17 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "ConfigError": ("rebrew.errors", "ConfigError"),
     "ConfigKeyError": ("rebrew.errors", "ConfigKeyError"),
     "ConfigNotFoundError": ("rebrew.errors", "ConfigNotFoundError"),
+    "WorkerAddressCommentPatternError": ("rebrew.errors", "WorkerAddressCommentPatternError"),
     "CapstoneUnavailable": ("rebrew.binary.analysis", "CapstoneUnavailable"),
     "BindingConflictError": ("rebrew.metadata.bindings", "BindingConflictError"),
+    "SourceRefusal": ("rebrew.metadata.bindings", "SourceRefusal"),
     "CatalogScanError": ("rebrew.compare.coff_reloc", "CatalogScanError"),
     "ComponentError": ("rebrew.app.plugin", "ComponentError"),
     "CompareResultError": ("rebrew.compiler.compile", "CompareResultError"),
     "CompilerNotOffered": ("rebrew.compiler.toolchain", "CompilerNotOffered"),
     "CoverageInputError": ("rebrew.coverage.input_contract", "CoverageInputError"),
     "OpsError": ("rebrew.ops", "OpsError"),
+    "DecompmeContextChanged": ("rebrew.ops.core", "DecompmeContextChanged"),
     "DecompmeError": ("rebrew.decompme", "DecompmeError"),
     "Delphi16Error": ("rebrew.compiler.delphi16", "Delphi16Error"),
     "DfmError": ("rebrew.formats.dfm", "DfmError"),
@@ -374,6 +383,7 @@ __all__ = [
     "ConfigNotFoundError",
     "CoverageInputError",
     "CoverageTomlError",
+    "DecompmeContextChanged",
     "DecompmeError",
     "DecompmeErrorKind",
     "Delphi16Error",
@@ -413,6 +423,7 @@ __all__ = [
     "SecurityScanUnavailable",
     "SignatureFileError",
     "SimilarityUnavailable",
+    "SourceRefusal",
     "Tc16Error",
     "ToolchainError",
     "ToolchainErrorKind",
@@ -421,6 +432,7 @@ __all__ = [
     "UnsupportedBinaryFormat",
     "VendorError",
     "WiboError",
+    "WorkerAddressCommentPatternError",
     "WorkspaceConfigError",
     "WorkspaceNotFound",
 ]

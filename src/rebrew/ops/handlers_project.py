@@ -27,7 +27,6 @@ from rebrew.ops.core import (
     FLIRT_FORMATS,
     MALFORMED_SIGNATURES,
     REMOTE_HEADERS,
-    SCRATCH_DIR,
     SEARCH_TIMEOUT_SECONDS,
     OpsError,
     WorkerConfig,
@@ -196,7 +195,13 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     matches of at least ``min_size`` bytes, and the count of ambiguous ones
     skipped.  The signatures are a stored file like a binary.
     """
-    from rebrew.library.flirt import SignatureFileError, parse_signature_file
+    from rebrew.library.flirt import (
+        MAX_SIG_INFLATED_BYTES,
+        SignatureFileError,
+        compile_signatures,
+        inflated_sig,
+        parse_signature_file,
+    )
 
     if req.format not in FLIRT_FORMATS:
         raise invalid_request(f"format must be one of {', '.join(sorted(FLIRT_FORMATS))}")
@@ -205,7 +210,7 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
     root = project_root(config, req.project_dir)
     target = target_options(root, req.sha256)
     signatures = req.signatures
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     with binary_file(
         config, signatures.file, signatures.url, signatures.sha256, "signatures.file"
     ) as path:
@@ -214,19 +219,28 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
             reference = Path(directory) / f"reference.{req.format}"
             shutil.copyfile(path, reference)
             try:
-                parse_signature_file(reference)
+                if req.format == "sig":
+                    # The child gets the inflated body, so only this process inflates.
+                    reference.write_bytes(inflated_sig(reference.read_bytes(), reference.name))
+                # The child compiles them too; a panic there would be its 500.
+                compile_signatures(parse_signature_file(reference))
             except SignatureFileError:
                 raise OpsError(
-                    f"the signatures are not a {req.format} file python-flirt reads",
+                    f"the signatures are not a {req.format} file python-flirt reads, "
+                    f"or inflate past {MAX_SIG_INFLATED_BYTES} bytes",
                     code=MALFORMED_SIGNATURES,
                     status=422,
                 ) from None
             arguments = ["library", "scan-signatures", "--json", f"--min-size={req.min_size}"]
-            return run_rebrew(
+            report = run_rebrew(
                 [*arguments, *target, "--", directory],
                 root,
                 ops_binding("COMMAND_TIMEOUT_SECONDS", COMMAND_TIMEOUT_SECONDS),
             )
+            # The caller's one file sits in a directory without an index, so the scan can
+            # leave none out for an unstated architecture: the reply does not carry the count.
+            report.pop("skipped_unknown_architecture", None)
+            return report
 
 
 def verify_function(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]:
@@ -289,7 +303,7 @@ def apply_candidate(config: WorkerConfig, req: ApplyCandidateRequest) -> dict[st
 def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
     """Keep the retained identity immediately above the candidate's definition."""
     from rebrew.c_syntax.parser import comment_nodes, find_c_function_definitions, parse_c_source
-    from rebrew.config import DEFAULT_ADDRESS_COMMENT_REGEX
+    from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS, DEFAULT_ADDRESS_COMMENT_REGEX
     from rebrew.metadata.anchors import address_comment, comment_body
 
     tree, raw = parse_c_source(candidate)
@@ -299,6 +313,8 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
         body = comment_body(comment)
         if not body.startswith("ADDRESS:"):
             continue
+        if len(body) > ADDRESS_COMMENT_BODY_MAX_CHARS:
+            raise address_comment_refused("invalid candidate ADDRESS comment")
         match = re.fullmatch(DEFAULT_ADDRESS_COMMENT_REGEX, body)
         if match is None:
             raise address_comment_refused("invalid candidate ADDRESS comment")
@@ -358,7 +374,7 @@ def _run_candidate(
         or any(not portable_path_parts(path) for path in paths)
     ):
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="verify-candidate-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -377,9 +393,22 @@ def _run_candidate(
             raise invalid_request("candidate source must be a C file")
         if sha256_file(source) != req.source_sha256:
             raise invalid_request("source does not match its retained digest")
-        from rebrew.metadata.bindings import module_for_va
+        from rebrew.config import target_module
+        from rebrew.metadata.bindings import module_for_va, read_source_bindings
 
-        module = module_for_va(source, req.va)
+        try:
+            module = module_for_va(source, req.va)
+        except ValueError:
+            # A source shared by targets anchors this address for several of them (a game and
+            # its setup program): the request's target names the function.
+            module = target_module(load_config(root, target=req.rebrew_target))
+            if not any(
+                binding.va == req.va and binding.module == module
+                for binding in read_source_bindings(source)
+            ):
+                raise invalid_request(
+                    f"the retained source anchors {req.va:#x} for other targets than {module}"
+                ) from None
         if apply and not module:
             raise invalid_request("the function has no address anchor in the retained source")
         candidate = _candidate_with_anchor(req.candidate, module, req.va)
@@ -820,7 +849,7 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
     paths = [f.path for f in req.files]
     if len(set(paths)) != len(paths) or req.source not in paths:
         raise invalid_request("invalid retained source manifest paths")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="flag-search-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -931,10 +960,18 @@ def data_set(config: WorkerConfig, req: DataSetRequest) -> dict[str, Any]:
 
 def retained_source_operation(config: WorkerConfig, req: SnapshotMutationRequest) -> dict[str, Any]:
     """Run an operation against an isolated retained target."""
+    from rebrew.ops.core import DECOMPME_CONTEXT_CHANGED, DecompmeContextChanged
     from rebrew.ops.snapshot_mutations import snapshot_mutation
 
     with refusing_disagreeing_records():
-        return snapshot_mutation(config, req)
+        try:
+            return snapshot_mutation(config, req)
+        except DecompmeContextChanged:
+            raise OpsError(
+                "the context changed since the preview; preview again",
+                code=DECOMPME_CONTEXT_CHANGED,
+                status=409,
+            ) from None
 
 
 def decompile_snapshot(config: WorkerConfig, req: DecompileSnapshotRequest) -> dict[str, Any]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 lazy from rebrew.compiler.recompile_client import Attribution
 
@@ -52,6 +53,7 @@ class DecompileRequest:
     va: int
     backend: str
     named: bool
+    rebrew_target: str = ""
 
 
 @dataclass(frozen=True)
@@ -173,6 +175,13 @@ class OperandLocationsRequest:
     functions: list[OperandFunction]
     file: str = ""
     url: str = ""
+
+
+@dataclass(frozen=True)
+class IdentifyLibraryRequest:
+    project_dir: str
+    #: also load signature files whose architecture the index does not state (D3-data8-061)
+    include_unknown_architecture: bool = False
 
 
 @dataclass(frozen=True)
@@ -474,7 +483,7 @@ class SnapshotMutationRequest:
     generations: int = 1
     population: int = 1
     seed: int = 0
-    va: int = 0
+    va: int | None = None
     name: str = ""
     type: str = ""
     size: int = 0
@@ -494,3 +503,5 @@ class SnapshotMutationRequest:
     #: search would make (a ceiling), and compile nothing.
     count_only: bool = False
     attribution: Attribution | None = None
+    context_mode: Literal["none", "project"] = "none"
+    context_sha256: str = ""

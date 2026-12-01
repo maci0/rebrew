@@ -1137,6 +1137,21 @@ class TestUpdateStatusesBatchPromotionPolicy:
         assert changed == 1
         assert self._read_status(tmp_path, 0x1000) == "SIZE_MISMATCH"
 
+    @pytest.mark.parametrize("earned", ["EXACT", "RELOC", "PROVEN"])
+    @pytest.mark.parametrize("problem", ["MISSING_SIZE", "INVALID_VA"])
+    def test_an_annotation_problem_keeps_an_earned_status(
+        self, tmp_path: Path, earned: str, problem: str
+    ) -> None:
+        """A row whose SIZE was removed to re-measure it verifies as MISSING_SIZE; that is no byte verdict."""
+        from rebrew.metadata.functions import update_statuses_batch
+
+        update_statuses_batch(tmp_path, [{"module": "T", "va": 0x1000, "new_status": earned}])
+        changed = update_statuses_batch(
+            tmp_path, [{"module": "T", "va": 0x1000, "new_status": problem}]
+        )
+        assert changed == 0
+        assert self._read_status(tmp_path, 0x1000) == earned
+
     def test_proven_demoted_to_byte_result(self, tmp_path: Path) -> None:
         """PROVEN is not sticky: the next byte verdict replaces it."""
         from rebrew.metadata.functions import update_statuses_batch

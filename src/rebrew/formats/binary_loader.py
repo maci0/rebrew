@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import os
 import threading
 from contextvars import ContextVar
 from dataclasses import replace
@@ -32,7 +33,6 @@ lazy import hashlib
 lazy import importlib.metadata
 lazy import io
 lazy import json
-lazy import os
 lazy from contextvars import Token
 lazy from dataclasses import asdict
 
@@ -86,6 +86,7 @@ def __getattr__(name: str) -> Any:
 
 
 log = logging.getLogger(__name__)
+_WINDOWS = os.name == "nt"
 
 #: setuptools entry-point group whose members parse binary formats the
 #: packaged loaders cannot (LIEF covers PE/ELF/Mach-O; NE/MZ are native).
@@ -502,6 +503,13 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 
 _load_binary_cache: dict[tuple[str, str], BinaryInfo] = {}
 _LOAD_BINARY_CACHE_MAX = 16
+#: Most file bytes the cached entries may hold together, counting each by its file size (what
+#: ``BinaryInfo.data`` keeps once read). A larger file is loaded and not kept. An entry keeps no
+#: LIEF object: measured with tracemalloc after the bytes were read, its model beside them was
+#: 6 KB (tcmd1100x32.exe, 5.6 MB PE), 12 KB (dotnetastgen-win.exe, 60 MB PE) and 15 KB
+#: (libLLVM.so.23.1, 154 MB ELF), so a full cache holds at most this plus 16 x ~16 KB. A load in
+#: flight is not cached: its parse peaked at 1.9x the file (dotnetastgen) and was released after.
+_LOAD_BINARY_CACHE_MAX_BYTES = MAX_BINARY_SIZE
 _load_binary_lock = threading.Lock()
 _cache_pe_layouts = ContextVar("rebrew_cache_pe_layouts", default=False)
 
@@ -544,6 +552,15 @@ def is_ne(path: str | Path) -> bool:
     return sig == b"NE"
 
 
+def _binary_stat(path: Path) -> os.stat_result:
+    # On Windows, path stat can report creation time as ctime. Use the same
+    # descriptor stat as BinaryInfo.data so both see metadata change time.
+    if _WINDOWS:
+        with path.open("rb") as stream:
+            return os.fstat(stream.fileno())
+    return path.stat()
+
+
 def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     """Parse a binary file and return a ``BinaryInfo``.
 
@@ -581,7 +598,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     resolved = str(path.resolve())
     cache_key = (resolved, fmt)
     try:
-        stat = path.stat()
+        stat = _binary_stat(path)
         mtime_ns = stat.st_mtime_ns
         ctime_ns = stat.st_ctime_ns
         fsize = stat.st_size
@@ -660,7 +677,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # the cache tagging below (mypy cannot see through the bare `raise`).
     assert result is not None
 
-    current = path.stat()
+    current = _binary_stat(path)
     if (
         current.st_mtime_ns != mtime_ns
         or current.st_ctime_ns != ctime_ns
@@ -690,13 +707,16 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             and getattr(existing, "_cache_ino", None) == ino
         ):
             return existing
-        # Evict oldest entry when cache is full.
-        if (
-            cache_key not in _load_binary_cache
-            and len(_load_binary_cache) >= _LOAD_BINARY_CACHE_MAX
+        _load_binary_cache.pop(cache_key, None)
+        if fsize > _LOAD_BINARY_CACHE_MAX_BYTES:
+            return result
+        # Evict the least recently used entries until this one fits both bounds.
+        while _load_binary_cache and (
+            len(_load_binary_cache) >= _LOAD_BINARY_CACHE_MAX
+            or sum(entry._cache_fsize for entry in _load_binary_cache.values()) + fsize
+            > _LOAD_BINARY_CACHE_MAX_BYTES
         ):
-            oldest_key = next(iter(_load_binary_cache))
-            del _load_binary_cache[oldest_key]
+            del _load_binary_cache[next(iter(_load_binary_cache))]
         _load_binary_cache[cache_key] = result
     return result
 
@@ -1777,3 +1797,78 @@ def _load_mz(path: Path) -> BinaryInfo:
         )
     }
     return info
+
+
+#: Opcodes of a far call (``9A``) and a far jump (``EA``): a relocated segment
+#: word three bytes after one names a frame that holds code.
+_FAR_TRANSFER_OPCODES = frozenset({0x9A, 0xEA})
+
+#: Spans of one MZ image the NE segment probe may examine.  One probe decodes
+#: at most ``PROBE_MAX_CANDIDATES * PROBE_DECODE_INSTRUCTIONS`` instructions
+#: (about 10 ms of CPU); a crafted 1 MB image of 640 spans took 6.7 s.  A real
+#: program needs few probes: a far call proves most code spans without one.
+MZ_PROBED_SPANS_MAX = 64
+
+#: Load-module bytes of an MZ image that :func:`mz_code_spans` reaches: 640 KiB of
+#: conventional memory, the most DOS can load.  A header may declare 65,535 pages
+#: (about 32 MiB); the largest real load module measured was 183,204 bytes
+#: (DOSXNT.EXE, an extender, whose 210 KB payload sits past its load module).
+MZ_LOAD_MODULE_MAX = 640 * 1024
+
+
+def mz_code_spans(info: BinaryInfo) -> list[tuple[int, int]]:
+    """``(start, end)`` VA spans of a plain DOS MZ image that hold code, in load order.
+
+    An MZ header does not say where code ends.  Its relocation table names
+    every word that holds a segment frame, so the frames named, with frame 0
+    and the header's CS and SS, split the load module into segment spans.  A
+    span is code when it holds the entry point, when a far call or far jump
+    names its frame, or when the NE segment probe finds code in it; the SS
+    span counts only by the first two, and only the first
+    :data:`MZ_PROBED_SPANS_MAX` other spans are probed.  Anything else (data,
+    the stack, code reached only through a far pointer the probe misses or
+    does not reach) is not code here.
+    Segments that share a frame (a group) are one span; adjacent code spans
+    are merged.  Nothing past the first :data:`MZ_LOAD_MODULE_MAX` bytes of
+    the load module is code here.
+    """
+    from rebrew.formats.ne_loader import probe_is_code
+
+    data = info.data
+    module = int.from_bytes(data[0x08:0x0A], "little") * 16
+    count = int.from_bytes(data[0x06:0x08], "little")
+    table = int.from_bytes(data[0x18:0x1A], "little")
+    ss = int.from_bytes(data[0x0E:0x10], "little")
+    cs = int.from_bytes(data[0x16:0x18], "little")
+    base = info.text_raw_offset
+    end = base + min(info.text_size, MZ_LOAD_MODULE_MAX)
+    frames = {0, cs, ss}
+    called = {cs}
+    for entry in range(table, min(table + 4 * count, len(data) - 3), 4):
+        offset = int.from_bytes(data[entry : entry + 2], "little")
+        segment = int.from_bytes(data[entry + 2 : entry + 4], "little")
+        at = module + segment * 16 + offset
+        if at + 2 > end:
+            continue
+        frame = int.from_bytes(data[at : at + 2], "little")
+        frames.add(frame)
+        if at - 3 >= module and data[at - 3] in _FAR_TRANSFER_OPCODES:
+            called.add(frame)
+    starts = sorted(frame for frame in frames if module + frame * 16 < end)
+    if not starts:
+        return []
+    spans: list[tuple[int, int]] = []
+    probes = 0
+    for frame, following in zip(starts, [*starts[1:], None], strict=True):
+        start = max(module + frame * 16, base)
+        stop = end if following is None else module + following * 16
+        if stop <= start:
+            continue
+        probe = frame != ss and frame not in called and probes < MZ_PROBED_SPANS_MAX
+        probes += probe
+        if frame in called or (probe and probe_is_code(data, start, stop - start)):
+            if spans and spans[-1][1] == start - base:
+                spans[-1] = (spans[-1][0], stop - base)
+            else:
+                spans.append((start - base, stop - base))
+    return spans

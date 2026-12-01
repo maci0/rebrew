@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 lazy import os
 lazy import unicodedata
-lazy from collections.abc import Mapping
+lazy from collections.abc import Iterator, Mapping
 
 from rebrew.config.address_comments import (
     AddressCommentFormat,
@@ -1373,7 +1375,44 @@ def load_config(
         raise ConfigError(str(exc)) from exc
 
     cfg.validate()
+    limit = worker_jobs_limit()
+    if limit is not None:
+        cfg.default_jobs = min(cfg.default_jobs, limit)
+        cfg.recompile_concurrency = min(cfg.recompile_concurrency, limit)
     return cfg
+
+
+#: Child-command variable a shared worker sets to its ``--max-jobs``.
+WORKER_MAX_JOBS_ENV = "REBREW_WORKER_MAX_JOBS"
+_WORKER_MAX_JOBS: ContextVar[int | None] = ContextVar("worker_max_jobs", default=None)
+
+
+@contextmanager
+def worker_max_jobs(limit: int) -> Iterator[None]:
+    """Clamp the parallel jobs and concurrent remote compiles of configs loaded in this call."""
+    token = _WORKER_MAX_JOBS.set(limit)
+    try:
+        yield
+    finally:
+        _WORKER_MAX_JOBS.reset(token)
+
+
+def worker_jobs_limit() -> int | None:
+    """The shared worker's job limit for this call or child command, ``None`` outside one.
+
+    A project's ``[project] jobs`` and ``[compiler] recompile_concurrency``
+    are clamped to it by :func:`load_config`; a command an analyst runs keeps
+    the project's values.
+    """
+    limit = _WORKER_MAX_JOBS.get()
+    if limit is not None:
+        return limit
+    text = os.environ.get(WORKER_MAX_JOBS_ENV)
+    if text is None:
+        return None
+    if not text.isdigit() or int(text) < 1:
+        raise ConfigError(f"{WORKER_MAX_JOBS_ENV} must be a positive integer, got {text!r}")
+    return int(text)
 
 
 def compiler_dir(value: Path | str | None) -> str:

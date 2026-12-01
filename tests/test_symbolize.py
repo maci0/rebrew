@@ -125,6 +125,42 @@ def _source(cfg: SimpleNamespace) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def test_code_symbolization_requires_visible_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = _project(
+        tmp_path,
+        "int callback(void);\n"
+        "int f(void) { call(0x10004000); call(0x10003030); return 0; }\n"
+        "int late(void) { return 0; }\n",
+    )
+    write_store_fixture(
+        tmp_path / "rebrew-functions.toml",
+        _FUNCTIONS
+        + '\n["SERVER.0x10004000"]\nname = "callback"\nkind = "FUNCTION"\n'
+        + '\n["SERVER.0x10003030"]\nname = "late"\nkind = "FUNCTION"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "rebrew.compiler.overrides.resolve_compile_overrides", lambda *args: ("compiler", "")
+    )
+    monkeypatch.setattr(
+        "rebrew.compiler.compile.preprocess_source", lambda *args, **kwargs: _source(cfg)
+    )
+    rc, output = _run(cfg, monkeypatch, "--kind", "code", "--json")
+    assert rc == 0, output
+    report = json.loads(output)
+    assert report["changed"] == 1
+    assert any(
+        item["value"] == "0x10003030" and "before this function" in item["reason"]
+        for item in report["unresolved"]
+    )
+    assert "call((int) callback)" in _source(cfg)
+    assert "call(0x10003030)" in _source(cfg)
+    rc, output = _run(cfg, monkeypatch, "--kind", "code", "--skip", "typo", "--json")
+    assert rc == 2 and "typo" in _error_text(output)
+
+
 class TestSymbolize:
     def test_rewrites_missing_sites_to_defined_rows(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

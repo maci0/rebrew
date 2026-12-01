@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 lazy import bisect
+lazy from collections.abc import Generator
 lazy from typing import Any
 
 lazy from rebrew.c_syntax.parser import (
@@ -9,6 +10,7 @@ lazy from rebrew.c_syntax.parser import (
     find_function_name_in_node,
     node_text,
     parse_c_structure,
+    walk_tree,
 )
 
 __all__ = [
@@ -143,11 +145,18 @@ def _declaration_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan:
 
 
 def _contains_code(node: Any, raw: bytes) -> bool:
-    if node.type == "function_definition":
-        return True
-    if node.type == "declaration":
-        return _declaration_span(node, raw, inside_pp=False).kind == "storage"
-    return any(_contains_code(child, raw) for child in node.named_children)
+    def step(node: Any) -> Generator[Any, bool, bool]:
+        if node.type == "function_definition":
+            return True
+        if node.type == "declaration":
+            return _declaration_span(node, raw, inside_pp=False).kind == "storage"
+        for child in node.named_children:
+            if (yield child):
+                return True
+        return False
+
+    # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
+    return walk_tree(node, step)
 
 
 def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | None:
@@ -175,6 +184,14 @@ def _function_span(node: Any, raw: bytes, *, inside_pp: bool) -> SourceSpan | No
 
 
 def _collect_spans(node: Any, raw: bytes, *, inside_pp: bool, acc: list[SourceSpan]) -> None:
+    # Nested ``#if`` blocks are as deep as the file makes them, so no frame per level.
+    walk_tree((node, inside_pp), lambda item: _span_step(item[0], raw, item[1], acc))
+
+
+def _span_step(
+    node: Any, raw: bytes, inside_pp: bool, acc: list[SourceSpan]
+) -> Generator[tuple[Any, bool]]:
+    """One node of :func:`_collect_spans`: its spans, or its children to visit (with ``inside_pp``)."""
     if node.type == "function_definition":
         span = _function_span(node, raw, inside_pp=inside_pp)
         acc.append(
@@ -186,7 +203,7 @@ def _collect_spans(node: Any, raw: bytes, *, inside_pp: bool, acc: list[SourceSp
     if node.type in _COND_TYPES:
         if _contains_code(node, raw):
             for child in node.named_children:
-                _collect_spans(child, raw, inside_pp=True, acc=acc)
+                yield child, True
         else:
             acc.append(SourceSpan("preamble", node.start_byte, node.end_byte))
         return

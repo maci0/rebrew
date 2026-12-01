@@ -32,7 +32,7 @@ attempt instead of compiling twice, and a later compile of the same input, after
 or an image update, is a new attempt with a new key. Neither key nor request is saved.
 Job-socket compiles use their own capability, and the jobs owner keys each attempt: the
 same key again after an ambiguous outcome or a refusal that may follow a billed compile, a
-new one after a refusal without a verdict (`services/jobs/README.md`).
+new one after a refusal without a verdict ([Relumea jobs service](https://github.com/relumea/rebrew-jobs/blob/main/README.md)).
 
 One process paces its compiles to one service: at most `[compiler]
 recompile_concurrency` (default 2) run at once, whatever `jobs` is, and a
@@ -1206,10 +1206,12 @@ DOS/Windows games and Borland Delphi 1.0 apps) are now parsed natively:
    module reference + imported names = Win16 imports).  Segments become
    `BinaryInfo` sections with synthetic flat VAs `(segment << 16 | offset)`,
    so `load_binary`, `extract_raw_bytes`, `rebrew binary strings`, and `rebrew
-   binary analyze` work on NE targets.  A capstone-based probe classifies code vs
-   data segments: Borland segments carry a `[index\x00][name-string][content]`
+   binary analyze` work on NE targets.  The segment table's DATA bit (0x0001)
+   classifies code vs data segments.  A segment table whose on-disk segments
+   share file bytes is refused (`NeParseError`): every per-segment pass would
+   read those bytes once per entry.  Borland segments carry a `[index\x00][name-string][content]`
    marker (detected conditionally; MSVC 16-bit segments start directly with
-   code and the probe does not skip bytes for them).  `is_ne` reads the
+   code; function enumeration does not skip bytes for them).  `is_ne` reads the
    signature at `e_lfanew` (Borland puts it at 0x40; the MSVC 16-bit linker
    places it at 0x400, past a fixed stub read).
 2. **16-bit disassembly: DONE**: the `x86_16` arch preset (`CS_MODE_16`,
@@ -1219,7 +1221,10 @@ DOS/Windows games and Borland Delphi 1.0 apps) are now parsed natively:
    runs a 16-bit linear sweep (`push bp` / `enter` prologs, `ret`/`retf`
    epilogs) that handles both conventions; Borland (skip marker+name) and
    MSVC (code from offset 0, with the segment entry forced as a function
-   start since MSVC entry code opens `push ds/pop ax/nop/inc bp`).
+   start since MSVC entry code opens `push ds/pop ax/nop/inc bp`).  Each
+   segment may decode `SWEEP_DECODE_PER_BYTE` bytes per byte of its length, at
+   most `SWEEP_DECODE_BUDGET` (1 MiB); entry-table seeds are decoded first and
+   charged like guessed prologs.
    holiday.exe (Borland) → 1783 functions; ski16.exe, the original 1991
    16-bit SkiFree (MSVC) → 137.
 4. **Strings: DONE for Delphi**: NE targets scan data segments and recognize

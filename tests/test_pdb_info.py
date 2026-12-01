@@ -33,6 +33,16 @@ class TestParseCompile3:
     def test_no_record(self) -> None:
         assert _parse_compile3("no records here") == ("", "", [])
 
+    def test_compile_flags_stop_at_the_next_record(self) -> None:
+        text = (
+            "S_COMPILE3 [size = 132]\n"
+            " frontend = 14.00.24210, backend = 14.00.24210\n"
+            "\n \t\n"
+            " S_ENVBLOCK [size = 40]\n"
+            " flags = unrelated\n"
+        )
+        assert _parse_compile3(text) == ("14.00.24210", "14.00.24210", [])
+
 
 class TestParseProcs:
     def test_detail_block_names(self) -> None:
@@ -76,6 +86,14 @@ class TestParseProcs:
             "        name = 'global_value'\n"
         )
         assert _parse_procs(text) == []
+
+    def test_incomplete_inline_name_keeps_the_next_record_independent(self) -> None:
+        text = (
+            " 100 | S_GPROC32 [size = 64] `partial\n"
+            "        name = 'first'\n"
+            " 200 | S_LPROC32 [size = 32] `second`\n"
+        )
+        assert _parse_procs(text) == [{"name": "first"}, {"name": "second"}]
 
 
 class TestExtract:

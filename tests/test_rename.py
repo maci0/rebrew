@@ -305,6 +305,24 @@ class TestRenameFunctionEverywhere:
         assert "func_a" not in renamed.read_text()
         assert "renamed_fn" in b.read_text()
 
+    def test_renames_a_call_inside_a_long_expression(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A 2,000-term sum is a tree 2,000 levels deep; a per-level walk raised RecursionError."""
+        terms = " + ".join(f"z{k}" for k in range(2000))
+        a = _src(
+            tmp_path,
+            "func_a.c",
+            "".join(f"extern int z{k};\n" for k in range(2000))
+            + f"int func_a(void) {{ return func_a() + {terms}; }}\n",
+        )
+        _patch_sources(monkeypatch, [a])
+        count = rename_function_everywhere(_cfg(tmp_path), a, "func_a", "_func_a", "renamed_fn")
+        assert count == 1
+        text = (tmp_path / "renamed_fn.c").read_text()
+        assert "func_a" not in text
+        assert text.count("renamed_fn") == 2
+
     def test_underscore_symbol_stripped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1898,6 +1916,35 @@ class TestProtectedSpans:
         assert "bar();" in out
         assert 'puts("foo")' in out
         assert "#define foo(x)" in out
+
+    def test_a_macro_body_is_parsed_once_for_all_its_occurrences(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An X-macro body holding a name many times was parsed again for each occurrence."""
+        from rebrew.source import c_rename
+        from rebrew.source.c_rename import ParsedSource, occurrences
+
+        uses = 200
+        body = " + ".join(["foo"] * uses) + " + p->foo + q. \t foo + 'foo' /* foo */"
+        src = ParsedSource.parse(f"#define TABLE {body}\nint foo;\n")
+        parses = [0]
+        real_parse = c_rename.parse_c_source
+
+        def counted(text: str) -> Any:
+            parses[0] += 1
+            return real_parse(text)
+
+        monkeypatch.setattr(c_rename, "parse_c_source", counted)
+        roles = [o.role for o in occurrences(src, "foo")]
+        assert roles == [
+            *["macro"] * uses,
+            "macro_member",
+            "macro_member",
+            "literal",
+            "comment",
+            "ident",
+        ]
+        assert parses[0] == 1
 
     def test_word_boundary_is_unicode(self) -> None:
         """A non-ASCII letter is part of the word: ``éfoo`` is not ``foo``."""

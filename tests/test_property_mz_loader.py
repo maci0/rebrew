@@ -137,6 +137,25 @@ def test_mz_section_round_trips_header_geometry(mz_dir: Path, blob: bytes) -> No
         assert extract_bytes_at_va(info, 0, probe_len, trim_padding=False) == probe
 
 
+@settings(max_examples=200, deadline=None)
+@given(_mz_file())
+def test_mz_code_spans_lie_in_the_load_module(mz_dir: Path, blob: bytes) -> None:
+    """The code spans read from a forged relocation table and CS/SS are
+    ordered, disjoint, non-empty and inside the pseudo ``.text`` section."""
+    from rebrew.formats.binary_loader import load_binary, mz_code_spans, parse_mz_header
+
+    path = _write(mz_dir, "spans.exe", blob)
+    try:
+        parse_mz_header(path)
+    except ValueError:
+        return
+    info = load_binary(path)
+    previous = -1
+    for start, end in mz_code_spans(info):
+        assert previous < start < end <= info.text_size
+        previous = end
+
+
 @settings(max_examples=300, deadline=None)
 @given(st.binary(max_size=1024), st.integers(min_value=0, max_value=0x10000))
 def test_mz_probes_reject_non_mz_bytes(mz_dir: Path, blob: bytes, lfanew: int) -> None:

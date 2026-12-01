@@ -1672,3 +1672,52 @@ class TestMigratedPrototypeFallback:
         assert result.exit_code == 0, result.output
         init = _load_func(outdir / "functions" / "10001000.toml")
         assert init.header.type == "int __cdecl Init(void *param)"
+
+
+#: Repo-local settings that make git run a program the sender of a state directory chose.
+_PROGRAM_SETTINGS = (
+    "filter.probe.clean",
+    "merge.probe.driver",
+    "credential.helper",
+    "remote.origin.uploadpack",
+    "core.gitproxy",
+)
+
+
+@pytest.mark.parametrize("setting", [*_PROGRAM_SETTINGS, "info/attributes"])
+def test_a_received_state_directory_that_can_run_a_program_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    import subprocess
+
+    write_source(tmp_path / "rebrew-project.toml", _TOML_CFG, encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    write_source(
+        tmp_path / "src" / "foo.c",
+        SourceFixture(
+            "/* ADDRESS: SERVER 0x10001000 */\nint foo(void) { return 1; }\n",
+            {"SERVER.0x10001000": {"kind": "FUNCTION", "size": 31}},
+        ),
+        encoding="utf-8",
+    )
+    state = tmp_path / "received_state"
+    subprocess.run(["git", "init", "-q", str(state)], check=True)
+    for key, value in (("user.email", "t@example"), ("user.name", "t")):
+        subprocess.run(["git", "-C", str(state), "config", key, value], check=True)
+    marker = tmp_path / "program-ran"
+    script = tmp_path / "program.sh"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\nexec cat\n", encoding="utf-8")
+    script.chmod(0o755)
+    if setting == "info/attributes":
+        (state / ".git" / "info" / "attributes").write_text("* -text\n", encoding="utf-8")
+    else:
+        subprocess.run(["git", "-C", str(state), "config", setting, str(script)], check=True)
+        (state / ".git" / "info" / "attributes").write_text("* filter=probe\n", encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["binsync", "export", str(state), "--git"])
+    # export reports a failed git step as a warning; the step itself is refused.
+    assert setting in "".join(result.output.split())
+    assert not marker.exists()
+    log = subprocess.run(["git", "-C", str(state), "log", "--oneline"], capture_output=True)
+    assert log.stdout == b""

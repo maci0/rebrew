@@ -19,14 +19,19 @@ them.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 lazy import bisect
 
 from rebrew.errors import RebrewError
-lazy from rebrew.c_syntax.parser import find_function_name_in_node, mask_msvc_syntax, parse_c_source
+lazy from rebrew.c_syntax.parser import (
+    find_function_name_in_node,
+    mask_msvc_syntax,
+    parse_c_source,
+    walk_tree,
+)
 
 # ---------------------------------------------------------------------------
 # Occurrence roles
@@ -78,7 +83,8 @@ _DECLARATOR_WRAPPERS = frozenset(
 _DECLARATION_OWNERS = frozenset(
     {"declaration", "parameter_declaration", "function_definition", "type_definition"}
 )
-_MEMBER_ACCESS_RE = re.compile(rb"(?:->|\.)\s*$")
+#: The bytes ``\s`` matches in a bytes pattern.
+_WHITESPACE = b" \t\n\r\f\v"
 _NAMED_MEMBER_ACCESS_RE = re.compile(rb"([A-Za-z_][A-Za-z0-9_]*)\s*(?:->|\.)\s*$")
 _WORD_BYTES = rb"A-Za-z0-9_$\x80-\xff"
 #: Bounded so a long-lived process that renames many names cannot grow the
@@ -118,6 +124,11 @@ class ParsedSource:
     #: Byte offset of every line start, built once so a rename over a large
     #: file bisects per occurrence instead of rescanning from byte zero.
     _line_starts: list[int] = field(init=False, repr=False, compare=False)
+    #: Each macro body's comment and literal ranges (:func:`_opaque_spans`), by the body's byte
+    #: range: a body holding a name many times (an X-macro table) is parsed once per rename.
+    _macro_bodies: dict[tuple[int, int], tuple[_Spans, _Spans]] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         starts = [0]
@@ -158,6 +169,40 @@ def _is_field(parent: Any, field_name: str, node: Any) -> bool:
     return child is not None and child.start_byte == node.start_byte and child.type == node.type
 
 
+#: Sorted, disjoint ``(start, end)`` byte ranges.
+type _Spans = list[tuple[int, int]]
+
+
+def _opaque_spans(body: bytes) -> tuple[_Spans, _Spans]:
+    """A macro body's comments and its outermost literals, parsed as C, in byte order.
+
+    An occurrence's nearest comment-or-literal ancestor is a comment exactly when a comment
+    contains it (a comment is a leaf, so nothing nests inside it), else a literal exactly when
+    an outermost literal does.  Looked up per occurrence instead of walking its ancestors, which
+    an expression chain makes one level per operator.
+    """
+    tree, _ = parse_c_source(mask_msvc_syntax(body.decode("utf-8", errors="surrogateescape")))
+    comments: _Spans = []
+    literals: _Spans = []
+    stack: list[tuple[Any, bool]] = [(tree.root_node, False)]
+    while stack:
+        node, in_literal = stack.pop()
+        if node.type == "comment":
+            comments.append((node.start_byte, node.end_byte))
+            continue
+        literal = node.type in _LITERAL_TYPES
+        if literal and not in_literal:
+            literals.append((node.start_byte, node.end_byte))
+        stack.extend((child, in_literal or literal) for child in reversed(node.children))
+    return comments, literals
+
+
+def _within(spans: _Spans, start: int, end: int) -> bool:
+    """True when one of *spans* contains ``[start, end)``."""
+    at = bisect.bisect_right(spans, start, key=lambda span: span[0]) - 1
+    return at >= 0 and spans[at][1] >= end
+
+
 def _macro_role(src: ParsedSource, arg: Any, start: int, end: int, name: str) -> str:
     """Role of an occurrence inside a ``preproc_arg`` (raw macro body text)."""
     definition = arg.parent
@@ -168,15 +213,21 @@ def _macro_role(src: ParsedSource, arg: Any, start: int, end: int, name: str) ->
         ):
             return ROLE_MACRO_PARAM
     body = src.data[arg.start_byte : arg.end_byte]
-    sub = ParsedSource.parse(body.decode("utf-8", errors="surrogateescape"))
+    key = (arg.start_byte, arg.end_byte)
+    if key not in src._macro_bodies:
+        src._macro_bodies[key] = _opaque_spans(body)
+    comments, literals = src._macro_bodies[key]
     rel_start, rel_end = start - arg.start_byte, end - arg.start_byte
-    node = sub.tree.root_node.descendant_for_byte_range(rel_start, rel_end)
-    for ancestor in _ancestors(node):
-        if ancestor.type == "comment":
-            return ROLE_COMMENT
-        if ancestor.type in _LITERAL_TYPES:
-            return ROLE_LITERAL
-    if _MEMBER_ACCESS_RE.search(body[:rel_start]):
+    if _within(comments, rel_start, rel_end):
+        return ROLE_COMMENT
+    if _within(literals, rel_start, rel_end):
+        return ROLE_LITERAL
+    # ``->`` or ``.`` then only whitespace before the occurrence, found by stepping back over
+    # the whitespace rather than searching the body's whole prefix once per occurrence.
+    before = rel_start
+    while before and body[before - 1] in _WHITESPACE:
+        before -= 1
+    if body[before - 1 : before] == b"." or body[max(0, before - 2) : before] == b"->":
         return ROLE_MACRO_MEMBER
     return ROLE_MACRO
 
@@ -446,18 +497,27 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
     file still names that function. The walk matches ``find_variable_roles``.
     """
     spans: set[tuple[int, int]] = set()
-
-    def walk(node: Any, shadows: set[str]) -> None:
+    # Entries run in source order: a node with its scope's shadows, or a declared name (a str)
+    # that turns local there. A stack, not a recursion: an expression chain is one tree level
+    # per operator.
+    stack: list[tuple[Any, set[str]]] = [(src.tree.root_node, set())]
+    while stack:
+        node, shadows = stack.pop()
+        if isinstance(node, str):
+            shadows.add(node)
+            continue
         if node.type.startswith("preproc_"):
             if node.type in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
                 blocked = {
                     node.child_by_field_name("condition"),
                     node.child_by_field_name("name"),
                 }
-                for child in node.named_children:
-                    if child not in blocked:
-                        walk(child, shadows)
-            return
+                stack.extend(
+                    (child, shadows)
+                    for child in reversed(node.named_children)
+                    if child not in blocked
+                )
+            continue
         if node.type == "function_definition":
             local = set(shadows)
             declarator = node.child_by_field_name("declarator")
@@ -468,15 +528,15 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                     spans.add(span)
             body = node.child_by_field_name("body")
             if body is not None:
-                walk(body, local)
-            return
+                stack.append((body, local))
+            continue
         if node.type in {"compound_statement", "for_statement"}:
             local = set(shadows)
-            for child in node.named_children:
-                walk(child, local)
-            return
+            stack.extend((child, local) for child in reversed(node.named_children))
+            continue
         if node.type == "declaration":
             storage = _storage_classes(node, src)
+            steps: list[tuple[Any, set[str]]] = []
             for declarator in node.children_by_field_name("declarator"):
                 declared = declarator_name(declarator, src)
                 if _declares_function(declarator):
@@ -485,18 +545,16 @@ def _function_binding_spans(src: ParsedSource, name: str) -> set[tuple[int, int]
                         if span is not None:
                             spans.add(span)
                 elif declared and "extern" not in storage:
-                    shadows.add(declared)
+                    steps.append((declared, shadows))
                 value = declarator.child_by_field_name("value")
                 if value is not None:
-                    walk(value, shadows)
-            return
+                    steps.append((value, shadows))
+            stack.extend(reversed(steps))
+            continue
         if node.type == "identifier" and src.node_text(node) == name and name not in shadows:
             spans.add((node.start_byte, node.end_byte))
-            return
-        for child in node.named_children:
-            walk(child, shadows)
-
-    walk(src.tree.root_node, set())
+            continue
+        stack.extend((child, shadows) for child in reversed(node.named_children))
     return spans
 
 
@@ -694,38 +752,42 @@ def expression_record(
 ) -> str | None:
     """Record key of the struct/union an expression evaluates to (or points to)."""
 
-    def anon_key(n: Any) -> str:
-        return f"anon:{path}:{n.start_byte}"
+    def step(node: Any) -> Generator[Any, str | None, str | None]:
 
-    if node is None:
+        def anon_key(n: Any) -> str:
+            return f"anon:{path}:{n.start_byte}"
+
+        if node is None:
+            return None
+        kind = node.type
+        if kind == "parenthesized_expression":
+            inner = next((c for c in node.named_children if c.type != "comment"), None)
+            return (yield inner)
+        if kind == "cast_expression":
+            descriptor = node.child_by_field_name("type")
+            if descriptor is None:
+                return None
+            return index.resolve(
+                type_token(descriptor.child_by_field_name("type"), src, anon_key), path
+            )
+        if kind in ("subscript_expression", "pointer_expression"):
+            return (yield node.child_by_field_name("argument"))
+        if kind == "field_expression":
+            owner = yield node.child_by_field_name("argument")
+            member = node.child_by_field_name("field")
+            if owner is None or member is None or owner not in index.members:
+                return None
+            return index.resolve(index.members[owner].get(src.node_text(member)), path)
+        if kind == "call_expression":
+            callee = node.child_by_field_name("function")
+            if callee is None or callee.type != "identifier":
+                return None
+            return lookup(src.node_text(callee))
+        if kind == "identifier":
+            return _identifier_record(node, path, src, index, lookup)
         return None
-    kind = node.type
-    if kind == "parenthesized_expression":
-        inner = next((c for c in node.named_children if c.type != "comment"), None)
-        return expression_record(inner, path, src, index, lookup)
-    if kind == "cast_expression":
-        descriptor = node.child_by_field_name("type")
-        if descriptor is None:
-            return None
-        return index.resolve(
-            type_token(descriptor.child_by_field_name("type"), src, anon_key), path
-        )
-    if kind in ("subscript_expression", "pointer_expression"):
-        return expression_record(node.child_by_field_name("argument"), path, src, index, lookup)
-    if kind == "field_expression":
-        owner = expression_record(node.child_by_field_name("argument"), path, src, index, lookup)
-        member = node.child_by_field_name("field")
-        if owner is None or member is None or owner not in index.members:
-            return None
-        return index.resolve(index.members[owner].get(src.node_text(member)), path)
-    if kind == "call_expression":
-        callee = node.child_by_field_name("function")
-        if callee is None or callee.type != "identifier":
-            return None
-        return lookup(src.node_text(callee))
-    if kind == "identifier":
-        return _identifier_record(node, path, src, index, lookup)
-    return None
+
+    return walk_tree(node, step)
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from rebrew.cli import (
     parse_va,
     require_config,
 )
-lazy from rebrew.catalog.inventory import repair_inventory_extents
+lazy from rebrew.catalog.inventory import preview_verified_extents, repair_inventory_extents
 
 app = typer.Typer(
     help="Repair native inventory extents or explicitly admit reviewed missing entries.",
@@ -116,3 +116,19 @@ def main_entry() -> None:
 
 if __name__ == "__main__":
     main_entry()
+
+
+def preview_extents(
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+) -> None:
+    """Preview native inventory differences backed by stored byte verdicts."""
+    cfg = require_config(target=target, json_mode=json_output)
+    try:
+        preview = preview_verified_extents(cfg)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print(preview)
+    else:
+        console.print(preview)

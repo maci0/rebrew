@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import gc
+import inspect
 import os
 import re
 import subprocess
@@ -113,6 +114,14 @@ def _last_tag() -> str:
 
 
 class TestSurfaceGate:
+    def test_target_name_is_documented_with_its_signature(self) -> None:
+        from rebrew.ops import target_name
+
+        signature = "(display_name: str) -> str"
+        assert str(inspect.signature(target_name, eval_str=True)) == signature
+        guide = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
+        assert f"`target_name{signature}`" in guide
+
     def test_broken_symbols_are_flagged_and_named(self) -> None:
         """A removed or reshaped public name ships as ``**Breaking:**`` and by name.
 

@@ -152,6 +152,7 @@ lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_sess
 lazy from rebrew.compiler.msvc_env import msvc_env_from_config, resolve_runner_path
 lazy from rebrew.compiler.recompile_client import Attribution, ServiceGate
 lazy from rebrew.compiler.toolchain import (
+    WRAPPER_NOT_RUN,
     ToolchainError,
     ToolchainErrorKind,
     ToolchainSpec,
@@ -918,15 +919,25 @@ class RemoteCompiles:
         self._append(f"{_OUTCOME_MARKS[outcome]} {wait_ms} {call}\n")
 
     def _append(self, line: str) -> None:
+        # No O_CREAT: once the ledger is closed (:meth:`close`), a late writer fails.
         descriptor = os.open(self.ledger, os.O_WRONLY | os.O_APPEND)
         try:
-            os.write(descriptor, line.encode("ascii"))
+            data = line.encode("ascii")
+            if os.write(descriptor, data) != len(data):
+                # A begin line cut short (a full disk) must stop the call before it is sent.
+                raise OSError(f"the remote compile ledger took part of a line: {self.ledger}")
         finally:
             os.close(descriptor)
 
-    def recorded(self) -> bool:
-        """True once a recompile call has been recorded."""
-        return self.ledger.stat().st_size > 0
+    def close(self) -> dict[str, int]:
+        """Close the ledger to appends and return its :meth:`totals`.
+
+        The ledger is renamed before it is read, so a writer that outlived the call
+        fails instead of adding a line nobody reads.
+        """
+        closed = self.ledger.with_name(f"{self.ledger.name}.closed")
+        self.ledger.rename(closed)
+        return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:
         """``{"count", "billed_undelivered", "unsettled", "wait_ms"}`` over every recorded call.
@@ -936,22 +947,38 @@ class RemoteCompiles:
         settled, a call begun and never ended among them; each call is in at most one
         of them.  ``wait_ms`` is the total wait of the calls that ended.
         """
-        totals = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
-        member = {"1": "count", "b": "billed_undelivered", "?": "unsettled"}
-        begun: set[str] = set()
-        ended: set[str] = set()
-        for line in self.ledger.read_text(encoding="ascii").splitlines():
-            fields = line.split()
-            if fields[0] == "+":
-                begun.add(fields[1])
-                continue
-            mark, waited, call = fields
+        return _ledger_totals(self.ledger.read_text(encoding="ascii"))
+
+
+#: A whole ledger line: ``+ <call>``, or ``<mark> <wait_ms> <call>``.
+_BEGIN_LINE = re.compile(r"\+ ([0-9a-f]{16})")
+_END_LINE = re.compile(r"([1b?0]) ([0-9]+) ([0-9a-f]{16})")
+
+
+def _ledger_totals(text: str) -> dict[str, int]:
+    """:meth:`RemoteCompiles.totals` of a ledger's *text*.
+
+    A line cut short (a full disk) is never dropped nor counted twice: a cut begin
+    line is an unsettled call, and a cut end line leaves its call's begin line
+    without an end, so that call is unsettled.
+    """
+    totals = dict.fromkeys(("count", "billed_undelivered", "unsettled", "wait_ms"), 0)
+    member = {"1": "count", "b": "billed_undelivered", "?": "unsettled"}
+    begun: set[str] = set()
+    ended: set[str] = set()
+    for line in text.splitlines():
+        if begin := _BEGIN_LINE.fullmatch(line):
+            begun.add(begin[1])
+        elif end := _END_LINE.fullmatch(line):
+            mark, waited, call = end.groups()
             ended.add(call)
             if mark in member:
                 totals[member[mark]] += 1
             totals["wait_ms"] += int(waited)
-        totals["unsettled"] += len(begun - ended)
-        return totals
+        elif line.startswith("+"):
+            totals["unsettled"] += 1
+    totals["unsettled"] += len(begun - ended)
+    return totals
 
 
 #: The op call in flight in this thread; a child command reads its own from the environment.
@@ -1138,6 +1165,7 @@ def _not_run(
     *,
     kind: ToolchainErrorKind,
     name: str,
+    retryable: bool = False,
 ) -> tuple[None, str]:
     """A compile that never reached the toolchain's verdict on the source.
 
@@ -1147,7 +1175,7 @@ def _not_run(
     rejecting the source.
     """
     if backend_errors is not None:
-        backend_errors.append(ToolchainError(message, kind=kind, name=name))
+        backend_errors.append(ToolchainError(message, kind=kind, name=name, retryable=retryable))
     return None, message
 
 
@@ -1304,7 +1332,7 @@ def remote_bundles_supported(cfg: ProjectConfig) -> bool | None:
 
 
 #: The jobs owner's compile socket, the base URL a job compiles through, and the
-#: capability file the job presents on it (services/jobs).
+#: capability file the job presents to the Relumea jobs owner.
 _JOB_COMPILE_SOCKET = "/run/rebrew-job/owner.sock"
 _JOB_COMPILE_URL = "http://rebrew-job"
 _JOB_CAPABILITY_FILE = Path("/run/rebrew-job/capability")
@@ -1489,7 +1517,7 @@ def _compile_via_recompile(
         # upstream compile. The mediator sends upstream its own random
         # Idempotency-Key per attempt: the same key again after an ambiguous
         # outcome, a new one after a refusal without a verdict
-        # (services/jobs/compile_mediator.go).
+        # (Relumea's compile mediator).
         logical: dict[str, Any] = {
             "compiler": profile,
             "source": source_text,
@@ -2178,10 +2206,33 @@ def compile_to_obj(
                 ),
                 obj_file,
             )
+        printed = tr.stdout + "\n" + tr.stderr
+        if not obj_file.exists():
+            wrapper = next(
+                (
+                    line.strip()
+                    for line in tr.stderr.splitlines()
+                    if WRAPPER_NOT_RUN.match(line.strip())
+                ),
+                "",
+            )
+            # A compiler that ran prints at least the source's name, and its diagnostics
+            # when it rejects the source.  Nothing at all is a toolchain that never ran
+            # (wine under too small an address space exits 5 without a word), and so is
+            # the image wrapper's own failure to stage, start or deliver the compile.
+            if wrapper or not printed.strip():
+                return _not_run(
+                    backend_errors,
+                    f"the toolchain did not run the compile (exit {tr.returncode}): "
+                    + (wrapper[:300] or f"it produced no object ({obj_name}) and no output"),
+                    kind="invocation",
+                    name=active,
+                    retryable=True,
+                )
         if tr.returncode != 0 or not obj_file.exists():
-            err = _compiler_error_excerpt(tr.stdout + "\n" + tr.stderr, limit=4000)
+            err = _compiler_error_excerpt(printed, limit=4000)
             if not err:
-                err = f"compiler produced no object ({obj_name}) and no output"
+                err = f"compiler produced no object ({obj_name}) and no diagnostic"
             return None, err
         if cc is not None and cache_key is not None and measured_image in ("", admitted_image_id):
             fresh_key = cache_key_now()
@@ -2211,8 +2262,15 @@ def preprocess_source(
     *,
     toolchain: str | None = None,
     source_lines: list[int] | None = None,
+    include_headers: bool = False,
 ) -> str:
-    """Expand one C file, optionally appending original line numbers to *source_lines*."""
+    """Expand one C file, optionally appending original line numbers to *source_lines*.
+
+    With *include_headers*, return the compiler's complete output. Source
+    line mappings refer to the filtered source-only output.
+    """
+    if include_headers and source_lines is not None:
+        raise ValueError("source line mappings require source-only preprocessing")
     from tempfile import TemporaryDirectory
 
     profile = toolchain or cfg.compiler_profile
@@ -2235,6 +2293,8 @@ def preprocess_source(
         if artifact is None:
             raise ValueError(error)
         text = Path(artifact).read_text(encoding="utf-8", errors="surrogateescape")
+        if include_headers:
+            return text
         paths = {
             source.name,
             source.as_posix(),
@@ -3000,7 +3060,7 @@ def _batch_group_key(toolchain: str, cflags: str | list[str]) -> tuple[str, str]
     return toolchain, shlex.join(_merged_include_tokens(raw))
 
 
-_DECORATION_TAIL = re.compile(r"@+\d+$")
+_DECORATION_TAIL = re.compile(r"(?<!@)@+\d+$")
 
 
 def _demangled_c_name(symbol: str) -> str:

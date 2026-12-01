@@ -6,6 +6,35 @@ from rebrew.metadata.anchors import add_address_anchor, parse_address_anchors
 
 
 class TestAddressAnchors:
+    def test_worker_refuses_custom_syntax_even_if_anchors_were_cached(self) -> None:
+        from rebrew.config import (
+            AddressCommentFormat,
+            worker_address_comments,
+        )
+        from rebrew.errors import WorkerAddressCommentPatternError
+
+        syntax = AddressCommentFormat(
+            regex=r"TAG (?P<module>[A-Z]+) (?P<va>0x[0-9]+)",
+            template="/* TAG $module $va */",
+        )
+        source = "// TAG SERVER 0x0\nint entry(void) { return 0; }\n"
+        assert parse_address_anchors(source, syntax=syntax)[0].va == 0
+        with worker_address_comments():
+            with pytest.raises(WorkerAddressCommentPatternError, match="address_comments.regex"):
+                parse_address_anchors(source, syntax=syntax)
+            standard = source.replace("TAG", "ADDRESS:")
+            assert parse_address_anchors(standard)[0].va == 0
+
+    def test_address_comment_body_limit(self) -> None:
+        from rebrew.config import ADDRESS_COMMENT_BODY_MAX_CHARS
+
+        prefix, suffix = "ADDRESS: ", " 0x0"
+        module = "A" * (ADDRESS_COMMENT_BODY_MAX_CHARS - len(prefix) - len(suffix))
+        source = f"// {prefix}{module}{suffix}\nint entry(void) {{ return 0; }}\n"
+        assert parse_address_anchors(source)[0].module == module
+        with pytest.raises(ValueError, match="full-line ADDRESS"):
+            parse_address_anchors(source.replace(module, module + "A"))
+
     def test_functions_variables_constants_and_shared_targets(self) -> None:
         source = (
             "// ADDRESS: SERVER 0x10001000\n// ADDRESS: CLIENT 0x401000\n"

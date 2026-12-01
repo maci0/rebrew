@@ -16,6 +16,8 @@ from test_metadata_sets import _ref
 from rebrew.ops import dispatch
 from rebrew.workspace.status import comparison_verdict_valid
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 __all__ = ["promote_in_process"]  # the fixture is used by name
 
 LIBRARY = b'cflags = "/O1 /Gd"\n'
@@ -48,10 +50,23 @@ def _comparison(**changes: Any) -> dict[str, Any]:
         ({"reloc_count": 1}, False),
         ({"mismatches": [{"offset": 0}]}, False),
         ({"status": "NEAR_MATCHING", "match_count": 9, "mismatches": [{}, {}]}, True),
+        ({"status": "NEAR_MATCHING", "match_count": 9, "reloc_count": 1}, True),
+        ({"status": "NEAR_MATCHING", "match_count": 9, "reloc_count": -1}, False),
         ({"status": "NEAR_MATCHING"}, False),
         ({"status": "SIZE_MISMATCH", "obj_size": 12, "total": 12, "match_count": 3}, True),
+        (
+            {
+                "status": "SIZE_MISMATCH",
+                "obj_size": 12,
+                "total": 12,
+                "match_count": 3,
+                "reloc_count": 1,
+            },
+            True,
+        ),
         ({"status": "SIZE_MISMATCH", "match_count": 3}, False),
         ({"status": "STUB", "obj_size": 1, "match_count": 0}, True),
+        ({"status": "STUB", "obj_size": 5, "match_count": 0, "reloc_count": 1}, True),
         ({"status": "STUB", "obj_size": 1, "total": 11, "match_count": 2}, False),
         ({"status": "COMPILE_ERROR"}, False),
         ({"status": "PROVEN"}, False),
@@ -109,6 +124,33 @@ def test_verify_function_reports_its_compile_inputs_and_verdict(
         if library
         else []
     )
+    assert reply["verdict_valid"] is True
+
+
+def test_verify_function_reports_a_valid_partial_comparison_with_relocations(
+    tmp_path: Path,
+    promote_in_process: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rebrew.compiler.compile import CompareResult
+
+    monkeypatch.setattr(
+        "rebrew.verify.test.compile_and_compare",
+        lambda *args, **kwargs: CompareResult(
+            matched=False,
+            status="NEAR_MATCHING",
+            match_percent=100 * 9 / SIZE,
+            delta=2,
+            obj_bytes=b"\xc3" * SIZE,
+            reloc_offsets=[1],
+            match_count=9,
+        ),
+    )
+    config, entries = _stage(tmp_path)
+    status, raw = dispatch(config, "rebrew.verify_function", _request(entries))
+    assert status == 200, raw
+    reply = json.loads(raw)
+    assert (reply["status"], reply["match_count"], reply["reloc_count"]) == ("NEAR_MATCHING", 9, 1)
     assert reply["verdict_valid"] is True
 
 

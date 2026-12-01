@@ -23,6 +23,8 @@ from test_ops import _op_schema, _validate
 from rebrew.metadata.sqlite import DATABASE_FILENAME
 from rebrew.ops import WorkerConfig, dispatch
 
+pytestmark = pytest.mark.usefixtures("compiling_ops_in_process")
+
 __all__ = ["promote_in_process"]  # the fixture is used by name
 
 DROP_IN = b'["MINI.0x00401040"]\nfile = "src/third.c"\nsymbol = "_third"\nname = "third"\nkind = "STUB"\nsize = 4\nstatus = "STUB"\n'

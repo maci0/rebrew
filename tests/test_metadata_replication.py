@@ -4,6 +4,7 @@ import json
 import sqlite3
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing, contextmanager
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
@@ -138,7 +139,8 @@ class TestMetadataReplication:
         assert _raw(tmp_path, "sqlite").read("test")["GAME.0x00001000"]["note"] == "before"
         # Recovery reads apply the committed journal overlay instead of serving stale values.
         assert get_entry(tmp_path, 0x1000, "GAME")["note"] == "offline update"
-        with ProcessPoolExecutor(1) as pool:
+        # spawn, not the default fork server: that one is the op supervisor's (rebrew.ops.supervise).
+        with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
             report = pool.submit(_reconcile_process, str(tmp_path)).result(timeout=30)
         assert not any(item["pending"] for item in report["items"])
         assert _raw(tmp_path, "sqlite").read("test") == _raw(tmp_path, "toml").read("test")

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 lazy from pathlib import Path
 
 import pytest
+from bin_util import DOS_CODE_BYTES, DOS_LIB_FUNC, DOS_LIB_FUNC_OFFSET, make_linked_dos_program
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
@@ -31,7 +32,7 @@ def _patch(
     monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
     monkeypatch.setattr(
         "rebrew.library.flirt.load_signatures_for",
-        lambda dirs, arch: sigs if sigs is not None else [],
+        lambda dirs, arch, **_kw: sigs if sigs is not None else [],
     )
 
     class _EmptyMatcher:
@@ -56,6 +57,24 @@ def _patch(
 
 
 class TestFlirtCli:
+    def test_signatures_that_do_not_compile_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import struct
+
+        import flirt
+
+        compile_ = flirt.compile
+        name = b"probe"
+        header = b"IDASGN" + struct.pack("<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 1, 0)
+        header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+        # A zero body parses as one signature with an empty pattern.
+        _patch(tmp_path, monkeypatch, sigs=flirt.parse_sig(header + name + bytes(64)))
+        monkeypatch.setattr("rebrew.library.flirt.flirt.compile", compile_)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path)])
+        assert result.exit_code == 2, result.output
+        assert cli_payload(result)["error"] == ("the signatures do not compile into a matcher")
+
     def test_no_signatures_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(tmp_path, monkeypatch, sigs=[])
         result = CliRunner().invoke(app, ["--json", str(tmp_path)])
@@ -159,13 +178,162 @@ class TestFlirtCli:
                 {
                     "va": "0x00001000",
                     "size": 32,
-                    "names": [f"candidate_{i}" for i in range(_MAX_AMBIGUOUS_REPORT)],
+                    # Sorted: a match's signatures come in no fixed order (D-engines8-043).
+                    "names": sorted(str(n) for n in labels)[:_MAX_AMBIGUOUS_REPORT],
                     "more": True,
                 }
             ]
         else:
             assert data["ambiguous_matches"] == []
         assert comparisons < len(labels) * 4
+
+
+class TestZeroFill:
+    def test_a_zero_lead_signature_is_not_reported_on_zero_fill(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import flirt
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        zero_fragment = "0" * 64 + " 00 0000 0020 :0000 _fragment"
+        library = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC, set())
+        sigs = flirt.parse_pat(f"{zero_fragment}\n{library}\n---\n")
+        text = bytes(0x40) + DOS_LIB_FUNC.ljust(0x40, b"\x90") + bytes(0x40)
+        compile_ = flirt.compile
+        _patch(tmp_path, monkeypatch, sigs=sigs, text_bytes=text)
+        monkeypatch.setattr("rebrew.library.flirt.flirt.compile", compile_)
+        result = CliRunner().invoke(app, ["--json", "--min-size", "0", str(tmp_path)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [(m["va"], m["names"]) for m in data["matches"]] == [("0x00001040", ["_libfunc"])]
+        assert data["skipped_zero_fill"] == 6
+
+    def test_a_short_zero_lead_at_the_end_of_zero_fill_is_skipped(self) -> None:
+        """`COPYLZFILE`'s lead is 16 zero bytes: where a zero run ends, its window reaches code."""
+        import flirt
+
+        from rebrew.library.flirt import match_text
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        short = bytes_to_pat_line("COPYLZFILE", bytes(16), set())
+        matcher = flirt.compile(flirt.parse_pat(f"{short}\n---\n"))
+        zero_fill: list[int] = []
+        code = bytes(0x40) + b"\x90" * 0x40
+        assert match_text(matcher, code, 0x1000, stride=16, zero_fill=zero_fill) == []
+        assert zero_fill == [0x1000, 0x1010, 0x1020, 0x1030]
+
+    def test_identify_does_not_name_zero_fill(self) -> None:
+        import flirt
+
+        from rebrew.library.flirt import match_text
+
+        matcher = flirt.compile(flirt.parse_pat("0" * 64 + " 00 0000 0020 :0000 _fragment\n---\n"))
+        assert match_text(matcher, bytes(0x100), 0x1000) == []
+
+
+class TestUnstatedArchitecture:
+    """A checkout file whose index states no architecture loads only on request, marked."""
+
+    def _checkout(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        import json
+
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        sigs = tmp_path / "recondb" / "sigs"
+        sigs.mkdir(parents=True)
+        binary = make_linked_dos_program(sigs)
+        wrong = bytes_to_pat_line("_wrong", DOS_LIB_FUNC, set())
+        (sigs / "other.pat").write_text(f"{wrong}\n---\n", encoding="utf-8")
+        index = {"schema_version": 3, "files": {"lib.pat": {"arch": "x86"}, "other.pat": {}}}
+        (sigs / "index.json").write_text(json.dumps(index), encoding="utf-8")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        return tmp_path / "recondb"
+
+    def test_is_left_out_and_counted_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = self._checkout(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, ["--json", str(repo)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [(m["va"], m["names"]) for m in data["matches"]] == [
+            (f"0x{DOS_LIB_FUNC_OFFSET:08x}", ["_libfunc"])
+        ]
+        assert data["skipped_unknown_architecture"] == 1
+
+    def test_loads_on_request_with_each_match_marked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = self._checkout(tmp_path, monkeypatch)
+        result = CliRunner().invoke(app, ["--json", "--with-unknown-arch", str(repo)])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        va = f"0x{DOS_LIB_FUNC_OFFSET:08x}"
+        assert [
+            (m["va"], m["names"], m.get("signature_file"), m.get("architecture_not_stated"))
+            for m in data["matches"]
+        ] == [(va, ["_libfunc"], None, None), (va, ["_wrong"], "other.pat", True)]
+        assert data["skipped_unknown_architecture"] == 0
+
+
+class TestDosProgram:
+    def test_finds_an_unaligned_function_and_skips_the_data_segment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["matches"] == [
+            {
+                "va": f"0x{DOS_LIB_FUNC_OFFSET:08x}",
+                "size": len(DOS_LIB_FUNC),
+                "names": ["_libfunc"],
+            }
+        ]
+        assert data["text_size"] == DOS_CODE_BYTES
+
+    def test_a_sibling_pattern_of_the_same_name_inside_the_lead_is_not_a_second_function(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        # Another memory model's pattern of the same function, matching 4 bytes in.
+        sibling = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC[4:], set())
+        (tmp_path / "sigs" / "sibling.pat").write_text(f"{sibling}\n---\n", encoding="utf-8")
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", "--min-size", "0", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [m["va"] for m in data["matches"]] == [f"0x{DOS_LIB_FUNC_OFFSET:08x}"]
+        assert data["skipped_same_name_overlap"] == 1
+
+    def test_scans_at_most_a_loadable_module_of_a_header_at_its_maximum(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bin_util import make_mz
+
+        from rebrew.formats.binary_loader import MZ_LOAD_MODULE_MAX
+
+        binary = make_linked_dos_program(tmp_path / "sigs")
+        # The header's largest page count, one span the entry point proves code.
+        image = bytearray(b"\x90" * (0xFFFF * 512 - 64))
+        for at in (0x101, MZ_LOAD_MODULE_MAX + 0x101):
+            image[at : at + len(DOS_LIB_FUNC)] = DOS_LIB_FUNC
+        binary.write_bytes(make_mz(bytes(image), []))
+        cfg = SimpleNamespace(root=tmp_path, target_binary=binary)
+        monkeypatch.setattr("rebrew.library.flirt.require_config", lambda **kw: cfg)
+        result = CliRunner().invoke(app, ["--json", str(tmp_path / "sigs")])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert [m["va"] for m in data["matches"]] == ["0x00000101"]
+        assert data["text_size"] == MZ_LOAD_MODULE_MAX
 
 
 class TestFlirtSigsDirEnv:

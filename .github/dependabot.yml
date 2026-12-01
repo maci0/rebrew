@@ -20,11 +20,6 @@ updates:
       actions:
         patterns:
           - "*"
-  - package-ecosystem: gomod
-    # Check the stdlib-only jobs module for Go updates.
-    directory: /services/jobs
-    schedule:
-      interval: weekly
   - package-ecosystem: pre-commit
     # The only remote repo in .pre-commit-config.yaml (pre-commit-hooks,
     # commit-SHA pinned). Without this entry its rev goes stale silently;

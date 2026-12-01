@@ -1097,3 +1097,72 @@ def make_ne(
     for blob in seg_blobs:
         out += blob
     return out
+
+
+def make_mz(
+    image: bytes, relocations: Sequence[tuple[int, int]], *, cs: int = 0, ip: int = 0, ss: int = 0
+) -> bytes:
+    """Assemble a plain DOS MZ executable around *image*, the load module.
+
+    *relocations* are ``(segment, offset)`` table entries naming the words of
+    *image* that hold a segment frame.  The header is at least four
+    paragraphs, the table inside it.
+    """
+    header_paragraphs = max(4, (0x1C + 4 * len(relocations) + 15) // 16)
+    header = bytearray(header_paragraphs * 16)
+    size = len(header) + len(image)
+    struct.pack_into(
+        "<2sHHHHHHHHHHHH",
+        header,
+        0,
+        b"MZ",
+        size % 512,
+        (size + 511) // 512,
+        len(relocations),
+        header_paragraphs,
+        0,
+        0xFFFF,
+        ss,
+        0x100,
+        0,
+        ip,
+        cs,
+        0x1C,
+    )
+    for i, (segment, offset) in enumerate(relocations):
+        struct.pack_into("<HH", header, 0x1C + 4 * i, offset, segment)
+    return bytes(header) + image
+
+
+#: A 16-bit library function without a ``push bp`` prologue: 33 bytes ending in
+#: ``ret``, so a copy of it in a data segment does not look like code to the
+#: NE segment probe.
+DOS_LIB_FUNC = bytes.fromhex("b83412bb7856b9bc7abaf0de03c32bc133c28bd88bcb8bd040434142484b494ac3")
+#: Where :func:`make_linked_dos_program` puts it: not on a 16-byte stride.
+DOS_LIB_FUNC_OFFSET = 0x23
+#: Bytes of its two code segments, ahead of the data segment.
+DOS_CODE_BYTES = 0x300
+
+
+def make_linked_dos_program(sig_dir: Path) -> Path:
+    """Write ``PROG.EXE`` beside *sig_dir* and its library function's pattern into ``sig_dir/lib.pat``.
+
+    The MZ load module: a code segment holding the function, a second code
+    segment it calls far, a data segment holding a copy of the function on
+    the 16-byte stride (0x380), named by ``mov ax, seg``, and a stack.
+    """
+    from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+    first = bytearray(b"\x90" * 0x100)
+    first[0:9] = b"\x9a\x00\x00\x10\x00\xb8\x30\x00\xcb"  # call far 0010:0000; mov ax, 0030; retf
+    first[DOS_LIB_FUNC_OFFSET : DOS_LIB_FUNC_OFFSET + len(DOS_LIB_FUNC)] = DOS_LIB_FUNC
+    second = b"\xcb" + b"\x90" * 0x1FF
+    data = bytearray(0x100)
+    data[0x80 : 0x80 + len(DOS_LIB_FUNC)] = DOS_LIB_FUNC
+    image = bytes(first) + second + bytes(data) + bytes(0x40)
+    binary = sig_dir.parent / "PROG.EXE"
+    binary.write_bytes(make_mz(image, [(0, 3), (0, 6)], ss=0x40))
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    pattern = bytes_to_pat_line("_libfunc", DOS_LIB_FUNC, set())
+    (sig_dir / "lib.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+    return binary

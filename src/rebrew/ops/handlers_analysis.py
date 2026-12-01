@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import threading
 from pathlib import Path
 lazy import base64
 lazy import ctypes
@@ -54,12 +53,12 @@ from rebrew.ops.core import (
     OPERAND_MAX_INDEX,
     OPERAND_MAX_LOCATIONS,
     PROGRESS_VAR,
-    SCRATCH_DIR,
     SPLAT_ANCHOR,
     SPLAT_MAX_CONFIG_BYTES,
     TARGET_UNSAFE,
     XREFS_MAX_KINDS,
     Cancellation,
+    DecompmeContextChanged,
     OpsError,
     WorkerConfig,
     bounded,
@@ -148,6 +147,7 @@ if TYPE_CHECKING:
         DisassembleRequest,
         FileSetRequest,
         FunctionDigestsRequest,
+        IdentifyLibraryRequest,
         ImportArchiveRequest,
         ImportRequest,
         MetadataCarryRequest,
@@ -326,76 +326,64 @@ def xrefs(config: WorkerConfig, req: XrefsRequest) -> dict[str, Any]:
     return build_xrefs_payload(cfg.target_binary, address_va(req.va), req.kinds or None)
 
 
-#: Call scans (``call_references`` answers) by the sha256 of the scanned binary's bytes, newest
-#: use last. A function page reads its binary's scan on every view, and one worker serves a few
-#: binaries at a time; the bound guards a long-lived worker walking many images.
-_CALL_SCANS_MAX = 8
-CALL_SCANS: dict[str, dict[str, Any]] = {}
-CALL_SCANS_LOCK = threading.Lock()
-#: One live scan per binary digest.  Concurrent cold requests otherwise each
-#: repeat the full disassembly and import parse before any can publish a row.
-#: Waiters stay with the leader until its ``finally`` publishes the outcome;
-#: timing out and claiming the key would duplicate a slow scan.
-CALL_SCAN_INFLIGHT: dict[str, threading.Event] = {}
-
-
-def call_references(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+def call_references(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, Any]:
     """Scan one analysed binary for calls, jumps and import slots.
 
-    The answer is a function of the binary's bytes alone, so it is kept by their sha256, read
-    before the scan and again after it: a scan whose file changed meanwhile is answered but not
-    kept. Callers serialize the answer and never change it.
+    The answer is a function of the binary's bytes alone.  The scan parses them, so it
+    runs in a supervised child (:data:`~rebrew.ops.supervise.CALL_REFERENCES_CEILINGS`);
+    the worker only hashes them.  A worker with a :class:`~rebrew.ops.core.CallScans`
+    keeps the answer by the project root and that sha256, read before the scan and again
+    after it: a scan whose file changed meanwhile is answered but not kept.  Callers
+    serialize the answer and never change it.
     """
+    if config.call_scans is None:
+        return _scan_in_child(config, req)
+    root = project_root(config, req.project_dir)
+    binary = Path(target_config(root, "").target_binary)
+    digest = sha256_file(binary)
+
+    def scan() -> tuple[Mapping[str, Any], bool]:
+        answer = _scan_in_child(config, req)
+        return answer, sha256_file(binary) == digest
+
+    return config.call_scans.answer((str(root), digest), scan)
+
+
+def _scan_in_child(config: WorkerConfig, req: ProjectRequest) -> Mapping[str, Any]:
+    from rebrew.ops import answer_unsupervised
+    from rebrew.ops.supervise import CALL_REFERENCES_CEILINGS, run_supervised
+
+    return run_supervised(
+        config,
+        "rebrew.call_references",
+        scan_calls,
+        CALL_REFERENCES_CEILINGS,
+        req,
+        answer_unsupervised,
+    )
+
+
+def scan_calls(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+    """The ``call_references`` scan of *req*'s binary, as its supervised child runs it."""
     from rebrew.binary.analysis import scan_references
     from rebrew.formats.binary_loader import load_binary
     from rebrew.formats.import_table import parse_import_table
 
-    cfg = target_config(project_root(config, req.project_dir), "")
-    binary = Path(cfg.target_binary)
-    digest = sha256_file(binary)
-    scans = typing.cast("dict[str, dict[str, Any]]", ops_binding("_call_scans", CALL_SCANS))
-    scans_lock = ops_binding("_call_scans_lock", CALL_SCANS_LOCK)
-    inflight = typing.cast(
-        "dict[str, threading.Event]", ops_binding("_call_scan_inflight", CALL_SCAN_INFLIGHT)
+    binary = Path(target_config(project_root(config, req.project_dir), "").target_binary)
+    references = scan_references(load_binary(binary))
+    calls = sorted(
+        (
+            {"kind": ref.kind, "from_va": ref.from_va, "to_va": ref.to_va}
+            for ref in references
+            if ref.kind in {"call", "jmp", "iat_call", "iat_jmp"}
+        ),
+        key=lambda ref: (ref["from_va"], ref["to_va"], ref["kind"]),
     )
-    while True:
-        with scans_lock:
-            kept = scans.pop(digest, None)
-            if kept is not None:
-                scans[digest] = kept
-                return kept
-            event = inflight.get(digest)
-            if event is None:
-                event = threading.Event()
-                inflight[digest] = event
-                break
-        event.wait()
-    try:
-        references = scan_references(load_binary(binary))
-        calls = sorted(
-            (
-                {"kind": ref.kind, "from_va": ref.from_va, "to_va": ref.to_va}
-                for ref in references
-                if ref.kind in {"call", "jmp", "iat_call", "iat_jmp"}
-            ),
-            key=lambda ref: (ref["from_va"], ref["to_va"], ref["kind"]),
-        )
-        imports = parse_import_table(binary)
-        answer = {
-            "references": calls,
-            "import_slots": [{"va": va, "name": imports[va]} for va in sorted(imports)],
-        }
-        if sha256_file(binary) == digest:
-            with CALL_SCANS_LOCK:
-                scans[digest] = answer
-                if len(CALL_SCANS) > _CALL_SCANS_MAX:
-                    scans.pop(next(iter(scans)))
-        return answer
-    finally:
-        with CALL_SCANS_LOCK:
-            if CALL_SCAN_INFLIGHT.get(digest) is event:
-                del CALL_SCAN_INFLIGHT[digest]
-        event.set()
+    imports = parse_import_table(binary)
+    return {
+        "references": calls,
+        "import_slots": [{"va": va, "name": imports[va]} for va in sorted(imports)],
+    }
 
 
 def describe(config: WorkerConfig, req: AddressRequest) -> dict[str, Any]:
@@ -423,7 +411,9 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     if req.backend not in DECOMPILER_BACKENDS:
         raise invalid_request(f"unsupported decompiler backend: {req.backend}")
     refuse_unoffered_decompiler(req.backend)
-    cfg = target_config(project_root(config, req.project_dir), req.sha256)
+    cfg = target_config(
+        project_root(config, req.project_dir), req.sha256, rebrew_target=req.rebrew_target
+    )
     va = address_va(req.va)
     if not is_inside(load_binary(cfg.target_binary), va):
         raise invalid_request(f"VA 0x{va:x} is outside the binary image")
@@ -447,7 +437,7 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
     return {"code": code, "backend": backend}
 
 
-def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any]:
+def identify_library(config: WorkerConfig, req: IdentifyLibraryRequest) -> dict[str, Any]:
     """Library candidates of the default target, as a dry run that writes nothing."""
     from rebrew.config import load_config
     from rebrew.library.identify import collect_candidates
@@ -455,25 +445,30 @@ def identify_library(config: WorkerConfig, req: ProjectRequest) -> dict[str, Any
 
     cfg = load_config(project_root(config, req.project_dir))
     unreadable: list[str] = []
-    candidates = collect_candidates(cfg, unreadable=unreadable)
+    zero_fill: list[int] = []
+    same_name: list[int] = []
+    unknown_architecture: list[str] = []
+    candidates = collect_candidates(
+        cfg,
+        unreadable=unreadable,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        include_unknown_architecture=req.include_unknown_architecture,
+        unknown_architecture=unknown_architecture,
+    )
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
-    fresh = sum(1 for candidate in candidates if candidate.va not in existing)
     return {
         "sigs_written": 0,
         "identified": len(candidates),
-        "already_annotated": len(candidates) - fresh,
-        "to_write": fresh,
+        "already_annotated": sum(candidate.va in existing for candidate in candidates),
+        "to_write": sum(
+            candidate.writable and candidate.va not in existing for candidate in candidates
+        ),
         "written": 0,
-        "candidates": [
-            {
-                "va": f"0x{candidate.va:08x}",
-                "name": candidate.name,
-                "module": candidate.module,
-                "kind": candidate.kind,
-                "confidence": round(candidate.confidence, 2),
-            }
-            for candidate in candidates
-        ],
+        "skipped_zero_fill": len(set(zero_fill)),
+        "skipped_same_name_overlap": len(set(same_name)),
+        "skipped_unknown_architecture": len(unknown_architecture),
+        "candidates": [candidate.as_dict() for candidate in candidates],
         "unreadable_signatures": unreadable,
     }
 
@@ -936,6 +931,11 @@ def run_intake(binary: Path, project: Path, target: str) -> dict[str, Any]:
     )
 
 
+#: Child refusal kinds that refuse the caller's request (400 ``invalid-request``): clispec
+#: ``usage``, and ``source merge``'s conflicting declarations, which the person resolves.
+_REQUEST_REFUSAL_KINDS = frozenset({"usage", "conflicting_externs"})
+
+
 def run_rebrew(
     arguments: list[str],
     project: Path,
@@ -1018,6 +1018,7 @@ def run_rebrew_child(
             ),
         )
     from rebrew.compiler.compile import CALL_DEADLINE_ENV
+    from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV, WORKER_MAX_JOBS_ENV, worker_jobs_limit
     from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV
 
     name = " ".join(word for word in arguments[:2] if not word.startswith("-"))
@@ -1035,6 +1036,7 @@ def run_rebrew_child(
     # and build round-trip do) through a pipe; pass_fds is POSIX-only.
     sink = PROGRESS_VAR.get()
     remote = current_remote_compiles()
+    jobs_limit = worker_jobs_limit()
     pipe = ProgressPipe() if sink is not None and os.name == "posix" else None
     try:
         with step(f"starting rebrew {name}"):
@@ -1047,6 +1049,8 @@ def run_rebrew_child(
                     **(environment or {}),
                     **telemetry.child_environment(),
                     CALL_DEADLINE_ENV: repr(child_deadline),
+                    WORKER_ADDRESS_COMMENTS_ENV: "1",
+                    **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
                     # The child counts its remote compiles into the op call's ledger.
                     **({} if remote is None else remote.environment()),
                     **({} if pipe is None else {PROGRESS_FD_ENV: str(pipe.write_fd)}),
@@ -1115,14 +1119,15 @@ def run_rebrew_child(
                 return final_recompile_refusal(printed)
     if refused:
         kind, message = _command_refusal(stderr)
-        if kind == "usage":
-            # The command rejected its input (clispec ``usage``): the caller's request.
+        if kind in _REQUEST_REFUSAL_KINDS:
+            # The command refused the caller's request (clispec ``usage``, or merge's conflicts).
             raise invalid_request(
                 bounded(f"rebrew {name} refused: {without_host_paths(message, [project])}")
             )
         from rebrew.cli import (
             BINDING_CONFLICT_KIND,
             COMPILER_NOT_OFFERED_KIND,
+            DECOMPME_CONTEXT_CHANGED_KIND,
             TOOLCHAIN_REJECTED_KIND,
         )
 
@@ -1134,6 +1139,8 @@ def run_rebrew_child(
         if kind == COMPILER_NOT_OFFERED_KIND:
             # The child's message is the refusal's own: a withdrawn compiler's reason.
             raise OpsError(bounded(message), code=COMPILER_NOT_OFFERED, status=400)
+        if kind == DECOMPME_CONTEXT_CHANGED_KIND:
+            raise DecompmeContextChanged(message)
         logger.error(
             "rebrew %s exited %d: %s", name, process.returncode, escape_log_text(stderr.strip())
         )
@@ -1236,13 +1243,16 @@ def analyse(config: WorkerConfig, req: AnalyseRequest) -> dict[str, Any]:
     relative = _binary_project(config, req.project_id, req.sha256)
     project = workspace / relative
     with binary_file(config, req.file_key, req.url, req.sha256, "file_key") as binary:
+        # A file rebrew cannot parse is the caller's (422), refused before the intake
+        # child degrades to string evidence and finds no functions; so is one without
+        # code (a resource-only DLL), which no discoverer can find functions in.  The
+        # capture below reads the same parse from load_binary's cache.
+        info = load_binary(binary)
+        if not any(section.is_code_section for section in info.sections.values()):
+            raise invalid_request(f"the uploaded {info.format.upper()} has no executable sections")
         project.mkdir(parents=True, exist_ok=True)
         if inside_dir(workspace, relative, "analysis project") != project:
             raise invalid_request("analysis project must not traverse symlinks")
-        # A file rebrew cannot parse is the caller's (422), refused before the intake
-        # child degrades to string evidence and finds no functions.  The capture
-        # below reads the same parse from load_binary's cache.
-        load_binary(binary)
         intake_fn = ops_binding("_run_intake", run_intake)
         target_id = target_name(req.name)
         intake = (
@@ -1310,7 +1320,7 @@ def capture_fresh_analysis(
     config: WorkerConfig, binary: Path, sha256: str, target: str
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Capture the complete baseline readset from a new, independent intake."""
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="analysis-capture-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -1690,22 +1700,31 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     """Install an uploaded rebrew project archive as a stored binary's project and report it.
 
     The archive is unpacked under the bounds of :mod:`rebrew.project_archive` into
-    scratch, its target whose binary hashes to ``sha256`` is selected, the
-    metadata is scoped to that target's module and moved to SQLite, and the
-    project is captured as an analysis is.  Only then does it replace the
+    scratch, its target whose binary hashes to ``sha256`` becomes the default,
+    the metadata is scoped to that target's module and moved to SQLite, and
+    the project is captured as an analysis is. Only then does it replace the
     binary's project directory in ``project_id``'s scope.  Nothing from the
     archive runs: no intake, toolchain, execution backend or script.
     """
-    from rebrew.config import load_config, target_module
-    from rebrew.errors import ConfigError
+    import tomlkit
+
+    from rebrew.catalog.loaders import name_problem_counts, read_function_structure
+    from rebrew.config import (
+        check_project_address_comment_patterns,
+        inventory_path_for,
+        load_config,
+        target_module,
+    )
+    from rebrew.errors import ConfigError, WorkerAddressCommentPatternError
     from rebrew.metadata.storage import metadata_store
     from rebrew.metadata_transfer import scope_metadata_to_module
     from rebrew.project_archive import ProjectArchiveError, unpack_project_archive
-    from rebrew.workspace import read_config
+    from rebrew.utils import atomic_write_text, load_toml_for_write_strict
+    from rebrew.workspace import project_table, read_config
 
     workspace = config.require_workspace()
     relative = _binary_project(config, req.project_id, req.sha256)
-    scratch = workspace / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with (
         binary_file(
@@ -1716,12 +1735,18 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         unpacked = Path(temp).resolve() / "project"
         unpacked.mkdir()
         try:
-            root = unpack_project_archive(archive, unpacked)
+            root, skipped_engine_state = unpack_project_archive(archive, unpacked)
         except ProjectArchiveError as exc:
             raise import_refused(str(exc)) from None
         check_cancelled()
         try:
             raw = read_config(root)
+            check_project_address_comment_patterns(raw)
+            for path in root.rglob("rebrew-project.toml"):
+                if path.parent != root and path.is_file():
+                    check_project_address_comment_patterns(read_config(path.parent))
+        except WorkerAddressCommentPatternError as exc:
+            raise import_refused(str(exc)) from None
         except RebrewError as exc:
             raise invalid_project_config(root, exc) from None
         _import_settings_refusal(raw)
@@ -1734,8 +1759,27 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
             confined_snapshot_config(cfg, root)
         except OpsError as exc:
             raise import_refused(str(exc)) from None
+        try:
+            _entries, dropped_names = read_function_structure(
+                inventory_path_for(cfg.reversed_dir, cfg)
+            )
+        except ValueError:
+            raise import_refused("the archive's function inventory is not valid") from None
+        if dropped_names:
+            raise import_refused(
+                "the archive's function inventory has names that are not function names: "
+                + name_problem_counts(dropped_names)
+            )
         if not metadata_store(root / "rebrew-functions.toml").exists():
             raise import_refused("the archive has no rebrew-functions.toml function metadata")
+        if project_table(raw).get("default_target") != target:
+            config_path = root / "rebrew-project.toml"
+            try:
+                doc = load_toml_for_write_strict(config_path, "project configuration")
+                doc.setdefault("project", {})["default_target"] = target
+                atomic_write_text(config_path, tomlkit.dumps(doc))
+            except ValueError as exc:
+                raise invalid_project_config(root, exc) from None
         module = target_module(cfg)
         check_cancelled()
         try:
@@ -1779,6 +1823,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         "target": target,
         "module": module,
         "dropped_records": dropped,
+        "skipped_engine_state": skipped_engine_state,
     }
     return {**report, "project": str(project), "intake": intake, "analysis_capture": capture}
 
@@ -1794,7 +1839,7 @@ def _staged_file_set(config: WorkerConfig, files: list[RetainedFile]) -> Iterato
         raise invalid_request("duplicate or invalid file set path")
     if "rebrew-project.toml" not in paths:
         raise invalid_request("a file set requires rebrew-project.toml")
-    scratch = config.require_workspace() / SCRATCH_DIR
+    scratch = config.scratch_dir()
     scratch.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="file-set-", dir=scratch) as temp:
         root = Path(temp).resolve()
@@ -1964,7 +2009,7 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
         _staged_file_set(config, req.capture) as capture,
         _staged_file_set(config, req.target) as target,
     ):
-        scratch = config.require_workspace() / SCRATCH_DIR
+        scratch = config.scratch_dir()
         with tempfile.TemporaryDirectory(prefix="metadata-carry-", dir=scratch) as temp:
             carried = Path(temp).resolve()
             published = _metadata_answer(
@@ -2055,6 +2100,14 @@ def project_report(
     if snapshots is None:
         view = load_project_coverage(root, refresh=True)
         failures = {name for name in view.failures if only is None or name == only}
+        if failures and failures <= view.refused:
+            # Each failed target's source can be corrected by the person: say which file and line.
+            reasons = "; ".join(view.failures[name] for name in sorted(failures))
+            raise invalid_request(
+                bounded(
+                    f"a source cannot be read for coverage: {without_host_paths(reasons, [root])}"
+                )
+            )
         if failures:
             raise OpsError(f"coverage failed for targets: {', '.join(sorted(failures))}")
         coverage = dict(view.snapshots)

@@ -15,9 +15,9 @@ import re
 import threading
 from dataclasses import dataclass, field
 lazy from collections import OrderedDict
-lazy from collections.abc import Callable, Iterator
+lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
-lazy from typing import Any
+lazy from typing import Any, NamedTuple, cast
 
 lazy from rebrew.c_syntax.conditionals import (
     conditional_fragments,
@@ -54,11 +54,6 @@ _CC_PATTERN = re.compile(
     + "|".join(re.escape(cc) for cc in sorted(_CALLING_CONVENTIONS, key=len, reverse=True))
     + r")\b"
 )
-# Strip whole __declspec(...) constructs (e.g. __declspec(naked),
-# __declspec(dllimport), __declspec(align(16))) — tree-sitter's standard C
-# grammar doesn't know them.  Allow any content up to the matching ')',
-# including a nested (...) such as align(16).
-_DECLSPEC_PATTERN = re.compile(r"__declspec\s*\((?:[^()]*|\([^)]*\))*\)")
 _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
 _PUNCT_SPACE_RE = re.compile(r"\s*([(),*\[\]])\s*")
@@ -301,9 +296,42 @@ def _function_trees(source: str) -> Iterator[tuple[Any, bytes, list[tuple[int, i
     return iter(cached)
 
 
+def iter_c_nodes(root: Any) -> Iterator[Any]:
+    """Yield an AST's named nodes in source order without recursive frames."""
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend(reversed(node.named_children))
+
+
 def node_text(node: Any, source_bytes: bytes) -> str:
     """Return the source text for a tree-sitter node."""
     return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
+
+
+def walk_tree[R](root: Any, step: Callable[[Any], Generator[Any, Any, R]]) -> R:
+    """Run the depth-first walk *step* from *root* without one Python frame per tree level.
+
+    ``step(node)`` is a generator: where a recursive walk would call itself on a node, it
+    yields that node and receives the result its visit returns; its own ``return`` is its
+    result.  A tree is as deep as its input lets it be (an expression chain, a declarator or
+    ``#if`` nest), so a recursion per level raised RecursionError on a crafted file.
+    """
+    stack = [step(root)]
+    result: Any = None
+    while True:
+        try:
+            child = stack[-1].send(result)
+        except StopIteration as done:
+            stack.pop()
+            if not stack:
+                # StopIteration.value is untyped; here it is the root step's return, an R.
+                return cast("R", done.value)
+            result = done.value
+            continue
+        stack.append(step(child))
+        result = None
 
 
 def _c_escape_value(text: str) -> int | None:
@@ -588,7 +616,28 @@ def abstract_pointer_array_dimensions(text: str) -> tuple[int | str | None, ...]
     return None
 
 
+#: Most ``sizeof`` types folded one inside another's array bound (``int[sizeof(int[...])]``),
+#: the depth :func:`array_type_shape`'s fold allows itself: each one starts that fold over.
+_SIZEOF_TYPE_NESTING_MAX = 32
+
+
 def _sizeof_type_size(type_text: str) -> int | None:
+    """:func:`_measure_sizeof_type`, or None past :data:`_SIZEOF_TYPE_NESTING_MAX` nested ``sizeof`` types.
+
+    The nesting is the file's to choose, and each level re-enters :func:`array_type_shape`, so
+    without the cap a deep one raised RecursionError.
+    """
+    depth = getattr(_tls, "sizeof_depth", 0)
+    if depth >= _SIZEOF_TYPE_NESTING_MAX:
+        return None
+    _tls.sizeof_depth = depth + 1
+    try:
+        return _measure_sizeof_type(type_text)
+    finally:
+        _tls.sizeof_depth = depth
+
+
+def _measure_sizeof_type(type_text: str) -> int | None:
     """Byte size of a ``sizeof`` type on the 32-bit MSVC model, or None.
 
     Pointers are 4, including ``T (*)[N]``. ``T *[N]`` is an array of
@@ -840,13 +889,19 @@ def _has_nonempty_error(node: Any) -> bool:
     empty identifier is the whole error; a missing token or a real
     ``ERROR`` node is not.
     """
-    if node.type == "identifier" and node.start_byte == node.end_byte:
+
+    def step(node: Any) -> Generator[Any, bool, bool]:
+        if node.type == "identifier" and node.start_byte == node.end_byte:
+            return False
+        if node.type == "ERROR" or node.is_missing:
+            return True
+        if node.has_error:
+            for child in node.children:
+                if (yield child):
+                    return True
         return False
-    if node.type == "ERROR" or node.is_missing:
-        return True
-    if node.has_error:
-        return any(_has_nonempty_error(child) for child in node.children)
-    return False
+
+    return walk_tree(node, step)
 
 
 def array_type_shape(
@@ -1159,18 +1214,79 @@ def protected_spans(source: str | bytes) -> list[tuple[int, int]]:
     tree, _data = parse_c_source(source)
     spans: list[tuple[int, int]] = []
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any) -> Generator[Any]:
         if node.type in ("string_literal", "char_literal"):
             spans.append((int(node.start_byte), int(node.end_byte)))
         elif node.type in ("preproc_def", "preproc_function_def"):
             name = node.child_by_field_name("name")
             if name is not None:
                 spans.append((int(name.start_byte), int(name.end_byte)))
-        for child in node.children:
-            _walk(child)
+        yield from node.children
 
-    _walk(tree.root_node)
+    walk_tree(tree.root_node, _walk)
     return sorted(spans)
+
+
+def _declspec_spans(source: str) -> Iterator[tuple[int, int]]:
+    """Find complete MSVC attributes without revisiting an incomplete one's text."""
+    keyword = "__declspec"
+    end = 0
+    length = len(source)
+    while (start := source.find(keyword, end)) >= 0:
+        end = start + len(keyword)
+        while end < length and source[end].isspace():
+            end += 1
+        if end == length or source[end] != "(":
+            continue
+
+        depth = 1
+        quote = ""
+        end += 1
+        while end < length:
+            char = source[end]
+            end += 1
+            if quote:
+                if char == "\\":
+                    end += 1
+                elif char == quote:
+                    quote = ""
+            elif char in ('"', "'"):
+                quote = char
+            elif char == "/" and source.startswith("*", end):
+                closing = source.find("*/", end + 1)
+                if closing < 0:
+                    return
+                end = closing + 2
+            elif char == "/" and source.startswith("/", end):
+                end = source.find("\n", end + 1)
+                if end < 0:
+                    return
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    yield start, end
+                    break
+        else:
+            return
+
+
+def _replace_declspecs(source: str, replacement: Callable[[str], str]) -> str:
+    parts: list[str] = []
+    previous = 0
+    for start, end in _declspec_spans(source):
+        parts.extend((source[previous:start], replacement(source[start:end])))
+        previous = end
+    if not parts:
+        return source
+    parts.append(source[previous:])
+    return "".join(parts)
+
+
+def strip_declspecs(source: str) -> str:
+    """Remove complete MSVC declaration attributes while keeping calling conventions."""
+    return _replace_declspecs(source, lambda _text: "")
 
 
 def strip_cc(source: str) -> str:
@@ -1179,7 +1295,7 @@ def strip_cc(source: str) -> str:
     Tree-sitter's standard C grammar doesn't recognise ``__cdecl``,
     ``__stdcall``, etc., causing parse errors.
     """
-    return _DECLSPEC_PATTERN.sub("", _CC_PATTERN.sub("", source))
+    return strip_declspecs(_CC_PATTERN.sub("", source))
 
 
 def _find_child(node: Any, *types: str) -> Any | None:
@@ -1282,107 +1398,119 @@ def function_definition_bounded(node: Any) -> bool:
 
 
 def find_function_name_in_node(declarator: Any, source_bytes: bytes) -> str | None:
-    """Recursively walk a declarator to find the function name identifier."""
-    if declarator.type == "function_declarator":
-        # Recovery can put an export macro in the name field and the real name in ERROR.
-        children = [c for c in declarator.children if c.type != "comment"]
-        if (
-            len(children) >= 3
-            and children[0].type in ("identifier", "pointer_declarator")
-            and children[1].type == "ERROR"
-            and children[2].type == "parameter_list"
-        ):
-            recovered = [c for c in children[1].children if c.type != "comment"]
-            if len(recovered) == 1 and recovered[0].type == "identifier":
-                return node_text(recovered[0], source_bytes)
-        for child in declarator.children:
-            if child.type in ("identifier", "type_identifier", "field_identifier"):
-                return node_text(child, source_bytes)
-            # Parenthesised declarator: int (*name)(...)
-            if child.type == "parenthesized_declarator":
-                name = find_function_name_in_node(child, source_bytes)
+    """Walk a declarator to find the function name identifier."""
+
+    def step(declarator: Any) -> Generator[Any, str | None, str | None]:
+        if declarator.type == "function_declarator":
+            # Recovery can put an export macro in the name field and the real name in ERROR.
+            children = [c for c in declarator.children if c.type != "comment"]
+            if (
+                len(children) >= 3
+                and children[0].type in ("identifier", "pointer_declarator")
+                and children[1].type == "ERROR"
+                and children[2].type == "parameter_list"
+            ):
+                recovered = [c for c in children[1].children if c.type != "comment"]
+                if len(recovered) == 1 and recovered[0].type == "identifier":
+                    return node_text(recovered[0], source_bytes)
+            for child in declarator.children:
+                if child.type in ("identifier", "type_identifier", "field_identifier"):
+                    return node_text(child, source_bytes)
+                # Parenthesised declarator: int (*name)(...)
+                if child.type == "parenthesized_declarator":
+                    name = yield child
+                    if name:
+                        return name
+        elif declarator.type in ("pointer_declarator", "parenthesized_declarator"):
+            # The name lives in the nested function_declarator; look for it FIRST
+            # so Borland convention keywords that tree-sitter marks as ERROR
+            # (e.g. ``void far *pascal f(...)`` — ``far``/``pascal`` are not C89
+            # keywords) are not mistaken for the name.
+            for child in declarator.children:
+                if child.type == "function_declarator":
+                    name = yield child
+                    if name:
+                        return name
+            for child in declarator.children:
+                name = yield child
                 if name:
                     return name
-    elif declarator.type in ("pointer_declarator", "parenthesized_declarator"):
-        # The name lives in the nested function_declarator; look for it FIRST
-        # so Borland convention keywords that tree-sitter marks as ERROR
-        # (e.g. ``void far *pascal f(...)`` — ``far``/``pascal`` are not C89
-        # keywords) are not mistaken for the name.
-        for child in declarator.children:
-            if child.type == "function_declarator":
-                name = find_function_name_in_node(child, source_bytes)
+        elif declarator.type in ("identifier", "type_identifier", "field_identifier"):
+            return node_text(declarator, source_bytes)
+        else:
+            for child in declarator.children:
+                name = yield child
                 if name:
                     return name
-        for child in declarator.children:
-            name = find_function_name_in_node(child, source_bytes)
-            if name:
-                return name
-    elif declarator.type in ("identifier", "type_identifier", "field_identifier"):
-        return node_text(declarator, source_bytes)
-    else:
-        for child in declarator.children:
-            name = find_function_name_in_node(child, source_bytes)
-            if name:
-                return name
-    return None
+        return None
+
+    return walk_tree(declarator, step)
 
 
 def find_declarator_name(declarator: Any, source_bytes: bytes) -> str | None:
-    """Recursively walk a declarator to find the variable/function name identifier."""
-    if declarator.type == "identifier":
-        return node_text(declarator, source_bytes)
-    if declarator.type == "array_declarator":
-        # int foo[10] — name is an identifier child of the array_declarator
-        for child in declarator.children:
-            if child.type == "identifier":
-                return node_text(child, source_bytes)
-            if child.type in ("pointer_declarator", "array_declarator"):
-                name = find_declarator_name(child, source_bytes)
+    """Walk a declarator to find the variable/function name identifier."""
+
+    def step(declarator: Any) -> Generator[Any, str | None, str | None]:
+        if declarator.type == "identifier":
+            return node_text(declarator, source_bytes)
+        if declarator.type == "array_declarator":
+            # int foo[10] — name is an identifier child of the array_declarator
+            for child in declarator.children:
+                if child.type == "identifier":
+                    return node_text(child, source_bytes)
+                if child.type in ("pointer_declarator", "array_declarator"):
+                    name = yield child
+                    if name:
+                        return name
+        if declarator.type == "pointer_declarator":
+            for child in declarator.children:
+                name = yield child
                 if name:
                     return name
-    if declarator.type == "pointer_declarator":
+        if declarator.type == "init_declarator":
+            for child in declarator.children:
+                if child.type != "=" and child.type not in ("number_literal", "string_literal"):
+                    name = yield child
+                    if name:
+                        return name
+        # Function declarator — this is a function declaration, not a variable
+        if declarator.type == "function_declarator":
+            return None  # Caller should skip this
         for child in declarator.children:
-            name = find_declarator_name(child, source_bytes)
+            name = yield child
             if name:
                 return name
-    if declarator.type == "init_declarator":
-        for child in declarator.children:
-            if child.type != "=" and child.type not in ("number_literal", "string_literal"):
-                name = find_declarator_name(child, source_bytes)
-                if name:
-                    return name
-    # Function declarator — this is a function declaration, not a variable
-    if declarator.type == "function_declarator":
-        return None  # Caller should skip this
-    for child in declarator.children:
-        name = find_declarator_name(child, source_bytes)
-        if name:
-            return name
-    return None
+        return None
+
+    return walk_tree(declarator, step)
 
 
 def find_declarator_identifier(declarator: Any, source_bytes: bytes) -> str | None:
-    """Recursively walk any declarator (including function & fn-ptr) to its identifier."""
-    if declarator is None:
+    """Walk any declarator (including function & fn-ptr) to its identifier."""
+
+    def step(declarator: Any) -> Generator[Any, str | None, str | None]:
+        if declarator is None:
+            return None
+        if declarator.type == "identifier":
+            return node_text(declarator, source_bytes)
+        inner = declarator.child_by_field_name("declarator")
+        if inner is not None:
+            return (yield inner)
+        for child in declarator.named_children:
+            if child.type in (
+                "identifier",
+                "pointer_declarator",
+                "array_declarator",
+                "function_declarator",
+                "parenthesized_declarator",
+                "init_declarator",
+            ):
+                name = yield child
+                if name:
+                    return name
         return None
-    if declarator.type == "identifier":
-        return node_text(declarator, source_bytes)
-    inner = declarator.child_by_field_name("declarator")
-    if inner is not None:
-        return find_declarator_identifier(inner, source_bytes)
-    for child in declarator.named_children:
-        if child.type in (
-            "identifier",
-            "pointer_declarator",
-            "array_declarator",
-            "function_declarator",
-            "parenthesized_declarator",
-            "init_declarator",
-        ):
-            name = find_declarator_identifier(child, source_bytes)
-            if name:
-                return name
-    return None
+
+    return walk_tree(declarator, step)
 
 
 def _has_function_declarator(node: Any) -> bool:
@@ -1563,7 +1691,7 @@ def iter_function_name_and_proto(source: str) -> list[tuple[str, str]]:
 
     results: list[tuple[str, str]] = []
 
-    def walk(node: Any) -> None:
+    def walk(node: Any) -> Generator[Any]:
         if node.type == "function_definition":
             compound = _find_child(node, "compound_statement")
             if compound:
@@ -1594,11 +1722,11 @@ def iter_function_name_and_proto(source: str) -> list[tuple[str, str]]:
         if node.type == "ERROR":
             return
         for child in node.children:
-            walk(child)
+            yield child
 
     for tree, _raw, _regions in trees:
         src_bytes = _raw
-        walk(tree.root_node)
+        walk_tree(tree.root_node, walk)
     return list(dict.fromkeys(results))
 
 
@@ -1717,7 +1845,7 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
 
     results: list[tuple[str, int]] = []
 
-    def walk(node: Any) -> None:
+    def walk(node: Any) -> Generator[Any]:
         if node.type == "function_definition":
             # The declarator field only: an unknown macro before the name
             # (``int ZEXPORT deflate(...)``) is an ERROR identifier child.
@@ -1726,12 +1854,11 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
             if name:
                 results.append((name, node.start_point[0] + 1))  # 1-based line
         else:
-            for child in node.children:
-                walk(child)
+            yield from node.children
 
     for tree, _raw, _regions in trees:
         src_bytes = _raw
-        walk(tree.root_node)
+        walk_tree(tree.root_node, walk)
     found = sorted(set(results), key=lambda item: item[1])
     store_source_value("function_definitions_memo", source, tuple(found))
     return found
@@ -1763,8 +1890,8 @@ def find_extern_function_names(source: str) -> list[str]:
         # already parsed, so the tree comes from the parse memo. strip_cc's
         # deletion joins the lines of a __declspec(...) that spans them, which
         # can change error recovery, so such a source keeps it.
-        joins_lines = "__declspec" in source and any(
-            "\n" in match[0] for match in _DECLSPEC_PATTERN.finditer(source)
+        joins_lines = any(
+            source.find("\n", start, end) >= 0 for start, end in _declspec_spans(source)
         )
         text = strip_cc(source) if joins_lines else _mask_cc(source)
         if "extern" not in text:
@@ -2019,6 +2146,7 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
         break
 
     convention_spans: list[tuple[int, int]] = []
+    closing = _closing_braces(tokens)
     i = 0
     while i < len(tokens):
         kind, start, end, row, text = tokens[i]
@@ -2032,19 +2160,18 @@ def _variable_tree(source: str) -> tuple[Any, bytes]:
             continue
         block = tokens[i + 1][0] == "{"
         first = i + 2 if block else i + 1
-        j, depth = first, 1
-        while j < len(tokens):
-            token = tokens[j]
-            if block:
-                depth += int(token[0] == "{") - int(token[0] == "}")
-                if depth == 0:
+        if block:
+            if i + 1 not in closing:  # An unterminated block cannot establish scope.
+                i += 1
+                continue
+            j = closing[i + 1]
+        else:
+            j = first
+            while j < len(tokens):
+                token = tokens[j]
+                if token[3] != row or token[0] == "}" or token[4] in {"__asm", "_asm"}:
                     break
-            elif token[3] != row or token[0] == "}" or token[4] in {"__asm", "_asm"}:
-                break
-            j += 1
-        if block and j == len(tokens):  # An unterminated block cannot establish scope.
-            i += 1
-            continue
+                j += 1
         body = tokens[first:j]
         labels = {a[4] for a, b in pairwise(body) if b[0] == ":"}
         names: set[str] = set()
@@ -2128,7 +2255,7 @@ def find_extern_variables(
 
     results: list[ExternVar] = []
 
-    def walk(node: Any) -> None:
+    def walk(node: Any) -> Generator[Any]:
         # Read once: each access is a call into the binding, on every node.
         kind = node.type
         if (
@@ -2165,7 +2292,7 @@ def find_extern_variables(
             at_file_scope = _file_scope(node)
             if not (has_extern or (include_definitions and at_file_scope)) or has_dllimport:
                 for child in node.children:
-                    walk(child)
+                    yield child
                 return
 
             type_parts: list[str] = [
@@ -2336,13 +2463,13 @@ def find_extern_variables(
                 variable.declaration = node_text(node, src_bytes)
         else:
             for child in node.children:
-                walk(child)
+                yield child
 
     _variant_index = 0
     for _variant_index, (variant_tree, _raw, _regions) in enumerate(
         _conditional_trees(tree, src_bytes)
     ):
-        walk(variant_tree.root_node)
+        walk_tree(variant_tree.root_node, walk)
     if _variant_index:
         unique: dict[tuple[str, str, int, int, str], ExternVar] = {}
         for variable in results:
@@ -2377,6 +2504,20 @@ def find_extern_variables(
     return results
 
 
+class _BodyEnd(NamedTuple):
+    """Stack entry of :func:`find_variable_roles`: a function body's walk ends here."""
+
+    line: int
+    previous_uses: set[str]
+
+
+class _Shadow(NamedTuple):
+    """Stack entry of :func:`find_variable_roles`: *name* is local from here on."""
+
+    name: str
+    shadows: set[str]
+
+
 def find_variable_roles(
     source: str,
     *,
@@ -2394,6 +2535,9 @@ def find_variable_roles(
     When supplied, function_uses collects each function's uses by starting line
     and global_uses collects the uses outside every function body, which is the
     third result of a walk whose function_filter rejects every function.
+
+    The walk keeps an explicit stack: an expression chain is one tree level per
+    operator, so a recursion per level failed on a sum of about a thousand terms.
     """
     tree, src = _variable_tree(source)
     definitions: set[str] = set()
@@ -2401,98 +2545,112 @@ def find_variable_roles(
     uses: set[str] = set()
     body_depth = 0
 
-    def walk(node: Any, shadows: set[str], file_scope: bool = False) -> None:
+    def walk(root: Any) -> None:
         nonlocal uses, body_depth
-        kind = node.type
-        if kind.startswith("preproc_"):
-            # Raw conditional branches can contain source facts; macro bodies
-            # are not C expression references and require preprocessing.
-            if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
-                for child in node.named_children:
-                    if child not in (
-                        node.child_by_field_name("condition"),
-                        node.child_by_field_name("name"),
-                    ):
-                        walk(child, shadows, file_scope)
-            return
-        if kind == "function_definition":
-            # ``start_point`` already carries the row, so the 1-based line is
-            # O(1) per definition. Counting newlines from the file start here
-            # would rescan the whole source once per function: O(definitions x
-            # bytes) on the data-scan and dependency-graph paths.
-            line = node.start_point[0] + 1
-            if function_filter is not None and not function_filter(line):
-                return
-            local = set(shadows)
-            declarator = node.child_by_field_name("declarator")
-            if declarator is not None:
-                stack = [declarator]
-                while stack:
-                    part = stack.pop()
-                    if part.type == "parameter_declaration":
-                        name = _variable_name(part.child_by_field_name("declarator"), src)
-                        if name:
-                            local.add(name)
-                    else:
-                        stack.extend(part.named_children)
-            body = node.child_by_field_name("body")
-            if body is not None:
-                previous_uses = uses
-                if function_uses is not None:
-                    uses = set()
-                body_depth += 1
-                walk(body, local)
+        # Entries run in source order: a node with its scope's shadows and whether it is at file
+        # scope, the end of a function body, or a declarator's name turning local.
+        stack: list[tuple[Any, set[str], bool] | _BodyEnd | _Shadow] = [(root, set(), True)]
+        while stack:
+            item = stack.pop()
+            if isinstance(item, _BodyEnd):
                 body_depth -= 1
                 if function_uses is not None:
-                    function_uses.setdefault(line, set()).update(uses)
-                    previous_uses.update(uses)
-                    uses = previous_uses
-            return
-        if kind in {"compound_statement", "for_statement"}:
-            local = set(shadows)
-            for child in node.named_children:
-                walk(child, local)
-            return
-        if kind == "declaration":
-            has_extern = any(
-                c.type == "storage_class_specifier" and node_text(c, src) == "extern"
-                for c in node.named_children
-            )
-            imported = any(
-                child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
-                for child in node.named_children
-            )
-            for declarator in node.children_by_field_name("declarator"):
-                name = _variable_name(declarator, src)
-                if not name or declares_function(declarator):
+                    function_uses.setdefault(item.line, set()).update(uses)
+                    item.previous_uses.update(uses)
+                    uses = item.previous_uses
+                continue
+            if isinstance(item, _Shadow):
+                item.shadows.add(item.name)
+                continue
+            node, shadows, file_scope = item
+            kind = node.type
+            if kind.startswith("preproc_"):
+                # Raw conditional branches can contain source facts; macro bodies
+                # are not C expression references and require preprocessing.
+                if kind in {"preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif"}:
+                    heads = (
+                        node.child_by_field_name("condition"),
+                        node.child_by_field_name("name"),
+                    )
+                    stack.extend(
+                        (child, shadows, file_scope)
+                        for child in reversed(node.named_children)
+                        if child not in heads
+                    )
+                continue
+            if kind == "function_definition":
+                # ``start_point`` already carries the row, so the 1-based line is
+                # O(1) per definition. Counting newlines from the file start here
+                # would rescan the whole source once per function: O(definitions x
+                # bytes) on the data-scan and dependency-graph paths.
+                line = node.start_point[0] + 1
+                if function_filter is not None and not function_filter(line):
                     continue
-                value = declarator.child_by_field_name("value")
-                if file_scope:
-                    is_definition = not imported and (not has_extern or value is not None)
-                    if variable_filter is not None and not variable_filter(name, is_definition):
+                local = set(shadows)
+                declarator = node.child_by_field_name("declarator")
+                if declarator is not None:
+                    parts = [declarator]
+                    while parts:
+                        part = parts.pop()
+                        if part.type == "parameter_declaration":
+                            name = _variable_name(part.child_by_field_name("declarator"), src)
+                            if name:
+                                local.add(name)
+                        else:
+                            parts.extend(part.named_children)
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    stack.append(_BodyEnd(line, uses))
+                    if function_uses is not None:
+                        uses = set()
+                    body_depth += 1
+                    stack.append((body, local, False))
+                continue
+            if kind in {"compound_statement", "for_statement"}:
+                local = set(shadows)
+                stack.extend((child, local, False) for child in reversed(node.named_children))
+                continue
+            if kind == "declaration":
+                has_extern = any(
+                    c.type == "storage_class_specifier" and node_text(c, src) == "extern"
+                    for c in node.named_children
+                )
+                imported = any(
+                    child.type == "ms_declspec_modifier" and "dllimport" in node_text(child, src)
+                    for child in node.named_children
+                )
+                steps: list[tuple[Any, set[str], bool] | _Shadow] = []
+                for declarator in node.children_by_field_name("declarator"):
+                    name = _variable_name(declarator, src)
+                    if not name or declares_function(declarator):
                         continue
-                    if is_definition:
-                        definitions.add(name)
-                    else:
-                        declarations.add(name)
-                elif not has_extern:
-                    shadows.add(name)
-                if value is not None:
-                    walk(value, shadows)
-            return
-        if kind == "identifier":
-            name = node_text(node, src)
-            if name not in shadows:
-                uses.add(name)
-                if global_uses is not None and body_depth == 0:
-                    global_uses.add(name)
-            return
-        for child in node.named_children:
-            walk(child, shadows, file_scope)
+                    value = declarator.child_by_field_name("value")
+                    if file_scope:
+                        is_definition = not imported and (not has_extern or value is not None)
+                        if variable_filter is not None and not variable_filter(name, is_definition):
+                            continue
+                        if is_definition:
+                            definitions.add(name)
+                        else:
+                            declarations.add(name)
+                    elif not has_extern:
+                        steps.append(_Shadow(name, shadows))
+                    if value is not None:
+                        steps.append((value, shadows, False))
+                stack.extend(reversed(steps))
+                continue
+            if kind == "identifier":
+                name = node_text(node, src)
+                if name not in shadows:
+                    uses.add(name)
+                    if global_uses is not None and body_depth == 0:
+                        global_uses.add(name)
+                continue
+            stack.extend((child, shadows, file_scope) for child in reversed(node.named_children))
 
     for variant_tree, _raw, _regions in _conditional_trees(tree, src):
         for node in variant_tree.root_node.named_children:
-            walk(node, set(), True)
+            walk(node)
     return definitions, declarations, uses
 
 
@@ -2503,13 +2661,17 @@ def find_variable_roles(
 
 def _find_ident_node(node: Any, raw: bytes, target: str) -> Any | None:
     """Return the identifier AST node matching *target* inside *node*."""
-    if node.type == "identifier" and node_text(node, raw) == target:
-        return node
-    for child in node.children:
-        found = _find_ident_node(child, raw, target)
-        if found is not None:
-            return found
-    return None
+
+    def step(node: Any) -> Generator[Any, Any | None, Any | None]:
+        if node.type == "identifier" and node_text(node, raw) == target:
+            return node
+        for child in node.children:
+            found = yield child
+            if found is not None:
+                return found
+        return None
+
+    return walk_tree(node, step)
 
 
 def type_from_declaration(decl: str, var_name: str) -> str | None:
@@ -2564,25 +2726,39 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
         return before or None
     result = f"{before}{after}" if after.startswith((")", "[", "(")) else f"{before} {after}"
     result = re.sub(r"\(\s+", "(", result)
-    result = re.sub(r"\s+\)", ")", result)
+    result = re.sub(r"(?<!\s)\s+\)", ")", result)
     return result.strip() or None
 
 
 def _mask_cc(source: str) -> str:
     """Hide compiler extensions while retaining AST byte offsets in the original text."""
 
-    def blank(match: re.Match[str]) -> str:
-        raw = match[0].encode("utf-8", errors="surrogateescape")
+    def blank(text: str) -> str:
+        raw = text.encode("utf-8", errors="surrogateescape")
         return _NON_NEWLINE_RE.sub(b" ", raw).decode("ascii")
 
     if any(cc in source for cc in _CALLING_CONVENTIONS):
-        source = _CC_PATTERN.sub(blank, source)
-    if "__declspec" in source:
-        source = _DECLSPEC_PATTERN.sub(blank, source)
-    return source
+        source = _CC_PATTERN.sub(lambda match: blank(match[0]), source)
+    return _replace_declspecs(source, blank)
 
 
 _ASM_KEYWORDS = frozenset({"__asm", "_asm"})
+
+
+def _closing_braces(tokens: Sequence[tuple[Any, ...]]) -> dict[int, int]:
+    """Index of the ``}`` token closing each ``{`` token of *tokens* (kind first), matched once.
+
+    A ``{`` that never closes has no entry.  Scanning forward from each ``__asm {`` instead cost
+    a scan to the end per unclosed block.
+    """
+    closing: dict[int, int] = {}
+    opened: list[int] = []
+    for k, token in enumerate(tokens):
+        if token[0] == "{":
+            opened.append(k)
+        elif token[0] == "}" and opened:
+            closing[opened.pop()] = k
+    return closing
 
 
 def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, int]]]:
@@ -2607,6 +2783,7 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
                 tokens.append((kind, node.start_byte, node.end_byte, row))
             continue
         stack.extend(reversed(node.children))
+    closing = _closing_braces(tokens)
     i = 0
     while i < len(tokens):
         kind, start, end, row = tokens[i]
@@ -2620,15 +2797,18 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
         if tokens[i + 1][0] == "(":  # GNU asm expressions are valid C grammar.
             i += 1
             continue
-        block = tokens[i + 1][0] == "{"
-        j, depth = i + 2 if block else i + 1, 1
+        if tokens[i + 1][0] == "{":
+            if i + 1 not in closing:  # an unterminated block is left to the grammar
+                i += 1
+                continue
+            j = closing[i + 1]
+            yield tokens[i : j + 1]
+            i = j + 1
+            continue
+        j = i + 1
         while j < len(tokens):
             node_kind, node_start, node_end, node_row = tokens[j]
-            if block:
-                depth += int(node_kind == "{") - int(node_kind == "}")
-                if depth == 0:
-                    break
-            elif (
+            if (
                 node_row != row
                 or node_kind == "}"
                 or data[node_start:node_end] in (b"__asm", b"_asm")
@@ -2636,9 +2816,6 @@ def _msvc_asm_token_groups(masked: str) -> Iterator[list[tuple[str, int, int, in
                 j -= 1
                 break
             j += 1
-        if block and j == len(tokens):  # an unterminated block is left to the grammar
-            i += 1
-            continue
         yield tokens[i : min(j, len(tokens) - 1) + 1]
         i = j + 1
 
@@ -2970,8 +3147,14 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
     tree, parsed = parse_c_source(_mask_cc(source))
     found: list[PointerCastLiteral] = []
 
-    def casts(node: Any, function: str) -> None:
-        if node.type == "cast_expression":
+    def casts(body: Any, function: str) -> None:
+        # A stack, not a recursion: an expression chain is one tree level per operator.
+        stack = [body]
+        while stack:
+            node = stack.pop()
+            stack.extend(reversed(node.children))
+            if node.type != "cast_expression":
+                continue
             kind = node.child_by_field_name("type")
             value = node.child_by_field_name("value")
             declarator = kind.child_by_field_name("declarator") if kind is not None else None
@@ -2991,8 +3174,6 @@ def pointer_cast_literals(source: str) -> list[PointerCastLiteral]:
                             function, int(value.start_byte), int(value.end_byte), number
                         )
                     )
-        for child in node.children:
-            casts(child, function)
 
     pending = [tree.root_node]
     while pending:

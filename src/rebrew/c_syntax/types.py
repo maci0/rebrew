@@ -9,7 +9,10 @@ spellings it cannot size. Pure logic, no I/O.
 
 from dataclasses import dataclass, field
 lazy import re
+lazy from collections.abc import Generator
 lazy from typing import Any
+
+lazy from rebrew.c_syntax.parser import walk_tree
 
 _PACK_RE = re.compile(r"\s*#\s*pragma\s+pack\s*\(([^)]*)\)")
 
@@ -181,46 +184,50 @@ def _abstract_declarator(node: Any, source: bytes) -> tuple[str, str] | None:
     otherwise. ``*rows[4]`` is `` *[4]`` (an array of pointers). ``(*row)[4]``
     is `` (*)[4]`` (a pointer to an array). A function declarator stays unknown.
     """
-    if node.type == "field_identifier":
-        return _field_text(node, source), ""
-    if node.type == "function_declarator":
-        return None
-    inner = _declarator_child(node)
-    if inner is None:
-        return None
-    parsed = _abstract_declarator(inner, source)
-    if parsed is None:
-        return None
-    name, suffix = parsed
-    if node.type == "parenthesized_declarator":
-        # ``(*row)[4]`` groups one pointer. In ``(*table[4])`` the
-        # brackets belong to the object, an array of pointers.
-        stars = suffix.replace(" ", "")
-        if stars and set(stars) == {"*"}:
-            return name, f" ({stars})"
-        return name, suffix
-    if node.type == "pointer_declarator":
-        return name, " *" + suffix
-    if node.type == "array_declarator":
-        bracket = _array_bracket(node, source)
-        if bracket is None:
+
+    def step(node: Any) -> Generator[Any, tuple[str, str] | None, tuple[str, str] | None]:
+        if node.type == "field_identifier":
+            return _field_text(node, source), ""
+        if node.type == "function_declarator":
             return None
-            # ``(*table[2])[3]`` is an array of pointers to arrays.
-            # Keep the pointee bound outside the parentheses.
         inner = _declarator_child(node)
-        grouped = suffix.replace(" ", "")
-        if (
-            inner is not None
-            and inner.type == "parenthesized_declarator"
-            and grouped.startswith("*")
-            and "[" in grouped
-        ):
-            return name, f" ({grouped}){bracket}"
-        # The node closest to the name holds the first source dimension.
-        # ``grid[2][3][4]`` must stay ``[2][3][4]``, and ``(*)[4]`` keeps
-        # the bracket after the parenthesized pointer.
-        return name, suffix + bracket
-    return None
+        if inner is None:
+            return None
+        parsed = yield inner
+        if parsed is None:
+            return None
+        name, suffix = parsed
+        if node.type == "parenthesized_declarator":
+            # ``(*row)[4]`` groups one pointer. In ``(*table[4])`` the
+            # brackets belong to the object, an array of pointers.
+            stars = suffix.replace(" ", "")
+            if stars and set(stars) == {"*"}:
+                return name, f" ({stars})"
+            return name, suffix
+        if node.type == "pointer_declarator":
+            return name, " *" + suffix
+        if node.type == "array_declarator":
+            bracket = _array_bracket(node, source)
+            if bracket is None:
+                return None
+                # ``(*table[2])[3]`` is an array of pointers to arrays.
+                # Keep the pointee bound outside the parentheses.
+            inner = _declarator_child(node)
+            grouped = suffix.replace(" ", "")
+            if (
+                inner is not None
+                and inner.type == "parenthesized_declarator"
+                and grouped.startswith("*")
+                and "[" in grouped
+            ):
+                return name, f" ({grouped}){bracket}"
+            # The node closest to the name holds the first source dimension.
+            # ``grid[2][3][4]`` must stay ``[2][3][4]``, and ``(*)[4]`` keeps
+            # the bracket after the parenthesized pointer.
+            return name, suffix + bracket
+        return None
+
+    return walk_tree(node, step)
 
 
 def _parse_field(decl: Any, source: bytes) -> tuple[str, str] | None:
@@ -321,7 +328,7 @@ def parse_structs(
     packing = 8
     pack_stack: list[tuple[str, int]] = []
 
-    def collect(node: Any) -> None:
+    def collect(node: Any) -> Generator[Any]:
         nonlocal packing
         if node.type == "preproc_call":
             packing = _packing_after(_field_text(node, source), packing, pack_stack)
@@ -343,10 +350,9 @@ def parse_structs(
                     name = _struct_name(node, source)
                 if name:
                     bodies.setdefault(name, (body, 1 if packed else packing))
-        for child in node.children:
-            collect(child)
+        yield from node.children
 
-    collect(tree.root_node)
+    walk_tree(tree.root_node, collect)
 
     def signature(defs: dict[str, StructDef]) -> dict[str, tuple[int, bool, int, tuple[Any, ...]]]:
         return {n: (d.size, d.complete, d.alignment, tuple(d.fields)) for n, d in defs.items()}
@@ -524,13 +530,12 @@ def rewrite_param_type(
                 return None
         return None
 
-    def visit(node: Any) -> None:
+    def visit(node: Any) -> Generator[Any]:
         nonlocal target
         if target is not None:
             return
         if node.type != "function_definition":
-            for child in node.children:
-                visit(child)
+            yield from node.children
             return
         declarator = _unwrap_fn_declarator(node.child_by_field_name("declarator"))
         if declarator is None:
@@ -548,7 +553,7 @@ def rewrite_param_type(
         if 0 <= param_index < len(decls):
             target = decls[param_index]
 
-    visit(tree.root_node)
+    walk_tree(tree.root_node, visit)
     if target is None:
         return None
 

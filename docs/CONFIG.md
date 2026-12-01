@@ -212,6 +212,10 @@ Comments must occupy one complete line and immediately precede exactly one
 declaration, allowing intervening blank lines and ordinary comments but no
 code or compiler directives. Shared files require compatible target settings.
 
+The shared worker accepts the built-in address pattern for all three styles.
+Custom patterns are available in local projects. Address comment bodies are
+limited to 4,096 characters.
+
 Python callers pass `syntax=cfg.address_comments` to `address_comment`,
 `add_address_anchor`, `parse_address_anchors` and `metadata_comments` in
 `rebrew.metadata.anchors`. Source registration uses the selected target's
@@ -603,6 +607,8 @@ by the CLI layer and win for that invocation.
   Unix time by which the child must have printed its answer. Remote compiles start no attempt
   or retry wait past it, less one request's timeout. A value that is not a finite number fails
   the compile.
+- `REBREW_WORKER_ADDRESS_COMMENTS`: internal, set by `rebrew ops` on its child commands.
+  A nonempty value restricts address-comment matching to the built-in pattern.
 - `REBREW_REMOTE_COMPILES`: internal, set by `rebrew ops` on each child command of an op that
   compiles: the file the child appends to when it sends a recompile call (`+ <call>`) and
   when the call ends (`1` billed with a verdict stored, `b` billed without one, `?`
@@ -633,7 +639,7 @@ by the CLI layer and win for that invocation.
   request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
   same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
 - `REBREW_JOB_TOKEN`: bearer token the Go `rebrew-jobs` owner
-  (`services/jobs/`) requires on every request except the liveness probes;
+  ([Relumea repository](https://github.com/relumea/rebrew-jobs)) requires on every request except the liveness probes;
   it refuses to start with a token shorter than 32 bytes. Distinct from
   `REBREW_OPS_TOKEN`.
 - `REBREW_JOBS_ADDR`: bind `host:port` for `rebrew-jobs`. Default
@@ -678,8 +684,8 @@ rebrew receives.
   else fails the call that reads it). Unset, `rebrew ops` offers no `ghidra`
   decompiler (`rebrew.vocabulary` lists it `not-installed`, `no-endpoint`), and
   `rebrew decompile` and `rebrew doctor` use `http://localhost:8080/mcp/message`.
-- `REBREW_FLIRT_SIGS_DIR`: path to the `recondb` checkout, release 3.0.0 or later
-  (an older checkout's `sigs/index.json` keys files by name and is refused).
+- `REBREW_FLIRT_SIGS_DIR`: path to the `recondb` checkout, release `v4.0.0`
+  (3.0.0 or later loads; an older checkout's `sigs/index.json` keys files by name and is refused).
   Default: the sibling of the rebrew source checkout, which a wheel install
   has none of, so a packaged rebrew needs this set. When set, a path that is
   not a directory fails `rebrew library scan-signatures` instead of scanning without library
@@ -695,6 +701,14 @@ rebrew receives.
   `rebrew ops` `--max-download` (largest binary a request `url` may
   name, default 268435456) and `serve --concurrency` (calls answered at
   once, default 4). Each must be at least 1.
+- `REBREW_OPS_MAX_JOBS`: default for `rebrew ops` `--max-jobs`, the most
+  parallel jobs and concurrent remote compiles one call may use (default 4,
+  at least 1). A project's `[project] jobs` and `[compiler]
+  recompile_concurrency` above it are clamped to it in the worker and in the
+  commands it runs (`REBREW_WORKER_MAX_JOBS`); `rebrew` run by hand keeps the
+  project's values. A worker sends at most `--concurrency` × `--max-jobs`
+  compiles to one recompile service at once (16 with the defaults); size the
+  service's concurrency for that, since each call holds its own gate.
 - `REBREW_OPS_ALLOWED_HOSTS`: comma-separated exact additional HTTP Host
   authorities (including optional ports) `rebrew ops serve` accepts beyond
   loopback binds.
@@ -766,16 +780,6 @@ rebrew receives.
   rather than in a retyped flag. A set-but-empty value reads as unset; a
   non-empty one must be an http(s) URL with a host, and
   `rebrew cfg effective` reports a malformed value.
-- `REBREW_DECOMPME_UPLOADS_PATH`: internal child-command override for the
-  decomp.me upload ledger. Retained `rebrew ops` runs point it at a durable
-  worker-workspace file instead of the snapshot's
-  `.rebrew/decompme-uploads.json`, so the ledger outlives the temporary project
-  snapshot. Unset keeps the ordinary project-local ledger. Do not export it.
-- `REBREW_DECOMPME_UPLOADS_SCOPE`: internal namespace mixed into an upload's
-  dedup digest. Retained ops set its JSON object beside the ledger override and
-  scope it by project, user, target, and source snapshot so a shared worker
-  ledger cannot return another project's claim token. The scope excludes the job
-  id, allowing a retry under a new job to reuse the scratch. Do not export it.
 - `REBREW_PROJECTS_ROOT`: root directory scanned by `tools/audit_projects.py`  (default: parent of this install).
 - `REBREW_LOG_LEVEL`: base log level for a run that passes no `-v` / `-q`:
   `debug`, `info`, `warning`, `error`, or `critical` (default: `warning`).  An

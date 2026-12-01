@@ -35,80 +35,6 @@ env:
   # resembl-clone steps below so pytest/ruff/mypy never see the token.
 
 jobs:
-  jobs-service:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      GO_VERSION: 1.27.4
-      GO_SHA256: 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-      # The toolchain is SHA-256 verified below, but Go can still fetch
-      # a newer toolchain on demand when go.mod's `toolchain` line (or
-      # a future dependency's go directive) asks for one newer than the
-      # installed release. Refuse that download so the verified release
-      # is the only Go that can run. Job-wide so the check step inherits
-      # it; the install step re-declares nothing.
-      GOTOOLCHAIN: local
-      # Refuse to mutate go.mod/go.sum during the check: a dependency
-      # change must land as an explicit go.mod edit, not a build side
-      # effect (mirrors the Makefile jobs-check pin).
-      GOFLAGS: "-mod=readonly"
-      # Stdlib-only module: refuse the module proxy and checksum DB so a
-      # future dependency cannot be fetched silently outside go.sum.
-      GOPROXY: "off"
-      GOSUMDB: "off"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned Go release
-        # Download the pinned tarball and verify its SHA-256 on every run.
-        run: |
-          set -euo pipefail
-          go_root="$RUNNER_TEMP/jobs-go"
-          rm -rf -- "$go_root"
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 2 -o "$RUNNER_TEMP/go.tar.gz" \
-            "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz"
-          echo "$GO_SHA256  $RUNNER_TEMP/go.tar.gz" | sha256sum -c -
-          mkdir -p "$go_root"
-          tar -xzf "$RUNNER_TEMP/go.tar.gz" -C "$go_root"
-          echo "$go_root/go/bin" >> "$GITHUB_PATH"
-      - name: Cache Go build cache
-        # The Go release install above is pinned by digest, but the build
-        # cache under ~/.cache/go-build is not: a cold runner recompiles the
-        # stdlib and test binaries on every run.  Keyed on go.mod so a module
-        # change busts it; restore-keys keeps a warm prefix across changes.
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ env.GO_VERSION }}-${{ hashFiles('services/jobs/go.mod') }}
-          restore-keys: |
-            go-build-${{ runner.os }}-${{ env.GO_VERSION }}-
-      - name: Check the jobs service
-        working-directory: services/jobs
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          set -euo pipefail
-          # Reproducibility: pin the one timestamp the Go linker honors to
-          # the commit epoch, so a binary built here is byte-identical to a
-          # local `make jobs-build` (the Makefile jobs-check does the same).
-          # -buildmode=pie keeps the CGO_ENABLED=0 binary position-independent
-          # and statically linked through the internal linker.
-          SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
-          export SOURCE_DATE_EPOCH
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go build -trimpath -buildvcs=false -buildmode=pie -ldflags="-s -w -buildid=" ./...
-          # The service claims Windows support (platform_windows.go, the
-          # os.Interrupt shutdown in cmd/rebrew-jobs).  Cross-compile + vet
-          # for windows so a Unix-only symbol (e.g. syscall.SIGTERM) fails
-          # here instead of on a Windows host; -race tests stay on Linux.
-          GOOS=windows go vet ./...
-          GOOS=windows go build -trimpath -buildvcs=false -buildmode=pie -ldflags="-s -w -buildid=" \
-            -o "$RUNNER_TEMP/rebrew-jobs.exe" ./cmd/rebrew-jobs
-          CGO_ENABLED=1 go test -count=1 -race ./...
-
   lint:
     runs-on: ubuntu-24.04
     # 20, not 10: `uv sync --all-extras` installs the `prove` extra (angr,
@@ -139,7 +65,10 @@ jobs:
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
-        run: uv sync --locked --all-extras --group similarity
+        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
+        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
+        # checked on each attempt, so a wrong artifact still fails both.
+        run: uv sync --locked --all-extras --group similarity || uv sync --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
       - name: Ruff lint
@@ -187,7 +116,10 @@ jobs:
         run: |
           bash tools/ci_apt_install.sh default-jdk build-essential
       - name: Install dependencies
-        run: uv sync --locked --all-extras --group similarity
+        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
+        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
+        # checked on each attempt, so a wrong artifact still fails both.
+        run: uv sync --locked --all-extras --group similarity || uv sync --locked --all-extras --group similarity
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
         # (same posture as the resembl clone) instead of failing the job.
@@ -278,7 +210,10 @@ jobs:
         # pyvex: the largest tree in the lock) plus the resembl path dep for a
         # gate this job never invokes. --locked still fails a pyproject.toml
         # edit that never reached uv.lock, which is the point of the flag here.
-        run: uv sync --locked
+        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
+        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
+        # checked on each attempt, so a wrong artifact still fails both.
+        run: uv sync --locked || uv sync --locked
       - name: Cache pre-commit hook environments
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
         # first use; the key changes whenever a `rev:` pin does.
@@ -482,7 +417,10 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install package
-        run: uv sync --locked
+        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
+        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
+        # checked on each attempt, so a wrong artifact still fails both.
+        run: uv sync --locked || uv sync --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         run: make cli-contract

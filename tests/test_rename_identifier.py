@@ -64,6 +64,14 @@ def test_offsets_are_utf8_bytes(tmp_path: Path) -> None:
     assert reply["source"] == source.replace("abc", "total")
 
 
+def test_rename_keeps_nested_declspecs_and_surrounding_text(tmp_path: Path) -> None:
+    prefix = "__declspec(align((16))) __declspec(noinline) "
+    source = prefix + "int old_name(void) { return 1; }\n/*" + " " * 100_000 + "*/\n"
+    reply = _rename(tmp_path, source, ("old_name", "new_name"))
+    assert reply["source"] == source.replace("old_name", "new_name")
+    assert reply["renames"][0]["offsets"] == [len(prefix + "int ")]
+
+
 def test_renames_apply_in_order_against_the_previous_result(tmp_path: Path) -> None:
     reply = _rename(
         tmp_path,

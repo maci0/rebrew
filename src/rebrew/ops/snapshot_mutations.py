@@ -2,7 +2,6 @@
 
 lazy import base64
 lazy import hashlib
-lazy import json
 lazy import os
 lazy import shutil
 lazy import tempfile
@@ -63,48 +62,6 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         with path.open("rb") as handle:
             return hashlib.file_digest(handle, "sha256").hexdigest()
 
-    def decompme_environment() -> dict[str, str]:
-        """Keep scratch dedup outside the temporary snapshot.
-
-        The ordinary CLI's ledger lives under its project root.  A retained
-        operation's root is deleted when the request ends, so using it would
-        make every replay upload a second scratch.  One worker-local ledger is
-        bounded by decompme's existing retention/size limits; the digest scope
-        prevents a replay from returning another project's claim token.
-        """
-        from rebrew.config import DECOMPME_UPLOADS_PATH_ENV, DECOMPME_UPLOADS_SCOPE_ENV
-
-        workspace = config.require_workspace()
-        ledger = workspace / ".rebrew" / "decompme-uploads.json"
-        if ledger.is_symlink() or not ledger.resolve().is_relative_to(workspace):
-            raise invalid("decomp.me ledger path escapes the worker workspace")
-        scope: dict[str, str] = {
-            "kind": "retained",
-            "target": req.rebrew_target,
-            "binary_sha256": req.sha256,
-        }
-        snapshot = hashlib.sha256()
-        for entry in sorted(req.files, key=lambda item: item.path):
-            snapshot.update(entry.path.encode("utf-8"))
-            snapshot.update(b"\0")
-            snapshot.update(entry.digest.encode("ascii"))
-            snapshot.update(b"\0")
-            snapshot.update(str(entry.size).encode("ascii"))
-            snapshot.update(b"\0")
-        scope["source_snapshot_sha256"] = snapshot.hexdigest()
-        if req.attribution is not None:
-            # A retry can carry a new job id.  Org/project/user are the stable
-            # ownership boundary; target and binary narrow it further.
-            scope.update(
-                org=req.attribution.org,
-                project=req.attribution.project,
-                user=req.attribution.user,
-            )
-        return {
-            DECOMPME_UPLOADS_PATH_ENV: str(ledger),
-            DECOMPME_UPLOADS_SCOPE_ENV: json.dumps(scope, sort_keys=True, separators=(",", ":")),
-        }
-
     def checked_path(root: Path, value: str, *, existing: bool = True) -> Path:
         from rebrew.utils import portable_path_parts
 
@@ -120,7 +77,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
     retained_paths = {entry.path for entry in req.files}
     if req.operation not in OPERATIONS:
         raise invalid("unknown retained source operation")
-    if req.va < 0 or req.size < 0:
+    va = 0 if req.va is None else req.va
+    if va < 0 or req.size < 0:
         raise invalid("address and size must not be negative")
     if req.count_only and req.operation != "variants":
         raise invalid("count_only applies only to the variants operation")
@@ -153,9 +111,10 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         project = (root / "rebrew-project.toml").read_bytes()
         cfg = load_config(root, target=req.rebrew_target)
         ops.confined_snapshot_config(cfg, root)
-        metadata_cache = (cfg.metadata_dir / ".rebrew" / "metadata-doc").resolve()
         target = f"--target={req.rebrew_target}"
         dry = ["--dry-run"] if req.dry_run else []
+        # An apply was asked for: split and merge confirm it in --json mode with --force.
+        confirmed = dry or ["--force"]
         registry, renamed = "", None
         if req.operation in {"variants", "decompme"}:
             if req.size <= 0:
@@ -171,7 +130,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 raise invalid("candidate does not match its digest")
             source.write_bytes(candidate)
             ops.remote_header_refusal(cfg, [source])
-            registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req)
+            registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req, va)
             if req.operation == "variants":
                 arguments = [
                     "match",
@@ -180,7 +139,7 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     f"--generations={req.generations}",
                     f"--pop-size={req.population}",
                     f"--seed={req.seed}",
-                    f"--va=0x{req.va:x}",
+                    f"--va=0x{va:x}",
                     f"--size={req.size}",
                     *(["--count"] if req.count_only else []),
                     target,
@@ -197,7 +156,14 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                         "decompme",
                         "--json",
                         *dry,
-                        f"--va=0x{req.va:x}",
+                        *(["--show-context"] if req.dry_run else []),
+                        *(["--no-context"] if req.context_mode == "none" else []),
+                        *(
+                            [f"--context-sha256={req.context_sha256}"]
+                            if req.context_mode == "project" and not req.dry_run
+                            else []
+                        ),
+                        f"--va=0x{va:x}",
                         f"--size={req.size}",
                         target,
                         "--",
@@ -205,7 +171,6 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     ],
                     root,
                     ops.COMMAND_TIMEOUT_SECONDS,
-                    environment=None if req.dry_run else decompme_environment(),
                 )
             if (
                 source.is_symlink()
@@ -239,12 +204,12 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                 result["source_file"] = req.source
         elif req.operation == "data-set":
             options = [
-                f"{option}=0x{req.va:x}={value}"
+                f"{option}=0x{va:x}={value}"
                 for field, option in ops.DATA_FIELD_OPTIONS.items()
                 if (value := getattr(req, field))
             ]
             if req.size:
-                options.append(f"--size=0x{req.va:x}={req.size}")
+                options.append(f"--size=0x{va:x}={req.size}")
             if not options:
                 raise invalid("data set requires at least one field")
             result = ops.run_rebrew(
@@ -271,9 +236,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             )
         elif req.operation == "split":
             source = checked_path(root, req.source)
-            va = [f"--va=0x{req.va:x}"] if req.va else []
+            address = [f"--va=0x{va:x}"] if req.va is not None else []
             result = ops.run_rebrew(
-                ["source", "split", "--json", *va, *dry, target, "--", str(source)],
+                ["source", "split", "--json", *address, *confirmed, target, "--", str(source)],
                 root,
                 ops.COMMAND_TIMEOUT_SECONDS,
             )
@@ -285,7 +250,16 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             if output.exists():
                 raise invalid("merge output already exists")
             result = ops.run_rebrew(
-                ["source", "merge", "--json", f"--output={output}", *dry, target, "--", *sources],
+                [
+                    "source",
+                    "merge",
+                    "--json",
+                    f"--output={output}",
+                    *confirmed,
+                    target,
+                    "--",
+                    *sources,
+                ],
                 root,
                 ops.COMMAND_TIMEOUT_SECONDS,
             )
@@ -314,6 +288,8 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         proposal: list[dict[str, Any]] = []
         total = 0
         for directory, dirs, files in os.walk(root, followlinks=False):
+            # Engine state (caches, backups, run logs) is not part of a proposal.
+            dirs[:] = [name for name in dirs if name not in ops.ENGINE_STATE_DIRS]
             for name in dirs:
                 path = Path(directory) / name
                 if path.is_symlink() or name in {".git", ".hg", ".jj"}:
@@ -325,10 +301,6 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
                     raise invalid("proposal contains a control file or symlink")
                 if path == binary and relative not in retained_paths:
                     continue
-                if path.resolve().is_relative_to(metadata_cache):
-                    if relative not in retained_paths:
-                        continue
-                    path = snapshot / relative
                 if path.stat().st_size > 1024 * 1024:
                     raise invalid("proposal exceeds source bounds")
                 data = path.read_bytes()
@@ -348,9 +320,9 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
 
 
 def _follow_candidate_anchor(
-    cfg: Any, root: Path, source: Path, staged: set[str], req: Any
+    cfg: Any, root: Path, source: Path, staged: set[str], req: Any, va: int
 ) -> tuple[str, bytes | None]:
-    """Let the staged registry follow the name the candidate's own anchor for ``req.va`` gives.
+    """Let the staged registry follow the name the candidate's own anchor for ``va`` gives.
 
     A variant search or a decomp.me export scans the snapshot, which refuses an anchor naming the
     function other than the registry does; the candidate is written verbatim, so its anchor, when
@@ -363,7 +335,7 @@ def _follow_candidate_anchor(
 
     syntax = address_comments_for_file(source, module=target_module(cfg), project_root=root)
     anchors = [
-        a for a in parse_address_anchors(req.candidate, syntax=syntax) if a.va == req.va and a.name
+        a for a in parse_address_anchors(req.candidate, syntax=syntax) if a.va == va and a.name
     ]
     if len(anchors) != 1:
         return "", None
@@ -373,7 +345,7 @@ def _follow_candidate_anchor(
         root,
         staged,
         anchor.module,
-        req.va,
+        va,
         anchor.name,
         derive_c_symbol(anchor.name, anchor.prototype),
     )

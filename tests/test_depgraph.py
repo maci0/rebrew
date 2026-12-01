@@ -611,7 +611,7 @@ class TestBinaryCallEdges:
             "90 90 90 90"  # padding
             "55 8b ec 33 c0 5d c3"  # fn2 @ code+0x0C: push bp; mov bp,sp; xor ax,ax; pop bp; ret
         )
-        raw = make_ne(segments=[(b"\x01\x00" + code, 0x01)])
+        raw = make_ne(segments=[(b"\x01\x00" + code, 0x00)])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         info = load_binary(p)
@@ -633,7 +633,7 @@ class TestBinaryCallEdges:
         from rebrew.formats.ne_loader import enumerate_ne_functions
 
         code = bytes.fromhex("55 8b ec e8 0a 00 5d c390 90 90 9055 8b ec 33 c0 5d c3")
-        raw = make_ne(segments=[(b"\x01\x00" + code, 0x01)])
+        raw = make_ne(segments=[(b"\x01\x00" + code, 0x00)])
         p = tmp_path / "app.ne"
         p.write_bytes(raw)
         info = load_binary(p)

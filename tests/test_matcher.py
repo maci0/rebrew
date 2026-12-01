@@ -494,12 +494,21 @@ class TestRawCompilerCacheKey:
         """Ambient CPATH/CL/INCLUDE would change the object without changing the key."""
         from rebrew.matcher.compiler import build_candidate_obj_only
 
-        for name in ("SOURCE_DATE_EPOCH", "DISPLAY", "XAUTHORITY", "WINEPREFIX", "WINEPATH"):
+        for name in (
+            "SOURCE_DATE_EPOCH",
+            "DISPLAY",
+            "XAUTHORITY",
+            "WINEPREFIX",
+            "WINEPATH",
+            "TEMP",
+            "TMP",
+        ):
             monkeypatch.delenv(name, raising=False)
         for name in ("CPATH", "CL", "_CL_", "INCLUDE", "LIB", "TZ"):
             monkeypatch.setenv(name, "ambient")
         monkeypatch.setenv("PATH", "/usr/bin")
         monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
         compiler = tmp_path / "cc"
         compiler.write_bytes(b"compiler")
         seen: list[dict[str, str]] = []
@@ -522,7 +531,7 @@ class TestRawCompilerCacheKey:
         expected = (
             {"PATH": "/vc/bin", "INCLUDE": "/vc/include", "LIB": "/vc/lib"}
             if caller_env
-            else {"PATH": "/usr/bin", "HOME": str(tmp_path)}
+            else {"PATH": "/usr/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
         )
         assert seen == [expected]
 

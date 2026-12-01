@@ -1,7 +1,7 @@
 """Tests for rebrew.binary.cfg_ged: CFG structural similarity (DecBench GED-inspired)."""
 
 import tracemalloc
-from typing import Any
+from typing import Any, override
 
 import capstone
 import pytest
@@ -398,6 +398,31 @@ class TestJumpTables:
         target's would score switch functions lower."""
         graph = build_cfg(INFLATE, INFLATE_VA)
         assert "daa" in graph["blocks"][-1][2]  # the table's first byte, decoded
+
+    def test_dispatches_cost_the_instruction_list_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run of table dispatches no instruction falls into reads the decode about once each.
+
+        Each such dispatch looked for a ``sub``/``jb`` borrow jump to it across the whole range,
+        so N dispatches read N x N instructions, in process, for a range the caller sets.
+        """
+        count = 512
+        reads = [0]
+
+        class Counted(list[Any]):
+            @override
+            def __getitem__(self, key: Any) -> Any:
+                reads[0] += 1
+                return super().__getitem__(key)
+
+        real_decode = cfg_ged.decode
+        monkeypatch.setattr(cfg_ged, "decode", lambda *a: Counted(real_decode(*a)))
+        # jmp dword ptr [eax*4 + 0x500000]: the table lies outside the code, so the decode settles.
+        code = b"\xff\x24\x85\x00\x00\x50\x00" * count
+        view = build_cfg_view(code, 0x401000)
+        assert view["block_total"] == count
+        assert reads[0] <= 16 * count
 
 
 class TestCfgSimilarity:

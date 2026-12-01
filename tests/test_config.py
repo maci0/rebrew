@@ -2828,6 +2828,8 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_OPS_CONCURRENCY": "4"}) == {}
         assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "abc"})
         assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "0"})
+        assert env_knob_errors({"REBREW_OPS_MAX_JOBS": "2"}) == {}
+        assert "REBREW_OPS_MAX_JOBS" in env_knob_errors({"REBREW_OPS_MAX_JOBS": "0"})
         assert env_knob_errors({"REBREW_OPS_FILESTORE": ""}) == {}
         assert env_knob_errors({"REBREW_OPS_FILESTORE": str(tmp_path)}) == {}
         assert "REBREW_OPS_FILESTORE" in env_knob_errors({"REBREW_OPS_FILESTORE": "relative/path"})
@@ -2873,7 +2875,7 @@ class TestEnvKnobValidators:
         The owner reads ``REBREW_JOB_TOKEN`` / ``REBREW_JOBS_ADDR`` /
         ``REBREW_MANAGED_*`` / ``REBREW_BINARY`` / ``REBREW_DOCKER_BINARY`` /
         ``REBREW_JOB_DOCKER_IMAGE`` / ``REBREW_WORKSPACE`` / ``REBREW_JOB_DIR``
-        directly (``services/jobs/cmd/rebrew-jobs/main.go``) and fails
+        directly (``relumea/rebrew-jobs``) and fails
         fatally on a bad value; without these parsers a ``0.0.0.0`` bind,
         an out-of-range managed limit, or a relative binary was invisible
         to ``rebrew cfg effective`` until the owner died.

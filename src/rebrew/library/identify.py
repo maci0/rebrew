@@ -20,7 +20,7 @@ written (same rule as ``rebrew library crt-match --fix-source``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 lazy import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path, PureWindowsPath
@@ -28,7 +28,15 @@ lazy from typing import Any
 
 import typer
 
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+from rebrew.cli import (
+    TargetOption,
+    console,
+    error_exit,
+    json_print,
+    require_config,
+    untrusted_ident,
+)
+lazy from rebrew.library.flirt import unstated_marks
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -128,6 +136,36 @@ class LibCandidate:
     confidence: float
     source_ref: str = ""
     source_line: int = 0
+    names: tuple[str, ...] = ()
+    #: Key of the signature file whose architecture the index does not state, when a name
+    #: rests on one (loaded on request only).
+    signature_file: str = ""
+    #: The libraries whose evidence names the function, sorted, at most
+    #: :data:`MAX_REPORTED_MODULES`; for a FLIRT match those whose signature sets DECLARE
+    #: its first real name, not those whose pattern matched here.  ``module`` is set only
+    #: when there is exactly one.
+    modules: tuple[str, ...] = ()
+    #: How many more libraries declare it than ``modules`` lists.
+    more_modules: int = 0
+
+    @property
+    def writable(self) -> bool:
+        """One name and one library, from evidence that may be written as a library entry."""
+        return bool(self.name) and bool(self.module) and not self.signature_file
+
+    def as_dict(self) -> dict[str, Any]:
+        """The CLI and dispatch report row for this candidate."""
+        return {
+            "va": f"0x{self.va:08x}",
+            "name": self.name,
+            "module": self.module,
+            "kind": self.kind,
+            "confidence": round(self.confidence, 2),
+            "modules": list(self.modules),
+            "more_modules": self.more_modules,
+            **({"names": list(self.names)} if self.names else {}),
+            **unstated_marks(self.signature_file),
+        }
 
 
 #: zlib/zlib-adjacent API name prefixes → ZLIB module (FLIRT hits without
@@ -405,6 +443,7 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
                 va=m.va,
                 name=m.source.name,
                 module=m.source.module.upper(),
+                modules=(m.source.module.upper(),),
                 kind="crt",
                 confidence=m.confidence,
                 source_ref=source_ref(m.source),
@@ -414,78 +453,217 @@ def _crt_candidates(cfg: Any) -> list[LibCandidate]:
     return out
 
 
+#: Most libraries a candidate's ``modules`` lists; ``more_modules`` counts the rest.
+MAX_REPORTED_MODULES = 8
+
+#: Bytes of signature files (on disk) compiled into one FLIRT matcher at a time.  One
+#: matcher over the full recondb x86 set peaked at 10,080 MiB resident; the largest real
+#: file (`flare_msvc_atlmfc_32_64.sig`, 7.6 MB) compiles in about 628 MiB.  A larger file
+#: is a batch of its own.
+IDENTIFY_BATCH_BYTES = 8 << 20
+
+
+def _signature_batches(selected: list[tuple[Path, str]]) -> Iterator[list[tuple[Path, str]]]:
+    """*selected* in order, in runs of at most :data:`IDENTIFY_BATCH_BYTES` of file bytes."""
+    batch: list[tuple[Path, str]] = []
+    size = 0
+    for base, key in selected:
+        try:
+            file_size = (base / key).stat().st_size
+        except OSError:
+            # Unreadable: its parse reports it; it adds nothing to the batch.
+            file_size = 0
+        if batch and size + file_size > IDENTIFY_BATCH_BYTES:
+            yield batch
+            batch, size = [], 0
+        batch.append((base, key))
+        size += file_size
+    if batch:
+        yield batch
+
+
 def _flirt_candidates(
-    cfg: Any, default_module: str, unreadable: list[str] | None = None
+    cfg: Any,
+    default_module: str,
+    unreadable: list[str] | None = None,
+    zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
+    *,
+    include_unknown_architecture: bool = False,
+    unknown_architecture: list[str] | None = None,
 ) -> list[LibCandidate]:
-    """FLIRT hits from the project's flirt_sigs (skipped when absent).
+    """FLIRT hits over the project's signature roots, the files a scan selects.
 
-    Each signature file is scanned independently so its module attribution
-    comes from the file name (``msvcrt_vc6.pat`` → MSVCRT, ``zlib_vc6.pat`` →
-    ZLIB); the name-prefix tables (CRT/zlib) refine individual hits.  A file that
-    cannot be read or parsed is skipped, and its path in ``flirt_sigs/`` goes to
-    *unreadable* when given.
+    The roots are :func:`rebrew.library.flirt.signature_roots` (the project's
+    ``flirt_sigs/`` copies, then the recondb checkout), selected by
+    :func:`rebrew.library.flirt.select_signature_files`, so identify answers
+    from what ``rebrew library scan-signatures`` answers from.  The selected
+    files are compiled in batches of at most :data:`IDENTIFY_BATCH_BYTES` of signature
+    files, so the peak is about a batch's and not every file's at once, and their
+    matches are merged offset by offset and filtered once, as one matcher over every
+    file filters them (a scan answers the same); a name's module
+    comes from the file that declares it (``msvcrt_vc6.pat`` → MSVCRT,
+    ``zlib_vc6.pat`` → ZLIB; the first such file when several do), refined by
+    the name-prefix tables (CRT/zlib).  A file that cannot be read or parsed
+    is skipped, and its key goes to *unreadable* when given.  The VA of each hit
+    skipped as zero fill goes to *zero_fill* when given.  A match of a name an
+    earlier match already carries within the 32 bytes before it is the same
+    function through a sibling pattern: it is dropped, and its VA goes to
+    *same_name* when given.  A file whose architecture the index does not state
+    is left out (its key to *unknown_architecture*) unless
+    *include_unknown_architecture*; then it is matched on its own and its
+    candidates name it.
     """
-    sig_dir = cfg.root / "flirt_sigs" if getattr(cfg, "root", None) else None
-    if sig_dir is None or not sig_dir.is_dir():
+    if not getattr(cfg, "root", None):
         return []
-    from rebrew.library.flirt import SignatureFileError, parse_signature_file, signature_files
-
-    # The set a scan loads: one file per stem in each directory, the .sig preferred.
-    sig_files = signature_files([sig_dir])
-    if not sig_files:
-        return []
-
     import flirt
 
     from rebrew.formats.binary_loader import load_binary
-    from rebrew.library.flirt import match_text
+    from rebrew.library.flirt import (
+        ARCH_FAMILIES,
+        SignatureFileError,
+        arch_stride,
+        code_regions,
+        match_text,
+        matches_at,
+        offset_hits,
+        parse_signature_file,
+        same_name_overlap,
+        select_signature_files,
+        signature_roots,
+    )
 
+    unstated: list[tuple[Path, str]] = []
     try:
         info = load_binary(cfg.target_binary)
-        text_sec = info.sections.get(".text") or info.sections.get("__text")
-        if text_sec is None:
-            return []
-        code_data = info.data[text_sec.file_offset : text_sec.file_offset + text_sec.raw_size]
+        regions = code_regions(info)
+        arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
+        selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
         return []
+    if not include_unknown_architecture and unknown_architecture is not None:
+        unknown_architecture.extend(key for _base, key in unstated)
 
-    out: list[LibCandidate] = []
-    for sig_file in sig_files:
+    def parsed(base: Path, key: str) -> list[Any]:
         try:
-            sigs = parse_signature_file(sig_file)
+            return parse_signature_file(base / key)
         except (OSError, SignatureFileError) as exc:  # one bad file must not abort the rest
-            console.print(f"[yellow]warning:[/yellow] unreadable signature {sig_file.name}: {exc}")
+            console.print(f"[yellow]warning:[/yellow] unreadable signature {key}: {exc}")
             if unreadable is not None:
-                unreadable.append(sig_file.relative_to(sig_dir).as_posix())
-            continue
+                unreadable.append(key)
+            return []
+
+    # Every module whose signature files declare a name: one, or the set of several.
+    declared: dict[str, str | set[str]] = {}
+    stride = arch_stride(getattr(info, "arch", ""))
+    # Per region, each matched offset's hits (their start names), gathered batch by batch;
+    # filtered once below, as one scan over every selected file filters them.
+    found: list[dict[int, list[tuple[str, ...]]]] = [{} for _region in regions]
+    for batch in _signature_batches(selected):
+        sigs: list[Any] = []
+        for base, key in batch:
+            file_sigs = parsed(base, key)
+            file_module = _module_from_sig_file(Path(key).name, default_module)
+            for sig in file_sigs:
+                for entry in sig.names:
+                    label = entry[0] if isinstance(entry, tuple) else str(entry)
+                    known = declared.setdefault(label, file_module)
+                    if isinstance(known, set):
+                        known.add(file_module)
+                    elif known != file_module:
+                        declared[label] = {known, file_module}
+            sigs += file_sigs
         if not sigs:
             continue
-        file_module = _module_from_sig_file(sig_file.name, default_module)
         try:
             matcher = flirt.compile(sigs)
         except Exception as exc:
-            console.print(
-                f"[yellow]warning:[/yellow] uncompileable signature {sig_file.name}: {exc}"
-            )
+            console.print(f"[yellow]warning:[/yellow] uncompileable signatures: {exc}")
             continue
-        for m in match_text(
-            matcher,
-            code_data,
-            text_sec.va,
-            arch=getattr(info, "arch", ""),
-            endian=getattr(info, "endian", ""),
-        ):
+        for index, (_base_va, code_data, _name) in enumerate(regions):
+            for offset, starts in offset_hits(matcher, code_data, stride=stride).items():
+                found[index].setdefault(offset, []).extend(starts)
+
+    out: list[LibCandidate] = []
+
+    def candidates(matches: list[dict[str, Any]], source: str, source_module: str) -> None:
+        for m in matches:
+            # The first real name: a match's names list `?` last.
+            first = m["name"] or m["names"][0]
+            known = source_module or declared.get(first, default_module)
+            libraries = sorted(
+                {
+                    infer_module(first, module)
+                    for module in ([known] if isinstance(known, str) else known)
+                }
+            )
             out.append(
                 LibCandidate(
                     va=m["va"],
                     name=m["name"],
-                    module=infer_module(m["name"], file_module),
+                    module=libraries[0] if len(libraries) == 1 else "",
                     kind="flirt",
                     confidence=0.5,
+                    names=tuple(m.get("names", ())),
+                    signature_file=source,
+                    modules=tuple(libraries[:MAX_REPORTED_MODULES]),
+                    more_modules=max(0, len(libraries) - MAX_REPORTED_MODULES),
                 )
             )
-    return out
+
+    for index, (base_va, code_data, _name) in enumerate(regions):
+        candidates(
+            matches_at(
+                found[index],
+                code_data,
+                base_va,
+                arch=getattr(info, "arch", ""),
+                endian=getattr(info, "endian", ""),
+                zero_fill=zero_fill,
+                same_name=same_name,
+            ),
+            "",
+            "",
+        )
+    # An unstated-architecture file is matched on its own, and its candidates name it.
+    for base, key in unstated if include_unknown_architecture else []:
+        sigs = parsed(base, key)
+        if not sigs:
+            continue
+        try:
+            matcher = flirt.compile(sigs)
+        except Exception as exc:
+            console.print(f"[yellow]warning:[/yellow] uncompileable signatures {key}: {exc}")
+            continue
+        for base_va, code_data, _name in regions:
+            candidates(
+                match_text(
+                    matcher,
+                    code_data,
+                    base_va,
+                    arch=getattr(info, "arch", ""),
+                    endian=getattr(info, "endian", ""),
+                    zero_fill=zero_fill,
+                    same_name=same_name,
+                    source=key,
+                ),
+                key,
+                _module_from_sig_file(Path(key).name, default_module),
+            )
+
+    # Sibling patterns of one function often sit in different files (one per memory model).
+    kept: list[LibCandidate] = []
+    reported: list[tuple[int, list[str]]] = []
+    for cand in sorted(out, key=lambda c: c.va):
+        names = list(cand.names) or [cand.name]
+        if same_name_overlap(cand.va, names, reported):
+            if same_name is not None:
+                same_name.append(cand.va)
+            continue
+        reported.append((cand.va, names))
+        kept.append(cand)
+    return kept
 
 
 def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
@@ -525,6 +703,7 @@ def _import_candidates(cfg: Any, default_module: str) -> list[LibCandidate]:
                 va=va,
                 name=name,
                 module=module,
+                modules=(module,),
                 kind="import",
                 confidence=0.3,
             )
@@ -581,12 +760,25 @@ def _existing_vas(cfg: Any) -> set[int]:
 
 
 def collect_candidates(
-    cfg: Any, default_module: str | None = None, *, unreadable: list[str] | None = None
+    cfg: Any,
+    default_module: str | None = None,
+    *,
+    unreadable: list[str] | None = None,
+    zero_fill: list[int] | None = None,
+    same_name: list[int] | None = None,
+    include_unknown_architecture: bool = False,
+    unknown_architecture: list[str] | None = None,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
     A signature file the FLIRT backend cannot read or parse is skipped, and its
-    path in ``flirt_sigs/`` goes to *unreadable* when given.
+    path in ``flirt_sigs/`` goes to *unreadable* when given.  A FLIRT hit on
+    zero fill is skipped, and its VA goes to *zero_fill* when given; a sibling
+    pattern's match of an earlier one's name likewise, to *same_name*.  A
+    signature file whose architecture the index does not state is left out and its
+    key goes to *unknown_architecture*, unless *include_unknown_architecture*:
+    then a candidate one of whose names rests on it names the file
+    (``signature_file``) and is not written.
     """
     if not default_module:
         # ``library_modules`` is a set: sort so the default module is stable
@@ -595,14 +787,37 @@ def collect_candidates(
         default_module = (lib_modules[0] if lib_modules else "MSVCRT").upper()
 
     merged: dict[int, LibCandidate] = {}
+    names_at_va: dict[int, dict[str, None]] = {}
+    unstated_at_va: dict[int, str] = {}
     for cand in (
         _crt_candidates(cfg)
-        + _flirt_candidates(cfg, default_module, unreadable)
+        + _flirt_candidates(
+            cfg,
+            default_module,
+            unreadable,
+            zero_fill,
+            same_name,
+            include_unknown_architecture=include_unknown_architecture,
+            unknown_architecture=unknown_architecture,
+        )
         + _import_candidates(cfg, default_module)
     ):
         existing = merged.get(cand.va)
         if existing is None or _KIND_RANK[cand.kind] > _KIND_RANK[existing.kind]:
             merged[cand.va] = cand
+        elif existing.kind == cand.kind == "flirt":
+            names = names_at_va.setdefault(
+                cand.va, dict.fromkeys(existing.names or (existing.name,))
+            )
+            added = dict.fromkeys(name for name in cand.names or (cand.name,) if name not in names)
+            names.update(added)
+            if added and cand.signature_file:
+                unstated_at_va.setdefault(cand.va, cand.signature_file)
+    for va, names in names_at_va.items():
+        if len(names) > 1:
+            # A name that rests on an unstated-architecture file marks the merged candidate.
+            source = merged[va].signature_file or unstated_at_va.get(va, "")
+            merged[va] = replace(merged[va], name="", names=tuple(names), signature_file=source)
     return sorted(merged.values(), key=lambda c: c.va)
 
 
@@ -655,7 +870,7 @@ def write_candidates(cfg: Any, candidates: list[LibCandidate], existing: set[int
     written = 0
     by_module: dict[str, list[LibCandidate]] = {}
     for cand in candidates:
-        if cand.va in existing:
+        if cand.va in existing or not cand.writable:
             continue
         by_module.setdefault(cand.module, []).append(cand)
 
@@ -795,6 +1010,14 @@ def main(
         help="Toolchain .lib directory for --build-sigs (default: search project tools/ first, then the shared toolchain checkout)",
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    include_unknown_architecture: bool = typer.Option(
+        False,
+        "--with-unknown-arch",
+        help=(
+            "Also load signature files whose architecture is not stated; on a test "
+            "program they added 5,525 matches, 2 of them right"
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -808,7 +1031,19 @@ def main(
     if build_sigs:
         sigs_written = build_flirt_sigs(cfg, lib_dir)
 
-    candidates = collect_candidates(cfg, module)
+    zero_fill: list[int] = []
+    same_name: list[int] = []
+    unknown_architecture: list[str] = []
+    candidates = collect_candidates(
+        cfg,
+        module,
+        zero_fill=zero_fill,
+        same_name=same_name,
+        include_unknown_architecture=include_unknown_architecture,
+        unknown_architecture=unknown_architecture,
+    )
+    skipped_zero_fill = len(set(zero_fill))
+    skipped_same_name = len(set(same_name))
     try:
         existing = _existing_vas(cfg)
     except Exception as exc:
@@ -820,6 +1055,7 @@ def main(
         )
 
     fresh = [c for c in candidates if c.va not in existing]
+    to_write = sum(c.writable for c in fresh)
 
     # `--json` changes only the output ENCODING: it must still write.
     written = 0
@@ -832,40 +1068,57 @@ def main(
                 "sigs_written": sigs_written,
                 "identified": len(candidates),
                 "already_annotated": len(candidates) - len(fresh),
-                "to_write": len(fresh),
+                "to_write": to_write,
                 "written": written,
-                "candidates": [
-                    {
-                        "va": f"0x{c.va:08x}",
-                        "name": c.name,
-                        "module": c.module,
-                        "kind": c.kind,
-                        "confidence": round(c.confidence, 2),
-                    }
-                    for c in candidates
-                ],
+                "skipped_zero_fill": skipped_zero_fill,
+                "skipped_same_name_overlap": skipped_same_name,
+                "skipped_unknown_architecture": len(unknown_architecture),
+                "candidates": [c.as_dict() for c in candidates],
             }
         )
         return
 
+    if skipped_zero_fill:
+        console.print(f"[dim]Skipped {skipped_zero_fill} FLIRT matches on zero fill[/dim]")
+    if unknown_architecture:
+        console.print(
+            f"[dim]Left out {len(unknown_architecture)} signature file(s) whose architecture "
+            "the index does not state; --with-unknown-arch loads them[/dim]"
+        )
+    if skipped_same_name:
+        console.print(
+            f"[dim]Skipped {skipped_same_name} FLIRT matches of a name matched just before[/dim]"
+        )
     if dry_run:
         console.print(f"[bold]Identified:[/bold] {len(candidates)} library functions")
         console.print(
-            f"[dim]{len(candidates) - len(fresh)} already annotated, {len(fresh)} to write[/dim]"
+            f"[dim]{len(candidates) - len(fresh)} already annotated, {to_write} to write[/dim]"
         )
         if build_sigs:
             console.print(f"[dim]sigs_written: {sigs_written}[/dim]")
         for c in fresh:
+            if not c.writable:
+                continue
             console.print(
                 f"  [dim]0x{c.va:08x}[/dim] {c.name} ({c.module}, {c.kind}, "
                 f"conf {c.confidence:.2f})"
             )
-        return
-
-    console.print(
-        f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
-        f"({len(candidates)} identified, {len(candidates) - written} already annotated)."
-    )
+    else:
+        console.print(
+            f"[green]Wrote {written} library entr{'y' if written == 1 else 'ies'}[/green] "
+            f"({len(candidates)} identified, {len(candidates) - len(fresh)} already annotated)."
+        )
+    for c in candidates:
+        marked = (
+            f" (architecture not stated: {untrusted_ident(c.signature_file)})"
+            if c.signature_file
+            else ""
+        )
+        if c.names:
+            names = ", ".join(untrusted_ident(name) for name in c.names)
+            console.print(f"  [dim]0x{c.va:08x}[/dim] candidates: {names}{marked}")
+        elif marked:
+            console.print(f"  [dim]0x{c.va:08x}[/dim] {untrusted_ident(c.name)}{marked}")
 
 
 def main_entry() -> None:
