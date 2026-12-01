@@ -16,6 +16,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from hash_seeds import outputs_under_hash_seeds
 from source_util import SourceFixture, write_source
 from tree_snapshot import snapshot as _snapshot
 
@@ -1597,3 +1598,26 @@ class TestReviewedReferenceOwnership:
             assert "ProcessActiveContexts" in _text(root, "GOLDTL.citizen.c")
             assert header.read_text() == "void cm_ExCreateCitizen(void);\n"
             assert _text(root, "command.c") == _COMMAND_C
+
+
+def test_plan_input_hashes_come_in_one_order_in_every_process(tmp_path: Path) -> None:
+    """A rename plan's input_hashes listed the context inputs in a set's order, which differs per process."""
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from cli_json import cli_payload\n"
+        "from click.testing import CliRunner\n"
+        "from test_rename_targets import _project, _umbrella\n"
+        "base = Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED']\n"
+        "base.mkdir()\n"
+        "root = _project(base)\n"
+        "os.chdir(root)\n"
+        "args = ['source', 'rename', 'GOLDTL.0x00401100', 'gm_RenamedClientOnly',\n"
+        "        '--shared-definition', '--json', '--dry-run']\n"
+        "payload = cli_payload(CliRunner().invoke(_umbrella(), args))\n"
+        "print([Path(p).resolve().relative_to(root.resolve()).as_posix()\n"
+        "       for p in payload['input_hashes']])\n"
+    )
+    outputs = outputs_under_hash_seeds(script, str(tmp_path))
+    assert "rebrew-functions.toml" in outputs[0]
+    assert set(outputs) == {outputs[0]}

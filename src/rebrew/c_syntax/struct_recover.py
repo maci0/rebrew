@@ -542,7 +542,7 @@ def parse_decomp_for_structs(
             return
         # Var-less access (e.g. after a cast) — attribute to every named
         # base type known in this function (best approximation).
-        for base in bases_with_pointers:
+        for base in sorted(bases_with_pointers):
             _bump(named, base, offset, width)
 
     # Track subscript_expression nodes already consumed by ``*(T *)&var[idx]``

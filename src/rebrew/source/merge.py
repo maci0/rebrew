@@ -1773,7 +1773,7 @@ def _merge_definitions(
 
                 if not shadow_unchanged(shadows) or not unresolved_still_missing(probes):
                     raise ValueError("include resolution changed during merge")
-                for path in [*watched, cfg.root / "rebrew-project.toml"]:
+                for path in [*sorted(watched), cfg.root / "rebrew-project.toml"]:
                     absolute = path.absolute()
                     if path_identity_digest(path) != transaction_inputs.get(
                         "path-identity:" + str(absolute)

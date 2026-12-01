@@ -6,6 +6,7 @@ lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
+from hash_seeds import outputs_under_hash_seeds
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from source_util import write_source
@@ -893,3 +894,21 @@ def test_struct_evidence_work_is_bounded_by_candidate_expressions(
     result = parse_decomp_for_structs(source)
     assert result.named["Widget"].offsets == {8: {4: 1}}
     assert len(selected) == 1 and 0 < selected[0] <= 8
+
+
+def test_named_types_of_a_var_less_access_come_in_one_order_in_every_process() -> None:
+    """A var-less access counts toward every named base type, which were iterated as a set."""
+    types = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"]
+    decls = "".join(f"  {name} *v{i};\n" for i, name in enumerate(types))
+    text = (
+        f"void f(void *p, void *x)\n{{\n{decls}"
+        "  ((int *)0)->field_8 = 1;\n  (*(Alpha **)p)->field_4 = 2;\n}\n"
+    )
+    script = (
+        "import sys\n"
+        "from rebrew.c_syntax.struct_recover import parse_decomp_for_structs\n"
+        "print(list(parse_decomp_for_structs(sys.stdin.read()).named))\n"
+    )
+    outputs = outputs_under_hash_seeds(script, text)
+    assert outputs[0] == repr(sorted(types)) + "\n"
+    assert set(outputs) == {outputs[0]}

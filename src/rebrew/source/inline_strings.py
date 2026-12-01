@@ -888,7 +888,7 @@ def inline_raw_addresses(
         wanted.update(va for _, _, va in sites)
     # Count both raw numbers and named placeholders in source and headers.
     uses: dict[int, int] = dict.fromkeys(wanted, 0)
-    for path in source_paths:
+    for path in sorted(source_paths):
         raw = path.read_bytes()
         if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
             raise ValueError(f"source changed during review: {path}")

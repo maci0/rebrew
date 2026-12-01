@@ -1411,7 +1411,7 @@ def _rename_context_inputs(
             paths.add(Path(binary))
         if include_inventories:
             paths.add(inventory_path_for(target.reversed_dir, target))
-    return {str(p.resolve()): input_digest(p) for p in paths}
+    return {str(p.resolve()): input_digest(p) for p in sorted(paths)}
 
 
 def _rename_source_inputs(project: _Project, plan: RenamePlan) -> dict[str, str]:
