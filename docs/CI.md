@@ -85,13 +85,14 @@ sibling clone and drift check. It reports drift for manual review.
 Branch protection on `main` must require every job in `ci.yml`; a rule that
 lists a subset leaves the rest advisory. GitHub names the checks after the job
 id, with the `test` matrix expanded per entry, so the required contexts are
-`lint`, `test (3.15.2)`, `pre-commit`, `package`, and
-`cli-contract`.
+`lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos-latest)`,
+`platforms (windows-latest)`, `pre-commit`, `package`, and `cli-contract`.
 
 | Job | Gate |
 |-----|------|
 | `lint` | ruff, ruff format, mypy, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
+| `platforms` | on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op and a supervised op, or refuses that op with 501 `supervision-unavailable` on a host that cannot supervise (`tests/test_platforms.py`) |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |
 | `cli-contract` | the public `--help` surfaces |

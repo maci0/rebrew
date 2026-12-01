@@ -7476,7 +7476,7 @@ ceilings, and the worker kills the child at the deadline. A child that meets a
 ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
 named; the same input meets it again, so it is not retryable. A compiling
 op's `resource-limit` carries `remote_compile` and counts every recompile call in flight at the kill as unsettled. Supervised ops
-need a POSIX worker and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and refuses to start when it compiles locally (`REBREW_RECOMPILE_URL` unset or empty) under a compiling ceiling below the 3.5 GiB of address space a local wine toolchain needs, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
+need a POSIX worker (on a host without `resource` limits or the `forkserver` start method, Windows, each answers 501 `supervision-unavailable` and the other ops are served) and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and refuses to start when it compiles locally (`REBREW_RECOMPILE_URL` unset or empty) under a compiling ceiling below the 3.5 GiB of address space a local wine toolchain needs, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
 stops; their `timeout_seconds` is how long to wait for them.
 
 | Ops | `timeout_seconds` | `interruptible` |

@@ -184,6 +184,37 @@ jobs:
         if: matrix.python-version == '3.15.2'
         run: make idempotency-check
 
+  # Every platform a rebrew worker is installed on (Recoverage's Windows users
+  # run `recoverage ops serve`, which imports rebrew's op registry): every module
+  # imports, and `rebrew ops serve` starts and answers. The test job runs Linux
+  # only, so 6.97.0 shipped an op registry that did not import on Windows.
+  platforms:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv and the sibling resembl checkout
+        uses: ./.github/actions/uv-env
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install dependencies
+        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
+        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
+        # checked on each attempt, so a wrong artifact still fails both.
+        run: uv sync --locked || uv sync --locked
+      - name: Run the platform tests
+        # Spelled out rather than `make`: the Windows runner has no make.
+        env:
+          PYTHONHASHSEED: "0"
+        run: uv run --locked python -m pytest tests/test_platforms.py -v -p no:xdist
+
   # Pre-commit hook parity: run the repo's own hook set (file hygiene,
   # import-cycle and skills checks) against a clean checkout. The ruff and mypy
   # hooks are skipped because the lint job runs the same commands, and the

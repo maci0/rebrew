@@ -4,8 +4,14 @@
 
 - The Guild workflow commands from the 6.97.1 maintenance release are available on this release line.
 
+### Changed
+
+- **Breaking:** a supervised op on a host that cannot give its child the ceilings (no `resource` module or no `forkserver` start method: Windows) answers 501 `supervision-unavailable` (`ops.core.SUPERVISION_UNAVAILABLE`, `supervise.SUPERVISION_UNAVAILABLE_DETAIL`), declared for every supervised op in the dispatch schema; it never runs there without its ceilings. `rebrew.ops.supervise.supervision_available()` says which a host is; `ops.OP_PROBLEMS` (`ops.core.OP_PROBLEMS`) lists the code for each supervised op. Clients must use the regenerated `DISPATCH_SCHEMA_SHA256`.
+- CI runs a `platforms` job on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op (`tests/test_platforms.py`). The test job ran Linux only, so 6.97.0 shipped an op registry that did not import on Windows.
+
 ### Fixed
 
+- `rebrew.ops` imports, and `rebrew ops serve` starts, on Windows again. Since RFC 001 stage (a) the supervisor imported `resource` at module load, which Windows lacks, so importing the op registry failed there (`recoverage ops serve` could not start); 6.97.0 and 6.98.0 shipped it. `resource` is imported where a child sets its limits, and a host without supervision serves every other op. (D-engines8-048)
 - Answers no longer depend on the order Python iterates a set in, which differs between processes: `find_c_function_definitions` lists names that start on one line by position, then name; `rebrew types recover`'s evidence lists the named types of a var-less access sorted; `rebrew source rename`'s `input_hashes`, `rebrew source organize review`'s unbound-definition rows, and the contract scan's unknown-compiler rows and include contexts come in path or name order; a merge whose include inputs changed, and `rebrew source inline-strings --raw-addresses` when a source or header changed during review, name the first in path order. A census of the iteration of sets in `c_syntax/`, `source/`, `library/` and the 6.97.1 Guild tooling found these eight; each other use is order-free (membership, a sorted or hashed result, or a single element). Two processes under different `PYTHONHASHSEED` values gave different orders before; on 16,214 real C sources the scans now give the same bytes under two seeds. (D-engines8-047)
 
 ### Performance

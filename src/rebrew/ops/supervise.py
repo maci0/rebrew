@@ -34,7 +34,6 @@ import functools
 import logging
 import multiprocessing
 import os
-import resource
 import select
 import shutil
 import signal
@@ -44,6 +43,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, override
+lazy import resource
 lazy from collections.abc import Callable, Mapping
 
 from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
@@ -55,6 +55,7 @@ from rebrew.ops.core import (
     PROGRESS_VAR,
     RESOURCE_LIMIT,
     SCRATCH_DIR,
+    SUPERVISION_UNAVAILABLE,
     Cancellation,
     OpsError,
     check_cancelled,
@@ -247,6 +248,25 @@ def check_local_compile_ceiling() -> None:
         )
 
 
+#: The refusal of a supervised op on a host that cannot supervise it.
+SUPERVISION_UNAVAILABLE_DETAIL = (
+    "this op runs in a supervised child under CPU and address-space ceilings, which "
+    "need a POSIX host (resource limits and the forkserver start method); this "
+    "worker does not run it"
+)
+
+
+@functools.cache
+def supervision_available() -> bool:
+    """Whether this host can give a supervised child its ceilings: ``resource`` limits
+    and the ``forkserver`` start method, which Windows lacks."""
+    import importlib.util
+
+    return importlib.util.find_spec("resource") is not None and (
+        "forkserver" in multiprocessing.get_all_start_methods()
+    )
+
+
 def start() -> None:
     """Start this process's fork server with :data:`PRELOAD`, or confirm the running one has it.
 
@@ -255,8 +275,11 @@ def start() -> None:
     there.  ``rebrew ops serve`` calls this at startup and refuses to
     start without it; every supervised call calls it too.  Raises :class:`OpsError`
     (500 ``engine-error``) when the server runs without the preload; the answer is
-    probed and logged once per process.
+    probed and logged once per process.  A host that cannot supervise
+    (:func:`supervision_available`) starts no server; its supervised ops refuse.
     """
+    if not supervision_available():
+        return
     if not _server_has_preload():
         raise OpsError(FORK_SERVER_WITHOUT_PRELOAD)
 
@@ -327,8 +350,12 @@ def run_supervised(
     (:func:`~rebrew.compiler.compile.current_remote_compiles`).  Once the child has
     ended without an answer, every process of the call is stopped
     (:func:`_stop_call_processes`) before the call's directory is removed and the
-    ledger read, so no recompile call is made after the totals are taken.
+    ledger read, so no recompile call is made after the totals are taken.  A host
+    that cannot supervise answers 501 ``supervision-unavailable``: no op that parses
+    tenant data runs there without its ceilings.
     """
+    if not supervision_available():
+        raise OpsError(SUPERVISION_UNAVAILABLE_DETAIL, code=SUPERVISION_UNAVAILABLE, status=501)
     start()
     scratch = None if config.workspace is None else config.workspace / SCRATCH_DIR
     if scratch is not None:

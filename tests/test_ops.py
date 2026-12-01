@@ -718,7 +718,7 @@ class TestContract:
         refusal call in a function the handler calls, transitively.  A code taken from
         :data:`rebrew.ops.FINAL_RECOMPILE_REFUSALS` counts each code that table holds."""
         from rebrew import ops
-        from rebrew.ops.core import RESOURCE_LIMIT
+        from rebrew.ops.core import RESOURCE_LIMIT, SUPERVISION_UNAVAILABLE
 
         sites = _refusal_sites(
             "ops/__init__",
@@ -744,7 +744,7 @@ class TestContract:
                 codes |= {code for _where, code, _status in definition.refusals if code}
                 # The supervisor refuses a call that meets its ceilings.
                 if "run_supervised" in definition.calls:
-                    codes.add(RESOURCE_LIMIT)
+                    codes |= {RESOURCE_LIMIT, SUPERVISION_UNAVAILABLE}
                 if "FINAL_RECOMPILE_REFUSALS" in definition.names:
                     codes |= table
                 todo.extend(definition.calls)
@@ -753,9 +753,10 @@ class TestContract:
         wrong = {}
         for name, op in ops.OPS.items():
             other = reached(op.run.__name__) - ops.DISPATCH_PROBLEMS
-            # The supervisor, not the handler, refuses a call that meets its op's ceilings.
+            # The supervisor, not the handler, refuses a call that meets its op's ceilings,
+            # or one on a host that cannot supervise.
             if op.ceilings is not None:
-                other.add(RESOURCE_LIMIT)
+                other |= {RESOURCE_LIMIT, SUPERVISION_UNAVAILABLE}
             if other != ops.OP_PROBLEMS.get(name, frozenset()):
                 wrong[name] = sorted(other)
         assert wrong == {}
@@ -3465,6 +3466,26 @@ class TestReconstructionOps:
         assert json.loads(result.stdout) == [[500, refusal], [500, refusal]]
         # The supervisor probes and logs the reason once; each refused call is logged as any 500 is.
         assert result.stderr.splitlines().count(FORK_SERVER_WITHOUT_PRELOAD) == 1, result.stderr
+
+    def test_a_host_that_cannot_supervise_refuses_the_supervised_ops(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No op that parses tenant data runs without its ceilings: on a host without
+        resource limits or the forkserver start method (Windows) a supervised op answers
+        the typed refusal, and an op that needs no supervision still answers."""
+        from rebrew.ops import supervise
+
+        monkeypatch.setattr(supervise, "supervision_available", lambda: False)
+        config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+        body = b'{"source": "int f(void) { return 0; }\\n", "renames": [{"old": "f", "new": "g"}]}'
+        refusal = _refusal(config, "rebrew.rename_identifier", body)
+        assert (refusal["status"], refusal["error"], refusal["detail"]) == (
+            501,
+            "supervision-unavailable",
+            supervise.SUPERVISION_UNAVAILABLE_DETAIL,
+        )
+        status, reply = dispatch(config, "rebrew.release", b"{}")
+        assert status == 200, reply
 
     def test_a_pod_out_of_memory_kills_a_child_before_the_worker(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -249,6 +249,11 @@
         422
       ]
     },
+    "supervision-unavailable": {
+      "status": [
+        501
+      ]
+    },
     "toolchain-rejected": {
       "status": [
         422
@@ -1398,6 +1403,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -2592,6 +2602,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -3978,6 +3993,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -7019,6 +7039,11 @@
             422
           ]
         },
+        "supervision-unavailable": {
+          "status": [
+            501
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -7643,6 +7668,11 @@
             422
           ]
         },
+        "supervision-unavailable": {
+          "status": [
+            501
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -8235,6 +8265,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -11175,6 +11210,11 @@
             422
           ]
         },
+        "supervision-unavailable": {
+          "status": [
+            501
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -11488,6 +11528,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -12083,6 +12128,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -13557,6 +13607,11 @@
             422
           ]
         },
+        "supervision-unavailable": {
+          "status": [
+            501
+          ]
+        },
         "toolchain-rejected": {
           "status": [
             422
@@ -14345,6 +14400,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
@@ -15255,6 +15315,11 @@
         "resource-limit": {
           "status": [
             422
+          ]
+        },
+        "supervision-unavailable": {
+          "status": [
+            501
           ]
         },
         "toolchain-rejected": {
