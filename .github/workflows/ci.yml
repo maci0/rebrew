@@ -201,10 +201,8 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install dependencies
-        # One retry, two attempts in all: run 46510346097 got a non-zip body (an XML
-        # error page) for a hash-pinned wheel's release URL. The lock's hashes are
-        # checked on each attempt, so a wrong artifact still fails both.
-        run: uv sync --locked || uv sync --locked
+        shell: bash
+        run: bash tools/ci_uv_sync.sh --locked
       - name: Run the platform tests
         # Spelled out rather than `make`: the Windows runner has no make.
         env:
