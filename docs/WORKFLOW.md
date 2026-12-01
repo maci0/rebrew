@@ -255,6 +255,33 @@ Keep one C definition under the shared source directory and bind each target
 to it at its own VA. Targets can use different preprocessor defines and
 compiler flags. See the [shared-source example](CONFIG.md#shared-source-across-targets).
 
+### Review source rewrites and build artifacts
+
+For 32-bit x86 code addresses and import calls, preview with
+`rebrew source symbolize FILE --kind code --dry-run` or select
+`--kind imports`. The selected target needs a raw link and map. The
+command uses missing relocations and compiler-visible declarations.
+For raw string casts, preview with
+`rebrew source inline-strings --raw-addresses --files FILE --json` and
+apply with the returned digest. Audit the edited translation unit against its
+baseline with `rebrew source check-symbol-rewrites --base HEAD --file FILE`,
+then remeasure each affected target.
+
+Use `rebrew source import-related --from TARGET --pair-evidence` to
+review candidate twins before importing. Reviewed `--pair-anchors` CSVs use
+`source_va,destination_va` columns. Use `rebrew binary preview-extents` for
+extent differences backed by stored byte verdicts. Review item boundaries
+before preparing a digest-guarded `rebrew binary repair-extents` edit.
+
+Compare COFF objects with `rebrew build compare-objects OLD NEW`, inspect
+MSVC map providers with `rebrew build link-providers MAP`, and use
+`rebrew build wine-load DLL Init Exit` to check exports on a trusted DLL.
+Wine runs DLL initialization. For a portable progress graphic, feed
+`rebrew status --all-targets --json` into
+`rebrew coverage progress-svg --mode summary`. Select `map` for the
+function map or `data` for data verification. Map mode reads live project
+inventory along with the status snapshot.
+
 ## File Naming Conventions
 
 After `intake`, generated stubs use `fcn_<VA>.c`. For `skeleton`, use the

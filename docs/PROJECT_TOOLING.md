@@ -28,9 +28,31 @@ acceptance checks stay with their projects. Reusable operations belong here.
 | Force native import ordering | Guild `scripts/gen_import_includes.py` | Retained local load-order recipe; public import API exposes hint/name RVA (released since v5.4.0); caller patch proven byte-identical |
 | Emit exact BSS layout | Guild `scripts/gen_bss_layout.py` | Audit against existing data/header/layout tools; preserve game/CRT allocation ownership |
 | Read native link/archive timestamps | Guild `scripts/native_timestamps.py` | CMake consumes `binary pe` JSON; independent configure passes; old parser retired |
-| Gate and summarize project objectives | Guild `gate.sh`, `verify_objective.py`, `update_state_table.py`, `wine_load_check.sh` | Retain independent acceptance and project-specific orchestration |
+| Gate and summarize project objectives | Guild `gate.sh`, `verify_objective.py`, `update_state_table.py` | Retain independent acceptance and project-specific orchestration |
 | Bind installed packages and checkout paths | Editable installs and legacy tool links in all projects | Verified canonical editable origins; installed canonical Recoverage+Rebrew; repaired Docker settings and removed 23 obsolete links across 44 projects |
 | Keep workflow guidance current | AGENTS template, packaged skills, generated project copies | Updated packaged source/template and regenerated all 46 projects; every scaffold check passes with local rules preserved |
+
+## Guild tooling shipped in 6.97.1
+
+Guild adopted the published wheel, switched its gate and documentation to
+the commands below, and removed 13 scripts.
+
+| Previous scripts | Rebrew commands |
+| --- | --- |
+| `check_symbol_rewrites.py` | [`source check-symbol-rewrites`](CLI.md#rebrew-source-check-symbol-rewrites) |
+| `name_code_addresses.py`, `name_import_calls.py` | [`source symbolize`](CLI.md#rebrew-source-symbolize) with `--kind code` or `--kind imports` |
+| `inline_raw_strings.py` | [`source inline-strings --raw-addresses`](CLI.md#rebrew-source-inline-strings) |
+| `de_callee_pairs.py`, `de_gap_align.py`, `de_lookalike_pairs.py` | [`source import-related --pair-evidence`](CLI.md#rebrew-source-import-related) |
+| `de_inventory_plan.py`, `de_inventory_apply.py` | [`binary preview-extents`](CLI.md#rebrew-binary-preview-extents) followed by reviewed [`binary repair-extents`](CLI.md#rebrew-binary-repair-extents) |
+| `de_compare_objects.py` | [`build compare-objects`](CLI.md#rebrew-build-compare-objects) |
+| `stubs/linked_manifest.py` | [`build link-providers`](CLI.md#rebrew-build-link-providers) |
+| `wine_load_check.sh` | [`build wine-load`](CLI.md#rebrew-build-wine-load) |
+| `progress_svg.py` | [`coverage progress-svg`](CLI.md#rebrew-coverage-progress-svg) |
+
+Both Guild clients linked with the published wheel. The server gate matched
+316 functions and 652 data comparisons, the raw DLL was byte-identical, and
+Wine resolved both required exports. All five targets passed lint without
+warnings. [Guild migration](https://github.com/maci0/guild-rebrew/commit/40d4acde9f2ab6f96371df81e4ede01386c4caa6)
 
 ## Existing Guild proposals
 

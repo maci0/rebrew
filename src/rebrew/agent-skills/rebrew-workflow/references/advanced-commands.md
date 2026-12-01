@@ -70,6 +70,23 @@ and SHA-256 document provenance; the command verifies the unpacked file pins.
 
 ## Artifact previews and machine output
 
+- For 32-bit x86 function addresses and import calls, preview
+  `rebrew source symbolize FILE --kind code --dry-run` or use
+  `--kind imports`. Use `rebrew source inline-strings --raw-addresses --files FILE --json`
+  for raw string pointers and apply with the returned `--expected-digest`.
+  Run `rebrew source check-symbol-rewrites --base HEAD --file FILE --json`
+  after source edits. It compiles the baseline and current file and reports
+  unvalidated evidence for review. Measure byte verdicts separately.
+- `rebrew source import-related --from TARGET --pair-evidence` gives caller and
+  link-order candidates without importing. A reviewed `--pair-anchors` CSV
+  uses `source_va,destination_va` columns. `rebrew binary preview-extents`
+  reviews stored byte verdicts against the selected inventory. Apply reviewed
+  extent edits separately through `rebrew binary repair-extents`.
+- `rebrew build compare-objects OLD NEW` compares link-relevant COFF
+  contents. `rebrew build link-providers MAP` resolves map providers and
+  counts scaffold objects supplied with `--scaffold-object`.
+  `rebrew build wine-load DLL Init Exit` resolves exports on a trusted DLL
+  without calling them. Wine runs DLL initialization.
 - `binary functions [BINARY]` uses the configured target when the path is omitted;
   an explicit binary takes precedence and works outside a project. PDB operations
   still take the binary beside the PDB.

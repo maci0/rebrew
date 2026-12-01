@@ -20,7 +20,11 @@ and user-overridden skills.
 | Rename, bind or reorganize source identities | `rebrew source rename`, `rebrew source merge`, `rebrew source split`, `rebrew library bind-source`; CLI writers preserve identity and provenance |
 | Data rows, canonical declarations and extents | `rebrew data list`, `rebrew data set`, `rebrew types bind`; read the data-analysis ownership reference before emitting storage |
 | Bare address operands or missing fixups | `rebrew source symbolize --dry-run`, `rebrew binary relocs --json` |
+| Review new external symbol uses and raw string casts | `rebrew source check-symbol-rewrites`, `rebrew source inline-strings --raw-addresses` |
+| Review related-target pairs and inventory extents | `rebrew source import-related --pair-evidence`, `rebrew binary preview-extents` |
 | Source ordering, linked placement and TU data | `rebrew build order-sources`, `rebrew build link-order`, `rebrew build check-text-placement`, `rebrew build check-data-placement`, `rebrew build check-tu-data` |
+| Compare build objects, inspect providers or load a DLL | `rebrew build compare-objects`, `rebrew build link-providers`, `rebrew build wine-load` |
+| Render status as an SVG | `rebrew coverage progress-svg` |
 | Matched source, bound operands, raw whole file | `rebrew test`, `rebrew verify`, `rebrew build round-trip --dry-run`, `rebrew verify --whole-binary --built PATH` |
 
 Use `--target NAME` where supported for a non-default target; binary-independent

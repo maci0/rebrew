@@ -75,6 +75,8 @@ Use `--all-targets` when an absent binding should itself be an error.
 ## Coverage / interchange
 
 ```bash
+rebrew status --all-targets --json > status.json
+rebrew coverage progress-svg status.json --mode summary --output progress.svg
 rebrew coverage export --output snapshots/                          # optional portable snapshots for offline use
 rebrew export symbols --output symbol_addrs.csv
 rebrew export context --output ctx.c
@@ -82,6 +84,10 @@ rebrew coverage report --decomp-dev report.json
 rebrew export decompme <file>.c --dry-run     # payload summary, no upload
 rebrew export decompme <file>.c                # uploads the function + context to decomp.me; prints claim URL
 ```
+
+Use `--mode map` for an address-ordered function map or `--mode data` for
+stored data verification. Map mode also reads live inventory. Use `--date`
+to give a saved snapshot a repeatable label.
 
 `decompme` sends the function body, its context, and the target object bytes to a
 third-party site. Run it only when the user asks for a decomp.me scratch, and
