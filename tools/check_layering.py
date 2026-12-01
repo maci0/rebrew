@@ -108,6 +108,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.import_table",
             "formats.lzexe",
             "formats.ne_analysis",
+            "formats.win16_res",
             "formats.ne_loader",
             "formats.pdb",
             "formats.pe_headers",

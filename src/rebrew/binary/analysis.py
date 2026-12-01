@@ -570,6 +570,21 @@ def scan_references(
                 for kind, from_va, to_va in held.references(info)
                 if target_va is None or to_va == target_va
             )
+    if info.format == "ne":
+        from rebrew.formats.ne_analysis import NeImage, internal_far_calls
+
+        selected = {info.sections[name].va for name in names if name in info.sections}
+        for (segment, site), (callee, offset) in internal_far_calls(
+            NeImage.from_bytes(info.path, info.data)
+        ).items():
+            base = (segment - 1) << 16
+            destination = ((callee - 1) << 16) | offset
+            if (
+                base in selected
+                and (target_va is None or target_va == destination)
+                and _inside_ranges(starts, ends, destination)
+            ):
+                xrefs.append(Xref(kind="call", from_va=base + site, to_va=destination))
     xrefs.sort(key=lambda x: (x.from_va, x.to_va))
     return xrefs
 

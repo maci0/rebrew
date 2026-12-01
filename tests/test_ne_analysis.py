@@ -1,5 +1,6 @@
 """NE comparison distinctions and bounded relocation records."""
 
+import json
 import struct
 lazy from pathlib import Path
 
@@ -98,3 +99,35 @@ class TestNeComparison:
             NeImage(path)
         path.write_bytes(make_ne(segments=[(bytes(16), 8)]))
         assert NeImage(path).seg_bytes(0) == bytes(16)
+
+
+def test_range_reports_moved_content_and_counts_each_covered_byte_once(tmp_path: Path) -> None:
+    original, rebuilt = tmp_path / "original.exe", tmp_path / "rebuilt.exe"
+    original.write_bytes(make_ne(segments=[(b"abcdefXYZ", 0)]))
+    rebuilt.write_bytes(make_ne(segments=[(b"cdefQabc", 0)]))
+    result = compare_images(original, rebuilt, 3, ranges=[(1, 0, 6), (1, 2, 4), (1, 6, 2)])
+    first, second, short = result["regions"]
+    assert (first["windows"], first["matched"], first["covered"], first["runs"]) == (4, 3, 6, 2)
+    assert first["verbatim_at"] is None
+    assert second["verbatim_at"] == rebuilt.read_bytes().find(b"cdef")
+    assert short["windows"] == 0
+    from rebrew.app.main import app
+
+    args = [
+        "binary",
+        "ne-compare",
+        str(rebuilt),
+        "--original",
+        str(original),
+        "--window",
+        "3",
+        "--json",
+    ]
+    result = CliRunner().invoke(app, [*args, "--range", "1:0x0:6", "--range", "1:2:4"])
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["regions"] == [first, second]
+    result = CliRunner().invoke(app, [*args, "--range", "0:0:6"])
+    assert result.exit_code == 2, result.output
+    assert "existing one-based segment" in result.stderr
+    with pytest.raises(ValueError, match="exceeds plain stored"):
+        compare_images(original, rebuilt, 3, ranges=[(1, 7, 3)])

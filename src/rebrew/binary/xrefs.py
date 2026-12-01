@@ -94,6 +94,12 @@ def _insn_text_by_va(info: BinaryInfo, wanted: set[int]) -> dict[int, str]:
         return {}
     text = info.sections.get(".text")
     if text is None:
+        if info.format == "ne":
+            return {
+                va: instruction_text(insns[0])
+                for va in wanted
+                if (insns := iter_instructions(info, va, 5))
+            }
         return {}
     last = max(wanted)
     out: dict[int, str] = {}
@@ -149,11 +155,21 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
 
     end = start + size
     # call reg site -> the import slot its register holds on every path.
+    references = scan_references(info)
     held = {
         ref.from_va: ref.to_va
-        for ref in scan_references(info)
+        for ref in references
         if ref.kind == "iat_call" and start <= ref.from_va < end
     }
+    far_calls = (
+        {
+            ref.from_va: ref.to_va
+            for ref in references
+            if ref.kind == "call" and start <= ref.from_va < end
+        }
+        if info.format == "ne"
+        else {}
+    )
     counts: Counter[str] = Counter()
     sites: dict[str, list[int]] = {}
 
@@ -162,6 +178,13 @@ def build_calls_from_payload(binary: Path, start: int, size: int) -> dict[str, A
         sites.setdefault(name, []).append(va)
 
     for ins in iter_instructions(info, start, size):
+        if ins.mnemonic == "lcall" and info.format == "ne":
+            destination = far_calls.get(ins.va)
+            record(
+                f"{destination:#x}" if destination is not None else f"unresolved:{ins.op_str}",
+                ins.va,
+            )
+            continue
         if ins.mnemonic != "call":
             continue
         op = ins.op_str.strip()

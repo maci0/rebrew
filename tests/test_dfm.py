@@ -144,3 +144,36 @@ class TestFormCommand:
         result = CliRunner().invoke(app, ["binary", "forms", str(path), "--json"])
         assert result.exit_code == 2, result.output
         assert len(cli_payload(result)["unsupported_candidates"]) == 1
+
+
+def test_pack_res_keeps_native_payload_and_leaves_input_intact(tmp_path: Path) -> None:
+    from rebrew.formats.dfm import parse_forms
+    from rebrew.formats.win16_res import encode_resource
+
+    stream = tmp_path / "form.dfm"
+    output = tmp_path / "forms.res"
+    data = _form()
+    stream.write_bytes(data)
+    form = parse_forms(data)[0][1]
+    runner = CliRunner()
+    result = runner.invoke(
+        app, ["binary", "forms", str(stream), "--pack-res", str(output), "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert (
+        output.read_bytes()
+        == b"\xff\x0a\0"
+        + form.cls.upper().encode()
+        + b"\0\x30\x10"
+        + len(data).to_bytes(4, "little")
+        + data
+    )
+    assert stream.read_bytes() == data
+    result = runner.invoke(
+        app, ["binary", "forms", str(stream), "--pack-res", str(stream), "--json"]
+    )
+    assert result.exit_code == 2
+    assert stream.read_bytes() == data
+    assert encode_resource(1, b"ICO", 3, 0x1010) == b"\xff\x03\0\xff\x01\0\x10\x10\x03\0\0\0ICO"
+    with pytest.raises(ValueError, match="resource name"):
+        encode_resource("a\0b", data)
