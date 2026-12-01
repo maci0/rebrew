@@ -276,7 +276,7 @@
     }
   },
   "memory": {
-    "description": "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + fork_server_rss_bytes + C x (1 + J) x P resident, P the largest peak_rss_bytes of the ops it serves: each call is one supervised child, which may run J commands. peak_rss_bytes is measured on the largest real inputs at hand; an op without it was not measured, and a process is never resident beyond its ceilings.address_space_bytes.",
+    "description": "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + fork_server_rss_bytes + C x (2 + J) x P resident, P the largest peak_rss_bytes of the ops it serves: each call is one supervised child, which runs at most one command at a time, whose J jobs may each start a local compiler. peak_rss_bytes is measured on the largest real inputs at hand; an op without it was not measured, and a process is never resident beyond its ceilings.address_space_bytes. Per op it is tighter: worker_rss_bytes + fork_server_rss_bytes + C x the largest F x peak_rss_bytes of the ops it serves, F = 1 + (1 if commands is one) + (with a local compile backend only: 0, 1 or J for local_compilers none, one or per_job). A worker that compiles remotely starts no compiler, so F is 1 or 2.",
     "fork_server_rss_bytes": 152043520,
     "worker_rss_bytes": 157286400
   },
@@ -1316,6 +1316,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -1421,6 +1422,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "one",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -2523,6 +2525,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -2613,6 +2616,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3927,6 +3931,7 @@
         "address_space_bytes": 2147483648,
         "cpu_seconds": 120
       },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -3997,6 +4002,7 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
       "peak_rss_bytes": 213909504,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6949,6 +6955,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -7034,6 +7041,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -7586,6 +7594,7 @@
         "address_space_bytes": 2147483648,
         "cpu_seconds": 600
       },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -7656,6 +7665,7 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
       "peak_rss_bytes": 1083179008,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -8158,6 +8168,7 @@
         "address_space_bytes": 2147483648,
         "cpu_seconds": 600
       },
+      "commands": "none",
       "errors": {
         "analysis-capture-failed": {
           "status": [
@@ -8248,6 +8259,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "none",
       "peak_rss_bytes": 177209344,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11104,6 +11116,7 @@
         "address_space_bytes": 2147483648,
         "cpu_seconds": 600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -11184,6 +11197,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "none",
       "peak_rss_bytes": 658505728,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11427,6 +11441,7 @@
         "address_space_bytes": 1073741824,
         "cpu_seconds": 60
       },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -11497,6 +11512,7 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
       "peak_rss_bytes": 126877696,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -11990,6 +12006,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -12090,6 +12107,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -13490,6 +13508,7 @@
         "address_space_bytes": 536870912,
         "cpu_seconds": 30
       },
+      "commands": "none",
       "errors": {
         "caller-gone": {
           "status": [
@@ -13560,6 +13579,7 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "none",
       "peak_rss_bytes": 156237824,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -14243,6 +14263,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -14348,6 +14369,7 @@
         }
       },
       "interruptible": false,
+      "local_compilers": "one",
       "peak_rss_bytes": 143654912,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -15166,6 +15188,7 @@
         "address_space_bytes": 8589934592,
         "cpu_seconds": 3600
       },
+      "commands": "one",
       "errors": {
         "caller-gone": {
           "status": [
@@ -15256,6 +15279,7 @@
         }
       },
       "interruptible": true,
+      "local_compilers": "per_job",
       "peak_rss_bytes": 136314880,
       "request": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

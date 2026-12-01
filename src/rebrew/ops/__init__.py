@@ -936,6 +936,8 @@ from rebrew.ops.supervise import (
     RENAME_CEILINGS,
     SKELETON_CEILINGS,
     Ceilings,
+    Commands,
+    LocalCompilers,
 )
 from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
@@ -971,6 +973,9 @@ class Op:
     the worker kills at the deadline and the kernel stops at its CPU and
     address-space ceilings.  Any other op works in the worker process, which
     nothing stops: ``timeout_seconds`` is how long a caller waits for it.
+    ``commands`` and ``local_compilers`` are the processes one call runs beside
+    its child (:data:`Commands`, :data:`LocalCompilers`); a test holds them to the
+    handler's code.
     """
 
     request: type
@@ -978,6 +983,8 @@ class Op:
     timeout_seconds: int
     interruptible: bool = False
     ceilings: Ceilings | None = None
+    commands: Commands = "none"
+    local_compilers: LocalCompilers = "none"
 
 
 #: Every op of the backend's rebrew contract, by wire name.
@@ -1045,9 +1052,15 @@ OPS: dict[str, Op] = {
         COMMAND_TIMEOUT_SECONDS,
         interruptible=True,
         ceilings=FLIRT_CEILINGS,
+        commands="one",
     ),
     "rebrew.verify_function": Op(
-        VerifyRequest, verify_function, IN_PROCESS_TIMEOUT_SECONDS, ceilings=COMPILE_CEILINGS
+        VerifyRequest,
+        verify_function,
+        IN_PROCESS_TIMEOUT_SECONDS,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="one",
     ),
     "rebrew.apply_candidate": Op(
         ApplyCandidateRequest,
@@ -1055,6 +1068,8 @@ OPS: dict[str, Op] = {
         COMMAND_TIMEOUT_SECONDS,
         interruptible=True,
         ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="one",
     ),
     "rebrew.verify_target": Op(
         VerifyTargetRequest,
@@ -1062,9 +1077,17 @@ OPS: dict[str, Op] = {
         SEARCH_TIMEOUT_SECONDS,
         interruptible=True,
         ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
     "rebrew.build": Op(
-        BuildRequest, build, SEARCH_TIMEOUT_SECONDS, interruptible=True, ceilings=COMPILE_CEILINGS
+        BuildRequest,
+        build,
+        SEARCH_TIMEOUT_SECONDS,
+        interruptible=True,
+        ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
     "rebrew.skeleton": Op(
         SkeletonRequest, skeleton, IN_PROCESS_TIMEOUT_SECONDS, ceilings=SKELETON_CEILINGS
@@ -1078,6 +1101,8 @@ OPS: dict[str, Op] = {
         SEARCH_TIMEOUT_SECONDS,
         interruptible=True,
         ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
     "rebrew.data_list": Op(DataListRequest, data_list, COMMAND_TIMEOUT_SECONDS, interruptible=True),
     "rebrew.data_set": Op(DataSetRequest, data_set, COMMAND_TIMEOUT_SECONDS, interruptible=True),
@@ -1096,6 +1121,8 @@ OPS: dict[str, Op] = {
         SEARCH_TIMEOUT_SECONDS,
         interruptible=True,
         ceilings=COMPILE_CEILINGS,
+        commands="one",
+        local_compilers="per_job",
     ),
 }
 

@@ -43,7 +43,7 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, override
+from typing import TYPE_CHECKING, Any, Literal, override
 lazy from collections.abc import Callable, Mapping
 
 from rebrew.metadata.bindings import binding_conflicts, note_skipped_records
@@ -135,6 +135,17 @@ POLL_SECONDS = 0.5
 #: Seconds a child's own deadline comes before the worker's, and the worker waits
 #: after ``SIGTERM`` before ``SIGKILL``: time to stop a command the child started.
 CHILD_STOP_SECONDS = 2
+
+
+#: The rebrew commands one call of an op runs beside its child, one at a time
+#: (``run_rebrew``): ``none`` or ``one``.  A command's jobs are threads in it, not more
+#: commands.  Published per supervised op in the dispatch schema as ``commands``.
+type Commands = Literal["none", "one"]
+#: The compiler processes one call starts when the worker compiles locally (no
+#: ``REBREW_RECOMPILE_URL``): ``none``, ``one``, or ``per_job``, one for each of up to
+#: ``--max-jobs`` jobs.  A worker that compiles remotely starts none.  Published as
+#: ``local_compilers``.
+type LocalCompilers = Literal["none", "one", "per_job"]
 
 
 @dataclass(frozen=True)

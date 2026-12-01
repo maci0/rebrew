@@ -157,8 +157,12 @@ def render(text: str) -> str:
         entry = schema["ops"][op]
         entry.pop("ceilings", None)
         entry.pop("peak_rss_bytes", None)
+        entry.pop("commands", None)
+        entry.pop("local_compilers", None)
         ceilings = spec.ceilings or PARTLY_SUPERVISED.get(op)
         if ceilings is not None:
+            entry["commands"] = spec.commands
+            entry["local_compilers"] = spec.local_compilers
             entry["ceilings"] = {
                 "cpu_seconds": ceilings.cpu_seconds,
                 "address_space_bytes": ceilings.address_space_bytes,
@@ -168,11 +172,16 @@ def render(text: str) -> str:
     schema["memory"] = {
         "description": (
             "A worker at --concurrency C and --max-jobs J holds at most worker_rss_bytes + "
-            "fork_server_rss_bytes + C x (1 + J) x P resident, P the largest peak_rss_bytes of "
-            "the ops it serves: each call is one supervised child, which may run J commands. "
+            "fork_server_rss_bytes + C x (2 + J) x P resident, P the largest peak_rss_bytes of "
+            "the ops it serves: each call is one supervised child, which runs at most one "
+            "command at a time, whose J jobs may each start a local compiler. "
             "peak_rss_bytes is measured on the largest real inputs at hand; an op without it "
             "was not measured, and a process is never resident beyond its "
-            "ceilings.address_space_bytes."
+            "ceilings.address_space_bytes. Per op it is tighter: worker_rss_bytes + "
+            "fork_server_rss_bytes + C x the largest F x peak_rss_bytes of the ops it serves, "
+            "F = 1 + (1 if commands is one) + (with a local compile backend only: 0, 1 or J "
+            "for local_compilers none, one or per_job). A worker that compiles remotely starts "
+            "no compiler, so F is 1 or 2."
         ),
         "worker_rss_bytes": WORKER_RSS_BYTES,
         "fork_server_rss_bytes": FORK_SERVER_RSS_BYTES,

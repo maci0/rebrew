@@ -672,6 +672,46 @@ class TestContract:
             assert peak < ceilings.address_space_bytes, name
             assert _CONTRACT["ops"][name]["peak_rss_bytes"] == peak
 
+    def test_each_supervised_op_declares_the_processes_its_code_starts(self) -> None:
+        """``commands`` is ``one`` exactly when the handler reaches ``run_rebrew``, and an op
+        starts local compilers exactly when it compiles; the schema publishes both."""
+        from rebrew.ops.supervise import PARTLY_SUPERVISED
+
+        sites = _refusal_sites(
+            "ops/__init__",
+            "ops/core",
+            "ops/staging",
+            "ops/handlers_analysis",
+            "ops/handlers_project",
+            "ops/http",
+            "ops/snapshot_mutations",
+        )
+
+        def reaches(function: str, target: set[str]) -> bool:
+            seen: set[str] = set()
+            todo = [function]
+            while todo:
+                name = todo.pop()
+                if name in target:
+                    return True
+                if name in seen or name not in sites:
+                    continue
+                seen.add(name)
+                todo.extend(sites[name].calls)
+            return False
+
+        for name, op in OPS.items():
+            if op.ceilings is None and name not in PARTLY_SUPERVISED:
+                continue
+            runs = reaches(op.run.__name__, {"run_rebrew", "run_rebrew_child"})
+            assert (op.commands == "one") == runs, name
+            assert (op.local_compilers != "none") == (name in COMPILING_OPS), name
+            entry = _CONTRACT["ops"][name]
+            assert (entry["commands"], entry["local_compilers"]) == (
+                op.commands,
+                op.local_compilers,
+            ), name
+
     def test_each_op_declares_the_refusals_its_code_reaches(self) -> None:
         """An op's ``errors`` are :data:`rebrew.ops.DISPATCH_PROBLEMS` and its
         ``OP_PROBLEMS``, which are exactly the other codes its handler reaches: every
