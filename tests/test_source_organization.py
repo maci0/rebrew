@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 from bin_util import append_pe_section, make_pe
+from hash_seeds import outputs_under_hash_seeds
 from tree_snapshot import snapshot_with_stat
 
 from rebrew.config import ProjectConfig
@@ -239,3 +240,23 @@ class TestIncompleteOrganizationSources:
             for row in report["unknown"]
         )
         assert not report["safe_to_reorganize"]
+
+
+def test_unbound_definitions_come_in_one_order_in_every_process(tmp_path: Path) -> None:
+    """Definitions with no native binding were reported in a set's order, which differs per process."""
+    script = (
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "from test_source_organization import _project\n"
+        "from rebrew.source.organization import review_organization\n"
+        "root = Path(sys.stdin.read()) / os.environ['PYTHONHASHSEED']\n"
+        "root.mkdir()\n"
+        "a, _b, files = _project(root)\n"
+        "extra = ''.join(f'int u{k}(void) {{ return {k}; }}\\n' for k in range(6))\n"
+        "files[0].write_text(files[0].read_text() + extra)\n"
+        "report = review_organization([a], files)\n"
+        "print([row['definition'] for row in report['unknown'] if 'definition' in row])\n"
+    )
+    outputs = outputs_under_hash_seeds(script, str(tmp_path))
+    assert outputs[0] == repr([f"src/a.c::u{k}" for k in range(6)]) + "\n"
+    assert set(outputs) == {outputs[0]}

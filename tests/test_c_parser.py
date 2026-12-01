@@ -5,6 +5,7 @@ lazy from pathlib import Path
 lazy from types import FrameType
 
 import pytest
+from hash_seeds import outputs_under_hash_seeds
 
 from rebrew.c_syntax.parser import (
     extract_function_name_and_proto,
@@ -1199,3 +1200,16 @@ def test_brace_split_conditionals_parse_a_bounded_number_of_variants(
     expected = {(f"f{k}", 7 * k + line) for k in range(blocks) for line in (2, 4)}
     assert set(found) == expected
     assert parses[0] <= 8
+
+
+def test_definitions_on_one_line_come_in_one_order_in_every_process() -> None:
+    """Names that start on the same line were ordered by set iteration, which differs per process."""
+    source = " ".join(f"int f{k}(void) {{ return {k}; }}" for k in range(6)) + "\n"
+    script = (
+        "import sys\n"
+        "from rebrew.c_syntax.parser import find_c_function_definitions\n"
+        "print(find_c_function_definitions(sys.stdin.read()))\n"
+    )
+    outputs = outputs_under_hash_seeds(script, source)
+    assert outputs[0] == repr([(f"f{k}", 1) for k in range(6)]) + "\n"
+    assert set(outputs) == {outputs[0]}

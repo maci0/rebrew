@@ -281,7 +281,7 @@ def review_organization(
                         cfg, source.parent, ann.toolchain or None, ann.cflags or None, ann.module
                     )
                 )
-            for identifier in set(by_file[source]) - bound_names:
+            for identifier in sorted(set(by_file[source]) - bound_names):
                 unknown.append(
                     {
                         "target": cfg.target_name,

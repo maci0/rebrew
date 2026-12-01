@@ -1843,7 +1843,9 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
     except ImportError:
         return []
 
-    results: list[tuple[str, int]] = []
+    # Each (name, 1-based line) at the first byte any variant starts it, so the order is the
+    # source's, then the name's: a set's order differed between processes.
+    starts: dict[tuple[str, int], int] = {}
 
     def walk(node: Any) -> Generator[Any]:
         if node.type == "function_definition":
@@ -1852,14 +1854,15 @@ def find_c_function_definitions(source: str) -> list[tuple[str, int]]:
             declarator = node.child_by_field_name("declarator")
             name = find_function_name_in_node(declarator, src_bytes) if declarator else None
             if name:
-                results.append((name, node.start_point[0] + 1))  # 1-based line
+                key = (name, node.start_point[0] + 1)
+                starts[key] = min(starts.get(key, node.start_byte), node.start_byte)
         else:
             yield from node.children
 
     for tree, _raw, _regions in trees:
         src_bytes = _raw
         walk_tree(tree.root_node, walk)
-    found = sorted(set(results), key=lambda item: item[1])
+    found = sorted(starts, key=lambda key: (key[1], starts[key], key[0]))
     store_source_value("function_definitions_memo", source, tuple(found))
     return found
 

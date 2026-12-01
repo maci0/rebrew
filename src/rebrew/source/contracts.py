@@ -208,7 +208,7 @@ def contract_contexts(
         if not flags:
             flags = {resolve_compile_overrides_cached(cfg, source.parent, None, None, module_name)}
         headers: set[Path] = set()
-        for toolchain, cflags in flags:
+        for toolchain, cflags in sorted(flags, key=repr):
             profile = toolchain or cfg.compiler_profile
             try:
                 msvc_include_parents = get_toolchain(profile).family == "msvc"
@@ -263,7 +263,7 @@ def contract_contexts(
                         "missing": [name for name, _ in misses],
                     }
                 )
-        for path in {source, *headers}:
+        for path in sorted({source, *headers}):
             contexts.setdefault(path.resolve(), set()).add(source)
     return contexts, unknown
 
