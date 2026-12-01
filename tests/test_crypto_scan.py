@@ -6,6 +6,7 @@ import math
 import random
 from pathlib import Path
 from typing import Any
+lazy from types import FrameType
 
 import pytest
 from cli_json import cli_payload
@@ -146,6 +147,36 @@ class TestConstantFindings:
 
     def test_empty_input(self) -> None:
         assert constant_findings([]) == []
+
+    def test_repeated_copies_cost_the_scan_linear_work(self) -> None:
+        """k copies of one table make about k steps, not one comparison per earlier copy.
+
+        Python line events inside the module count the work, so the bound does not depend on
+        the host's speed.
+        """
+        import sys
+
+        import rebrew.binary.crypto_scan as module
+
+        copies = 1000
+        blob = module._pack_words(_SHA1_H, "little") * copies
+        lines = [0]
+
+        def tracer(frame: FrameType, event: str, _arg: object) -> Any:
+            if frame.f_code.co_filename != module.__file__:
+                return None
+            if event == "line":
+                lines[0] += 1
+            return tracer
+
+        previous = sys.gettrace()
+        sys.settrace(tracer)
+        try:
+            findings = constant_findings([("data", 0x1000, blob)])
+        finally:
+            sys.settrace(previous)
+        assert len(findings) == copies
+        assert lines[0] <= 50 * copies
 
 
 class TestNameFindings:

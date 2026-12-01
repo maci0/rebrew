@@ -22,6 +22,7 @@ Usage:
 from __future__ import annotations
 
 lazy import re
+lazy from bisect import bisect_left
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 lazy from typing import Any, Literal
@@ -179,10 +180,13 @@ _TABLE_NEEDLES: tuple[tuple[str, bytes], ...] = _build_needles()
 
 
 def _overlaps(intervals: list[tuple[int, int]], start: int, end: int) -> bool:
-    """True when ``[start, end)`` overlaps any recorded interval."""
-    return any(
-        start < existing_end and existing_start < end for existing_start, existing_end in intervals
-    )
+    """True when ``[start, end)`` overlaps one of *intervals*, which are sorted and disjoint.
+
+    Their ends are sorted too, so the last interval starting before *end* is the only one that
+    can reach past *start*: k copies of one table cost k log k, not one test per earlier copy.
+    """
+    at = bisect_left(intervals, (end,))
+    return at > 0 and intervals[at - 1][1] > start
 
 
 def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[str, Any]]:
@@ -196,18 +200,23 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
     """
     out: list[dict[str, Any]] = []
     for section_name, section_va, blob in sections:
+        # Per table name (its encodings share one), the sorted spans of the hits reported.
         covered: dict[str, list[tuple[int, int]]] = {}
         for name, needle in _TABLE_NEEDLES:
             if not needle or len(needle) > len(blob):
                 continue
+            earlier = covered.get(name, [])
+            # One needle's hits come in order and cannot overlap (the search resumes at a hit's
+            # end), so they are tested against earlier encodings' hits only and merged after.
+            found: list[tuple[int, int]] = []
             search_from = 0
             while search_from <= len(blob) - len(needle):
                 offset = blob.find(needle, search_from)
                 if offset < 0:
                     break
                 end = offset + len(needle)
-                if not _overlaps(covered.setdefault(name, []), offset, end):
-                    covered[name].append((offset, end))
+                if not _overlaps(earlier, offset, end):
+                    found.append((offset, end))
                     out.append(
                         {
                             "kind": "constant",
@@ -218,6 +227,8 @@ def constant_findings(sections: Sequence[tuple[str, int, bytes]]) -> list[dict[s
                         }
                     )
                 search_from = end
+            if found:
+                covered[name] = sorted(earlier + found)
     out.sort(key=lambda finding: (finding["va"], finding["name"]))
     return out
 
