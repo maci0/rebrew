@@ -4,6 +4,10 @@
 
 - The Guild workflow commands from the 6.97.1 maintenance release are available on this release line.
 
+### Changed
+
+- CI retries a failed `uv sync` twice, after 5 s and then 10 s, through `tools/ci_uv_sync.sh` (the apt and resembl-clone helpers' policy), where it ran each install at most twice with no pause; the toolchain-sync workflow's install, which had no retry, uses it too. A success answer with an XML body for a hash-pinned wheel (run 46510346097) is what uv cannot retry itself; the lock's hashes still refuse a wrong artifact on every attempt.
+
 ### Fixed
 
 - Answers no longer depend on the order Python iterates a set in, which differs between processes: `find_c_function_definitions` lists names that start on one line by position, then name; `rebrew types recover`'s evidence lists the named types of a var-less access sorted; `rebrew source rename`'s `input_hashes`, `rebrew source organize review`'s unbound-definition rows, and the contract scan's unknown-compiler rows and include contexts come in path or name order; a merge whose include inputs changed, and `rebrew source inline-strings --raw-addresses` when a source or header changed during review, name the first in path order. A census of the iteration of sets in `c_syntax/`, `source/`, `library/` and the 6.97.1 Guild tooling found these eight; each other use is order-free (membership, a sorted or hashed result, or a single element). Two processes under different `PYTHONHASHSEED` values gave different orders before; on 16,214 real C sources the scans now give the same bytes under two seeds. (D-engines8-047)
