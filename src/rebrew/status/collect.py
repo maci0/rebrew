@@ -811,19 +811,33 @@ def classify_unattributed_ranges(
 def _text_gap_ranges(
     cfg: ProjectConfig, spans: list[tuple[int, int]]
 ) -> tuple[int, list[tuple[int, int]]] | None:
-    """:func:`classify_unattributed_ranges` over the target's ``.text``."""
+    """:func:`classify_unattributed_ranges` over the target's ``.text``.
+
+    A target without one (NE: ``SEG1``..``SEGn``) is classified over every
+    code section, the set its ``text_size`` sums.
+    """
     if not cfg.target_binary.is_file():
         return None
     try:
         from rebrew.formats.binary_loader import load_binary
 
         info = load_binary(cfg.target_binary)
-        sec = info.sections[".text"]
-    except (OSError, KeyError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         log.warning("cannot load %s for .text gap ranges: %s", cfg.target_binary, exc)
         return None
-    text_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
-    return classify_unattributed_ranges(text_bytes, sec.va, spans)
+    text = info.sections.get(".text")
+    code = [text] if text is not None else [s for s in info.sections.values() if s.is_code]
+    if not code:
+        log.warning("%s has no code section for .text gap ranges", cfg.target_binary)
+        return None
+    padding = 0
+    ranges: list[tuple[int, int]] = []
+    for sec in code:
+        sec_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
+        sec_padding, sec_ranges = classify_unattributed_ranges(sec_bytes, sec.va, spans)
+        padding += sec_padding
+        ranges += sec_ranges
+    return padding, ranges
 
 
 def _split_tail_fill(
