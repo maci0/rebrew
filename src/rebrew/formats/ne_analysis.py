@@ -5,8 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 lazy import collections
 lazy import re
+lazy import secrets
 lazy import struct
 lazy from pathlib import Path
+lazy from typing import Any
+
+lazy import numpy as np
 
 lazy from rebrew.formats.ne_loader import (
     NeParseError,
@@ -97,64 +101,205 @@ class NeImage:
         return records
 
 
-def block_set(image: bytes, size: int) -> set[bytes]:
-    """All overlapping full windows; incomplete tails do not become matches."""
-    if size < 1:
-        raise ValueError("window size must be positive")
-    return {image[i : i + size] for i in range(len(image) - size + 1)}
+#: Two primes below 2**32, so a residue times a residue stays below 2**64 in uint64 arithmetic.
+#: A window's key is its polynomial hash modulo each, under bases drawn per index: a fixed
+#: base modulo 2**64 collides on chosen input (Thue-Morse strings). Keys only nominate
+#: candidates; every match is verified against the bytes.
+_WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
 
 
-def covered_bytes(data: bytes, runs: set[bytes], window: int) -> int:
+def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
+    """``base**k % prime`` for ``k`` in ``range(count)``, filled by doubling."""
+    out = np.empty(count, dtype=np.uint64)
+    out[0] = 1
+    filled, step = 1, base % prime
+    while filled < count:
+        n = min(filled, count - filled)
+        out[filled : filled + n] = out[:n] * np.uint64(step) % np.uint64(prime)
+        filled += n
+        step = step * step % prime
+    return out
+
+
+def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarray[Any, Any]:
+    """One 64-bit key per full window of *image*: its hash modulo each prime, high and low."""
+    count = len(image) - window + 1
+    data = np.frombuffer(image, dtype=np.uint8).astype(np.uint64)
+    keys = np.zeros(count, dtype=np.uint64)
+    for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
+        p = np.uint64(prime)
+        # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
+        # hash sum(d[i + m] * base**(window - 1 - m)); the prefix sum stays below 2**64.
+        terms = data * _powers(pow(base, -1, prime), len(image), prime) % p
+        prefix = np.zeros(len(image) + 1, dtype=np.uint64)
+        np.cumsum(terms, out=prefix[1:])
+        del terms
+        sums = (prefix[window:] - prefix[:count]) % p
+        del prefix
+        scale = np.uint64(pow(base, window - 1, prime))
+        keys = (keys << np.uint64(32)) | (sums * _powers(base, count, prime) % p * scale % p)
+    return keys
+
+
+def _equal_runs(data: np.ndarray[Any, Any]) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+    """Start offsets and lengths of the maximal runs of one repeated byte."""
+    starts = np.flatnonzero(np.diff(data, prepend=np.int16(-1)))
+    return starts, np.diff(starts, append=len(data))
+
+
+class WindowIndex:
+    """Every full ``window``-byte run of one image, for exact lookups at any offset.
+
+    Memory is a few 8-byte words per image byte whatever the window: windows are held
+    as keys, not bytes.  A window of one repeated byte is answered from the image's
+    longest run of that byte.  Any other key match is verified against the bytes once,
+    then followed along its diagonal (``data[i + k]`` against ``image[j + k]``) one byte
+    per further start, so a run costs one window comparison however long it is.
+    """
+
+    def __init__(self, image: bytes, window: int) -> None:
+        if window < 1:
+            raise ValueError("window size must be positive")
+        self.image, self.window = image, window
+        low, high = _WINDOW_HASH_PRIMES
+        self._bases = (2 + secrets.randbelow(low - 3), 2 + secrets.randbelow(high - 3))
+        count = len(image) - window + 1
+        if count < 1:
+            self._order = self._ranked = np.empty(0, dtype=np.uint64)
+        else:
+            keys = _window_keys(image, window, self._bases)
+            self._order = np.argsort(keys, kind="stable")
+            self._ranked = keys[self._order]
+        run_starts, run_lengths = _equal_runs(np.frombuffer(image, dtype=np.uint8))
+        self._longest_run = np.zeros(256, dtype=np.int64)
+        np.maximum.at(
+            self._longest_run, np.frombuffer(image, dtype=np.uint8)[run_starts], run_lengths
+        )
+
+    def starts(self, data: bytes) -> bytes:
+        """``b"\\x01"`` at each ``i`` where ``data[i:i + window]`` occurs in the image, else ``b"\\x00"``."""
+        window, image = self.window, self.image
+        count = len(data) - window + 1
+        if count < 1:
+            return b""
+        found = np.zeros(count, dtype=np.uint8)
+        if len(self._ranked) == 0:
+            return found.tobytes()
+        raw = np.frombuffer(data, dtype=np.uint8)
+        run_starts, run_lengths = _equal_runs(raw)
+        # A window inside one run of byte c occurs iff the image has a run of c that long.
+        run_of = np.repeat(np.arange(len(run_starts)), run_lengths)[:count]
+        run_end = (run_starts + run_lengths)[run_of]
+        constant = run_end - np.arange(count) >= window
+        found[constant] = self._longest_run[raw[:count][constant]] >= window
+        del run_of, run_end
+        keys = _window_keys(data, window, self._bases)
+        first = np.searchsorted(self._ranked, keys, "left")
+        hit = first < len(self._ranked)
+        hit[hit] = self._ranked[first[hit]] == keys[hit]
+        candidates = np.flatnonzero(hit & ~constant)
+        del hit, constant
+        pixels = np.frombuffer(image, dtype=np.uint8)
+        index = 0
+        while index < len(candidates):
+            i = int(candidates[index])
+            piece = data[i : i + window]
+            j = int(self._order[first[i]])
+            if image[j : j + window] != piece:
+                # A key collision: any other window with this key may still hold the bytes.
+                stop = int(np.searchsorted(self._ranked, keys[i], "right"))
+                j = next(
+                    (
+                        k
+                        for k in self._order[int(first[i]) + 1 : stop].tolist()
+                        if image[k : k + window] == piece
+                    ),
+                    -1,
+                )
+            if j < 0:
+                index += 1
+                continue
+            # data[i:i + window] == image[j:j + window], so each further start on this diagonal
+            # matches while one more byte agrees.
+            extra = _agreeing_prefix(raw, i + window, pixels, j + window)
+            found[i : i + extra + 1] = 1
+            index = int(np.searchsorted(candidates, i + extra + 1, "left"))
+        return found.tobytes()
+
+
+#: First span the diagonal walk compares; each further span doubles, so a run of n
+#: agreeing bytes costs O(n) array work and O(log n) Python steps.
+_AGREE_FIRST_SPAN = 64
+
+
+def _agreeing_prefix(
+    left: np.ndarray[Any, Any], left_at: int, right: np.ndarray[Any, Any], right_at: int
+) -> int:
+    """How many bytes ``left[left_at:]`` and ``right[right_at:]`` share from the start."""
+    limit = min(len(left) - left_at, len(right) - right_at)
+    done, span = 0, _AGREE_FIRST_SPAN
+    while done < limit:
+        size = min(span, limit - done)
+        differ = np.flatnonzero(
+            left[left_at + done : left_at + done + size]
+            != right[right_at + done : right_at + done + size]
+        )
+        if len(differ):
+            return done + int(differ[0])
+        done += size
+        span *= 2
+    return done
+
+
+def _gap_pattern(window: int, starts: bytes) -> re.Pattern[bytes]:
+    """Runs of at least *window* missing starts, the gaps that leave bytes uncovered."""
+    return re.compile(rb"(?<!\x00)\x00{%d,}" % min(window, len(starts) + 1))
+
+
+def _covered(starts: bytes, window: int, gaps: re.Pattern[bytes], start: int, stop: int) -> int:
+    """Bytes of ``[start, stop)`` inside a matching window that lies wholly in that range."""
+    stop -= window - 1
+    if stop <= start:
+        return 0
+    if window == 1:
+        return starts.count(b"\x01", start, stop)
+    first = starts.find(b"\x01", start, stop)
+    if first < 0:
+        return 0
+    last = starts.rfind(b"\x01", first, stop)
+    # A gap of k missing starts leaves k + 1 - window bytes uncovered.
+    uncovered = sum(
+        gap.end() - gap.start() + 1 - window for gap in gaps.finditer(starts, first, last)
+    )
+    return last - first + window - uncovered
+
+
+def covered_bytes(data: bytes, windows: WindowIndex) -> int:
     """Union of complete matching window spans, counted once per byte."""
-    if window < 1:
-        raise ValueError("window size must be positive")
-    covered = end = 0
-    for i in range(len(data) - window + 1):
-        if data[i : i + window] in runs:
-            next_end = i + window
-            covered += next_end - max(i, end)
-            end = next_end
-    return covered
+    starts = windows.starts(data)
+    return _covered(starts, windows.window, _gap_pattern(windows.window, starts), 0, len(data))
 
 
 def byte_score(a: NeImage, b: NeImage, window: int = 32) -> tuple[int, int]:
     """Matched content anywhere in the rebuild; this is not file or source equality."""
-    return covered_bytes(a.data, block_set(b.data, window), window), len(a.data)
+    return covered_bytes(a.data, WindowIndex(b.data, window)), len(a.data)
 
 
 def comparison_content(
-    a: NeImage, b: NeImage, window: int = 32, *, windows: set[bytes] | None = None
+    a: NeImage, b: NeImage, window: int = 32, *, windows: WindowIndex | None = None
 ) -> tuple[int, int, list[tuple[int, int, int]]]:
     """Whole-file and segment overlap against the same rebuilt windows."""
-    if window < 1:
-        raise ValueError("window size must be positive")
-    runs = block_set(b.data, window) if windows is None else windows
+    index = WindowIndex(b.data, window) if windows is None else windows
     data = a.data
-    starts = bytes(data[i : i + window] in runs for i in range(len(data) - window + 1))
-    gaps = re.compile(rb"(?<!\x00)\x00{%d,}" % min(window, len(starts) + 1))
-
-    def coverage(start: int, stop: int) -> int:
-        stop -= window - 1
-        if stop <= start:
-            return 0
-        if window == 1:
-            return starts.count(b"\x01", start, stop)
-        first = starts.find(b"\x01", start, stop)
-        if first < 0:
-            return 0
-        last = starts.rfind(b"\x01", first, stop)
-        # A gap of k missing starts leaves k + 1 - window bytes uncovered.
-        uncovered = sum(
-            gap.end() - gap.start() + 1 - window for gap in gaps.finditer(starts, first, last)
-        )
-        return last - first + window - uncovered
-
+    starts = index.starts(data)
+    gaps = _gap_pattern(index.window, starts)
     rows = [
-        (i, length, coverage(off, off + length)) for i, (off, length, _) in enumerate(a.segments)
+        (i, length, _covered(starts, index.window, gaps, off, off + length))
+        for i, (off, length, _) in enumerate(a.segments)
     ]
     last = max((off + length for off, length, _ in a.segments), default=0)
-    rows.append((-1, len(data) - last, coverage(last, len(data))))
-    return coverage(0, len(data)), len(data), rows
+    rows.append((-1, len(data) - last, _covered(starts, index.window, gaps, last, len(data))))
+    return _covered(starts, index.window, gaps, 0, len(data)), len(data), rows
 
 
 def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collections.Counter[int]]:
@@ -166,17 +311,15 @@ def relocation_census(ne: NeImage) -> tuple[collections.Counter[int], collection
     )
 
 
-def score_region(
-    data: bytes, rebuilt: bytes, windows: set[bytes], window: int
-) -> dict[str, int | None]:
+def score_region(data: bytes, windows: WindowIndex) -> dict[str, int | None]:
     """Measure a bounded reference range against exact windows anywhere in a rebuild."""
-    if window < 1:
-        raise ValueError("window size must be positive")
+    window, rebuilt = windows.window, windows.image
     covered = matched = runs = longest = longest_at = run = end = 0
     previous = -2
     total = max(0, len(data) - window + 1)
+    starts = windows.starts(data)
     for start in range(total):
-        if data[start : start + window] not in windows:
+        if not starts[start]:
             continue
         matched += 1
         covered += start + window - max(start, end)

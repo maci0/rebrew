@@ -6,10 +6,12 @@ lazy from pathlib import Path
 
 import pytest
 from bin_util import make_ne
+from hypothesis import given
+from hypothesis import strategies as st
 from typer.testing import CliRunner
 
 from rebrew.binary.ne_compare import compare_images
-from rebrew.formats.ne_analysis import NeImage, block_set, covered_bytes
+from rebrew.formats.ne_analysis import NeImage, WindowIndex, covered_bytes
 from rebrew.formats.ne_loader import NeParseError
 
 
@@ -26,39 +28,27 @@ class TestNeComparison:
         a.write_bytes(raw + b"tail")
         b.write_bytes(make_ne(segments=[(b"abcxyz", 0)]))
         left, right = NeImage(a), NeImage(b)
-        windows = block_set(right.data, window)
+        windows = WindowIndex(right.data, window)
         expected_score = ne_analysis.byte_score(left, right, window)
-        expected_budget = [
-            covered_bytes(left.seg_bytes(i), windows, window) for i in range(left.seg_count)
-        ]
+        expected_budget = [covered_bytes(left.seg_bytes(i), windows) for i in range(left.seg_count)]
         last = max(offset + length for offset, length, _ in left.segments)
         tail = left.data[last:]
-        original = ne_analysis.block_set
-        calls = []
+        built = []
 
-        class CountedWindows(set[bytes]):
-            lookups = 0
+        class CountedIndex(WindowIndex):
+            def __init__(self, image: bytes, size: int) -> None:
+                built.append((image, size))
+                super().__init__(image, size)
 
-            def __contains__(self, value: object) -> bool:
-                self.lookups += 1
-                return super().__contains__(value)
-
-        counted = CountedWindows(windows)
-
-        def count(data: bytes, size: int) -> set[bytes]:
-            calls.append((data, size))
-            return counted if size == window else original(data, size)
-
-        monkeypatch.setattr(ne_analysis, "block_set", count)
+        monkeypatch.setattr(ne_analysis, "WindowIndex", CountedIndex)
         report = compare_images(a, b, window)
         assert (report["content_bytes"], report["original_bytes"]) == expected_score
         assert [row["content_bytes"] for row in report["segments"]] == expected_budget
         assert report["trailing_content"] == {
             "bytes": len(tail),
-            "content_bytes": covered_bytes(tail, windows, window),
+            "content_bytes": covered_bytes(tail, windows),
         }
-        assert calls == [(right.data, window)]
-        assert counted.lookups == max(0, len(left.data) - window + 1)
+        assert built == [(right.data, window)]
         with pytest.raises(ValueError, match="window size must be positive"):
             compare_images(a, b, 0)
 
@@ -68,7 +58,7 @@ class TestNeComparison:
         raw = make_ne(segments=[(b"ababXYZababXa", 0)])
         left = NeImage.from_bytes(Path("original.exe"), raw.rstrip(b"\x00") + b"ba")
         right = NeImage.from_bytes(Path("rebuilt.exe"), make_ne(segments=[(b"aba", 0)]))
-        covered, _, segments = comparison_content(left, right, 3, windows={b"aba", b"bab"})
+        covered, _, segments = comparison_content(left, right, 3, windows=WindowIndex(b"abab", 3))
         assert covered == 11
         assert segments == [(0, 13, 8), (-1, 2, 0)]
 
@@ -90,10 +80,28 @@ class TestNeComparison:
         assert result.exit_code == 1, result.output
 
     def test_matching_window_union_and_short_tail(self) -> None:
-        assert covered_bytes(b"XabcabcZ", block_set(b"abcabc", 3), 3) == 6
-        assert covered_bytes(b"ab", block_set(b"ab", 3), 3) == 0
+        assert covered_bytes(b"XabcabcZ", WindowIndex(b"abcabc", 3)) == 6
+        assert covered_bytes(b"ab", WindowIndex(b"ab", 3)) == 0
         with pytest.raises(ValueError, match="positive"):
-            block_set(b"abc", 0)
+            WindowIndex(b"abc", 0)
+
+    @given(
+        image=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),
+        data=st.binary(max_size=96).map(lambda raw: bytes(b % 3 for b in raw)),
+        window=st.integers(min_value=1, max_value=9),
+    )
+    def test_window_starts_equal_the_substring_definition(
+        self, image: bytes, data: bytes, window: int
+    ) -> None:
+        """Keys only nominate: each start is exactly whether its window occurs in the image.
+
+        A three-letter alphabet makes repeated, periodic and one-byte windows common.
+        """
+        present = {image[j : j + window] for j in range(len(image) - window + 1)}
+        expected = bytes(
+            data[i : i + window] in present for i in range(max(0, len(data) - window + 1))
+        )
+        assert WindowIndex(image, window).starts(data) == expected
 
     def test_fixups_and_truncation(self, tmp_path: Path) -> None:
         path = tmp_path / "a.exe"
@@ -180,3 +188,42 @@ def test_range_reports_moved_content_and_counts_each_covered_byte_once(tmp_path:
     assert "existing one-based segment" in result.stderr
     with pytest.raises(ValueError, match="exceeds plain stored"):
         compare_images(original, rebuilt, 3, ranges=[(1, 7, 3)])
+
+
+#: tracemalloc peak of one ``rebrew.coverage_report`` call on the 65,000-byte segment project below.
+#: Measured on 2d58991f: 6.3 MiB at content_window 32, 1021.3 MiB at 32768 (every distinct
+#: 32768-byte run of the image held as bytes).
+_CONTENT_OVERLAP_PEAK_BYTES = 64 << 20
+
+
+def test_content_overlap_memory_does_not_grow_with_the_window(tmp_path: Path) -> None:
+    """A project's content_window cannot make the worker hold every window of its image (D-engines8-055)."""
+    import hashlib
+    import random
+    import tracemalloc
+
+    from rebrew.ops import dispatch
+    from rebrew.ops.core import WorkerConfig
+
+    project = tmp_path / "workspace" / "p"
+    project.mkdir(parents=True)
+    (tmp_path / "files").mkdir()
+    data = make_ne(segments=[(random.Random(0).randbytes(65_000), 0)])
+    (project / "ref.exe").write_bytes(data)
+    (project / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "ref.exe"\n'
+        'format = "ne"\narch = "x86_16"\nraw_link = "ref.exe"\ncontent_window = 32768\n',
+        encoding="utf-8",
+    )
+    body = json.dumps(
+        {"project_dir": str(project), "sha256": hashlib.sha256(data).hexdigest()}
+    ).encode()
+    config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+    tracemalloc.start()
+    try:
+        status, reply = dispatch(config, "rebrew.coverage_report", body)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert status == 200, reply
+    assert peak < _CONTENT_OVERLAP_PEAK_BYTES, f"{peak / 2**20:.1f} MiB traced"

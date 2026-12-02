@@ -46,7 +46,7 @@ def compare_images(
 ) -> dict[str, Any]:
     """Inventory both layouts, exact agreement, fixups and overlapping content."""
     a, b = NeImage(original), NeImage(rebuilt)
-    windows = ne_analysis.block_set(b.data, window)
+    windows = ne_analysis.WindowIndex(b.data, window)
     regions = []
     for segment, offset, size in ranges or ():
         if not 1 <= segment <= a.seg_count or offset < 0 or size < 1:
@@ -63,7 +63,7 @@ def compare_images(
             {
                 "segment": segment,
                 "offset": offset,
-                **score_region(a.data[start : start + size], b.data, windows, window),
+                **score_region(a.data[start : start + size], windows),
             }
         )
     covered, total, segments = comparison_content(a, b, window, windows=windows)
