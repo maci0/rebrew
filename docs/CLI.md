@@ -4938,7 +4938,11 @@ drops files absent from the original.
 Size the BSS tail pad empirically so the raw link's `.data` VirtualSize
 matches the reference (from `layout/<target>/rebrew-layout.toml`):
 relink raw, measure the VirtualSize, adjust the tail array, recompile the
-stub, repeat until equal.
+stub, repeat until equal.  The raw link reuses the first
+`build/CMakeFiles/*/link.txt`, and the stub is recompiled to the object that
+line links, `<target dir>/<stub path>.obj` (`src/link_stubs.c` ->
+`CMakeFiles/<t>.dir/src/link_stubs.c.obj`).  The command refuses to run when
+the build left no such object.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

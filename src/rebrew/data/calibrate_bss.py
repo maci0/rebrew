@@ -188,6 +188,16 @@ def main(
         return
 
     link_cwd, cmd_tpl, target_dir = find_link_cmd(root, json_mode=json_output)
+    # CMake names an object <source name>.obj (src/link_stubs.c -> link_stubs.c.obj):
+    # rebrew's toolchain sets CMAKE_C_OUTPUT_EXTENSION without the replace flag.
+    rel = stub.relative_to(root)
+    obj = target_dir / rel.with_name(rel.name + ".obj")
+    if not obj.is_file():
+        error_exit(
+            f"{obj} not found: the raw link reuses the build's objects, so build the "
+            "project first (a stub outside the CMake target is not relinked)",
+            json_mode=json_output,
+        )
     # Unpredictable scratch name in the shared temp dir: a fixed
     # "rebrew-calibrate-bss.dll" would let any local user pre-create/symlink
     # the path or interfere with a later measurement.
@@ -244,7 +254,6 @@ def main(
                 text[: m.start(1)] + f"{new_tail:x}" + text[m.end(1) :],
                 encoding=stub_encoding,
             )
-            obj = target_dir / stub.relative_to(root).with_suffix(".obj")
             try:
                 run_process_group(
                     [

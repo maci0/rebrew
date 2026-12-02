@@ -72,6 +72,8 @@ class TestCalibrateLoop:
         stub = tmp_path / "src" / "link_stubs.c"
         stub.parent.mkdir(parents=True)
         stub.write_text("char g_bss_tail[0x10];\n", encoding="utf-8")
+        # The object a build left under the patched target dir (tmp_path).
+        (tmp_path / "src" / "link_stubs.c.obj").write_bytes(b"")
         return stub
 
     def _invoke(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
@@ -133,6 +135,7 @@ class TestCalibrateLoop:
         stub.parent.mkdir(parents=True)
         original = b"// Caf\xe9\nchar g_bss_tail[0x10];\n"
         stub.write_bytes(original)
+        (tmp_path / "src" / "link_stubs.c.obj").write_bytes(b"")
 
         monkeypatch.setattr(
             cb, "find_link_cmd", lambda root, json_mode=False: (tmp_path, "true {out}", tmp_path)
@@ -199,6 +202,69 @@ class TestCalibrateLoop:
         output = " ".join(result.output.split())
         assert "stub compile failed" in output
         assert "read-only file system" in output
+
+    def _cmake_build(self, tmp_path: Path) -> Path:
+        """A CMake build tree whose link line names the stub's ``.c.obj``; returns that object."""
+        target_dir = tmp_path / "build" / "CMakeFiles" / "A.dir"
+        target_dir.mkdir(parents=True)
+        (target_dir / "link.txt").write_text(
+            "link /nologo CMakeFiles/A.dir/src/link_stubs.c.obj /out:a.dll\n", encoding="utf-8"
+        )
+        obj = target_dir / "src" / "link_stubs.c.obj"
+        obj.parent.mkdir()
+        obj.write_text("10", encoding="utf-8")
+        return obj
+
+    def test_recompiles_the_object_the_link_line_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each relink measures the recompiled stub, so calibration converges."""
+        import json
+        import re
+        import subprocess
+
+        from rebrew.data import calibrate_bss as cb
+
+        stub = self._project(tmp_path)
+        self._cmake_build(tmp_path)
+        linked = {"vs": 0}
+
+        def fake_run(
+            cmd: list[str], cwd: Path, **kwargs: object
+        ) -> subprocess.CompletedProcess[bytes]:
+            if cmd[0] == "link":  # .data VS = 0x1000 + the tail the linked object holds
+                linked["vs"] = 0x1000 + int((cwd / cmd[2]).read_text(encoding="utf-8"), 16)
+            else:  # the compile writes the stub's tail to its /Fo path
+                out = next(Path(a[3:]) for a in cmd if a.startswith("/Fo"))
+                tail = re.search(r"\[0x([0-9a-f]+)\]", stub.read_text(encoding="utf-8"))
+                assert tail is not None
+                out.write_text(tail.group(1), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        monkeypatch.setattr(cb, "run_process_group", fake_run)
+        monkeypatch.setattr(cb, "read_data_vs", lambda path: linked["vs"])
+
+        result = self._invoke(tmp_path, monkeypatch, "--target-vs", "0x1020", "--json")
+        assert result.exit_code == 0, result.output
+        assert [row["delta"] for row in json.loads(result.output)["iters"]] == [0x10, 0]
+        assert stub.read_text(encoding="utf-8") == "char g_bss_tail[0x20];\n"
+
+    def test_refuses_when_the_build_left_no_stub_object(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.data import calibrate_bss as cb
+
+        stub = self._project(tmp_path)
+        self._cmake_build(tmp_path).unlink()
+
+        def no_run(cmd: list[str], **kwargs: object) -> None:
+            raise AssertionError(f"ran {cmd[0]} without the stub object")
+
+        monkeypatch.setattr(cb, "run_process_group", no_run)
+        result = self._invoke(tmp_path, monkeypatch, "--target-vs", "0x1020")
+        assert result.exit_code != 0
+        assert "link_stubs.c.obj" in " ".join(result.output.split())
+        assert stub.read_text(encoding="utf-8") == "char g_bss_tail[0x10];\n"
 
     def test_max_iters_must_be_positive(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
