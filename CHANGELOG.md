@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.100.0] - 2026-12-02
+
 ### Added
 
 - `rebrew status` reports `binary ne-compare`'s content overlap for an NE target: reference bytes in runs of at least the window found at any offset in the scored image (`raw_link` or `build/<target>`), as `file.content` in JSON and a `Content anywhere` line under the same-offset score. The same-offset score alone hides a rebuild whose content matches at shifted offsets (a Delphi 1 rebuild: 2.3% same offset, 78.5% content). The window is the new target key `content_window` (default 32), which `ne-compare` also uses when neither `--original` nor `--window` is given.
