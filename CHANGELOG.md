@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.102.0] - 2026-12-02
+
 ### Added
 
 - Pass `--no-input` before a command to disable prompts and terminal-only watch modes.
