@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "324eb9a3f9377e49f2114ad27363138f41b89f5219e836349361612900bb0f59"
+DISPATCH_SCHEMA_SHA256 = "7631ff53476f12722ac91f2dfe69d4940c2f346edda6820254696ee988642b76"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -763,7 +763,7 @@ _COVERAGE_PROBLEMS = _RETAINED_PROBLEMS | {COVERAGE_INPUT_UNVERIFIED}
 OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.analyse": frozenset({ANALYSIS_CAPTURE_FAILED, COMPILER_NOT_OFFERED, READSET_TOO_LARGE}),
     "rebrew.apply_candidate": _CANDIDATE_PROBLEMS,
-    "rebrew.verify_function": _CANDIDATE_PROBLEMS,
+    "rebrew.verify_function": _CANDIDATE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.build": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_target": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.retained_source_operation": _COMPILE_PROBLEMS
@@ -772,23 +772,29 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.coverage_report": _COVERAGE_PROBLEMS,
     "rebrew.report": _COVERAGE_PROBLEMS | {REPORT_OUTPUT_INVALID},
     "rebrew.data_list": _COVERAGE_PROBLEMS | {COMPILER_NOT_OFFERED},
-    "rebrew.data_set": frozenset({COMPILER_NOT_OFFERED}),
+    "rebrew.data_set": frozenset({COMPILER_NOT_OFFERED, INVALID_PROJECT_CONFIG}),
     "rebrew.reference_flirt": frozenset(
-        {COMPILER_NOT_OFFERED, MALFORMED_SIGNATURES, *_SUPERVISED_PROBLEMS}
+        {COMPILER_NOT_OFFERED, INVALID_PROJECT_CONFIG, MALFORMED_SIGNATURES, *_SUPERVISED_PROBLEMS}
     ),
-    "rebrew.decompile": _DECOMPILE_PROBLEMS,
+    "rebrew.decompile": _DECOMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.decompile_snapshot": _DECOMPILE_PROBLEMS,
-    "rebrew.structs": _DECOMPILE_PROBLEMS,
+    "rebrew.structs": _DECOMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.import_archive": _RETAINED_PROBLEMS
     | {ANALYSIS_CAPTURE_FAILED, PROJECT_IMPORT_REFUSED, *_SUPERVISED_PROBLEMS},
     "rebrew.project_targets": _RETAINED_PROBLEMS,
     "rebrew.metadata_carry": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_describe": frozenset({READSET_TOO_LARGE}),
     "rebrew.metadata_diff": frozenset({READSET_TOO_LARGE}),
-    "rebrew.skeleton": _SUPERVISED_PROBLEMS,
-    "rebrew.identify_library": _SUPERVISED_PROBLEMS,
+    "rebrew.skeleton": _SUPERVISED_PROBLEMS | {INVALID_PROJECT_CONFIG},
+    "rebrew.identify_library": _SUPERVISED_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.rename_identifier": _SUPERVISED_PROBLEMS,
-    "rebrew.call_references": _SUPERVISED_PROBLEMS,
+    "rebrew.call_references": _SUPERVISED_PROBLEMS | {INVALID_PROJECT_CONFIG},
+    "rebrew.control_flow_graph": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.describe": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.disassemble": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.instruction_listing": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.security_scan": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.xrefs": frozenset({INVALID_PROJECT_CONFIG}),
 }
 
 

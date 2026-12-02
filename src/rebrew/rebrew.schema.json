@@ -3973,6 +3973,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -4211,6 +4216,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -5649,6 +5659,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -5849,6 +5864,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -6225,6 +6245,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -6518,6 +6543,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -7644,6 +7674,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -8779,6 +8814,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -11183,6 +11223,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -13070,6 +13115,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -13583,6 +13633,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -14143,6 +14198,11 @@
             403
           ]
         },
+        "invalid-project-config": {
+          "status": [
+            400
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -14368,6 +14428,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {
@@ -16854,6 +16919,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "invalid-project-config": {
+          "status": [
+            400
           ]
         },
         "invalid-request": {

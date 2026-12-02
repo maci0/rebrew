@@ -878,11 +878,24 @@ def _text_gap_ranges(
     if not code:
         log.warning("%s has no code section for .text gap ranges", cfg.target_binary)
         return None
+    # The union of the spans, sorted and disjoint, so each section takes only the
+    # spans it overlaps by bisection: an NE target has one code section per segment.
+    merged: list[list[int]] = []
+    for va, size in sorted((va, size) for va, size in spans if size > 0):
+        if merged and va <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], va + size)
+        else:
+            merged.append([va, va + size])
+    starts = [lo for lo, _hi in merged]
+    ends = [hi for _lo, hi in merged]
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
         sec_bytes = info.data[sec.file_offset : sec.file_offset + min(sec.size, sec.raw_size)]
-        sec_padding, sec_ranges = classify_unattributed_ranges(sec_bytes, sec.va, spans)
+        first = bisect.bisect_right(ends, sec.va)
+        stop = bisect.bisect_left(starts, sec.va + len(sec_bytes))
+        overlapping = [(lo, hi - lo) for lo, hi in merged[first:stop]]
+        sec_padding, sec_ranges = classify_unattributed_ranges(sec_bytes, sec.va, overlapping)
         padding += sec_padding
         ranges += sec_ranges
     return padding, ranges

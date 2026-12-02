@@ -6791,6 +6791,34 @@ class TestImportArchive:
         assert f"targets.{name}.content_window (65537)" in reply["detail"], reply
         assert "1..65536" in reply["detail"], reply
 
+    @pytest.mark.parametrize("op", ["rebrew.coverage_report", "rebrew.security_scan"])
+    def test_a_project_dir_config_rebrew_refuses_answers_as_import_does(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], op: str
+    ) -> None:
+        """A project_dir config rebrew cannot load is the request's fault, not the engine's."""
+        config, filestore, project = analysed_project
+        name = target_name("mini.exe")
+        toml = project / "rebrew-project.toml"
+        header = f'[targets."{name}"]\n'
+        text = toml.read_text(encoding="utf-8")
+        assert header in text, text
+        toml.write_text(text.replace(header, header + "content_window = 65537\n", 1), "utf-8")
+        _status, imported = _import(config, filestore, _tar_bytes(_project_members(project)))
+        request = {
+            "rebrew.coverage_report": {"project_dir": str(project), "sha256": SHA256},
+            "rebrew.security_scan": {
+                "binary_id": 1,
+                "project_dir": str(project),
+                "min_severity": "low",
+            },
+        }[op]
+        _validate(_op_schema(op, "request"), request)
+        status, body = dispatch(config, op, json.dumps(request).encode())
+        reply = json.loads(body)
+        assert (status, reply["error"]) == (400, "invalid-project-config"), reply
+        assert reply["detail"] == imported["detail"]
+        assert str(config.workspace) not in reply["detail"]
+
     @pytest.mark.parametrize("scope", ["project", "targets", "nested"])
     def test_refuses_custom_address_comment_patterns(
         self, analysed_project: tuple[WorkerConfig, Path, Path], scope: str

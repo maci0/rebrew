@@ -894,13 +894,13 @@ from rebrew.ops.staging import (
     inside_dir as inside_dir,
 )
 from rebrew.ops.staging import (
+    project_config as project_config,
+)
+from rebrew.ops.staging import (
     project_file as project_file,
 )
 from rebrew.ops.staging import (
     project_root as project_root,
-)
-from rebrew.ops.staging import (
-    retained_config as retained_config,
 )
 from rebrew.ops.staging import (
     retained_metadata_backend as retained_metadata_backend,
