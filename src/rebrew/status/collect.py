@@ -29,9 +29,10 @@ log = logging.getLogger(__name__)
 
 #: Largest reference or built NE image whose content overlap status measures.  The
 #: ``rebrew.coverage_report`` and ``rebrew.report`` ops run status in the worker's own
-#: process, and the window index costs about 50 bytes of memory per image byte (an
-#: 8,453,952-byte image compared with itself peaked at 443 MiB RSS).
-NE_CONTENT_MAX_IMAGE_BYTES = 8 << 20
+#: process, which serves several calls at once, and the window index costs about 50
+#: bytes of memory per image byte: a 2 MiB image compared with itself peaked at 131 MiB
+#: RSS, 162 MiB for the whole op call.  Win16 NE executables are rarely over 1 MiB.
+NE_CONTENT_MAX_IMAGE_BYTES = 2 << 20
 
 __all__ = [
     "CODE_ACCOUNT_CAPTION",

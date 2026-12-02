@@ -192,12 +192,12 @@ def test_range_reports_moved_content_and_counts_each_covered_byte_once(tmp_path:
 
 #: tracemalloc peak of one ``rebrew.coverage_report`` call on the projects below. Measured on
 #: 2d58991f (every distinct window held as bytes): 1021.3 MiB for the 65,344-byte image at
-#: content_window 32768. With windows held as keys, a 9 MiB image at the default window still
-#: traced 471.3 MiB until status stopped measuring images over its byte budget.
+#: content_window 32768. With windows held as keys and an 8 MiB image budget, the 3 MiB image
+#: at the default window traced 159.3 MiB; status now leaves images over 2 MiB unmeasured.
 _CONTENT_OVERLAP_PEAK_BYTES = 64 << 20
 
 
-@pytest.mark.parametrize(("tail", "window"), [(0, 32768), (9 << 20, 32)])
+@pytest.mark.parametrize(("tail", "window"), [(0, 32768), (3 << 20, 32)])
 def test_content_overlap_memory_is_bounded_in_the_worker(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, tail: int, window: int
 ) -> None:

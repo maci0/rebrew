@@ -847,7 +847,7 @@ their inputs are available:
 | Measure | JSON | Denominator |
 |---|---|---|
 | Whole-file agreement | `file.similarity_pct` | Longer of reference and built image; bytes compared at the same file offsets |
-| NE content overlap | `file.content.pct` | Reference bytes in runs of at least `file.content.window` bytes (the target's `content_window`) found at any offset in the built image; `binary ne-compare`'s `content_bytes`. NE targets only; absent, with a warning, when either image is over 8 MiB (`rebrew.status.collect.NE_CONTENT_MAX_IMAGE_BYTES`) |
+| NE content overlap | `file.content.pct` | Reference bytes in runs of at least `file.content.window` bytes (the target's `content_window`) found at any offset in the built image; `binary ne-compare`'s `content_bytes`. NE targets only; absent, with a warning, when either image is over 2 MiB (`rebrew.status.collect.NE_CONTENT_MAX_IMAGE_BYTES`) |
 | Accounted executable bytes | `byte_coverage_pct` | Virtual `.text` size. Matched functions, library attributions, and alignment fill count. |
 | Stored data verification | `data.byte_pct` | File-backed `.data` + `.rdata`. The verified bucket includes `EXACT` and `VERIFIED` bytes without conflicting verdicts. |
 
