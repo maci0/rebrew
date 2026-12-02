@@ -422,6 +422,29 @@ class TestRelocTables:
         assert len(valid) == 5
         assert invalid == []
 
+    @pytest.mark.parametrize(
+        ("rtype", "candidate", "target", "matches"),
+        [
+            (7, 0xAF820000, 0x8F827FF0, False),  # GPREL16: sw $v0 vs lw $v0
+            (9, 0x8F830000, 0x8F827FF0, False),  # GOT16: lw $v1 vs lw $v0
+            (11, 0x8F990000, 0x8F997FF0, True),  # CALL16: only the offset differs
+            (7, 0x8F820000, 0x8F827FF0, True),  # GPREL16: only the offset differs
+        ],
+    )
+    def test_mips_16_bit_fixup_masks_only_its_field(
+        self, rtype: int, candidate: int, target: int, matches: bool
+    ) -> None:
+        """A GP/GOT-relative fixup masks the immediate, never the opcode or registers."""
+        from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+        matched, _count, _total, _valid, _invalid = smart_reloc_compare(
+            candidate.to_bytes(4, "big"),
+            target.to_bytes(4, "big"),
+            [CoffRelocRecord(0, rtype, "g", "elf-mips")],
+            name_to_va={"g": 0x80001000},
+        )
+        assert matched is matches
+
 
 class TestNonX86Gates:
     def test_discover_non_x86_minimal_sweep(

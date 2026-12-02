@@ -37,6 +37,10 @@ _R_MIPS_HI16 = 5
 _R_MIPS_LO16 = 6
 _MIPS_ELF_FORMATS = frozenset({"elf-mips", "elf-mipsel"})
 _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_LO16: "mips_lo16"}
+# GP-, GOT-, literal- and PC-relative fixups that patch an instruction's low 16
+# bits: GPREL16, LITERAL, GOT16, PC16, CALL16, GOT_DISP, GOT_PAGE, GOT_OFST,
+# GOT_HI16, GOT_LO16, CALL_HI16, CALL_LO16.
+_MIPS_IMM16_TYPES = frozenset({7, 8, 9, 10, 11, 19, 20, 21, 22, 23, 30, 31})
 
 # A conflicting identity is present but cannot resolve to a native address.
 AMBIGUOUS_VA = -1
@@ -1077,6 +1081,13 @@ def smart_reloc_compare(
                         )
                 elif map_unusable:
                     valid = False
+                elif mips_elf and rec.type in _MIPS_IMM16_TYPES:
+                    # No gp or GOT model binds the value: mask the immediate only
+                    # when the opcode and registers agree.
+                    fmt = _reloc_fmt(rec.format)
+                    original = struct.unpack_from(fmt, obj_bytes, r)[0]
+                    actual = struct.unpack_from(fmt, target_bytes, r)[0]
+                    valid = not strict and not (original ^ actual) & ~0xFFFF
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
                     kind = "abs32" if mips_elf else table.get(rec.type)

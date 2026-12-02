@@ -28,3 +28,4 @@ Externals (the only packages this one may import): `binary.analysis`, `binary.as
 
 - Library modules remain free of CLI `app`/`main_entry` imports (`tools/check_layering.py`).
 - `apply_coff_relocations`, `smart_reloc_compare` and `relocation_binding_evidence` link MIPS ELF `R_MIPS_26`/`HI16`/`LO16` through one helper, `_mips_linked_word`, in the record's byte order, and compare every bit outside the relocated field. A record against the function's own section (`local_offset`, a `jal` to a static function) binds to `section_va + local_offset`, never to a catalog name.
+- `smart_reloc_compare` masks a MIPS ELF 16-bit GP-, GOT-, literal- or PC-relative fixup (`_MIPS_IMM16_TYPES`) only when every bit above the immediate agrees; nothing binds its value, so `strict` refuses it.
