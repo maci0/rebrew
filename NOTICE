@@ -150,7 +150,7 @@ Vendored data — recompile-toolchains toolchains.json
 ----------------------------------------------------
 
 ``src/rebrew/compiler/toolchains.json`` is the unmodified ``toolchains.json``
-of recompile-toolchains release 1.19.5 (https://github.com/maci0/recompile-toolchains,
-tag v1.19.5), the manifest the toolchain source pins come from. It is under the
+of recompile-toolchains release 1.19.6 (https://github.com/maci0/recompile-toolchains,
+tag v1.19.6), the manifest the toolchain source pins come from. It is under the
 MIT License, Copyright (c) 2026 rebrew-toolchains contributors; the license
 text is the repository's LICENSE.
