@@ -938,14 +938,15 @@ class TestOptLevel:
         assert res.status == WARN
         assert "rebrew match flags" in (res.fix or "")
 
-    def test_static_libcmt_does_not_make_an_o2_program_mixed(
-        self, tmp_path: Path, monkeypatch: object
+    @pytest.mark.parametrize("detected", ["/O1", "mixed (/O1 + /O2)"])
+    def test_static_libcmt_can_dominate_program_fingerprint(
+        self, tmp_path: Path, monkeypatch: object, detected: str
     ) -> None:
         import rebrew.doctor as doctor_mod
         import rebrew.toolchain_detect as td
 
         info = SimpleNamespace(
-            opt_level="mixed (/O1 + /O2)",
+            opt_level=detected,
             crt="",
             crt_linkage="static",
             o2_wrapper_sites=[1, 2, 3],

@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- `rebrew doctor` checks configured static LIBCMT when its optimization fingerprint disagrees with the compiler flags.
+
 ## [6.100.0] - 2026-12-02
 
 ### Added

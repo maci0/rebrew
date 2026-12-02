@@ -630,11 +630,13 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
         return CheckResult(
             name="Optimization level", status=SKIP, message=f"detection failed: {exc}"
         )
+    cflags = getattr(cfg, "cflags", "") or ""
     crt_note = ""
     libcmt = getattr(cfg, "external_libs", {}).get("LIBCMT")
+    opt_level = info.opt_level
     if (
-        info.opt_level is not None
-        and info.opt_level.startswith("mixed")
+        opt_level
+        and (opt_level.startswith("mixed") or opt_level not in cflags.split())
         and libcmt
         and getattr(info, "crt_linkage", "") == "static"
     ):
@@ -664,7 +666,6 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             message=message,
         )
 
-    cflags = getattr(cfg, "cflags", "") or ""
     if info.opt_level.startswith("mixed"):
         # Mixed build: no single project flag is right.  Only flag when the
         # project pins one level (a hint, not an error — the user may be
