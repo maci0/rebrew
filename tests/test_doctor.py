@@ -862,6 +862,19 @@ class TestCrtLinkage:
         res = self.check(cfg)
         assert res.status == "skip"
 
+    def test_static_imports_do_not_require_mt(self, tmp_path: Path, monkeypatch) -> None:
+        import rebrew.toolchain_detect as td
+
+        monkeypatch.setattr(
+            td,
+            "detect_toolchain",
+            lambda *a, **k: SimpleNamespace(crt="", crt_linkage="static", base_cflags=""),
+        )
+        cfg = self._cfg(tmp_path, base_cflags="/nologo /c /ML")
+        result = self.check(cfg)
+        assert result.status == "skip"
+        assert "cannot distinguish static LIBC from LIBCMT" in result.message
+
     def test_unknown_crt_skips(self, tmp_path: Path, monkeypatch) -> None:
         import rebrew.toolchain_detect as td
 

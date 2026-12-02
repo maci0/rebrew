@@ -541,12 +541,8 @@ def _detect_toolchain_core(
         info.crt_linkage = "dynamic"
         info.base_cflags = "/MD"
     elif imports and info.family == "msvc" and not imports <= {"kernel32.dll"}:
-        # No CRT DLL import but MSVC family with real imports -> statically
-        # linked CRT (/MT).  Weak signal; only asserted when the family is
-        # already established by a stronger backend.
-        info.crt = "LIBCMT"
+        # The import table cannot distinguish static LIBC from LIBCMT.
         info.crt_linkage = "static"
-        info.base_cflags = "/MT"
     if not imports:
         info.add("no imports (standalone build)")
     elif imports <= {"kernel32.dll"}:

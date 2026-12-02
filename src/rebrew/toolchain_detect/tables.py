@@ -269,9 +269,9 @@ class ToolchainInfo:
     detected_by: str = ""  # backend: die | pdb | pe-meta | heuristics | plugin-<name>
     # None in arch, opt_level, codegen, packed and packer: not determined.
     arch: str | None = None  # the loader's arch ("x86_32" from a PE header); "x86_16" for NE/MZ
-    crt: str = ""  # CRT linkage name: "msvcrt.dll"/"crtdll.dll" (dynamic), "LIBCMT" (static)
+    crt: str = ""  # CRT provider name when identifiable
     crt_linkage: str = ""  # "dynamic" | "static" | "" (unknown)
-    base_cflags: str = ""  # suggested base_cflags: "/MD" or "/MT" for MSVC-family binaries
+    base_cflags: str = ""  # suggested base_cflags when the imports identify a CRT
     opt_level: str | None = None  # "/O1", "/O2" or "mixed ..." (MSVC codegen fingerprint)
     # Wrapper-call sites that produced opt_level, already outside exclude_ranges.
     # Doctor uses them to set aside a statically linked CRT built at the other level.

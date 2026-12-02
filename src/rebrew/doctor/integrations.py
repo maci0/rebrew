@@ -434,14 +434,7 @@ def check_binsync_state(cfg: ProjectConfig) -> CheckResult:
 
 
 def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
-    """Check that base_cflags matches the binary's detected CRT linkage.
-
-    A dynamic CRT (``msvcrt.dll`` import) needs ``/MD``; a statically
-    linked CRT needs ``/MT``.  Compiling libc-calling functions with the
-    wrong linkage breaks byte-matching at every CRT call site (memcpy
-    becomes a rel32 call instead of an IAT call), so flag the mismatch
-    with the fix.
-    """
+    """Check the configured runtime mode against the import evidence."""
     binary = getattr(cfg, "target_binary", None)
     if binary is None or not Path(binary).exists():
         return CheckResult(name="CRT linkage", status=SKIP, message="binary not available")
@@ -455,13 +448,18 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
         info = detect_toolchain(binary)
     except Exception as exc:  # a broken detector must not kill the doctor
         return CheckResult(name="CRT linkage", status=SKIP, message=f"detection failed: {exc}")
+    base_cflags = getattr(cfg, "base_cflags", "") or ""
+    if info.crt_linkage == "static" and not info.base_cflags:
+        return CheckResult(
+            name="CRT linkage",
+            status=SKIP,
+            message="no CRT DLL import; cannot distinguish static LIBC from LIBCMT",
+        )
     if not info.base_cflags:
         return CheckResult(name="CRT linkage", status=SKIP, message="CRT linkage not identifiable")
 
-    base_cflags = getattr(cfg, "base_cflags", "") or ""
-    detected = info.base_cflags  # e.g. "/MD" or "/MT"
-    # Whole-token compare: "/MD" is a prefix of the debug spellings "/MDd"
-    # and "/MTd", which link a different CRT than the detector reported.
+    detected = info.base_cflags
+    # Match whole tokens so release and debug runtime flags stay distinct.
     if detected in base_cflags.replace("/", " /").split():
         return CheckResult(
             name="CRT linkage",
@@ -654,7 +652,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             )
             if refined is not None and not refined.startswith("mixed"):
                 info.opt_level = refined or None
-                crt_note = f" (static {info.crt} carries the other wrapper style)"
+                crt_note = f" (static {info.crt or 'CRT'} carries the other wrapper style)"
     if not info.opt_level:
         message = "codegen fingerprint inconclusive (no wrapper-style evidence)"
         if crt_note:

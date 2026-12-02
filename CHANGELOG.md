@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Toolchain detection and `rebrew doctor` report an ambiguous static CRT when imports cannot distinguish LIBC from LIBCMT.
 - `rebrew` displays help without arguments, and `rebrew help` accepts nested command paths. Help takes precedence over argument validation.
 - The CLI schema describes SVG output, skill paging and selected reports. `cfg target add` reports conflicting settings for existing targets, and stdin consumers refuse interactive input when they need a pipe or file.
 - `rebrew status` classifies the unattributed bytes of an NE target. NE code lives in `SEG1`..`SEGn` with no `.text`, so the gap pass logged `cannot load ... for .text gap ranges: '.text'` and left `padding_bytes`, `unattributed_bytes` and `unattributed_ranges` empty. A target without `.text` is now classified over every code section, the same set its `text_size` sums.

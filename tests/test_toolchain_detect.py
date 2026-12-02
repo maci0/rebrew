@@ -658,11 +658,11 @@ class TestCrtLinkage:
         assert info.crt_linkage == "dynamic"
         assert info.base_cflags == "/MD"
 
-    def test_static_crt_libcmt(self, monkeypatch, tmp_path: Path) -> None:
+    def test_static_crt_provider_is_unknown(self, monkeypatch, tmp_path: Path) -> None:
         info = self._detect(monkeypatch, tmp_path, ["KERNEL32.dll", "USER32.dll"])
-        assert info.crt == "LIBCMT"
+        assert info.crt == ""
         assert info.crt_linkage == "static"
-        assert info.base_cflags == "/MT"
+        assert info.base_cflags == ""
 
     def test_minimal_imports_no_crt_claim(self, monkeypatch, tmp_path: Path) -> None:
         info = self._detect(monkeypatch, tmp_path, ["KERNEL32.dll"])
