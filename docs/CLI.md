@@ -7767,6 +7767,7 @@ Op details the contract leaves open:
   `packer` naming the packer when true; `opt_level` (`/O1`, `/O2` or a mix)
   and `codegen` (the VC6 code generator) come from MSVC codegen
   fingerprints. Each of the five is null when the detector cannot tell.
+  `profile` is never a withdrawn compiler profile.
 - `rebrew.library_functions` answers `boundaries` beside `functions`: the
   version of the rule that cuts an object into functions
   (`rebrew.library.gen_flirt_pat.FUNCTION_BOUNDARIES`, `2`). Under `1` (6.56.0 and

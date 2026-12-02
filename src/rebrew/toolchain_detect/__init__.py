@@ -123,6 +123,7 @@ from rebrew.toolchain_detect.tables import (
     merged_profile_compat,
     processor_pack_profiles,
     refresh_detection_tables,
+    withdrawn_profiles,
 )
 from rebrew.utils import SOURCE_CHECKOUT, fold_ident, run_process_group
 
@@ -946,10 +947,12 @@ def suggest_profile(info: ToolchainInfo, binary: Path | None = None) -> str | No
     executable).  Version-exact ``suggested_profiles`` (Rich header / linker
     era, or plugin evidence) win over the generic preference lists, so e.g.
     an msvc-1.5/msvc-1.0/borland-2.0-pinned 16-bit target suggests that profile rather
-    than the msvc-1.52 default.  Returns ``None`` when no rebrew profile can
-    match.
+    than the msvc-1.52 default.  A withdrawn profile is never suggested.
+    Returns ``None`` when no offered rebrew profile can match.
     """
-    compatible = detection_tables().profile_compat.get(info.family)
+    compatible = (detection_tables().profile_compat.get(info.family) or set()) - (
+        withdrawn_profiles()
+    )
     if not compatible:
         return None
     is16 = _is_16bit_target(info, binary)
@@ -1059,5 +1062,6 @@ __all__ = [
     "run_process_group",
     "scan_strings",
     "suggest_profile",
+    "withdrawn_profiles",
     "x87_codegen_family",
 ]

@@ -578,3 +578,10 @@ def bitness16_profiles() -> tuple[str, ...]:
     from rebrew.compiler.toolchain import TOOLCHAINS
 
     return tuple(sorted(n for n, s in TOOLCHAINS.items() if s.bits == 16))
+
+
+def withdrawn_profiles() -> frozenset[str]:
+    """Profiles the toolchain registry withdrew: listed, never suggested."""
+    from rebrew.compiler.toolchain import TOOLCHAINS
+
+    return frozenset(n for n, s in TOOLCHAINS.items() if s.withdrawn)

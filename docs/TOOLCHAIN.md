@@ -808,7 +808,11 @@ best-first:
    suggests the **version-exact** rebrew profile (`suggested_profiles`,
    e.g. `msvc-6.0-sp6`) and `profile_matches_detection` flags a configured
    profile that cannot byte-match (different MSVC version = different
-   codegen) before the first compile.
+   codegen) before the first compile.  A withdrawn profile is never
+   suggested: a build whose only profiles are withdrawn (C1 30729, VC 2008
+   SP1, whose `msvc-9.0-sp1` is withdrawn) suggests its linker era's
+   offered profile (`msvc-9.0`), as an unknown build does.  That profile is
+   the nearest offered compiler, not a byte-match claim.
 4. **Structural heuristics**: `.buildid` section, GNU `0f 1f` nops vs
    MSVC alignment nops / int3 padding, imports, Delphi RTL strings, and
    GCC-arg-passing era (pre-8 push style vs modern accumulate style).

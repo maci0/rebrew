@@ -21,6 +21,7 @@ from .tables import (
     ToolchainInfo,
     detection_tables,
     resolve_pkg_hook,
+    withdrawn_profiles,
 )
 
 logger = logging.getLogger(__name__)
@@ -515,9 +516,10 @@ def detect_with_pe_meta(path: Path) -> ToolchainInfo | None:
         build = rich_compiler_build(rich_entries)  # the C1/C2 pair (mode)
         # One snapshot: the build table and the era table are one component.
         tables = detection_tables()
-        profiles = tables.rich_build_profiles.get(build) or tables.linker_era_profiles.get(
-            linker_mm or (12, 0)
-        )
+        # A build whose every profile is withdrawn reads like an unknown build: its era.
+        withdrawn = withdrawn_profiles()
+        exact = tuple(p for p in tables.rich_build_profiles.get(build, ()) if p not in withdrawn)
+        profiles = exact or tables.linker_era_profiles.get(linker_mm or (12, 0))
         mm = linker_mm or (12, 0)  # unknown linker -> VC6-era fallback
         version = f"{mm[0]}.{mm[1]:02d}.{build}"
         info.msvc_version = version

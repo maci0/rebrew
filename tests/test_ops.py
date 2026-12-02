@@ -2440,6 +2440,34 @@ class TestStoredFileOps:
         refusal = _refusal(config, "rebrew.library_functions", body)
         assert refusal["detail"] == "the file is not an ar archive"
 
+    def test_build_with_only_a_withdrawn_profile_suggests_its_era_and_analyses(
+        self, tmp_path: Path
+    ) -> None:
+        """VC 2008 SP1 (C1 build 30729) has only the withdrawn ``msvc-9.0-sp1``."""
+        key = 0x1234ABCD
+        words = [0x536E6144 ^ key, key, key, key]  # "DanS" and three pads, XORed
+        for prodid, build, count in ((0x0001, 0, 1), (0x00AA, 30729, 3)):
+            words += [((prodid << 16) | build) ^ key, count ^ key]
+        rich = struct.pack(f"<{len(words)}I", *words) + b"Rich" + struct.pack("<I", key)
+        data = bytearray(BINARY.read_bytes())
+        data[0x40 : 0x40 + len(rich)] = rich
+        optional_header = struct.unpack_from("<I", data, 0x3C)[0] + 24
+        data[optional_header + 2 : optional_header + 4] = bytes((9, 0))  # VC 2008's linker 9.00
+        digest = hashlib.sha256(data).hexdigest()
+        filestore, workspace = tmp_path / "files", tmp_path / "workspace"
+        (filestore / "binaries").mkdir(parents=True)
+        workspace.mkdir()
+        (filestore / "binaries" / digest).write_bytes(data)
+        config = WorkerConfig(filestore.resolve(), workspace.resolve())
+        stored = {"binary_id": 1, "sha256": digest, "name": "mini.exe"}
+
+        identified = _call(
+            config, "rebrew.identify_compiler", {**stored, "key": f"binaries/{digest}"}
+        )
+        assert identified["profile"] == "msvc-9.0"
+        analysed = _call(config, "rebrew.analyse", {**stored, "file_key": f"binaries/{digest}"})
+        assert analysed["targets"][0]["sha256"] == digest
+
     def test_identify_compiler(self, identified_compiler: dict[str, Any]) -> None:
         reply = identified_compiler
         assert {"family", "confidence", "evidence", "detected_by", "profile"} <= set(reply)
