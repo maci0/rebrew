@@ -124,20 +124,26 @@ def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
 def _window_keys(image: bytes, window: int, bases: tuple[int, int]) -> np.ndarray[Any, Any]:
     """One 64-bit key per full window of *image*: its hash modulo each prime, high and low."""
     count = len(image) - window + 1
-    data = np.frombuffer(image, dtype=np.uint8).astype(np.uint64)
+    data = np.frombuffer(image, dtype=np.uint8)
     keys = np.zeros(count, dtype=np.uint64)
     for base, prime in zip(bases, _WINDOW_HASH_PRIMES, strict=True):
         p = np.uint64(prime)
         # sum(d[k] * base**-k) over a window, scaled by base**(i + window - 1), is the window's
-        # hash sum(d[i + m] * base**(window - 1 - m)); the prefix sum stays below 2**64.
-        terms = data * _powers(pow(base, -1, prime), len(image), prime) % p
-        prefix = np.zeros(len(image) + 1, dtype=np.uint64)
-        np.cumsum(terms, out=prefix[1:])
-        del terms
-        sums = (prefix[window:] - prefix[:count]) % p
-        del prefix
-        scale = np.uint64(pow(base, window - 1, prime))
-        keys = (keys << np.uint64(32)) | (sums * _powers(base, count, prime) % p * scale % p)
+        # hash sum(d[i + m] * base**(window - 1 - m)); the running sum stays below 2**64.
+        running = _powers(pow(base, -1, prime), len(image), prime)
+        running *= data
+        running %= p
+        np.cumsum(running, out=running)
+        sums = running[window - 1 :].copy()
+        sums[1:] -= running[: count - 1]
+        del running
+        sums %= p
+        sums *= _powers(base, count, prime)
+        sums %= p
+        sums *= np.uint64(pow(base, window - 1, prime))
+        sums %= p
+        keys <<= np.uint64(32)
+        keys |= sums
     return keys
 
 
@@ -168,8 +174,10 @@ class WindowIndex:
             self._order = self._ranked = np.empty(0, dtype=np.uint64)
         else:
             keys = _window_keys(image, window, self._bases)
-            self._order = np.argsort(keys, kind="stable")
+            # uint32 positions: an image is far below 4 GiB (the worker downloads at most 256 MiB).
+            self._order = np.argsort(keys, kind="stable").astype(np.uint32)
             self._ranked = keys[self._order]
+            del keys
         run_starts, run_lengths = _equal_runs(np.frombuffer(image, dtype=np.uint8))
         self._longest_run = np.zeros(256, dtype=np.int64)
         np.maximum.at(
@@ -186,13 +194,13 @@ class WindowIndex:
         if len(self._ranked) == 0:
             return found.tobytes()
         raw = np.frombuffer(data, dtype=np.uint8)
-        run_starts, run_lengths = _equal_runs(raw)
-        # A window inside one run of byte c occurs iff the image has a run of c that long.
-        run_of = np.repeat(np.arange(len(run_starts)), run_lengths)[:count]
-        run_end = (run_starts + run_lengths)[run_of]
-        constant = run_end - np.arange(count) >= window
+        # changes[k]: how many of raw[1..k] differ from the byte before; a window with
+        # none inside is one repeated byte c, and occurs iff the image has a run of c that long.
+        changes = np.zeros(len(raw), dtype=np.int32)
+        np.cumsum(raw[1:] != raw[:-1], out=changes[1:])
+        constant = changes[window - 1 : window - 1 + count] == changes[:count]
+        del changes
         found[constant] = self._longest_run[raw[:count][constant]] >= window
-        del run_of, run_end
         keys = _window_keys(data, window, self._bases)
         first = np.searchsorted(self._ranked, keys, "left")
         hit = first < len(self._ranked)

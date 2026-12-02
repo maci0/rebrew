@@ -190,14 +190,18 @@ def test_range_reports_moved_content_and_counts_each_covered_byte_once(tmp_path:
         compare_images(original, rebuilt, 3, ranges=[(1, 7, 3)])
 
 
-#: tracemalloc peak of one ``rebrew.coverage_report`` call on the 65,000-byte segment project below.
-#: Measured on 2d58991f: 6.3 MiB at content_window 32, 1021.3 MiB at 32768 (every distinct
-#: 32768-byte run of the image held as bytes).
+#: tracemalloc peak of one ``rebrew.coverage_report`` call on the projects below. Measured on
+#: 2d58991f (every distinct window held as bytes): 1021.3 MiB for the 65,344-byte image at
+#: content_window 32768. With windows held as keys, a 9 MiB image at the default window still
+#: traced 471.3 MiB until status stopped measuring images over its byte budget.
 _CONTENT_OVERLAP_PEAK_BYTES = 64 << 20
 
 
-def test_content_overlap_memory_does_not_grow_with_the_window(tmp_path: Path) -> None:
-    """A project's content_window cannot make the worker hold every window of its image (D-engines8-055)."""
+@pytest.mark.parametrize(("tail", "window"), [(0, 32768), (9 << 20, 32)])
+def test_content_overlap_memory_is_bounded_in_the_worker(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, tail: int, window: int
+) -> None:
+    """Neither a project's content_window nor its image size sets the worker's memory (D-engines8-055)."""
     import hashlib
     import random
     import tracemalloc
@@ -208,11 +212,13 @@ def test_content_overlap_memory_does_not_grow_with_the_window(tmp_path: Path) ->
     project = tmp_path / "workspace" / "p"
     project.mkdir(parents=True)
     (tmp_path / "files").mkdir()
-    data = make_ne(segments=[(random.Random(0).randbytes(65_000), 0)])
+    noise = random.Random(0)
+    # NE keeps bytes past its last segment; status scores them as the trailing row.
+    data = make_ne(segments=[(noise.randbytes(65_000), 0)]) + noise.randbytes(tail)
     (project / "ref.exe").write_bytes(data)
     (project / "rebrew-project.toml").write_text(
         '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "ref.exe"\n'
-        'format = "ne"\narch = "x86_16"\nraw_link = "ref.exe"\ncontent_window = 32768\n',
+        f'format = "ne"\narch = "x86_16"\nraw_link = "ref.exe"\ncontent_window = {window}\n',
         encoding="utf-8",
     )
     body = json.dumps(
@@ -227,3 +233,4 @@ def test_content_overlap_memory_does_not_grow_with_the_window(tmp_path: Path) ->
         tracemalloc.stop()
     assert status == 200, reply
     assert peak < _CONTENT_OVERLAP_PEAK_BYTES, f"{peak / 2**20:.1f} MiB traced"
+    assert ("NE content overlap not measured" in caplog.text) == bool(tail), caplog.text

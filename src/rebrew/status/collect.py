@@ -27,6 +27,12 @@ lazy from rebrew.workspace.status import MATCHED_STATUSES, STATUS_ALIASES, STUB_
 
 log = logging.getLogger(__name__)
 
+#: Largest reference or built NE image whose content overlap status measures.  The
+#: ``rebrew.coverage_report`` and ``rebrew.report`` ops run status in the worker's own
+#: process, and the window index costs about 50 bytes of memory per image byte (an
+#: 8,453,952-byte image compared with itself peaked at 443 MiB RSS).
+NE_CONTENT_MAX_IMAGE_BYTES = 8 << 20
+
 __all__ = [
     "CODE_ACCOUNT_CAPTION",
     "DATA_SECTION_ORDER",
@@ -506,7 +512,15 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
     report.file_matched_bytes = matched
     report.file_total_bytes = total
     report.file_built = _display_built(cfg.root, built)
-    if getattr(cfg, "binary_format", "") == "ne":
+    largest = max(len(reference), len(produced))
+    if getattr(cfg, "binary_format", "") == "ne" and largest > NE_CONTENT_MAX_IMAGE_BYTES:
+        log.warning(
+            "status: NE content overlap not measured: an image is %d bytes, over %d "
+            "(rebrew binary ne-compare measures it)",
+            largest,
+            NE_CONTENT_MAX_IMAGE_BYTES,
+        )
+    elif getattr(cfg, "binary_format", "") == "ne":
         window = getattr(cfg, "content_window", DEFAULT_CONTENT_WINDOW)
         try:
             covered, ref_bytes, _ = comparison_content(
