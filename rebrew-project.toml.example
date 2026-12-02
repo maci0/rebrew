@@ -107,6 +107,12 @@ bin_dir = "bin/game"
 # raw link suppresses the score and produces a warning.
 raw_link = "build/raw/game.exe"
 
+# NE only: the shortest run of reference bytes that counts as content when it
+# occurs anywhere in that image. `rebrew status` and `rebrew binary ne-compare`
+# (without --original or --window) use it. Must be >= 1.
+# Default: 32
+content_window = 32
+
 # Source file extension(s): ".c", ".cpp", or comma-separated list like ".c,.cpp".
 # Default: ".c"
 source_ext = ".c"

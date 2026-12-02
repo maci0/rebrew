@@ -123,6 +123,32 @@ class TestNeComparison:
         path.write_bytes(make_ne(segments=[(bytes(16), 8)]))
         assert NeImage(path).seg_bytes(0) == bytes(16)
 
+    def test_window_defaults_to_target_content_window(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The target's window applies to its own reference; an explicit pair keeps 32."""
+        from rebrew.app.main import app
+
+        (tmp_path / "ref.exe").write_bytes(make_ne(segments=[(bytes(range(64)), 0)]))
+        rebuilt = tmp_path / "rebuilt.exe"
+        rebuilt.write_bytes(make_ne(segments=[(b"\xff" * 16 + bytes(range(64)), 0)]))
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "ref.exe"\n'
+            'format = "ne"\narch = "x86_16"\n'
+            "content_window = 8\n",
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+
+        def window(*args: str) -> int:
+            result = CliRunner().invoke(app, ["binary", "ne-compare", "rebuilt.exe", *args])
+            assert result.exit_code == 1, result.output
+            return int(json.loads(result.stdout)["window"])
+
+        assert window("--json") == 8
+        assert window("--json", "--window", "16") == 16
+        assert window("--json", "--original", "ref.exe") == 32
+
 
 def test_range_reports_moved_content_and_counts_each_covered_byte_once(tmp_path: Path) -> None:
     original, rebuilt = tmp_path / "original.exe", tmp_path / "rebuilt.exe"

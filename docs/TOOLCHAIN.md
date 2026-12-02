@@ -437,7 +437,10 @@ rebrew binary ne-compare build/MAIN.EXE --json
 The build always rebuilds source units and writes a requested segment map from
 the same compiler invocation. `ne-compare` reports exact file/segment agreement
 separately from content overlap; it exits 1 when the complete files differ.
-Neither command writes function verdicts or managed metadata.
+Neither command writes function verdicts or managed metadata. With the
+target's `raw_link` set to the built executable, `rebrew status` shows the same
+content overlap beside its same-offset score, using the target's
+`content_window`.
 
 DCC emits a linked `.exe`, not a per-function object, so this profile does not
 participate in `rebrew verify`'s C function compile/compare loop. That loop needs

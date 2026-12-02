@@ -1884,10 +1884,33 @@ class TestRenderTerminal:
         assert "Largest gap: .reloc 16,384B of 18,914B" in out
         assert "Game functions  309,  260 byte-matched,  49 no source" in out
         assert "260 with source" not in out
+        assert "Content anywhere" not in out
         reloc = next(
             line for line in out.splitlines() if line.replace("│", "").split()[:1] == ["RELOC"]
         )
         assert "%" not in reloc
+
+    def test_ne_content_overlap_has_its_own_denominator(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.status import _render_terminal
+
+        buf = self._capture(monkeypatch)
+        _render_terminal(
+            self._report(
+                file_matched_bytes=19_154,
+                file_total_bytes=830_208,
+                file_built="bin/main/HOLIDAY.EXE",
+                file_content_bytes=528_733,
+                file_reference_bytes=672_992,
+                file_content_window=16,
+            )
+        )
+        out = buf.getvalue()
+        assert "Linked file  2.3% same offset" in out
+        assert "Content anywhere  78.5%" in out
+        assert "528,733B / 672,992B in 16+ byte runs" in out
+        assert "Reference bytes found at any offset in the image." in out
 
 
 class TestCollectStatusSizeFallback:
@@ -2480,6 +2503,57 @@ class TestFileSimilarity:
         assert report.file_similarity_pct == 50.0
         assert report.file_built == "build/split_poc.dll"
         assert report.to_dict()["file"]["built"] == "build/split_poc.dll"
+        assert "content" not in report.to_dict()["file"]
+
+    def test_ne_status_reports_ne_compare_content_overlap(self, tmp_path: Path) -> None:
+        """Shifted NE content scores low at the same offset but is found as content."""
+        from bin_util import make_ne
+
+        from rebrew.binary.ne_compare import compare_images
+
+        body = bytes(range(64))
+        ref = tmp_path / "ref.exe"
+        ref.write_bytes(make_ne(segments=[(body, 0)]))
+        raw = tmp_path / "build" / "HOLIDAY.EXE"
+        raw.parent.mkdir()
+        raw.write_bytes(make_ne(segments=[(b"\xff" * 16 + body, 0)]))
+        (tmp_path / "src").mkdir()
+        cfg = _make_cfg(
+            tmp_path,
+            binary_format="ne",
+            arch="x86_16",
+            target_binary=ref,
+            raw_link=raw,
+            content_window=8,
+        )
+        expected = compare_images(ref, raw, 8)
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        content = report.to_dict()["file"]["content"]
+        assert content == {
+            "window": 8,
+            "covered_bytes": expected["content_bytes"],
+            "reference_bytes": expected["original_bytes"],
+            "pct": report.file_content_pct,
+        }
+        assert content["covered_bytes"] > report.file_matched_bytes
+        assert compare_images(ref, raw, 32)["content_bytes"] != content["covered_bytes"]
+
+    def test_ne_status_omits_content_for_unparseable_image(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from bin_util import make_ne
+
+        ref = tmp_path / "ref.exe"
+        ref.write_bytes(make_ne(segments=[(bytes(range(64)), 0)]))
+        raw = tmp_path / "broken.exe"
+        raw.write_bytes(b"MZ not an NE image")
+        (tmp_path / "src").mkdir()
+        cfg = _make_cfg(tmp_path, binary_format="ne", target_binary=ref, raw_link=raw)
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        assert report.file_total_bytes == len(ref.read_bytes())
+        assert report.file_content_bytes is None
+        assert "content" not in report.to_dict()["file"]
+        assert "no NE content overlap" in caplog.text
 
     def test_missing_configured_raw_link_is_reported(self, tmp_path: Path) -> None:
         """A mistyped raw_link is named, not left to look like an unbuilt project."""

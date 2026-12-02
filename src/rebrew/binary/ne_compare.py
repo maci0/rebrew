@@ -11,9 +11,11 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    require_config,
     resolve_binary_arg,
 )
 lazy import rebrew.formats.ne_analysis as ne_analysis
+lazy from rebrew.config import DEFAULT_CONTENT_WINDOW
 lazy from rebrew.formats.ne_analysis import (
     NeImage,
     comparison_content,
@@ -114,7 +116,11 @@ def main(
     original: Path | None = typer.Option(
         None, "--original", help="Reference (default: configured target)"
     ),
-    window: int = typer.Option(32, min=1, help="Minimum full content window"),
+    window: int | None = typer.Option(
+        None,
+        min=1,
+        help="Minimum full content window (default: the target's content_window; 32 with --original)",
+    ),
     regions: list[str] | None = typer.Option(
         None, "--range", help="Reference SEG:OFFSET:SIZE (one-based segment; repeatable)"
     ),
@@ -123,6 +129,12 @@ def main(
 ) -> None:
     """Compare without updating stored verdicts."""
     reference = resolve_binary_arg(original, target=target, json_mode=json_output)
+    if window is None:
+        window = (
+            DEFAULT_CONTENT_WINDOW
+            if original is not None
+            else require_config(target=target, json_mode=json_output).content_window
+        )
     try:
         ranges = []
         for value in regions or ():

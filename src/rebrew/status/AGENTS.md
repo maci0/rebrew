@@ -10,7 +10,7 @@ Aggregates reversing progress across annotations, function structure, data metad
 | `collect.py` | `VerifyInfo`, `StatusReport`, `collect_status`, text/data accounting, verify-cache readers, and file-similarity helpers |
 | `render.py` | `render_terminal` and Rich terminal dashboard formatting helpers |
 
-Externals (the only packages this one may import): `binary.sections`, `catalog.loaders`, `cli`, `compiler.cache`, `config`, `data.layout`, `formats.binary_loader`, `formats.binary_model`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status_style`, `utils`, `verify.cache`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only packages this one may import): `binary.sections`, `catalog.loaders`, `cli`, `compiler.cache`, `config`, `data.layout`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_analysis`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status_style`, `utils`, `verify.cache`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
 
 ## Invariants
 

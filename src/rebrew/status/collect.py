@@ -13,8 +13,9 @@ lazy import json
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
-lazy from rebrew.config import ProjectConfig
+lazy from rebrew.config import DEFAULT_CONTENT_WINDOW, ProjectConfig
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.ne_analysis import NeImage, comparison_content
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
     clip_span,
@@ -231,6 +232,12 @@ class StatusReport:
     #: zero: a mistyped path would otherwise look like a project that has
     #: never been built.
     file_missing_raw_link: str = ""
+    #: NE only: reference bytes inside runs of at least ``file_content_window``
+    #: bytes found anywhere in the built image, the `binary ne-compare`
+    #: ``content_bytes``. None when not measured.
+    file_content_bytes: int | None = None
+    file_content_window: int = 0
+    file_reference_bytes: int = 0
 
     # Derived percentages
     @property
@@ -302,6 +309,13 @@ class StatusReport:
         if self.file_total_bytes == 0:
             return 0.0
         return floor_pct(self.file_matched_bytes, self.file_total_bytes)
+
+    @property
+    def file_content_pct(self) -> float:
+        """Content-overlap share of the reference; 0.0 when not measured."""
+        if self.file_content_bytes is None or self.file_reference_bytes == 0:
+            return 0.0
+        return floor_pct(self.file_content_bytes, self.file_reference_bytes)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON output."""
@@ -386,6 +400,13 @@ class StatusReport:
                 "unmatched_bytes": self.file_total_bytes - self.file_matched_bytes,
                 "sections": self.file_sections,
             }
+            if self.file_content_bytes is not None:
+                d["file"]["content"] = {
+                    "window": self.file_content_window,
+                    "covered_bytes": self.file_content_bytes,
+                    "reference_bytes": self.file_reference_bytes,
+                    "pct": self.file_content_pct,
+                }
         if self.file_missing_raw_link:
             d["missing_raw_link"] = self.file_missing_raw_link
         if self.load_error:
@@ -485,6 +506,18 @@ def attach_file_similarity(report: StatusReport, cfg: ProjectConfig) -> None:
     report.file_matched_bytes = matched
     report.file_total_bytes = total
     report.file_built = _display_built(cfg.root, built)
+    if getattr(cfg, "binary_format", "") == "ne":
+        window = getattr(cfg, "content_window", DEFAULT_CONTENT_WINDOW)
+        try:
+            covered, ref_bytes, _ = comparison_content(
+                NeImage.from_bytes(ref, reference), NeImage.from_bytes(built, produced), window
+            )
+        except ValueError as exc:
+            log.warning("status: no NE content overlap for %s: %s", built, exc)
+        else:
+            report.file_content_bytes = covered
+            report.file_reference_bytes = ref_bytes
+            report.file_content_window = window
     loaded = _status_binding("target_binary", target_binary, alias="_target_binary")(cfg)
     if loaded is not None:
         cursor = 0

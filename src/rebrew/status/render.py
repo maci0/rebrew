@@ -229,6 +229,19 @@ def file_rows(report: StatusReport) -> list[Any]:
     ]
     gap = report.file_total_bytes - report.file_matched_bytes
     rows.append(Text(f"{gap:,}B differ or are missing", style="dim"))
+    if report.file_content_bytes is not None:
+        rows.append(
+            Text.assemble(
+                (f"Content anywhere  {report.file_content_pct}%", "bold"),
+                (
+                    f"    {report.file_content_bytes:,}B / {report.file_reference_bytes:,}B "
+                    f"in {report.file_content_window}+ byte runs",
+                    "dim",
+                ),
+            )
+        )
+        rows.append(ratio_bar(report.file_content_bytes, report.file_reference_bytes, BAR_WIDTH))
+        rows.append(Text("Reference bytes found at any offset in the image.", style="dim"))
     if report.file_sections:
         table = TerminalTable(box=None, pad_edge=False, padding=(0, 2))
         table.add_column("File region", no_wrap=True)
