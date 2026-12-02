@@ -300,20 +300,24 @@ def target_config(root: Path, sha256: str, *, rebrew_target: str = "") -> Any:
     A named target must have that digest and a binary inside *root*.
     With neither field, load the project's default target.
     """
-    from rebrew.config import load_config
     from rebrew.workspace import read_config, target_binary, targets_table
+    from rebrew.workspace.config import WorkspaceConfigError
 
     if not sha256 and not rebrew_target:
-        return load_config(root)
+        return project_config(root)
     wanted = sha256_hex(sha256)
-    for name, entry in targets_table(read_config(root)).items():
+    try:
+        table = read_config(root)
+    except WorkspaceConfigError as exc:
+        raise invalid_project_config(root, exc) from None
+    for name, entry in targets_table(table).items():
         if rebrew_target and name != rebrew_target:
             continue
         binary = target_binary(root, entry)
         if rebrew_target and binary is not None and not binary.resolve().is_relative_to(root):
             break
         if binary is not None and binary.is_file() and sha256_file(binary) == wanted:
-            return load_config(root, target=name)
+            return project_config(root, name)
     if rebrew_target:
         raise invalid_request(
             "the named target of project_dir does not have a binary with that sha256"
@@ -471,13 +475,13 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
         raise invalid_request(str(exc)) from exc
 
 
-def retained_config(root: Path, target_name: str) -> Any:
-    """The staged snapshot's project config; a config rebrew refuses is the caller's to fix: 400 invalid-project-config."""
+def project_config(root: Path, target: str | None = None) -> Any:
+    """The project config at *root*; one rebrew refuses is the caller's to fix: 400 invalid-project-config."""
     from rebrew.config import load_config
     from rebrew.errors import ConfigError
 
     try:
-        return load_config(root, target=target_name)
+        return load_config(root, target=target)
     except ConfigError as exc:
         raise invalid_project_config(root, exc) from None
 
@@ -530,7 +534,7 @@ def retained_target_snapshot(
 
             backend = retained_metadata_backend(root)
             rewritten = apply_project_cflags(root, target_name, project_cflags)
-            cfg = retained_config(root, target_name)
+            cfg = project_config(root, target_name)
             confined_snapshot_config(cfg, root)
             registry, ignored = (
                 root / DATABASE_FILENAME,

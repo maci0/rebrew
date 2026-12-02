@@ -119,6 +119,7 @@ from rebrew.ops.staging import (
     confined_dir,
     confined_snapshot_config,
     inside_dir,
+    project_config,
     project_root,
     retained_target_snapshot,
     sha256_hex,
@@ -440,11 +441,10 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
 
 def identify_library(config: WorkerConfig, req: IdentifyLibraryRequest) -> dict[str, Any]:
     """Library candidates of the default target, as a dry run that writes nothing."""
-    from rebrew.config import load_config
     from rebrew.library.identify import collect_candidates
     from rebrew.naming import load_existing_vas
 
-    cfg = load_config(project_root(config, req.project_dir))
+    cfg = project_config(project_root(config, req.project_dir))
     unreadable: list[str] = []
     zero_fill: list[int] = []
     same_name: list[int] = []
@@ -481,7 +481,6 @@ def structs(config: WorkerConfig, req: StructsRequest) -> dict[str, Any]:
     project with no annotated functions answers ``{"functions": 0, "structs": []}``.
     """
     from rebrew.c_syntax.struct_recover import NoDecompilationError, recover_project_structs
-    from rebrew.config import load_config
     from rebrew.ghidra import McpError
 
     if req.decompiler not in DECOMPILER_BACKENDS:
@@ -489,7 +488,7 @@ def structs(config: WorkerConfig, req: StructsRequest) -> dict[str, Any]:
     if req.limit < 0:
         raise invalid_request(f"limit must not be negative, got {req.limit}")
     refuse_unoffered_decompiler(req.decompiler)
-    cfg = load_config(project_root(config, req.project_dir))
+    cfg = project_config(project_root(config, req.project_dir))
     try:
         return recover_project_structs(
             cfg,
@@ -886,18 +885,17 @@ def report(config: WorkerConfig, req: ReportRequest) -> dict[str, Any]:
             raise
     if req.coverage_input.version or req.coverage_input_digest or req.verification_records:
         raise invalid_request("coverage input requires a retained snapshot")
-    return generate_report(load_config(project_root(config, req.project_dir)), out)
+    return generate_report(project_config(project_root(config, req.project_dir)), out)
 
 
 def security_scan(config: WorkerConfig, req: SecurityScanRequest) -> dict[str, Any]:
     """Rule findings over the default target's reversed sources at ``min_severity`` or above."""
-    from rebrew.config import load_config
     from rebrew.security_scan import SEVERITY_ORDER, filter_by_severity
     from rebrew.security_scan import security_scan as scan
 
     if req.min_severity not in SEVERITY_ORDER:
         raise invalid_request(f"min_severity must be one of {', '.join(SEVERITY_ORDER)}")
-    cfg = load_config(project_root(config, req.project_dir))
+    cfg = project_config(project_root(config, req.project_dir))
     root, directory = cfg.root.resolve(), cfg.reversed_dir.resolve()
     if not directory.is_relative_to(root):
         raise invalid_request("the reversed sources lie outside the project")

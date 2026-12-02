@@ -7896,9 +7896,9 @@ Op details the contract leaves open:
   `build`, never `COMPILE_ERROR` or a verdict
   ([TOOLCHAIN.md](TOOLCHAIN.md#compile-backends)).
 - A retained snapshot (`files`) whose staged `rebrew-project.toml` rebrew
-  refuses to load is a 400 `invalid-project-config`: `invalid project config:`
-  then the config error, prefixed `rebrew-project.toml:` and without the
-  worker's scratch path.
+  refuses to load, or a `project_dir` whose config it refuses, is a 400
+  `invalid-project-config`: `invalid project config:` then the config error,
+  prefixed `rebrew-project.toml:` and without the worker's paths.
 - `verify_function` takes an optional `cflags`: plain option tokens (each starts
   with `/` or `-`, characters `A-Za-z0-9_:=.+-`, 256 characters at most) that
   replace the project's compiler flags for that one comparison, passed to
