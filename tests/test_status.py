@@ -2278,6 +2278,58 @@ class TestAccounting:
         assert report.unattributed_ranges == [(0x10004, 4)]
         assert report.unattributed_bytes == 4
 
+    def test_ne_gaps_walk_each_span_once_not_once_per_segment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A tenant's segment count times its inventory is not the worker's cost (D-engines8-056)."""
+        import hashlib
+
+        from bin_util import make_ne
+
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.ops import dispatch
+        from rebrew.ops.core import WorkerConfig
+        from rebrew.status import collect
+
+        project = tmp_path / "workspace" / "p"
+        (project / "src" / "main").mkdir(parents=True)
+        (tmp_path / "files").mkdir()
+        data = make_ne(segments=[(bytes([0x90 + i % 7]) * 16, 0) for i in range(200)])
+        (project / "ref.exe").write_bytes(data)
+        (project / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "ref.exe"\n'
+            'format = "ne"\narch = "x86_16"\n',
+            encoding="utf-8",
+        )
+        code = [s for s in load_binary(project / "ref.exe").sections.values() if s.is_code]
+        rows = [
+            {"va": sec.va + 4 * k, "size": 2, "name": f"f_{sec.va + 4 * k:x}"}
+            for sec in code
+            for k in range(2)
+        ]
+        (project / "src" / "main" / "function_structure.json").write_text(
+            json.dumps(rows), encoding="utf-8"
+        )
+        walked: list[int] = []
+        clamp = collect._span_intervals
+
+        def counted(text: bytes, text_va: int, spans: list[tuple[int, int]]) -> Any:
+            walked.append(len(spans))
+            return clamp(text, text_va, spans)
+
+        monkeypatch.setattr(collect, "_span_intervals", counted)
+        body = json.dumps(
+            {"project_dir": str(project), "sha256": hashlib.sha256(data).hexdigest()}
+        ).encode()
+        status, reply = dispatch(
+            WorkerConfig(tmp_path / "files", tmp_path / "workspace"), "rebrew.coverage_report", body
+        )
+        assert status == 200, reply
+        assert json.loads(reply)["summary"]["total_functions"] == len(rows) == 400
+        # Each span lies in one segment, so the walk is the inventory, once.
+        assert len(walked) == len(code) == 200
+        assert sum(walked) == len(rows), sum(walked)
+
     def test_data_bytes_reconcile_with_conflicts_copied_ranges_and_bss(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
