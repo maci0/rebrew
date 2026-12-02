@@ -44,8 +44,8 @@ UV_SYNC_FLAGS ?= --locked --all-extras --group similarity
 # RESEMBL_SHA is the commit that tag must resolve to: tags move, and a
 # same-version checkout on another commit passes the version string check
 # while CI clones this commit.
-RESEMBL_REF ?= v5.4.1
-RESEMBL_SHA ?= 904cefda83b891adeb9929f1a4fdf8c15e02fa22
+RESEMBL_REF ?= v5.4.2
+RESEMBL_SHA ?= a7f26e08c0612b623c317f59c7cc4249c21fad54
 RESEMBL_DIR := $(abspath $(CURDIR)/../resembl)
 # Match the CI uv pin so local sync/audit behavior tracks CI.
 UV_VERSION ?= 0.13.10
