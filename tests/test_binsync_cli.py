@@ -514,6 +514,32 @@ class TestStructMemberPull:
         assert second.exit_code == 0, second.output
         assert cli_payload(second)["applied_structs"] == 0
 
+    def test_peer_struct_carrying_a_function_lands_as_a_comment(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """A new peer struct whose member type closes the body cannot add code."""
+        from rebrew.binsync import serial
+        from rebrew.c_syntax.parser import mask_comments_and_literals
+
+        state = self._pushed(tmp_path, monkeypatch)
+
+        def _plant(s: Path) -> None:
+            artifact = serial.load_artifact(s / "structs" / "TOWN_REC.toml", "struct")
+            artifact.name = "Foo"
+            artifact.members[
+                0
+            ].type = (
+                "int pad; } Foo_t; int injected_helper(void) { return 7; } typedef struct { int"
+            )
+            serial.dump_artifact(s / "structs" / "Foo.toml", artifact)
+
+        _commit_as_peer(state, "ghidra", _plant)
+        result = _invoke(tmp_path, monkeypatch, "pull", str(state), "--json")
+        assert result.exit_code == 0, result.output
+        header = (tmp_path / "src" / "a" / "binsync_types.h").read_text(encoding="utf-8")
+        assert "UNPARSED from BinSync" in header
+        assert "injected_helper" not in mask_comments_and_literals(header)
+
     def test_refused_member_rename_is_reported(self, tmp_path: Path, monkeypatch) -> None:
         state = self._pushed(tmp_path, monkeypatch)
         _commit_as_peer(state, "ghidra", lambda s: _rename_member(s, "TOWN_REC", 0, "while"))

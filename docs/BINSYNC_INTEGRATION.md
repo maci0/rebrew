@@ -409,8 +409,9 @@ and applies changes back into rebrew metadata/source:
   rename (same offset and type, new name) goes through the
   `rebrew source rename --field` engine, so every access follows; other
   remote-only changes update one unambiguous existing definition; concurrent
-  edits conflict. Unparseable synthesized definitions import as comments
-  rather than active declarations.
+  edits conflict. A definition that does not parse as exactly one declaration
+  of its struct, enum or typedef imports as a comment rather than active
+  code.
 
 Notes and comments compare with whitespace folded and declib's hyphen line
 breaks joined: declib re-wraps comment text at 100 columns, and a re-wrapped

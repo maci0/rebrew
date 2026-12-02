@@ -1648,6 +1648,15 @@ def _has_preprocessor_line(definition: str) -> bool:
     return any(line.lstrip(" \t\f\v").startswith("#") for line in masked.splitlines())
 
 
+def _declares_body(node: Any, specifier: str) -> bool:
+    """Whether *node* is a *specifier* with a body, bare or as a declaration's type."""
+    if node.type in ("type_definition", "declaration"):
+        node = node.child_by_field_name("type")
+        if node is None:
+            return False
+    return bool(node.type == specifier and node.child_by_field_name("body") is not None)
+
+
 def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -> bool:
     """Whether *definition* is a complete, non-breaking declaration for *name*."""
     from rebrew.c_syntax.parser import parse_c_source
@@ -1663,9 +1672,6 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if not is_safe_c_ident(name) or not definition.isascii():
         return False
 
-    if name in parse_structs(definition):
-        return True
-    kind = _definition_kind(entry)
     tree, _raw = parse_c_source(definition.strip())
     if tree.root_node.has_error:
         return False
@@ -1673,17 +1679,11 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if len(nodes) != 1:
         return False
     node = nodes[0]
+    if name in parse_structs(definition):
+        return _declares_body(node, "struct_specifier")
+    kind = _definition_kind(entry)
     if kind == "enum":
-        if node.type == "enum_specifier":
-            return node.child_by_field_name("body") is not None
-        if node.type in ("type_definition", "declaration"):
-            spec = node.child_by_field_name("type")
-            return (
-                spec is not None
-                and spec.type == "enum_specifier"
-                and spec.child_by_field_name("body") is not None
-            )
-        return False
+        return _declares_body(node, "enum_specifier")
     if kind == "typedef":
         return bool(node.type == "type_definition")
     return False
