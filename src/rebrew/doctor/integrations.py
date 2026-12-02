@@ -631,10 +631,11 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             name="Optimization level", status=SKIP, message=f"detection failed: {exc}"
         )
     crt_note = ""
+    libcmt = getattr(cfg, "external_libs", {}).get("LIBCMT")
     if (
         info.opt_level is not None
         and info.opt_level.startswith("mixed")
-        and getattr(info, "crt", "") == "LIBCMT"
+        and libcmt
         and getattr(info, "crt_linkage", "") == "static"
     ):
         site_counts_fn = resolve_pkg_hook(
@@ -652,7 +653,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
             )
             if refined is not None and not refined.startswith("mixed"):
                 info.opt_level = refined or None
-                crt_note = f" (static {info.crt or 'CRT'} carries the other wrapper style)"
+                crt_note = " (static LIBCMT carries the other wrapper style)"
     if not info.opt_level:
         message = "codegen fingerprint inconclusive (no wrapper-style evidence)"
         if crt_note:

@@ -903,6 +903,7 @@ class TestOptLevel:
             target_binary=exe,
             compiler_profile=overrides.pop("compiler_profile", "msvc-6.0"),
             cflags=overrides.pop("cflags", "/O2 /Gd"),
+            external_libs=overrides.pop("external_libs", {}),
         )
 
     def test_matching_o2(self, tmp_path: Path, monkeypatch: object) -> None:
@@ -945,7 +946,7 @@ class TestOptLevel:
 
         info = SimpleNamespace(
             opt_level="mixed (/O1 + /O2)",
-            crt="LIBCMT",
+            crt="",
             crt_linkage="static",
             o2_wrapper_sites=[1, 2, 3],
             o1_wrapper_sites=[4, 5, 6, 7],
@@ -953,7 +954,7 @@ class TestOptLevel:
         monkeypatch.setattr(td, "detect_toolchain", lambda *a, **k: info)
         monkeypatch.setattr("rebrew.toolchain_cli.external_ranges", lambda cfg: [])
         monkeypatch.setattr(doctor_mod, "_library_site_counts", lambda cfg, found: (1, 4))
-        cfg = self._cfg(tmp_path, cflags="/O2 /Gd")
+        cfg = self._cfg(tmp_path, external_libs={"LIBCMT": "LIBCMT.lib"})
         res = self.check(cfg)
         assert res.status == OK
         assert "/O2" in res.message
