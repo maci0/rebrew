@@ -6772,6 +6772,25 @@ class TestImportArchive:
         assert reply["detail"].startswith("invalid project config: rebrew-project.toml")
         assert str(config.workspace) not in reply["detail"]
 
+    def test_a_content_window_past_the_largest_ne_segment_is_refused(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        """No NE segment can hold a longer window; the refusal names the target and the bound."""
+        config, filestore, project = analysed_project
+        name = target_name("mini.exe")
+        members = []
+        for member, data, kind in _project_members(project):
+            if member == "rebrew-project.toml":
+                assert data is not None
+                header = f'[targets."{name}"]\n'.encode()
+                assert header in data, data
+                data = data.replace(header, header + b"content_window = 65537\n", 1)
+            members.append((member, data, kind))
+        status, reply = _import(config, filestore, _tar_bytes(members))
+        assert (status, reply["error"]) == (400, "invalid-project-config"), reply
+        assert f"targets.{name}.content_window (65537)" in reply["detail"], reply
+        assert "1..65536" in reply["detail"], reply
+
     @pytest.mark.parametrize("scope", ["project", "targets", "nested"])
     def test_refuses_custom_address_comment_patterns(
         self, analysed_project: tuple[WorkerConfig, Path, Path], scope: str

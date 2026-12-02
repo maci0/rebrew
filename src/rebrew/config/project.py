@@ -38,6 +38,7 @@ from rebrew.config.constants import (
     KNOWN_PROJECT_KEYS,
     KNOWN_TARGET_KEYS,
     KNOWN_TOP_KEYS,
+    MAX_CONTENT_WINDOW,
     MAX_RECOMPILE_RETRIES,
     METADATA_FILENAME,
     LinkConfig,
@@ -534,8 +535,11 @@ class ProjectConfig:
             raise ConfigError(f"project.jobs ({self.default_jobs}) must be >= 1")
         if self.compile_timeout is not None and self.compile_timeout < 1:
             raise ConfigError(f"compiler.timeout ({self.compile_timeout}) must be >= 1")
-        if self.content_window < 1:
-            raise ConfigError(f"content_window ({self.content_window}) must be >= 1")
+        if not 1 <= self.content_window <= MAX_CONTENT_WINDOW:
+            raise ConfigError(
+                f"targets.{self.target_name}.content_window ({self.content_window}) must be "
+                f"1..{MAX_CONTENT_WINDOW}, the largest NE segment"
+            )
         if self.recompile_concurrency < 1:
             raise ConfigError(
                 f"compiler.recompile_concurrency ({self.recompile_concurrency}) must be >= 1"

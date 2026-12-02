@@ -2490,7 +2490,12 @@ profile = "msvc-6.0"
             ),
             ("default_jobs", 0, r"project\.jobs \(0\) must be >= 1"),
             ("compile_timeout", 0, r"compiler\.timeout \(0\) must be >= 1"),
-            ("content_window", 0, r"content_window \(0\) must be >= 1"),
+            ("content_window", 0, r"targets\.main\.content_window \(0\) must be 1\.\.65536"),
+            (
+                "content_window",
+                65_537,
+                r"content_window \(65537\) must be 1\.\.65536, the largest NE",
+            ),
             ("lint_max_line_length", -1, r"lint_max_line_length \(-1\) must be >= 0"),
         ],
     )

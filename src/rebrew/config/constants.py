@@ -192,6 +192,10 @@ DEFAULT_PROJECT_JOBS = 4
 #: (``rebrew binary ne-compare`` and the ``rebrew status`` NE file score).
 DEFAULT_CONTENT_WINDOW = 32
 
+#: Largest ``content_window``: the largest NE segment (a 16-bit length, where 0 means
+#: 65,536 bytes).  Overlap is counted per segment, so a longer window could match no segment.
+MAX_CONTENT_WINDOW = 0x10000
+
 #: Re-attempts of a retryable remote-compile failure, and the single source
 #: for ``ProjectConfig.recompile_retries``, its ``[compiler]`` fallback, and
 #: the ``getattr`` fallback in ``rebrew.compiler.compile``.
