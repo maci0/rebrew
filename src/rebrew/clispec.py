@@ -25,48 +25,80 @@ lazy from rebrew.cli import (
     TTY_REQUIRED_KIND,
 )
 
-# Leaves whose commands only report state. A full path in _WRITING_PATHS
-# writes even when its leaf is in this set: the path is the command, not
-# the last word. Anything else is non-idempotent unless named in
-# _IDEMPOTENT. This tree does not accept an idempotency key, so a retry
-# is not declared safe.
-_READ_ONLY_LEAVES = frozenset(
+# Only verified full paths may be declared read-only. This includes cache fills
+# but excludes optional writes such as binary forms --pack-res. Plugin commands
+# cannot inherit retry or auto-approval guarantees from a familiar leaf name.
+_READ_ONLY_PATHS = frozenset(
     {
-        "analyze",
-        "check",
-        "compare",
-        "crypto",
-        "describe",
-        "diff",
+        "binary crypto",
+        "binary extract list",
+        "binary fingerprints",
+        "binary function",
+        "binary imports list",
+        "binary ne-compare",
+        "binary pdb show",
+        "binary pe",
+        "binary relocs",
+        "binary resource compare",
+        "binary score",
+        "binary strings",
+        "binary switches",
+        "binary xrefs",
+        "binsync diff",
+        "binsync summary",
+        "blocker show",
+        "build check",
+        "build check-data-placement",
+        "build check-exports",
+        "build check-text-placement",
+        "build check-tu-data",
+        "build order-sources",
+        "cache stats",
+        "cfg detect-crt show",
+        "cfg effective",
+        "cfg path",
+        "cfg raw",
+        "cfg show",
+        "cfg target list",
+        "coverage serve",
+        "data audit-literals",
+        "data bss",
+        "data dispatch",
+        "data layout audit",
+        "data list",
+        "data status",
+        "dev refactor",
+        "diagnose config",
+        "diagnose drift",
+        "diagnose gap",
+        "diagnose probe",
+        "diagnose stack",
         "doctor",
-        "dump",
-        "explain",
-        "findings",
-        "fingerprints",
-        "forms",
-        "function",
-        "functions",
-        "info",
-        "inspect",
-        "lint",
-        "list",
-        "lookup",
-        "ne-compare",
-        "pe",
-        "preview",
-        "query",
-        "relocs",
-        "review",
+        "library inspect",
+        "library list",
+        "library presence",
+        "library show",
+        "match history",
+        "orphans list",
         "schema",
-        "score",
-        "search",
-        "show",
-        "stats",
+        "similarity binary",
+        "similarity function",
+        "skills list",
+        "skills show",
+        "source findings",
+        "source organize check",
+        "source organize guards",
+        "source organize review",
+        "source security",
+        "source units",
         "status",
-        "strings",
-        "switches",
+        "sync summary",
         "todo",
-        "xrefs",
+        "toolchain detect",
+        "toolchain list",
+        "toolchain status",
+        "types check",
+        "types contracts",
     }
 )
 
@@ -79,78 +111,6 @@ _IDEMPOTENT = frozenset(
         "cfg module add",
         "cfg module remove",
         "types apply",
-    }
-)
-
-# Full paths that are read-only even though their leaf is not in
-# _READ_ONLY_LEAVES: coverage serve only serves read-only metadata.
-# cfg path/effective/raw, data bss/dispatch, and similarity binary only
-# report state; their leaves (path, effective, raw, bss, dispatch, binary)
-# are too generic to list globally.
-# Full paths whose commands only report state, have no --output/--dry-run
-# write path, and have no fix/write flag. verified against --help for each.
-_READ_ONLY_PATHS = frozenset(
-    {
-        "binsync summary",
-        "build check-data-placement",
-        "build check-exports",
-        "build check-text-placement",
-        "build check-tu-data",
-        "build order-sources",
-        "cfg effective",
-        "cfg path",
-        "cfg raw",
-        "coverage serve",
-        "data audit-literals",
-        "data bss",
-        "data dispatch",
-        "data layout audit",
-        "dev refactor",
-        "diagnose config",
-        "diagnose drift",
-        "diagnose gap",
-        "diagnose probe",
-        "diagnose stack",
-        "library presence",
-        "match history",
-        "similarity binary",
-        "source organize guards",
-        "source security",
-        "source units",
-        "sync summary",
-        "toolchain detect",
-        "types contracts",
-    }
-)
-
-# Full paths that write. Leaf classification called them read_only.
-# ``lint --fix`` and ``diff --fix-blocker`` edit metadata or source.
-# ``binary extract show`` writes a .bin file. ``binary asm show`` writes
-# when invoked as nasm --inline-c --output (the file, and the metadata
-# identity). ``binsync diff`` stays read_only: only the path ``diff`` writes.
-# ``binary analyze``, ``binary functions``, ``binary resource extract``,
-# ``binary unpack-lzexe`` and ``decompile`` write only when --output is
-# given; the default is stdout text/JSON. ``coverage serve`` only serves
-# read-only metadata, so it stays read_only despite its server name.
-# ``diagnose near --fix-blocker`` and ``coverage catalog --fix-sizes``
-# write metadata; their --dry-run/--force modes are the preview/bypass.
-# ``match solutions --backup`` writes a copy and ``--restore`` replaces the
-# GA log; without them it only reads.
-_WRITING_PATHS = frozenset(
-    {
-        "binary analyze",
-        "binary asm show",
-        "binary extract show",
-        "binary functions",
-        "binary resource extract",
-        "binary unpack-lzexe",
-        "build sweep-link-flags",
-        "coverage catalog",
-        "decompile",
-        "diagnose near",
-        "diff",
-        "lint",
-        "match solutions",
     }
 )
 
@@ -177,7 +137,83 @@ _TTY_PROMPTS = {"init": "--no-wizard"}
 # global format flag still controls CLI-level error envelopes on stderr.
 _OPAQUE_PATHS = {
     "build driver": "text/plain",
+    "build warm-sessions": "application/octet-stream",
+    "coverage progress-svg": "image/svg+xml",
     "ops call": "application/json",
+    "ops serve": "application/octet-stream",
+    "sync watch": "application/octet-stream",
+}
+
+_REPORT_FIELDS = {
+    "cache stats": {
+        "exists": "boolean",
+        "backend": "string",
+        "cache_dir": "string",
+        "entries": "integer",
+        "volume_bytes": "integer",
+        "volume_mib": "number",
+        "size_limit_mib": "number",
+        "session_hits": "integer",
+        "session_misses": "integer",
+        "session_hit_rate_pct": "number",
+    },
+    "cfg path": {"path": "string"},
+    "coverage serve": {"url": "string", "coverage_source": "string"},
+    "skills show": {
+        "name": "string",
+        "description": "string",
+        "path": "string",
+        "origin": "string",
+        "content": "string",
+    },
+    "types apply": {
+        "file": "string",
+        "function": "string",
+        "param": "integer",
+        "type": "string",
+        "changed": "boolean",
+        "dry_run": "boolean",
+    },
+}
+
+_DATA_STATUS_OUTPUT = {
+    "type": "object",
+    "required": ["target", "total", "meaningful", "generated", "unnamed", "meaningful_percent"],
+    "properties": {
+        "target": {"type": "string"},
+        "total": {"type": "integer"},
+        "meaningful": {"type": "integer"},
+        "generated": {"type": "integer"},
+        "unnamed": {"type": "integer"},
+        "meaningful_percent": {"type": "number"},
+    },
+}
+
+_STATUS_OUTPUT = {
+    "type": "object",
+    "required": ["target", "binary", "arch", "functions", "status", "data"],
+    "properties": {
+        "target": {"type": "string"},
+        "binary": {"type": "string"},
+        "arch": {"type": "string"},
+        "functions": {
+            "type": "object",
+            "properties": {"total": {"type": "integer"}, "covered": {"type": "integer"}},
+            "required": ["total", "covered"],
+        },
+        "status": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "data": {"type": "object"},
+        "padding_bytes": {"type": ["integer", "null"]},
+        "unattributed_bytes": {"type": ["integer", "null"]},
+        "unattributed_ranges": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"va": {"type": "string"}, "size": {"type": "integer"}},
+                "required": ["va", "size"],
+            },
+        },
+    },
 }
 
 _RETRY_NOTE = (
@@ -266,6 +302,12 @@ def build_schema(root: typer.Typer, *, path: str | None = None) -> dict[str, Any
                 "exit_code": 2,
                 "retryable": False,
                 "description": "The command could not finish.",
+            },
+            {
+                "kind": "conflict",
+                "exit_code": 2,
+                "retryable": False,
+                "description": "Existing configuration differs from the requested configuration.",
             },
             {
                 "kind": BINDING_CONFLICT_KIND,
@@ -367,12 +409,7 @@ def _effects(path: str) -> str:
     """What re-running *path* does. Writers are never reported as read_only."""
     if path in _IDEMPOTENT:
         return "idempotent"
-    if path in _WRITING_PATHS:
-        return "non_idempotent"
     if path in _READ_ONLY_PATHS:
-        return "read_only"
-    leaf = path.rsplit(maxsplit=1)[-1]
-    if leaf in _READ_ONLY_LEAVES:
         return "read_only"
     return "non_idempotent"
 
@@ -392,7 +429,9 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         entry["output_kind"] = "opaque"
         entry["media_type"] = media_type
     elif path == "skills list":
-        entry["cardinality"] = "bounded"
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["fields_arg"] = "--fields"
         entry["output_fields"] = [
             {"name": "name", "type": "string"},
             {"name": "description", "type": "string"},
@@ -437,6 +476,61 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "arch", "type": "string"},
             {"name": "default", "type": "boolean"},
         ]
+    elif path in _REPORT_FIELDS:
+        entry["cardinality"] = "single"
+        entry["output_fields"] = [
+            {"name": name, "type": kind} for name, kind in _REPORT_FIELDS[path].items()
+        ]
+    elif path in {"status", "data status"}:
+        report = _STATUS_OUTPUT if path == "status" else _DATA_STATUS_OUTPUT
+        entry["cardinality"] = "single"
+        entry["stdout_schema"] = {
+            "anyOf": [
+                report,
+                {
+                    "type": "object",
+                    "required": ["targets"],
+                    "properties": {
+                        "targets": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "anyOf": [
+                                    report,
+                                    {"type": "object", "required": ["error"]},
+                                    {"type": "null"},
+                                ],
+                            },
+                        },
+                    },
+                },
+                {
+                    "type": "object",
+                    "required": ["items", "total", "default_target"],
+                    "properties": {
+                        "items": {"type": "array", "items": {"type": "string"}},
+                        "total": {"type": "integer"},
+                        "default_target": {"type": "string"},
+                    },
+                },
+            ],
+        }
+    elif path == "schema":
+        entry["cardinality"] = "single"
+        properties = {
+            "clispec": {"const": "0.3"},
+            "name": {"const": "rebrew"},
+            "version": {"type": "string"},
+            "output": {"type": "object"},
+            "global_args": {"type": "array"},
+            "commands": {"type": "array"},
+            "errors": {"type": "array"},
+            "outcomes": {"type": "array"},
+        }
+        entry["stdout_schema"] = {
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+        }
     else:
         entry["cardinality"] = "single"
         entry["stdout_schema"] = {}

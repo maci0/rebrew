@@ -1010,6 +1010,32 @@ def _global_option(name: str) -> TyperOption:
     raise ValueError(f"no injected global option {name!r}")
 
 
+def _help_args(cmd: TyperBaseCommand, args: list[str]) -> list[str]:
+    """Give help priority over validation while preserving the command route."""
+    help_index = next(
+        (index for index, token in enumerate(args) if token in ("--", "--help", "-h")), None
+    )
+    if help_index is None or args[help_index] == "--":
+        return args
+    children = getattr(cmd, "commands", {})
+    if children:
+        options = {
+            opt
+            for param in cmd.params
+            if isinstance(param, TyperOption) and not (param.is_flag or param.count)
+            for opt in param.opts
+        }
+        prefix = iter(enumerate(args[:help_index]))
+        for index, token in prefix:
+            if token in options:
+                next(prefix, None)
+            elif not token.startswith("-"):
+                if token in children:
+                    return args[index:]
+                break
+    return [args[help_index]]
+
+
 def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     """Give *cmd* the umbrella's ``--version``/``--verbose``/``--quiet`` flags.
 
@@ -1046,6 +1072,8 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
     def parse_args_for_output(ctx: TyperContext, args: list[str]) -> list[str]:
         global _invocation_value_options
         _invocation_value_options = frozenset(_value_option_names(ctx))
+        if not ctx.resilient_parsing:
+            args = _help_args(cmd, args)
         return original_parse_for_output(ctx, args)
 
     cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]

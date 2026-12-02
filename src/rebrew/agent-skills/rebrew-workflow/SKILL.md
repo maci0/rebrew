@@ -187,8 +187,9 @@ preview STATUS and cache writes. `rebrew match batch --dry-run` lists selected
 functions without compiling. `rebrew match run --seed-llm --dry-run` previews
 the seed request; other single-function searches compile and reject `--dry-run`.
 
-`--watch` on `test`/`verify`/`diff`/`prove`/`match run` and `sync watch` runs a terminal loop.
-Start it only when requested and stop it when done. Watch rejects `--json`; use a one-shot run.
+`--watch` on `test`/`verify`/`diff`/`prove`/`match run` and `sync watch` run
+terminal loops. Start them only when requested and stop them when done.
+Use a one-shot run for a JSON report.
 `diff --dry-run` requires `--fix-blocker`.
 
 `rebrew test` syncs STATUS (`--no-promote` skips): EXACT/RELOC updates and

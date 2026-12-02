@@ -45,6 +45,10 @@ class TestExtractCommands:
         results = vsc._extract_commands(md)
         assert ("cfg target add", ["--binary"]) in results
 
+    def test_help_path_checks_the_command_being_documented(self, tmp_path: Path) -> None:
+        md = _md("`rebrew help binary ne-compare`\n`rebrew help <command>`\n", tmp_path)
+        assert vsc._extract_commands(md) == [("binary ne-compare", [])]
+
     def test_multi_subcommand_flag_second_token(self, tmp_path: Path) -> None:
         md = _md("```bash\nrebrew cache stats --json\n```\n", tmp_path)
         results = vsc._extract_commands(md)

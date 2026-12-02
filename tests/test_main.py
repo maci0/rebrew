@@ -57,10 +57,19 @@ class TestUmbrellaCli:
         assert "No such command" in r.output
         assert "definitely-not-a-command" in r.output
 
-    def test_no_args_errors_with_missing_command(self) -> None:
+    def test_no_args_shows_root_help(self) -> None:
         r = runner.invoke(app, [])
-        assert r.exit_code == 2  # usage error — a command is required
-        assert "Missing command" in r.output
+        assert r.exit_code == 0
+        assert r.stdout == runner.invoke(app, ["--help"]).stdout
+
+    @pytest.mark.parametrize("globals_", [[], ["-o", "json"]])
+    def test_help_route_matches_nested_flag(self, globals_: list[str]) -> None:
+        result = runner.invoke(app, [*globals_, "help", "binary", "ne-compare"])
+        assert result.exit_code == 0
+        assert result.stdout == runner.invoke(app, ["binary", "ne-compare", "--help"]).stdout
+        missing = runner.invoke(app, ["help", "binary", "missing"])
+        assert missing.exit_code == 2
+        assert "No such command 'binary missing'" in missing.stderr
 
     def test_compose_prints_discovery_warnings_via_service(self) -> None:
         """Duplicate-plugin warnings resolve CONSOLE_SERVICE through the

@@ -15,7 +15,7 @@ version request needs no command mounts.
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 lazy import gc
 lazy import os
 lazy import re
@@ -24,6 +24,8 @@ lazy import threading
 
 import typer
 from rich.console import Console
+lazy from typer._click.core import Context as TyperContext
+lazy from typer._click.exceptions import UsageError
 
 from rebrew.cli import (
     QUIET_HELP,
@@ -57,6 +59,27 @@ _stdout_console = Console()
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
 
 
+class _RootGroup(VersionedGroup):
+    """Render root help and resolve explicit help paths."""
+
+    @override
+    def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
+        if not ctx.resilient_parsing:
+            if not args:
+                args = ["--help"]
+            elif (index := _root_command_index(args)) is not None and args[index] == "help":
+                route = args[index + 1 :]
+                if route and route[-1] in ("--help", "-h"):
+                    route = route[:-1]
+                command: typer.core.TyperGroup | typer.core.TyperCommand | None = self
+                for name in route:
+                    command = getattr(command, "commands", {}).get(name)
+                    if command is None or command.hidden:
+                        raise UsageError(f"No such command {' '.join(route)!r}.", ctx)
+                args = [*route, "--help"]
+        return super().parse_args(ctx, args)
+
+
 def _accept_output_format(value: str) -> str:
     """Keep a root format of auto, text, or json."""
     if value not in _OUTPUT_FORMATS:
@@ -67,7 +90,7 @@ def _accept_output_format(value: str) -> str:
 def _new_root() -> typer.Typer:
     """An umbrella app with the global options and no commands mounted."""
     root = typer.Typer(
-        cls=VersionedGroup,
+        cls=_RootGroup,
         help="Compiler-in-the-loop decompilation workbench for binary-matching reversing.",
         rich_markup_mode="rich",
         context_settings={"help_option_names": ["--help", "-h"]},
@@ -96,7 +119,9 @@ _ROOT_EPILOG = (
     "  # Machine-readable command document\n"
     "  rebrew schema\n\n"
     "test checks one function. test --all rechecks every file in the selected target without saved verdicts. verify covers every function and reuses cached verdicts unless --no-cache. --all-targets repeats a command for every configured target. Use test --no-promote to measure without recording metadata.\n\n"
-    "Use rebrew <command> --help for inputs and examples. Commands with --target use the project default unless you select another target; a final --target lists configured targets.\n\n"
+    "Use rebrew help <command> or rebrew <command> --help for inputs and examples. Commands with --target use the project default unless you select another target; a final --target lists configured targets.\n\n"
+    "Documentation in the rebrew repo https://github.com/maci0/rebrew/blob/main/docs/CLI.md\n\n"
+    "Issues https://github.com/maci0/rebrew/issues\n\n"
     "The schema command prints the clispec 0.3 document and stays JSON under -o text. Before any other subcommand, -o or --output selects auto, text, or json; auto stays text. After a command that writes a file, -o remains the destination path.\n\n"
     "Exit codes: 0 success; 1 mismatch or failed check; 2 usage/config/build error; 130 interrupted; 141 output pipe closed."
 )
@@ -187,7 +212,7 @@ def cli_components() -> tuple[list[CliComponent], list[str]]:
     prints them through CONSOLE_SERVICE.
     """
     components = list(BUILTIN_COMPONENTS)
-    discovered, warnings = entry_point_components({c.name for c in components})
+    discovered, warnings = entry_point_components({"help", *(c.name for c in components)})
     components.extend(discovered)
     return components, warnings
 
@@ -244,6 +269,20 @@ _ROOT_FLAGS = frozenset({"--version", "-V", "--verbose", "--quiet", "-q"})
 _ROOT_VALUE_OPTIONS = frozenset({"--output", "-o"})
 
 
+def _root_command_index(argv: list[str]) -> int | None:
+    tokens = iter(enumerate(argv))
+    for index, token in tokens:
+        if token in _ROOT_VALUE_OPTIONS:
+            next(tokens, None)
+        elif token in _ROOT_FLAGS or token.startswith("--output=") or _VERBOSE.fullmatch(token):
+            continue
+        elif token.startswith("-"):
+            return None
+        else:
+            return index
+    return None
+
+
 def _invoked_builtin(argv: list[str]) -> CliComponent | None:
     """The built-in component *argv* runs, when only root options precede its name.
 
@@ -252,17 +291,10 @@ def _invoked_builtin(argv: list[str]) -> CliComponent | None:
     umbrella, which handles every invocation. A plugin cannot take a built-in
     name, so a built-in name always selects that built-in.
     """
-    tokens = iter(argv)
-    for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
-            next(tokens, None)
-        elif token in _ROOT_FLAGS or token.startswith("--output=") or _VERBOSE.fullmatch(token):
-            continue
-        elif token.startswith("-"):
-            return None
-        else:
-            return next((c for c in BUILTIN_COMPONENTS if c.name == token), None)
-    return None
+    index = _root_command_index(argv)
+    if index is None:
+        return None
+    return next((c for c in BUILTIN_COMPONENTS if c.name == argv[index]), None)
 
 
 _VERBOSE = re.compile(r"-v+")
@@ -294,24 +326,12 @@ def _invoked_domain_subcommand(
     """Return ``(domain, subcommand)`` when *argv* directly invokes one pure-domain subcommand."""
     if component.module != "rebrew.app.builtins" or not component.attr.endswith("_app"):
         return None
+    index = _root_command_index(argv)
+    if index is None or index + 1 == len(argv) or argv[index] != component.name:
+        return None
     domain = component.attr.removesuffix("_app")
-    tokens = iter(argv)
-    for token in tokens:
-        if token in _ROOT_VALUE_OPTIONS:
-            next(tokens, None)
-        elif token in _ROOT_FLAGS or token.startswith("--output=") or _VERBOSE.fullmatch(token):
-            continue
-        elif token.startswith("-"):
-            return None
-        else:
-            if token != component.name:
-                return None
-            sub = next(tokens, None)
-            if not sub or sub.startswith("-"):
-                return None
-            sub_component = domain_subcommand(domain, sub)
-            return (domain, sub_component) if sub_component is not None else None
-    return None
+    sub_component = domain_subcommand(domain, argv[index + 1])
+    return (domain, sub_component) if sub_component is not None else None
 
 
 def _single_command_app(

@@ -77,6 +77,7 @@ Run from the project root (config discovery walks up to `rebrew-project.toml`). 
 `--target NAME` for non-default targets in multi-target projects.
 
 ```bash
+rebrew data status # naming coverage for the target's data identities
 rebrew data list --link-map build/server.map --json # explicit MSVC map for library owners
 rebrew data list --json # full inventory: globals, data_annotations, type_conflicts, summary, sections
 rebrew data list --summary --json # per-section progress: summary.sections + summary.conflicts

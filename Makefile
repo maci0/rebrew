@@ -166,7 +166,7 @@ help:
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
-		'  make cli-contract       # high-value --help greps (CI cli-contract job)' \
+		'  make cli-contract       # help and schema checks (CI cli-contract job)' \
 		'  make build              # reproducible sdist+wheel + dist/rebrew.buildinfo' \
 		'  make sbom               # CycloneDX 1.5 JSON from uv.lock (offline)' \
 		'  make sdist-check        # build a wheel from the sdist and diff it against dist/*.whl' \
@@ -686,7 +686,7 @@ check: warn-shellcheck warn-yamllint warn-biome ensure-uv
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 
-# High-value CLI --help contract (CI cli-contract job).  Same ANSI guards as
+# CLI help and schema contract (CI cli-contract job). Same ANSI guards as
 # make test so a local TTY / GITHUB_ACTIONS export cannot break the greps.
 cli-contract: ensure-uv
 	@set -eu; \
@@ -699,6 +699,7 @@ cli-contract: ensure-uv
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen rebrew prove --help); \
 	printf '%s\n' "$$help" | grep 'NEAR_MATCHING' >/dev/null; \
+	uv run --frozen pytest -q tests/test_clispec.py; \
 	echo 'cli-contract OK'
 
 # Clean build artifacts, distribution packages, and local tool/test caches.

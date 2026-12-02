@@ -1,8 +1,9 @@
 # CLI Reference
 
-The CLI exposes 251 surfaces: 217 leaf commands and 34 groups, including the
-root. Run `rebrew <command> --help` (or `-h`) for the installed command's
-arguments, defaults, and examples. See [CLI migration](CLI_MIGRATION.md) for
+The CLI exposes 252 surfaces: 218 leaf commands and 34 groups, including the
+root. Run `rebrew` for the overview. Run `rebrew help <command>` or
+`rebrew <command> --help` (or `-h`) for arguments, defaults, and examples.
+See [CLI migration](CLI_MIGRATION.md) for
 renamed routes and [Getting started](GETTING_STARTED.md) for the first match.
 
 `--version` / `-V`, `--verbose` / `-v` (repeatable), and `--quiet` / `-q` are
@@ -87,8 +88,9 @@ A compile the toolchain ran and rejected (`rebrew test`'s COMPILE ERROR) exits 2
 with kind `toolchain_rejected` and the compiler's diagnostics as the message; a
 toolchain or compile service that could not run is `NOT_RUN`, exit 2.
 Continuous watch modes are terminal-only. `--watch --json` is rejected.
-`sync watch` has no `--json` option. `rebrew -o json sync watch` exits 2
-before export or the watch loop. For one structured result, use `sync push --json`.
+`sync watch` sends its monitor output to stderr. The global `-o json` option
+selects structured errors, including `tty_required` if stdin is piped.
+For one structured result, use `sync push --json`.
 For example,
 `rebrew verify --json | jq` and `rebrew test src/f.c --json | python -c 'import json,sys; json.load(sys.stdin)'`
 work without a `--quiet` flag.
@@ -1064,11 +1066,13 @@ path keeps that command and any command under it.
 that list. It is an argument of each command that declares it.
 `rebrew -o text <command> --json` stays text.
 
-Effects follow the full command path, not the last word. `lint`, `diff`,
-`binary extract show`, `binary asm show`, and `match solutions` (its `--backup`
-and `--restore` write) are `non_idempotent`. The same
-last word on another command stays `read_only` (`binsync diff`, `skills show`,
-`blocker show`, `binary extract list`).
+The schema declares effects on full command paths. Commands with optional
+writes, such as `binary forms --pack-res`, `lint --fix`, and
+`match solutions --restore`, are `non_idempotent`. The schema assigns the
+same conservative default to third-party commands. Artifact output, such
+as `coverage progress-svg` on stdout, declares its media type. Some older
+reports still have permissive stdout schemas and retain their existing
+JSON keys. A shared error exit code means callers should read the error kind.
 
 A negative boolean spelling is the `negative` field of the positive parameter,
 not its own argument: `--no-wizard` (`init`), `--no-copy` (`cfg target add`),
@@ -3826,6 +3830,7 @@ Use `rebrew data <operation> --help` for exact arguments and examples.
 | Operation | Purpose |
 | --- | --- |
 | `rebrew data list` | Inventory globals and report section summaries or conflicts. |
+| `rebrew data status` | Show how many data identities have meaningful, generated, or missing names. |
 | `rebrew data audit-literals` | Compare complete compiler literals at operand-selected native locations. |
 | `rebrew data set` | Set one or more non-verdict metadata fields atomically. |
 | `rebrew data move` | Re-address one data row, refusing an occupied target address. |
@@ -3862,6 +3867,29 @@ rebrew data list --json
 
 `--all-targets` reports every target independently in configured order, using its
 own raw link map. An explicit `--link-map` cannot be used with the sweep.
+
+### `rebrew data status`
+
+`rebrew data status [OPTIONS]`
+
+Counts each stored (module, address) identity visible to the selected target once.
+Declarations without a metadata row do not contribute. `meaningful_percent` is
+the share of all rows whose current name is present and does not match a known
+placeholder pattern. An empty inventory reports 0.0%. Generated names include
+`DAT_00401000`, `dword_401000`, and `g_gap_00401000`. A missing name counts
+as unnamed. A descriptive imported symbol counts as meaningful, so the result
+measures current naming coverage regardless of who supplied a name.
+
+```bash
+rebrew data status
+rebrew data status --all-targets --json
+```
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag | `False` | Output results as JSON. |
+| `--target` / `-t` | str | none | Select a project target. Defaults to the configured default target. |
+| `--all-targets` | flag | `False` | Report each configured target separately. Excludes `--target`. |
 
 ### `rebrew data set`
 
@@ -5619,7 +5647,8 @@ rebrew sync summary --json
 `rebrew sync watch [OPTIONS]`
 
 This continuous operation is terminal-only and has no `--json` option.
-`rebrew -o json sync watch` exits 2 before export or the watch loop.
+Without a terminal, `rebrew -o json sync watch` exits 2 with
+`tty_required` before export or the watch loop.
 Use `sync push --json` for one structured result.
 
 Watch sources and export changes until interrupted.
@@ -6949,6 +6978,9 @@ rebrew cfg target list --json
 `rebrew cfg target add [OPTIONS] NAME`
 
 Add a new target section to rebrew-project.toml (idempotent).
+Repeating an existing target's settings succeeds with `changed: false`.
+An existing target with a different path or an incompatible explicit setting
+returns `conflict`.
 
 Auto-detects binary format and architecture from file headers when not
 specified.  Origins and other defaults are inherited from the first
@@ -7346,9 +7378,13 @@ there are no `install`/`remove` subcommands.
 
 List all available agent skills with a short description. JSON output is
 `{"items":[{"name","description","origin"}],"total":N}`.
+`total` counts all available skills before paging.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--limit` | int | none | Maximum skills to list |
+| `--offset` | int | `0` | Skip this many skills |
+| `--fields` | str | none | Comma-separated JSON fields |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew skills show`

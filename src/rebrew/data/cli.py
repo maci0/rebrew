@@ -37,18 +37,28 @@ lazy from rebrew.data.scan import (
     scan_globals,
     verify_bss_layout,
 )
+lazy from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import scan_files
 lazy from rebrew.utils import TerminalTable, atomic_write_text, untrusted_ident
+lazy from rebrew.workspace import is_placeholder_name
 
 #: ``char gap_XXXXXXXX[N];`` rows in a generated padding file.
 _GAP_DECL_RE = re.compile(r"char gap_([0-9a-fA-F]{8})\[(\d+)\];")
+
+# Address-based data names in addition to the shared placeholder vocabulary.
+_DATA_ADDRESS_NAME = re.compile(
+    r"_?(?:(?:g|gv|s|gap|g_gap|g_data|jump_table|byte|word|dword|qword|oword|off|unk|flt|dbl|"
+    r"(?:PTR_)*(?:PTR|DAT|DATA|UNK|LAB|FUN))_[0-9A-Fa-f]{4,16}"
+    r"|(?:P|Pad|Data)[0-9A-Fa-f]{4}(?:_L[0-9A-Fa-f]{4})?|PadData[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4})"
+)
 
 app = typer.Typer(
     help="Inspect global data, edit metadata, and generate declarations and layout repairs.",
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
+        "  rebrew data status\n\n"
         "  rebrew data list --summary\n\n"
         "  rebrew data list --conflicts --json\n\n"
         "  rebrew data dispatch\n\n"
@@ -848,6 +858,62 @@ def list_data(
         json_output=json_output,
         target=target,
     )
+
+
+@app.command(
+    "status",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew data status\n\n  rebrew data status --all-targets --json",
+)
+def data_status(
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+    all_targets: bool = AllTargetsOption,
+) -> None:
+    """Count meaningful, generated, and missing names in the target's data metadata."""
+    if all_targets_run(
+        target=target,
+        all_targets=all_targets,
+        json_mode=json_output,
+        run_one=lambda name: data_status(json_output=json_output, target=name, all_targets=False),
+    ):
+        return
+    cfg = require_config(target=target, json_mode=json_output)
+    try:
+        rows = load_data_metadata(cfg.metadata_dir, deepcopy=False)
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    meaningful = generated = unnamed = 0
+    for (module, va), fields in rows.items():
+        if not module_visible_to_target(module, cfg):
+            continue
+        name = fields.get("name", "")
+        if not isinstance(name, str):
+            error_exit(f"{module}.{va:#x}: data name must be a string", json_mode=json_output)
+        name = name.strip()
+        if not name:
+            unnamed += 1
+        elif is_placeholder_name(name) or _DATA_ADDRESS_NAME.fullmatch(name):
+            generated += 1
+        else:
+            meaningful += 1
+    total = meaningful + generated + unnamed
+    percent = round(100 * meaningful / total, 1) if total else 0.0
+    if json_output:
+        json_print(
+            {
+                "target": cfg.target_name,
+                "total": total,
+                "meaningful": meaningful,
+                "generated": generated,
+                "unnamed": unnamed,
+                "meaningful_percent": percent,
+            }
+        )
+    else:
+        console.print(
+            f"{untrusted_ident(cfg.target_name)}: {meaningful:,}/{total:,} meaningful ({percent:.1f}%), "
+            f"{generated:,} generated, {unnamed:,} unnamed"
+        )
 
 
 @app.command(

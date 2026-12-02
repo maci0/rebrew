@@ -3,6 +3,7 @@
 ### Added
 
 - `rebrew status` reports `binary ne-compare`'s content overlap for an NE target: reference bytes in runs of at least the window found at any offset in the scored image (`raw_link` or `build/<target>`), as `file.content` in JSON and a `Content anywhere` line under the same-offset score. The same-offset score alone hides a rebuild whose content matches at shifted offsets (a Delphi 1 rebuild: 2.3% same offset, 78.5% content). The window is the new target key `content_window` (default 32), which `ne-compare` also uses when neither `--original` nor `--window` is given.
+- `rebrew data status` reports the share of stored data identities with meaningful names and counts generated and missing names per target.
 
 ### Changed
 
@@ -13,6 +14,8 @@
 
 ### Fixed
 
+- `rebrew` displays help without arguments, and `rebrew help` accepts nested command paths. Help takes precedence over argument validation.
+- The CLI schema describes SVG output, skill paging and selected reports. `cfg target add` reports conflicting settings for existing targets, and stdin consumers refuse interactive input when they need a pipe or file.
 - `rebrew status` classifies the unattributed bytes of an NE target. NE code lives in `SEG1`..`SEGn` with no `.text`, so the gap pass logged `cannot load ... for .text gap ranges: '.text'` and left `padding_bytes`, `unattributed_bytes` and `unattributed_ranges` empty. A target without `.text` is now classified over every code section, the same set its `text_size` sums.
 
 ### Performance

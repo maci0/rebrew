@@ -784,7 +784,38 @@ def _add_target_locked(
         targets = tomlkit.table()
         doc["targets"] = targets
 
+    binary_path = Path(binary)
     if name in targets:
+        existing = targets[name]
+        requested_path = (
+            Path("original") / binary_path.name
+            if copy_binary and binary_path.is_absolute() and binary_path.exists()
+            else binary_path
+        )
+        requested = {
+            "binary": (root / requested_path).resolve(),
+            "arch": arch,
+            "format": fmt,
+            "source_ext": source_ext,
+            "origins": None
+            if origins is None
+            else [o.strip() for o in origins.split(",") if o.strip()],
+        }
+        present = dict(existing)
+        if present.get("binary") is not None:
+            present["binary"] = (root / Path(present["binary"])).resolve()
+        differences = [
+            field
+            for field, value in requested.items()
+            if value is not None and present.get(field) != value
+        ]
+        if differences:
+            error_exit(
+                f"Target {name!r} already exists with different {', '.join(differences)}",
+                json_mode=json_output,
+                kind="conflict",
+                hint="Check rebrew cfg target list and use a different name for a new target.",
+            )
         if not dry_run:
             (root / "src" / name).mkdir(parents=True, exist_ok=True)
             (root / "bin" / name).mkdir(parents=True, exist_ok=True)
@@ -793,8 +824,6 @@ def _add_target_locked(
         else:
             console.print(f"[yellow]Target '{name}' already exists (no changes made).[/yellow]")
         return
-
-    binary_path = Path(binary)
 
     resolved = (root / binary_path) if not binary_path.is_absolute() else binary_path
 

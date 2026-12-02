@@ -1,6 +1,7 @@
 """Tests for the BinSync-primary sync command (ghidra/cli.py) and the
 structural MCP op builders (ghidra/commands.py)."""
 
+import json
 from types import SimpleNamespace
 lazy from pathlib import Path
 
@@ -77,13 +78,13 @@ class TestJsonContracts:
         assert result.exit_code == 0, result.output
         assert cli_payload(result)["output"] == "header.h"
 
-    def test_global_json_watch_is_rejected_before_export(
+    def test_non_terminal_watch_is_rejected_before_export(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.app.main import app
 
         def refuse(*args: object, **kwargs: object) -> None:
-            raise AssertionError("JSON watch must be rejected before export")
+            raise AssertionError("Non-interactive watch must be rejected before export")
 
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sync_cli, "require_config", refuse)
@@ -92,7 +93,8 @@ class TestJsonContracts:
         result = runner.invoke(app, ["-o", "json", "sync", "watch"])
         assert result.exit_code == 2, result.output
         assert result.stdout.strip() == ""
-        assert "JSON" in cli_payload(result)["error"]
+        error = json.loads(result.stderr.splitlines()[-1])["error"]
+        assert error["kind"] == "tty_required"
         assert list(tmp_path.iterdir()) == []
 
 

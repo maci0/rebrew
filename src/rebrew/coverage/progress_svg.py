@@ -10,7 +10,7 @@ lazy from pathlib import Path
 
 import typer
 
-from rebrew.cli import error_exit
+from rebrew.cli import error_exit, stdin_is_tty
 lazy from rebrew.utils import atomic_write_text
 
 MAP_COLORS = {
@@ -325,6 +325,12 @@ def main(
     output: Path | None = typer.Option(None, "--output", "-o", help="SVG file; defaults to stdout"),
 ) -> None:
     """Render an SVG from canonical status JSON."""
+    if input_file is None and stdin_is_tty():
+        error_exit(
+            "No status JSON input",
+            kind="usage",
+            hint="Pass a status JSON file or pipe in the output of rebrew status --json.",
+        )
     try:
         if mode not in {"summary", "map", "data"}:
             raise ValueError("--mode must be summary, map, or data")

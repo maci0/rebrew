@@ -109,7 +109,7 @@ def _parse_command(line: str) -> tuple[str, list[str]] | None:
     """Return ``(subcommand, flags)`` for one ``rebrew …`` invocation, or None.
 
     Resolve every nested operation (for example ``cfg target add``) before
-    inspecting its flags; group help does not list leaf options.
+    inspecting its flags. For ``rebrew help COMMAND``, check the requested command path.
     """
     line = line.split("#", maxsplit=1)[0].strip()
     # After a bare `--` come a wrapped command's arguments, not rebrew options.
@@ -117,6 +117,8 @@ def _parse_command(line: str) -> tuple[str, list[str]] | None:
     if not line.startswith("rebrew "):
         return None
     tokens = line.split()
+    if tokens[1:2] == ["help"]:
+        tokens.pop(1)
     if len(tokens) < 2 or _is_placeholder(tokens[1]):
         return None
     subcommand = tokens[1].strip("\"'")

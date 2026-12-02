@@ -941,7 +941,7 @@ from rebrew.ops.supervise import (
 )
 from rebrew.utils import fold_host
 lazy from rebrew import __version__, telemetry
-lazy from rebrew.cli import EXIT_ERROR, console, error_exit
+lazy from rebrew.cli import EXIT_ERROR, console, error_exit, stdin_is_tty
 lazy from rebrew.compiler.compile import RemoteCompiles, counting_remote_compiles
 lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
 
@@ -1433,6 +1433,12 @@ def call_command(
 
     A refusal prints {"error","detail","status"} on stdout and exits 2.
     """
+    if stdin_is_tty():
+        error_exit(
+            "No operation request on stdin",
+            kind="usage",
+            hint="Pipe in or redirect a JSON request document.",
+        )
     config = WorkerConfig(
         existing_dir(filestore, "--filestore"),
         existing_dir(workspace, "--workspace"),

@@ -101,7 +101,7 @@ id, with the `test` matrix expanded per entry, so the required contexts are
 | `platforms` | on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op and a supervised op, or refuses that op with the 501 `supervision-unavailable` detail this host's startup probe gives, and prints the probe's report (`tests/test_platforms.py`) |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |
-| `cli-contract` | the public `--help` surfaces |
+| `cli-contract` | public help, schema and CLI output contracts |
 
 `tests/test_ci_pins.py` compares this table against the job ids `ci.yml`
 defines. Update branch protection when a job is added, renamed, or removed.

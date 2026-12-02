@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 lazy from pathlib import Path
 
 import pytest
@@ -40,7 +42,13 @@ def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.Monke
     assert "skills" not in listed
     skills = next(command for command in document["commands"] if command["name"] == "skills list")
     assert skills["effects"] == "read_only"
-    assert skills["cardinality"] == "bounded"
+    assert skills["cardinality"] == "unbounded"
+    assert skills["pagination"] == {
+        "style": "offset",
+        "offset_arg": "--offset",
+        "limit_arg": "--limit",
+    }
+    assert skills["fields_arg"] == "--fields"
     assert {field["name"] for field in skills["output_fields"]} == {"name", "description", "origin"}
     flags = {arg["name"]: arg for arg in document["global_args"]}
     assert flags["--output"]["enum"] == ["auto", "text", "json"]
@@ -49,6 +57,7 @@ def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.Monke
     kinds = {error["kind"]: error["exit_code"] for error in document["errors"]}
     assert kinds["usage"] == 2
     assert kinds["failure"] == 2
+    assert kinds["conflict"] == 2
     assert document["outcomes"][0]["code"] == 1
 
 
@@ -58,7 +67,16 @@ def test_schema_declares_passthrough_output_kinds(schema_document: dict) -> None
     assert commands["build driver"]["media_type"] == "text/plain"
     assert commands["ops call"]["output_kind"] == "opaque"
     assert commands["ops call"]["media_type"] == "application/json"
-    for path in ("build driver", "ops call"):
+    assert commands["coverage progress-svg"]["media_type"] == "image/svg+xml"
+    for path in (
+        "build driver",
+        "build warm-sessions",
+        "coverage progress-svg",
+        "ops call",
+        "ops serve",
+        "sync watch",
+    ):
+        assert commands[path]["output_kind"] == "opaque"
         assert "cardinality" not in commands[path]
         assert "stdout_schema" not in commands[path]
         assert "output_fields" not in commands[path]
@@ -98,6 +116,20 @@ def test_target_list_is_a_bounded_collection(schema_document: dict) -> None:
         "arch",
         "default",
     }
+
+
+def test_status_schema_describes_single_and_all_targets(schema_document: dict) -> None:
+    from rebrew.status.collect import StatusReport
+
+    command = _commands(schema_document)["status"]
+    single, multiple, listing = command["stdout_schema"]["anyOf"]
+    report = StatusReport(total_text_bytes=1, unattributed_ranges=[(0x10, 1)]).to_dict()
+    assert set(single["required"]) <= report.keys()
+    assert report["padding_bytes"] is None
+    ranges = single["properties"]["unattributed_ranges"]["items"]
+    assert set(ranges["required"]) == report["unattributed_ranges"][0].keys()
+    assert multiple["properties"]["targets"]["additionalProperties"]["anyOf"][0] == single
+    assert listing["required"] == ["items", "total", "default_target"]
 
 
 def test_schema_argument_types_match_typer_annotations(schema_document: dict) -> None:
@@ -156,6 +188,47 @@ def test_root_help_mentions_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert "schema" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("args", "usage"),
+    [
+        (["--bad", "-h"], "Usage:"),
+        (["--bad", "status", "--target", "--help"], "status"),
+        (["binary", "ne-compare", "--bad", "--help"], "ne-compare"),
+    ],
+)
+def test_console_help_takes_priority_over_invalid_arguments(args: list[str], usage: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "rebrew.app.main", *args],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert usage in result.stdout
+    assert "\x1b[" not in result.stdout
+    assert not result.stderr
+
+
+@pytest.mark.parametrize(
+    ("route", "module"),
+    [
+        (["coverage", "progress-svg"], "coverage.progress_svg"),
+        (["ops", "call", "rebrew.release"], "ops"),
+    ],
+)
+def test_commands_that_read_stdin_refuse_a_terminal(
+    route: list[str], module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"rebrew.{module}.stdin_is_tty", lambda: True)
+    result = _invoke(["-o", "json", *route], tmp_path, monkeypatch)
+    assert result.exit_code == 2
+    assert not result.stdout
+    error = json.loads(result.stderr.splitlines()[-1])["error"]
+    assert error["kind"] == "usage"
+    assert "pipe" in error["hint"].lower()
+
+
 def test_read_collection_json_uses_items_envelope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,6 +239,25 @@ def test_read_collection_json_uses_items_envelope(
     assert document["total"] == len(document["items"])
     assert document["items"]
     assert {"name", "description", "origin"} <= set(document["items"][0])
+
+
+def test_skills_pagination_and_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    all_skills = cli_payload(_invoke(["skills", "list", "--json"], tmp_path, monkeypatch))
+    result = _invoke(
+        ["-o", "json", "skills", "list", "--offset", "1", "--limit", "1", "--fields", "name"],
+        tmp_path,
+        monkeypatch,
+    )
+    assert result.exit_code == 0, result.stderr
+    assert cli_payload(result) == {
+        "items": [{"name": all_skills["items"][1]["name"]}],
+        "total": all_skills["total"],
+    }
+    invalid = _invoke(
+        ["-o", "json", "skills", "list", "--fields", "missing"], tmp_path, monkeypatch
+    )
+    assert invalid.exit_code == 2
+    assert json.loads(invalid.stderr.splitlines()[-1])["error"]["kind"] == "usage"
 
 
 def test_explicit_text_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,7 +288,14 @@ def schema_document(_schema_path: Path) -> dict:
     return json.loads(_schema_path.read_bytes())
 
 
-_WRITING = ("lint", "diff", "binary extract show", "binary asm show", "match solutions")
+_WRITING = (
+    "lint",
+    "diff",
+    "binary extract show",
+    "binary asm show",
+    "binary forms",
+    "match solutions",
+)
 _SAME_LEAF_READERS = ("binsync diff", "skills show", "blocker show", "binary extract list")
 _NEGATIVES = (
     ("init", "--wizard", "--no-wizard"),
@@ -352,3 +451,19 @@ def test_filtered_schema_skips_sibling_commands() -> None:
         assert build_schema(root, path="inferred-name")["commands"] == [expected]
     reflected = [call.kwargs["command_info"].callback for call in build.call_args_list]
     assert reflected == [inferred_name]
+
+
+def test_plugin_leaf_names_do_not_grant_read_only_effects() -> None:
+    import typer
+
+    from rebrew.clispec import build_schema
+
+    root = typer.Typer()
+    plugin = typer.Typer()
+    root.add_typer(plugin, name="plugin")
+
+    @plugin.command()
+    def show() -> None:
+        """Plugin-defined command."""
+
+    assert _commands(build_schema(root))["plugin show"]["effects"] == "non_idempotent"

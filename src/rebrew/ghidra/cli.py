@@ -28,6 +28,7 @@ from rebrew.cli import (
     console,
     ensure_watch_terminal,
     error_exit,
+    json_mode_active,
     json_print,
     require_config,
     run_cli,
@@ -488,27 +489,13 @@ def summary(
     execute_sync(state_dir=state_dir, json_output=json_output, target=target, summary=True)
 
 
-def _context_requests_json(ctx: typer.Context | None) -> bool:
-    """True when a parent ``-o json`` / ``--output json`` selected JSON.
-
-    Typer keeps that value on its own click context, not the standalone click
-    stack, so the command context has to be passed in.
-    """
-    current: Any = ctx
-    while current is not None:
-        params = current.params or {}
-        if "output_format" in params and params["output_format"] is not None:
-            return str(params["output_format"]) == "json"
-        current = current.parent
-    return False
-
-
 @app.command(
     "watch",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew sync watch --state-dir ./state\n\n"
-        "Watch exports local field changes until interrupted. This continuous human-readable monitor does not support --json."
+        "Watch exports local field changes until interrupted. Monitor messages go to stderr. "
+        "Use sync push --json for one structured result."
     ),
 )
 def watch(
@@ -519,16 +506,9 @@ def watch(
     target: str | None = TargetOption,
 ) -> None:
     """Watch sources and export changes until interrupted."""
-    json_mode = _context_requests_json(ctx)
-    if json_mode:
-        error_exit(
-            "sync watch does not support JSON output; omit -o json to monitor changes",
-            json_mode=True,
-        )
-    ensure_watch_terminal(json_mode=json_mode)
+    ensure_watch_terminal(json_mode=json_mode_active(ctx))
     execute_sync(
         state_dir=state_dir,
-        json_output=json_mode,
         target=target,
         push=True,
         watch=True,

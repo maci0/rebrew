@@ -64,7 +64,7 @@ rebrew sync pull --state-dir D --create-functions # import, then create function
 rebrew sync pull --state-dir D --accept-binsync # accept remote values on field conflicts
 rebrew sync pull --state-dir D --accept-local # keep local values on field conflicts
 rebrew sync pull --state-dir D --create-missing # STUB files for catalog functions without local source bindings
-rebrew sync watch --state-dir D # terminal-only; rejects JSON output; re-export when inputs change
+rebrew sync watch --state-dir D # Re-export when inputs change in a terminal
 ```
 
 Notes:
@@ -73,8 +73,8 @@ Notes:
   Run `rebrew sync pull --state-dir D --dry-run` first and read the renames before
   applying them.
 - `rebrew sync watch` tracks sources, headers, metadata, config, the binary,
-  and remote state. Unchanged exports preserve mtimes. The loop runs until
-  stopped.
+  and remote state. Unchanged exports preserve mtimes. The monitor writes to
+  stderr and runs until stopped. Use `rebrew sync push --json` for one report.
 - **`sync pull --create-functions`** imports fields and creates functions for
   the VAs it changed through the configured Ghidra backend.
   `rebrew sync pull --state-dir D --create-functions --json` is one JSON

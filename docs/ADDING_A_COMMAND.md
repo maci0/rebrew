@@ -35,6 +35,14 @@ Conventions (`tests/test_cli_contract.py` and CLI review flag drift):
 - STATUS writes only through `rebrew.metadata.functions` writers: never write
   `STATUS` in `.c` files, never hand-edit TOML.
 
+Review the [Command Line Interface Guidelines](https://clig.dev/) for help,
+diagnostics, and terminal behavior. Check the [CLI Spec](https://clispec.dev/)
+contract in `rebrew schema <route>` for effects, output shape, errors and
+interaction. Use actual output fields or a stdout schema. For a collection
+that can grow without limit, declare and exercise paging and field selection.
+Keep data on stdout and diagnostics on stderr. Commands that prompt for
+confirmation must fail safely when stdin is piped and name the bypass flag.
+
 ## 2. Registration
 
 Append a `CliComponent` (name, module, help, panel, `is_group`, optional
@@ -98,6 +106,7 @@ ignored with a warning: built-ins win.
 ```bash
 uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
 make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py"
+make cli-contract
 uv run --frozen ruff check <module-path> tests/test_<name>.py
 uv run --frozen mypy <module-path>
 ```

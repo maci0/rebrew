@@ -28,7 +28,7 @@ lazy from typing import Any
 import typer
 from rich.console import Console
 
-lazy from rebrew.cli import error_exit, json_print
+lazy from rebrew.cli import error_exit, json_print, require_non_negative
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable
 
@@ -225,17 +225,30 @@ app = typer.Typer(
     ),
 )
 def list_skills(
+    limit: int | None = typer.Option(None, "--limit", help="Maximum skills to list"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many skills"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """List all available agent skills with a short description."""
+    available = ("name", "description", "origin")
+    selected = tuple(field.strip() for field in fields.split(",")) if fields else available
+    if unknown := sorted(set(selected) - set(available)):
+        error_exit(
+            f"Unknown --fields value: {', '.join(repr(field) for field in unknown)}",
+            json_mode=json_output,
+            kind="usage",
+            hint=f"Choose from {', '.join(available)}.",
+        )
+    offset = require_non_negative(offset, "--offset", json_mode=json_output)
+    if limit is not None:
+        limit = require_non_negative(limit, "--limit", json_mode=json_output)
     skills = _list_skills()
+    page = skills[offset : offset + limit if limit is not None else None]
     if json_output:
         json_print(
             {
-                "items": [
-                    {"name": s["name"], "description": s["description"], "origin": s["origin"]}
-                    for s in skills
-                ],
+                "items": [{key: skill[key] for key in selected} for skill in page],
                 "total": len(skills),
             }
         )
@@ -248,7 +261,7 @@ def list_skills(
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
     table.add_column("Description")
-    for s in skills:
+    for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
         table.add_row(name, s["first_line"] or s["description"][:80])
     _stdout_console.print(table)

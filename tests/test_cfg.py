@@ -567,7 +567,7 @@ class TestCLIAddRemoveTarget:
         # server.dll already exists in SAMPLE_TOML
         result = runner.invoke(
             cfg_app,
-            ["target", "add", "server.dll", "--binary", "original/server.dll"],
+            ["target", "add", "server.dll", "--binary", "original/Server/server.dll"],
         )
         assert result.exit_code == 0
         assert "already exists" in result.output
@@ -711,11 +711,29 @@ class TestCLIAddRemoveTarget:
         monkeypatch.chdir(tmp_path)
         result = runner.invoke(
             cfg_app,
-            ["target", "add", "server.dll", "--binary", "original/server.dll", "--json"],
+            ["target", "add", "server.dll", "--binary", "original/Server/server.dll", "--json"],
         )
         assert result.exit_code == 0
         data = cli_payload(result)
         assert data == {"target": "server.dll", "added": False, "existed": True, "changed": False}
+
+    def test_add_existing_target_with_another_binary_reports_conflict(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        config = tmp_path / "rebrew-project.toml"
+        before = config.read_bytes()
+        result = runner.invoke(
+            cfg_app,
+            ["target", "add", "server.dll", "--binary", "original/other.dll", "--json"],
+        )
+        assert result.exit_code == 2
+        assert not result.stdout
+        error = json.loads(result.stderr.splitlines()[-1])["error"]
+        assert error["kind"] == "conflict"
+        assert "binary" in error["message"]
+        assert config.read_bytes() == before
 
     def test_remove_target_json_requires_force(self, tmp_path: Path, monkeypatch) -> None:
         """--json without --force must not hang on an interactive confirm."""
