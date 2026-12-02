@@ -53,6 +53,8 @@ def test_schema_is_json_without_config(tmp_path: Path, monkeypatch: pytest.Monke
     flags = {arg["name"]: arg for arg in document["global_args"]}
     assert flags["--output"]["enum"] == ["auto", "text", "json"]
     assert flags["--output"]["default"] == "auto"
+    assert flags["--no-input"]["type"] == "boolean"
+    assert flags["--no-input"]["default"] is False
     assert "--json" not in flags
     kinds = {error["kind"]: error["exit_code"] for error in document["errors"]}
     assert kinds["usage"] == 2
@@ -118,6 +120,13 @@ def test_target_list_is_a_bounded_collection(schema_document: dict) -> None:
     }
 
 
+def test_cache_stats_declares_field_selection(schema_document: dict) -> None:
+    command = _commands(schema_document)["cache stats"]
+    assert command["cardinality"] == "single"
+    assert command["fields_arg"] == "--fields"
+    assert "--fields" in {arg["name"] for arg in command["args"]}
+
+
 def test_status_schema_describes_single_and_all_targets(schema_document: dict) -> None:
     from rebrew.status.collect import StatusReport
 
@@ -172,6 +181,18 @@ def test_todo_declares_offset_pagination_and_field_selection(schema_document: di
     assert functions["pagination"] == command["pagination"]
     assert functions["fields_arg"] == "--fields"
     assert {field["name"] for field in functions["output_fields"]} == {"va", "size", "name"}
+    strings = _commands(schema_document)["binary strings"]
+    assert strings["cardinality"] == "unbounded"
+    assert strings["pagination"] == command["pagination"]
+    assert strings["fields_arg"] == "--fields"
+    assert {field["name"]: field["type"] for field in strings["output_fields"]} == {
+        "va": "integer",
+        "section": "string",
+        "kind": "string",
+        "size": "integer",
+        "text": "string",
+        "xrefs": "array",
+    }
 
 
 def test_schema_filters_a_command_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,6 +207,19 @@ def test_root_help_mentions_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     result = _invoke(["--help"], tmp_path, monkeypatch)
     assert result.exit_code == 0
     assert "schema" in result.stdout
+    assert "--no-input" in result.stdout
+
+
+def test_no_input_refuses_watch_even_with_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
+    result = _invoke(["-o", "json", "--no-input", "sync", "watch"], tmp_path, monkeypatch)
+    assert result.exit_code == 2
+    assert not result.stdout
+    error = json.loads(result.stderr.splitlines()[-1])["error"]
+    assert error["kind"] == "tty_required"
+    assert "Remove --no-input" in error["hint"]
 
 
 @pytest.mark.parametrize(
@@ -194,6 +228,7 @@ def test_root_help_mentions_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         (["--bad", "-h"], "Usage:"),
         (["--bad", "status", "--target", "--help"], "status"),
         (["binary", "ne-compare", "--bad", "--help"], "ne-compare"),
+        (["-ojson", "help", "skills", "list"], "skills list"),
     ],
 )
 def test_console_help_takes_priority_over_invalid_arguments(args: list[str], usage: str) -> None:

@@ -37,6 +37,7 @@ from rebrew.cli import (
     option_default,
     require_non_negative,
     resolve_binary_arg,
+    select_output_fields,
     untrusted_ident,
 )
 lazy from rebrew.binary.analysis import Xref, iter_strings, string_refs
@@ -171,18 +172,22 @@ def main(
         None, "--limit", help="Maximum strings to list (0 = none; omitted = unlimited)"
     ),
     offset: int = typer.Option(0, "--offset", help="Skip this many strings before listing"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Scan a binary for printable strings and, with --xref, their code references."""
-    binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
     offset_val = require_non_negative(option_default(offset, 0), "--offset", json_mode=json_output)
     limit_val = (
         require_non_negative(option_default(limit, 0), "--limit", json_mode=json_output)
         if limit is not None
         else None
     )
+    selected = select_output_fields(
+        fields, ("va", "section", "kind", "size", "text", "xrefs"), json_mode=json_output
+    )
 
+    binary = resolve_binary_arg(binary, target=target, json_mode=json_output)
     try:
         payload = collect_strings(
             binary,
@@ -215,7 +220,9 @@ def main(
                 "offset": offset_val,
                 "limit": limit_val,
                 "truncated": truncated,
-                "strings": paged,
+                "strings": (
+                    [{key: row[key] for key in selected} for row in paged] if selected else paged
+                ),
             }
         )
         return
@@ -236,7 +243,7 @@ def main(
     if truncated:
         console.print(
             f"[dim]showing {len(paged)} of {total} (offset {offset_val}, limit {limit_val}); "
-            "increase --limit or use --json for all[/dim]"
+            "increase --limit or omit it for all[/dim]"
         )
     for s in paged:
         row = [

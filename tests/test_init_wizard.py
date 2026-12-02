@@ -78,6 +78,20 @@ class TestWizardGating:
         assert "onboarding wizard" not in result.stderr
         assert (tmp_path / "rebrew-project.toml").is_file()
 
+    def test_global_no_input_disables_even_on_tty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.app.main import app as umbrella
+
+        monkeypatch.setattr("rebrew.init.stdin_is_tty", lambda: True)
+        monkeypatch.chdir(tmp_path)
+        _no_prompts(monkeypatch)
+        image_present(monkeypatch, True)
+        result = CliRunner().invoke(umbrella, ["--no-input", "init", "--wizard"])
+        assert result.exit_code == 0, result.output
+        assert "onboarding wizard" not in result.stderr
+        assert (tmp_path / "rebrew-project.toml").is_file()
+
     def test_json_with_wizard_enabled_stays_pure_json(self, tmp_path: Path, monkeypatch) -> None:
         """--json wins over --wizard: stdout parses as JSON, no prompts."""
         monkeypatch.chdir(tmp_path)

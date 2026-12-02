@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Added
+
+- Pass `--no-input` before a command to disable prompts and terminal-only watch modes.
+- `rebrew binary strings` and `rebrew cache stats` support `--fields` for JSON output. The schema declares string pagination and both field selectors.
+
+### Fixed
+
+- `rebrew -ojson help <command>` accepts the attached format value and displays help.
+
 ## [6.101.0] - 2026-12-02
 
 ### Fixed

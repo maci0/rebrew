@@ -15,6 +15,7 @@ passed BEFORE the positional binary path.
 
 from __future__ import annotations
 
+import json
 import struct
 lazy from pathlib import Path
 
@@ -158,6 +159,46 @@ class TestPagination:
         assert data["limit"] == 1
         assert data["truncated"] is True
         assert [s["text"] for s in data["strings"]] == ["Game Boy"]
+
+    def test_field_selection_projects_only_the_requested_page(self, tmp_path: Path) -> None:
+        from rebrew.app.main import app as umbrella
+
+        path = _write_probe(tmp_path, b"Hello World\x00Game Boy\x00Next One\x00\xc3")
+        result = runner.invoke(
+            umbrella,
+            [
+                "-o",
+                "json",
+                "binary",
+                "strings",
+                "--limit",
+                "1",
+                "--offset",
+                "1",
+                "--fields",
+                "text, section",
+                "--section",
+                ".text",
+                str(path),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result) == {
+            "binary": str(path),
+            "count": 3,
+            "offset": 1,
+            "limit": 1,
+            "truncated": True,
+            "strings": [{"text": "Game Boy", "section": ".text"}],
+        }
+
+    def test_unknown_field_fails_before_loading_the_binary(self, tmp_path: Path) -> None:
+        result = runner.invoke(app, ["--json", "--fields", "missing", str(tmp_path / "absent.bin")])
+        assert result.exit_code == 2
+        error = json.loads(result.stderr.splitlines()[-1])["error"]
+        assert error["kind"] == "usage"
+        assert "'missing'" in error["message"]
+        assert "va" in error["hint"]
 
     def test_unpaged_is_not_truncated(self, tmp_path: Path) -> None:
         code = b"Hello World\x00" + b"\xc3"

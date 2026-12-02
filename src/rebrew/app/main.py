@@ -28,6 +28,7 @@ lazy from typer._click.core import Context as TyperContext
 lazy from typer._click.exceptions import UsageError
 
 from rebrew.cli import (
+    NO_INPUT_HELP,
     QUIET_HELP,
     VERBOSE_HELP,
     VERSION_HELP,
@@ -191,9 +192,16 @@ def _global_options(
         ),
         rich_help_panel="Global options",
     ),
+    no_input: bool = typer.Option(
+        False,
+        "--no-input",
+        help=NO_INPUT_HELP,
+        rich_help_panel="Global options",
+    ),
 ) -> None:
     """Compiler-in-the-loop decompilation workbench."""
     del output_format  # read from the click context by cli._apply_output_choice
+    del no_input  # read from the click context by cli.no_input_requested
     configure_logging(verbose, quiet=quiet)
 
 
@@ -265,8 +273,19 @@ def __getattr__(name: str) -> object:
 
 
 #: Root options that take no value, and those that take the next argument.
-_ROOT_FLAGS = frozenset({"--version", "-V", "--verbose", "--quiet", "-q"})
+_ROOT_FLAGS = frozenset({"--version", "-V", "--verbose", "--quiet", "-q", "--no-input"})
 _ROOT_VALUE_OPTIONS = frozenset({"--output", "-o"})
+_ATTACHED_OUTPUT_OPTIONS = frozenset(f"-o{choice}" for choice in _OUTPUT_FORMATS)
+
+
+def _inline_root_option(token: str) -> bool:
+    """Recognize root options whose value is in the same token, if any."""
+    return (
+        token in _ROOT_FLAGS
+        or token in _ATTACHED_OUTPUT_OPTIONS
+        or token.startswith("--output=")
+        or _VERBOSE.fullmatch(token) is not None
+    )
 
 
 def _root_command_index(argv: list[str]) -> int | None:
@@ -274,7 +293,7 @@ def _root_command_index(argv: list[str]) -> int | None:
     for index, token in tokens:
         if token in _ROOT_VALUE_OPTIONS:
             next(tokens, None)
-        elif token in _ROOT_FLAGS or token.startswith("--output=") or _VERBOSE.fullmatch(token):
+        elif _inline_root_option(token):
             continue
         elif token.startswith("-"):
             return None
@@ -313,9 +332,7 @@ def _asks_only_version(argv: list[str]) -> bool:
             next(tokens, None)
         elif token in ("--version", "-V"):
             asked = True
-        elif not (
-            token in _ROOT_FLAGS or token.startswith("--output=") or _VERBOSE.fullmatch(token)
-        ):
+        elif not _inline_root_option(token):
             return False
     return asked
 

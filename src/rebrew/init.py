@@ -15,7 +15,6 @@ lazy import re
 lazy import shlex
 lazy import shutil
 lazy import subprocess
-lazy import sys
 
 import typer
 lazy import tomlkit
@@ -26,6 +25,7 @@ lazy from rebrew.cli import (
     EXIT_OK,
     error_exit,
     json_print,
+    no_input_requested,
     option_default,
     stdin_is_tty,
 )
@@ -574,12 +574,7 @@ def _wizard_active(wizard: bool, json_output: bool, ctx: typer.Context | None) -
     calls get ``None`` and keep the non-wizard flow byte-identical), and an
     actual TTY on stdin.  Tests monkeypatch this to force the gate on/off.
     """
-    if not wizard or json_output or ctx is None:
-        return False
-    try:
-        return bool(sys.stdin.isatty())
-    except Exception:  # DontReadFromInput etc. — treat as non-interactive
-        return False
+    return wizard and not json_output and ctx is not None and stdin_is_tty()
 
 
 def _wizard_param_explicit(ctx: typer.Context, param_name: str) -> bool:
@@ -1199,9 +1194,10 @@ def main(
     if toml_path.exists():
         error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)
 
-    # Interactive onboarding wizard: TTY-only, off under --json/--no-wizard.
+    # Interactive onboarding wizard: TTY-only, off under --json/--no-input/--no-wizard.
     # Only parameters NOT passed explicitly on the CLI are prompted; direct
     # Python calls (ctx=None) take the non-interactive path unchanged.
+    wizard = wizard and not no_input_requested()
     wizard_ran = False
     if _wizard_active(wizard, json_output, ctx):
         target_name, binary_name, compiler_profile, write_completion_scripts = _run_wizard(

@@ -17,9 +17,11 @@ lazy from rich.text import Text
 lazy from rebrew import __version__
 lazy from rebrew.cli import (
     BINDING_CONFLICT_KIND,
+    CACHE_STATS_FIELDS,
     COMPILER_NOT_OFFERED_KIND,
     DECOMPILER_NOT_AVAILABLE_KIND,
     DECOMPME_CONTEXT_CHANGED_KIND,
+    NO_INPUT_HELP,
     QUIET_HELP,
     TOOLCHAIN_REJECTED_KIND,
     TTY_REQUIRED_KIND,
@@ -145,18 +147,6 @@ _OPAQUE_PATHS = {
 }
 
 _REPORT_FIELDS = {
-    "cache stats": {
-        "exists": "boolean",
-        "backend": "string",
-        "cache_dir": "string",
-        "entries": "integer",
-        "volume_bytes": "integer",
-        "volume_mib": "number",
-        "size_limit_mib": "number",
-        "session_hits": "integer",
-        "session_misses": "integer",
-        "session_hit_rate_pct": "number",
-    },
     "cfg path": {"path": "string"},
     "coverage serve": {"url": "string", "coverage_source": "string"},
     "skills show": {
@@ -287,6 +277,12 @@ def build_schema(root: typer.Typer, *, path: str | None = None) -> dict[str, Any
                 "type": "boolean",
                 "default": False,
                 "description": "Show version and exit.",
+            },
+            {
+                "name": "--no-input",
+                "type": "boolean",
+                "default": False,
+                "description": NO_INPUT_HELP,
             },
         ],
         "commands": commands,
@@ -468,6 +464,18 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "size", "type": "integer"},
             {"name": "name", "type": "string"},
         ]
+    elif path == "binary strings":
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["fields_arg"] = "--fields"
+        entry["output_fields"] = [
+            {"name": "va", "type": "integer"},
+            {"name": "section", "type": "string"},
+            {"name": "kind", "type": "string"},
+            {"name": "size", "type": "integer"},
+            {"name": "text", "type": "string"},
+            {"name": "xrefs", "type": "array", "items": {"type": "object"}},
+        ]
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
         entry["output_fields"] = [
@@ -475,6 +483,12 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "binary", "type": "string"},
             {"name": "arch", "type": "string"},
             {"name": "default", "type": "boolean"},
+        ]
+    elif path == "cache stats":
+        entry["cardinality"] = "single"
+        entry["fields_arg"] = "--fields"
+        entry["output_fields"] = [
+            {"name": name, "type": kind} for name, kind in CACHE_STATS_FIELDS.items()
         ]
     elif path in _REPORT_FIELDS:
         entry["cardinality"] = "single"

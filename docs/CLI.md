@@ -68,6 +68,11 @@ exports go to stdout unless the command writes to a file. Choose JSON with
 `auto` stays text even in a pipe. A subcommand's own `-o` selects a file path.
 `rebrew schema` always writes JSON.
 
+Place `--no-input` before the command to disable terminal interaction. It
+skips the `init` wizard, refuses terminal-only watch modes, and requires the
+command's bypass flag for confirmation prompts. Commands that take data on
+stdin still accept a pipe.
+
 In JSON mode, a command failure ends stderr with
 `{"error":{"kind","message","hint"}}`. An exit-1 comparison outcome still
 writes its report to stdout.
@@ -206,7 +211,7 @@ Composition runs on first access of `rebrew.app.main.app`, and the module
 keeps the context and scope (`_COMPOSED`) for the process lifetime: nothing
 unmounts before interpreter exit, and there is no hot-reload. See
 [ADR 014](adr/014-component-composition.md). A `rebrew` run whose first
-argument after the root options (`-o`/`--output`, `-v`, `-q`, `-V`) names a
+argument after the root options (`-o`/`--output`, `-v`, `-q`, `-V`, `--no-input`) names a
 built-in command mounts only that command on a fresh root and imports no
 other command module; every other run (no command, root `--help`, a plugin
 command, an unknown name or option) composes the whole umbrella. A plugin
@@ -1061,8 +1066,12 @@ Print the clispec 0.3 JSON document for this CLI. The document is JSON on
 stdout and does not read a project, a credential, or the network. A command
 path keeps that command and any command under it.
 
+Run `make cli-contract` to check help, schema declarations, and JSON behavior.
+The reference documents are the [CLI Spec 0.3 candidate](https://clispec.dev/)
+and the [Command Line Interface Guidelines](https://clig.dev/).
+
 `global_args` are `--output`/`-o` (`auto`, `text`, or `json`; default `auto`),
-`--verbose`/`-v`, `--quiet`/`-q`, and `--version`/`-V`. `--json` is not in
+`--verbose`/`-v`, `--quiet`/`-q`, `--version`/`-V`, and `--no-input`. `--json` is not in
 that list. It is an argument of each command that declares it.
 `rebrew -o text <command> --json` stays text.
 
@@ -3060,7 +3069,14 @@ statically linked library leaves tables whether or not they are used.
 `rebrew binary strings [OPTIONS] [BINARY]`
 
 Extract printable strings from the binary's data sections. Use `--xref` to
-include referencing addresses.
+include referencing addresses. Use `--fields` with JSON output to select
+`va`, `section`, `kind`, `size`, `text`, or `xrefs` from each string. The
+`count` is the total after filtering, and `truncated` tells you whether
+more rows follow the page.
+
+```bash
+rebrew -o json binary strings --limit 20 --fields va,text
+```
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -3071,6 +3087,7 @@ include referencing addresses.
 | `--xref` | flag | `False` | Show referencing code addresses |
 | `--offset` | int | `0` | Skip this many filtered strings before listing |
 | `--limit` | int | none | Maximum strings to list (0 = none; omitted = unlimited) |
+| `--fields` | str | none | Comma-separated JSON fields |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 
@@ -7337,10 +7354,13 @@ adds `message` when there was nothing to clear.
 
 `rebrew cache stats [OPTIONS]`
 
-Show compile cache statistics.
+Show compile cache statistics. Use `--fields` with JSON output to select
+fields such as `entries,volume_bytes`. A cache backend can omit session
+counters that it cannot attribute to the current process.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--fields` | str | none | Comma-separated JSON fields |
 | `--json` | flag | `False` | Output results as JSON |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
 

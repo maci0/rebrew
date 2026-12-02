@@ -40,6 +40,12 @@ def _clearable_cache(
 
 
 class TestStats:
+    def test_selects_json_fields(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        _patch_cfg(monkeypatch, tmp_path)
+        result = runner.invoke(cache_cli.app, ["stats", "--json", "--fields", "entries,exists"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result) == {"entries": 0, "exists": False}
+
     def test_no_cache_dir_json(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch_cfg(monkeypatch, tmp_path)
         r = runner.invoke(cache_cli.app, ["stats", "--json"])
@@ -220,6 +226,23 @@ class TestClear:
         assert cleared == []
         assert "cached compile results" in r.stderr
         assert "cached compile results" not in r.stdout
+
+    def test_global_no_input_requires_force_even_with_a_terminal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.app.main import app
+
+        cleared: list[str] = []
+        _clearable_cache(monkeypatch, tmp_path, 2, cleared)
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
+        result = runner.invoke(app, ["--no-input", "cache", "clear"], input="y\n")
+        assert result.exit_code == 2
+        assert "--no-input was set" in result.stderr
+        assert "--force" in result.stderr
+        assert cleared == []
+        forced = runner.invoke(app, ["--no-input", "cache", "clear", "--force"])
+        assert forced.exit_code == 0, forced.output
+        assert cleared == ["clear"]
 
     def test_clear_help_does_not_claim_target_selects_a_root(self) -> None:
         r = runner.invoke(cache_cli.app, ["--help"])

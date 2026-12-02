@@ -799,6 +799,40 @@ def json_print(data: dict[str, Any] | list[Any]) -> None:
     print(text)
 
 
+CACHE_STATS_FIELDS = {
+    "exists": "boolean",
+    "backend": "string",
+    "cache_dir": "string",
+    "entries": "integer",
+    "volume_bytes": "integer",
+    "volume_mib": "number",
+    "size_limit_mib": "number",
+    "session_hits": "integer",
+    "session_misses": "integer",
+    "session_hit_rate_pct": "number",
+}
+
+
+def select_output_fields(
+    fields: str | None, available: tuple[str, ...], *, json_mode: bool
+) -> tuple[str, ...]:
+    """Validate JSON field selection. An empty tuple means use all fields."""
+    fields = option_default(fields, None)
+    if fields is None:
+        return ()
+    if not json_mode:
+        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
+    selected = tuple(field.strip() for field in fields.split(","))
+    if unknown := sorted(set(selected) - set(available)):
+        error_exit(
+            f"Unknown --fields value: {', '.join(repr(field) for field in unknown)}",
+            json_mode=True,
+            kind="usage",
+            hint=f"Choose from {', '.join(available)}.",
+        )
+    return selected
+
+
 def _calling_module(main: Any) -> Any:
     """Return the module a single-command ``main`` was defined in, or ``None``."""
     return sys.modules.get(getattr(main, "__module__", None) or "")
@@ -829,10 +863,11 @@ def _standalone_command_kwargs(main: Any) -> dict[str, Any]:
     }
 
 
-#: Help text for the options :func:`add_global_options` attaches everywhere.
+#: Help text for shared options.
 VERSION_HELP = "Show version and exit."
 VERBOSE_HELP = "Increase log verbosity (-v: info, -vv: debug)."
 QUIET_HELP = "Cancel --verbose; leave logs at warning."
+NO_INPUT_HELP = "Disable interactive prompts and terminal-only modes."
 
 #: Inputs accepted by source-resolving commands, rather than identity-only selectors.
 SOURCE_HELP = "Source file, symbol name, or VA (hex)"
@@ -1447,6 +1482,12 @@ def stdin_is_tty() -> bool:
         return False
 
 
+def no_input_requested() -> bool:
+    """Whether the caller disabled interactivity with the root option."""
+    ctx = typer_click_globals.get_current_context(silent=True)
+    return bool(ctx is not None and ctx.find_root().params.get("no_input"))
+
+
 def ensure_watch_terminal(*, json_mode: bool = False) -> None:
     """Refuse ``--watch`` when stdin is not a terminal.
 
@@ -1454,6 +1495,13 @@ def ensure_watch_terminal(*, json_mode: bool = False) -> None:
     CI/scripts, so it exits ``EXIT_ERROR`` instead.  ``--json`` is the other
     refusal (already in the callers); this covers the text path.
     """
+    if no_input_requested():
+        error_exit(
+            "--watch cannot run with --no-input",
+            json_mode=json_mode,
+            kind=TTY_REQUIRED_KIND,
+            hint="Remove --no-input to run --watch on an interactive terminal.",
+        )
     if not stdin_is_tty():
         error_exit(
             "--watch requires a terminal (stdin is not a terminal)",
@@ -1479,9 +1527,12 @@ def confirm_abort(prompt: str, *, skip_flag: str = "--force") -> None:
     # sibling class, not a base of it.
     from click.exceptions import Abort as ClickAbort
 
-    if not stdin_is_tty():
+    reason = "--no-input was set" if no_input_requested() else None
+    if reason is None and not stdin_is_tty():
+        reason = "stdin is not a terminal"
+    if reason is not None:
         error_exit(
-            f"aborted: {prompt} (stdin is not a terminal; pass {skip_flag})",
+            f"aborted: {prompt} ({reason}; pass {skip_flag})",
             kind="confirmation_required",
             hint=f"Pass {skip_flag} to skip the prompt.",
         )
@@ -1743,6 +1794,7 @@ __all__ = [
     "ALL_TARGETS_HELP",
     "BUILT_IMAGE_HELP",
     "BUILT_IMAGE_REQUIRED_HELP",
+    "CACHE_STATS_FIELDS",
     "CFLAGS_HELP",
     "COMPILER_NOT_OFFERED_KIND",
     "CREATE_MISSING_HELP",
@@ -1761,6 +1813,7 @@ __all__ = [
     "MIN_TABLE_LEN_HELP",
     "MODULE_HELP",
     "NO_CACHE_HELP",
+    "NO_INPUT_HELP",
     "QUIET_HELP",
     "SIZE_HELP",
     "SOURCE_HELP",
@@ -1791,6 +1844,7 @@ __all__ = [
     "exit_130_on_interrupt",
     "json_mode_active",
     "json_print",
+    "no_input_requested",
     "option_default",
     "parse_va",
     "require_config",
@@ -1805,6 +1859,7 @@ __all__ = [
     "run_for_each_target",
     "run_standalone",
     "select_annotation",
+    "select_output_fields",
     "source_targets_run",
     "stdin_is_tty",
     "untrusted_ident",

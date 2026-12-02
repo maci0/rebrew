@@ -5,12 +5,14 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import (
+    CACHE_STATS_FIELDS,
     RootOption,
     confirm_abort,
     console,
     error_exit,
     json_print,
     require_config,
+    select_output_fields,
 )
 lazy from rebrew.compiler.cache import (
     DEFAULT_CACHE_BACKEND,
@@ -55,8 +57,15 @@ app = typer.Typer(
 def stats(
     root: Path | None = RootOption,
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    *,
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
 ) -> None:
     """Show compile cache statistics."""
+    selected = select_output_fields(fields, tuple(CACHE_STATS_FIELDS), json_mode=json_output)
+
+    def emit(report: dict[str, object]) -> None:
+        json_print({key: report[key] for key in selected if key in report} if selected else report)
+
     cfg = require_config(root=root, json_mode=json_output)
 
     backend = getattr(cfg, "cache_backend", DEFAULT_CACHE_BACKEND)
@@ -68,7 +77,7 @@ def stats(
             # indexes one shape either way.  The limit is the configured one
             # (a cache that does not exist yet still has a budget), and the
             # counters are zero because no lookup has run.
-            json_print(
+            emit(
                 {
                     "exists": False,
                     "backend": backend,
@@ -90,7 +99,7 @@ def stats(
     try:
         info = cache.stats()
         if json_output:
-            json_print({"exists": True, "backend": backend, "cache_dir": str(cache_dir), **info})
+            emit({"exists": True, "backend": backend, "cache_dir": str(cache_dir), **info})
         else:
             console.print(f"Cache backend:  {backend}")
             console.print(f"Cache directory: {cache_dir}")
