@@ -96,6 +96,9 @@ from rebrew.config.constants import (
     DEFAULT_COMPILE_TIMEOUT as DEFAULT_COMPILE_TIMEOUT,
 )
 from rebrew.config.constants import (
+    DEFAULT_CONTENT_WINDOW as DEFAULT_CONTENT_WINDOW,
+)
+from rebrew.config.constants import (
     DEFAULT_LINT_MAX_LINE_LENGTH as DEFAULT_LINT_MAX_LINE_LENGTH,
 )
 from rebrew.config.constants import (
@@ -540,6 +543,7 @@ __all__ = [
     "DEFAULT_ADDRESS_COMMENTS",
     "DEFAULT_ADDRESS_COMMENT_REGEX",
     "DEFAULT_COMPILE_TIMEOUT",
+    "DEFAULT_CONTENT_WINDOW",
     "DEFAULT_LINT_MAX_LINE_LENGTH",
     "DEFAULT_PROJECT_JOBS",
     "DEFAULT_RECOMPILE_CONCURRENCY",

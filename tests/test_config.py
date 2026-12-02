@@ -1643,6 +1643,16 @@ timeout = -1
         assert cfg.default_jobs == 4
         assert cfg.compile_timeout == 60
 
+    def test_content_window_reads_target_and_defaults_when_not_positive(
+        self, tmp_path: Path
+    ) -> None:
+        toml = '[project]\ndefault_target = "main"\n[targets.main]\nbinary = "test.exe"\ncontent_window = {}\n'
+        assert load_config(_make_project(tmp_path, toml.format(16))).content_window == 16
+        with pytest.warns(UserWarning, match=r"targets\.main\.content_window"):
+            cfg = load_config(_make_project(tmp_path, toml.format(0)))
+        assert cfg.content_window == 32
+        assert cfg.as_dict()["content_window"] == 32
+
     @pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
     def test_non_finite_jobs_and_timeout_default(self, tmp_path: Path, value: str) -> None:
         toml = f"""\
@@ -2480,6 +2490,7 @@ profile = "msvc-6.0"
             ),
             ("default_jobs", 0, r"project\.jobs \(0\) must be >= 1"),
             ("compile_timeout", 0, r"compiler\.timeout \(0\) must be >= 1"),
+            ("content_window", 0, r"content_window \(0\) must be >= 1"),
             ("lint_max_line_length", -1, r"lint_max_line_length \(-1\) must be >= 0"),
         ],
     )

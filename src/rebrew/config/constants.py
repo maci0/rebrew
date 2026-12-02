@@ -187,6 +187,11 @@ DEFAULT_COMPILE_TIMEOUT = 60
 #: project and a hand-written one start at the same budget.
 DEFAULT_PROJECT_JOBS = 4
 
+#: Default ``[targets.<name>] content_window``: the minimum run of reference
+#: bytes found anywhere in the rebuild that counts as matching content
+#: (``rebrew binary ne-compare`` and the ``rebrew status`` NE file score).
+DEFAULT_CONTENT_WINDOW = 32
+
 #: Re-attempts of a retryable remote-compile failure, and the single source
 #: for ``ProjectConfig.recompile_retries``, its ``[compiler]`` fallback, and
 #: the ``getattr`` fallback in ``rebrew.compiler.compile``.
@@ -516,6 +521,7 @@ KNOWN_TARGET_KEYS = {
     "compiler",
     "defines",  # per-target compile-time defines (shared multi-version sources)
     "check_known_bindings",
+    "content_window",
     "r2_bogus_vas",
     "iat_thunks",
     "dll_exports",

@@ -18,6 +18,7 @@ from rebrew.config.address_comments import (
 from rebrew.config.constants import (
     ARCH_PRESETS,
     DEFAULT_COMPILE_TIMEOUT,
+    DEFAULT_CONTENT_WINDOW,
     DEFAULT_LINT_MAX_LINE_LENGTH,
     DEFAULT_LLM_MAX_REQUESTS,
     DEFAULT_LLM_MAX_TOKENS,
@@ -127,6 +128,7 @@ class ProjectConfig:
     address_comments: AddressCommentFormat = field(default_factory=AddressCommentFormat)
     r2_bogus_vas: list[int] = field(default_factory=list)  # VAs with known-bad r2 size data
     check_known_bindings: bool = False  # reject contradictory mapped native operands
+    content_window: int = DEFAULT_CONTENT_WINDOW  # see DEFAULT_CONTENT_WINDOW
 
     # --- project-level defaults ---
     metadata_backend: str = "toml"
@@ -446,6 +448,7 @@ class ProjectConfig:
             "bin_dir": str(self.bin_dir),
             "module": self.module,
             "check_known_bindings": self.check_known_bindings,
+            "content_window": self.content_window,
             "project_name": self.project_name,
             "default_jobs": self.default_jobs,
             "output_dir": str(self.output_dir),
@@ -531,6 +534,8 @@ class ProjectConfig:
             raise ConfigError(f"project.jobs ({self.default_jobs}) must be >= 1")
         if self.compile_timeout is not None and self.compile_timeout < 1:
             raise ConfigError(f"compiler.timeout ({self.compile_timeout}) must be >= 1")
+        if self.content_window < 1:
+            raise ConfigError(f"content_window ({self.content_window}) must be >= 1")
         if self.recompile_concurrency < 1:
             raise ConfigError(
                 f"compiler.recompile_concurrency ({self.recompile_concurrency}) must be >= 1"
@@ -1130,6 +1135,11 @@ def load_config(
         r2_bogus_vas=parse_int_list(tgt.get("r2_bogus_vas", []), "r2_bogus_vas"),
         check_known_bindings=_as_bool(
             tgt.get("check_known_bindings"), f"targets.{target}.check_known_bindings"
+        ),
+        content_window=positive_int(
+            tgt.get("content_window", DEFAULT_CONTENT_WINDOW),
+            DEFAULT_CONTENT_WINDOW,
+            f"targets.{target}.content_window",
         ),
         # project-level defaults
         project_name=as_str(project_raw.get("name"), "", "project.name"),

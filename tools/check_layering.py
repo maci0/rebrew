@@ -721,6 +721,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "data.layout",
             "formats.binary_loader",
             "formats.binary_model",
+            "formats.ne_analysis",
             "metadata.data",
             "metadata.document",
             "metadata.functions",

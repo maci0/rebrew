@@ -15,6 +15,7 @@ lazy from collections.abc import Mapping
 lazy import msgspec
 
 from rebrew.config.constants import (
+    DEFAULT_CONTENT_WINDOW,
     FUNCTION_STRUCTURE_JSON,
     config_warn,
 )
@@ -126,6 +127,7 @@ class TargetSectionStruct(msgspec.Struct, kw_only=True):
     inventory_file: str = ""
     raw_link: str = ""
     check_known_bindings: bool = False
+    content_window: int = DEFAULT_CONTENT_WINDOW
     defines: list[str] = msgspec.field(default_factory=list)
     r2_bogus_vas: list[Any] = msgspec.field(default_factory=list)
     iat_thunks: list[Any] = msgspec.field(default_factory=list)

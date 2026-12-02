@@ -840,6 +840,7 @@ their inputs are available:
 | Measure | JSON | Denominator |
 |---|---|---|
 | Whole-file agreement | `file.similarity_pct` | Longer of reference and built image; bytes compared at the same file offsets |
+| NE content overlap | `file.content.pct` | Reference bytes in runs of at least `file.content.window` bytes (the target's `content_window`) found at any offset in the built image; `binary ne-compare`'s `content_bytes`. NE targets only |
 | Accounted executable bytes | `byte_coverage_pct` | Virtual `.text` size. Matched functions, library attributions, and alignment fill count. |
 | Stored data verification | `data.byte_pct` | File-backed `.data` + `.rdata`. The verified bucket includes `EXACT` and `VERIFIED` bytes without conflicting verdicts. |
 
@@ -2753,7 +2754,8 @@ Compare NE file/segment bytes and report separate content overlap.
 `rebrew binary ne-compare REBUILT --original REFERENCE --window N --json` separates
 full-file equality, same-offset bytes, per-index physical segment equality and
 matching-content byte spans. Omitting `--original` selects the configured
-reference. Mismatch exits 1; malformed fixup blocks exit 2. Content windows
+reference and makes the target's `content_window` the default `--window`;
+with `--original` the default is 32. Mismatch exits 1; malformed fixup blocks exit 2. Content windows
 count overlapping bytes once and do not establish source recovery. Iterated
 segments are compared as stored encodings; virtual expansion is not implied.
 Use repeatable `--range SEG:OFFSET:SIZE` for a bounded range of plain stored
@@ -2766,7 +2768,7 @@ still follows full-file equality.
 | --- | --- | --- | --- |
 | `REBUILT` | path | required | Rebuilt NE executable |
 | `--original` | path | none | Reference (default: configured target) |
-| `--window` | int range (≥ 1) | `32` | Minimum full content window |
+| `--window` | int range (≥ 1) | target `content_window`, `32` with `--original` | Minimum full content window |
 | `--range` | str (repeatable) | none | Reference SEG:OFFSET:SIZE with a one-based segment |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
