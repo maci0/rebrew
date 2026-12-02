@@ -681,6 +681,10 @@ def check_W020_asm_dump(
             if not target_module_name
             or preset_module_key(keys.get("MODULE", "")) == preset_module_key(target_module_name)
         ]
+        # Edition branches can define the same C name with different bodies.
+        # A foreign definition's anchors take precedence over name-only rows.
+        if target_module_name and definition_headers and not own_headers:
+            continue
         if (
             target_module_name
             and (definition_rows or definition_headers)

@@ -1173,6 +1173,30 @@ class TestW020AsmDump:
             for _, code, _ in lint_file(_write_c(tmp_path, "client.c", source), cfg=cfg).warnings
         )
 
+    def test_same_name_edition_definition_does_not_share_assembly(self, tmp_path: Path) -> None:
+        cfg = _make_cfg(module="GOLD", reversed_dir=tmp_path, root=tmp_path)
+        cfg.root = tmp_path
+        cfg.target_modules = {"GOLD", "GOLDTL"}
+        source = SourceFixture(
+            "#ifdef REBREW_GOLD\n"
+            "/* ADDRESS: GOLD 0x408880 */\n"
+            "int shared(void) { return 1; }\n"
+            "#else\n"
+            "/* ADDRESS: GOLDTL 0x508880 */\n"
+            "int shared(void) {\n    __asm { mov eax, 1 }\n    return 0;\n}\n"
+            "#endif\n",
+            {
+                "GOLD.0x408880": {"kind": "FUNCTION", "status": "SIZE_MISMATCH"},
+                "GOLDTL.0x508880": {"kind": "FUNCTION", "status": "STUB"},
+            },
+        )
+        file = _write_c(tmp_path, "shared.c", source)
+        assert not any(code == "W020" for _, code, _ in lint_file(file, cfg=cfg).warnings)
+        cfg.module = "GOLDTL"
+        assert [line for line, code, _ in lint_file(file, cfg=cfg).warnings if code == "W020"] == [
+            7
+        ]
+
     def test_string_literals_do_not_break_function_ownership(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import record_function_identity, set_fields
 
