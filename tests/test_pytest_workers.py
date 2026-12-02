@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pytest_ansi_env import pytest_load_initial_conftests
+
+_ROOT = Path(__file__).resolve().parents[1]
+#: Fails a wedged child pytest instead of hanging the suite; a healthy run takes about 2 s.
+_CHILD_HANG_BOUND_SECONDS = 120
 
 
 class _Plugins:
@@ -84,3 +90,39 @@ class TestSuiteWorkers:
         args = ["tests/", "-q"]
         pytest_load_initial_conftests(_early(["tests/"], xdist=False), None, args)
         assert args == ["tests/", "-q"]
+
+
+def test_the_frozen_graph_is_released_at_session_end(tmp_path: Path) -> None:
+    """A pytest run under the suite's plugins leaves nanobind nothing to report at exit.
+
+    Objects frozen after collection are never collected, not even at interpreter exit, so
+    LIEF's nanobind types, functions and any instance collection held were still alive when
+    nanobind checked and it printed a "leaked" report after every run (D-engines8-054).
+    """
+    test_file = tmp_path / "test_holds_lief.py"
+    test_file.write_text(
+        "import lief\n\nHELD = lief.ELF.ARCH.MIPS\n\n\ndef test_nothing() -> None:\n    pass\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-c",
+            str(_ROOT / "pyproject.toml"),
+            "--rootdir",
+            str(_ROOT),
+            str(test_file),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=_CHILD_HANG_BOUND_SECONDS,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout, result.stdout
+    assert "nanobind: leaked" not in result.stdout + result.stderr, result.stderr

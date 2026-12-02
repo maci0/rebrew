@@ -15,6 +15,7 @@ After collection every process moves the collected graph (modules, test
 items, fixtures) to the permanent GC generation and raises the young
 threshold, as the ``rebrew`` CLI does at startup: cyclic collections during
 the tests rescanned that graph. Objects the tests allocate stay collectable.
+When the session ends it unfreezes the graph, so the interpreter's exit frees it.
 
 Before and after every test it empties ``rebrew.decompiler``'s backend probe
 cache, which keeps a decompiler's state for 30 s: a test that fakes a probe
@@ -62,6 +63,15 @@ def pytest_collection_finish() -> None:
     """Freeze the collected graph out of cyclic GC passes; see the module docstring."""
     gc.freeze()
     gc.set_threshold(_GC_YOUNG_THRESHOLD, *gc.get_threshold()[1:])
+
+
+def pytest_unconfigure() -> None:
+    """Hand the frozen graph back to the collector before the interpreter exits.
+
+    Frozen objects are never collected, not even at exit, so LIEF's nanobind types and
+    functions stayed alive and nanobind printed a "leaked" report after every run.
+    """
+    gc.unfreeze()
 
 
 @pytest.fixture(autouse=True)

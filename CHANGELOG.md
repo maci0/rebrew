@@ -5,6 +5,10 @@
 - The `platforms` CI job runs its tests with `uv run --frozen`, and `make smoke-wheel` builds `.venv-pkg` through `tools/ci_uv_sync.sh`: the retried sync is the only uv call that syncs or checks the lock. A `uv run --locked` re-checks the lock and revalidates every release-URL artifact on each call; one such check failed resembl's Code Coverage job (run 46577099815) after its retried sync had passed. `tests/test_ci_pins.py` fails on any Makefile, workflow or `tools/` shell line that runs `uv run` or `uv export` without `--frozen`, or `uv sync` or `uv lock` directly.
 - **Breaking:** the vendored recompile-toolchains manifest is release 1.19.6 (was 1.19.5): `rebrew.compiler.toolchain_data.TOOLCHAINS_RELEASE` is `1.19.6`; a client that compares it with `1.19.5` must read the new value. The release's `toolchains.json` is byte for byte the 1.19.5 one, so `TOOLCHAINS_MANIFEST_SHA256` and every profile, pin and withdrawal are unchanged. Its fixes are in the images built from it: IDO 5.2, IDO 5.3 C++, IDO 6.0 and MIPSpro 7.4.4 run as the image user again; SDCC 4.6.0 and GBDK 4.5.0 leave only the object on `-c`; Watcom C/C++ 10.0a compiles again; MSVC 7.1, 8.0, 8.0 SP1 and 8.0 portable answer a fatal error with status 2 instead of crashing or hanging under Wine. `ido-5.3-cxx` stays offered but its driver ignores a `.cpp` source and exits 0 with no object; use a `.cc` source with it.
 
+### Fixed
+
+- A pytest run under the suite's plugins no longer ends with nanobind's "leaked 779 types, 4981 functions" report for LIEF. The plugin freezes the collected graph out of cyclic collection, and frozen objects are not collected even at interpreter exit, so LIEF's types and functions were still alive when nanobind checked. The plugin now unfreezes at session end. It was not a LIEF reference leak: `gc.freeze()` after `import lief` alone prints the report, and parsing 1, 50 or 500 binaries after the freeze leaves the same 6 instances. The `rebrew` CLI freezes before it imports LIEF and prints no report. (D-engines8-054)
+
 ## [6.102.0] - 2026-12-02
 
 ### Added
