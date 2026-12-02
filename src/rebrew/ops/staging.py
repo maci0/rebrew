@@ -476,12 +476,18 @@ def confined_snapshot_config(cfg: Any, root: Path) -> None:
 
 
 def project_config(root: Path, target: str | None = None) -> Any:
-    """The project config at *root*; one rebrew refuses is the caller's to fix: 400 invalid-project-config."""
+    """The project config at *root*; one rebrew refuses is the caller's to fix: 400 invalid-project-config.
+
+    A custom address-comment pattern is the worker's own refusal, which dispatch answers
+    400 invalid-request for every op, so it passes through.
+    """
     from rebrew.config import load_config
-    from rebrew.errors import ConfigError
+    from rebrew.errors import ConfigError, WorkerAddressCommentPatternError
 
     try:
         return load_config(root, target=target)
+    except WorkerAddressCommentPatternError:
+        raise
     except ConfigError as exc:
         raise invalid_project_config(root, exc) from None
 
