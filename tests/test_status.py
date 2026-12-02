@@ -2226,6 +2226,35 @@ class TestAccounting:
         assert sum(report.status_bytes.values()) + report.padding_bytes == report.total_text_bytes
         assert report.to_dict()["accounted_text_bytes"] == 28
 
+    def test_ne_gaps_span_every_code_segment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """NE has no `.text`: gaps are classified per code segment, data skipped."""
+        from bin_util import make_ne
+
+        cfg = _make_cfg(tmp_path, binary_format="ne", arch="x86_16")
+        cfg.target_binary.write_bytes(
+            make_ne(
+                segments=[
+                    (b"\x55" * 8 + b"\xcc" * 8, 0x0000),
+                    (b"\x55" * 4 + b"\xab" * 4 + b"\x90" * 8, 0x0000),
+                    (b"\xab" * 16, 0x0001),  # SEG_DATA
+                ]
+            )
+        )
+        existing = {
+            0x00000: {"status": "EXACT", "size": "8"},
+            0x10000: {"status": "EXACT", "size": "4"},
+        }
+        monkeypatch.setattr("rebrew.naming.load_data", lambda *_a, **_kw: ([], existing, {}))
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        assert "gap ranges" not in caplog.text
+        assert report.total_text_bytes == 32
+        assert report.matched_bytes == 12
+        assert report.padding_bytes == 16
+        assert report.unattributed_ranges == [(0x10004, 4)]
+        assert report.unattributed_bytes == 4
+
     def test_data_bytes_reconcile_with_conflicts_copied_ranges_and_bss(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
