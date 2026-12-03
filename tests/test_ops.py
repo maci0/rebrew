@@ -1541,6 +1541,38 @@ class TestFunctionOps:
         # fixed order (D-engines8-043).
         assert match["names"] == ["_alpha", "_zeta"]
 
+    def test_identify_library_reads_no_index_key_outside_its_directory(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        """A project's ``flirt_sigs/index.json`` lists files of that directory only: a key that
+        climbs out names another tenant's file, which is neither matched nor probed
+        (D-engines10-2002)."""
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, "flirt-index-escape")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        pattern = bytes_to_pat_line(
+            "_other_tenant_func", info.data[text.file_offset : text.file_offset + 32], set()
+        )
+        assert config.workspace is not None
+        other = config.workspace / "copies" / "other-tenant" / "flirt_sigs"
+        other.mkdir(parents=True)
+        (other / "private.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        escape = os.path.relpath(other / "private.pat", sigs)
+        missing = os.path.relpath(config.workspace / "absent" / "x.pat", sigs)
+        files = {escape: {"arch": "x86"}, missing: {"arch": "x86"}}
+        index = {"schema_version": 3, "files": files}
+        (sigs / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        assert [row["name"] for row in reply["candidates"]] == []
+        assert reply["unreadable_signatures"] == []
+
     @pytest.mark.parametrize("include", [False, True])
     def test_identify_library_loads_unstated_architecture_only_on_request(
         self,

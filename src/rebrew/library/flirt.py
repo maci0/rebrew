@@ -709,8 +709,9 @@ def _arch_index(
     not state (:func:`select_signature_files`).  An earlier root's entry wins.  A
     root without an index (a project's ``flirt_sigs/``, a user's own directory)
     has none to read.  Raises :class:`ConfigError` for an index that cannot be
-    read, or whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
-    (a recondb before :data:`RECONDB_INDEX_RELEASE`).
+    read, whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
+    (a recondb before :data:`RECONDB_INDEX_RELEASE`), or that lists a key outside
+    its directory (:func:`_local_signature_path`).
     """
     index: dict[str, str] = {}
     indexed: dict[Path, list[str]] = {}
@@ -723,6 +724,8 @@ def _arch_index(
         if data is None:
             continue
         files = data["files"]
+        for key in files:  # a project's own index must not name a file outside its directory
+            _local_signature_path(base, key)
         indexed[base] = list(files)
         for key, meta in files.items():
             index.setdefault(key, _indexed_arch(meta))
