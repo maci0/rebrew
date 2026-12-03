@@ -460,6 +460,12 @@ def main(
     if submatch:
         if other is None:
             error_exit("--submatch needs --other <VA>", json_mode=json_output)
+        if min_run < 1:
+            # difflib ends every match list with a zero-length block; a run
+            # of 0 instructions would report it and crash on its first item.
+            error_exit(
+                f"--min-run must be at least 1, got {min_run}", json_mode=json_output, kind="usage"
+            )
         other_va = parse_va(other, json_mode=json_output)
         try:
             report = submatch_report(cfg, query_va, other_va, min_run)

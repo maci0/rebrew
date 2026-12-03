@@ -216,6 +216,32 @@ class TestSubmatchCli:
         assert payload["runs"][0]["length"] == 5
         assert payload["runs"][0]["right_va"] == "0x00002005"
 
+    @pytest.mark.parametrize("value", ["0", "-3"])
+    def test_min_run_below_one_is_a_usage_error(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        """A run of zero instructions matches difflib's sentinel block and crashed."""
+        monkeypatch.setattr(
+            similar_mod,
+            "require_config",
+            lambda target=None, json_mode=False: SimpleNamespace(),
+        )
+        result = runner.invoke(
+            rebrew.app.main.app,
+            [
+                "similarity",
+                "function",
+                "0x1000",
+                "--submatch",
+                "--other",
+                "0x2000",
+                "--min-run",
+                value,
+            ],
+        )
+        assert result.exit_code == 2
+        assert "--min-run" in result.output
+
     def test_missing_other_errors(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             similar_mod,

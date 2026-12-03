@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- `rebrew similarity function --submatch --min-run` must be at least 1 (a
+  usage error otherwise). A value of 0 or below crashed with `IndexError` on
+  the zero-length block `difflib` always ends with.
+
 - `rebrew similarity binary` refuses a target with no function inventory, a
   side none of whose functions could be read, and an `--other-target` that
   disassembles with another architecture or mode. Each printed
