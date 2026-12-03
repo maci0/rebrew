@@ -969,3 +969,241 @@ class TestPpcRelocationFields:
             section_va=_PPC_SECTION_VA,
         )
         assert linked == (0x48000101).to_bytes(4, "big")
+
+
+_PPC_BLR = 0x4E800020
+
+
+def _compare_ppc_object(tmp_path: Path, obj: Path, target: int) -> Any:
+    """Compare ``f``, three words with *target* in the middle, against *obj*."""
+    return _compare_ppc_object_words(tmp_path, obj, [_PPC_NOP, target, _PPC_BLR])
+
+
+def _compare_ppc_object_words(tmp_path: Path, obj: Path, words: list[int]) -> Any:
+    """Compare ``f`` in *obj* with the big-endian *words*."""
+    from rebrew.compiler.compile import compile_and_compare
+
+    return compile_and_compare(
+        SimpleNamespace(arch="ppc32", check_known_bindings=False),
+        tmp_path / "f.c",
+        "f",
+        b"".join(word.to_bytes(4, "big") for word in words),
+        "",
+        _precompiled_obj=str(obj),
+        name_to_va=_PPC_NAME_TO_VA,
+        section_va=_PPC_SECTION_VA,
+    )
+
+
+class TestPpcCoffRelocationFields:
+    """``IMAGE_REL_PPC_*`` relocations of a POWERPCBE COFF object mask only their field."""
+
+    def _compare(
+        self, tmp_path: Path, relocs: list[tuple[int, int]], obj_word: int, target: int
+    ) -> Any:
+        from bin_util import make_coff_obj
+
+        code = b"".join(word.to_bytes(4, "big") for word in [_PPC_NOP, obj_word, _PPC_BLR])
+        obj = tmp_path / "f.obj"
+        obj.write_bytes(
+            make_coff_obj(
+                code,
+                relocs=[(4 + at, rtype, "g") for at, rtype in relocs],
+                func_symbol="f",
+                machine=0x01F2,
+            )
+        )
+        return _compare_ppc_object(tmp_path, obj, target)
+
+    @pytest.mark.parametrize(
+        ("rtype", "at", "obj_word", "target", "status"),
+        [
+            (0x06, 0, 0x48000001, 0x480000FD, "RELOC"),  # REL24: bl
+            (0x06, 0, 0x48000001, 0x480000FC, None),  # b, not bl
+            (0x06, 0, 0x48000001, 0x48000103, None),  # bla, not bl
+            (0x03, 0, 0x48000003, 0x48001003, "RELOC"),  # ADDR24: bla
+            (0x03, 0, 0x48000003, 0x48001002, None),  # ba, not bla
+            (0x07, 0, 0x41820000, 0x41820040, "RELOC"),  # REL14: beq
+            (0x07, 0, 0x41820000, 0x40820040, None),  # bne, not beq
+            (0x07, 0, 0x41820000, 0x41A20040, None),  # the hint, with no BRTAKEN flag
+            (0x0207, 0, 0x41820000, 0x41A20040, "RELOC"),  # REL14 | BRTAKEN: the hint too
+            (0x0207, 0, 0x41820000, 0x40A20040, None),
+            (0x05, 0, 0x41820002, 0x41820402, "RELOC"),  # ADDR14
+            (0x05, 0, 0x41820002, 0x41860402, None),  # cr1, not cr0
+            (0x0405, 0, 0x41A20002, 0x41820402, "RELOC"),  # ADDR14 | BRNTAKEN
+            (0x0405, 0, 0x41A20002, 0x40820402, None),
+            (0x09, 0, 0x80620000, 0x80620010, "RELOC"),  # TOCREL14
+            (0x09, 0, 0x80620000, 0x80620011, None),  # the low two bits are not the field
+            # 16-bit immediates, recorded on the instruction or on its low halfword.
+            (0x10, 0, 0x3C600000, 0x3C608040, "RELOC"),  # REFHI: lis r3
+            (0x10, 0, 0x3C600000, 0x3C808040, None),  # lis r4
+            (0x11, 2, 0x38630000, 0x38631234, "RELOC"),  # REFLO: addi r3,r3
+            (0x11, 2, 0x38630000, 0x80631234, None),  # lwz, not addi
+            (0x04, 0, 0x38600000, 0x38601234, "RELOC"),  # ADDR16: li r3
+            (0x04, 2, 0x38600000, 0x38801234, None),  # li r4
+            (0x08, 0, 0x80620000, 0x80621234, "RELOC"),  # TOCREL16
+            (0x08, 0, 0x80620000, 0x90621234, None),
+            (0x0F, 0, 0x386D0000, 0x386D0010, "RELOC"),  # SECREL16
+            (0x0F, 0, 0x386D0000, 0x388D0010, None),
+            (0x13, 2, 0x386D0000, 0x386D0010, "RELOC"),  # SECRELLO
+            (0x13, 2, 0x386D0000, 0x386C0010, None),
+            (0x14, 0, 0x3C6D0000, 0x3C6D0001, "RELOC"),  # SECRELHI
+            (0x14, 0, 0x3C6D0000, 0x3C8D0001, None),
+            (0x15, 2, 0x806D0000, 0x806D8010, "RELOC"),  # GPREL
+            (0x15, 2, 0x806D0000, 0x906D8010, None),
+            (0x10, 1, 0x3C600000, 0x3C608040, None),  # an odd offset has no field
+            # Whole words.
+            (0x02, 0, 0x00000000, 0x80400000, "RELOC"),  # ADDR32 bound to g
+            (0x02, 0, 0x00000000, 0x80400100, None),  # the catalogued h
+            (0x0B, 0, 0x00000000, 0x00001234, "RELOC"),  # SECREL
+            (0x0A, 0, 0x00000000, 0x00401234, "RELOC"),  # ADDR32NB
+            # No patch, or no field model: the bytes compare as they are.
+            (0x00, 0, 0x48000001, 0x480000FD, None),  # ABSOLUTE
+            (0x00, 0, 0x48000001, 0x48000001, "EXACT"),
+            (0x01, 0, 0x00000000, 0x00000004, None),  # ADDR64
+            (0x0C, 0, 0x00000000, 0x00000001, None),  # SECTION
+            (0x16, 0, 0x00000000, 0x00000001, None),  # TOKEN
+        ],
+    )
+    def test_relocation_masks_only_its_field(
+        self, tmp_path: Path, rtype: int, at: int, obj_word: int, target: int, status: str | None
+    ) -> None:
+        result = self._compare(tmp_path, [(at, rtype)], obj_word, target)
+        assert result.matched is (status is not None), result.message
+        if status is not None:
+            assert result.status == status
+
+    @pytest.mark.parametrize("rtype", [0x04, 0x08, 0x0F, 0x10, 0x11, 0x13, 0x14, 0x15])
+    def test_halfword_relocation_leaves_the_next_instruction_compared(
+        self, tmp_path: Path, rtype: int
+    ) -> None:
+        from bin_util import make_coff_obj
+
+        # lwz r3,0(r3), recorded on its halfword, then nop; the target's next is li r3,0.
+        code = b"".join(word.to_bytes(4, "big") for word in [0x80630000, _PPC_NOP, _PPC_BLR])
+        obj = tmp_path / "f.obj"
+        obj.write_bytes(
+            make_coff_obj(code, relocs=[(2, rtype, "g")], func_symbol="f", machine=0x01F2)
+        )
+        result = _compare_ppc_object_words(tmp_path, obj, [0x80630010, 0x38600000, _PPC_BLR])
+        assert not result.matched, result.message
+
+    def test_pair_after_refhi_writes_nothing(self, tmp_path: Path) -> None:
+        relocs = [(0, 0x10), (0, 0x12)]  # REFHI, then its PAIR on the same instruction
+        assert self._compare(tmp_path, relocs, 0x3C600000, 0x3C608040).status == "RELOC"
+        assert not self._compare(tmp_path, relocs, 0x3C600000, 0x3C808040).matched
+
+    def test_round_trip_refuses_a_type_it_cannot_link(self) -> None:
+        from rebrew.compare.coff_reloc import CoffRelocRecord, apply_coff_relocations
+
+        with pytest.raises(NotImplementedError, match="coff-ppc"):
+            apply_coff_relocations(
+                (0x48000001).to_bytes(4, "big"),
+                [CoffRelocRecord(0, 0x06, "callee", "coff-ppc")],
+                _PPC_NAME_TO_VA.get,
+                section_va=_PPC_SECTION_VA,
+            )
+
+
+class TestPpcMachoRelocationFields:
+    """``PPC_RELOC_*`` relocations of a PowerPC Mach-O object mask only their field."""
+
+    _LONG, _PREDICTED, _SHORT = 2, 3, 1  # r_length
+
+    def _compare(
+        self,
+        tmp_path: Path,
+        relocs: list[tuple[int, int, str | int | None, int]],
+        obj_word: int,
+        target: int,
+    ) -> Any:
+        from bin_util import make_macho_ppc_obj
+
+        obj = make_macho_ppc_obj(tmp_path / "f.o", [_PPC_NOP, obj_word, _PPC_BLR], relocs)
+        return _compare_ppc_object(tmp_path, obj, target)
+
+    @pytest.mark.parametrize(
+        ("r_type", "r_length", "obj_word", "target", "status"),
+        [
+            (3, 2, 0x48000001, 0x480000FD, "RELOC"),  # BR24: bl
+            (3, 2, 0x48000001, 0x480000FC, None),  # b, not bl
+            (3, 2, 0x48000001, 0x48000103, None),  # bla, not bl
+            (2, 2, 0x41820000, 0x41820040, "RELOC"),  # BR14: beq
+            (2, 2, 0x41820000, 0x41A20040, None),  # the hint: ld keeps it
+            (2, 2, 0x41820000, 0x40820040, None),  # bne, not beq
+            (2, 3, 0x41820000, 0x41A20040, "RELOC"),  # predicted BR14: ld may flip the hint
+            (2, 3, 0x41820000, 0x40820040, None),
+            (7, 2, 0x80620000, 0x80620010, "RELOC"),  # LO14
+            (7, 2, 0x80620000, 0x80620011, None),
+            # A 4-byte VANILLA is an address, bound to its symbol.
+            (0, 2, 0x00000000, 0x80400000, "RELOC"),
+            (0, 2, 0x00000000, 0x80400100, None),  # the catalogued h
+            (0, 1, 0x00000000, 0x80400000, None),  # a 2-byte VANILLA has no field model
+            (9, 2, 0x00000000, 0x80400000, None),  # PB_LA_PTR
+            (13, 2, 0x48000001, 0x480000FD, None),  # JBSR
+        ],
+    )
+    def test_relocation_masks_only_its_field(
+        self,
+        tmp_path: Path,
+        r_type: int,
+        r_length: int,
+        obj_word: int,
+        target: int,
+        status: str | None,
+    ) -> None:
+        result = self._compare(tmp_path, [(4, r_type, "_g", r_length)], obj_word, target)
+        assert result.matched is (status is not None), result.message
+        if status is not None:
+            assert result.status == status
+
+    @pytest.mark.parametrize(
+        ("r_type", "obj_word", "target", "matches"),
+        [
+            (6, 0x3C600000, 0x3C608040, True),  # HA16: lis r3
+            (6, 0x3C600000, 0x3C808040, False),  # lis r4
+            (4, 0x3C600000, 0x3C608040, True),  # HI16
+            (4, 0x3C600000, 0x3C648040, False),  # addis r3,r4
+            (5, 0x38630000, 0x38631234, True),  # LO16: addi r3,r3
+            (5, 0x38630000, 0x80631234, False),  # lwz, not addi
+        ],
+    )
+    @pytest.mark.parametrize("scattered", [False, True])
+    def test_halfword_and_its_pair(
+        self,
+        tmp_path: Path,
+        r_type: int,
+        obj_word: int,
+        target: int,
+        matches: bool,
+        scattered: bool,
+    ) -> None:
+        """A PAIR's r_address is the other half of the value, never masked as an address.
+
+        Scattered, the same types are the _SECTDIFF forms (HA16 12, HI16 10, LO16 11).
+        """
+        sectdiff = {6: 12, 4: 10, 5: 11}
+        relocs: list[tuple[int, int, str | int | None, int]] = (
+            [(4, sectdiff[r_type], 0x200, 2), (8, 1, 0x100, 2)]
+            if scattered
+            else [(4, r_type, "_g", 2), (8, 1, None, 2)]
+        )
+        result = self._compare(tmp_path, relocs, obj_word, target)
+        assert result.matched is matches, result.message
+        if matches:
+            assert result.reloc_offsets == [4]  # not the PAIR's 8, the blr
+
+    @pytest.mark.parametrize(("r_type", "r_length"), [(8, 2), (15, 2), (14, 2), (8, 1)])
+    def test_sectdiff_words(self, tmp_path: Path, r_type: int, r_length: int) -> None:
+        """SECTDIFF and LOCAL_SECTDIFF write a 4-byte word; LO14_SECTDIFF bits 2-15."""
+        relocs: list[tuple[int, int, str | int | None, int]] = [
+            (4, r_type, 0x200, r_length),
+            (0x100, 1, 0x100, r_length),
+        ]
+        if r_type == 14:
+            assert self._compare(tmp_path, relocs, 0x80620000, 0x80620010).status == "RELOC"
+            assert not self._compare(tmp_path, relocs, 0x80620000, 0x80620011).matched
+        elif r_length == 2:
+            assert self._compare(tmp_path, relocs, 0x00000000, 0x00001234).status == "RELOC"
+        else:
+            assert not self._compare(tmp_path, relocs, 0x00000000, 0x00001234).matched

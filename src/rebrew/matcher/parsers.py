@@ -23,6 +23,12 @@ lazy from rebrew.formats.binary_loader import decode_binary_name
 
 _PADDING_STRIP = bytes(_PADDING_BYTES)
 
+_IMAGE_FILE_MACHINE_POWERPCBE = 0x01F2
+_COFF_RELOC_SIZE = 10  # IMAGE_RELOCATION
+_MACHO_RELOC_SIZE = 8  # relocation_info, scattered_relocation_info
+_MACHO_R_SCATTERED = 0x80000000
+_PPC_RELOC_PAIR = 1
+
 log = logging.getLogger(__name__)
 
 
@@ -53,18 +59,21 @@ def _collect_relocs(
     func_start: int,
     func_end: int,
     section_offset: int | None = None,
+    types: list[int] | None = None,
+    fmt: str = "coff-i386",
 ) -> tuple[dict[int, str], list[CoffRelocRecord]]:
     """Relocations inside a function's byte range, as offsets and as records.
 
     With *section_offset* (the file offset of the function's section), a
     record whose symbol is defined in that section carries ``local_offset``:
-    the symbol's offset from the function start.
+    the symbol's offset from the function start. *types* replaces LIEF's
+    type for each relocation, in order; records carry *fmt*.
 
     One walk builds both views from the same range filter and symbol names.
     """
     offsets: dict[int, str] = {}
     records: list[CoffRelocRecord] = []
-    for reloc in relocations:
+    for index, reloc in enumerate(relocations):
         rva = reloc.address
         if not func_start <= rva < func_end:
             continue
@@ -79,8 +88,9 @@ def _collect_relocs(
         records.append(
             CoffRelocRecord(
                 offset=rva - func_start,
-                type=int(reloc.type) & 0xFFFF,
+                type=int(reloc.type) & 0xFFFF if types is None else types[index],
                 symbol=name,
+                format=fmt,
                 local_offset=local,
             )
         )
@@ -128,8 +138,9 @@ def parse_obj_symbol_and_relocs(
         code, relocs = _parse_elf_symbol_bytes(str(obj_path), symbol, elf=elf, records=records)
         return code, relocs, records
     if fmt == "macho":
-        code, relocs = _parse_macho_symbol_bytes(str(obj_path), symbol)
-        return code, relocs, []
+        macho_records: list[CoffRelocRecord] = []
+        code, relocs = _parse_macho_symbol_bytes(str(obj_path), symbol, macho_records)
+        return code, relocs, macho_records
     if fmt == "omf":
         from rebrew.formats.omf16 import is_omf16, parse_obj_omf16
 
@@ -242,8 +253,39 @@ def _parse_coff(
     code = content[func_start:func_end].rstrip(_PADDING_STRIP)
     if not code:
         return None, None, []
-    reloc_offsets, records = _collect_relocs(section.relocations, func_start, func_end, target_off)
+    relocations = list(section.relocations)
+    types, fmt = None, "coff-i386"
+    if int(coff.header.machine) == _IMAGE_FILE_MACHINE_POWERPCBE:
+        types, fmt = _coff_reloc_types(parse_path, section, relocations), "coff-ppc"
+    reloc_offsets, records = _collect_relocs(
+        relocations, func_start, func_end, target_off, types, fmt
+    )
     return code, reloc_offsets, records
+
+
+def _coff_reloc_types(path: str | Path, section: Any, relocations: list[Any]) -> list[int]:
+    """The raw ``IMAGE_REL_*`` type of each of *section*'s *relocations*, in order.
+
+    LIEF 1.0 reports every ``IMAGE_REL_PPC_*`` type as ``UNKNOWN``, so the types
+    come from the section's relocation table (VirtualAddress, SymbolTableIndex,
+    Type; little-endian).
+    """
+    data = Path(path).read_bytes()
+    start = section.pointerto_relocation
+    if section.has_extended_relocations:
+        start += _COFF_RELOC_SIZE  # the first entry holds the count
+    types = []
+    for index, reloc in enumerate(relocations):
+        try:
+            address, _symbol, rtype = struct.unpack_from(
+                "<IIH", data, start + index * _COFF_RELOC_SIZE
+            )
+        except struct.error as exc:
+            raise ValueError("COFF relocation table is truncated") from exc
+        if address != reloc.address:
+            raise ValueError("COFF relocation table disagrees with its parse")
+        types.append(rtype)
+    return types
 
 
 # ---------------------------------------------------------------------------
@@ -547,9 +589,12 @@ def _list_elf_symbols(obj_path: str) -> list[str]:
 
 
 def _parse_macho_symbol_bytes(
-    obj_path: str, symbol: str
+    obj_path: str, symbol: str, records: list[CoffRelocRecord] | None = None
 ) -> tuple[bytes | None, dict[int, str] | None]:
-    """Extract code bytes + relocation offsets for a symbol from Mach-O .o using LIEF."""
+    """Extract code bytes + relocation offsets for a symbol from Mach-O .o using LIEF.
+
+    A PowerPC object's typed relocations are appended to *records* when given.
+    """
     import lief
 
     fat = lief.MachO.parse(str(obj_path))
@@ -602,8 +647,55 @@ def _parse_macho_symbol_bytes(
     code = content[func_start:func_end].rstrip(_PADDING_STRIP)
     if not code:
         return None, None
+    if binary.header.cpu_type == lief.MachO.Header.CPU_TYPE.POWERPC:
+        reloc_offsets, ppc_records = _macho_ppc_relocs(
+            obj_path, binary, section, func_start, func_end
+        )
+        if records is not None:
+            records.extend(ppc_records)
+        return code, reloc_offsets
     reloc_offsets, _records = _collect_relocs(section.relocations, func_start, func_end)
     return code, reloc_offsets
+
+
+def _macho_ppc_relocs(
+    obj_path: str, binary: Any, section: Any, func_start: int, func_end: int
+) -> tuple[dict[int, str], list[CoffRelocRecord]]:
+    """PowerPC relocations inside a function's range, read from *section*'s table.
+
+    LIEF 1.0 decodes a big-endian entry's bit fields in little-endian order (a
+    non-scattered entry reads as a one-byte VANILLA with no symbol) and offsets
+    each address by the section's file offset, so the entries are decoded here
+    (mach-o/reloc.h). A PAIR holds the other half of a HI16/LO16 expression, not
+    an address, and is skipped.
+    """
+    data = Path(obj_path).read_bytes()
+    symbols = list(binary.symbols)
+    offsets: dict[int, str] = {}
+    records: list[CoffRelocRecord] = []
+    for index in range(section.numberof_relocations):
+        try:
+            first, second = struct.unpack_from(
+                ">II", data, section.relocation_offset + index * _MACHO_RELOC_SIZE
+            )
+        except struct.error as exc:
+            raise ValueError("Mach-O relocation table is truncated") from exc
+        name = ""
+        if first & _MACHO_R_SCATTERED:
+            address, r_type, r_length = first & 0xFFFFFF, first >> 24 & 0xF, first >> 28 & 0x3
+        else:
+            address, r_type, r_length = first, second & 0xF, second >> 5 & 0x3
+            if second >> 4 & 1:  # r_extern: r_symbolnum indexes the symbol table
+                if second >> 8 >= len(symbols):
+                    raise ValueError("Mach-O relocation names no symbol")
+                name = decode_binary_name(symbols[second >> 8].name)
+        if r_type == _PPC_RELOC_PAIR or not func_start <= address < func_end:
+            continue
+        offsets[address - func_start] = name
+        records.append(
+            CoffRelocRecord(address - func_start, r_length << 4 | r_type, name, "macho-ppc")
+        )
+    return offsets, records
 
 
 def _list_macho_symbols(obj_path: str) -> list[str]:

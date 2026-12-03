@@ -42,20 +42,54 @@ _MIPS_LINKED_KINDS = {_R_MIPS_26: "mips26", _R_MIPS_HI16: "mips_hi16", _R_MIPS_L
 # GOT_HI16, GOT_LO16, CALL_HI16, CALL_LO16.
 _MIPS_IMM16_TYPES = frozenset({7, 8, 9, 10, 11, 19, 20, 21, 22, 23, 30, 31})
 
-# Instruction bits each R_PPC_* type writes (SysV PowerPC ABI; EMB_SDA21 from the
-# EABI). Other types have no field model and are never masked.
+# PowerPC record formats: the instruction bits each relocation type writes. A type
+# with no field model here is never masked.
+_PPC_FORMATS = frozenset({"elf-ppc", "coff-ppc", "macho-ppc"})
+_PPC_BRANCH_HINT = 0x00200000  # bit 10, the "y" bit of a conditional branch's BO field
+
+# R_PPC_* (SysV PowerPC ABI; EMB_SDA21 from the EABI).
+_R_PPC_NONE = 0
 _R_PPC_ADDR32 = 1
 _R_PPC_EMB_SDA21 = 109
 _PPC_WORD_FIELDS = {
     **dict.fromkeys((2, 10, 18, 23), 0x03FFFFFC),  # ADDR24, REL24, PLTREL24, LOCAL24PC
     **dict.fromkeys((7, 11), 0x0000FFFC),  # ADDR14, REL14
-    # The BRTAKEN and BRNTAKEN forms of ADDR14 and REL14 also write bit 10, the branch hint.
-    **dict.fromkeys((8, 9, 12, 13), 0x0020FFFC),
+    # The BRTAKEN and BRNTAKEN forms of ADDR14 and REL14 also write the branch hint.
+    **dict.fromkeys((8, 9, 12, 13), 0x0000FFFC | _PPC_BRANCH_HINT),
     _R_PPC_EMB_SDA21: 0x001FFFFF,  # rA and the 16-bit displacement
 }
 # half16 types, whose r_offset addresses the halfword itself: ADDR16, ADDR16_LO,
 # _HI, _HA, GOT16, GOT16_LO, _HI, _HA, SDAREL16.
 _PPC_HALF16_TYPES = frozenset({3, 4, 5, 6, 14, 15, 16, 17, 32})
+
+# IMAGE_REL_PPC_* (winnt.h): the low byte is the type, the high byte flags.
+_COFF_PPC_ADDR32 = 0x0002
+_COFF_PPC_NO_PATCH = frozenset({0x00, 0x12})  # ABSOLUTE; PAIR, which carries REFHI's addend
+_COFF_PPC_BRANCH_HINT_FLAGS = 0x0600  # BRTAKEN, BRNTAKEN: the linker sets the branch hint
+_COFF_PPC_BRANCH14 = frozenset({0x05, 0x07})  # ADDR14, REL14
+_COFF_PPC_WORD_FIELDS = {
+    **dict.fromkeys((0x03, 0x06), 0x03FFFFFC),  # ADDR24, REL24
+    **dict.fromkeys((0x05, 0x07, 0x09), 0x0000FFFC),  # ADDR14, REL14, TOCREL14
+    **dict.fromkeys((0x0A, 0x0B), 0xFFFFFFFF),  # ADDR32NB, SECREL
+}
+# 16-bit immediates, recorded on the instruction or on its low halfword: ADDR16,
+# TOCREL16, SECREL16, REFHI, REFLO, SECRELLO, SECRELHI, GPREL.
+_COFF_PPC_IMM16_TYPES = frozenset({0x04, 0x08, 0x0F, 0x10, 0x11, 0x13, 0x14, 0x15})
+
+# PPC_RELOC_* (mach-o/ppc/reloc.h). A ``macho-ppc`` record's type is
+# ``r_length << 4 | r_type``, as the width of VANILLA, SECTDIFF and BR14 depends on
+# r_length. The fields are those cctools ld (ld/ppc_reloc.c) writes at r_address,
+# the instruction's offset.
+_MACHO_PPC_LONG = 2  # r_length of a 4-byte item
+_MACHO_PPC_VANILLA_LONG = _MACHO_PPC_LONG << 4 | 0
+_MACHO_PPC_BR14 = 2
+_MACHO_PPC_PREDICTED = 3  # r_length of a predicted BR14, whose Y bit ld flips
+_MACHO_PPC_WORD_TYPES = frozenset({8, 15})  # SECTDIFF, LOCAL_SECTDIFF
+_MACHO_PPC_INSTRUCTION_FIELDS = {
+    3: 0x03FFFFFC,  # BR24
+    **dict.fromkeys((4, 5, 6, 10, 11, 12), 0x0000FFFF),  # HI16, LO16, HA16 and _SECTDIFF forms
+    **dict.fromkeys((7, 14), 0x0000FFFC),  # LO14, LO14_SECTDIFF
+}
 
 # A conflicting identity is present but cannot resolve to a native address.
 AMBIGUOUS_VA = -1
@@ -85,6 +119,7 @@ _RELOC_TABLES: dict[str, dict[int, str]] = {
         10: "ppc_rel24",  # R_PPC_REL24 (24-bit word-aligned PC-relative branch)
     },
 }
+_RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 
 # Byte order of the addend slot each table's targets are stored in.  COFF/i386
 # is little-endian; the MIPS and PowerPC ELF objects these tables decode are
@@ -97,6 +132,8 @@ _RELOC_BYTE_ORDER: dict[str, str] = {
     "elf-mips": "big",
     "elf-mipsel": "little",
     "elf-ppc": "big",
+    "coff-ppc": "big",
+    "macho-ppc": "big",
 }
 
 
@@ -115,7 +152,9 @@ class CoffRelocRecord:
     """One relocation entry with its format's type preserved."""
 
     offset: int  # byte offset inside the function's .text slice
-    type: int  # e.g. IMAGE_REL_I386_* (0x06=DIR32, 0x14=REL32), or ELF-MIPS/PPC reloc type
+    # IMAGE_REL_I386_* (0x06=DIR32, 0x14=REL32) or IMAGE_REL_PPC_*, an ELF MIPS or
+    # PowerPC type, or for macho-ppc ``r_length << 4 | r_type``
+    type: int
     symbol: str  # target symbol name (with leading underscore on MSVC)
     format: str = "coff-i386"
     addend: int = 0
@@ -143,25 +182,61 @@ _RELOC_ALIGNMENT = 4
 
 
 def _ppc_field(rec: CoffRelocRecord) -> tuple[int, int] | None:
-    """The offset of the 4-byte word an ``elf-ppc`` record writes and the bits it
-    writes there, or None when the type has no field model."""
-    if rec.type in _PPC_HALF16_TYPES:
-        if rec.offset % 2:
-            return None
-        return rec.offset & ~3, 0xFFFF if rec.offset % 4 else 0xFFFF0000
-    field = _PPC_WORD_FIELDS.get(rec.type)
-    if field is None:
+    """The offset of the 4-byte word a PowerPC record writes and the bits it writes
+    there, or None when the type has no field model."""
+    if rec.format == "elf-ppc":
+        if rec.type in _PPC_HALF16_TYPES:
+            if rec.offset % 2:
+                return None
+            return rec.offset & ~3, 0xFFFF if rec.offset % 4 else 0xFFFF0000
+        field = _PPC_WORD_FIELDS.get(rec.type)
+        # binutils (elf32-ppc.c) reads an EMB_SDA21 instruction at r_offset & ~3:
+        # producers put it on the instruction or on its displacement halfword.
+        if field is not None and rec.type == _R_PPC_EMB_SDA21:
+            return rec.offset & ~3, field
+    elif rec.format == "coff-ppc":
+        kind = rec.type & 0xFF
+        if kind in _COFF_PPC_IMM16_TYPES:
+            return (rec.offset & ~3, 0xFFFF) if rec.offset % 2 == 0 else None
+        field = _COFF_PPC_WORD_FIELDS.get(kind)
+        if (
+            field is not None
+            and kind in _COFF_PPC_BRANCH14
+            and rec.type & _COFF_PPC_BRANCH_HINT_FLAGS
+        ):
+            field |= _PPC_BRANCH_HINT
+    elif rec.format == "macho-ppc":
+        r_length, r_type = rec.type >> 4, rec.type & 0xF
+        if r_type == _MACHO_PPC_BR14:
+            field = 0x0000FFFC | (_PPC_BRANCH_HINT if r_length == _MACHO_PPC_PREDICTED else 0)
+        elif r_type in _MACHO_PPC_WORD_TYPES:
+            field = 0xFFFFFFFF if r_length == _MACHO_PPC_LONG else None
+        else:
+            field = _MACHO_PPC_INSTRUCTION_FIELDS.get(r_type)
+    else:
         return None
-    # binutils (elf32-ppc.c) reads an EMB_SDA21 instruction at r_offset & ~3:
-    # producers put it on the instruction or on its displacement halfword.
-    if rec.type == _R_PPC_EMB_SDA21:
-        return rec.offset & ~3, field
-    return (rec.offset, field) if rec.offset % 4 == 0 else None
+    return (rec.offset, field) if field is not None and rec.offset % 4 == 0 else None
+
+
+def _ppc_abs32(rec: CoffRelocRecord) -> bool:
+    """True for a PowerPC record that stores a whole 32-bit address."""
+    return (rec.format, rec.type) in {
+        ("elf-ppc", _R_PPC_ADDR32),
+        ("coff-ppc", _COFF_PPC_ADDR32),
+        ("macho-ppc", _MACHO_PPC_VANILLA_LONG),
+    }
+
+
+def _ppc_no_patch(rec: CoffRelocRecord) -> bool:
+    """True for a PowerPC record that writes nothing (R_PPC_NONE, ABSOLUTE, PAIR)."""
+    return (rec.format == "elf-ppc" and rec.type == _R_PPC_NONE) or (
+        rec.format == "coff-ppc" and rec.type & 0xFF in _COFF_PPC_NO_PATCH
+    )
 
 
 def _record_slot(rec: CoffRelocRecord) -> int:
     """Offset of the 4-byte window the comparison masks for *rec*."""
-    field = _ppc_field(rec) if rec.format == "elf-ppc" else None
+    field = _ppc_field(rec)
     return rec.offset if field is None else field[0]
 
 
@@ -553,7 +628,8 @@ def apply_coff_relocations(
     :param reloc_table: Which relocation-type table decodes ``coff-i386``
         records; it also fixes the byte order of their addend slots (see
         :func:`reloc_byte_order`). A record of another format decodes by that
-        format's table and byte order.
+        format's table and byte order; a format with no table (``coff-ppc``,
+        ``macho-ppc``) applies nothing and raises.
 
     :raises UnresolvedSymbolError: Symbol not in the catalog.
     :raises NotImplementedError: Unsupported relocation type.
@@ -562,9 +638,10 @@ def apply_coff_relocations(
 
     buf = bytearray(text)
     for idx, r in enumerate(relocs):
-        # A record of an ELF format decodes by its own table.
-        rec_table = reloc_table if r.format == "coff-i386" else r.format
-        table = _RELOC_TABLES.get(rec_table, _RELOC_TABLES["coff-i386"])
+        # A record of another format decodes by its own table, if it has one.
+        coff_i386 = r.format == "coff-i386"
+        rec_table = reloc_table if coff_i386 else r.format
+        table = _RELOC_TABLES.get(rec_table, _RELOC_TABLES["coff-i386"] if coff_i386 else {})
         fmt = _reloc_fmt(rec_table)
         if r.format == "elf-xtensa":
             from rebrew.formats.xtensa import apply_xtensa_relocation
@@ -1034,7 +1111,7 @@ def smart_reloc_compare(
         reloc_table: Which relocation-type table decodes the records'
             ``type`` field: ``"coff-i386"`` (default), ``"elf-mips"``, or
             ``"elf-ppc"``.  Only consulted for typed ``coff-i386`` records; an
-            unknown name falls back to ``coff-i386``. A MIPS or PowerPC ELF
+            unknown name falls back to ``coff-i386``. A MIPS ELF or a PowerPC
             record decodes by its own format. Tolerant comparison may mask a type
             absent from the table. Strict comparison rejects the claim, and
             :func:`apply_coff_relocations` raises for an unsupported type.
@@ -1104,8 +1181,10 @@ def smart_reloc_compare(
             typed_relocs = cast("Sequence[CoffRelocRecord]", coff_relocs)
             table = _RELOC_TABLES.get(reloc_table, _RELOC_TABLES["coff-i386"])
             for idx, rec in enumerate(typed_relocs):
-                ppc = rec.format == "elf-ppc"
-                ppc_field = _ppc_field(rec) if ppc else None
+                ppc = rec.format in _PPC_FORMATS
+                if ppc and _ppc_no_patch(rec):
+                    continue
+                ppc_field = _ppc_field(rec)
                 r = _record_slot(rec)
                 if not _slot_in_prefix(r, min_len):
                     if strict:
@@ -1152,10 +1231,11 @@ def smart_reloc_compare(
                     valid = not strict and not (original ^ actual) & ~0xFFFF
                 elif ppc_field is not None:
                     # Nothing binds the field: mask it only when every other bit agrees.
-                    original = struct.unpack_from(">I", obj_bytes, r)[0]
-                    actual = struct.unpack_from(">I", target_bytes, r)[0]
+                    fmt = _reloc_fmt(rec.format)
+                    original = struct.unpack_from(fmt, obj_bytes, r)[0]
+                    actual = struct.unpack_from(fmt, target_bytes, r)[0]
                     valid = not strict and not (original ^ actual) & ~ppc_field[1]
-                elif ppc and rec.type != _R_PPC_ADDR32:
+                elif ppc and not _ppc_abs32(rec):
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
@@ -1258,7 +1338,7 @@ def smart_reloc_compare(
         else (
             (_record_slot(r), r.symbol)
             for r in coff_relocs or []
-            if isinstance(r, CoffRelocRecord) and r.type
+            if isinstance(r, CoffRelocRecord) and r.type and not _ppc_no_patch(r)
         )
     )
     ambiguous_offsets = {

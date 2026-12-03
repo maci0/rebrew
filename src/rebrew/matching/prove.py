@@ -1670,7 +1670,7 @@ def _resolve_watched_dir32(
     from rebrew.source.rename_ops import c_name_from_symbol
 
     for rec in records:
-        if rec.type != 0x06:  # IMAGE_REL_I386_DIR32
+        if rec.format != "coff-i386" or rec.type != 0x06:  # IMAGE_REL_I386_DIR32
             continue
         # Exact spelling first. ``hook@@12`` is ``hook``. One leading ``_``
         # left that relocation unwatched. ``__foo`` is ``_foo``, not ``foo``.

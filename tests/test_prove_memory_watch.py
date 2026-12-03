@@ -17,6 +17,7 @@ lazy from pathlib import Path
 import pytest
 
 import rebrew.matching.prove as prove_mod
+from rebrew.compare.coff_reloc import CoffRelocRecord
 
 has_claripy = importlib.util.find_spec("angr") is not None
 
@@ -149,8 +150,10 @@ class TestResolveWatchedDir32:
 
         def fake_relocs(_path: str | Path, _symbol: str) -> list[Any]:
             return [
-                SimpleNamespace(offset=10, type=0x06, symbol="_g_data"),  # DIR32
-                SimpleNamespace(offset=14, type=0x14, symbol="_g_call"),  # REL32
+                CoffRelocRecord(offset=10, type=0x06, symbol="_g_data"),  # DIR32
+                CoffRelocRecord(offset=14, type=0x14, symbol="_g_call"),  # REL32
+                # IMAGE_REL_PPC_REL24 shares DIR32's number
+                CoffRelocRecord(offset=18, type=0x06, symbol="_g_data", format="coff-ppc"),
             ]
 
         monkeypatch.setattr(prove_mod, "parse_obj_relocs_full", fake_relocs)
@@ -197,10 +200,10 @@ class TestResolveWatchedDir32:
 
         def fake_relocs(_path: str | Path, _symbol: str) -> list[Any]:
             return [
-                SimpleNamespace(offset=10, type=0x06, symbol="hook@@12"),
-                SimpleNamespace(offset=14, type=0x06, symbol="@keeps@4"),
-                SimpleNamespace(offset=18, type=0x06, symbol="__foo"),
-                SimpleNamespace(offset=22, type=0x06, symbol="_bar"),
+                CoffRelocRecord(offset=10, type=0x06, symbol="hook@@12"),
+                CoffRelocRecord(offset=14, type=0x06, symbol="@keeps@4"),
+                CoffRelocRecord(offset=18, type=0x06, symbol="__foo"),
+                CoffRelocRecord(offset=22, type=0x06, symbol="_bar"),
             ]
 
         monkeypatch.setattr(prove_mod, "parse_obj_relocs_full", fake_relocs)

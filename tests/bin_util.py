@@ -228,6 +228,7 @@ def make_coff_obj(
     section_symbols: list[tuple[str, int]] | None = None,
     extra_funcs: list[tuple[str, int]] | None = None,
     label_relocs: list[tuple[int, int, int]] | None = None,
+    machine: int = 0x014C,
 ) -> bytes:
     """Build a minimal valid COFF .obj blob in memory.
 
@@ -250,6 +251,8 @@ def make_coff_obj(
             each adds a STATIC ``$L<n>`` label at *label_value* in the section
             (an MSVC jump-table label) as the relocation's target, after
             every other symbol.
+        machine: The file header's machine (default IMAGE_FILE_MACHINE_I386;
+            0x01F2 is POWERPCBE, whose section data is big-endian code).
 
     The returned blob has one section; symbol 0 is *func_symbol* (EXTERNAL,
     section 1, value *func_value*); each reloc target is an additional
@@ -291,7 +294,7 @@ def make_coff_obj(
     first_label = 1 + len(relocs) + len(section_symbols) + len(extra_funcs)
     file_hdr = struct.pack(
         "<HHIIIHH",
-        0x014C,  # Machine: IMAGE_FILE_MACHINE_I386
+        machine,
         1,  # NumberOfSections
         0,  # TimeDateStamp
         off_symtab,  # PointerToSymbolTable
@@ -381,6 +384,64 @@ def make_ppc_obj(path: Path, words: list[int], relocs: list[tuple[int, int, str]
     ident = b"\x7fELF\x01\x02\x01" + bytes(9)
     elf_header = ident + struct.pack(">HHIIIIIHHHHHH", 1, 20, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 6, 5)
     path.write_bytes(elf_header + b"".join(body) + b"".join(headers))
+    return path
+
+
+def make_macho_ppc_obj(
+    path: Path, words: list[int], relocs: list[tuple[int, int, str | int | None, int]]
+) -> Path:
+    """Write a big-endian CPU_TYPE_POWERPC Mach-O object whose global ``_f`` is *words*.
+
+    *relocs* are ``(r_address, r_type, target, r_length)`` entries of ``__text``, in
+    order: a ``str`` target is an undefined external symbol, an ``int`` makes a
+    scattered entry with that ``r_value``, ``None`` a local entry against no
+    symbol (``R_ABS``, as a ``PPC_RELOC_PAIR`` carries).
+    """
+    text = b"".join(word.to_bytes(4, "big") for word in words)
+    names = list(
+        dict.fromkeys(target for *_rest, target, _length in relocs if isinstance(target, str))
+    )
+    strtab = b"\x00_f\x00" + b"".join(name.encode() + b"\x00" for name in names)
+    symtab = struct.pack(">IBBhI", 1, 0x0F, 1, 0, 0)  # _f: N_SECT | N_EXT in section 1
+    symtab += b"".join(
+        struct.pack(">IBBhI", strtab.index(name.encode() + b"\x00"), 0x01, 0, 0, 0)
+        for name in names
+    )
+    entries = b""
+    for address, rtype, target, length in relocs:
+        if isinstance(target, int):
+            first = 0x80000000 | length << 28 | rtype << 24 | address
+            entries += struct.pack(">II", first, target)
+        else:
+            symbolnum, extern = (names.index(target) + 1, 1) if target is not None else (0, 0)
+            entries += struct.pack(
+                ">iI", address, symbolnum << 8 | length << 5 | extern << 4 | rtype
+            )
+    commands_size = 56 + 68 + 24
+    text_off = 28 + commands_size
+    reloc_off = text_off + len(text)
+    sym_off = reloc_off + len(entries)
+    str_off = sym_off + len(symtab)
+    segment = struct.pack(
+        ">II16sIIIIIIII", 1, 56 + 68, b"", 0, len(text), text_off, len(text), 7, 7, 1, 0
+    )
+    section = struct.pack(
+        ">16s16sIIIIIIIII",
+        b"__text",
+        b"__TEXT",
+        0,
+        len(text),
+        text_off,
+        2,
+        reloc_off,
+        len(relocs),
+        0x80000400,  # S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+        0,
+        0,
+    )
+    symtab_cmd = struct.pack(">IIIIII", 2, 24, sym_off, 1 + len(names), str_off, len(strtab))
+    header = struct.pack(">IIIIIII", 0xFEEDFACE, 18, 0, 1, 2, commands_size, 0)
+    path.write_bytes(header + segment + section + symtab_cmd + text + entries + symtab + strtab)
     return path
 
 
