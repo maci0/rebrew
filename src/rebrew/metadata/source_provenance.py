@@ -1,5 +1,6 @@
 """Target-scoped original-assembly evidence for source definitions without VAs."""
 
+import contextlib
 import threading
 lazy import hashlib
 lazy import os
@@ -349,52 +350,69 @@ def rename_source_provenance(
             metadata_store(path).write(store, "function metadata")
 
 
-def move_source_provenance(directory: Path, moves: Sequence[tuple[Path, Path]]) -> None:
-    """Follow complete file moves in one locked write."""
-    _move_source_provenance(directory, moves)
+def move_source_provenance(
+    directory: Path, moves: Sequence[tuple[Path, Path]], *, dry_run: bool = False
+) -> None:
+    """Follow complete file moves in one locked write; see :func:`_move_source_provenance`."""
+    _move_source_provenance(directory, moves, dry_run=dry_run)
 
 
 def move_definition_provenance(
-    directory: Path, moves: Sequence[tuple[Path, Path, str, str]]
+    directory: Path, moves: Sequence[tuple[Path, Path, str, str]], *, dry_run: bool = False
 ) -> None:
     """Follow definition moves selected by old path, new path, symbol and module."""
-    _move_source_provenance(directory, moves)
+    _move_source_provenance(directory, moves, dry_run=dry_run)
 
 
 def _move_source_provenance(
     directory: Path,
     moves: Sequence[tuple[Path, Path] | tuple[Path, Path, str, str]],
+    *,
+    dry_run: bool = False,
 ) -> None:
     """Follow several byte-preserving source moves, in order, in one locked write.
 
     A path pair moves all records at that path. Adding a symbol and module
-    selects only the evidence for that definition and target. An out-of-tree
-    move or a conflicting destination leaves the affected records where they are.
+    selects only the evidence for that definition and target. All or nothing:
+    a move whose records would stay behind (the destination already holds
+    evidence, or lies outside *directory*) raises :class:`ValueError` naming
+    it, and nothing is written.  *dry_run* runs the same checks and writes
+    nothing, so a caller can refuse before its own writes.
     """
     directory = directory.resolve()
     path = directory / SOURCE_PROVENANCE_FILENAME
     if not moves or not metadata_store(path).exists():
         return
-    relative: list[tuple[str, str, tuple[str, str] | None]] = []
+    relative: list[tuple[str, str | None, tuple[str, str] | None]] = []
     for move in moves:
         old_path, new_path = move[0].resolve(), move[1].resolve()
-        if old_path.is_relative_to(directory) and new_path.is_relative_to(directory):
-            relative.append(
-                (
-                    old_path.relative_to(directory).as_posix(),
-                    new_path.relative_to(directory).as_posix(),
-                    (move[2], preset_module_key(move[3])) if len(move) == 4 else None,
-                )
+        if not old_path.is_relative_to(directory):
+            continue  # no record can be filed under it
+        relative.append(
+            (
+                old_path.relative_to(directory).as_posix(),
+                new_path.relative_to(directory).as_posix()
+                if new_path.is_relative_to(directory)
+                else None,
+                (move[2], preset_module_key(move[3])) if len(move) == 4 else None,
             )
-    with metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME):
+        )
+    # A dry run is a check: the real move re-checks under the lock and raises.
+    lock = (
+        contextlib.nullcontext()
+        if dry_run
+        else metadata_write_lock(directory, SOURCE_PROVENANCE_FILENAME)
+    )
+    with lock:
         definition_paths, file_paths = _source_paths(path, metadata_format(path))
         # A later move can start where an earlier one ended.
-        reached = definition_paths | file_paths | {new_rel for _, new_rel, _ in relative}
+        reached = definition_paths | file_paths | {new for _, new, _ in relative if new}
         if not any(old_rel in reached for old_rel, _, _ in relative):
             return
         store = load_metadata_for_write(path, "function metadata", known_fields=_FUNCTION_FIELDS)
         doc = store.setdefault("source", {"definitions": {}, "files": {}})
         files, definitions = doc["files"], doc["definitions"]
+        refused: list[str] = []
         changed = False
         for old_rel, new_rel, selected in relative:
             if old_rel == new_rel:
@@ -405,8 +423,12 @@ def _move_source_provenance(
                 old_modules = old_symbols.get(symbol, {})
                 if module not in old_modules:
                     continue
+                if new_rel is None:
+                    refused.append(f"{old_rel}: {symbol} ({module}) would leave the metadata tree")
+                    continue
                 new_modules = definitions.setdefault(new_rel, {}).setdefault(symbol, {})
                 if module in new_modules:
+                    refused.append(f"{new_rel} already holds evidence for {symbol} ({module})")
                     continue
                 new_modules[module] = old_modules.pop(module)
                 if not old_modules:
@@ -415,9 +437,15 @@ def _move_source_provenance(
                     del definitions[old_rel]
                 changed = True
                 continue
-            if old_rel in files and new_rel in files:
+            if old_rel not in files and old_rel not in definitions:
                 continue
-            if old_rel in definitions and new_rel in definitions:
+            if new_rel is None:
+                refused.append(f"{old_rel}: its evidence would leave the metadata tree")
+                continue
+            if (old_rel in files and new_rel in files) or (
+                old_rel in definitions and new_rel in definitions
+            ):
+                refused.append(f"{new_rel} already holds evidence moved from {old_rel}")
                 continue
             if old_rel in files:
                 files[new_rel] = files.pop(old_rel)
@@ -425,7 +453,9 @@ def _move_source_provenance(
             if old_rel in definitions:
                 definitions[new_rel] = definitions.pop(old_rel)
                 changed = True
-        if changed:
+        if refused:
+            raise ValueError("source evidence cannot follow: " + "; ".join(refused))
+        if changed and not dry_run:
             metadata_store(path).write(store, "function metadata")
 
 

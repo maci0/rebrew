@@ -2100,6 +2100,8 @@ Set a function row's `file` to PATH after a definition moved by hand between mul
 
 `--from OLD --to NEW` follows a renamed or moved file (`git mv`): every function row and data row, in every module, whose stored `file` equals OLD after slash and Unicode normalization moves to NEW. OLD may already be gone. NEW must exist and define every moved function by name; data rows need only NEW to exist. Nothing is written unless every row passes. Each store takes one locked write, functions first; a failed data write leaves the function rows moved, and re-running the same command moves the rest. A path no row names is an error. `--json` prints `rows` (function rows) and `data` (data rows), each with `module`, `va`, `name`, `old_file`, `file`.
 
+Documented original-assembly evidence follows each move. A move it cannot follow (the new path already holds evidence for that definition, or lies outside the metadata directory) refuses the run before any row is written, naming the path; `--dry-run` reports the same refusal.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SPECS` | str… | none | Function VA and its new file; :NAME binds the row to that definition |

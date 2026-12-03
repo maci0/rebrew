@@ -200,6 +200,7 @@ def rehome_functions(cfg: Any, specs: list[str], *, dry_run: bool = False) -> li
         for r in rows
     ]
     _check_definition_ownership(cfg, updates)
+    _follow_assembly_evidence(cfg, definitions=evidence_moves, dry_run=True)
     if not dry_run:
         record_function_rows(metadata_dir, updates, overwrite_name=True, updated_by="rehome")
         _follow_assembly_evidence(cfg, definitions=evidence_moves)
@@ -264,6 +265,7 @@ def retarget_file(
         for row in function_rows
     ]
     _check_definition_ownership(cfg, updates)
+    _follow_assembly_evidence(cfg, [(old_path, new_path)], dry_run=True)
     if not dry_run:
         record_function_rows(cfg.metadata_dir, updates, updated_by="rehome")
         set_data_fields_batch(
@@ -282,24 +284,23 @@ def _follow_assembly_evidence(
     files: Sequence[tuple[Path, Path]] = (),
     *,
     definitions: Sequence[tuple[Path, Path, str, str]] = (),
+    dry_run: bool = False,
 ) -> None:
     """Keep documented original-assembly records filed under the live paths.
 
     Assembly provenance is keyed by source path, so a moved file would lose its
     reviewed evidence and fall back to "whole-function asm is not allowed".
-    Every move goes into one locked write, in order.
+    Every move goes into one locked write, in order.  A move the evidence
+    cannot follow, or an invalid store, raises :class:`ValueError`; callers
+    run it with *dry_run* first, before writing any row.
     """
     from rebrew.metadata.source_provenance import move_definition_provenance, move_source_provenance
 
     directory = cfg.metadata_dir.resolve()
-    try:
-        if definitions:
-            move_definition_provenance(directory, definitions)
-        elif files:
-            move_source_provenance(directory, files)
-    except ValueError:
-        # An invalid store refuses every move.
-        return
+    if definitions:
+        move_definition_provenance(directory, definitions, dry_run=dry_run)
+    elif files:
+        move_source_provenance(directory, files, dry_run=dry_run)
 
 
 @app.callback(invoke_without_command=True)

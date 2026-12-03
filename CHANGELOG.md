@@ -12,6 +12,15 @@
 
 ### Fixed
 
+- `rebrew source rehome` refuses, before writing any row, a move whose
+  documented original-assembly evidence cannot follow (the new path already
+  holds evidence for that definition, or lies outside the metadata
+  directory), naming the path. It moved the rows and dropped the evidence
+  move silently, so the next verify of the moved function fell back to
+  "whole-function asm is not allowed". `move_source_provenance` and
+  `move_definition_provenance` are all or nothing: a refused move raises
+  `ValueError` and writes none of the batch; both take `dry_run`.
+
 - A relative `targets.<name>.binsync_state_dir` is under the project root for
   `rebrew sync` and `rebrew doctor`, as `rebrew metadata backup` reads it.
   Run from a subdirectory, `rebrew sync push` exported into (and created)

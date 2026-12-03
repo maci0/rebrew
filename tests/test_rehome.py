@@ -76,6 +76,33 @@ def test_positional_rehome_moves_only_selected_assembly_evidence(
     } == before
 
 
+def test_rehome_refuses_before_writing_when_evidence_cannot_follow(tmp_path: Path) -> None:
+    """A row is not moved away from evidence that would stay filed under the old path."""
+    from rebrew.metadata.source_provenance import document_assembly, load_source_provenance
+
+    cfg = _cfg(tmp_path)
+    old = tmp_path / "src/a.c"
+    new = tmp_path / "src/b.c"
+    old.write_text("int f(void) { return 1; }\n")
+    document_assembly(tmp_path, old, "f", "SERVER", "Reviewed assembly")
+    new.write_text("int f(void) { return 2; }\n")
+    document_assembly(tmp_path, new, "f", "SERVER", "Reviewed assembly")
+    meta = tmp_path / "rebrew-functions.toml"
+    rows_before = tomllib.loads(meta.read_text(encoding="utf-8"))["SERVER.0x1000"]["file"]
+    evidence_before = sorted(
+        (r.file, r.symbol, r.module, r.source_hash) for r in load_source_provenance(tmp_path)
+    )
+    with pytest.raises(ValueError, match="src/b.c"):
+        rehome_functions(cfg, ["0x1000=src/b.c"])
+    assert tomllib.loads(meta.read_text(encoding="utf-8"))["SERVER.0x1000"]["file"] == rows_before
+    assert (
+        sorted(
+            (r.file, r.symbol, r.module, r.source_hash) for r in load_source_provenance(tmp_path)
+        )
+        == evidence_before
+    )
+
+
 def test_rejects_file_without_definition(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     (tmp_path / "src" / "c.c").write_text(

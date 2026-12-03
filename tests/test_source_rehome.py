@@ -93,23 +93,36 @@ def _documented(root: Path, backend: str) -> None:
 
 
 @pytest.mark.parametrize("backend", ["toml", "sqlite"])
+def test_a_refused_move_writes_none_of_the_batch(tmp_path: Path, backend: str) -> None:
+    """All or nothing: rehome must not report a row moved whose evidence stayed behind."""
+    root = tmp_path / "together"
+    root.mkdir()
+    _documented(root, backend)
+    before = metadata_store(root / "rebrew-functions.toml").snapshot()
+    # b.c onto c.c is refused: c.c holds records.
+    names = [("a.c", "a2.c"), ("b.c", "c.c"), ("x.c", "y.c")]
+    with pytest.raises(ValueError, match=r"c\.c already holds evidence moved from b\.c"):
+        move_source_provenance(root, [(root / old, root / new) for old, new in names])
+    assert metadata_store(root / "rebrew-functions.toml").snapshot() == before
+    move_source_provenance(root, [(root / "a.c", root / "a2.c")], dry_run=True)
+    assert metadata_store(root / "rebrew-functions.toml").snapshot() == before
+
+
+@pytest.mark.parametrize("backend", ["toml", "sqlite"])
 def test_several_moves_follow_like_one_move_at_a_time(
     tmp_path: Path, backend: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One locked write; a refused move in the middle leaves the others applied."""
+    """One locked write gives the result of the same moves made one at a time."""
     from rebrew.metadata import source_provenance
 
     separate, together = tmp_path / "separate", tmp_path / "together"
     for root in (separate, together):
         root.mkdir()
         _documented(root, backend)
-    # a.c moves twice; b.c onto c.c is refused (c.c holds records); x.c has none.
-    names = [("a.c", "a2.c"), ("b.c", "c.c"), ("a2.c", "a3.c"), ("x.c", "y.c")]
+    # a.c moves twice; x.c has none.
+    names = [("a.c", "a2.c"), ("a2.c", "a3.c"), ("x.c", "y.c")]
     for old, new in names:
-        try:
-            rename_source_provenance(separate, {}, move=(separate / old, separate / new))
-        except ValueError:
-            continue
+        rename_source_provenance(separate, {}, move=(separate / old, separate / new))
     real = source_provenance.metadata_write_lock
     locks: list[str] = []
 
