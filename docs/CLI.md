@@ -4468,6 +4468,9 @@ checkout that recorded the evidence, then commit the store.
 `rebrew types apply [OPTIONS] TARGET_IDENT`
 
 Rewrite one parameter's type in project C source (recovered types reach the compiler).
+The function is the one the argument names: a C name or decorated symbol
+(`_foo@8`) its definition, a VA the function bound at it, a file path its only
+function. A file path to a file with several functions is refused, naming them.
 
 
 ```bash

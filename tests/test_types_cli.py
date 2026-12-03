@@ -6,7 +6,7 @@ lazy from pathlib import Path
 import pytest
 from cli_json import cli_payload
 
-from rebrew.c_syntax.types_cli import _first_function_name, collect_evidence
+from rebrew.c_syntax.types_cli import collect_evidence
 
 
 class TestCollectEvidence:
@@ -22,19 +22,6 @@ class TestCollectEvidence:
 
     def test_empty_dir_input(self) -> None:
         assert collect_evidence([]) == {}
-
-
-class TestFirstFunctionName:
-    def test_returns_first_definition(self) -> None:
-        assert (
-            _first_function_name(
-                "int __cdecl foo(void) { return 0; }\nint __cdecl bar(void) { return 1; }"
-            )
-            == "foo"
-        )
-
-    def test_no_function_returns_empty(self) -> None:
-        assert _first_function_name("int x;\n") == ""
 
 
 class TestApplyType:
@@ -59,6 +46,53 @@ class TestApplyType:
 
         monkeypatch.chdir(tmp_path)
         return CliRunner().invoke(app, ["types", "apply", *args])
+
+    def _two_function_project(self, tmp_path: Path) -> Path:
+        from source_util import write_source
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "A"\n'
+            '[targets.A]\nbinary = "a.exe"\nreversed_dir = "src"\nmodule = "GAME"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "src").mkdir()
+        f = tmp_path / "src" / "pair.c"
+        write_source(
+            f,
+            "/* ADDRESS: GAME 0x401000 */\nint first(int a, int b) { return a; }\n\n"
+            "/* ADDRESS: GAME 0x401020 */\nint second(int a, int b) { return b; }\n",
+            encoding="utf-8",
+            metadata_fields={
+                "GAME.0x401000": {"kind": "FUNCTION"},
+                "GAME.0x401020": {"kind": "FUNCTION"},
+            },
+        )
+        return f
+
+    def test_a_va_selects_the_function_at_that_va(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        f = self._two_function_project(tmp_path)
+        result = self._invoke(
+            tmp_path, monkeypatch, "0x401020", "--param", "1", "--type", "PlayerInfo *", "--json"
+        )
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["function"] == "second"
+        text = f.read_text(encoding="utf-8")
+        assert "int first(int a, int b)" in text
+        assert "int second(int a, PlayerInfo *b)" in text
+
+    def test_a_file_with_several_functions_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        f = self._two_function_project(tmp_path)
+        before = f.read_text(encoding="utf-8")
+        result = self._invoke(
+            tmp_path, monkeypatch, str(f), "--param", "1", "--type", "PlayerInfo *", "--json"
+        )
+        assert result.exit_code != 0
+        assert "first, second" in " ".join(result.output.split())
+        assert f.read_text(encoding="utf-8") == before
 
     def test_json_still_writes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 

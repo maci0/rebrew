@@ -263,12 +263,16 @@ def apply_type(
     from rebrew.c_syntax.parser import iter_function_name_and_proto
     from rebrew.utils import atomic_write_text
 
-    matches = [name for name, _proto in iter_function_name_and_proto(text) if name == target_ident]
-    func_name = matches[0] if matches else ""
-    if not func_name:
-        func_name = _first_function_name(text)
-    if not func_name:
+    names = [name for name, _proto in iter_function_name_and_proto(text)]
+    if not names:
         error_exit(f"No function definition in {source_path.name}", json_mode=json_output)
+    func_name = _named_function(cfg, source_path, target_ident, names)
+    if not func_name:
+        error_exit(
+            f"Cannot tell which function of {source_path.name} {target_ident!r} names "
+            f"({', '.join(names)}); pass the function's name or VA",
+            json_mode=json_output,
+        )
     rewritten = rewrite_param_type(text, func_name, param, type_name)
     if rewritten is None:
         error_exit(
@@ -300,11 +304,36 @@ def apply_type(
         console.print(f"[green]Rewrote:[/green] {where} → {type_name}")
 
 
-def _first_function_name(text: str) -> str:
-    from rebrew.c_syntax.parser import iter_function_name_and_proto
+def _named_function(cfg: Any, source_path: Path, target_ident: str, names: list[str]) -> str:
+    """The function of *names* that *target_ident* names, or ``""`` when it names none.
 
-    names = [name for name, _proto in iter_function_name_and_proto(text)]
-    return names[0] if names else ""
+    A C name or a decorated symbol (``_foo@8``) names its function, a VA the
+    function bound at it, and a file path its only function.
+    """
+    from rebrew.config import target_module
+    from rebrew.metadata.bindings import read_source_bindings
+    from rebrew.source.rename_ops import c_name_from_symbol
+
+    for candidate in (target_ident, c_name_from_symbol(target_ident)):
+        if candidate in names:
+            return candidate
+    if target_ident.strip().lower().startswith("0x"):
+        try:
+            va = int(target_ident, 16)
+        except ValueError:
+            return ""
+        bound = [
+            binding.name
+            for binding in read_source_bindings(
+                source_path,
+                target_module(cfg),
+                metadata_dir=cfg.metadata_dir,
+                project_root=cfg.root,
+            )
+            if binding.va == va and binding.name in names
+        ]
+        return bound[0] if len(bound) == 1 else ""
+    return names[0] if len(names) == 1 else ""
 
 
 @app.command(
