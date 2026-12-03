@@ -629,6 +629,9 @@ def main(
             res = promote_to_shared(cfg_src, src_file, dry_run=dry_run)
             res.update({"dst_va": f"0x{dst_va:08x}", "src_va": f"0x{src_va:08x}", "score": score})
             results.append(res)
+            # A promotion spends the --limit budget like an import does.
+            if not res["action"].startswith("skipped"):
+                non_skipped += 1
             continue
         if shared and getattr(cfg_src, "shared_dir", None) is not None:
             # The shared tree only works when the file lives under the shared

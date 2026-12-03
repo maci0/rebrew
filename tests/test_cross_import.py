@@ -1355,6 +1355,46 @@ class TestCLI:
         assert result.exit_code == 0, result.output
         assert calls == []
 
+    def test_promotions_count_against_the_limit(self, tmp_path: Path, monkeypatch) -> None:
+        """--promote --limit 1 moves one source file, not every matched one."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app as umbrella
+
+        self._project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va=None: {A_F1: F1, A_F2: F2}
+        )
+        _patch_matching(
+            monkeypatch,
+            "unmatched_dest_bytes",
+            lambda cfg, only_va=None: {B_F1: F1, B_F2: F2},
+        )
+        monkeypatch.setattr(
+            "rebrew.cross_import.cross_match",
+            lambda d, s, **k: {B_F1: (A_F1, 100.0), B_F2: (A_F2, 100.0)},
+        )
+        _patch_matching(monkeypatch, "registry", lambda cfg: {})
+        _patch_matching(
+            monkeypatch,
+            "annotations_by_va",
+            lambda cfg: {A_F1: ("EXACT", "f1.c"), A_F2: ("EXACT", "f2.c")},
+        )
+        promoted: list[str] = []
+
+        def _fake_promote(cfg: Any, src_file: str, *, dry_run: bool) -> dict[str, Any]:
+            promoted.append(src_file)
+            return {"action": "promoted", "message": ""}
+
+        monkeypatch.setattr("rebrew.cross_import.promote_to_shared", _fake_promote)
+        result = CliRunner().invoke(
+            umbrella,
+            ["source", "import-related", "--from", "SRC", "--json", "--promote", "--limit", "1"],
+        )
+        assert result.exit_code == 0, result.output
+        assert len(promoted) == 1
+
     def test_sizeless_refusal_row(self, tmp_path: Path, monkeypatch) -> None:
         """A sizeless dest VA the disassembler cannot size gets the
         'sizeless, use --va' row instead of vanishing silently."""

@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew source import-related --promote --limit N` promotes at most N
+  source files. Promotions did not count against the limit, so it moved the
+  source of every matched function into the shared tree.
+
 - A retained manifest or file set naming both a file and a path below it
   (`a` and `a/b`) answers 400 `invalid-request` naming both. Staging failed
   with "File exists", answered 500 `engine-error`, so the caller's malformed
