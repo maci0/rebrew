@@ -5915,7 +5915,8 @@ state directory is fast-forwarded and imported from its working tree.
 `rebrew binsync summary [OPTIONS] STATE_DIR`
 
 Preview push and pull. In a BinSync repo, the preview uses temporary
-worktrees and may initialize a peer baseline. See [BinSync preview behavior](BINSYNC_INTEGRATION.md).
+worktrees and may initialize a peer baseline, so `rebrew schema` classifies it
+as writing (`non_idempotent`), not `read_only`. See [BinSync preview behavior](BINSYNC_INTEGRATION.md).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
