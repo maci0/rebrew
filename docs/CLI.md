@@ -1116,7 +1116,9 @@ On success, updates the eligible function's `STATUS` to `PROVEN`. On failure (ti
 
 **Memory side effects**: By default only return registers (EAX, optionally EDX) are compared. Functions that write to globals or output-pointer arguments can therefore pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
 
-`--start-offset` and `--end-offset` slice one function. A non-zero offset
+`--start-offset` and `--end-offset` slice one function. A slice that proves
+equivalent is reported (`slice`, `action: "none"`) and writes no STATUS:
+PROVEN is the whole function's equivalence. A non-zero offset
 combined with `--all` exits 2. A zero offset is the full function and is
 accepted with `--all`. `--ceiling` and `--max-delta` require `--all` and
 exclude each other. Either flag without `--all`, or both flags together,

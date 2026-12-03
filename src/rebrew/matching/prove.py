@@ -1557,10 +1557,16 @@ def main(
     }
     if edx_auto_detected:
         result["auto_detected"] = True
-    if start_offset or end_offset:
+    sliced = bool(start_offset or end_offset)
+    if sliced:
         result["slice"] = {"start": start_offset, "end": end_offset}
 
-    if proven and not dry_run:
+    if proven and sliced:
+        # PROVEN is the whole function's equivalence (docs/MATCH_TYPES.md);
+        # a slice that agrees is reported, not recorded.
+        result["action"] = "none"
+        result["new_status"] = ann.status
+    elif proven and not dry_run:
         from rebrew.metadata.functions import update_source_status
 
         # Keep the blocker: PROVEN is not a byte match, and the next
@@ -1592,7 +1598,11 @@ def main(
         json_print(result)
     elif proven:
         console.print(f"[green bold]PROVEN:[/green bold] {untrusted_ident(message)}")
-        if dry_run:
+        if sliced:
+            console.print(
+                "[dim]STATUS unchanged: a slice proof does not prove the whole function[/dim]"
+            )
+        elif dry_run:
             console.print("[dim]--dry-run: STATUS not updated[/dim]")
         else:
             console.print(f"[green]STATUS updated: {untrusted_ident(ann.status)} → PROVEN[/green]")

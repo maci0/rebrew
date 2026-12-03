@@ -1311,6 +1311,74 @@ def _watch_va_run(
     return CliRunner().invoke(pm.app, [*args, str(f)]), watched, reached
 
 
+class TestSliceProofLeavesStatus:
+    def test_equivalent_slice_is_reported_not_recorded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """PROVEN is the whole function's equivalence; a slice proof does not earn it."""
+        import json
+
+        from typer.testing import CliRunner
+
+        import rebrew.matching.prove as pm
+        from rebrew.metadata.functions import get_entry
+
+        src = tmp_path / "src"
+        src.mkdir()
+        f = src / "foo.c"
+        write_source(
+            f,
+            "/* ADDRESS: GAME 0x1000 */\nint __cdecl foo(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"GAME.0x1000": {"kind": "FUNCTION"}},
+            metadata_dir=src,
+        )
+        write_store_fixture(
+            src / "rebrew-functions.toml",
+            'format = 3\n["GAME.0x00001000"]\nstatus = "NEAR_MATCHING"\nsize = 16\n',
+            encoding="utf-8",
+        )
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            reversed_dir=src,
+            metadata_dir=src,
+            module="GAME",
+            source_ext=".c",
+            target_binary=tmp_path / "game.exe",
+        )
+        (tmp_path / "game.exe").write_bytes(b"\x00" * 64)
+        monkeypatch.setattr(pm, "_require_angr", lambda: None)
+        monkeypatch.setattr(pm, "require_config", lambda target=None, json_mode=False: cfg)
+        inputs = pm._ProveInputs(
+            symbol="_foo",
+            va=0x1000,
+            size=16,
+            target_bytes=b"\x90" * 16,
+            obj_bytes=b"\x90" * 16,
+            reloc_offsets=None,
+            dir32_watched=None,
+            prototype="int __cdecl foo(void)",
+            arg_constraints=None,
+            effective_check_edx=False,
+            edx_auto_detected=False,
+            skip_regs=False,
+            watched_vas=[],
+        )
+        monkeypatch.setattr(pm, "_prepare_prove_inputs", lambda *a, **kw: inputs)
+        monkeypatch.setattr(pm, "prove_equivalence", lambda *a, **kw: (True, "equivalent"))
+
+        result = CliRunner().invoke(pm.app, ["--start-offset", "3", "--json", str(f)])
+        assert result.exit_code == 0, result.output
+        reply = json.loads(result.stdout)
+        assert (reply["proven"], reply["action"], reply["new_status"]) == (
+            True,
+            "none",
+            "NEAR_MATCHING",
+        )
+        assert reply["slice"] == {"start": 3, "end": 0}
+        assert get_entry(src, 0x1000, "GAME")["status"] == "NEAR_MATCHING"
+
+
 class TestWatchVaHexParsing:
     def test_hex_watch_va_accepted(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--watch-va accepts hex VAs like every other tool (was int-only)."""
