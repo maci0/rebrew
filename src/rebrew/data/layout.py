@@ -1404,8 +1404,10 @@ def own_data_globals(
     real definition — ``TYPE name = value;`` for scalars, ``TYPE name[N] =
     {...};`` for arrays — so the global is defined once, in the TU whose
     .data slot lands at the original address (link-order placement).
-    Char arrays are NUL-terminated; other arrays use the declared element
-    count, else the gap to the next metadata symbol (capped at the raw end).
+    Arrays keep the stub's declared element count, and one that does not fit
+    the gap to the next metadata symbol (capped at the raw end) is skipped; a
+    char array grows to its NUL-terminated string within that gap when the
+    string is longer than its declared bound (the ``char g[1]`` placeholder).
 
     *stub_file*'s symbols then drop out of the unresolved set on regeneration
     (``rebrew build symbol-stubs``).
@@ -1458,21 +1460,18 @@ def own_data_globals(
                 continue
             is_array = False
         else:
-            # array placeholder — NUL-terminate char arrays, honor declared
-            # element counts, else fill the gap to the next symbol.
-            if array_suffix:
-                # The fixed shape needs a complete initializer, including any
-                # zeros in an inner array.
-                size = decl_n * elemsize
-                if size > cap or off + size > len(orig):
-                    skipped.append(name)
-                    continue
-            else:
+            # array placeholder: the declared element count, which must fit the
+            # slot (cutting it would move every later global of the unit).  A
+            # char array grows to its NUL-terminated string within the slot
+            # (the ``char g[1]`` placeholder), never below its declared bound.
+            size = decl_n * elemsize
+            if size > cap or off + size > len(orig):
+                skipped.append(name)
+                continue
+            if elemsize == 1 and not array_suffix:
                 data_end = orig.find(b"\x00", off, off + cap)
-                size = min(
-                    cap,
-                    data_end - off + 1 if elemsize == 1 and data_end >= 0 else decl_n * elemsize,
-                )
+                if data_end >= 0:
+                    size = max(size, data_end - off + 1)
             data = orig[off : off + size]
             if not data:
                 skipped.append(name)

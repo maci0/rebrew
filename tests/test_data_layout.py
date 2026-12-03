@@ -724,6 +724,36 @@ def test_own_data_globals_scalar_and_string(tmp_path: Path) -> None:
     assert "char g_msg[6] = {\n    0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x00,\n};" in text
 
 
+def test_own_data_globals_keeps_a_declared_char_bound(tmp_path: Path) -> None:
+    """``char g_name[16]`` holding a short string stays 16 bytes: shrinking it to its
+    first NUL moves every later global of the unit (D-engines10-1808).  A bound wider
+    than the slot is skipped, not cut to the slot."""
+    from rebrew.data.layout import own_data_globals
+
+    data_base = 0x10027000
+    raw = b"hi\x00" + b"\x00" * 13 + b"\x07\x00\x00\x00" + b"\x00" * 8
+    binp = _own_fixture(tmp_path, raw, data_base)
+    meta = tmp_path / "rebrew-data.toml"
+    write_store_fixture(
+        meta,
+        f'format = 2\n["SERVER.0x{data_base:x}"]\nname = "g_name"\nsection = ".data"\n'
+        f'["SERVER.0x{data_base + 16:x}"]\nname = "g_wide"\nsection = ".data"\n'
+        f'["SERVER.0x{data_base + 20:x}"]\nname = "g_next"\nsection = ".data"\n',
+        encoding="utf-8",
+    )
+    stub = tmp_path / "src" / "link_stubs.c"
+    stub.write_text("char g_name[16] = {0};\nchar g_wide[8] = {0};\n", encoding="utf-8")
+    (tmp_path / "src" / "mod.c").write_text(
+        "extern char g_name[16];\nextern char g_wide[8];\n", encoding="utf-8"
+    )
+
+    result = own_data_globals(tmp_path, meta, binp, tmp_path / "src", stub)
+    assert (result["owned"], result["skipped"]) == (1, ["g_wide"])
+    text = (tmp_path / "src" / "mod.c").read_text()
+    assert "char g_name[16] = {" in text
+    assert "extern char g_wide[8];" in text
+
+
 def test_own_data_globals_skips_bss_and_unmapped(tmp_path: Path) -> None:
     from rebrew.data.layout import own_data_globals
 
