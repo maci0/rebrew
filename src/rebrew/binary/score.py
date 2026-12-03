@@ -101,6 +101,23 @@ def _count_window(reference: bytes, built: bytes, start: int, end: int) -> tuple
     return same, informative_same, informative_compared
 
 
+def _reference_window(
+    reference: bytes, built: bytes, start: int, end: int
+) -> tuple[int, int, int, int]:
+    """``(same, informative same, informative compared, compared)`` over the reference's bytes.
+
+    The denominator is the reference's bytes in ``[start, end)``: a byte a
+    shorter build lacks is unmatched, so truncating a build never raises its
+    ratio.
+    """
+    stop = min(end, len(reference))
+    same, informative_same, informative_compared = _count_window(reference, built, start, stop)
+    missing_from = max(start, len(built), 0)
+    if missing_from < stop:
+        informative_compared += _count_window(reference, reference, missing_from, stop)[2]
+    return same, informative_same, informative_compared, max(0, stop - max(start, 0))
+
+
 def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) -> dict[str, Any]:
     """Same-offset matches overall and per reference section window."""
     sections: dict[str, dict[str, int]] = {}
@@ -114,11 +131,9 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
             continue
         start = section.file_offset
         end = start + section.raw_size
-        window = min(end, len(built), len(reference))
-        same, informative_same, informative_compared = _count_window(
-            reference, built, start, window
+        same, informative_same, informative_compared, clipped = _reference_window(
+            reference, built, start, end
         )
-        clipped = max(0, window - max(start, 0))
         sections[name] = {
             "same": same,
             "compared": clipped,
@@ -129,9 +144,8 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
         compared += clipped
         info_total += informative_same
         info_compared += informative_compared
-    file_compared = min(len(reference), len(built))
-    file_same, file_info_same, file_info_compared = _count_window(
-        reference, built, 0, file_compared
+    file_same, file_info_same, file_info_compared, file_compared = _reference_window(
+        reference, built, 0, len(reference)
     )
     return {
         "same": total,

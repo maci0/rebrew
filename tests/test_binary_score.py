@@ -134,3 +134,19 @@ def test_score_compared_excludes_bytes_before_image_start() -> None:
     assert result["sections"][".text"]["compared"] == 0
     assert result["compared"] == 0
     assert result["ratio"] == 0.0
+
+
+def test_a_shorter_build_does_not_score_above_a_complete_one() -> None:
+    """Reference bytes the build lacks are unmatched, not dropped from the denominator."""
+    from types import SimpleNamespace
+
+    from rebrew.binary.score import score
+
+    reference = bytes(range(1, 9))
+    sections = {".text": SimpleNamespace(file_offset=0, raw_size=8)}
+    half = score(reference, reference[:4], sections)
+    one_off = score(reference, reference[:7] + b"\xff", sections)
+    assert (half["compared"], half["same"], half["ratio"]) == (8, 4, 0.5)
+    assert half["informative"]["compared"] == 8
+    assert half["file"]["compared"] == 8
+    assert one_off["ratio"] > half["ratio"]

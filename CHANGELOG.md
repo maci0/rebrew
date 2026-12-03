@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew binary score` counts reference bytes a shorter build lacks as
+  unmatched, in every section, `informative` and whole-file figure. It
+  divided by the bytes both images held, so a build whose `.text` stopped
+  halfway but agreed on its half scored above a complete build with a few
+  differing bytes. `compared` is now the reference's byte count.
+
 - `rebrew binary unpack-lzexe` and `rebrew binary resource extract` refuse an
   `--output` that names their input, and write atomically. They replaced the
   input in place with a plain write, so an interruption left a truncated file

@@ -2914,7 +2914,8 @@ split into the reference's section windows (`.text`, `.rdata`, `.data`, `.data1`
 credit for bytes outside the reference's sections. Comparing at the same offset
 is what the layout work optimizes: a match means both the placement and the
 content are right. `informative` counts only positions where the reference byte is
-non-zero, so zero-initialized layout padding cannot inflate it.
+non-zero, so zero-initialized layout padding cannot inflate it. Each denominator is the
+reference's bytes, so bytes a shorter build lacks count as unmatched.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
