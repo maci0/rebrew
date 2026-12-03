@@ -500,6 +500,15 @@ def world(
     return _copy_analysed(fresh_analysis, tmp_path_factory.mktemp("ops"))
 
 
+@pytest.mark.parametrize("depth", [800, 200_000], ids=["parsed-then-checked", "decoder-limit"])
+def test_a_body_nested_too_deep_is_an_invalid_request(tmp_path: Path, depth: int) -> None:
+    """The caller's malformed body is a 400, not the engine's 500."""
+    config = WorkerConfig(tmp_path / "files", tmp_path / "workspace")
+    body = ('{"project_dir": ' + "[" * depth + "]" * depth + "}").encode()
+    refusal = _refusal(config, "rebrew.imports", body)
+    assert (refusal["error"], refusal["status"]) == ("invalid-request", 400)
+
+
 class TestTargetName:
     def test_nfd_and_nfc_spellings_share_one_name(self) -> None:
         # A macOS volume hands back NFD; the backend NFC spelling must

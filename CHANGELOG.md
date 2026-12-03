@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- An ops request whose JSON nests deeper than the decoder can follow answers
+  400 `invalid-request` ("request JSON is nested too deeply"). It raised
+  `RecursionError`: over HTTP a 500 `engine-error` counted as an engine
+  fault, and `rebrew ops call` exited with a traceback and no JSON refusal.
+
 - `rebrew ops serve` refuses to start when `REBREW_CONTAINER_RUNTIME` names
   `sbx` or `edera` while `REBREW_RECOMPILE_URL` is set, naming both, and the
   config error for that pair names `REBREW_CONTAINER_RUNTIME` (and

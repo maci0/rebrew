@@ -1197,7 +1197,13 @@ def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str
         raw = json.loads(body, object_pairs_hook=unique_json_object)
     except ValueError:
         raise invalid_request("request is not JSON") from None
-    request: Any = parse_request(op.request, raw)
+    except RecursionError:
+        # The caller's malformed body, not an engine fault: a 400 like any other.
+        raise invalid_request("request JSON is nested too deeply") from None
+    try:
+        request: Any = parse_request(op.request, raw)
+    except RecursionError:
+        raise invalid_request("request JSON is nested too deeply") from None
     if name in COMPILING_OPS:
         return _counting_remote_compiles(config, name, op, request)
     return run_parsed(config, name, op, request)
