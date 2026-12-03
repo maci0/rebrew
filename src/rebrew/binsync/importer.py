@@ -624,9 +624,11 @@ def import_state(
 ) -> dict[str, object]:
     """Import a BinSync state directory into rebrew metadata (programmatic).
 
-    Returns the result dict (counts plus ``touched_vas`` — the VAs the import
-    applied names/prototypes/globals to or created stubs for, so callers like
-    ``rebrew sync pull --create-functions`` can push them to Ghidra).
+    Returns the result dict: counts, ``touched_vas`` (the VAs the import
+    applied names/prototypes/globals to or created stubs for) and
+    ``created_vas`` (only the functions a stub was created for, or would be
+    under *dry_run*), which ``rebrew sync pull --create-functions`` creates in
+    Ghidra.
 
     *peer* marks *state_dir* as another BinSync user's branch snapshot (see
     :func:`import_from_repo`): identities that user never synced are not
@@ -690,6 +692,9 @@ def import_state(
     applied_notes = 0
     skipped = 0
     touched_vas: list[int] = []
+    # Functions a stub is (or, under dry_run, would be) created for: the only
+    # VAs `sync pull --create-functions` may create in Ghidra.
+    created_vas: list[int] = []
     stub_statuses: list[dict[str, Any]] = []
     stub_field_updates: list[dict[str, Any]] = []
     stub_identities: list[dict[str, Any]] = []
@@ -725,6 +730,7 @@ def import_state(
                                 "action": "would create STUB",
                             }
                         )
+                        created_vas.append(va)
                         skipped += 1
                         continue
                     # Create a STUB file for this new function.  Keep it minimal
@@ -760,6 +766,7 @@ def import_state(
                         )
                         applied_names += 1
                         touched_vas.append(va)
+                        created_vas.append(va)
                     except Exception:
                         log.warning("stub write failed for VA 0x%x", va, exc_info=True)
                         skipped += 1
@@ -809,6 +816,7 @@ def import_state(
                     )
                     applied_names += 1
                     touched_vas.append(va)
+                    created_vas.append(va)
 
         local_name = getattr(local, "symbol", "") or getattr(local, "name", "") or ""
         raw_proto = getattr(local, "prototype", "") or ""
@@ -1357,6 +1365,7 @@ def import_state(
         "conflicts": len(conflicts),
         "skipped": skipped,
         "touched_vas": sorted(set(touched_vas)),
+        "created_vas": sorted(set(created_vas)),
         "proposed": proposed,
         "skipped_details": skipped_details,
         "conflict_details": conflicts,
@@ -1458,9 +1467,10 @@ def import_from_repo(
         merged[key] = sum(result_count(result, key) for _name, result in results)
     for key in _IMPORT_LISTS:
         merged[key] = [item for _name, result in results for item in _result_items(result, key)]
-    merged["touched_vas"] = sorted(
-        {int(va) for _name, result in results for va in _result_items(result, "touched_vas")}
-    )
+    for key in ("touched_vas", "created_vas"):
+        merged[key] = sorted(
+            {int(va) for _name, result in results for va in _result_items(result, key)}
+        )
     return merged
 
 

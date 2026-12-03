@@ -21,7 +21,7 @@ ignored. Names containing a space or slash are rejected (exit 2).
 Use these commands with the initialized directory:
 
 ```bash
-rebrew binsync summary D                 # read-only preview of both directions
+rebrew binsync summary D                 # preview both directions (seeds peer baselines)
 rebrew binsync push D                    # export into binsync/<user> + commit (--no-git skips the commit)
 rebrew binsync push D --git-push         # also push binsync/__root__ + rebrew's branch to --remote (default origin)
 rebrew binsync pull D --no-git           # import the other users' branches, no fetch

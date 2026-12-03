@@ -610,6 +610,36 @@ class TestBinsyncRoundTrip:
         assert "#include" not in text
         assert "void evil(void) {}" in text
 
+    def test_sync_pull_creates_ghidra_functions_only_for_new_stubs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pulled global name is data: ``--create-functions`` must not make it a function."""
+        write_source(tmp_path / "rebrew-project.toml", _TOML_WITH_SERVER, encoding="utf-8")
+        src = tmp_path / "src" / "server"
+        src.mkdir(parents=True)
+        src.joinpath("function_structure.json").write_text(
+            json.dumps([{"va": 0x10002000, "size": 16, "name": "bar_func"}]), encoding="utf-8"
+        )
+        state = _make_state(
+            tmp_path, funcs={0x10002000: "_FromBinSync"}, globals_map={0x10009000: "g_count"}
+        )
+        applied: list[dict[str, Any]] = []
+
+        def _apply(ops: list[dict[str, Any]], endpoint: str) -> tuple[int, int]:
+            applied.extend(ops)
+            return len(ops), 0
+
+        monkeypatch.setattr("rebrew.ghidra.cli._probe_program_path", lambda ep, pp, j: pp)
+        monkeypatch.setattr("rebrew.ghidra.client.apply_commands_via_mcp", _apply)
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(
+            app,
+            ["sync", "pull", "--state-dir", str(state), "--create-missing", "--create-functions"],
+        )
+        assert result.exit_code == 0, result.output
+        assert (src / "FromBinSync.c").exists()
+        assert [op["args"]["address"] for op in applied] == ["0x10002000"]
+
     def test_create_missing_materializes_stub(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

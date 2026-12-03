@@ -352,3 +352,56 @@ def test_peek_sees_edits_made_through_the_document(store: str) -> None:
 def test_peek_on_a_full_document_is_plain_item_access() -> None:
     doc = tomlkit.parse('["GAME.0x1000"]\nname = "f"\n')
     assert lazydoc.peek(doc, "GAME.0x1000")["name"] == "f"
+
+
+#: Characters ``str.splitlines`` ends a line at and TOML does not: inside a
+#: comment they are comment text, so a ``[b]`` after one is no header.
+_NOT_TOML_LINE_ENDS = (chr(0x2028), chr(0x2029), chr(0x85))
+#: The same for characters TOML refuses in a comment: the whole parse fails.
+_INVALID_IN_TOML_COMMENTS = ("\v", "\f", "\x1c")
+
+
+def _store_with_comment_separator(separator: str) -> str:
+    """A store past ``LAZY_MIN_CHARS`` whose first comment holds *separator* then ``[b]``."""
+    head = f'[a]\nx = 1 # note{separator}[b]\ny = "smuggled"\n\n'
+    filler = "".join(
+        f'[f{i:05d}]\nname = "func_{i:05d}"\nsize = {i}\nstatus = "EXACT"\n\n' for i in range(6000)
+    )
+    text = head + filler
+    assert len(text) >= LAZY_MIN_CHARS
+    return text
+
+
+@pytest.mark.parametrize("separator", _INVALID_IN_TOML_COMMENTS, ids=ascii)
+def test_a_comment_character_toml_refuses_fails_the_lazy_parse_too(separator: str) -> None:
+    text = _store_with_comment_separator(separator)
+    with pytest.raises(tomllib.TOMLDecodeError):
+        tomllib.loads(text)
+    assert lazydoc.split_records(text) is None
+    with pytest.raises(tomllib.TOMLDecodeError):
+        lazydoc.loads(text)
+
+
+@pytest.mark.parametrize("separator", _NOT_TOML_LINE_ENDS, ids=ascii)
+def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) -> None:
+    """Every view of a large store is the whole document's ``tomllib`` parse."""
+    text = _store_with_comment_separator(separator)
+    whole = tomllib.loads(text)
+    assert whole["a"] == {"x": 1, "y": "smuggled"} and "b" not in whole
+
+    split = lazydoc.split_records(text)
+    if split is not None:
+        assert {key: value for key, _raw, value in split[2]} == whole
+    assert lazydoc.segment_records(text) is None or "b" not in dict(
+        lazydoc.segment_records(text)[1]
+    )
+    assert lazydoc.loads(text) == whole
+    seen: list[dict[str, Any]] = []
+    doc = parse_roundtrip(text, validate=lambda plain: seen.append(dict(plain)))
+    assert list(doc) == list(whole)
+    assert seen == [whole]
+    # A writer that drops the record it was shown as "b" must not merge records.
+    edited = parse_roundtrip(text)
+    edited["a"]["x"] = 5
+    after = tomllib.loads(render(edited))
+    assert after["a"] == {"x": 5, "y": "smuggled"} and after["f00000"]["size"] == 0

@@ -998,13 +998,14 @@ class Dashboard:
         if parsed.path == _FAVICON_PATH:
             return _FAVICON_ETAG
         scope = _query_scope(f"{parsed.path}?{parsed.query}" if parsed.query else "")
-        stamp = (
-            _coverage_etag(self.source)
-            if self.portable
-            else hashlib.sha256(
-                repr(load_project_coverage(self.source).versions).encode()
-            ).hexdigest()
-        )
+        if self.portable:
+            stamp = _coverage_etag(self.source)
+        else:
+            try:
+                versions = load_project_coverage(self.source).versions
+            except ProjectCoverageError as exc:
+                raise CoverageTomlError(str(exc)) from exc
+            stamp = hashlib.sha256(repr(versions).encode()).hexdigest()
         return f'W/"{stamp}{scope}"'
 
     def handle(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, str, str]:
@@ -1758,13 +1759,16 @@ class _Handler(BaseHTTPRequestHandler):
         # ``status`` outside the vocabulary has no representation to
         # revalidate (``If-None-Match: *`` and the DB-wide ETag included), so
         # it falls through to its 400/404.
-        etag = self.dashboard.response_etag(self.path)
         parsed = urlparse(self.path)
         # keep_blank_values: a present ``module=`` filters blank modules.
         query = parse_qs(parsed.query, keep_blank_values=True)
         logged_error = False
         route_started = time.perf_counter()
+        etag = ""  # read only on the 304 and 200 paths, which compute it first
         try:
+            # A live project whose inputs went unreadable fails here, so the
+            # tag shares the route's 500 database_error mapping below.
+            etag = self.dashboard.response_etag(self.path)
             # The target probe reads the coverage documents, so it shares the
             # 500 guard below.
             if (

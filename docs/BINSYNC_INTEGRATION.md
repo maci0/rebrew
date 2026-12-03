@@ -69,7 +69,7 @@ rebrew binsync push ./binsync_state          # export + git commit
 rebrew binsync push ./binsync_state --git-push --remote origin
 rebrew binsync pull ./binsync_state          # fetch + import every other user's branch
 rebrew binsync pull ./binsync_state --no-git --accept-binsync
-rebrew binsync summary ./binsync_state       # read-only preview of both directions
+rebrew binsync summary ./binsync_state       # preview both directions (seeds peer baselines)
 rebrew binsync diff ./binsync_state          # inspect divergence
 rebrew binsync overlay ./binsync_state       # apply related-target evidence
 ```

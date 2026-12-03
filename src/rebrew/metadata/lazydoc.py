@@ -28,8 +28,11 @@ lazy from rebrew.utils import clone_plain
 #: Below this size a full tomlkit parse is cheap and keeps the plain path.
 LAZY_MIN_CHARS = 256 * 1024
 
-# Match the line boundaries recognized by str.splitlines, including CR-only input.
-_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+# The line ends TOML defines (LF, and the LF of CRLF; a lone CR is no TOML
+# line end and fails the piece's own parse). str.splitlines also ends lines at
+# U+2028, U+2029, U+0085 and others, which TOML keeps inside a comment, so a
+# `[name]` after one is comment text, not a header.
+_LINE_BREAKS = "\n\r"
 _HEADER_BODY = re.compile(r"\[\[?([^" + _LINE_BREAKS + "]*)")
 _BARE_KEY_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
 

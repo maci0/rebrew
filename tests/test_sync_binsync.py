@@ -336,7 +336,7 @@ class TestSyncCli:
         _patch_cfg(tmp_path, monkeypatch)
         monkeypatch.setattr(
             "rebrew.binsync.importer.import_state",
-            lambda cfg_, src, **kw: {"touched_vas": [0x1000, 0x2000]},
+            lambda cfg_, src, **kw: {"created_vas": [0x1000, 0x2000]},
         )
         monkeypatch.setattr(
             "rebrew.binsync.importer.print_import_result", lambda result, **kw: None
@@ -506,7 +506,7 @@ class TestSyncCli:
         monkeypatch.setattr(sync_cli, "_probe_program_path", lambda ep, pp, j: pp)
 
         def _import(cfg_: object, src: Path, **kwargs: object) -> dict:
-            return {"state_dir": str(src), "touched_vas": [0x1000]}
+            return {"state_dir": str(src), "created_vas": [0x1000]}
 
         monkeypatch.setattr("rebrew.binsync.importer.import_from_repo", _import)
 

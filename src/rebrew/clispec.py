@@ -47,7 +47,6 @@ _READ_ONLY_PATHS = frozenset(
         "binary switches",
         "binary xrefs",
         "binsync diff",
-        "binsync summary",
         "blocker show",
         "build check",
         "build check-data-placement",

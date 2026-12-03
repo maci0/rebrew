@@ -533,6 +533,31 @@ class TestPartitionScorer:
         assert len(calls) == 1
         assert matched == 20  # both members scored from the one build
 
+    def test_merged_unit_keeps_storage_before_the_function_using_it(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """Blocks bound to one VA keep source order, so the merged TU still compiles."""
+        import rebrew.compiler.compile
+        import rebrew.source.merge_sweep as ms
+
+        cfg = _scorer_cfg(tmp_path)
+        (cfg.reversed_dir / "a.c").write_text(
+            "int buf[4];\n\nchar Foo(void)\n{\n    return (char)buf[0];\n}\n", encoding="utf-8"
+        )
+        calls: list[dict[str, Any]] = []
+        self._patch_compile(monkeypatch, calls)
+        merged: list[str] = []
+        compile_obj = rebrew.compiler.compile.compile_to_obj
+
+        def capture(cfg: Any, src: Any, cflags: list[str], workdir: Any, **kw: Any) -> Any:
+            merged.append(Path(src).read_text(encoding="utf-8"))
+            return compile_obj(cfg, src, cflags, workdir, **kw)
+
+        monkeypatch.setattr(rebrew.compiler.compile, "compile_to_obj", capture)
+        ms._PartitionScorer(cfg, {A: _make_ann(A, "a.c", "_Foo")}, {})([[A]])
+        (text,) = merged
+        assert text.index("int buf[4];") < text.index("char Foo(void)")
+
     def test_overrides_resolve_against_real_source_dir(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:

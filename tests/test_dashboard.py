@@ -3866,6 +3866,42 @@ class TestHostValidation:
         assert "/api/targets\\x1b" in reported
         assert "no readable coverage targets" in reported
 
+    def test_live_project_that_lost_its_config_answers_500_database_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A live server whose ``rebrew-project.toml`` went away answers, not resets.
+
+        The ETag reads the project before the route runs, so it has to fail
+        into the same ``database_error`` the route would.
+        """
+        import http.client
+
+        from rebrew.coverage.dashboard import _Handler, allowed_hosts_for
+
+        _write_config(tmp_path, "server_dll").unlink()
+        server = _DashboardServer(("127.0.0.1", 0), _Handler)
+        server.daemon_threads = True
+        monkeypatch.setattr(_Handler, "dashboard", Dashboard(tmp_path), raising=False)
+        monkeypatch.setattr(
+            _Handler, "allowed_hosts", allowed_hosts_for("127.0.0.1", server.server_port)
+        )
+        serve = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        serve.start()
+        try:
+            for path in ("/api/health", "/api/targets"):
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+                conn.request("GET", path, headers={"Host": f"127.0.0.1:{server.server_port}"})
+                response = conn.getresponse()
+                assert (path, response.status) == (path, 500)
+                assert json.loads(response.read())["code"] == "database_error"
+                conn.close()
+        finally:
+            server.shutdown()
+            serve.join(timeout=5)
+            server.server_close()
+
     def test_handler_health_database_error_answers_500(self) -> None:
         """The probe's unreadable directory is a 500 JSON, not a reset.
 

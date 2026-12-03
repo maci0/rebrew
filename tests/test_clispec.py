@@ -330,6 +330,7 @@ _WRITING = (
     "binary asm show",
     "binary forms",
     "match solutions",
+    "binsync summary",  # seeds the per-peer baselines and adds and removes git worktrees
 )
 _SAME_LEAF_READERS = ("binsync diff", "skills show", "blocker show", "binary extract list")
 _NEGATIVES = (

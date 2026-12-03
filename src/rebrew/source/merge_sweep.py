@@ -430,7 +430,7 @@ class _PartitionScorer:
         from rebrew.utils import read_compile_source
 
         preambles: list[str] = []
-        blocks: list[tuple[int, str]] = []
+        blocks: list[tuple[int, int, int, str]] = []  # (bound VA, file order, byte offset, text)
         seen_files: set[str] = set()
         for va in cluster:
             ann = self._annotations.get(va)
@@ -491,14 +491,21 @@ class _PartitionScorer:
                         ),
                         va,
                     )
-                    blocks.append((bound, body.strip("\n")))
+                    blocks.append((bound, len(preambles), start, body.strip("\n")))
         if not blocks:
             return None
         wanted = set(cluster)
-        picked = sorted({(va, block) for va, block in blocks if va in wanted})
+        # VA order, then source order: storage and static helpers bound to a
+        # function's VA stay ahead of it.  An identical block is kept once.
+        seen: set[tuple[int, str]] = set()
+        picked: list[str] = []
+        for bound, _file, _start, block in sorted(b for b in blocks if b[0] in wanted):
+            if (bound, block) not in seen:
+                seen.add((bound, block))
+                picked.append(block)
         if not picked:
             return None
-        return merge_preambles(preambles) + "\n\n".join(b for _, b in picked) + "\n"
+        return merge_preambles(preambles) + "\n\n".join(picked) + "\n"
 
     def _real_source_dir(self, va: int) -> Path:
         """Directory holding *va*'s real source file (override resolution root)."""
