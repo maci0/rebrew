@@ -99,6 +99,38 @@ class TestCompiledSources:
             assert metadata[("GAME", 0x10001000)]["file"] == "vendor.c"
             assert metadata[("GAME", 0x10001000)]["status"] == "STUB"
 
+    def test_binding_another_function_replaces_the_name_and_keeps_history(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A LIBRARY row identified as strlen, bound to adler32, must not keep `strlen`."""
+        from typer.testing import CliRunner
+
+        from rebrew.library.cli import app
+        from rebrew.metadata.functions import load_metadata
+
+        cfg = _project(tmp_path)
+        source = tmp_path / "adler32.c"
+        source.write_text("int adler32(void) { return 7; }\n")
+        write_source(
+            cfg.reversed_dir / "library_libc.h",
+            "\n// strlen\n\n",
+            metadata_fields={
+                "GAME.0x10001000": {
+                    "kind": "LIBRARY",
+                    "size": 7,
+                    "name": "strlen",
+                    "symbol": "_strlen",
+                }
+            },
+        )
+        monkeypatch.setattr("rebrew.library.cli.require_config", lambda **_kwargs: cfg)
+        args = ["bind-source", "0x10001000", str(source), "--symbol", "_adler32", "--json"]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 0, result.output
+        row = load_metadata(cfg.metadata_dir)[("GAME", 0x10001000)]
+        assert (row["file"], row["symbol"], row["name"]) == ("adler32.c", "_adler32", "adler32")
+        assert row.get("binding_history")
+
     def test_undecorated_symbol_names_the_expected_native_symbol(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

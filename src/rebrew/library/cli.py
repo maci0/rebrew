@@ -314,7 +314,9 @@ def bind_source_cmd(
                 error_exit(
                     "Library source bindings changed; rerun bind-source", json_mode=json_output
                 )
-            if retired:
+            # A row identified as another function is a rebinding: replace its
+            # name and keep the previous identity in binding_history.
+            if retired or (existing.get("name") and existing.get("name") != name):
                 change_source_binding(
                     cfg.metadata_dir,
                     target_module(cfg),

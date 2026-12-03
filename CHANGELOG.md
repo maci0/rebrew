@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew library bind-source` over a LIBRARY row identified as another
+  function replaces the row's `name` and records the previous identity in
+  `binding_history`, as `library adopt` does. It replaced `file` and `symbol`
+  but kept the old `name` with no history, so a row bound to `adler32` still
+  named `strlen`.
+
 - `rebrew binsync import` accepts a struct entry only when the definition's
   top-level struct is the one named (its tag or typedef name). A peer's entry
   for `B` written as `struct A { struct B { int x; } b; int y; };` passed,
