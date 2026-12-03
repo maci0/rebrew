@@ -607,10 +607,11 @@ class TestWin32SimProcedures:
         finally:
             sp._WIN32_SIMPROCS = old
 
-    def test_shared_symbolic_return_across_projects(self) -> None:
-        """Two projects calling the same Win32 API SimProc with a shared table
-        must observe the same BVS for the same call index (and distinct BVSs
-        for separate calls), while preserving API return constraints."""
+    def test_symbolic_returns_are_independent_across_projects(self) -> None:
+        """The same Win32 call in two projects returns independent values (D-engines10-045).
+
+        Each value still carries the API's return constraint (a HANDLE is not 0).
+        """
         import io
 
         import angr
@@ -618,13 +619,9 @@ class TestWin32SimProcedures:
 
         from rebrew.matching.prove_simprocs import get_win32_simprocs
 
-        procs = get_win32_simprocs()
-        handle_cls = procs["CreateFileA"]
+        handle_cls = get_win32_simprocs()["CreateFileA"]
         assert handle_cls.__name__ == "ReturnSymbolicHandle"
-        # Two consecutive calls to [0x2000], xor their results into eax:
-        #   call dword ptr [0x2000]; mov ebx, eax; call dword ptr [0x2000]; xor eax, ebx; ret
-        blob = bytes.fromhex("FF 15 00 20 00 00 89 C3 FF 15 00 20 00 00 31 D8 C3")
-        shared: dict[tuple[int | None, int], Any] = {}
+        blob = bytes.fromhex("FF 15 00 20 00 00 C3")  # call dword ptr [0x2000]; ret
         results = []
         for _ in range(2):
             proj = angr.Project(
@@ -632,7 +629,7 @@ class TestWin32SimProcedures:
                 main_opts={"backend": "blob", "arch": "x86", "base_addr": 0, "entry_point": 0},
                 auto_load_libs=False,
             )
-            proj.hook(0xDEAD0000, handle_cls(shared_returns=shared), length=1)
+            proj.hook(0xDEAD0000, handle_cls(), length=1)
             proj.hook(0xBAADF00D, angr.SIM_PROCEDURES["stubs"]["PathTerminator"](), length=0)
             st = proj.factory.call_state(
                 0,
@@ -645,19 +642,12 @@ class TestWin32SimProcedures:
             sm = proj.factory.simgr(st)
             sm.run()
             results.append(sm.deadended[0])
-
-        # Same call sequence across both projects yields identical symbolic EAX
         solver = claripy.Solver()
-        for c in results[0].solver.constraints:
-            solver.add(c)
-        for c in results[1].solver.constraints:
-            solver.add(c)
-        assert not solver.satisfiable(
-            extra_constraints=[results[0].regs.eax != results[1].regs.eax]
-        )
-        # Two calls in one function got distinct BVSs, so eax ^ ebx can be non-zero
-        assert solver.satisfiable(extra_constraints=[results[0].regs.eax != 0])
-        assert len(shared) == 2
+        for state in results:
+            for c in state.solver.constraints:
+                solver.add(c)
+        assert solver.satisfiable(extra_constraints=[results[0].regs.eax != results[1].regs.eax])
+        assert not solver.satisfiable(extra_constraints=[results[0].regs.eax == 0])
 
     def test_alloc_zeroed_clears_256_bytes(self) -> None:
         """SimAllocZeroed zeroes the full 256-byte allocation in one store."""

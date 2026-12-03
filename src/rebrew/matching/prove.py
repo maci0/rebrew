@@ -1090,23 +1090,32 @@ def prove_equivalence(
                 shared_stub_returns[key] = bv
             return bv
 
+    class ImportReturnStub(angr.SimProcedure):
+        """A fresh 32-bit return per call of an import nothing models."""
+
+        ARGS_MISMATCH = True
+
+        @override
+        def run(self, *args: Any, **kwargs: Any) -> Any:
+            return self.state.solver.BVS("import_ret", 32)  # type: ignore[no-untyped-call]
+
     # Hook all stub addresses on both blobs.  Prefer specific Win32
-    # SimProcedures (constrained return values) over generic ReturnUnconstrained
-    # to reduce path explosion from API calls.  Share one symbolic return table
-    # across both projects so identical Win32 calls return the same BVS instead
-    # of producing false counterexamples.
-    shared_api_returns: dict[tuple[int | None, int], Any] = {}
+    # SimProcedures (constrained return values) over a generic stub to reduce
+    # path explosion from API calls.  An import's return is never shared
+    # between the two projects: the stubs see no arguments, so two calls that
+    # pass different arguments would otherwise return the same value and prove
+    # equivalent (D-engines10-045).  A function whose result depends on one
+    # stays unproven.
+    import_stubs = frozenset(iat_stub_map_orig.values())
     win32_procs = get_win32_simprocs()
     for stub_addr in stub_hooks:
         api_name = iat_api_names.get(stub_addr, "")
         if api_name and api_name in win32_procs:
-            simproc_cls = win32_procs[api_name]
-            if getattr(simproc_cls, "_supports_shared_returns", False):
-                ret_proc_orig = simproc_cls(shared_returns=shared_api_returns)
-                ret_proc_comp = simproc_cls(shared_returns=shared_api_returns)
-            else:
-                ret_proc_orig = simproc_cls()
-                ret_proc_comp = simproc_cls()
+            ret_proc_orig = win32_procs[api_name]()
+            ret_proc_comp = win32_procs[api_name]()
+        elif stub_addr in import_stubs:
+            ret_proc_orig = ImportReturnStub()
+            ret_proc_comp = ImportReturnStub()
         else:
             # Use shared-return stub so both projects see equal returns
             ret_proc_orig = SharedReturnStub()
@@ -1189,7 +1198,23 @@ def prove_equivalence(
     # Compare return register(s) and (optionally) watched-VA memory across all
     # terminal state pairs — see _compare_state_pairs for the equivalence rule.
     watched = list(watched_vas or [])
-    return _compare_state_pairs(states_orig, states_comp, check_edx, watched, check_eax=check_eax)
+    proven, message = _compare_state_pairs(
+        states_orig, states_comp, check_edx, watched, check_eax=check_eax
+    )
+    if (
+        not proven
+        and import_stubs
+        and any(
+            addr in import_stubs
+            for state in (*states_orig, *states_comp)
+            for addr in state.history.bbl_addrs
+        )
+    ):
+        message += (
+            " (an import was called: its return is not shared between the two functions, "
+            "so a result that depends on it is not proven)"
+        )
+    return proven, message
 
 
 # ---------------------------------------------------------------------------

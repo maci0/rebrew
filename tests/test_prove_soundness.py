@@ -316,3 +316,31 @@ class TestStubArgFingerprint:
         fp2 = prove_mod._fingerprint_args(solver, ())
         assert fp1 == fp2
         assert isinstance(fp1, str)
+
+
+# ---------------------------------------------------------------------------
+# 5. Import returns are not shared between the two functions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not has_claripy, reason="angr not installed")
+class TestImportReturnsAreNotShared:
+    """Two calls to one import with different arguments may return different values."""
+
+    def test_a_wrapper_passing_another_argument_is_not_proven(self, tmp_path: Any) -> None:
+        from bin_util import make_import_call_pe
+
+        def body(argument_offset: int) -> Any:
+            # mov eax, [esp+N]; push eax; call [lstrlenW slot]; ret
+            return lambda slot_a, _slot_b: (
+                f"8b4424{argument_offset:02x}50ff15{slot_a.to_bytes(4, 'little').hex()}c3"
+            )
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body(4))
+        original = bytes.fromhex(body(4)(slot, 0))
+        compiled = bytes.fromhex(body(8)(slot, 0))
+        proven, message = prove_mod.prove_equivalence(
+            original, compiled, None, "int __cdecl f(int a, int b)", binary_path=binary, timeout=60
+        )
+        assert not proven, message
+        assert "import" in message and "not shared" in message

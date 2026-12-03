@@ -31,6 +31,9 @@ rejects `--json`. Selection rules are in `rebrew-workflow`.
 How it works: extract target bytes + compile source → angr symbolic exec both →
 parse C calling convention → hook external call relocs with `ReturnUnconstrained` →
 LoopSeer-bounded exec → Z3 compare selected return registers and watched memory.
+An import (an IAT slot or `--stub-thunks` thunk) returns a fresh value per call
+in each function, never one shared between them: a result that depends on an
+import's return is not proven, and the message says an import was called.
 
 **64-bit / EDX**: `long long` / `__int64` / `int64_t` / `uint64_t` use EDX:EAX.
 `--check-edx` forces EDX; return types derived from the C signature auto-enable it.

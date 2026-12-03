@@ -89,47 +89,21 @@ def _build_win32_simprocs() -> dict[str, type]:
     import angr
     from angr import claripy
 
-    class _SharedSymbolicReturn(angr.SimProcedure):
-        """Parameterized SimProcedure returning a constrained 32-bit BVS.
+    class _SymbolicReturn(angr.SimProcedure):
+        """Parameterized SimProcedure returning a fresh, constrained 32-bit BVS per call.
 
-        When *shared_returns* is supplied (by :func:`rebrew.matching.prove.prove_equivalence`),
-        both the original and compiled projects reuse one BVS per
-        ``(stub_addr, per_state_call_index)`` so identical Win32 API calls
-        return the same symbolic value instead of generating spurious Z3
-        counterexamples, while distinct calls to the same API still get
-        distinct variables.  Constraints are added to every executing state's
-        solver on both hits and misses.
+        Every call, in each of the two compared functions, gets its own value:
+        nothing tells two calls apart by their arguments (angr hands a
+        ``run(*args)`` procedure none), so equating them could prove functions
+        that pass different arguments equivalent.  The constraint applies to each.
         """
 
         _bvs_prefix: str = "api_retval"
         _constraint_fn: Callable[[Any, Any], None] | None = None
-        _supports_shared_returns: bool = True
-
-        def __init__(
-            self,
-            *args: Any,
-            shared_returns: dict[tuple[int | None, int], Any] | None = None,
-            **kwargs: Any,
-        ) -> None:
-            super().__init__(*args, **kwargs)
-            self._shared_returns = shared_returns
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            stub_addr = getattr(self, "addr", None)
-            call_idx_key = ("_rebrew_simproc_call", stub_addr)
-            state_globals: Any = self.state.globals
-            idx = int(state_globals.get(call_idx_key, 0))
-            state_globals[call_idx_key] = idx + 1
-            if self._shared_returns is not None:
-                key = (stub_addr, idx)
-                bv = self._shared_returns.get(key)
-                if bv is None:
-                    addr_tag = f"0x{stub_addr:x}" if isinstance(stub_addr, int) else "none"
-                    bv = claripy.BVS(f"{self._bvs_prefix}_{addr_tag}_{idx}", 32)
-                    self._shared_returns[key] = bv
-            else:
-                bv = self.state.solver.BVS(self._bvs_prefix, 32)  # type: ignore[no-untyped-call]
+            bv = self.state.solver.BVS(self._bvs_prefix, 32)  # type: ignore[no-untyped-call]
             if self._constraint_fn is not None:
                 self._constraint_fn(self.state.solver, bv)
             return bv
@@ -143,7 +117,7 @@ def _build_win32_simprocs() -> dict[str, type]:
     ) -> type:
         return type(
             name,
-            (_SharedSymbolicReturn,),
+            (_SymbolicReturn,),
             {
                 "__doc__": doc,
                 "_bvs_prefix": bvs_prefix,
