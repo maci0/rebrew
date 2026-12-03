@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- A retained manifest or file set naming both a file and a path below it
+  (`a` and `a/b`) answers 400 `invalid-request` naming both. Staging failed
+  with "File exists", answered 500 `engine-error`, so the caller's malformed
+  manifest read as an engine fault.
+
 - An ops `url` download refuses a host address that wraps a non-public IPv4
   address in IPv6: the NAT64 prefix `64:ff9b::/96`, IPv4-compatible
   `::a.b.c.d` and IPv4-mapped forms are judged by the IPv4 they carry.

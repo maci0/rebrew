@@ -642,6 +642,32 @@ def test_a_retained_manifest_may_not_carry_engine_state(
     assert issued == []
 
 
+@pytest.mark.parametrize("order", ["file-first", "dir-first"])
+def test_a_manifest_naming_a_file_and_a_path_below_it_is_an_invalid_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, order: str
+) -> None:
+    """`a` and `a/b` cannot both be staged: the caller's manifest, not an engine fault."""
+    config, request = _renamed_candidate_request(tmp_path, "decompme")
+    request.update(context_mode="none", dry_run=False)
+    assert config.filestore is not None
+    data = b"int x;\n"
+    digest = hashlib.sha256(data).hexdigest()
+    (config.filestore / "objects" / digest).write_bytes(data)
+    entries = [
+        {"path": path, "digest": digest, "size": len(data), "key": f"objects/{digest}"}
+        for path in ("extra", "extra/inner.c")
+    ]
+    request["files"].extend(entries if order == "file-first" else entries[::-1])
+    with _scratch_service(monkeypatch) as issued:
+        status, body = ops.dispatch(
+            config, "rebrew.retained_source_operation", json.dumps(request).encode()
+        )
+    reply = json.loads(body)
+    assert (status, reply["error"]) == (400, "invalid-request"), reply
+    assert "extra" in reply["detail"]
+    assert issued == []
+
+
 def test_a_proposal_returns_no_engine_state(tmp_path: Path, monkeypatch: Any) -> None:
     """What a retained command writes under ``.rebrew/`` (a source backup) stays with the engine."""
     from rebrew.ops.handlers_analysis import run_rebrew_child

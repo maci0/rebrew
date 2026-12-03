@@ -383,6 +383,19 @@ def target_options(root: Path, sha256: str) -> list[str]:
 def stage_retained_files(config: WorkerConfig, root: Path, files: Any, *, exclusive: bool) -> None:
     """Write a retained manifest into *root*, checking sizes and digests."""
     max_file_bytes = ops_binding("MAX_READSET_FILE_BYTES", MAX_READSET_FILE_BYTES)
+    # A path that is a file and a directory of another cannot both be staged;
+    # the mkdir or the write would fail as an engine error.
+    paths = {entry.path for entry in files}
+    for path in sorted(paths):
+        parts = path.split("/")
+        parent = next(
+            ("/".join(parts[:i]) for i in range(1, len(parts)) if "/".join(parts[:i]) in paths),
+            None,
+        )
+        if parent is not None:
+            raise invalid_request(
+                f"retained source manifest names a file and a path below it: {parent}, {path}"
+            )
     for entry in files:
         if (
             entry.size < 0
