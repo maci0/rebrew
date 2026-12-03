@@ -788,7 +788,7 @@ def rebind(
 
 @app.command(
     "rebind-batch",
-    epilog="[bold]Examples:[/bold]\n\n  rebrew source binding rebind-batch reviewed.json --reason proof --dry-run --json",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew source binding rebind-batch pairs.json --reason proof --dry-run",
 )
 def rebind_batch(
     plan_file: Path = typer.Argument(

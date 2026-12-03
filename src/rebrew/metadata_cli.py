@@ -73,11 +73,11 @@ def split_functions_cmd(
     target: str | None = TargetOption,
 ) -> None:
     """Move function TOML records into drop-ins grouped by module."""
-    from rebrew.metadata.files import split_function_toml
+    from rebrew.metadata.storage import repartition_function_toml
 
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        report = split_function_toml(
+        report = repartition_function_toml(
             cfg.metadata_dir,
             cfg.root,
             set(module),

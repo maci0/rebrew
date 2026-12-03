@@ -469,6 +469,17 @@ def metadata_store_paths(directory: Path) -> tuple[Path, ...]:
     return tuple(store.path for store in project_metadata_stores(directory))
 
 
+def repartition_function_toml(
+    directory: Path, root: Path, modules: set[str], *, dry_run: bool, expected_digest: str | None
+) -> dict[str, Any]:
+    """Repartition the local TOML representation without switching backends."""
+    from rebrew.metadata.files import split_function_toml
+
+    return split_function_toml(
+        directory, root, modules, dry_run=dry_run, expected_digest=expected_digest
+    )
+
+
 def toml_fragment_paths(store: MetadataStore) -> tuple[Path, ...]:
     """Return physical fragments for owner-level exception rollback."""
     if store.name != "toml":

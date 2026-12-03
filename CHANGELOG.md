@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.104.0] - 2026-12-03
+
 ### Added
 
 - Review redundant C casts across configured Windows x86 targets with
@@ -11,6 +13,12 @@
   `source import-related --pair-evidence --global-search` adds pairing evidence
   independently of link order.
 - Use `data resolve` to review the named allocations that cover an entire access.
+
+### Changed
+
+- **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` includes the new
+  source command. Consumers that need the registered command inventory can
+  read `rebrew schema` instead of relying on fixed component counts.
 
 ## [6.103.0] - 2026-12-03
 
