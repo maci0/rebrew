@@ -1541,6 +1541,35 @@ class TestFunctionOps:
         # fixed order (D-engines8-043).
         assert match["names"] == ["_alpha", "_zeta"]
 
+    def test_identify_library_skips_a_signature_file_that_does_not_compile(
+        self, world: tuple[WorkerConfig, Path]
+    ) -> None:
+        """A file python-flirt parses but cannot compile (an empty pattern panics in
+        ``flirt.compile``) is reported unreadable; the other files still match
+        (D-engines10-2003)."""
+        from rebrew.config import load_config
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.library.gen_flirt_pat import bytes_to_pat_line
+
+        config, project = _project_copy(world, "flirt-compile-panic")
+        info = load_binary(load_config(project).target_binary)
+        text = info.sections[".text"]
+        pattern = bytes_to_pat_line(
+            "_good", info.data[text.file_offset : text.file_offset + 32], set()
+        )
+        sigs = project / "flirt_sigs"
+        sigs.mkdir()
+        (sigs / "good.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+        name = b"probe"
+        header = b"IDASGN" + struct.pack("<BBIHHHHH", 10, 0, 0xFFFF, 0xFFFF, 0xFFFF, 0, 1, 0)
+        header += bytes(12) + struct.pack("<BH", len(name), 0) + struct.pack("<IHH", 1, 32, 0)
+        # A zero body parses as one signature with an empty pattern.
+        (sigs / "empty.sig").write_bytes(header + name + bytes(64))
+
+        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
+        assert [row["name"] for row in reply["candidates"]] == ["_good"]
+        assert reply["unreadable_signatures"] == ["empty.sig"]
+
     def test_identify_library_reads_no_index_key_outside_its_directory(
         self, world: tuple[WorkerConfig, Path]
     ) -> None:

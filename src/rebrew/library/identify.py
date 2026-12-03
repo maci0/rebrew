@@ -504,7 +504,7 @@ def _flirt_candidates(
     file filters them (a scan answers the same); a name's module
     comes from the file that declares it (``msvcrt_vc6.pat`` → MSVCRT,
     ``zlib_vc6.pat`` → ZLIB; the first such file when several do), refined by
-    the name-prefix tables (CRT/zlib).  A file that cannot be read or parsed
+    the name-prefix tables (CRT/zlib).  A file that cannot be read, parsed or compiled
     is skipped, and its key goes to *unreadable* when given.  The VA of each hit
     skipped as zero fill goes to *zero_fill* when given.  A match of a name an
     earlier match already carries within the 32 bytes before it is the same
@@ -516,14 +516,13 @@ def _flirt_candidates(
     """
     if not getattr(cfg, "root", None):
         return []
-    import flirt
-
     from rebrew.formats.binary_loader import load_binary
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
         arch_stride,
         code_regions,
+        compile_signatures,
         match_text,
         matches_at,
         offset_hits,
@@ -554,6 +553,24 @@ def _flirt_candidates(
                 unreadable.append(key)
             return []
 
+    def compiled(files: list[tuple[str, list[Any]]]) -> Any | None:
+        """The matcher of *files*' signatures; a file that does not compile is skipped as unreadable."""
+        try:
+            return compile_signatures([sig for _key, sigs in files for sig in sigs])
+        except SignatureFileError:
+            pass
+        kept: list[Any] = []
+        for key, sigs in files:  # find the files that broke the batch
+            try:
+                compile_signatures(sigs)
+            except SignatureFileError as exc:
+                console.print(f"[yellow]warning:[/yellow] unreadable signature {key}: {exc}")
+                if unreadable is not None:
+                    unreadable.append(key)
+            else:
+                kept += sigs
+        return compile_signatures(kept) if kept else None
+
     # Every module whose signature files declare a name: one, or the set of several.
     declared: dict[str, str | set[str]] = {}
     stride = arch_stride(getattr(info, "arch", ""))
@@ -561,7 +578,7 @@ def _flirt_candidates(
     # filtered once below, as one scan over every selected file filters them.
     found: list[dict[int, list[tuple[str, ...]]]] = [{} for _region in regions]
     for batch in _signature_batches(selected):
-        sigs: list[Any] = []
+        files: list[tuple[str, list[Any]]] = []
         for base, key in batch:
             file_sigs = parsed(base, key)
             file_module = _module_from_sig_file(Path(key).name, default_module)
@@ -573,13 +590,10 @@ def _flirt_candidates(
                         known.add(file_module)
                     elif known != file_module:
                         declared[label] = {known, file_module}
-            sigs += file_sigs
-        if not sigs:
-            continue
-        try:
-            matcher = flirt.compile(sigs)
-        except Exception as exc:
-            console.print(f"[yellow]warning:[/yellow] uncompileable signatures: {exc}")
+            if file_sigs:
+                files.append((key, file_sigs))
+        matcher = compiled(files) if files else None
+        if matcher is None:
             continue
         for index, (_base_va, code_data, _name) in enumerate(regions):
             for offset, starts in offset_hits(matcher, code_data, stride=stride).items():
@@ -629,12 +643,8 @@ def _flirt_candidates(
     # An unstated-architecture file is matched on its own, and its candidates name it.
     for base, key in unstated if include_unknown_architecture else []:
         sigs = parsed(base, key)
-        if not sigs:
-            continue
-        try:
-            matcher = flirt.compile(sigs)
-        except Exception as exc:
-            console.print(f"[yellow]warning:[/yellow] uncompileable signatures {key}: {exc}")
+        matcher = compiled([(key, sigs)]) if sigs else None
+        if matcher is None:
             continue
         for base_va, code_data, _name in regions:
             candidates(
