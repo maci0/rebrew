@@ -650,6 +650,21 @@ class TestExecutionBackendConfig:
         assert cfg.as_dict()["execution_backend"] == backend
 
     @pytest.mark.parametrize("backend", ["edera", "sbx"])
+    def test_worker_startup_refuses_a_vm_shim_runtime_with_a_recompile_url(
+        self, monkeypatch: pytest.MonkeyPatch, backend: str
+    ) -> None:
+        """`rebrew ops serve` names both variables before it serves a request."""
+        from rebrew.ops.core import OpsError
+        from rebrew.ops.supervise import check_container_runtime_conflict
+
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", backend)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:1234")
+        with pytest.raises(OpsError, match="REBREW_CONTAINER_RUNTIME.*REBREW_RECOMPILE_URL"):
+            check_container_runtime_conflict()
+        monkeypatch.delenv("REBREW_RECOMPILE_URL")
+        check_container_runtime_conflict()
+
+    @pytest.mark.parametrize("backend", ["edera", "sbx"])
     def test_containerd_environment_refuses_remote(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
     ) -> None:
@@ -660,7 +675,11 @@ class TestExecutionBackendConfig:
         (tmp_path / "rebrew-project.toml").write_text(
             '[project]\ndefault_target = "game"\n[targets.game]\nbinary = "game.exe"\n'
         )
-        with pytest.raises(ConfigError, match=f"{backend} conflicts with remote recompile"):
+        with pytest.raises(
+            ConfigError,
+            match=rf"REBREW_CONTAINER_RUNTIME = {backend} conflicts with remote recompile "
+            r"\(REBREW_RECOMPILE_URL\)",
+        ):
             load_config(root=tmp_path)
 
     @pytest.mark.parametrize(

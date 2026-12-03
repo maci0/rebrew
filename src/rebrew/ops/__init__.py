@@ -1566,6 +1566,7 @@ def serve_command(
         # Before anything else here can start this process's fork server without the preload.
         supervise.start()
         supervise.check_local_compile_ceiling()
+        supervise.check_container_runtime_conflict()
     except OpsError as exc:
         error_exit(str(exc))
     hosts = frozenset(fold_host(item.strip()) for item in allowed_hosts.split(",") if item.strip())

@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- `rebrew ops serve` refuses to start when `REBREW_CONTAINER_RUNTIME` names
+  `sbx` or `edera` while `REBREW_RECOMPILE_URL` is set, naming both, and the
+  config error for that pair names `REBREW_CONTAINER_RUNTIME` (and
+  `REBREW_RECOMPILE_URL`) instead of `compiler.execution_backend`. The worker
+  started and then refused every project load as a 400
+  `invalid-project-config`, blaming a tenant file that names no backend.
+
 - The CMake per-file pin that `rebrew test` and `rebrew diagnose config`
   read keeps the flags in the order `flags.make` records them. They were
   joined from a set, so the same build tree gave `/O2 /Gd` in one process and

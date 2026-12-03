@@ -2920,7 +2920,8 @@ class TestReconstructionOps:
         refusal = _refusal(config, "rebrew.build", json.dumps(request).encode())
         assert (refusal["error"], refusal["status"]) == ("invalid-project-config", 400)
         assert refusal["detail"] == (
-            "invalid project config: rebrew-project.toml: compiler.execution_backend = unshare conflicts with remote recompile"
+            "invalid project config: rebrew-project.toml: compiler.execution_backend = unshare "
+            "conflicts with remote recompile (REBREW_RECOMPILE_URL)"
         )
 
     def test_analyse_a_pe_without_code_is_an_invalid_request(self, tmp_path: Path) -> None:

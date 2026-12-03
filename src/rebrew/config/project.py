@@ -962,8 +962,10 @@ def load_config(
     ):
         raise ConfigError(EXECUTION_BACKEND_ERROR)
     environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    backend_label = "compiler.execution_backend"
     if not execution_backend and environment_backend in CONTAINERD_SHIMS:
         execution_backend = environment_backend
+        backend_label = "REBREW_CONTAINER_RUNTIME"
 
     sources = tgt
 
@@ -1095,8 +1097,11 @@ def load_config(
         recompile_label = "compiler.recompile_url"
     recompile_url_val = validate_http_url(recompile_raw, recompile_label) if recompile_raw else ""
     if execution_backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url_val:
+        # Name where the backend came from: a worker's environment is not the
+        # tenant's project file.
         raise ConfigError(
-            f"compiler.execution_backend = {execution_backend} conflicts with remote recompile"
+            f"{backend_label} = {execution_backend} conflicts with remote recompile "
+            f"({recompile_label})"
         )
 
     # Every target, not just the active one: a bad module on a sibling

@@ -265,6 +265,23 @@ def check_local_compile_ceiling() -> None:
         )
 
 
+def check_container_runtime_conflict() -> None:
+    """Refuse a worker whose environment names a VM-shim runtime and a recompile service.
+
+    ``REBREW_CONTAINER_RUNTIME=sbx|edera`` selects a local compile backend that
+    conflicts with ``REBREW_RECOMPILE_URL``; every project load would otherwise
+    fail and the refusal would read as the tenant's config.  Raises :class:`OpsError`.
+    """
+    from rebrew.utils import CONTAINERD_SHIMS
+
+    runtime = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    if runtime in CONTAINERD_SHIMS and os.environ.get("REBREW_RECOMPILE_URL", "").strip():
+        raise OpsError(
+            f"REBREW_CONTAINER_RUNTIME={runtime} selects a local compile backend, which "
+            "conflicts with REBREW_RECOMPILE_URL; unset one of them"
+        )
+
+
 #: The refusal of a supervised op on a host that cannot supervise it, with what was missing.
 SUPERVISION_UNAVAILABLE_DETAIL = (
     "this op runs in a supervised child under its CPU and address-space ceilings, "
