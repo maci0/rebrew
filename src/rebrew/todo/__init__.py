@@ -262,7 +262,7 @@ _EPILOG = (
     "  extract-error · · · · · Symbol not found in .obj: binding/symbol/implementation issue\n\n"
     "  fix-delta · · · · · · · Known tiny byte diffs (<= 20B): flag sweeps, padding, GA\n\n"
     "  improve-match · · · · · Functions in-progress without a known small delta\n\n"
-    "  start-function · · · ·  Uncovered functions, ranked by affected extent\n\n"
+    "  start-function · · · ·  The 50 largest uncovered functions, ranked by affected extent\n\n"
     "  missing-annotation · ·  Found in Ghidra but missing C body or SIZE metadata\n\n"
     "  identify-library · · ·  Uncovered library-origin functions\n\n"
     "  run-prover · · · · · ·  Small nearly-matching functions (angr equivalence)\n\n"

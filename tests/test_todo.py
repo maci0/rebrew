@@ -2035,6 +2035,24 @@ class TestTodoCli:
         ]
         assert data["coverage"]["ghidra_funcs"] == 1
 
+    def test_start_function_cap_keeps_the_largest_functions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The lane is ranked by affected extent; its cap must not cut by address."""
+        funcs = [FunctionEntry(va=0x1000 + 0x40 * i, size=32, name=f"small{i}") for i in range(60)]
+        funcs.append(FunctionEntry(va=0x90000, size=4000, name="big_fn"))
+        result = self._invoke(
+            tmp_path,
+            monkeypatch,
+            ghidra_funcs=funcs,
+            existing={},
+            covered_vas={},
+            args=["--json", "-n", "100"],
+        )
+        data = cli_payload(result)
+        starts = [i for i in data["items"] if i["category"] == "start-function"]
+        assert starts[0]["va"] == "0x00090000"
+
     def test_near_miss_never_shows_100_percent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

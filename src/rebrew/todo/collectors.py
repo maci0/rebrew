@@ -674,7 +674,9 @@ def collect_new_functions(
     binary_info = load_target_binary(cfg)
 
     items: list[TodoItem] = []
-    for func in ghidra_funcs:
+    # Largest first: the lane is ranked by affected extent, so the cap keeps
+    # the 50 largest candidates, not the first 50 by address.
+    for func in sorted(ghidra_funcs, key=lambda f: (-f.size, f.va)):
         if len(items) >= 50:
             break
         va = func.va

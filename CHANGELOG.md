@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew todo`'s start-function lane lists the 50 largest unstarted
+  functions. It took the first 50 candidates in address order and ranked
+  only those, so in a large project the biggest unstarted functions never
+  appeared.
+
 - `rebrew todo` prints function names and descriptions (which carry
   metadata blocker text) as literal text. Rich markup in them was
   interpreted, so a binary-derived name could print a clickable hyperlink or
