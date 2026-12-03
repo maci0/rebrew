@@ -229,8 +229,13 @@ def _write_blocker(
     dry_run: bool,
     json_output: bool,
     obj_size: int | None = None,
+    *,
+    structural: bool,
 ) -> dict[str, Any]:
     """Write or clear BLOCKER metadata per the diff verdict.
+
+    With no classified *blockers* the blocker is cleared only when the diff has
+    no structural rows left (*structural* false); otherwise it is kept.
 
     Shared by the ``--json`` path (which embeds the returned outcome in the
     payload, mirroring ``rebrew diagnose near``'s ``blocker_written`` contract) and the
@@ -282,6 +287,12 @@ def _write_blocker(
             outcome["written"] = True
             if not json_output:
                 console.print(f"  Updated BLOCKER: {blocker_text} ({delta}B delta)")
+    elif structural:
+        # Structural rows remain that no pattern names (add against sub, a
+        # missing tail): the function still mismatches, so a blocker stays.
+        outcome["kept"] = True
+        if not json_output:
+            console.print("  Kept BLOCKER: structural differences no blocker pattern names")
     elif dry_run:
         if not json_output:
             console.print("  Would clear BLOCKER (no structural diffs)")
@@ -441,6 +452,9 @@ def run_diff(
             for i in (summary.get("instructions") or [])
             if i.get("match") == "**" and not (i.get("candidate") or {}).get("disasm")
         ]
+        summary_obj = summary.get("summary", {})
+        structural_obj = summary_obj.get("structural", 0) if isinstance(summary_obj, dict) else 0
+        has_structural = isinstance(structural_obj, int | float) and structural_obj > 0
         if missing_rows:
             missing_tail = {
                 "count": len(missing_rows),
@@ -470,7 +484,13 @@ def run_diff(
                 # (diagnose near's blocker_written contract — a script driving
                 # --fix-blocker --json must learn whether the blocker landed).
                 summary["blocker"] = _write_blocker(
-                    p, blockers, obj_bytes, dry_run, json_output=True, obj_size=full_obj_size
+                    p,
+                    blockers,
+                    obj_bytes,
+                    dry_run,
+                    json_output=True,
+                    obj_size=full_obj_size,
+                    structural=has_structural or bool(missing_rows),
                 )
             json_print(summary)
         elif csv_output:
@@ -524,12 +544,14 @@ def run_diff(
             # the outcome); this terminal-only write would redo the metadata
             # I/O and print status chatter against the JSON contract.
             _write_blocker(
-                p, blockers, obj_bytes, dry_run, json_output=False, obj_size=full_obj_size
+                p,
+                blockers,
+                obj_bytes,
+                dry_run,
+                json_output=False,
+                obj_size=full_obj_size,
+                structural=has_structural or bool(missing_rows),
             )
-
-        summary_obj = summary.get("summary", {})
-        structural_obj = summary_obj.get("structural", 0) if isinstance(summary_obj, dict) else 0
-        has_structural = isinstance(structural_obj, int | float) and structural_obj > 0
 
     if has_structural:
         raise typer.Exit(code=EXIT_MISMATCH)

@@ -768,7 +768,9 @@ prints a matching hint.
 With `--fix-blocker --json`, the payload also embeds a `blocker` outcome
 dict (`written` / `cleared` / `text` / `delta` / `dry_run`) so script
 consumers can learn whether the blocker landed (mirrors `rebrew diagnose near`'s
-`blocker_written` contract).
+`blocker_written` contract). A blocker is cleared only when the diff has no
+structural rows left; structural rows no blocker pattern names (an `add`
+against a `sub`, a missing tail) keep it, reported as `kept: true`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

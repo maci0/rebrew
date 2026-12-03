@@ -100,6 +100,44 @@ def _call_run_diff(
 
 
 class TestRunDiff:
+    def test_fix_blocker_keeps_a_blocker_while_unnamed_structural_rows_remain(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    ) -> None:
+        """``add`` against ``sub`` matches no blocker pattern but still mismatches."""
+        from rebrew.compare.diff import run_diff
+        from rebrew.matcher import compiler
+        from rebrew.metadata.functions import get_entry
+
+        seed = tmp_path / "f.c"
+        write_source(
+            seed,
+            "/* ADDRESS: GAME 0x1000 */\nint f(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={
+                "GAME.0x1000": {"kind": "FUNCTION", "blocker": "hand-written: needs inline asm"}
+            },
+            metadata_dir=tmp_path,
+        )
+        monkeypatch.setattr(
+            compiler,
+            "build_candidate_obj_only",
+            lambda *a, **k: SimpleNamespace(
+                ok=True, obj_bytes=b"\x83\xe8\x01\xc3", reloc_offsets={}, typed_relocs=[]
+            ),
+        )
+        params = _params(
+            seed_c=seed,
+            target_bytes=b"\x83\xc0\x01\xc3",
+            cfg=SimpleNamespace(metadata_dir=tmp_path, root=tmp_path, compile_timeout=30),
+        )
+        with pytest.raises(typer.Exit) as exc:
+            run_diff(False, False, False, True, True, params)
+        assert exc.value.exit_code == EXIT_MISMATCH
+        report = json.loads(capsys.readouterr().out)
+        assert report["summary"]["structural"] > 0
+        assert report["blocker"]["cleared"] is False
+        assert get_entry(tmp_path, 0x1000, "GAME")["blocker"] == "hand-written: needs inline asm"
+
     def test_noop_relocation_does_not_hide_different_bytes(
         self,
         monkeypatch: pytest.MonkeyPatch,
