@@ -536,6 +536,37 @@ class TestCLIShow:
 
 
 class TestCLIAddRemoveTarget:
+    def test_add_target_refuses_to_reuse_a_different_copied_binary(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Two versions sharing a file name must not end up on the first version's bytes."""
+        import tomllib
+
+        project = tmp_path / "project"
+        _make_project(_dir(project))
+        monkeypatch.chdir(project)
+        for version in ("v1", "v2"):
+            (tmp_path / version).mkdir()
+            (tmp_path / version / "game.exe").write_bytes(f"MZ-{version}".encode())
+        base = ["target", "add", "--arch", "x86_32", "--force", "--json"]
+        first = runner.invoke(
+            cfg_app, [*base[:2], "one", "--binary", str(tmp_path / "v1" / "game.exe"), *base[2:]]
+        )
+        assert first.exit_code == 0, first.output
+        again = runner.invoke(
+            cfg_app,
+            [*base[:2], "one_again", "--binary", str(tmp_path / "v1" / "game.exe"), *base[2:]],
+        )
+        assert again.exit_code == 0, again.output  # the same bytes are reused
+        second = runner.invoke(
+            cfg_app, [*base[:2], "two", "--binary", str(tmp_path / "v2" / "game.exe"), *base[2:]]
+        )
+        assert second.exit_code != 0
+        assert "original/game.exe" in " ".join(second.output.split())
+        assert (project / "original" / "game.exe").read_bytes() == b"MZ-v1"
+        doc = tomllib.loads((project / "rebrew-project.toml").read_text(encoding="utf-8"))
+        assert "two" not in doc["targets"]
+
     def test_add_target_creates_dirs(self, tmp_path: Path, monkeypatch) -> None:
         _make_project(tmp_path)
         monkeypatch.chdir(tmp_path)

@@ -7010,7 +7010,9 @@ rebrew cfg target list --json
 Add a new target section to rebrew-project.toml (idempotent).
 Repeating an existing target's settings succeeds with `changed: false`.
 An existing target with a different path or an incompatible explicit setting
-returns `conflict`.
+returns `conflict`, as does an absolute `--binary` copied into `original/` where a
+different file of that name already sits (an identical file is reused; pass
+`--no-copy` to reference the binary in place).
 
 Auto-detects binary format and architecture from file headers when not
 specified.  Origins and other defaults are inherited from the first

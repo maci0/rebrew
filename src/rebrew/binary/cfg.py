@@ -24,6 +24,7 @@ Usage::
 """
 
 lazy import contextlib
+lazy import filecmp
 lazy import json
 lazy import math
 lazy import os
@@ -889,6 +890,15 @@ def _add_target_locked(
     if copy_binary and binary_path.is_absolute() and binary_path.exists():
         original_dir = root / "original"
         dest = original_dir / binary_path.name
+        if dest.exists() and not filecmp.cmp(dest, binary_path, shallow=False):
+            # Another target's binary of the same name: pointing this one at it
+            # would analyse the other file's bytes.
+            error_exit(
+                f"original/{binary_path.name} already holds a different file",
+                json_mode=json_output,
+                kind="conflict",
+                hint="Rename the binary, or pass --no-copy to reference it in place.",
+            )
         if not dry_run:
             original_dir.mkdir(exist_ok=True)
             if not dest.exists():
