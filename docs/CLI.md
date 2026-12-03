@@ -545,12 +545,14 @@ image stay RELOC (rebuild first). `--dry-run` and `--no-promote` skip those meta
 The run writes each function's verdict once: a function the promotion makes EXACT
 does not first record the unlinked RELOC.
 
-The promotion records the usual comparison inputs plus `linked_image` (path,
-project-relative when inside the root) and `linked_image_hash` (SHA-256 of the
+The promotion records the usual comparison inputs plus `linked_image` (the image
+path relative to the project root) and `linked_image_hash` (SHA-256 of the
 whole image) in the function's `verification` table. A later `rebrew verify` or
 `rebrew test` whose object compare is RELOC keeps EXACT while that evidence still
 holds: the same source, header, compiler, flags, defines, context and reference
-inputs, and an image at `linked_image` that still hashes to `linked_image_hash`.
+inputs, and a regular file at `linked_image`, inside the root, that still hashes
+to `linked_image_hash`. A built image outside the project root is never promoted
+(`kept_reloc` reason "built image outside the project").
 Any other object verdict (NEAR_MATCHING, STUB, ...) is recorded as usual, and a
 changed input or a rebuilt image with different bytes records RELOC until the
 next `verify --text --raw-link`. A cached verdict is served for such a function

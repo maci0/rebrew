@@ -186,6 +186,26 @@ class TestPromotion:
         assert kept["first_diff"] == 1
         assert _stored(tmp_path)["status"] == "RELOC"
 
+    def test_built_image_outside_the_project_is_not_linked_evidence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The evidence travels with the project's metadata, so it names only a file of the
+        project (D-engines10-1605)."""
+        root = tmp_path / "project"
+        root.mkdir()
+        built = _project(root)
+        outside = tmp_path / "server"
+        outside.write_bytes(built.read_bytes())
+        _mock(monkeypatch)
+        report = _verify(root, "--text", "--raw-link", "--built", str(outside))
+        assert _row(report)["status"] == "RELOC"
+        linked = report["text"]["linked"]
+        assert (linked["identical"], linked["promoted"]) == (1, 0)
+        assert [row["reason"] for row in linked["kept_reloc"]] == [
+            "built image outside the project"
+        ]
+        assert _stored(root)["status"] == "RELOC"
+
     def test_unplaced_function_stays_reloc(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -260,6 +280,48 @@ class TestStickiness:
         entry = _stored(tmp_path)
         assert entry["status"] == "RELOC"
         assert "linked_image_hash" not in entry["verification"]
+
+    @pytest.mark.parametrize("where", ["absolute", "dotdot", "fifo"])
+    def test_stored_image_outside_the_project_or_not_a_file_is_not_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+    ) -> None:
+        """``linked_image`` comes from the project's metadata: a path outside the root, or
+        a FIFO under it, is never opened, so it cannot keep EXACT (D-engines10-1605)."""
+        root = tmp_path / "project"
+        root.mkdir()
+        built = _project(root)
+        _mock(monkeypatch)
+        _verify(root, "--text", "--raw-link")
+        outside = tmp_path / "host-file"
+        outside.write_bytes(built.read_bytes())  # same digest as the recorded image
+        if where == "fifo":
+            built.unlink()
+            os.mkfifo(built)
+            ref = "build/server"
+        else:
+            ref = str(outside) if where == "absolute" else "../host-file"
+        store = root / "src" / "rebrew-functions.toml"
+        if not store.exists():
+            store = root / "rebrew-functions.toml"
+        text = store.read_text()
+        assert 'linked_image = "build/server"' in text
+        store.chmod(0o644)
+        store.write_text(text.replace('"build/server"', f'"{ref}"'))
+        store.chmod(0o444)
+        report = _verify(root, "--no-cache")
+        assert _row(report)["status"] == "RELOC"
+        assert _stored(root)["status"] == "RELOC"
+
+    def test_linked_image_outside_the_project_is_refused_at_write(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import validate_provenance_table
+
+        evidence = {"status": "EXACT", "writer": "verify", "input_hash": "0" * 64}
+        assert validate_provenance_table(
+            "verification", {**evidence, "linked_image": "build/server"}
+        )
+        for ref in ("/etc/hostname", "../x", ""):
+            with pytest.raises(ValueError, match="linked_image"):
+                validate_provenance_table("verification", {**evidence, "linked_image": ref})
 
     def test_source_change_demotes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _project(tmp_path)

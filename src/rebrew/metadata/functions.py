@@ -52,6 +52,7 @@ lazy from rebrew.metadata.storage import (
 )
 lazy from rebrew.utils import (
     parse_int_literal,
+    portable_path_parts,
     resolved_path,
     toml_safe,
 )
@@ -484,6 +485,8 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             raise ValueError("verification input_hash must be a SHA256 digest")
         if value["writer"] not in {"test", "verify"}:
             raise ValueError("verification evidence is produced only by test/verify")
+        if "linked_image" in value and not portable_path_parts(value["linked_image"]):
+            raise ValueError("verification linked_image must be a path inside the project")
     return value
 
 

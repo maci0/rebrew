@@ -8,8 +8,9 @@ linker produced the reference bytes, which is what EXACT claims.
 
 ``rebrew verify --text`` with an acknowledged raw link records that as EXACT
 with linked evidence in the function's ``verification`` table: the usual
-comparison inputs plus ``linked_image`` (the image path, project-relative when
-inside the root) and ``linked_image_hash`` (its SHA-256).  A later object
+comparison inputs plus ``linked_image`` (the image path relative to the project
+root; an image outside the root is never evidence) and ``linked_image_hash``
+(its SHA-256).  A later object
 compare of RELOC keeps EXACT only while that evidence still describes the
 comparison: same compile inputs and the same image bytes.  Any other verdict,
 an input change, or a rebuilt image with different bytes records the object
@@ -21,10 +22,11 @@ from __future__ import annotations
 import threading
 lazy import hashlib
 lazy import json
+lazy import stat
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.utils import last_change_ns
+lazy from rebrew.utils import last_change_ns, portable_path_parts
 
 __all__ = [
     "LINKED_MESSAGE",
@@ -72,6 +74,8 @@ def image_sha256(path: Path) -> str:
     """
     resolved = path.resolve()
     st = resolved.stat()
+    if not stat.S_ISREG(st.st_mode):  # a FIFO blocks the read, a device never ends
+        raise OSError(f"{resolved} is not a regular file")
     key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     with _hash_lock:
         cached = _hash_memo.get(key)
@@ -89,18 +93,23 @@ def image_sha256(path: Path) -> str:
     return value
 
 
-def _image_ref(cfg: Any, image: Path) -> str:
-    """*image* relative to the project root when inside it, else absolute (posix)."""
-    resolved = image.resolve()
+def _image_ref(cfg: Any, image: Path) -> str | None:
+    """*image* relative to the project root (posix), or None outside it."""
     try:
-        return resolved.relative_to(Path(cfg.root).resolve()).as_posix()
+        return image.resolve().relative_to(Path(cfg.root).resolve()).as_posix()
     except ValueError:
-        return resolved.as_posix()
+        return None
 
 
-def _image_path(cfg: Any, ref: str) -> Path:
-    path = Path(ref)
-    return path if path.is_absolute() else Path(cfg.root) / path
+def _image_path(cfg: Any, ref: str) -> Path | None:
+    """The project file stored evidence *ref* names, or None for a path outside the root.
+
+    *ref* comes from the project's metadata, so it is held to the rule of
+    :func:`rebrew.metadata.functions.validate_provenance_table`.
+    """
+    from rebrew.source.discovery import contained_path
+
+    return contained_path(cfg.root, ref) if portable_path_parts(ref) else None
 
 
 def linked_evidence(inputs: dict[str, str], image_ref: str, image_hash: str) -> dict[str, str]:
@@ -121,8 +130,11 @@ def linked_image_current(cfg: Any, stored: dict[str, Any] | None) -> bool:
     ref, recorded = stored.get("linked_image"), stored.get("linked_image_hash")
     if not isinstance(ref, str) or not isinstance(recorded, str) or not ref or not recorded:
         return False
+    path = _image_path(cfg, ref)
+    if path is None:
+        return False
     try:
-        return image_sha256(_image_path(cfg, ref)) == recorded
+        return image_sha256(path) == recorded
     except OSError:
         return False
 
@@ -187,7 +199,7 @@ def promote_linked_exact(
     image_ref = _image_ref(cfg, built)
     built_mtime = built.stat().st_mtime_ns
     report: dict[str, Any] = {
-        "image": image_ref,
+        "image": image_ref or built.resolve().as_posix(),
         "image_hash": image_hash,
         "candidates": 0,
         "identical": 0,
@@ -231,6 +243,9 @@ def promote_linked_exact(
             _keep(row, "linked bytes differ", first_diff=_first_diff(linked, reference))
             continue
         report["identical"] += 1
+        if image_ref is None:  # the evidence travels with the project's metadata
+            _keep(row, "built image outside the project")
+            continue
         toolchain, cflags = resolve_compile_overrides_cached(
             cfg,
             source.parent,
