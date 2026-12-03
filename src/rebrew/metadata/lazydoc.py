@@ -258,6 +258,19 @@ def split_records(text: str) -> Split | None:
     return split
 
 
+def segment_records(text: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """*text* split at its top-level records without parsing: preamble, ``(key, record text)`` each.
+
+    None when the headers do not split it exactly (as for :func:`split_records`).
+    Pieces are not checked to parse alone: a caller parses the ones it uses.
+    """
+    segmented = _segment(text)
+    if segmented is None:
+        return None
+    preamble, chunks = segmented
+    return preamble, [(chunk.keys[0], chunk.raw) for chunk in chunks]
+
+
 def _remember_split(text: str, split: Split) -> None:
     with _RECORDS_LOCK:
         _SPLITS[text] = split

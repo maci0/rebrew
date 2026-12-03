@@ -1,9 +1,9 @@
 """Discovery and ownership-preserving edits for metadata TOML drop-in directories."""
 
 import contextlib
-lazy import copy
 lazy import hashlib
 lazy import os
+lazy import tomllib
 lazy from collections.abc import Callable, Iterator
 lazy from pathlib import Path
 lazy from typing import Any
@@ -14,7 +14,8 @@ lazy from tomlkit.exceptions import InternalParserError, ParseError
 
 from rebrew.utils import BoundedLRU
 lazy from rebrew.metadata import rendered_toml
-lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
+lazy from rebrew.metadata.lazydoc import loads as lazydoc_loads
+lazy from rebrew.metadata.lazydoc import parse_roundtrip, render, segment_records, split_records
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
 lazy from rebrew.metadata.records import metadata_records
 lazy from rebrew.utils import (
@@ -159,17 +160,45 @@ def _load_roundtrip(
 ) -> dict[str, Any]:
     """Open one store file for editing; see :func:`load_toml_for_write_strict` for refusal."""
     try:
-        text = read_toml_text(member)
+        text = _member_text(member, description)
     except FileNotFoundError:
         doc = tomlkit.document()
         if validate is not None:
             validate(doc)
         return doc
+    return _roundtrip_member(member, text, description, validate)
+
+
+def _member_text(member: Path, description: str) -> str:
+    try:
+        return read_toml_text(member)
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"refusing to overwrite unparseable {description} {member}: {exc}"
+        ) from exc
+
+
+def _plain_member(member: Path, text: str, description: str) -> dict[str, Any]:
+    """Plain values of one member for ownership checks; refuses text that is not TOML."""
+    try:
+        return rendered_toml.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(
+            f"refusing to overwrite unparseable {description} {member}: {exc}"
+        ) from exc
+
+
+def _roundtrip_member(
+    member: Path,
+    text: str,
+    description: str,
+    validate: Callable[[Any], Any] | None = None,
+) -> dict[str, Any]:
     try:
         return parse_roundtrip(text, validate)
     except InternalParserError:
         raise
-    except (ParseError, UnicodeDecodeError) as exc:
+    except ParseError as exc:
         raise ValueError(
             f"refusing to overwrite unparseable {description} {member}: {exc}"
         ) from exc
@@ -236,13 +265,15 @@ def write_metadata_collection(path: Path, doc: dict[str, Any], description: str)
         return
     # Load and prepare every file before writing any, so malformed input never
     # causes a partially applied edit. Writers share the main store's lock.
-    # Only a member this edit changes is copied and rendered: a store with many
-    # fragments must not pay a parse and a dump for every one of them.
+    # Ownership and comparison read plain values (one fast parse per member);
+    # only a member this edit changes is opened for round-trip editing, where a
+    # large one is split at its records and re-dumps only the records it touched.
     before = {member: member.read_bytes() for member in paths}
-    originals = {member: load_toml_for_write_strict(member, description) for member in paths}
+    texts = {member: _member_text(member, description) for member in paths}
+    plain = {member: _plain_member(member, text, description) for member, text in texts.items()}
     owners: dict[tuple[str, ...], Path] = {}
     original_records: dict[tuple[str, ...], Any] = {}
-    for member, original in originals.items():
+    for member, original in plain.items():
         for keys, value in metadata_records(original, path):
             if keys in owners:
                 raise ValueError(
@@ -250,59 +281,53 @@ def write_metadata_collection(path: Path, doc: dict[str, Any], description: str)
                 )
             owners[keys] = member
             original_records[keys] = value
-    updated = dict(originals)
-    copied: set[Path] = set()
-    touched: set[Path] = set()
+    updated: dict[Path, Any] = {}
 
     def writable(member: Path) -> Any:
-        value = updated[member]
-        if member not in copied:
-            value = copy.deepcopy(value)
+        value = updated.get(member)
+        if value is None:
+            if member in texts:
+                value = _roundtrip_member(member, texts[member], description)
+            else:
+                value = tomlkit.document()
+                if "format" in doc:
+                    value["format"] = doc["format"]
+                for container in ("definitions", "files", "types"):
+                    if container in doc:
+                        value[container] = tomlkit.table()
             updated[member] = value
-            copied.add(member)
         return value
 
     remaining = dict(metadata_records(doc, path))
     for keys, member in owners.items():
         if keys not in remaining:
             _delete_record(writable(member), keys)
-            touched.add(member)
     for keys, value in remaining.items():
         if keys in original_records and original_records[keys] == value:
             continue
-        member = owners.get(keys, path)
-        if member not in updated:
-            updated[member] = tomlkit.document()
-            copied.add(member)
-            if "format" in doc:
-                updated[member]["format"] = doc["format"]
-            for container in ("definitions", "files", "types"):
-                if container in doc:
-                    updated[member][container] = tomlkit.table()
-        _set_record(writable(member), keys, value)
-        touched.add(member)
-    for member, value in updated.items():
+        _set_record(writable(owners.get(keys, path)), keys, value)
+    for member in (*paths, *(m for m in updated if m not in plain)):
+        value = updated[member] if member in updated else plain[member]
         if "format" in doc and value.get("format") != doc["format"]:
             writable(member)["format"] = doc["format"]
-            touched.add(member)
         if "source" in value:
             for container in ("definitions", "files"):
                 if not value["source"].get(container):
                     writable(member)["source"][container] = tomlkit.table()
-                    touched.add(member)
         for container in ("definitions", "files", "types"):
             if container in doc and not value.get(container):
-                updated[member] = writable(member)
-                updated[member][container] = tomlkit.table()
-                touched.add(member)
+                writable(member)[container] = tomlkit.table()
     rendered = []
     for member, value in updated.items():
-        if member not in touched:
-            continue
-        content = tomlkit.dumps(value)
-        if member in originals and content == tomlkit.dumps(originals[member]):
+        content = render(value)
+        if content == texts.get(member):
             continue
         rendered.append((member, content))
+    _publish(rendered, before)
+
+
+def _publish(rendered: list[tuple[Path, str]], before: dict[Path, bytes]) -> None:
+    """Write each member; on failure restore every member already written to its prior bytes."""
     written = []
     try:
         for member, content in rendered:
@@ -328,6 +353,93 @@ def write_metadata_collection(path: Path, doc: dict[str, Any], description: str)
         raise
 
 
+def _write_changed_records(path: Path, content: str) -> bool:
+    """Route rendered store text to its members by record text; False to take the parsing path.
+
+    A replica write hands over the whole store. Records whose text a member
+    already holds (up to trailing blank lines) are skipped by string comparison;
+    a changed record replaces
+    its text in the member that owns it, a new one is appended to the main
+    file, a missing one is removed. Only the records that differ and the members
+    that change are parsed, and a member is written only when its parse holds
+    exactly the expected records with the new values. Any layout this cannot
+    route exactly (unsegmentable text, a key in two members, a preamble that
+    differs from the rendered one) returns False before writing anything.
+    """
+    segmented = segment_records(content)
+    if segmented is None:
+        return False
+    preamble, records = segmented
+    try:
+        head = rendered_toml.loads(preamble)
+    except tomllib.TOMLDecodeError:
+        return False
+    texts: dict[Path, str] = {}
+    preambles: dict[Path, str] = {}
+    keys: dict[Path, list[str]] = {}
+    raws: dict[Path, list[str]] = {}
+    owner: dict[str, tuple[Path, int]] = {}
+    for member in metadata_paths(path):
+        texts[member] = read_toml_text(member)
+        split = segment_records(texts[member])
+        if split is None:
+            return False
+        try:
+            if rendered_toml.loads(split[0]) != head:
+                return False
+        except tomllib.TOMLDecodeError:
+            return False
+        preambles[member] = split[0]
+        keys[member] = [key for key, _raw in split[1]]
+        raws[member] = [raw for _key, raw in split[1]]
+        for index, key in enumerate(keys[member]):
+            if key in owner:
+                return False
+            owner[key] = (member, index)
+    expected: dict[Path, dict[str, str | None]] = {}
+    seen: set[str] = set()
+    for key, raw in records:
+        seen.add(key)
+        member, index = owner.get(key, (path, -1))
+        if index >= 0 and raws[member][index].rstrip() == raw.rstrip():
+            continue
+        if member not in raws:
+            preambles[member], keys[member], raws[member] = preamble, [], []
+        if index >= 0:
+            raws[member][index] = raw
+        else:
+            keys[member].append(key)
+            raws[member].append(raw)
+        expected.setdefault(member, {})[key] = raw
+    for key, (member, index) in owner.items():
+        if key not in seen:
+            raws[member][index] = ""
+            expected.setdefault(member, {})[key] = None
+    rendered = []
+    for member, changes in expected.items():
+        parts = [preambles[member]]
+        for raw in raws[member]:
+            if raw and parts[-1] and not parts[-1].endswith("\n"):
+                parts.append("\n")
+            parts.append(raw)
+        text = "".join(parts)
+        try:
+            values = rendered_toml.loads(text)
+            wanted = {key: rendered_toml.loads(raw) for key, raw in changes.items() if raw}
+        except tomllib.TOMLDecodeError:
+            return False
+        kept = set(head) | {key for key, raw in zip(keys[member], raws[member], strict=True) if raw}
+        if set(values) != kept or any(
+            list(record) != [key] or values[key] != record[key] for key, record in wanted.items()
+        ):
+            return False
+        rendered.append((member, text))
+    _publish(
+        rendered, {member: member.read_bytes() for member, _text in rendered if member in texts}
+    )
+    return True
+
+
 def project_metadata_paths(directory: Path) -> tuple[Path, ...]:
     """List project metadata inputs for review guards and live coverage caches."""
     paths = set(directory.glob("rebrew-*.toml"))
@@ -335,6 +447,44 @@ def project_metadata_paths(directory: Path) -> tuple[Path, ...]:
         if dropins.is_dir():
             paths.update(metadata_paths(dropins.with_suffix(".toml")))
     return tuple(sorted(path for path in paths if path.is_file()))
+
+
+def _joined_text(texts: list[str]) -> str | None:
+    """The members' texts as one document, or None when joining would change its values.
+
+    The first member is kept whole; each later one contributes its records
+    verbatim, its preamble dropped. That holds the merged collection's values
+    only when every member splits exactly at its records, no top-level key is in
+    two members, a later preamble holds nothing but the first one's ``format``,
+    and a ``source`` table already has both containers the merged view adds.
+    Reading it parses nothing a split already cached, unlike a tomlkit render
+    of the merged document.
+    """
+    splits = []
+    for text in texts:
+        split = split_records(text)
+        if split is None:
+            return None
+        splits.append(split)
+    head = splits[0][1]
+    seen = set(head) | {key for key, _raw, _value in splits[0][2]}
+    pieces = [texts[0]]
+    for _preamble, values, records in splits[1:]:
+        if any(key != "format" or head.get(key) != value for key, value in values.items()):
+            return None
+        for key, raw, value in records:
+            if key in seen:
+                return None
+            if key == "source" and not ("definitions" in value and "files" in value):
+                return None
+            seen.add(key)
+            if not pieces[-1].endswith("\n"):
+                pieces.append("\n")
+            pieces.append(raw)
+    source = next((value for key, _raw, value in splits[0][2] if key == "source"), None)
+    if source is not None and not ("definitions" in source and "files" in source):
+        return None
+    return "".join(pieces)
 
 
 class TomlStore:
@@ -371,19 +521,27 @@ class TomlStore:
             write_metadata_collection(self.path, doc, description)
 
     def text(self) -> str | None:
-        """Exact text of a single-file store; a fragmented one is merged and rendered."""
+        """Exact text of a single-file store; a fragmented one is its members' texts joined.
+
+        The join (:func:`_joined_text`) holds the values of the merged collection; a
+        layout it cannot join exactly is merged and rendered instead.
+        """
         paths = metadata_paths(self.path)
         if not paths:
             return None
         if paths == (self.path,):
             return self.path.read_text(encoding="utf-8")
+        joined = _joined_text([read_toml_text(member) for member in paths])
+        if joined is not None:
+            return joined
         return tomlkit.dumps(self.read("metadata document", roundtrip=True))
 
     def write_text(self, content: str, description: str) -> None:
         """Publish rendered text; only a store with fragments routes records through them."""
         with self.transaction():
             if any(member != self.path for member in metadata_paths(self.path)):
-                write_metadata_collection(self.path, tomlkit.parse(content), description)
+                if not _write_changed_records(self.path, content):
+                    write_metadata_collection(self.path, lazydoc_loads(content), description)
             else:
                 atomic_write_locked(self.path, content)
 

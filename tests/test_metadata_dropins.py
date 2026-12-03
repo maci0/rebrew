@@ -396,37 +396,127 @@ class TestDropinIntegration:
     def test_edit_parses_and_dumps_only_the_owning_fragment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """One edit in a sharded store loads each fragment once and dumps only its file.
+        """One edit in a sharded store opens and renders only the file that owns the record.
 
-        The write path previously parsed every fragment a second time to check
-        duplicates and rendered all of them, so a store split into many
-        fragments paid the whole collection twice per record edit.
+        Ownership comes from plain parses; a round-trip parse of every fragment
+        made a one-row edit of a 34 MB store split six ways cost minutes.
         """
         from rebrew.metadata import files
 
         save_metadata(tmp_path, {("S", 1): {"size": 4}})
         directory = tmp_path / "rebrew-functions.d"
         directory.mkdir()
-        (directory / "10-a.toml").write_text('format = 3\n["S.0x2"]\nsize = 8\n')
+        (directory / "10-a.toml").write_text('format = 3\n# kept\n["S.0x2"]\nsize = 8\n')
         (directory / "20-b.toml").write_text('format = 3\n["S.0x3"]\nsize = 12\n')
+        main = tmp_path / "rebrew-functions.toml"
+        before = {path: path.read_bytes() for path in (main, *directory.iterdir())}
 
-        calls = {"loads": 0, "dumps": 0}
-        real_load = files.load_toml_for_write_strict
-        real_dumps = files.tomlkit.dumps
+        calls = {"roundtrip": 0, "render": 0}
+        real_roundtrip, real_render = files.parse_roundtrip, files.render
 
-        def counting_load(*args: Any, **kwargs: Any) -> Any:
-            calls["loads"] += 1
-            return real_load(*args, **kwargs)
+        def counting_roundtrip(*args: Any, **kwargs: Any) -> Any:
+            calls["roundtrip"] += 1
+            return real_roundtrip(*args, **kwargs)
 
-        def counting_dumps(*args: Any, **kwargs: Any) -> Any:
-            calls["dumps"] += 1
-            return real_dumps(*args, **kwargs)
+        def counting_render(*args: Any, **kwargs: Any) -> Any:
+            calls["render"] += 1
+            return real_render(*args, **kwargs)
 
-        monkeypatch.setattr(files, "load_toml_for_write_strict", counting_load)
-        monkeypatch.setattr(files.tomlkit, "dumps", counting_dumps)
-        update_field(tmp_path, 1, "note", "reviewed", "S")
-        assert calls["loads"] == 6
-        assert calls["dumps"] == 2
+        monkeypatch.setattr(files, "parse_roundtrip", counting_roundtrip)
+        monkeypatch.setattr(files, "render", counting_render)
+        doc = files.load_metadata_collection(main, "metadata", roundtrip=False)
+        doc["S.0x2"]["note"] = "reviewed"
+        files.write_metadata_collection(main, doc, "metadata")
+        assert calls == {"roundtrip": 1, "render": 1}
+        changed = [path.name for path, data in before.items() if path.read_bytes() != data]
+        assert changed == ["10-a.toml"]
+        text = (directory / "10-a.toml").read_text()
+        assert "# kept" in text and 'note = "reviewed"' in text
+
+    def test_text_joins_members_without_rendering(self, tmp_path: Path) -> None:
+        """A fragmented store's text is its members' records verbatim, with the merged values."""
+        import tomllib
+
+        from rebrew.metadata.files import TomlStore, load_metadata_collection
+
+        save_metadata(tmp_path, {("S", 1): {"size": 4}})
+        directory = tmp_path / "rebrew-functions.d"
+        directory.mkdir()
+        (directory / "10-a.toml").write_text('format = 3\n["S.0x2"] # kept\nsize = 8\n')
+        main = tmp_path / "rebrew-functions.toml"
+        store = TomlStore(main, tmp_path)
+        text = store.text()
+        assert text is not None and '["S.0x2"] # kept' in text
+        assert tomllib.loads(text) == load_metadata_collection(main, "m", roundtrip=False)
+        # The merged view gives a source table both containers; a fragment holding
+        # only one cannot be joined verbatim, so the merged store is rendered.
+        (directory / "20-b.toml").write_text(
+            'format = 3\n[source.definitions."a.c".f.S]\npurpose = "support"\n'
+        )
+        rendered = store.text()
+        assert rendered is not None and "[source.files]" in rendered
+        assert tomllib.loads(rendered) == load_metadata_collection(main, "m", roundtrip=False)
+
+    def test_replica_text_routes_changed_records_by_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A replica write of the whole store rewrites only the records whose text changed.
+
+        Unchanged records are found by string comparison, so the write neither
+        parses every member nor touches a fragment it does not change.
+        """
+        import tomllib
+
+        from rebrew.metadata import files
+
+        directory = tmp_path / "rebrew-functions.d"
+        directory.mkdir()
+        main = tmp_path / "rebrew-functions.toml"
+        main.write_text('format = 3\n\n["S.0x1"]\nsize = 4\n')
+        (directory / "a.toml").write_text('format = 3\n\n["S.0x2"]\nsize = 8 # kept\n')
+        (directory / "b.toml").write_text(
+            'format = 3\n\n["S.0x3"]\nsize = 12\n\n["S.0x4"]\nsize = 16'
+        )
+        untouched = (directory / "a.toml").read_bytes()
+        monkeypatch.setattr(
+            files, "write_metadata_collection", lambda *a: pytest.fail("took the parsing path")
+        )
+        store = files.TomlStore(main, tmp_path)
+        store.write_text(
+            'format = 3\n\n["S.0x2"]\nsize = 8 # kept\n\n["S.0x3"]\nsize = 13\n\n["S.0x5"]\nsize = 20\n'
+            '\n["S.0x1"]\nsize = 4\n',
+            "metadata",
+        )
+        assert (directory / "a.toml").read_bytes() == untouched
+        assert tomllib.loads((directory / "b.toml").read_text()) == {
+            "format": 3,
+            "S.0x3": {"size": 13},
+        }
+        assert tomllib.loads(main.read_text()) == {
+            "format": 3,
+            "S.0x1": {"size": 4},
+            "S.0x5": {"size": 20},
+        }
+
+    def test_replica_text_the_router_cannot_split_takes_the_parsing_path(
+        self, tmp_path: Path
+    ) -> None:
+        """A multi-line string defeats the text router; the write still lands by ownership."""
+        import tomllib
+
+        from rebrew.metadata.files import TomlStore
+
+        directory = tmp_path / "rebrew-functions.d"
+        directory.mkdir()
+        main = tmp_path / "rebrew-functions.toml"
+        main.write_text('format = 3\n\n["S.0x1"]\nsize = 4\n')
+        (directory / "a.toml").write_text('format = 3\n\n["S.0x2"]\nsize = 8\n')
+        TomlStore(main, tmp_path).write_text(
+            'format = 3\n\n["S.0x1"]\nsize = 4\n\n["S.0x2"]\nsize = 8\nnote = """two\nlines"""\n',
+            "metadata",
+        )
+        assert tomllib.loads((directory / "a.toml").read_text())["S.0x2"]["note"] == "two\nlines"
+        assert "S.0x2" not in tomllib.loads(main.read_text())
 
 
 def test_raw_reads_reuse_parsing_without_sharing_mutations(
