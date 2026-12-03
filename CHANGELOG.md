@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew binsync overlay` still overlays a function's note, stack variables
+  and comments, and reports its row, when its prototype fails to apply; the
+  failure ended the function's pass.
+
 - `rebrew binsync import` still imports a function's note and name when its
   prototype conflicts or fails to apply. Either ended the function's pass, so
   a safe rename of a placeholder name was silently not imported while the

@@ -367,6 +367,24 @@ class TestPrototypeAndNote:
         assert payload["applied_notes"] == 1
         assert get_entry(tmp_path / "src", B_F1, "B").get("note") == "needs RE"
 
+    def test_a_failed_prototype_still_overlays_the_note(self, tmp_path: Path, monkeypatch) -> None:
+        """A prototype that does not apply skips that field, not the function."""
+        from rebrew.metadata.functions import get_entry
+
+        _make_project(tmp_path)
+        _write_dest(tmp_path, local_name="func_401040")
+        state = _make_state(tmp_path, prototype="int Meaningful(int x)", note="needs RE")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("rebrew.binsync.overlay.apply_binsync_prototype", lambda *a: False)
+
+        result = _invoke(
+            tmp_path, state, "--fields", "prototype,note", "--accept-binsync", "--json"
+        )
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert (payload["applied_prototypes"], payload["applied_notes"]) == (0, 1)
+        assert get_entry(tmp_path / "src", B_F1, "B").get("note") == "needs RE"
+
 
 class TestBatchedFieldWrites:
     def test_note_lands_in_one_store_write(self, tmp_path: Path, monkeypatch) -> None:

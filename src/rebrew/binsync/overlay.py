@@ -508,12 +508,14 @@ def overlay_state(
                         applied.append("prototype")
                     else:
                         try:
+                            # A failed apply skips this field only: the note,
+                            # stack variables and comments below still overlay.
                             if not apply_binsync_prototype(cfg, local, bs_proto, str(file_path)):
                                 skipped += 1
-                                continue
-                            applied_prototypes += 1
-                            touched.add(dst_va)
-                            applied.append("prototype")
+                            else:
+                                applied_prototypes += 1
+                                touched.add(dst_va)
+                                applied.append("prototype")
                         except Exception:
                             log.warning(
                                 "prototype overlay failed for VA %s", _hex(dst_va), exc_info=True
