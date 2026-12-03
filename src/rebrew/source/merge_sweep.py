@@ -422,6 +422,9 @@ class _PartitionScorer:
         self._cfg = cfg
         self._annotations = annotations
         self._name_to_va = name_to_va
+        # A cluster's score is fixed for the run (its sources and the target do
+        # not change), so a candidate partition pays only for clusters it changed.
+        self._cluster_scores: dict[tuple[int, ...], int] = {}
 
     def _cluster_text(self, cluster: list[int]) -> str | None:
         """Merged TU text for *cluster*, or None when no source covers it."""
@@ -614,9 +617,11 @@ class _PartitionScorer:
             matched = 0
             invokes = 0
             for cluster in partition:
-                score, n = self._score_cluster(cluster, workdir)
-                matched += score
-                invokes += n
+                key = tuple(cluster)
+                if key not in self._cluster_scores:
+                    self._cluster_scores[key], n = self._score_cluster(cluster, workdir)
+                    invokes += n
+                matched += self._cluster_scores[key]
             return matched, invokes
 
 
@@ -824,11 +829,14 @@ def main(
     if audit is not None:
         atomic_write_text(Path(audit), json.dumps(audit_log, indent=2) + "\n")
 
+    # The search counts the compile that broke the cap before it stops.
+    budget_exhausted = compiles > cap
     payload = {
         "clusters": len(final),
         "initial_clusters": len(initial),
         "matched_bytes": best,
         "compiles": compiles,
+        "budget_exhausted": budget_exhausted,
         "moves": len(moves),
         "audit": audit_log,
         "partition": [[f"0x{va:08X}" for va in cluster] for cluster in final],
@@ -840,6 +848,11 @@ def main(
         f"[bold]merge-sweep[/bold]: {len(initial)} -> {len(final)} cluster(s), "
         f"{best} matched bytes ({len(moves)} move(s), {compiles} compile(s))"
     )
+    if budget_exhausted:
+        console.print(
+            f"[yellow]the compile budget ran out ({cap}) before the search converged; "
+            "raise --max-compiles to search further[/yellow]"
+        )
 
 
 def main_entry() -> None:

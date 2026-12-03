@@ -452,6 +452,36 @@ class TestAuditCli:
         payload = cli_payload(result)
         assert payload["moves"] == 0
         assert payload["clusters"] == 2
+        assert payload["budget_exhausted"] is False
+
+    def test_a_search_the_budget_ended_says_so(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """A stopped search must not read as a converged one."""
+        import rebrew.source.merge_sweep as ms
+
+        cfg = _make_cfg(tmp_path)
+        cfg.target_binary.write_bytes(b"x")
+        (cfg.reversed_dir / "function_structure.json").write_text(
+            '[{"va": 268435456, "size": 10, "name": "func_a"}]', encoding="utf-8"
+        )
+        _write_source(cfg.reversed_dir / "a.c", A, "_func_a")
+        _write_source(cfg.reversed_dir / "b.c", B, "_func_b")
+        _patch_cli(monkeypatch, cfg)
+        monkeypatch.setattr("rebrew.source.merge_sweep.build_name_to_va", lambda cfg_arg: {})
+        values = {((A,), (B,)): 10, ((A, B),): 14}
+        monkeypatch.setattr(
+            ms,
+            "_PartitionScorer",
+            lambda cfg_arg, annotations, name_to_va: (
+                lambda partition: (values[_partition_key(partition)], 3)
+            ),
+        )
+
+        result = runner.invoke(app, ["--json", "--max-compiles", "4"])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert (payload["moves"], payload["budget_exhausted"]) == (0, True)
+        text = runner.invoke(app, ["--max-compiles", "4"])
+        assert "compile budget ran out" in text.output
 
 
 def _make_ann(va: int, filename: str, symbol: str, size: int = 10) -> SimpleNamespace:
@@ -532,6 +562,25 @@ class TestPartitionScorer:
         assert invokes == 1  # one TU compile, not one per function
         assert len(calls) == 1
         assert matched == 20  # both members scored from the one build
+
+    def test_unchanged_cluster_is_not_recompiled_for_the_next_partition(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A candidate partition pays only for the clusters it changed."""
+        import rebrew.source.merge_sweep as ms
+
+        cfg = _scorer_cfg(tmp_path)
+        _write_source(cfg.reversed_dir / "a.c", A, "_func_a")
+        _write_source(cfg.reversed_dir / "b.c", B, "_func_b")
+        annotations = {A: _make_ann(A, "a.c", "_func_a"), B: _make_ann(B, "b.c", "_func_b")}
+        calls: list[dict[str, Any]] = []
+        self._patch_compile(monkeypatch, calls)
+
+        scorer = ms._PartitionScorer(cfg, annotations, {})
+        assert scorer([[A], [B]]) == (20, 2)
+        assert scorer([[A, B]]) == (20, 1)
+        assert scorer([[A], [B]]) == (20, 0)
+        assert len(calls) == 3
 
     def test_merged_unit_keeps_storage_before_the_function_using_it(
         self, tmp_path: Path, monkeypatch: Any

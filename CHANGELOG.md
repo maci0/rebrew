@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- `rebrew match partitions` scores each cluster once per run, so a candidate
+  partition compiles only the clusters it changed, and reports a search the
+  compile cap ended (`budget_exhausted` in `--json`, a line in the text
+  output). It recompiled every cluster of every candidate, so with the
+  default cap the second candidate exhausted the budget and the search
+  stopped silently, reading as converged.
+
 - `rebrew source rehome` refuses, before writing any row, a move whose
   documented original-assembly evidence cannot follow (the new path already
   holds evidence for that definition, or lies outside the metadata

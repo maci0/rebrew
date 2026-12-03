@@ -2556,8 +2556,11 @@ matched bytes); Phase B greedily splits clusters at internal `large_nonpadding`
 gaps (ties accepted). Both phases repeat to a fixpoint (default 3 passes, cap
 2n compiles). Each merged TU compiles once via the `merge` machinery and every
 function scores through `compile_and_compare`; traversal is VA-ordered with no
-RNG, scores memoize per partition, and every accepted move lands in the JSON
-audit log. Nothing in the source tree is modified: the search only reads.
+RNG, scores memoize per partition and per cluster (an unchanged cluster is not
+recompiled), and every accepted move lands in the JSON
+audit log. When the compile cap ends the search before a fixpoint, `--json`
+sets `budget_exhausted` and the text output says so. Nothing in the source
+tree is modified: the search only reads.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
