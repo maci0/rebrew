@@ -942,7 +942,38 @@ def rename_identifier(src: ParsedSource, old_name: str, new_name: str) -> tuple[
         raise IdentifierRenameRefused("old name is not an identifier in the source")
     if any(o.role in ORDINARY_ROLES | {ROLE_MACRO_NAME} for o in occurrences(src, new_name)):
         raise IdentifierRenameRefused("new name is already used in the source")
+    if _captured_by_macro_parameter(src, spans, new_name):
+        raise IdentifierRenameRefused(
+            "new name is a macro parameter whose macro body uses the old name"
+        )
     return rewrite(src, spans, new_name), [start for start, _end in spans]
+
+
+def _captured_by_macro_parameter(
+    src: ParsedSource, spans: list[tuple[int, int]], new_name: str
+) -> bool:
+    """Whether a span lies in the body of a function-like macro with a parameter *new_name*.
+
+    The renamed use would then read the parameter, changing every expansion.
+    """
+    pending = [src.tree.root_node]
+    while pending:
+        node = pending.pop()
+        if node.type != "preproc_function_def":
+            pending.extend(node.children)
+            continue
+        params, body = node.child_by_field_name("parameters"), node.child_by_field_name("value")
+        if (
+            params is not None
+            and body is not None
+            and any(
+                child.type == "identifier" and src.node_text(child) == new_name
+                for child in params.children
+            )
+            and any(body.start_byte <= start < body.end_byte for start, _end in spans)
+        ):
+            return True
+    return False
 
 
 def rename_function_source(source: str, new_name: str) -> str:

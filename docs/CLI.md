@@ -7981,8 +7981,10 @@ Op details the contract leaves open:
   are the ascending UTF-8 byte offsets in the text the rename was applied to
   where `old` was replaced. A rename is skipped with a `reason` when either name
   is no C identifier or is a keyword, the names are equal, `old` is not an
-  identifier in the text, or `new` already names something ordinary or a
-  macro there. An empty list or one over 256 renames answers 400.
+  identifier in the text, `new` already names something ordinary or a
+  macro there, or `new` is a parameter of a function-like macro whose body
+  uses `old` (the renamed use would read the parameter). An empty list or
+  one over 256 renames answers 400.
 - `rebrew.project_targets` `{files}` answers `{targets}`: the `[targets]` tables
   of the set's `rebrew-project.toml`, keyed in the NFC spelling the config loader
   uses and sorted by UTF-8 bytes. The set uses the retained-snapshot file entries

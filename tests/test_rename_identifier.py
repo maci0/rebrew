@@ -125,3 +125,14 @@ def test_the_rename_list_is_bounded(tmp_path: Path) -> None:
         status, reply = dispatch(config, "rebrew.rename_identifier", body)
         assert status == 400, reply
         assert json.loads(reply)["error"] == "invalid-request"
+
+
+def test_a_name_a_macro_body_would_take_as_its_parameter_is_refused(tmp_path: Path) -> None:
+    """Renaming `g` to `x` would make `SCALE(x)`'s body read its parameter, not `g`."""
+    source = "int g;\n#define SCALE(x) ((x) * g)\nint f(int v) { return SCALE(v) + g; }\n"
+    reply = _rename(tmp_path, source, ("g", "x"), ("g", "gain"))
+    refused, applied = reply["renames"]
+    assert (refused["applied"], refused["offsets"]) == (False, [])
+    assert "macro parameter" in refused["reason"]
+    assert applied["applied"] is True
+    assert reply["source"] == source.replace(" g", " gain")
