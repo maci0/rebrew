@@ -2591,6 +2591,33 @@ class TestStoredFileOps:
         )
         assert segment["subsegments"] == [{"rom_start": 0x200, "kind": "text", "name": "main_text"}]
 
+    @pytest.mark.parametrize(
+        ("value", "key"),
+        [
+            ("0x" + "f" * 4000, "segment.start"),
+            ("0x8000000000000000", "segment.start"),
+            ("-1", "segment.start"),
+            ("'0x" + "f" * 4000 + "'", "segment.start"),
+            ("0x" + "f" * 4000, "segment.vram"),
+            ("0x" + "f" * 4000, "subsegment start"),
+        ],
+    )
+    def test_splat_parse_refuses_an_integer_outside_int64(self, value: str, key: str) -> None:
+        """An address or offset past the int64 range is the config's fault: 400 naming the
+        key, never a reply that cannot be serialized (D-engines10-1601)."""
+        field = {"segment.start": "start: 0x200", "segment.vram": "vram: 0x00401000"}
+        config = SPLAT_YAML
+        if key == "subsegment start":
+            assert "[0x200, text" in config
+            config = config.replace("[0x200, text", f"[{value}, text", 1)
+        else:
+            assert field[key] in config
+            config = config.replace(field[key], f"{field[key].split(':')[0]}: {value}", 1)
+        body = json.dumps({"config": config}).encode()
+        refusal = _refusal(WorkerConfig(), "rebrew.splat_parse", body)
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
+        assert key in refusal["detail"]
+
     def test_splat_parse_refuses_unreadable_text(self) -> None:
         body = json.dumps({"config": "segments: [unclosed"}).encode()
         refusal = _refusal(WorkerConfig(), "rebrew.splat_parse", body)

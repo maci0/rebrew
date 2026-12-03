@@ -116,6 +116,10 @@ lazy from rebrew.cli import console
 #: against the wrong architecture.
 SUPPORTED_PLATFORM = "win32"
 
+#: The largest offset or address a config may give: int64, which holds every
+#: PE32 and PE32+ offset and VA and is the width of the backend's fields.
+SPLAT_MAX_INT = (1 << 63) - 1
+
 #: splat ``compiler`` tags -> rebrew compiler profile.  Tags splat can emit but
 #: rebrew has no matching profile for (``CLANG_LLD``, ``MSVC12``, ``MSVC14``,
 #: the N64/PS2/PSX tags) are absent: the project keeps its configured profile
@@ -534,19 +538,25 @@ def _rel(base: Path, raw: Any) -> Path | None:
 
 
 def _as_int(value: Any, key: str, path: Path) -> int | None:
-    """Read an integer (``0x…`` or decimal) from a YAML value, or ``None``."""
+    """Read an offset or address (``0x…`` or decimal) from a YAML value, or ``None``.
+
+    Raises :class:`ValueError` naming *key* for a value outside
+    ``0..SPLAT_MAX_INT``.
+    """
     if value is None:
         return None
     if isinstance(value, bool):
         raise ValueError(f"{path}: {key} must be an integer, got a boolean")
-    if isinstance(value, int):
-        return value
     if isinstance(value, str):
         try:
-            return parse_int_literal(value)
+            value = parse_int_literal(value)
         except ValueError as exc:
-            raise ValueError(f"{path}: {key} = {value!r} is not an integer") from exc
-    raise ValueError(f"{path}: {key} must be an integer, got {type(value).__name__}")
+            raise ValueError(f"{path}: {key} is not an integer") from exc
+    if not isinstance(value, int):
+        raise ValueError(f"{path}: {key} must be an integer, got {type(value).__name__}")
+    if not 0 <= value <= SPLAT_MAX_INT:
+        raise ValueError(f"{path}: {key} must be in 0..{SPLAT_MAX_INT:#x}")
+    return value
 
 
 def _string_list(value: Any) -> list[str]:
