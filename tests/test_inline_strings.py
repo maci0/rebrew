@@ -179,6 +179,40 @@ class TestDefineRemaining:
         text = src.read_text()
         assert 'char s_msg_10027000[3] = "hi";' in text
 
+    def test_dry_run_counts_what_the_run_does(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The preview's later passes see the earlier passes' output, as the run does."""
+        from test_data_layout import _make_pe, _write_layout
+
+        from rebrew.source.inline_strings import app
+
+        (tmp_path / "src").mkdir(parents=True)
+        src = tmp_path / "src" / "a.c"
+        text = (
+            "\nextern char s_msg_10027000[];\n/* ADDRESS: TEST 0x1000 */\n"
+            "int f(void) {\n    return s_msg_10027000[0];\n}\n"
+        )
+        write_source(
+            src,
+            text,
+            encoding="utf-8",
+            metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
+        )
+        raw = b"hi\x00"
+        (tmp_path / "original").mkdir()
+        binp = tmp_path / "original" / "x.dll"
+        binp.write_bytes(_make_pe(raw, image_base=0x10000000, data_va=0x18000))
+        _write_layout(tmp_path, 0x10027000, len(raw), len(raw))
+        monkeypatch.chdir(tmp_path)
+        preview = CliRunner().invoke(app, ["--json", "--dry-run"])
+        assert preview.exit_code == 0, preview.output
+        assert src.read_text(encoding="utf-8") == text
+        run = CliRunner().invoke(app, ["--json"])
+        assert run.exit_code == 0, run.output
+        counts = ("inlined", "defined")
+        assert [cli_payload(preview)[k] for k in counts] == [cli_payload(run)[k] for k in counts]
+
 
 class TestEncodingSafety:
     def test_inline_uses_preserves_source_encoding(self, tmp_path: Path) -> None:

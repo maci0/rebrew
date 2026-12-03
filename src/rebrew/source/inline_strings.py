@@ -231,6 +231,28 @@ def _rel_of(metadata_dir: Any, path: Path) -> str:
         return Path(os.path.relpath(path, dir_path)).as_posix()
 
 
+#: ``{path: (text, encoding)}`` a ``--dry-run`` pass would have written, so the
+#: next pass previews what the run does rather than re-reading the old file.
+Preview = dict[Path, tuple[str, str]]
+
+
+def _pass_text(path: Path, preview: Preview | None) -> tuple[str, str]:
+    """*path*'s text and encoding as the earlier passes left it."""
+    if preview is not None and path in preview:
+        return preview[path]
+    return read_source_text(path)
+
+
+def _pass_write(
+    path: Path, text: str, encoding: str, dry_run: bool, preview: Preview | None
+) -> None:
+    """Write *text*, or under *dry_run* keep it for the next pass's *preview*."""
+    if not dry_run:
+        atomic_write_text(path, text, encoding=encoding)
+    elif preview is not None:
+        preview[path] = (text, encoding)
+
+
 def inline_g_literal_uses(
     path: Path,
     orig: bytes,
@@ -240,6 +262,7 @@ def inline_g_literal_uses(
     dry_run: bool,
     *,
     cache: dict[tuple[int, int | None], bytes | None] | None = None,
+    preview: Preview | None = None,
 ) -> GLiteralResult:
     """Inline ``extern char g_x[]`` uses bound to ``storage_kind = "literal"`` rows.
 
@@ -254,7 +277,7 @@ def inline_g_literal_uses(
     declaration is removed only when every use was inlined.
     """
     result = GLiteralResult()
-    text, encoding = read_source_text(path)
+    text, encoding = _pass_text(path, preview)
     lines = split_source_lines(text)
     externs: dict[str, list[int]] = {}
     for idx, line in enumerate(lines):
@@ -374,8 +397,7 @@ def inline_g_literal_uses(
             pos = e
         parts.append(text[pos:])
         out = "".join(parts)
-        if not dry_run:
-            atomic_write_text(path, out, encoding=encoding)
+        _pass_write(path, out, encoding, dry_run, preview)
         for name, n in result.inlined.items():
             console.print(f"  {path}: {name} inlined at {n} use(s)")
     for name, why in result.skipped.items():
@@ -390,9 +412,11 @@ def inline_string_uses(
     token_re: re.Pattern[str],
     cache: dict[int, bytes | None],
     dry_run: bool,
+    *,
+    preview: Preview | None = None,
 ) -> int:
     """Rewrite *path*'s token uses to inline literals; returns the count."""
-    text, encoding = read_source_text(path)
+    text, encoding = _pass_text(path, preview)
     mask = _mask_keep_regions(text)
     out: list[str] = []
     last = 0
@@ -413,8 +437,7 @@ def inline_string_uses(
         n_changed += 1
     if n_changed:
         out.append(text[last:])
-        if not dry_run:
-            atomic_write_text(path, "".join(out), encoding=encoding)
+        _pass_write(path, "".join(out), encoding, dry_run, preview)
         console.print(f"  {path}: {n_changed} string(s) inlined")
     return n_changed
 
@@ -425,13 +448,15 @@ def define_remaining_strings(
     data_base: int,
     token_re: re.Pattern[str],
     dry_run: bool,
+    *,
+    preview: Preview | None = None,
 ) -> int:
     """Turn asm-referenced ``extern char s_x[];`` into definitions with content.
 
     Owner = the file with the most non-extern uses of the token (asm-referenced
     tokens have no inlinable uses left).  Returns the number of definitions.
     """
-    pairs = {f: read_source_text(f) for f in files}
+    pairs = {f: _pass_text(f, preview) for f in files}
     texts = {f: text for f, (text, _enc) in pairs.items()}
     encodings = {f: enc for f, (_text, enc) in pairs.items()}
 
@@ -477,8 +502,8 @@ def define_remaining_strings(
             lines[i] = f"{m.group(1)}char {tok}[{len(data) + 1}] = {c_literal(data)};"
             changed = True
             done += 1
-        if changed and not dry_run:
-            atomic_write_text(f, join_source_lines(text, lines), encoding=encodings[f])
+        if changed:
+            _pass_write(f, join_source_lines(text, lines), encodings[f], dry_run, preview)
     return done
 
 
@@ -1122,16 +1147,18 @@ def main(
     token_re = re.compile(rf"\b{re.escape(token_prefix)}[A-Za-z0-9_]+_([0-9a-fA-F]{{6,8}})\b")
 
     cache: dict[int, bytes | None] = {}
+    # Under --dry-run each pass previews on the text the one before would write.
+    preview: Preview = {}
     total = 0
     for f in targets:
-        total += inline_string_uses(f, orig, data_base, token_re, cache, dry_run)
+        total += inline_string_uses(f, orig, data_base, token_re, cache, dry_run, preview=preview)
 
     g_cache: dict[tuple[int, int | None], bytes | None] = {}
     g_inlined: dict[str, int] = {}
     g_skipped: dict[str, str] = {}
     for f in targets:
         res = inline_g_literal_uses(
-            f, orig, data_base, cfg.metadata_dir, cfg, dry_run, cache=g_cache
+            f, orig, data_base, cfg.metadata_dir, cfg, dry_run, cache=g_cache, preview=preview
         )
         g_inlined.update(res.inlined)
         g_skipped.update(res.skipped)
@@ -1139,7 +1166,9 @@ def main(
 
     defined = 0
     if not inline_only:
-        defined = define_remaining_strings(targets, orig, data_base, token_re, dry_run)
+        defined = define_remaining_strings(
+            targets, orig, data_base, token_re, dry_run, preview=preview
+        )
 
     if json_output:
         payload: dict[str, Any] = {

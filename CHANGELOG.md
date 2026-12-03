@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew source inline-strings --dry-run` reports the counts the run
+  reaches: each pass previews on the text the pass before would write. Every
+  pass read the unmodified files, so the preview defined a string for each
+  placeholder the first pass would have inlined, where the run defines none.
+
 - `rebrew source inline-strings --files` selects sources by path, as
   `--raw-addresses` does, and refuses a path that names no scanned source.
   It matched base names, so `--files src/a.c` also rewrote every other `a.c`
