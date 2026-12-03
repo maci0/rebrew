@@ -297,7 +297,7 @@ def project_root(config: WorkerConfig, project_dir: str) -> Path:
 def target_config(root: Path, sha256: str, *, rebrew_target: str = "") -> Any:
     """The project config of the target whose binary hashes to *sha256*.
 
-    A named target must have that digest and a binary inside *root*.
+    The target, named or chosen by digest, must have a binary inside *root*.
     With neither field, load the project's default target.
     """
     from rebrew.workspace import read_config, target_binary, targets_table
@@ -314,8 +314,10 @@ def target_config(root: Path, sha256: str, *, rebrew_target: str = "") -> Any:
         if rebrew_target and name != rebrew_target:
             continue
         binary = target_binary(root, entry)
-        if rebrew_target and binary is not None and not binary.resolve().is_relative_to(root):
-            break
+        if binary is not None and not binary.resolve().is_relative_to(root):
+            if rebrew_target:
+                break
+            continue  # a binary outside the project is never the hash-selected one
         if binary is not None and binary.is_file() and sha256_file(binary) == wanted:
             return project_config(root, name)
     if rebrew_target:

@@ -1657,13 +1657,38 @@ def _import_target(root: Path, raw: dict[str, Any], sha256: str) -> str:
         )
     if len(matches) > 1:
         raise import_refused(f"targets {', '.join(matches)} all name the project binary; keep one")
-    entry = targets_table(raw)[matches[0]]
-    if entry.get("raw_link"):
-        raise import_refused(
-            f"rebrew-project.toml sets raw_link for target {matches[0]}; an imported raw link is an"
-            " unverified build output, so remove it"
-        )
     return matches[0]
+
+
+def _confined_import_targets(root: Path, raw: dict[str, Any], selected: str) -> Any:
+    """The *selected* target's config, after confining every target of the archive.
+
+    An op that later picks a target by hash may load any of them, so each must
+    keep its paths inside *root* and carry no ``raw_link``, not only *selected*.
+    """
+    from rebrew.config import load_config
+    from rebrew.errors import ConfigError
+    from rebrew.workspace import targets_table
+
+    selected_cfg = None
+    for name, entry in targets_table(raw).items():
+        if entry.get("raw_link"):
+            raise import_refused(
+                f"rebrew-project.toml sets raw_link for target {name}; an imported raw link is an"
+                " unverified build output, so remove it"
+            )
+        try:
+            cfg = load_config(root, target=name)
+        except ConfigError as exc:
+            raise invalid_project_config(root, exc) from None
+        try:
+            confined_snapshot_config(cfg, root)
+        except OpsError as exc:
+            raise import_refused(f"target {name}: {exc}") from None
+        if name == selected:
+            selected_cfg = cfg
+    assert selected_cfg is not None  # _import_target chose it from the same table
+    return selected_cfg
 
 
 def _remove_replaced_project(path: Path) -> None:
@@ -1711,10 +1736,9 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     from rebrew.config import (
         check_project_address_comment_patterns,
         inventory_path_for,
-        load_config,
         target_module,
     )
-    from rebrew.errors import ConfigError, WorkerAddressCommentPatternError
+    from rebrew.errors import WorkerAddressCommentPatternError
     from rebrew.metadata.storage import metadata_store
     from rebrew.metadata_transfer import scope_metadata_to_module
     from rebrew.project_archive import ProjectArchiveError, unpack_project_archive
@@ -1750,14 +1774,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
             raise invalid_project_config(root, exc) from None
         _import_settings_refusal(raw)
         target = _import_target(root, raw, req.sha256)
-        try:
-            cfg = load_config(root, target=target)
-        except ConfigError as exc:
-            raise invalid_project_config(root, exc) from None
-        try:
-            confined_snapshot_config(cfg, root)
-        except OpsError as exc:
-            raise import_refused(str(exc)) from None
+        cfg = _confined_import_targets(root, raw, target)
         try:
             _entries, dropped_names = read_function_structure(
                 inventory_path_for(cfg.reversed_dir, cfg)

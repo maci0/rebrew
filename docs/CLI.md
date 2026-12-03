@@ -7877,7 +7877,9 @@ Op details the contract leaves open:
   `engine_state_dirs`) passes the same checks and is not extracted;
   `intake.skipped_engine_state` counts them. The
   one target whose binary inside the archive hashes to `sha256` is imported;
-  it may not set `raw_link`. No compiler table may set `command`, `runner`,
+  every target of the archive, imported or not, must keep its paths inside the
+  project and may not set `raw_link` (an op that picks a target by hash may load
+  any of them, and only a binary inside the project is picked). No compiler table may set `command`, `runner`,
   `execution_backend` or `recompile_url`, and metadata must be TOML. The
   target's function inventory must be valid JSON whose names are at most 4096
   characters with no control character or line break; the refusal counts the

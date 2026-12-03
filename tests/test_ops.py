@@ -6694,6 +6694,53 @@ def test_a_stage_path_is_shown_without_its_scratch_directories(
 
 
 class TestImportArchive:
+    def test_every_target_of_an_archive_is_confined_not_only_the_selected_one(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path
+    ) -> None:
+        """A target listed first and naming the installed binary by absolute path is refused."""
+        import tomllib
+
+        from rebrew.ops.handlers_analysis import _binary_project
+
+        config, filestore, project = analysed_project
+        toml_path = project / "rebrew-project.toml"
+        text = toml_path.read_text(encoding="utf-8")
+        ((name, entry),) = tomllib.loads(text)["targets"].items()
+        installed = config.workspace / _binary_project(config, "imported", SHA256)
+        outside = tmp_path / "outside"
+        evil = (
+            "[targets.evil]\n"
+            f'binary = "{installed / entry["binary"]}"\n'
+            f'reversed_dir = "{entry.get("reversed_dir", "src/" + name)}"\n'
+            f'raw_link = "{outside / "linked.exe"}"\n'
+            f'output_dir = "{outside}"\n'
+            f'module = "{entry.get("module", name)}"\n\n'
+        )
+        at = text.index("[targets.")
+        toml_path.write_text(text[:at] + evil + text[at:], encoding="utf-8")
+        status, reply = _import(config, filestore, _tar_bytes(_project_members(project)))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert "evil" in reply["detail"]
+
+    def test_a_hash_selected_binary_outside_the_project_is_not_selected(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], tmp_path: Path
+    ) -> None:
+        import tomllib
+
+        from rebrew.ops.staging import target_config
+
+        _config, _filestore, project = analysed_project
+        toml_path = project / "rebrew-project.toml"
+        text = toml_path.read_text(encoding="utf-8")
+        ((name, entry),) = tomllib.loads(text)["targets"].items()
+        outside = tmp_path / "outside.exe"
+        outside.write_bytes((project / entry["binary"]).read_bytes())
+        at = text.index("[targets.")
+        toml_path.write_text(
+            text[:at] + f'[targets.evil]\nbinary = "{outside}"\n\n' + text[at:], encoding="utf-8"
+        )
+        assert target_config(project, SHA256).target_name == name
+
     def test_import_uses_the_selected_binary_as_the_default(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:
