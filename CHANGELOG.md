@@ -2,6 +2,11 @@
 
 ### Changed
 
+- **Breaking:** import `image_content_id` from `rebrew.compiler.toolchain`
+  in place of `rebrew.compiler.image_headers.image_content_id`. Import
+  `run_process_group` from `rebrew.utils` in place of
+  `rebrew.compiler.linked.run_process_group`.
+
 - Experimental `edera` and `sbx` compiler backends use local containerd images
   with image pulls and compiler networking disabled.
 
