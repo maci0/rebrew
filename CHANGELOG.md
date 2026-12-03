@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew match partitions` scores a member whose compiled size differs from
+  the target as its matched bytes less the size difference. Both sides were
+  truncated to the shorter length first, so a longer body sharing the
+  target's prefix scored the same as an exact match, and the search could
+  prefer a partition that changes code size.
+
 - `rebrew match partitions` scores each cluster once per run, so a candidate
   partition compiles only the clusters it changed, and reports a search the
   compile cap ended (`budget_exhausted` in `--json`, a line in the text

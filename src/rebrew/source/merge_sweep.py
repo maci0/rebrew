@@ -593,6 +593,9 @@ class _PartitionScorer:
                 continue
             coff_relocs = full_relocs if full_relocs else reloc_dict
             size_mismatch = len(obj_bytes) != len(target_bytes)
+            # Bytes the compile adds or lacks are unmatched: without this a
+            # longer body sharing the target's prefix scored as an exact match.
+            size_gap = abs(len(obj_bytes) - len(target_bytes))
             if size_mismatch:
                 if len(obj_bytes) > len(target_bytes):
                     obj_bytes = obj_bytes[: len(target_bytes)]
@@ -608,7 +611,10 @@ class _PartitionScorer:
                 section_va=va,
                 iat_region=iat_region,
             )
-            total += match_count if size_mismatch or not matched else len(target_bytes)
+            if size_mismatch:
+                total += max(0, match_count - size_gap)
+            else:
+                total += len(target_bytes) if matched else match_count
         return total, 1
 
     def __call__(self, partition: list[list[int]]) -> tuple[int, int]:

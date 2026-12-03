@@ -563,6 +563,20 @@ class TestPartitionScorer:
         assert len(calls) == 1
         assert matched == 20  # both members scored from the one build
 
+    @pytest.mark.parametrize(("obj_size", "score"), [(10, 10), (12, 8), (8, 6)])
+    def test_a_size_mismatch_scores_below_an_exact_match(
+        self, tmp_path: Path, monkeypatch: Any, obj_size: int, score: int
+    ) -> None:
+        """Bytes a compile adds or lacks are unmatched, even when the prefix agrees."""
+        import rebrew.source.merge_sweep as ms
+
+        cfg = _scorer_cfg(tmp_path)
+        _write_source(cfg.reversed_dir / "a.c", A, "_func_a")
+        calls: list[dict[str, Any]] = []
+        self._patch_compile(monkeypatch, calls, size=obj_size)
+        scorer = ms._PartitionScorer(cfg, {A: _make_ann(A, "a.c", "_func_a")}, {})
+        assert scorer([[A]]) == (score, 1)
+
     def test_unchanged_cluster_is_not_recompiled_for_the_next_partition(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:
