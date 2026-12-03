@@ -1625,6 +1625,42 @@ def test_selected_function_addition_preserves_bytes_and_requires_digest(tmp_path
     assert out.read_bytes() == original + b"int missing(void) { return 0; }\n"
 
 
+def test_selected_data_symbol_reads_the_projects_metadata_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project keeping its stores in the source tree is read there, not in the cwd."""
+    from rebrew.metadata.data import record_data_rows
+
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game.dll"\n'
+        '[targets."game.dll"]\nbinary = "original/x.dll"\nreversed_dir = "src"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "rebrew-functions.toml").write_text("", encoding="utf-8")
+    record_data_rows(
+        tmp_path / "src",
+        [
+            {
+                "module": "GOLD",
+                "va": 0x1000,
+                "identity": {"name": "g_data", "kind": "GLOBAL"},
+                "fill": {"section": ".data", "size": 4, "type": "int"},
+            }
+        ],
+    )
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "stubs.c"
+    out.write_bytes(b"int keep = 0;\n")
+    args = ["--output", str(out), "--update-data-symbol", "g_data", "--json"]
+    preview = CliRunner().invoke(gen_stubs.app, [*args, "--dry-run"])
+    assert preview.exit_code == 0, preview.output
+    digest = cli_payload(preview)["digest"]
+    result = CliRunner().invoke(gen_stubs.app, [*args, "--expected-digest", digest])
+    assert result.exit_code == 0, result.output
+    assert out.read_bytes() == b"int keep = 0;\nint g_data = 0;\n"
+
+
 def test_selected_data_symbol_dry_run_apply_and_refusals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

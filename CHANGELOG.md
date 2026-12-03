@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- `rebrew build symbol-stubs` reads data rows from the project's metadata
+  directory (`--update-data-symbol`, and the read-only placement of `.rdata`
+  stubs), and resolves a row's `file` against it. It read the directory it
+  ran in, so a project keeping its stores in the source tree, or a run from a
+  build directory, refused every `--update-data-symbol` name and placed no
+  stub read-only. Outside a project it still reads the current directory.
+
 - `rebrew source inline-strings --dry-run` reports the counts the run
   reaches: each pass previews on the text the pass before would write. Every
   pass read the unmodified files, so the preview defined a string for each

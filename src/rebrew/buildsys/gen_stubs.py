@@ -1957,7 +1957,14 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Generate a stub TU for unresolved linker symbols."""
+    from rebrew.config import load_config
+    from rebrew.workspace.config import walk_up_to_root
+
     root = Path.cwd()
+    # Data rows, and their row-relative `file` paths, live in the project's
+    # metadata directory, which need not be the directory the command runs in.
+    project_root = walk_up_to_root(root)
+    metadata_dir = load_config(project_root).metadata_dir if project_root is not None else root
     if dry_run and build_cmd:
         error_exit(
             "--dry-run cannot run --build-cmd; pass --log or pipe linker output instead",
@@ -2012,7 +2019,7 @@ def main(
                 if set(update_data_symbol) & set(update_symbol or []):
                     raise ValueError("selected symbols must be distinct across options")
                 rows_by_name: dict[str, list[tuple[tuple[str, int], dict[str, typing.Any]]]] = {}
-                for key, row in load_data_metadata(root, deepcopy=False).items():
+                for key, row in load_data_metadata(metadata_dir, deepcopy=False).items():
                     row_name = row.get("name")
                     if not isinstance(row_name, str):
                         continue
@@ -2020,7 +2027,7 @@ def main(
                     if isinstance(stored_file, str) and stored_file:
                         row_path = Path(stored_file)
                         if not row_path.is_absolute():
-                            row_path = root / row_path
+                            row_path = metadata_dir / row_path
                         if row_path.resolve() != target.resolve():
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
@@ -2156,7 +2163,7 @@ def main(
     # read-only storage. Writes reached only through &symbol or a callee are
     # not visible in the source scan.
     ranges = section_ranges(root / reference) if reference is not None else None
-    rdata_symbols = collect_rdata_symbols(root, module, ranges)
+    rdata_symbols = collect_rdata_symbols(metadata_dir, module, ranges)
     written_symbols = collect_written_symbols(src, extern_info)
     const_symbols = rdata_symbols - written_symbols
 
