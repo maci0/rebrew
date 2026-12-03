@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.103.0] - 2026-12-03
+
 ### Changed
 
 - **Breaking:** import `image_content_id` from `rebrew.compiler.toolchain`
