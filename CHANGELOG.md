@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- `rebrew binsync export --clean` removes a function's TOML only when the run saw every function. With `--module` it is refused before anything is written, and after a failed catalog scan the clean is skipped with a warning and `clean_skipped` in the JSON. Both deleted the TOMLs of every function the run did not write (catalog-only functions, and with `--module` the other modules' functions too), names collaborators gave in their decompiler, and `--git` committed the deletion. (D-engines10-301)
+
 - `rebrew.import_archive` confines every target of an archive, not only the imported one: each must keep its paths inside the project and may not set `raw_link`, or the import answers 422 `project-import-refused` naming the target. An op that picks a target by hash took the first in table order, so an archive could list first a target naming the installed binary by absolute path, with paths outside the project the import never checked, and every hash-selected op (`describe`, `decompile`, `xrefs`, `build`, ...) then loaded it. `rebrew.ops.staging.target_config` also no longer selects a binary outside the project by hash, as it already refused for a named target. (D-engines10-206)
 
 - A `__stdcall`, `__fastcall` or `__vectorcall` prototype with an `unsigned __int64` or `signed __int64` parameter is decorated with 8 bytes for it, as MSVC does (`int __stdcall f(unsigned __int64 x)` is `_f@8`). The size table held only `__int64`, so the derived symbol was `_f@4` and `rebrew.verify_function`, `apply_candidate` and `verify_target` asked `rebrew test` for a symbol the object does not hold; 6.76.0 decorated it `_f@8`. (D-engines10-212)

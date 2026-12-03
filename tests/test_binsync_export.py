@@ -849,6 +849,61 @@ class TestBinsyncCatalogSync:
         assert not (outdir / "functions" / "99999999.toml").exists()
         assert len(_j.loads(r2.stdout).get("cleaned", [])) == 2
 
+    def _two_function_export(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """An annotated foo and a catalog-only bar_func, exported once without --clean."""
+        import json as _json
+
+        write_source(tmp_path / "rebrew-project.toml", _TOML_WITH_SERVER, encoding="utf-8")
+        (tmp_path / "src" / "server").mkdir(parents=True)
+        write_source(
+            tmp_path / "src" / "server" / "foo.c",
+            "/* ADDRESS: SERVER 0x10001000 */\n\n\nint foo(void){return 1;}\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x10001000": {"kind": "FUNCTION", "size": 10}},
+        )
+        (tmp_path / "src" / "server" / "function_structure.json").write_text(
+            _json.dumps(
+                [
+                    {"va": 0x10001000, "size": 10, "name": "foo"},
+                    {"va": 0x10002000, "size": 16, "name": "bar_func"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        outdir = tmp_path / "state"
+        monkeypatch.chdir(tmp_path)
+        first = runner.invoke(app, ["binsync", "export", str(outdir), "--json"])
+        assert first.exit_code == 0, first.output
+        assert (outdir / "functions" / "10002000.toml").exists()
+        return outdir
+
+    def test_clean_with_module_is_refused_before_anything_is_deleted(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        outdir = self._two_function_export(tmp_path, monkeypatch)
+        result = runner.invoke(
+            app, ["binsync", "export", str(outdir), "--module", "SERVER", "--clean", "--json"]
+        )
+        assert result.exit_code != 0
+        assert "--module" in result.output
+        assert (outdir / "functions" / "10002000.toml").exists()
+
+    def test_clean_after_a_failed_catalog_scan_deletes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        outdir = self._two_function_export(tmp_path, monkeypatch)
+
+        def broken(_cfg: Any) -> list[Any]:
+            raise OSError("catalog unreadable")
+
+        monkeypatch.setattr("rebrew.catalog.cached_function_list", broken)
+        result = runner.invoke(app, ["binsync", "export", str(outdir), "--clean", "--json"])
+        assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload.get("cleaned", []) == []
+        assert "catalog scan failed" in payload["clean_skipped"]
+        assert (outdir / "functions" / "10002000.toml").exists()
+
     def test_module_filter_still_works_with_catalog(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

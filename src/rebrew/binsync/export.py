@@ -326,7 +326,12 @@ def main(
         False, "--git", help="Stage and commit the state directory with git"
     ),
     clean: bool = typer.Option(
-        False, "--clean", help="Remove orphan function TOMLs no longer in the catalog or metadata"
+        False,
+        "--clean",
+        help=(
+            "Remove orphan function TOMLs no longer in the catalog or metadata. Refused with"
+            " `--module`; skipped (`clean_skipped` in JSON) when the catalog scan fails"
+        ),
     ),
     user: str | None = typer.Option(
         None,
@@ -338,6 +343,13 @@ def main(
 ) -> None:
     """Export Rebrew symbols and types to a BinSync state directory."""
     serial.require_declib(json_mode=json_output)
+    if clean and module is not None:
+        # The run writes one module, so every other function's TOML would read as an orphan.
+        error_exit(
+            "--clean removes every function TOML the export does not write, so it needs the whole"
+            " target: drop --module",
+            json_mode=json_output,
+        )
     cfg = require_config(target=target, json_mode=json_output)
 
     result = export_state(
@@ -393,6 +405,8 @@ def export_state(
     # binary, not just the reversed subset, so that collaborators see the
     # complete function list with offsets and sizes.
     catalog_func_entries: list[object] = []
+    # Whether every catalog function was read: --clean deletes only against a whole list.
+    catalog_complete = True
     try:
         import warnings
 
@@ -447,6 +461,7 @@ def export_state(
     except Exception as exc:
         # A failed catalog scan would silently ship an incomplete export
         # (every not-yet-reversed function missing) — surface it.
+        catalog_complete = False
         logger.warning("Catalog scan failed — export omits catalog-only functions", exc_info=True)
         console.print(
             f"[yellow]warning:[/] catalog scan failed ({exc.__class__.__name__}: {exc}); "
@@ -673,7 +688,16 @@ def export_state(
     # --clean before manifest/git so the committed tree matches on-disk state
     # and a re-export with identical content is a no-op.
     cleaned: list[str] = []
-    if clean and not dry_run:
+    # A function this run did not write is an orphan only when the run saw every function.
+    clean_skipped = ""
+    if clean and not dry_run and module is not None:
+        clean_skipped = "a --module export does not write the other modules' functions"
+    elif clean and not dry_run and not catalog_complete:
+        clean_skipped = "the catalog scan failed, so catalog-only functions were not written"
+    if clean_skipped:
+        logger.warning("--clean skipped: %s", clean_skipped)
+        console.print(f"[yellow]warning:[/] --clean skipped: {clean_skipped}; nothing was removed")
+    elif clean and not dry_run:
         try:
             alive_vas = {int(e.va) for e in all_func_entries}  # type: ignore[attr-defined]
             funcs_dir = outdir / "functions"
@@ -743,6 +767,7 @@ def export_state(
         "metadata_file": metadata_file or None,
         "warnings": warnings_list,
         "cleaned": cleaned,
+        "clean_skipped": clean_skipped,
         "commit": commit_hash,
         "manifest": manifest_hash,
         "binary_hash": binary_hash,
@@ -864,6 +889,9 @@ def print_export_result(result: dict[str, object], *, json_output: bool, dry_run
             payload["warnings"] = warnings_list
         if cleaned:
             payload["cleaned"] = cleaned
+        clean_skipped = result.get("clean_skipped")
+        if isinstance(clean_skipped, str) and clean_skipped:
+            payload["clean_skipped"] = clean_skipped
         if commit_hash:
             payload["commit"] = commit_hash
         if module is not None:

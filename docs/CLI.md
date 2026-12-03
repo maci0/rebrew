@@ -6154,7 +6154,7 @@ identities and a row name that is not a C identifier (exported as
 | `OUTDIR` | path | required | Output directory for the BinSync state |
 | `--module` | str | none | Only export this module (e.g. SERVER) |
 | `--git` | flag | `False` | Stage and commit the state directory with git |
-| `--clean` | flag | `False` | Remove orphan function TOMLs no longer in the catalog or metadata |
+| `--clean` | flag | `False` | Remove orphan function TOMLs no longer in the catalog or metadata. Refused with `--module`; skipped (`clean_skipped` in JSON) when the catalog scan fails |
 | `--user` | str | none | BinSync user to write as (default: targets.<name>.binsync_user, the user 'rebrew binsync init' recorded, else rebrew) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--json` | flag | `False` | Output results as JSON |
