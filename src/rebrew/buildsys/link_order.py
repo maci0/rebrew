@@ -424,11 +424,23 @@ def main(
     files = iter_sources(cfg.reversed_dir, cfg)
     if not files:
         error_exit(f"no source files found in {cfg.reversed_dir}", json_mode=json_output)
+    from rebrew.source.selection import collect_target_sources
+
+    module = target_module(cfg) or None
+    try:
+        # The sources this target builds, as `rebrew build cmake-sources` selects
+        # them: a file bound only to another target is not one of them.
+        own, _foreign = collect_target_sources(cfg, module or cfg.target_name, sources=files)
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
     ordered_paths, _excluded = order_sources(
-        files, target_module_name=target_module(cfg) or None, metadata_dir=cfg.metadata_dir
+        own, target_module_name=module, metadata_dir=cfg.metadata_dir
     )
     by_key = {_abs_key(cfg.root, str(p)): _rel(cfg.root, p) for p in ordered_paths}
     computed = [_rel(cfg.root, p) for p in ordered_paths]
+    trees = [cfg.reversed_dir.resolve()]
+    if cfg.shared_dir is not None:
+        trees.append(cfg.shared_dir.resolve())
 
     cmake = cfg.root / _CMAKE_LISTS
     if not cmake.is_file():
@@ -441,6 +453,13 @@ def main(
             json_mode=json_output,
         )
     current = normalize_listed(cfg.root, block.managed, by_key)
+    # A listed source outside the scanned trees (a vendored library the build
+    # compiles) is kept, after the ordered sources, in its listed order.
+    computed += [
+        tok
+        for tok in block.managed
+        if not any(Path(_abs_key(cfg.root, tok)).resolve().is_relative_to(t) for t in trees)
+    ]
     in_sync = current == computed
     dropped = [
         tok for tok, norm in zip(block.managed, current, strict=True) if norm not in computed
@@ -473,7 +492,7 @@ def main(
                 names = ", ".join(dropped)
                 console.print(
                     f"[yellow]dropped {len(dropped)} listed file(s) "
-                    f"not in reversed_dir: {names}[/yellow]"
+                    f"not built by this target: {names}[/yellow]"
                 )
         if json_output:
             json_print(_payload(cmake, computed, current, in_sync, True, dropped, diff))

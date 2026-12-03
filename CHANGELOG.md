@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew build link-order` orders the sources this target builds, as
+  `rebrew build cmake-sources` selects them, and keeps a listed source
+  outside `reversed_dir` and `shared_dir` after them. `--apply` removed such
+  vendored library sources from `CMakeLists.txt` and added files bound only
+  to other targets; `--check` reported a correct list as drift.
+
 - `rebrew build cmake-flags` writes a file's per-function toolchain pin into
   its `COMPILE_FLAGS` as `/REBREW_TOOLCHAIN:<name>`, the pseudo-flag
   `rebrew build driver` selects the compiler from and `rebrew test` reads

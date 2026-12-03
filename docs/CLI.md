@@ -5357,7 +5357,10 @@ so the link builds TUs in position-aligned order. Default prints the
 computed order (preview); `--apply` rewrites the `set(SOURCES ...)` block
 (or the first `add_library`/`add_executable` file list) in place, keeping
 keywords, quoting, and surrounding text; `--dry-run` previews without
-writing; `--check` exits 1 with a unified diff on drift (CI gate).
+writing; `--check` exits 1 with a unified diff on drift (CI gate). The
+list holds the sources this target builds (as `cmake-sources` selects
+them), then any listed source outside `reversed_dir` and `shared_dir` in
+its listed order.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

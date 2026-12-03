@@ -238,6 +238,43 @@ class TestLinkOrderCli:
         assert "STATIC WIN32" in " ".join(text.split())
         assert text.index("src/a.c") < text.index("src/b.c")
 
+    def test_apply_keeps_a_listed_source_outside_the_scanned_tree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A vendored library the build compiles stays listed, after the ordered sources."""
+        _make_project(
+            tmp_path,
+            {"a.c": 0x10001000, "b.c": 0x10003000},
+            "set(SOURCES src/b.c vendor/zlib.c src/a.c)\n",
+        )
+        result = _invoke(tmp_path, monkeypatch, "--apply")
+        assert result.exit_code == 0, result.output
+        text = (tmp_path / "CMakeLists.txt").read_text(encoding="utf-8")
+        assert text == "set(SOURCES src/a.c src/b.c vendor/zlib.c)\n"
+        assert _invoke(tmp_path, monkeypatch, "--check").exit_code == 0
+
+    def test_apply_does_not_add_another_targets_source(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A file bound only to another target is not part of this target's build."""
+        _make_project(tmp_path, {"a.c": 0x10001000}, "set(SOURCES src/a.c)\n")
+        write_source(
+            tmp_path / "rebrew-project.toml",
+            _TOML_CFG + '\n[targets.client]\nmodule = "client.dll"\nbinary = "server.dll"\n'
+            'reversed_dir = "src"\n',
+            encoding="utf-8",
+        )
+        write_source(
+            tmp_path / "src" / "other.c",
+            SourceFixture(
+                "/* ADDRESS: client.dll 0x10002000 */\nvoid g(void) {}\n",
+                {"client.dll.0x10002000": {"kind": "FUNCTION"}},
+            ),
+            encoding="utf-8",
+        )
+        result = _invoke(tmp_path, monkeypatch, "--check")
+        assert result.exit_code == 0, result.output
+
     def test_extra_source_appended_on_apply(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
