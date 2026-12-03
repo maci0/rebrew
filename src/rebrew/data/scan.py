@@ -1204,13 +1204,14 @@ def scan_globals(
                 entry.storage_kind = "object"
                 entry.backing = ""
         elif entry.annotated:
-            from rebrew.data.layout import estimate_type_size
+            from rebrew.data.layout import data_symbol_size
 
             entry.storage_kind = "alias"
             entry.backing = owner.name
             # A field at offset zero does not acquire the backing array's
             # complete extent merely because they share a metadata key.
-            entry.size = estimate_type_size(entry.type_str)
+            arch = getattr(cfg, "arch", "x86_32")
+            entry.size = data_symbol_size({"type": entry.type_str}, arch=arch) or None
 
     # Compare type shapes; preserve the source spellings in each report.
     int_bits = 16 if arch_pointer_size(getattr(cfg, "arch", "x86_32")) == 2 else 32

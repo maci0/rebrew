@@ -143,7 +143,15 @@ def test_duplicate_tentative_definitions_are_owners(tmp_path: Path) -> None:
     assert scan.to_dict()["summary"]["multiple_definitions"] == 1
 
 
-def test_first_field_alias_does_not_reclassify_its_backing_definition(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("declaration", "size"),
+    [("int first", 4), ("struct Header first", None), ("int first[N]", None)],
+    ids=["known", "struct-is-unknown", "unfolded-bound-is-unknown"],
+)
+def test_first_field_alias_does_not_reclassify_its_backing_definition(
+    tmp_path: Path, declaration: str, size: int | None
+) -> None:
+    """The alias's own extent, never a guessed one (unknown is ``None``)."""
     from types import SimpleNamespace
 
     from rebrew.data.ownership import resolve_backing_owners
@@ -157,7 +165,7 @@ def test_first_field_alias_does_not_reclassify_its_backing_definition(tmp_path: 
     )
     write_source(
         tmp_path / "field.h",
-        "/* ADDRESS: SERVER 0x1000 */\nextern int first;\n",
+        f"/* ADDRESS: SERVER 0x1000 */\nextern {declaration};\n",
         metadata_fields={"SERVER.0x1000": {"kind": "GLOBAL"}},
         metadata_dir=tmp_path,
     )
@@ -184,7 +192,7 @@ def test_first_field_alias_does_not_reclassify_its_backing_definition(tmp_path: 
     assert scan.globals["storage"].backing == ""
     assert scan.globals["storage"].size == 32
     assert scan.globals["first"].storage_kind == "alias"
-    assert scan.globals["first"].size == 4
+    assert scan.globals["first"].size == size
     assert scan.globals["first"].generated_owners == ["owner.c (via storage)"]
 
 

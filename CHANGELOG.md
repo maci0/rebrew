@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew data list` and `rebrew.data_list` report an alias global's `size`
+  as `null` when its type has no known extent (a struct, an unknown typedef,
+  an unfolded bound); it reported a guessed 4 bytes.
+
 - A MIPS GPREL16, GOT16, CALL16 or other 16-bit fixup the comparison accepts
   is no longer reported as a conflicting whole-word binding: its
   `relocation_bindings` row has kind `mips_imm16` and status `UNSUPPORTED`,
