@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew binsync import` prints collaborator-written names in the dry-run
+  preview and the conflict lines as literal text, as its skipped-detail lines
+  already did. Rich markup in a BinSync name printed as a clickable hyperlink
+  or restyled the line.
+
 - `rebrew todo`'s start-function lane lists the 50 largest unstarted
   functions. It took the first 50 candidates in address order and ranked
   only those, so in a large project the biggest unstarted functions never

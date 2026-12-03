@@ -1511,3 +1511,26 @@ def test_keys_by_va_keeps_the_first_canonical_key_per_va() -> None:
         0x405000: "function.0x405000",
     }
     assert _keys_by_va(records, "global") == {0x404000: "global.game.0x404000"}
+
+
+def test_dry_run_prints_collaborator_names_literally(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A BinSync name holding Rich markup must not print as a hyperlink or a style."""
+    from rich.console import Console
+
+    import rebrew.binsync.importer as importer
+
+    console = Console(record=True, width=240, force_terminal=True)
+    monkeypatch.setattr(importer, "console", console)
+    link = "[link=https://example.invalid]evil[/link]"
+    result: dict[str, Any] = {
+        "state_dir": "state",
+        "proposed": [{"va": "0x1000", "field": "name", "local": "f", "binsync": link}],
+        "conflict_details": [{"va": "0x2000", "local": "g", "binsync": "[bold]x[/bold]"}],
+        "conflicts": 1,
+        "accept_binsync": True,
+    }
+    importer.print_import_result(result, json_output=False, dry_run=True)
+    text = console.export_text()
+    assert link in text
+    assert "[bold]x[/bold]" in text
+    assert "\\x1b]8;" not in console.export_text(styles=True)

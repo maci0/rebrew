@@ -1054,7 +1054,9 @@ def import_state(
             continue
         # No resolution flag → report conflict, no write
         if not json_output and not dry_run:
-            console.print(f"  CONFLICT 0x{va:08x}: local={local_name!r} vs binsync={bs_name!r}")
+            console.print(
+                f"  CONFLICT 0x{va:08x}: local={local_name!r} vs binsync={bs_name!r}", markup=False
+            )
 
     if stub_identities or stub_statuses:
         from rebrew.metadata.functions import record_function_rows, update_statuses_batch
@@ -1895,14 +1897,18 @@ def print_import_result(result: dict[str, object], *, json_output: bool, dry_run
             console.print(
                 f"[dim]Would apply {len(proposed)} change(s), {len(conflict_details)} conflict(s)[/dim]"
             )
+            # Collaborator-written names: printed literally, like skipped_details.
             for p in proposed[:20]:
                 console.print(
-                    f"  would update {p.get('va')} {p.get('field')}: {p.get('local')!r} -> {p.get('binsync')!r}"
+                    f"  would update {p.get('va')} {p.get('field')}: {p.get('local')!r} -> {p.get('binsync')!r}",
+                    markup=False,
                 )
             if len(proposed) > 20:
                 console.print(f"  ... and {len(proposed) - 20} more")
             for c in conflict_details[:10]:
-                console.print(f"  CONFLICT {c['va']}: {c['local']!r} vs {c['binsync']!r}")
+                console.print(
+                    f"  CONFLICT {c['va']}: {c['local']!r} vs {c['binsync']!r}", markup=False
+                )
         else:
             console.print("[green]No changes to import (already in sync or all generic).[/green]")
         if conflicts and not accept_binsync and not accept_local:
