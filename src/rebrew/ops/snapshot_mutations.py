@@ -242,10 +242,14 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
         elif req.operation == "split":
             source = checked_path(root, req.source)
             address = [f"--va=0x{va:x}"] if req.va is not None else []
+            split = ["source", "split", "--json", *address]
+            operands = [target, "--", str(source)]
+            if not req.dry_run:
+                # split's --force also overwrites existing outputs: refuse what the
+                # preview refuses before confirming with it.
+                ops.run_rebrew([*split, "--dry-run", *operands], root, ops.COMMAND_TIMEOUT_SECONDS)
             result = ops.run_rebrew(
-                ["source", "split", "--json", *address, *confirmed, target, "--", str(source)],
-                root,
-                ops.COMMAND_TIMEOUT_SECONDS,
+                [*split, *confirmed, *operands], root, ops.COMMAND_TIMEOUT_SECONDS
             )
         else:
             if len(req.sources) < 2 or len(req.sources) > 1024:

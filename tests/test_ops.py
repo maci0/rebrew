@@ -5616,6 +5616,58 @@ class TestRetainedSnapshotApi:
         assert reply["result"]["count"] == len(expected)
         assert {int(file["va"], 16) for file in reply["result"]["files"]} == expected
 
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_split_apply_refuses_what_its_preview_refuses(
+        self, fresh_analysis: tuple[Path, dict[str, Any]], tmp_path: Path, dry_run: bool
+    ) -> None:
+        """An output name that is an existing project source is refused by the preview, so
+        the apply (which confirms with ``--force``) must not overwrite it (D-engines10-1802)."""
+        from rebrew.config import inventory_path_for, load_config
+        from rebrew.metadata.functions import record_function_identity
+
+        config, project = _copy_analysed(fresh_analysis, tmp_path)
+        cfg = load_config(project)
+        source = cfg.reversed_dir / "multi.c"
+        source.write_text("int first(void) { return 0; }\nint second(void) { return 1; }\n")
+        existing = cfg.reversed_dir / "first.c"
+        existing.write_text("int keep_me(void) { return 7; }\n")
+        for va, name in enumerate(("first", "second")):
+            record_function_identity(
+                cfg.metadata_dir,
+                module=cfg.module,
+                va=va,
+                file=source.relative_to(cfg.metadata_dir).as_posix(),
+                kind="FUNCTION",
+                symbol=f"_{name}",
+                name=name,
+            )
+        assert config.filestore is not None
+        files = []
+        for path in (
+            project / "rebrew-project.toml",
+            cfg.metadata_dir / "rebrew-functions.toml",
+            inventory_path_for(cfg.reversed_dir, cfg),
+            source,
+            existing,
+        ):
+            data = path.read_bytes()
+            digest, key = _store(config.filestore, data)
+            relative = path.relative_to(project).as_posix()
+            files.append({"path": relative, "size": len(data), "digest": digest, "key": key})
+        request = {
+            "files": files,
+            "rebrew_target": fresh_analysis[1]["analysis_capture"]["target"],
+            "sha256": SHA256,
+            "binary_key": KEY,
+            "operation": "split",
+            "source": source.relative_to(project).as_posix(),
+            "dry_run": dry_run,
+        }
+        body = json.dumps(request).encode()
+        refusal = _refusal(config, "rebrew.retained_source_operation", body)
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert "Output file already exists" in refusal["detail"]
+
     def test_documented_names_snapshot(self) -> None:
         """Gating: the documented names keep their import path and shape."""
         import inspect
