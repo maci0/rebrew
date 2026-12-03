@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- A relative `targets.<name>.binsync_state_dir` is under the project root for
+  `rebrew sync` and `rebrew doctor`, as `rebrew metadata backup` reads it.
+  Run from a subdirectory, `rebrew sync push` exported into (and created)
+  `<cwd>/<dir>`, and doctor reported the state directory missing.
+
 - `rebrew build link-order` orders the sources this target builds, as
   `rebrew build cmake-sources` selects them, and keeps a listed source
   outside `reversed_dir` and `shared_dir` after them. `--apply` removed such

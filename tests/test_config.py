@@ -3154,3 +3154,23 @@ profile = "msvc-7.0"
 
         command = profile_defaults()["msvc-7.0"]["command"]
         assert command == "wine toolchain/msvc/7.0-win32/source/Vc7/bin/cl.exe"
+
+
+def test_relative_binsync_state_dir_is_under_the_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`rebrew sync` and `doctor` run from a subdirectory read the configured directory.
+
+    `rebrew metadata backup` already reads the key as project-relative.
+    """
+    (tmp_path / "rebrew-project.toml").write_text(
+        '[project]\ndefault_target = "game.dll"\n'
+        '[targets."game.dll"]\nbinary = "game.dll"\nbinsync_state_dir = "state"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    monkeypatch.chdir(tmp_path / "src")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        cfg = load_config()
+    assert cfg.binsync_state_dir == str(tmp_path / "state")

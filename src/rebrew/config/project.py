@@ -1228,8 +1228,16 @@ def load_config(
             tgt.get("ghidra_program_path"), "", f"targets.{target}.ghidra_program_path"
         ),
         ghidra_backend=ghidra_backend_val,
-        binsync_state_dir=as_str(
-            tgt.get("binsync_state_dir"), "", f"targets.{target}.binsync_state_dir"
+        # Project-relative, as `rebrew metadata backup` reads it: a run from a
+        # subdirectory must not export into <cwd>/<dir>.
+        binsync_state_dir=(
+            str(root / Path(state).expanduser())
+            if (
+                state := as_str(
+                    tgt.get("binsync_state_dir"), "", f"targets.{target}.binsync_state_dir"
+                )
+            )
+            else ""
         ),
         binsync_user=as_str(tgt.get("binsync_user"), "", f"targets.{target}.binsync_user"),
         inventory_file=as_str(tgt.get("inventory_file"), "", f"targets.{target}.inventory_file"),
