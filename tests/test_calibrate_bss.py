@@ -95,7 +95,9 @@ class TestCalibrateLoop:
         original = stub.read_text(encoding="utf-8")
 
         monkeypatch.setattr(
-            cb, "find_link_cmd", lambda root, json_mode=False: (tmp_path, "true {out}", tmp_path)
+            cb,
+            "find_link_cmd",
+            lambda root, target=None, json_mode=False: (tmp_path, "true {out}", tmp_path),
         )
         # Raw .data VS is 0x10 against a 0x20 target, so the tail is rewritten
         # before the compile that then fails.
@@ -138,7 +140,9 @@ class TestCalibrateLoop:
         (tmp_path / "src" / "link_stubs.c.obj").write_bytes(b"")
 
         monkeypatch.setattr(
-            cb, "find_link_cmd", lambda root, json_mode=False: (tmp_path, "true {out}", tmp_path)
+            cb,
+            "find_link_cmd",
+            lambda root, target=None, json_mode=False: (tmp_path, "true {out}", tmp_path),
         )
         monkeypatch.setattr(cb, "read_data_vs", lambda path: 0x10)
 
@@ -182,7 +186,9 @@ class TestCalibrateLoop:
             real_write(path, text, **kwargs)
 
         monkeypatch.setattr(
-            cb, "find_link_cmd", lambda root, json_mode=False: (tmp_path, "true {out}", tmp_path)
+            cb,
+            "find_link_cmd",
+            lambda root, target=None, json_mode=False: (tmp_path, "true {out}", tmp_path),
         )
         monkeypatch.setattr(cb, "read_data_vs", lambda path: 0x10)
         monkeypatch.setattr(cb, "atomic_write_text", flaky_write)
@@ -248,6 +254,48 @@ class TestCalibrateLoop:
         assert result.exit_code == 0, result.output
         assert [row["delta"] for row in json.loads(result.output)["iters"]] == [0x10, 0]
         assert stub.read_text(encoding="utf-8") == "char g_bss_tail[0x20];\n"
+
+    def test_relinks_the_selected_target_in_a_multi_target_build(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The link whose ``/out:`` is the target, not the first ``CMakeFiles`` entry."""
+        import subprocess
+
+        from rebrew.data import calibrate_bss as cb
+
+        stub = self._project(tmp_path)
+        for name in ("a", "b"):
+            target_dir = tmp_path / "build" / "CMakeFiles" / f"{name.upper()}.dir"
+            (target_dir / "src").mkdir(parents=True)
+            (target_dir / "link.txt").write_text(
+                f"link /nologo CMakeFiles/{name.upper()}.dir/src/link_stubs.c.obj "
+                f"/out:{name}.dll\n",
+                encoding="utf-8",
+            )
+            (target_dir / "src" / "link_stubs.c.obj").write_text("10", encoding="utf-8")
+        linked: list[str] = []
+
+        def fake_run(
+            cmd: list[str], cwd: Path, **kwargs: object
+        ) -> subprocess.CompletedProcess[bytes]:
+            if cmd[0] == "link":
+                linked.append(cmd[2])
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        monkeypatch.setattr(cb, "run_process_group", fake_run)
+        monkeypatch.setattr(cb, "read_data_vs", lambda path: 0x1020)
+        result = self._invoke(
+            tmp_path, monkeypatch, "--target", "b.dll", "--target-vs", "0x1020", "--json"
+        )
+        assert result.exit_code == 0, result.output
+        assert linked == ["CMakeFiles/B.dir/src/link_stubs.c.obj"]
+        assert stub.read_text(encoding="utf-8") == "char g_bss_tail[0x10];\n"
+
+        linked.clear()
+        result = self._invoke(tmp_path, monkeypatch, "--target", "c.dll", "--target-vs", "0x1020")
+        assert result.exit_code != 0
+        assert "unresolved CMake link output for 'c.dll'" in " ".join(result.output.split())
+        assert linked == []
 
     def test_refuses_when_the_build_left_no_stub_object(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

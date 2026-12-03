@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew build calibrate-bss` in a build tree with several CMake targets
+  relinks the one whose `/out:` is `--target` (else the default target) and
+  refuses when none or several match; it relinked the first target by name.
+
 - `rebrew binsync overlay --fields global` renames a named global through the
   project rename engine, as `binsync import` does, so its declarations and
   references follow; it rewrote only the data row's name.

@@ -125,6 +125,31 @@ def link_objects(root: Path, target: str | None = None) -> list[Path]:
     )
 
 
+def cmake_link_dir(dirs: list[Path], target: str) -> Path:
+    """The one CMake target directory in *dirs* whose ``link.txt`` writes *target*.
+
+    *target* is the linked file name (e.g. ``game.dll``), matched against each
+    ``/out:`` or ``-o`` output.  Raises :class:`ValueError` when none or several match.
+    """
+    wanted = fold_ident(config_path(target).name)
+    matches = []
+    for candidate in dirs:
+        link_txt = candidate / "link.txt"
+        if not link_txt.is_file():
+            continue
+        command = link_txt.read_text(encoding="utf-8", errors="replace")
+        outputs = {
+            fold_ident(config_path(a or b or c).name)
+            for a, b, c in _LINK_OUTPUT_RE.findall(command)
+        }
+        if wanted in outputs:
+            matches.append(candidate)
+    if len(matches) != 1:
+        detail = "ambiguous" if matches else "unresolved"
+        raise ValueError(f"{detail} CMake link output for {target!r}")
+    return matches[0]
+
+
 def _cmake_rsp_objects(build_dir: Path, target: str | None = None) -> list[Path] | None:
     """Objects from a CMake build's ``objects*.rsp`` in link order.
 
@@ -135,25 +160,7 @@ def _cmake_rsp_objects(build_dir: Path, target: str | None = None) -> list[Path]
     rsp_dirs = sorted({path.parent for path in (build_dir / "CMakeFiles").glob("*/objects*.rsp")})
     if not rsp_dirs:
         return None
-    chosen = rsp_dirs[0]
-    if target:
-        wanted = fold_ident(config_path(target).name)
-        matches = []
-        for candidate in rsp_dirs:
-            link_txt = candidate / "link.txt"
-            if not link_txt.is_file():
-                continue
-            command = link_txt.read_text(encoding="utf-8", errors="replace")
-            outputs = {
-                fold_ident(config_path(a or b or c).name)
-                for a, b, c in _LINK_OUTPUT_RE.findall(command)
-            }
-            if wanted in outputs:
-                matches.append(candidate)
-        if len(matches) != 1:
-            detail = "ambiguous" if matches else "unresolved"
-            raise ValueError(f"{detail} CMake link output for {target!r}")
-        chosen = matches[0]
+    chosen = cmake_link_dir(rsp_dirs, target) if target else rsp_dirs[0]
     text = "\n".join(
         path.read_text(encoding="utf-8", errors="surrogateescape")
         for path in sorted(chosen.glob("objects*.rsp"))

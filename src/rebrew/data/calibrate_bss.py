@@ -93,19 +93,39 @@ def _layout_data_vs(root: Path, target: str | None = None) -> int | None:
     return None
 
 
-def find_link_cmd(root: Path, *, json_mode: bool = False) -> tuple[Path, str, Path]:
-    """(link cwd, link template, target dir) from build/CMakeFiles/*/link.txt."""
+def find_link_cmd(
+    root: Path, target: str | None = None, *, json_mode: bool = False
+) -> tuple[Path, str, Path]:
+    """(link cwd, link template, target dir) from build/CMakeFiles/*/link.txt.
+
+    A build tree with several links takes the one whose ``/out:`` is *target*,
+    else the project's default target, as :func:`rebrew.data.layout.link_objects` does.
+    """
+    from rebrew.config import project_default_target, read_project_toml
+    from rebrew.data.layout import cmake_link_dir
+
     hits = sorted((root / "build/CMakeFiles").glob("*/link.txt"))
     if not hits:
         error_exit(
             "no build/CMakeFiles/*/link.txt found — build the project first",
             json_mode=json_mode,
         )
-    txt = hits[0].read_text(encoding="utf-8").strip()
+    link_txt = hits[0]
+    if len(hits) > 1:
+        try:
+            wanted = target or project_default_target(
+                read_project_toml(root / "rebrew-project.toml")
+            )
+            if not wanted:
+                raise ValueError("several CMake links and no --target or default target")
+            link_txt = cmake_link_dir([hit.parent for hit in hits], wanted) / "link.txt"
+        except (ConfigError, ValueError) as exc:
+            error_exit(f"cannot pick the link to calibrate: {exc}", json_mode=json_mode)
+    txt = link_txt.read_text(encoding="utf-8").strip()
     txt = _OUT_RE.sub("/out:{out}", txt)
     txt = _PDB_RE.sub("/pdb:{out}.pdb", txt)
     txt = f"{txt} {{options}}"
-    return root / "build", txt, hits[0].parent
+    return root / "build", txt, link_txt.parent
 
 
 def read_data_vs(path: Path) -> int:
@@ -187,7 +207,7 @@ def main(
             )
         return
 
-    link_cwd, cmd_tpl, target_dir = find_link_cmd(root, json_mode=json_output)
+    link_cwd, cmd_tpl, target_dir = find_link_cmd(root, target, json_mode=json_output)
     # CMake names an object <source name>.obj (src/link_stubs.c -> link_stubs.c.obj):
     # rebrew's toolchain sets CMAKE_C_OUTPUT_EXTENSION without the replace flag.
     rel = stub.relative_to(root)
