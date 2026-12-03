@@ -672,6 +672,24 @@ def test_a_proposal_returns_no_engine_state(tmp_path: Path, monkeypatch: Any) ->
     assert paths and [path for path in paths if ".rebrew" in Path(path).parts] == []
 
 
+def test_a_variant_search_on_a_locally_compiling_worker_is_refused(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Variants compiles the retained snapshot, so it takes the gate every retained compile takes."""
+    monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+    config, request = _renamed_candidate_request(tmp_path, "variants")
+    request.update(generations=1, population=1)
+    ran: list[Any] = []
+    monkeypatch.setattr(ops, "run_rebrew", lambda args, *a, **k: ran.append(args) or {})
+    status, body = ops.dispatch(
+        config, "rebrew.retained_source_operation", json.dumps(request).encode()
+    )
+    reply = json.loads(body)
+    assert status != 200, body
+    assert "private recompile service" in reply["detail"]
+    assert ran == []
+
+
 def test_a_variant_search_of_a_renamed_candidate_scans_and_keeps_the_renamed_registry(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

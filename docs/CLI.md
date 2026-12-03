@@ -7868,6 +7868,12 @@ Op details the contract leaves open:
   registry follows that name and derived symbol for the run and must hold the same bytes after it, as for a
   `verify_function` candidate (below), and a name another function of the module has answers 409
   `candidate-name-taken`.
+- A retained snapshot compiles only through the operator's recompile service
+  (`REBREW_RECOMPILE_URL`, which the snapshot's `[compiler] recompile_url` must
+  equal) with include directories inside the snapshot, and only with an offered
+  compiler: `verify_function`, `apply_candidate`, `verify_target`, `build` and
+  the retained variant search (`retained_source_operation` `variants`) refuse
+  otherwise before compiling.
 - While the compile backend is the remote recompile service
   (`REBREW_RECOMPILE_URL` or `[compiler] recompile_url`), `verify_function`,
   `verify_target`, `build` and the retained variant search ship the project

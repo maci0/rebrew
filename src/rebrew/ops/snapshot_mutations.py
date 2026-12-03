@@ -129,7 +129,12 @@ def snapshot_mutation(config: Any, req: Any) -> dict[str, Any]:
             ):
                 raise invalid("candidate does not match its digest")
             source.write_bytes(candidate)
-            ops.remote_header_refusal(cfg, [source])
+            if req.operation == "variants":
+                # A variant search compiles the snapshot: the gate every retained compile takes.
+                ops.refuse_compiler_not_offered(cfg)
+                ops.retained_compile_refusal(cfg, [source])
+            else:
+                ops.remote_header_refusal(cfg, [source])
             registry, renamed = _follow_candidate_anchor(cfg, root, source, retained_paths, req, va)
             if req.operation == "variants":
                 arguments = [

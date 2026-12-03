@@ -5434,6 +5434,8 @@ class TestVariantSearchBounds:
     ) -> None:
         import rebrew.ops as ops
 
+        # A variant search compiles the retained snapshot: only through the operator's service.
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:18953")
         config, request = self._request(fresh_analysis, tmp_path)
         searches = self._searches(monkeypatch)
         assert _call(config, "rebrew.retained_source_operation", request) == {
