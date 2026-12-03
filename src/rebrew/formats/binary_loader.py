@@ -28,7 +28,7 @@ import threading
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 lazy import hashlib
 lazy import importlib.metadata
 lazy import io
@@ -630,9 +630,12 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # Turbo Pascal Windows targets) — segments become sections with synthetic
     # flat section starts of ((segment_index - 1) << 16).
     if is_ne(path):
-        from rebrew.formats.ne_loader import load_ne_binary
+        from rebrew.formats.ne_loader import NeParseError, load_ne_binary
 
-        result = load_ne_binary(path)
+        try:
+            result = load_ne_binary(path)
+        except NeParseError as exc:
+            raise_malformed_binary(path, exc)
         result.arch = "x86_16"
     elif is_mz(path):
         # Plain DOS MZ executables: one pseudo code section spanning the
@@ -646,12 +649,12 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
                 result = _load_regular(path, fmt, resolved, fsize)
             else:
                 result = _parse_regular(path, fmt)
-        except ValueError:
+        except ValueError as exc:
             # LIEF cannot parse it — a plugin binary loader (novel container
             # format) gets the fallback before we give up.
             loaders = _plugin_loaders()
             if not loaders:
-                raise
+                raise_malformed_binary(path, exc)
             result = None
             for name, fn in loaders:
                 try:
@@ -671,7 +674,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
                 result = candidate
                 break
             if result is None:
-                raise
+                raise_malformed_binary(path, exc)
 
     # Every branch above either assigned a BinaryInfo or raised; narrow for
     # the cache tagging below (mypy cannot see through the bare `raise`).
@@ -728,6 +731,19 @@ def _unparseable(path: str | Path, kind: str) -> UnsupportedBinaryFormat:
     return UnsupportedBinaryFormat(
         f"{Path(path).name} cannot be parsed as {kind}: it is truncated or malformed", magic=magic
     )
+
+
+def raise_malformed_binary(path: str | Path, exc: ValueError) -> NoReturn:
+    """Raise *exc*, from parsing *path*, as the file's fault: :class:`UnsupportedBinaryFormat`.
+
+    Call inside the ``except`` that caught *exc*; a refusal already of that type
+    is re-raised unchanged.
+    """
+    if isinstance(exc, UnsupportedBinaryFormat):
+        raise exc
+    with open(path, "rb") as f:
+        magic = f.read(_MAGIC_BYTES).hex()
+    raise UnsupportedBinaryFormat(f"{Path(path).name} is malformed: {exc}", magic=magic) from exc
 
 
 _PE_LAYOUT_FIELDS = (

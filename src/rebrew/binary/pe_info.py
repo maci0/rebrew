@@ -290,30 +290,40 @@ def pe_info(path: str | Path) -> dict[str, object]:
         raise FileNotFoundError(f"Binary not found: {target}")
     import lief
 
+    from rebrew.formats.binary_loader import raise_malformed_binary
+    from rebrew.formats.ne_loader import NeParseError
+
     fmt, arch = detect_format_and_arch(target)
     size = target.stat().st_size
 
+    # A file whose magic names a format it then does not hold is the file's
+    # fault, not the engine's: every failure below is UnsupportedBinaryFormat.
     if fmt == "ne":
-        return _ne_payload(target, size, arch or "")
+        try:
+            return _ne_payload(target, size, arch or "")
+        except NeParseError as exc:
+            raise_malformed_binary(target, exc)
     if fmt == "mz":
         return _mz_payload(target, size, arch or "")
 
     if fmt == "pe":
         pe = lief.PE.parse(str(target))
         if pe is None:
-            raise ValueError(f"Failed to parse PE: {target}")
+            raise_malformed_binary(target, ValueError("LIEF cannot parse it as PE"))
+        if pe.optional_header.magic not in (lief.PE.PE_TYPE.PE32, lief.PE.PE_TYPE.PE32_PLUS):
+            raise_malformed_binary(target, ValueError("unsupported PE optional-header magic"))
         return _pe_payload(pe, target, size, arch or "")
 
     if fmt == "elf":
         elf = lief.ELF.parse(str(target))
         if elf is None:
-            raise ValueError(f"Failed to parse ELF: {target}")
+            raise_malformed_binary(target, ValueError("LIEF cannot parse it as ELF"))
         return _elf_payload(elf, size, arch or "")
 
     if fmt == "macho":
         macho = lief.MachO.parse(str(target))
         if macho is None:
-            raise ValueError(f"Failed to parse Mach-O: {target}")
+            raise_malformed_binary(target, ValueError("LIEF cannot parse it as Mach-O"))
         return _macho_payload(macho, size, arch or "")
 
     raise ValueError(f"Unsupported binary format: {target}")

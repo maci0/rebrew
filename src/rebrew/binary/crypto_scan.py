@@ -352,11 +352,13 @@ def crypto_scan(
     if not path.exists():
         raise FileNotFoundError(f"Binary not found: {path}")
 
-    from rebrew.formats.binary_loader import load_binary
+    from rebrew.formats.binary_loader import UnsupportedBinaryFormat, load_binary
     from rebrew.formats.import_table import parse_imports
 
     try:
         info = load_binary(path)
+    except UnsupportedBinaryFormat:
+        raise  # the file's fault, kept as the type callers map to 422
     except (OSError, ValueError) as exc:
         raise ValueError(f"Cannot parse binary {path}: {exc}") from exc
 

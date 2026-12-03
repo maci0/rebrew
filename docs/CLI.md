@@ -7667,8 +7667,11 @@ the attribution", nothing billed),
 `unknown-op` (404), `engine-error` (500; over HTTP a fault nothing above explains,
 a native panic among them, answers `the engine failed while answering this call`
 and the server keeps serving), `unsupported-binary-format` (422: a binary of a
-format rebrew does not read, or a PE, ELF, Mach-O or MZ file that is truncated or
-malformed; the detail names the file, not its path), `malformed-signatures` (422,
+format rebrew does not read, or a PE, ELF, Mach-O, MZ or NE file that is truncated or
+malformed (an NE segment table that overlaps itself, a PE optional-header magic
+that is neither PE32 nor PE32+) on `pe_info`, `analyze`, `strings` and
+`crypto_scan`; the detail
+names the file, not its path), `malformed-signatures` (422,
 `rebrew.reference_flirt`: the uploaded `.sig` or `.pat` is not one python-flirt
 reads, does not compile into a matcher, or has a compressed body that inflates past 64 MiB), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
 ran and rejected the source; the detail is `COMPILE_ERROR: ` and its diagnostics,

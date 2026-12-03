@@ -648,10 +648,12 @@ class TestErrors:
         assert len(info["sections"]) == 1
         assert info["sections"][0]["name"] == ".text"
 
-    def test_header_only_pe_raises_value_error(self, tmp_path: Path) -> None:
+    def test_header_only_pe_is_an_unsupported_binary(self, tmp_path: Path) -> None:
+        from rebrew.formats.binary_loader import UnsupportedBinaryFormat
+
         path = tmp_path / "stub.exe"
         path.write_bytes(MINI_PE.read_bytes()[:200])
-        with pytest.raises(ValueError, match="Failed to parse PE"):
+        with pytest.raises(UnsupportedBinaryFormat, match="stub.exe is malformed"):
             pe_info(path)
 
 

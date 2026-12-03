@@ -2466,6 +2466,38 @@ def identified_compiler(tmp_path_factory: pytest.TempPathFactory) -> dict[str, A
 
 
 class TestStoredFileOps:
+    @pytest.mark.parametrize("op", ["pe_info", "analyze", "strings", "crypto_scan"])
+    @pytest.mark.parametrize("case", ["ne-truncated", "ne-shared-segments", "pe-bad-magic"])
+    def test_a_malformed_binary_is_the_file_s_fault_not_the_engine_s(
+        self, tmp_path: Path, op: str, case: str
+    ) -> None:
+        """A damaged upload answers 422 ``unsupported-binary-format`` on every binary-file op."""
+        data = bytearray(0x400)
+        data[0:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x40)
+        if case == "pe-bad-magic":
+            data[0x40:0x44] = b"PE\0\0"
+            struct.pack_into("<HH", data, 0x44, 0x14C, 0xFFFF)  # i386, absurd section count
+            struct.pack_into("<H", data, 0x54, 0xE0)
+        else:
+            data[0x40:0x42] = b"NE"
+            if case == "ne-truncated":
+                data = data[:0x48]
+            else:  # two segments over the same sector
+                struct.pack_into("<H", data, 0x40 + 0x1C, 2)
+                struct.pack_into("<H", data, 0x40 + 0x22, 0x40)
+                for offset in (0x26, 0x28, 0x2A, 0x04):
+                    struct.pack_into("<H", data, 0x40 + offset, 0x50)
+                struct.pack_into("<H", data, 0x40 + 0x32, 4)
+                for i in range(2):
+                    struct.pack_into("<HHHH", data, 0x80 + 8 * i, 0x10, 0x40, 0, 0x40)
+        filestore, workspace = _worker_dirs(tmp_path)
+        digest, key = _store(filestore, bytes(data))
+        config = WorkerConfig(filestore.resolve(), workspace.resolve())
+        body = json.dumps({"binary_id": 1, "name": case, "key": key, "sha256": digest}).encode()
+        refusal = _refusal(config, f"rebrew.{op}", body)
+        assert (refusal["status"], refusal["error"]) == (422, "unsupported-binary-format")
+
     def test_library_functions(self, tmp_path: Path) -> None:
         filestore, workspace = _worker_dirs(tmp_path)
         digest, key = _store(filestore, (FIXTURES / "mini.lib").read_bytes())
