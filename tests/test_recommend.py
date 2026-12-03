@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -560,7 +561,9 @@ class TestApplyDispatch:
             return SimpleNamespace(exit_code=0)
 
         monkeypatch.setattr(CliRunner, "invoke", invoke)
-        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER")
+        cfg = SimpleNamespace(
+            root=tmp_path, target_name="SERVER", shared_dir=tmp_path / "src" / "shared"
+        )
         rec = Recommendation(
             kind=kind,
             cluster_id=0,
@@ -576,6 +579,42 @@ class TestApplyDispatch:
             assert "--force" in calls[0]
         else:
             assert calls[0][-2:] == ["--target", "SERVER"]
+
+    def test_each_twin_group_merges_into_its_own_new_file_in_the_shared_dir(
+        self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Two groups never share one ``--force`` output, and no existing file is replaced."""
+        from typer.testing import CliRunner
+
+        from rebrew.recommend import Recommendation, _apply_safe
+
+        shared = tmp_path / "common"
+        shared.mkdir()
+        (shared / "alpha_twins.c").write_text("int kept(void) { return 1; }\n", encoding="utf-8")
+        outputs: list[str] = []
+
+        def invoke(self: Any, application: Any, args: list[str]) -> SimpleNamespace:
+            outputs.append(args[args.index("-o") + 1])
+            return SimpleNamespace(exit_code=0)
+
+        monkeypatch.setattr(CliRunner, "invoke", invoke)
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", shared_dir=shared)
+        recs = [
+            Recommendation(
+                kind="shared-twins",
+                cluster_id=n,
+                functions=[],
+                confidence=1.0,
+                command="rebrew source merge",
+                files=[f"{stem}.c", f"{stem}_v2.c"],
+                applyable=True,
+            )
+            for n, stem in enumerate(("alpha", "beta"))
+        ]
+        _apply_safe(cfg, recs, json_mode=True)
+        assert [Path(o).parent for o in outputs] == [shared, shared]
+        assert len(set(outputs)) == 2
+        assert str(shared / "alpha_twins.c") not in outputs
 
     def test_failed_child_is_not_recorded_as_applied(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]

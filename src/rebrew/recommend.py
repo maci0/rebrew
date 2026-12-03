@@ -1311,6 +1311,16 @@ def _child_exit_code(result: Any) -> int:
     return code
 
 
+def _new_twins_path(shared_dir: Path, stem: str) -> Path:
+    """``<stem>_twins.c`` in *shared_dir*, numbered past any existing file of that name."""
+    candidate = shared_dir / f"{stem}_twins.c"
+    n = 2
+    while candidate.exists():
+        candidate = shared_dir / f"{stem}_twins_{n}.c"
+        n += 1
+    return candidate
+
+
 def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool) -> None:
     """Execute applyable lanes via their owning commands' helpers.
 
@@ -1340,7 +1350,13 @@ def _apply_safe(cfg: ProjectConfig, recs: list[Recommendation], json_mode: bool)
             args = ["orphans", "prune", *target_args]
             label = "orphans prune"
         elif rec.kind == "shared-twins":
-            out = cfg.root / "src" / "shared" / "twins.c"
+            shared_dir = getattr(cfg, "shared_dir", None)
+            if shared_dir is None or not rec.files:
+                failed.append("source merge (shared sources disabled: no project shared_dir)")
+                worst = max(worst, EXIT_ERROR)
+                continue
+            out = _new_twins_path(cfg.root / shared_dir, Path(rec.files[0]).stem)
+            # --force only skips the confirmation: out names no existing file.
             args = ["source", "merge", *rec.files, "-o", str(out), "--shared", "--force"]
             label = f"rebrew {' '.join(args)}"
         else:

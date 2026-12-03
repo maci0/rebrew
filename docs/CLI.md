@@ -1162,7 +1162,10 @@ merge/split/move stay advisory. A child is recorded only when it exits 0
 with no exception. Failures are reported (`failed` under `--json`) and the
 command exits with the highest child status. A missing status, or an
 exception on a zero status, counts as 2. The shared-twins lane runs
-`source merge --shared --force`, so the merge does not read stdin.
+`source merge --shared --force`, so the merge does not read stdin. Each twin group
+merges into its own new `<first file stem>_twins.c` in the project's `shared_dir`
+(numbered past an existing file, never replacing one); with no `shared_dir` the
+lane fails with status 2.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
