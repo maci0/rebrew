@@ -857,6 +857,7 @@ def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
     """Read a comparison percentage only while its verdict and inputs are current."""
     from rebrew.compiler.overrides import resolve_compile_overrides_cached
     from rebrew.metadata.functions import validate_metadata_field
+    from rebrew.source.discovery import contained_path
 
     value = entry.get("similarity")
     evidence = entry.get("verification")
@@ -874,7 +875,10 @@ def current_similarity(cfg: Any, entry: dict[str, Any]) -> float | None:
         cfg, evidence
     ):
         return None
-    source = cfg.root / entry["file"]
+    # A row's file identity is relative to the metadata root (identity_file).
+    source = contained_path(cfg.metadata_dir, entry["file"])
+    if source is None:
+        return None
     toolchain, cflags = resolve_compile_overrides_cached(
         cfg,
         source.parent,

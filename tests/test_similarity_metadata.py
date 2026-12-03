@@ -98,7 +98,9 @@ def test_new_verdict_without_measurement_clears_similarity(tmp_path: Path) -> No
     assert "similarity" not in get_entry(tmp_path, 0x401000, "GOOD")
 
 
-def _project(root: Path) -> Any:
+def _project(root: Path, store: Path | None = None) -> Any:
+    """The project at *root* with one recorded similarity; its metadata store at *store*."""
+    store = store or root
     (root / "rebrew-project.toml").write_text(
         '[project]\nname="similarity"\ndefault_target="good"\nshared_dir=""\n'
         '[compiler]\nprofile="msvc-6.0"\nincludes=""\nlibs=""\n'
@@ -110,10 +112,11 @@ def _project(root: Path) -> Any:
     write_source(
         source,
         "/* ADDRESS: GOOD 0x401000 */\nint foo(void) { return 0; }\n",
-        metadata_dir=root,
+        metadata_dir=store,
         metadata_fields={"GOOD.0x401000": {"kind": "FUNCTION", "name": "foo", "size": 1}},
     )
     cfg = load_config(root, target="good")
+    assert cfg.metadata_dir.resolve() == store.resolve()
     toolchain, cflags = resolve_compile_overrides_cached(cfg, source.parent, "", "", "GOOD")
     inputs = comparison_inputs(
         cfg,
@@ -125,8 +128,17 @@ def _project(root: Path) -> Any:
         va=0x401000,
     )
     assert inputs
-    _record(root, **{k: v for k, v in inputs.items() if k != "input_hash"}, similarity=75)
+    _record(store, **{k: v for k, v in inputs.items() if k != "input_hash"}, similarity=75)
     return cfg
+
+
+def test_status_reads_similarity_from_a_store_in_the_source_tree(tmp_path: Path) -> None:
+    """A row's ``file`` is relative to the metadata root, not the project root
+    (D-engines10-1603)."""
+    cfg = _project(tmp_path, tmp_path / "src")
+    assert get_entry(tmp_path / "src", 0x401000, "GOOD")["file"] == "function.c"
+    report = collect_status(cfg)
+    assert report.to_dict()["similarity"]["SIZE_MISMATCH"] == {"count": 1, "mean": 75.0}
 
 
 def test_stale_compiler_score_skips_file_work(
