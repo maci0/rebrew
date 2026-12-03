@@ -2,6 +2,10 @@
 
 ### Changed
 
+- Metadata replication no longer builds a per-record source-line map that
+  nothing read since the journal parser moved to `rtoml`; no behaviour
+  changes.
+
 - **Breaking:** `rebrew.toolchain_cli.STATUS_STATIC_TARBALL` (also
   `rebrew.toolchain_cli.updates.STATUS_STATIC_TARBALL`) is removed with the
   `in_repo` field of `ToolchainSource`, and `check-updates` no longer reports

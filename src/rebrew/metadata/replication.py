@@ -4,7 +4,7 @@ import contextlib
 import functools
 import logging
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 lazy import hashlib
 lazy import json
@@ -151,18 +151,12 @@ def _render_records(records: dict[str, _Record]) -> str:
     return rtoml.dumps({"records": payload})
 
 
-def _parse_rendered(
-    text: str,
-    known_records: dict[str, _Record] | None = None,
-    *,
-    content_lines: dict[str, str] | None = None,
-) -> dict[str, Any] | None:
+def _parse_rendered(text: str) -> dict[str, Any] | None:
     """Parse a rendered journal or replication-state TOML document via ``rtoml``.
 
     Returns ``None`` on parse failure so the caller falls back to the store
     reader and surfaces its standard error contract.
     """
-    del known_records, content_lines
     try:
         doc = rtoml.loads(text)
     except rtoml.TomlParsingError:
@@ -176,7 +170,6 @@ class _Record:
     updated_at_ns: int
     content: str
     deleted: bool
-    content_line: str | None = field(default=None, compare=False, repr=False)
 
     @functools.cached_property
     def content_sha256(self) -> str:
@@ -227,11 +220,8 @@ def _parse_state(
     text = store.text()
     if text is None:
         return {}, ""
-    # Only the journal supplies exact source lines for later replica reads.
-    content_lines: dict[str, str] | None = {} if store.path == store.root / JOURNAL_PATH else None
-    doc = _parse_rendered(text, known_records, content_lines=content_lines)
+    doc = _parse_rendered(text)
     if doc is None:
-        content_lines = None
         doc = store.read("metadata replication state")
     if not doc:
         return {}, ""
@@ -283,13 +273,7 @@ def _parse_state(
             content = known.content
         else:
             known = None
-        record = _Record(
-            row["clock"],
-            row["updated_at_ns"],
-            content,
-            row["deleted"],
-            content_lines.get(key) if content_lines is not None else None,
-        )
+        record = _Record(row["clock"], row["updated_at_ns"], content, row["deleted"])
         if "content_sha256" in row:
             # The raw hash proves the content is what the digest was computed
             # from, so the stored digest stands without parsing the document.
