@@ -2714,7 +2714,6 @@ class TestToolchainSync:
         from rebrew.toolchain_cli import (
             STATUS_CURRENT,
             STATUS_STATIC_ASSET,
-            STATUS_STATIC_TARBALL,
         )
 
         sync = SYNC_YML.read_text(encoding="utf-8")
@@ -2723,7 +2722,6 @@ class TestToolchainSync:
         assert json.loads(m.group("list")) == [
             STATUS_CURRENT,
             STATUS_STATIC_ASSET,
-            STATUS_STATIC_TARBALL,
         ]
         # The diagnostic must read the same list, not restate the spellings.
         drift = sync.rsplit("name: Check toolchain source drift\n", 1)[1]
@@ -2743,7 +2741,6 @@ class TestToolchainSync:
         [
             ("current", [], 0),
             ("static (immutable release asset)", [], 0),
-            ("static (pinned tarball in recompile-toolchains)", [], 0),
             ("DRIFTED old -> new", ["compiler"], 1),
             ("check failed (HTTPStatusError)", [], 1),
             ("unpinned (live abc123)", [], 1),
@@ -2784,9 +2781,9 @@ uv() {
             assert status in result.stdout
         # A failing verdict names the source it is about, so a red nightly
         # says which pin to look at instead of only what the exit code was.
-        from rebrew.toolchain_cli import STATUS_CURRENT, STATUS_STATIC_ASSET, STATUS_STATIC_TARBALL
+        from rebrew.toolchain_cli import STATUS_CURRENT, STATUS_STATIC_ASSET
 
-        passing = {STATUS_CURRENT, STATUS_STATIC_ASSET, STATUS_STATIC_TARBALL}
+        passing = {STATUS_CURRENT, STATUS_STATIC_ASSET}
         if expected == 1 and status is not None and status not in passing:
             assert f"  compiler: {status}" in result.stderr, result.stderr
         else:

@@ -19,21 +19,18 @@ __all__ = [
     "SHA_REPLY_EXCERPT_CHARS",
     "STATUS_CURRENT",
     "STATUS_STATIC_ASSET",
-    "STATUS_STATIC_TARBALL",
     "codeload_pattern",
     "codeload_ref",
     "github_auth_headers",
     "live_commit_sha",
 ]
 
-#: ``check-updates`` row values. The two ``static`` spellings mark a source
-#: that cannot drift (an immutable release asset, a tarball pinned inside the
-#: recompile-toolchains checkout); the nightly gate in
+#: ``check-updates`` row values. The ``static`` spelling marks a source
+#: that cannot drift (an immutable release asset); the nightly gate in
 #: ``.github/workflows/toolchain-sync.yml`` allowlists these exact strings, so
 #: ``tests/test_ci_pins.py`` fails when the two sides drift apart.
 STATUS_CURRENT = "current"
 STATUS_STATIC_ASSET = "static (immutable release asset)"
-STATUS_STATIC_TARBALL = "static (pinned tarball in recompile-toolchains)"
 
 #: Cap on the ``live_commit_sha`` GitHub API reply, applied while it streams
 #: in.  The reply is the 40-byte sha alone (``GITHUB_SHA_MEDIA_TYPE``); 1 MiB

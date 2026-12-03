@@ -283,7 +283,6 @@ class TestRegistry:
             src = pinned_sources()[name]
             assert src.url.startswith("https://"), name
             assert len(src.sha256) == 64, name
-            assert src.in_repo == "", name
             assert "/" in src.host_dir, name
 
     def test_sixteen_bit_sources_are_url_pinned(self) -> None:
@@ -305,7 +304,6 @@ class TestRegistry:
             src = pinned_sources()[name]
             assert src.url.startswith("https://codeload.github.com/"), name
             assert len(src.sha256) == 64, name
-            assert src.in_repo == "", name
             assert src.layout == "tar-strip1", name
             assert "/" in src.host_dir, name
 
@@ -2679,6 +2677,7 @@ class TestVendorRetryAfterPartialFailure:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Empty source/ from a prior mkdir-then-fail must be wiped so extract runs."""
+        import hashlib
         import io
         import tarfile
         from dataclasses import replace as dc_replace
@@ -2692,20 +2691,21 @@ class TestVendorRetryAfterPartialFailure:
         host = tmp_path / "fake" / "1.0-win32"
         (host / "source").mkdir(parents=True)
         (host / "Dockerfile").write_text("# meta\n", encoding="utf-8")
-        # Archive lives outside host_dir (still under the toolchains checkout) so it is not
-        # treated as vendored content by the clobber check.
-        tarball = tmp_path / "pins" / "fake.tar"
-        tarball.parent.mkdir(parents=True)
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w") as tf:
             info = tarfile.TarInfo(name="Bin/CL.EXE")
             data = b"MZ"
             info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
-        tarball.write_bytes(buf.getvalue())
+        archive = buf.getvalue()
 
+        def download(url: str, dest: Path, **_k: object) -> None:
+            dest.write_bytes(archive)
+
+        monkeypatch.setattr("rebrew.toolchain_cli._download_pinned_url", download)
         src = ToolchainSource(
-            in_repo="pins/fake.tar",
+            url="https://example.invalid/fake.tar",
+            sha256=hashlib.sha256(archive).hexdigest(),
             host_dir="fake/1.0-win32",
         )
         base = get_toolchain("msvc-6.0")

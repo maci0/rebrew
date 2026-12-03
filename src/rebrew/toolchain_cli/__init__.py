@@ -77,9 +77,6 @@ lazy from rebrew.toolchain_cli.updates import (
     STATUS_STATIC_ASSET as STATUS_STATIC_ASSET,
 )
 lazy from rebrew.toolchain_cli.updates import (
-    STATUS_STATIC_TARBALL as STATUS_STATIC_TARBALL,
-)
-lazy from rebrew.toolchain_cli.updates import (
     codeload_pattern as _codeload_pattern,
 )
 lazy from rebrew.toolchain_cli.updates import (
@@ -460,7 +457,7 @@ def vendor_cmd(
 ) -> None:
     """Assemble the host toolchain tree from the pinned source.
 
-    Downloads (sha256-verified) or extracts the pinned tarball into <family>/<version>-<arch>/source under the recompile-toolchains checkout.  The pin is the image's own, from the vendored recompile-toolchains release manifest, so host trees and containers are byte-identical.  A complete tree is an idempotent success (already_present), matching pull.  An incomplete source/ from a failed prior run is removed so retry converges; unexpected non-meta content still refuses to clobber.
+    Downloads the pinned archive, checks its sha256 and extracts it into <family>/<version>-<arch>/source under the recompile-toolchains checkout.  The pin is the image's own, from the vendored recompile-toolchains release manifest, so host trees and containers are byte-identical.  A complete tree is an idempotent success (already_present), matching pull.  An incomplete source/ from a failed prior run is removed so retry converges; unexpected non-meta content still refuses to clobber.
     """
     import tempfile
 
@@ -515,53 +512,45 @@ def vendor_cmd(
     extract_dir.mkdir()
 
     try:
-        if src.in_repo:
-            tarball = repo / src.in_repo
-            # No explicit compression mode: tarfile auto-detects gzip/xz, so
-            # in-repo .tar.xz and remote codeload .tar.gz both extract.  PEP 706
-            # filter='data' blocks zip-slip even if the sha256 pin is wrong.
-            _safe_extract_tar(tarball, extract_dir)
-            console.print(f"[green]Extracted[/green] {src.in_repo} -> {src.host_dir}")
-        else:
-            with tempfile.TemporaryDirectory(prefix="rebrew_vendor_") as td:
-                td_path = Path(td)
-                archive = td_path / "src.bin"
-                try:
-                    _download_pinned_url(src.url, archive, timeout=1800)
-                except ToolchainError as exc:
-                    _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
-                actual = sha256_file(archive)
-                if actual != src.sha256:
-                    msg = f"sha256 mismatch for {name}: expected {src.sha256}, got {actual}"
-                    error_exit(msg, json_mode=json_output)
-                if src.layout == "7z-strip1":
-                    # A .7z with the same single top-level wrapper dir
-                    # (mingw-builds archives carry mingw32/).
-                    extract_tmp = td_path / "7z"
-                    # run_process_group kills the whole group on timeout; plain
-                    # subprocess.run would orphan 7z children. check=True is
-                    # re-implemented below via CalledProcessError semantics:
-                    # run_process_group returns a CompletedProcess, so inspect
-                    # the return code and raise the same error the caller
-                    # already handles.
-                    _7z = run_process_group(
-                        ["7z", "x", "-y", str(archive), f"-o{extract_tmp}"],
-                        capture_output=True,
-                        stdin=subprocess.DEVNULL,
-                        timeout=_EXTRACT_TIMEOUT_S,
+        with tempfile.TemporaryDirectory(prefix="rebrew_vendor_") as td:
+            td_path = Path(td)
+            archive = td_path / "src.bin"
+            try:
+                _download_pinned_url(src.url, archive, timeout=1800)
+            except ToolchainError as exc:
+                _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
+            actual = sha256_file(archive)
+            if actual != src.sha256:
+                msg = f"sha256 mismatch for {name}: expected {src.sha256}, got {actual}"
+                error_exit(msg, json_mode=json_output)
+            if src.layout == "7z-strip1":
+                # A .7z with the same single top-level wrapper dir
+                # (mingw-builds archives carry mingw32/).
+                extract_tmp = td_path / "7z"
+                # run_process_group kills the whole group on timeout; plain
+                # subprocess.run would orphan 7z children. check=True is
+                # re-implemented below via CalledProcessError semantics:
+                # run_process_group returns a CompletedProcess, so inspect
+                # the return code and raise the same error the caller
+                # already handles.
+                _7z = run_process_group(
+                    ["7z", "x", "-y", str(archive), f"-o{extract_tmp}"],
+                    capture_output=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=_EXTRACT_TIMEOUT_S,
+                )
+                if _7z.returncode != 0:
+                    raise subprocess.CalledProcessError(
+                        _7z.returncode, _7z.args, output=_7z.stdout, stderr=_7z.stderr
                     )
-                    if _7z.returncode != 0:
-                        raise subprocess.CalledProcessError(
-                            _7z.returncode, _7z.args, output=_7z.stdout, stderr=_7z.stderr
-                        )
-                    _flatten_wrapper_dir(extract_tmp, extract_dir)
-                elif src.layout == "tar-strip1":
-                    # Auto-detect compression: gzip codeload (msvc-4.0/420/5)
-                    # and xz snapshots (watcom-2.0-win32) alike.
-                    _safe_extract_tar(archive, extract_dir, strip_components=1)
-                else:
-                    _safe_extract_tar(archive, extract_dir)
-                console.print(f"[green]Downloaded + verified[/green] {src.url} -> {src.host_dir}")
+                _flatten_wrapper_dir(extract_tmp, extract_dir)
+            elif src.layout == "tar-strip1":
+                # Auto-detect compression: gzip codeload (msvc-4.0/420/5)
+                # and xz snapshots (watcom-2.0-win32) alike.
+                _safe_extract_tar(archive, extract_dir, strip_components=1)
+            else:
+                _safe_extract_tar(archive, extract_dir)
+            console.print(f"[green]Downloaded + verified[/green] {src.url} -> {src.host_dir}")
     except ToolchainError as exc:
         _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
@@ -900,7 +889,7 @@ def check_updates_cmd(
 ) -> None:
     """Detect upstream drift in pinned toolchain sources.
 
-    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  The Open Watcom snapshot (a moving 'Last-CI-build' release tag) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) and pinned tarballs (16-bit media in the recompile-toolchains checkout) are reported as static.
+    GitHub-codeload sources (archaic-msvc, archaic-toolchains): compares the live head (the pinned branch's, or the default branch's for a pin that names a commit; GitHub API, no download) against the commit the pin was taken from.  The Open Watcom snapshot (a moving 'Last-CI-build' release tag) is re-downloaded and re-hashed.  Immutable release assets (decomp.me, archive.org) are reported as static.
     """
     import tempfile
 
@@ -909,9 +898,6 @@ def check_updates_cmd(
     rows: dict[str, str] = {}
     drifted: list[str] = []
     for name, src in sorted(pinned_sources().items()):
-        if src.in_repo:
-            rows[name] = STATUS_STATIC_TARBALL
-            continue
         url = src.url or ""
         m = _codeload_pattern().match(url)
         if m:
@@ -988,9 +974,6 @@ def update_cmd(
     src = sources.get(name)
     if src is None:
         msg = f"no pinned source for toolchain {name!r} (known: {sorted(sources)})"
-        error_exit(msg, json_mode=json_output)
-    if src.in_repo:
-        msg = f"toolchain {name!r} is a pinned tarball (static) — nothing to update"
         error_exit(msg, json_mode=json_output)
     m = _codeload_pattern().match(src.url)
     url = src.url

@@ -6985,7 +6985,7 @@ Pull a toolchain image with REBREW_CONTAINER_RUNTIME (default docker).
 
 Assemble the host toolchain tree from the pinned source.
 
-Downloads (sha256-verified) or extracts the pinned tarball into
+Downloads the pinned archive, checks its sha256 and extracts it into
 <family>/<version>-<arch>/source under the recompile-toolchains
 checkout: the same source the docker image builds from, so host trees
 and containers are byte-identical.  A complete tree is an idempotent

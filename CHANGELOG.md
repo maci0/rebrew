@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `rebrew.toolchain_cli.STATUS_STATIC_TARBALL` (also
+  `rebrew.toolchain_cli.updates.STATUS_STATIC_TARBALL`) is removed with the
+  `in_repo` field of `ToolchainSource`, and `check-updates` no longer reports
+  `static (pinned tarball in recompile-toolchains)`. No pin set `in_repo`,
+  and `vendor` extracted such a tarball without the sha256 check its help
+  promised; every source is a sha256-verified download. A gate that
+  allowlists the status drops it.
+
 ### Fixed
 
 - `rebrew binsync export --clean` removes a function's TOML only when the run saw every function. With `--module` it is refused before anything is written, and after a failed catalog scan the clean is skipped with a warning and `clean_skipped` in the JSON. Both deleted the TOMLs of every function the run did not write (catalog-only functions, and with `--module` the other modules' functions too), names collaborators gave in their decompiler, and `--git` committed the deletion. (D-engines10-301)
