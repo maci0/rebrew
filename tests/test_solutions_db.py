@@ -154,6 +154,22 @@ class TestSolutionsCli:
         for ts in timestamps:
             assert ts in result.output
 
+    def test_solutions_table_shows_a_zero_score_as_a_score(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """0.0 is the best GA score, not a missing one."""
+        module = "rebrew.matching.solutions_db"
+        _write_solutions(tmp_path)
+        monkeypatch.setattr(
+            f"{module}.require_config",
+            lambda target=None, json_mode=False: _cfg(tmp_path),
+        )
+        monkeypatch.setattr(module + ".console", Console(stderr=True, width=200))
+        result = CliRunner().invoke(app, ["match", "solutions"])
+        assert result.exit_code == 0, result.output
+        row = next(line for line in result.output.splitlines() if "_malloc" in line)
+        assert "0.00" in row.split()
+
     def test_list_json(self, tmp_path: Path, monkeypatch) -> None:
         _write_solutions(tmp_path)
         monkeypatch.setattr(

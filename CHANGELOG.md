@@ -12,6 +12,9 @@
 
 ### Fixed
 
+- `rebrew match solutions` shows a GA score of 0.0, the best possible, as
+  `0.00`; it printed `-`, the spelling of a missing score.
+
 - `rebrew toolchain install-wibo` sets only the runner the selected target
   uses: its `[targets.<name>.compiler]` runner when that table sets one,
   else `[compiler]`'s, creating the table when the project has none. A

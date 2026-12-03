@@ -2,7 +2,8 @@
 
 ``rebrew match solutions`` lists the winning fingerprints and, with ``--best``,
 the best-known GA outcome per function — both derived from the append-only
-run log (``.rebrew/ga_runs.jsonl``).  Read-only.
+run log (``.rebrew/ga_runs.jsonl``).  Queries only read the log;
+``--backup`` copies it and ``--restore`` replaces it.
 """
 
 from __future__ import annotations
@@ -193,7 +194,7 @@ def main(
                 untrusted_text(r["symbol"]),
                 str(r["size"]),
                 untrusted_text(r["cflags"]),
-                f"{r['score']:.2f}" if r["score"] else "-",
+                f"{r['score']:.2f}" if r["score"] is not None else "-",
                 r["solved_at"],
             )
     console.print(table)
