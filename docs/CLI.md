@@ -288,8 +288,10 @@ function in the file is tested.  A resolved size and any explicit `--cflags`,
 `rebrew diff` / `rebrew diagnose near` can resolve them later without re-supplying
 them, and `rebrew verify` recompiles with the flags that produced the match.
 
-When the source has a CMake per-file pin (a `flags.make` `Custom` comment with
-`/REBREW_TOOLCHAIN:...` + `COMPILE_FLAGS`) and the metadata names no compiler
+When the source has a CMake per-file pin in the project's `build/` tree (a File
+API or `compile_commands.json` entry for the same source path, or a legacy
+`flags.make` `Custom` comment, with `/REBREW_TOOLCHAIN:...` + `COMPILE_FLAGS`),
+whatever directory `test` runs from, and the metadata names no compiler
 or flags, `test` compiles with the pin (the shipped link's flags) instead of
 the project default.  `--cflags` on such a file is a loud error rather than a
 silent metadata write that the build never honors.

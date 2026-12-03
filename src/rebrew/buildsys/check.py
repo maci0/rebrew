@@ -312,8 +312,20 @@ def _match_source_key(
     source_path: Path, candidates: Iterable[str], root: Path | None
 ) -> str | None:
     """Find the key in *candidates* naming *source_path* (resolved path, then basename)."""
-    resolved = source_path.resolve() if source_path.is_absolute() else None
     cand_list = list(candidates)
+    exact = _exact_source_key(source_path, cand_list, root)
+    if exact is not None:
+        return exact
+    want = source_path.name
+    for key in cand_list:
+        if Path(key).name == want:
+            return key
+    return None
+
+
+def _exact_source_key(source_path: Path, cand_list: list[str], root: Path | None) -> str | None:
+    """The key in *cand_list* naming *source_path* itself (resolved, or equal as given)."""
+    resolved = source_path.resolve() if source_path.is_absolute() else None
     for key in cand_list:
         kp = Path(key)
         if not kp.is_absolute() and root is not None:
@@ -325,10 +337,6 @@ def _match_source_key(
             except OSError:
                 pass
         if kp == source_path:
-            return key
-    want = source_path.name
-    for key in cand_list:
-        if Path(key).name == want:
             return key
     return None
 
@@ -395,7 +403,9 @@ def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tupl
     comments for legacy Makefile trees.  ``/REBREW_TOOLCHAIN:...`` is the
     per-file toolchain pin, the rest is the per-file ``COMPILE_FLAGS`` —
     exactly what the real link compiles the file with, so ``test``/``verify``
-    can honour it when the metadata is silent.
+    can honour it when the metadata is silent.  The File API and
+    ``compile_commands.json`` entries match only the same source path, never
+    another directory's file of the same name.
 
     Returns ``(toolchain, flags)`` — both ``None``/``""`` when the file is not
     pinned (no build tree, or no recorded flags for it).  An unreadable build
@@ -403,7 +413,7 @@ def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tupl
     """
     api = parse_cmake_file_api(build_dir)
     if api is not None and api["sources"]:
-        key = _match_source_key(source_path, api["sources"], api["source_root"])
+        key = _exact_source_key(source_path, list(api["sources"]), api["source_root"])
         if key is not None:
             return _extract_pin(_codegen_flags(api["sources"][key]))
         return None, ""
@@ -411,7 +421,7 @@ def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tupl
     cc = parse_compile_commands(build_dir)
     if cc is not None:
         by_file = {entry["file"]: entry["tokens"] for entry in cc}
-        key = _match_source_key(source_path, by_file, build_dir.parent)
+        key = _exact_source_key(source_path, list(by_file), build_dir.parent)
         if key is not None:
             return _extract_pin(_codegen_flags(by_file[key]))
         return None, ""

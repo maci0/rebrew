@@ -130,15 +130,14 @@ def _cmake_pin_for(source: str | Path, cfg: ProjectConfig) -> tuple[str | None, 
     tree.  But the shipped link compiles a CMake-pinned file with
     ``/REBREW_TOOLCHAIN:...`` + ``COMPILE_FLAGS``, so a per-function number
     describing the default compile does not describe the shipped bytes.
-    Returns ``(toolchain, flags)`` from ``flags.make``, both empty/None when
-    the file is not pinned or there is no configured build tree.
+    Returns ``(toolchain, flags)`` from the project's ``build/`` tree, both
+    empty/None when the file is not pinned or there is no configured build tree.
     """
-    build_dir = Path(getattr(cfg, "build_dir", "build"))
     try:
         from rebrew.buildsys.check import per_file_pin
     except ImportError:
         return None, ""
-    return per_file_pin(Path(source), build_dir)
+    return per_file_pin(Path(source).resolve(), Path(cfg.root) / "build")
 
 
 def _pin_overrides_metadata(pin_flags: str, metadata_flags: str) -> bool:

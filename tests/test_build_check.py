@@ -365,17 +365,93 @@ def test_per_file_pin_absent_build_returns_empty(tmp_path: Path) -> None:
     assert per_file_pin(tmp_path / "f.c", tmp_path / "no-build") == (None, "")
 
 
-def test_cmake_pin_for_honours_cfg_build_dir(tmp_path: Path) -> None:
-    """test._cmake_pin_for reads the configured build tree for one source."""
-    from types import SimpleNamespace
+def _pinned_project(root: Path) -> Path:
+    """A project whose ``build/compile_commands.json`` pins ``src/function.c``."""
+    import json
 
+    from bin_util import make_pe
+    from source_util import write_source
+
+    (root / "rebrew-project.toml").write_text(
+        '[project]\nname="pin"\ndefault_target="good"\nshared_dir=""\n'
+        '[compiler]\nprofile="msvc-6.0"\nincludes=""\nlibs=""\n'
+        '[targets.good]\nbinary="game.exe"\nreversed_dir="src"\nmodule="GOOD"\n'
+    )
+    (root / "game.exe").write_bytes(make_pe(b"\xc3"))
+    source = root / "src" / "function.c"
+    source.parent.mkdir()
+    write_source(
+        source,
+        "/* ADDRESS: GOOD 0x401000 */\nint foo(void) { return 0; }\n",
+        metadata_dir=root,
+        metadata_fields={"GOOD.0x401000": {"kind": "FUNCTION", "name": "foo", "size": 1}},
+    )
+    (root / "build").mkdir()
+    command = f"cl /nologo /c /O1 /REBREW_TOOLCHAIN:msvc-5.0 {source}"
+    entry = {"directory": str(root / "build"), "file": str(source), "command": command}
+    (root / "build" / "compile_commands.json").write_text(json.dumps([entry]))
+    return source
+
+
+@pytest.mark.parametrize("cwd", [".", "src"])
+def test_rebrew_test_honours_the_project_pin_from_any_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cwd: str
+) -> None:
+    """The pin comes from the project's build tree, not ``./build`` of the process
+    (D-engines10-1606)."""
+    from typer.testing import CliRunner
+
+    from rebrew.app.main import app
+    from rebrew.compiler.compile import CompareResult
+
+    source = _pinned_project(tmp_path)
+    seen: list[tuple[str, str]] = []
+
+    def compare(*args: object, **kwargs: object) -> CompareResult:
+        seen.append((str(kwargs["toolchain"]), str(args[4])))
+        return CompareResult(
+            matched=True,
+            status="EXACT",
+            match_percent=100.0,
+            delta=0,
+            obj_bytes=b"\xc3",
+            reloc_offsets=[],
+            message="EXACT",
+        )
+
+    monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
+    monkeypatch.chdir(tmp_path / cwd)
+    result = CliRunner().invoke(app, ["test", str(source), "--json", "--no-promote"])
+    assert result.exit_code == 0, result.output
+    assert len(seen) == 1
+    toolchain, cflags = seen[0]
+    assert toolchain == "msvc-5.0"
+    assert "/O1" in cflags.split()
+
+
+def test_cmake_pin_ignores_a_same_named_source_of_another_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the same source path matches: another tree's ``function.c`` is no pin for this
+    project's, and a working directory holding that tree changes nothing (D-engines10-1606)."""
+    import json
+
+    from rebrew.config import load_config
     from rebrew.verify.test import _cmake_pin_for
 
-    build = _tree(tmp_path, BUILD_MAKE)
-    cfg = SimpleNamespace(build_dir=str(build))
-    tc, flags = _cmake_pin_for(tmp_path / "src/a/one.c", cfg)
-    assert tc == "msvc-6.0-sp5-pp"
-    assert "O2" in flags
+    (tmp_path / "project").mkdir()
+    source = _pinned_project(tmp_path / "project")
+    other = tmp_path / "other"
+    (other / "build").mkdir(parents=True)
+    command = "cl /nologo /c /Od /REBREW_TOOLCHAIN:msvc-4.2 /elsewhere/function.c"
+    entry = {"directory": str(other / "build"), "file": "/elsewhere/function.c", "command": command}
+    (other / "build" / "compile_commands.json").write_text(json.dumps([entry]))
+    cfg = load_config(tmp_path / "project", target="good")
+    monkeypatch.chdir(other)
+    assert _cmake_pin_for(source, cfg) == ("msvc-5.0", "/O1")
+    project_db = tmp_path / "project" / "build" / "compile_commands.json"
+    project_db.write_text(json.dumps([{**entry, "directory": str(project_db.parent)}]))
+    assert _cmake_pin_for(source, cfg) == (None, "")
 
 
 def test_pin_generated_from_metadata_does_not_block_a_cflags_write() -> None:
