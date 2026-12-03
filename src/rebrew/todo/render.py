@@ -7,7 +7,7 @@ lazy from rich.panel import Panel
 
 from rebrew.status_style import STATUS_COLORS
 lazy from rebrew.present import ratio_bar
-lazy from rebrew.utils import TerminalTable, floor_pct
+lazy from rebrew.utils import TerminalTable, floor_pct, untrusted_ident
 lazy from rebrew.utils import console as default_console
 
 from .models import (
@@ -192,10 +192,10 @@ def render_todo_panel(
             f"[{color}]{cat_label}[/{color}]",
             f"0x{item.va:08x}" if item.category != CAT_SETUP else "",
             f"{item.impact_bytes}B" if item.impact_bytes else "—",
-            item.name,
+            untrusted_ident(item.name),
             match_str,
             delta_str,
-            item.description,
+            untrusted_ident(item.description),
         )
 
     cat_parts: dict[str, int] = {}

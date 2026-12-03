@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew todo` prints function names and descriptions (which carry
+  metadata blocker text) as literal text. Rich markup in them was
+  interpreted, so a binary-derived name could print a clickable hyperlink or
+  restyle the row.
+
 - `rebrew similarity function --submatch --min-run` must be at least 1 (a
   usage error otherwise). A value of 0 or below crashed with `IndexError` on
   the zero-length block `difflib` always ends with.

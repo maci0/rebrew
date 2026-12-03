@@ -3060,3 +3060,28 @@ class TestMissingManagedBindings:
         assert [(item.va, item.name, item.description) for item in again] == [
             (va, name, description) for va, name, description, _filename in expected
         ]
+
+
+def test_todo_table_prints_names_and_descriptions_literally() -> None:
+    """Rich markup in a binary-derived name or a blocker must not restyle or link."""
+    from rich.console import Console
+
+    from rebrew.todo import CAT_COMPILE_ERROR, TodoItem
+    from rebrew.todo.render import render_todo_panel
+
+    item = TodoItem(
+        category=CAT_COMPILE_ERROR,
+        roi_score=1,
+        va=0x1000,
+        name="[bold red]evil[/bold red]",
+        size=12,
+        filename="a.c",
+        description="[link=https://example.invalid]click[/link]",
+        command="rebrew verify",
+    )
+    console = Console(record=True, width=240, force_terminal=True)
+    render_todo_panel([item], [item], {}, "0%", 0, out_console=console)
+    text = console.export_text()
+    assert "[bold red]evil[/bold red]" in text
+    assert "[link=https://example.invalid]click[/link]" in text
+    assert "\\x1b]8;" not in console.export_text(styles=True)
