@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- `rebrew cfg set` refuses a key that holds a table (or an array of tables).
+  `cfg set compiler msvc-6.0` replaced `[compiler]` and everything under it
+  with one string, after which every `cfg` command refused the project.
+
 - `rebrew diagnose config` applies the CMake per-file pin (`/REBREW_TOOLCHAIN:`
   and `COMPILE_FLAGS` in the build tree) where the metadata names no
   toolchain or flags, as `rebrew test` does, and shows it as a `cmake` step.

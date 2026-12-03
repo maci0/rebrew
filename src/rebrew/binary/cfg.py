@@ -1091,6 +1091,16 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     parent, final_key, parts = _resolve_dotted_key(
         doc, key, create_missing=True, json_mode=json_mode
     )
+    # `set` writes scalars: one over a table (or an array of tables) drops
+    # every key under it and leaves a project the config reader refuses.
+    current = parent.get(final_key)
+    if isinstance(current, dict) or (
+        isinstance(current, list) and any(isinstance(item, dict) for item in current)
+    ):
+        error_exit(
+            f"{key} is a table; set one of its keys (e.g. {key}.<name>) instead",
+            json_mode=json_mode,
+        )
 
     # Secrets on argv land in process listings / shell history.  Refuse any
     # non-empty credential write via CLI; empty clears a committed TOML key

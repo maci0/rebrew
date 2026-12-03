@@ -266,6 +266,16 @@ class TestSetScalar:
 
 
 class TestSetScalarCLI:
+    def test_set_refuses_to_replace_a_table(self, tmp_path: Path, monkeypatch) -> None:
+        """A scalar over [compiler] would leave a project no cfg command can load."""
+        _make_project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        before = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        result = runner.invoke(cfg_app, ["set", "compiler", "msvc-6.0"])
+        assert result.exit_code != 0
+        assert "table" in result.output
+        assert (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8") == before
+
     def test_bare_target_scoped_key_routes_to_default_target(
         self, tmp_path: Path, monkeypatch
     ) -> None:
