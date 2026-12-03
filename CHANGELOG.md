@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- `rebrew binsync diff` on a state with no functions or globals says it
+  compares only those and points to `rebrew binsync import --dry-run` for
+  types and comments; it reported "No BinSync data found" for a state the
+  import would apply. Its help no longer claims the import's selection rules
+  for records it does not compare.
+
 - `rebrew source import-related --promote --limit N` promotes at most N
   source files. Promotions did not count against the limit, so it moved the
   source of every matched function into the shared tree.

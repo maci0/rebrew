@@ -48,7 +48,8 @@ app = typer.Typer(
         "  rebrew binsync diff ./state --json  # Machine-readable report\n\n"
         "  rebrew binsync diff ./state --module SERVER  # One module only\n\n"
         "[dim]Read-only: never writes. Exits 1 when any divergence exists (CI-friendly). "
-        "Uses the same selection rules as rebrew binsync import --dry-run.[/dim]"
+        "Compares functions and globals with the selection rules of rebrew binsync "
+        "import --dry-run; types and comments are previewed there.[/dim]"
     ),
 )
 
@@ -68,7 +69,13 @@ def main(
 
     funcs_by_va, globals_by_va = load_binsync_state(state_dir)
     if not funcs_by_va and not globals_by_va:
-        error_exit(f"No BinSync data found in {state_dir}", json_mode=json_output)
+        # Types and comments are imported but not diffed here: say so, rather
+        # than call a state that holds them empty.
+        error_exit(
+            f"no BinSync functions or globals to diff in {state_dir}; types and comments "
+            "are not compared here (preview them with rebrew binsync import --dry-run)",
+            json_mode=json_output,
+        )
 
     manifest = load_manifest(state_dir)
 

@@ -6036,7 +6036,8 @@ Read-only divergence report between the local project (bound source records +
 catalog/project file) and a BinSync state directory: every place the two
 disagree on functions, names, prototypes, and globals, without touching disk.
 Designed for CI: exits 1 when any divergence exists, pure JSON on stdout with
-`--json`. Same filtering semantics as `rebrew binsync import --dry-run`; a useful
+`--json`. Same filtering semantics as `rebrew binsync import --dry-run` for those
+records; types and comments are not compared (preview them with that command). A useful
 preview before an import.
 
 | Argument or option | Type | Default | Meaning |

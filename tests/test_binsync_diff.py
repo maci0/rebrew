@@ -111,3 +111,22 @@ class TestDecoratedDiffName:
         _project(tmp_path, "void _tr_init(void) {}", symbol="__tr_init")
         payload = _diff(tmp_path, monkeypatch, _state(tmp_path, "_tr_init"))
         assert _name_items(payload) == []
+
+
+def test_a_types_only_state_is_refused_with_where_to_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """diff compares functions and globals; it must not call a types-only state empty."""
+    from rebrew.binsync.serial import dump_artifact, new_struct
+
+    _project(tmp_path, "int f(void) { return 0; }")
+    state = tmp_path / "state"
+    (state / "structs").mkdir(parents=True)
+    (state / "metadata.toml").write_text('user = "test"\nversion = "test"\n', encoding="utf-8")
+    dump_artifact(state / "structs/Point.toml", new_struct("Point", 1, {0: ("x", "char", 1)}))
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["binsync", "diff", "--json", str(state)])
+    assert result.exit_code != 0
+    error = cli_payload(result)["error"]
+    assert "No BinSync data found" not in error
+    assert "binsync import --dry-run" in error
