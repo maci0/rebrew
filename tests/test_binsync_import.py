@@ -984,6 +984,30 @@ class TestUnparsedTypeComment:
         assert text.count("UNPARSED") == 1
         assert text.count("typedef int Other;") == 1
 
+    @pytest.mark.parametrize(
+        ("name", "definition", "parsed"),
+        [
+            ("B", "struct A {\n    struct B { int x; } b;\n    int y;\n};", False),
+            ("B", "struct B {\n    int x;\n};", True),
+            ("B", "typedef struct {\n    int x;\n} B;", True),
+        ],
+        ids=["nested-tag", "own-tag", "typedef-name"],
+    )
+    def test_a_struct_entry_must_declare_its_own_name(
+        self, tmp_path: Path, name: str, definition: str, parsed: bool
+    ) -> None:
+        """An entry for `B` must not define the enclosing `A` in the header."""
+        from types import SimpleNamespace
+
+        from rebrew.binsync.importer import import_type_definitions
+
+        src = tmp_path / "src"
+        src.mkdir()
+        cfg = SimpleNamespace(reversed_dir=src, metadata_dir=tmp_path, source_ext=".c")
+        import_type_definitions(cfg, {name: {"definition": definition}}, dry_run=False, proposed=[])
+        text = (src / "binsync_types.h").read_text(encoding="utf-8")
+        assert ("UNPARSED" not in text) is parsed
+
     def test_a_name_inside_another_types_name_still_lands(self, tmp_path: Path) -> None:
         """`Foo` is not present because the header holds `struct FooBar`."""
         from types import SimpleNamespace

@@ -1674,6 +1674,24 @@ def _declares_body(node: Any, specifier: str) -> bool:
     return bool(node.type == specifier and node.child_by_field_name("body") is not None)
 
 
+def _top_level_names(node: Any, raw: bytes) -> set[str]:
+    """The tag of *node*'s own specifier, plus its typedef names."""
+    spec = (
+        node.child_by_field_name("type")
+        if node.type in ("type_definition", "declaration")
+        else node
+    )
+    names: set[str] = set()
+    tag = spec.child_by_field_name("name") if spec is not None else None
+    if tag is not None:
+        names.add(raw[tag.start_byte : tag.end_byte].decode("ascii"))
+    if node.type == "type_definition":
+        for declarator in node.children_by_field_name("declarator"):
+            if declarator.type == "type_identifier":
+                names.add(raw[declarator.start_byte : declarator.end_byte].decode("ascii"))
+    return names
+
+
 def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -> bool:
     """Whether *definition* is a complete, non-breaking declaration for *name*."""
     from rebrew.c_syntax.parser import parse_c_source
@@ -1689,7 +1707,7 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
     if not is_safe_c_ident(name) or not definition.isascii():
         return False
 
-    tree, _raw = parse_c_source(definition.strip())
+    tree, raw = parse_c_source(definition.strip())
     if tree.root_node.has_error:
         return False
     nodes = [n for n in tree.root_node.named_children if n.type != "comment"]
@@ -1697,7 +1715,9 @@ def _definition_is_valid(definition: str, name: str, entry: dict[str, object]) -
         return False
     node = nodes[0]
     if name in parse_structs(definition):
-        return _declares_body(node, "struct_specifier")
+        # parse_structs also reports nested tags: `struct A { struct B ... }`
+        # must not pass as B's definition and land A's layout.
+        return _declares_body(node, "struct_specifier") and name in _top_level_names(node, raw)
     kind = _definition_kind(entry)
     if kind == "enum":
         return _declares_body(node, "enum_specifier")

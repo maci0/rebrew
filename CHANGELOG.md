@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew binsync import` accepts a struct entry only when the definition's
+  top-level struct is the one named (its tag or typedef name). A peer's entry
+  for `B` written as `struct A { struct B { int x; } b; int y; };` passed,
+  because the nested tag counted, and the header gained the peer's layout of
+  `A`; it now imports as an UNPARSED comment.
+
 - `rebrew binsync import` writes a received type whose name occurs inside
   another name in `binsync_types.h`. A substring test of the name against the
   whole header dropped `Foo` beside `struct FooBar`, with nothing applied and
