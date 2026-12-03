@@ -389,6 +389,51 @@ class TestDoctorCli:
         text2 = toml.read_text(encoding="utf-8")
         assert text2 == text1
 
+    @pytest.mark.parametrize(
+        ("project", "expected"),
+        [
+            (
+                '[compiler]\ncommand = "cl"\n'
+                '[targets.SERVER.compiler]\nrunner = "wine"\n'
+                '[targets.CLIENT.compiler]\nrunner = "wine"\n',
+                {"SERVER": "tools/wibo", "CLIENT": "wine", "global": None},
+            ),
+            (
+                '[targets.SERVER]\nbinary = "s.dll"\n',
+                {"SERVER": None, "CLIENT": None, "global": "tools/wibo"},
+            ),
+        ],
+        ids=["target-runner", "no-compiler-table"],
+    )
+    def test_install_wibo_sets_only_the_selected_targets_runner(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        project: str,
+        expected: dict[str, str | None],
+    ) -> None:
+        import tomllib
+
+        from typer.testing import CliRunner
+
+        from rebrew.toolchain_cli import app
+
+        cfg = SimpleNamespace(root=tmp_path, target_name="SERVER")
+        monkeypatch.setattr("rebrew.toolchain_cli.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.wibo.download_wibo", lambda p: "v1.0")
+        toml = tmp_path / "rebrew-project.toml"
+        toml.write_text(project, encoding="utf-8")
+        result = CliRunner().invoke(app, ["install-wibo", "--json"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["runner_updated"] is True
+        doc = tomllib.loads(toml.read_text(encoding="utf-8"))
+        targets = doc.get("targets", {})
+        assert {
+            "SERVER": targets.get("SERVER", {}).get("compiler", {}).get("runner"),
+            "CLIENT": targets.get("CLIENT", {}).get("compiler", {}).get("runner"),
+            "global": doc.get("compiler", {}).get("runner"),
+        } == expected
+
     def test_install_wibo_skips_rewrite_for_docker_backed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

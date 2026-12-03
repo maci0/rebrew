@@ -7084,7 +7084,9 @@ drifted.
 
 Download the optional host runner into `tools/wibo` if absent. Existing
 installations are retained. Image-backed profiles keep their compiler runner
-configuration; image-less plugin profiles can have their runner configured.
+configuration; for an image-less profile it sets `runner = "tools/wibo"` in the
+selected target's `[targets.<name>.compiler]` when that table sets a runner,
+else in `[compiler]` (created when missing).
 This operation does not run health checks. `--json` reports the destination,
 download result and whether the runner configuration changed. `--target/-t`
 selects the project's compiler profile.

@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- `rebrew toolchain install-wibo` sets only the runner the selected target
+  uses: its `[targets.<name>.compiler]` runner when that table sets one,
+  else `[compiler]`'s, creating the table when the project has none. A
+  regular expression rewrote every `runner = "..."` line in the project file
+  (other targets' compilers included), and a project without a `[compiler]`
+  header line got no runner while the command reported nothing.
+
 - `rebrew source register` refuses the write when a source or store changed
   while it planned, for every run that records rows. The check ran only when
   a run recorded both function and data rows, so the usual run wrote rows

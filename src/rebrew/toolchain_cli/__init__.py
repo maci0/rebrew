@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 lazy import logging
-lazy import re
 lazy import shutil
 lazy import subprocess
 lazy import time as time
@@ -1090,28 +1089,24 @@ def install_wibo(
 
     runner_updated = False
     if (cfg.root / "rebrew-project.toml").exists():
+        import tomlkit
+
         from rebrew.config import project_toml_lock
         from rebrew.utils import atomic_write_text
 
-        # One locked read-modify-write: the rewrite is a regex over the
-        # whole file, so a concurrent writer of any other key in it would
-        # have its edit dropped by the replace.
+        # One locked read-modify-write of the runner the selected target uses:
+        # its own [targets.<name>.compiler] runner when it sets one (it
+        # overrides [compiler]), else [compiler]'s, created when missing.
         with project_toml_lock(cfg.root) as toml_path:
-            content = toml_path.read_text(encoding="utf-8-sig")
-            if re.search(r"(?m)^\s*runner\s*=", content):
-                new_content = re.sub(
-                    r'(?m)^(\s*runner\s*=\s*)"[^"]*"',
-                    r'\1"tools/wibo"',
-                    content,
-                )
+            doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))
+            target_compiler = doc.get("targets", {}).get(cfg.target_name, {}).get("compiler", {})
+            if "runner" in target_compiler:
+                table = target_compiler
             else:
-                new_content = re.sub(
-                    r"(?m)^(\[compiler\]\s*\n)",
-                    r'\1runner = "tools/wibo"\n',
-                    content,
-                )
-            if new_content != content:
-                atomic_write_text(toml_path, new_content, encoding="utf-8")
+                table = doc.setdefault("compiler", tomlkit.table())
+            if table.get("runner") != "tools/wibo":
+                table["runner"] = "tools/wibo"
+                atomic_write_text(toml_path, tomlkit.dumps(doc), encoding="utf-8")
                 runner_updated = True
                 console.print("Auto-enabled wibo in rebrew-project.toml")
 
