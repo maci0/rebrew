@@ -984,6 +984,26 @@ class TestUnparsedTypeComment:
         assert text.count("UNPARSED") == 1
         assert text.count("typedef int Other;") == 1
 
+    def test_a_name_inside_another_types_name_still_lands(self, tmp_path: Path) -> None:
+        """`Foo` is not present because the header holds `struct FooBar`."""
+        from types import SimpleNamespace
+
+        from rebrew.binsync.importer import import_type_definitions
+
+        src = tmp_path / "src"
+        src.mkdir()
+        header = src / "binsync_types.h"
+        header.write_text("struct FooBar {\n    int a;\n};\n", encoding="utf-8")
+        cfg = SimpleNamespace(reversed_dir=src, metadata_dir=tmp_path, source_ext=".c")
+        applied = import_type_definitions(
+            cfg,
+            {"Foo": {"definition": "struct Foo {\n    int b;\n};"}},
+            dry_run=False,
+            proposed=[],
+        )
+        assert applied == 1
+        assert "struct Foo {" in header.read_text(encoding="utf-8")
+
     def test_definition_cannot_escape_comment(self, tmp_path: Path) -> None:
         from types import SimpleNamespace
 

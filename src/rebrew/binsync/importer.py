@@ -1796,9 +1796,9 @@ def import_type_definitions(
     ]
     written = 0
     # ``landed`` includes blocks appended in this call so two keys that emit
-    # the same text cannot both land.  The name check stays against the file
-    # as read: a later key must not be dropped just because its spelling
-    # occurs inside a definition written earlier in this batch.
+    # the same text cannot both land.  A type the header already declares is
+    # out of ``new`` (``local_names`` parses this header too); a substring
+    # test of the name against the file dropped `Foo` beside `struct FooBar`.
     landed = existing
     for name in sorted(new):
         definition = _definition_text(name, new[name])
@@ -1813,7 +1813,7 @@ def import_type_definitions(
             definition = f"/* UNPARSED from BinSync (no known layout):\n{inert}\n*/"
         # Deduplicate the emitted text. It can be an UNPARSED comment or a
         # declaration whose name differs from its BinSync key.
-        if name in existing or definition.strip() in landed:
+        if definition.strip() in landed:
             continue
         block = definition + "\n\n"
         blocks.append(block)

@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- `rebrew binsync import` writes a received type whose name occurs inside
+  another name in `binsync_types.h`. A substring test of the name against the
+  whole header dropped `Foo` beside `struct FooBar`, with nothing applied and
+  no skipped detail; a type the header declares is already excluded by the
+  parsed local names.
+
 - `rebrew binsync import` prints collaborator-written names in the dry-run
   preview and the conflict lines as literal text, as its skipped-detail lines
   already did. Rich markup in a BinSync name printed as a clickable hyperlink
