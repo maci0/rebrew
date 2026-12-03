@@ -284,6 +284,35 @@ SERVER = "/O2 /Gd"
         assert target.get("compiler", {}).get("cflags_presets") is None
         assert target["binary"] == "original/Server/server.dll"
 
+    def test_a_global_preset_another_target_inherits_with_other_flags_is_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """Redundant for this target only: the other target would lose its LIBCMT flags."""
+        path = _write_project(
+            tmp_path,
+            """\
+[compiler]
+cflags = "/O2 /Gd"
+
+[compiler.cflags_presets]
+LIBCMT = "/Gd /O2"
+
+[targets.server_dll]
+binary = "server.dll"
+
+[targets.client_exe]
+binary = "client.exe"
+
+[targets.client_exe.compiler]
+cflags = "/O1"
+""",
+        )
+        before = path.read_text(encoding="utf-8")
+        hit = RedundantPreset(module="LIBCMT", cflags="/Gd /O2", inherited="/O2 /Gd")
+        cfg = _cfg(tmp_path, target_name="server_dll")
+        assert drop_redundant_presets(cfg, [hit], dry_run=False) == 0
+        assert path.read_text(encoding="utf-8") == before
+
     def test_a_hit_naming_an_unknown_module_writes_nothing(self, tmp_path: Path) -> None:
         path = _write_project(tmp_path)
         before = path.read_text(encoding="utf-8")

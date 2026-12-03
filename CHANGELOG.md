@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew lint --fix` for one target keeps a global `cflags_presets` entry
+  that another target inherits under different cflags; it deleted the entry,
+  so that target built the module with its own default flags.
+
 - `rebrew data list` and `rebrew.data_list` report an alias global's `size`
   as `null` when its type has no known extent (a struct, an unknown typedef,
   an unfolded bound); it reported a guessed 4 bytes.

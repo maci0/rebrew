@@ -126,7 +126,8 @@ def drop_redundant_presets(
 
     Only drops a module's keys when the remaining fallback is still project
     cflags (so a target override that merely undoes a different global
-    preset is left alone).  Returns the number of modules dropped.  Missing
+    preset is left alone).  A global key also stays while another target
+    inherits it under different cflags.  Returns the number of modules dropped.  Missing
     or unreadable project TOML is a no-op (tests mock config without a file).
     """
     if not hits:
@@ -164,12 +165,25 @@ def drop_redundant_presets(
 
         target_compiler: Any = None
         target_name = str(getattr(cfg, "target_name", "") or "")
-        if target_name:
-            targets = doc.get("targets")
-            if targets is not None and target_name in targets:
-                tgt = targets[target_name]
-                target_compiler = tgt.get("compiler") if tgt is not None else None
+        targets = doc.get("targets") or {}
+        if target_name and target_name in targets:
+            tgt = targets[target_name]
+            target_compiler = tgt.get("compiler") if tgt is not None else None
         global_compiler = doc.get("compiler")
+
+        def _global_needed_elsewhere(mod_upper: str, expected: frozenset[str]) -> bool:
+            # Another target without its own preset for the module inherits the
+            # global one; its own cflags differ, so dropping it changes that build.
+            for name, other in targets.items():
+                if name == target_name or other is None:
+                    continue
+                other_compiler = other.get("compiler") or {}
+                if _find(other_compiler, mod_upper)[1] is not None:
+                    continue
+                cflags = other_compiler.get("cflags", (global_compiler or {}).get("cflags", ""))
+                if cflags_key(str(cflags)) != expected:
+                    return True
+            return False
 
         dropped = 0
         for hit in hits:
@@ -190,7 +204,11 @@ def drop_redundant_presets(
             if t_key is not None and t_val == expected:
                 _drop(t_presets, t_key, target_compiler)
                 changed = True
-            if g_key is not None and g_val == expected:
+            if (
+                g_key is not None
+                and g_val == expected
+                and not _global_needed_elsewhere(mod, expected)
+            ):
                 _drop(g_presets, g_key, global_compiler)
                 changed = True
             if changed:
