@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew build cmake-flags` escapes `\` and `"` in the flags it writes
+  without `--cmake-target`, as it already did with it. A flag such as
+  `/IC:\VC98\include` was read as CMake escape sequences, so the include
+  failed to configure.
+
 - `rebrew build symbol-stubs` reads data rows from the project's metadata
   directory (`--update-data-symbol`, and the read-only placement of `.rdata`
   stubs), and resolves a row's `file` against it. It read the directory it

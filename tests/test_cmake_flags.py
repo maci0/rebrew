@@ -375,6 +375,29 @@ def test_written_include_is_valid_cmake(tmp_path: Path, monkeypatch: pytest.Monk
     )
 
 
+def test_written_include_escapes_backslashes_and_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Flags pass through as one quoted CMake argument, as with --cmake-target."""
+    _project(
+        tmp_path,
+        "format = 3\n[\"SERVER.0x10001000\"]\ncflags = '/O2 /IC:\\VC98\\include'\n",
+        {
+            "a.c": SourceFixture(
+                "/* ADDRESS: SERVER 0x10001000 */\nint a(void) { return 0; }\n",
+                {"SERVER.0x10001000": {"kind": "FUNCTION"}},
+            )
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "flags.cmake"
+    result = CliRunner().invoke(app, ["-o", str(out)])
+    assert result.exit_code == 0, result.output
+    assert '    PROPERTIES COMPILE_FLAGS "/O2 /IC:\\\\VC98\\\\include")\n' in out.read_text(
+        encoding="utf-8"
+    )
+
+
 def test_cli_json_dry_run_stdout_is_pure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``--json --dry-run`` must emit only JSON on stdout (no CMake include text)."""
     _project(

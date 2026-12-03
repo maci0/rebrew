@@ -274,9 +274,10 @@ def main(
         )
     definitions = _cmake_definitions(cfg.defines)
     for rel, flags in sorted(emit.items()):
+        # One quoted CMake argument: a bare `\` is an escape and `"` ends it.
+        quoted_flags = flags.replace("\\", "\\\\").replace('"', '\\"')
         if cmake_target is not None:
             condition = f"$<STREQUAL:$<TARGET_PROPERTY:NAME>,{cmake_target}>"
-            quoted_flags = flags.replace("\\", "\\\\").replace('"', '\\"')
             lines.append(
                 f'set_property(SOURCE "${{CMAKE_CURRENT_SOURCE_DIR}}/{rel}" APPEND_STRING\n'
                 f'    PROPERTY COMPILE_FLAGS " $<{condition}:{quoted_flags}>")\n'
@@ -290,7 +291,7 @@ def main(
             continue
         lines.append(
             f'set_source_files_properties("${{CMAKE_CURRENT_SOURCE_DIR}}/{rel}"\n'
-            f'    PROPERTIES COMPILE_FLAGS "{flags}"'
+            f'    PROPERTIES COMPILE_FLAGS "{quoted_flags}"'
         )
         if definitions:
             lines.append(f' COMPILE_DEFINITIONS "{definitions}"')
