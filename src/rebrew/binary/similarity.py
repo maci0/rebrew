@@ -328,8 +328,13 @@ def run_binary_similarity(
     json_output: bool,
     low_count: int,
     target: str | None,
+    other_capstone: tuple[Any, Any] | None = None,
 ) -> None:
-    """Compute the binary-level similarity between the target and *other_binary*."""
+    """Compute the binary-level similarity between the target and *other_binary*.
+
+    *other_capstone* is the other target's ``(capstone_arch, capstone_mode)``
+    when it is a configured target; a different pair is refused.
+    """
     cfg = require_config(target=target, json_mode=json_output)
     if not other_binary.exists():
         error_exit(f"other binary not found: {other_binary}", json_mode=json_output)
@@ -345,11 +350,24 @@ def run_binary_similarity(
 
     cs_arch = getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH)
     cs_mode = getattr(cfg, "capstone_mode", DEFAULT_CS_MODE)
+    if other_capstone is not None and other_capstone != (cs_arch, cs_mode):
+        error_exit(
+            "the other target disassembles with another architecture or mode; "
+            "binary similarity compares one architecture",
+            json_mode=json_output,
+        )
+    own_list = inventory_path_for(cfg.reversed_dir, cfg)
+    if not own_list.exists():
+        error_exit(f"target function inventory not found: {own_list}", json_mode=json_output)
 
-    funcs_a = _load_side(
-        cfg.target_binary, inventory_path_for(cfg.reversed_dir, cfg), cs_arch, cs_mode
-    )
+    funcs_a = _load_side(cfg.target_binary, own_list, cs_arch, cs_mode)
     funcs_b = _load_side(other_binary, other_list, cs_arch, cs_mode)
+    # An empty side would score 0.0%: a missing input reads as "fully diverged".
+    for side, binary in ((funcs_a, cfg.target_binary), (funcs_b, other_binary)):
+        if not side:
+            error_exit(
+                f"no function of {binary} could be read from its inventory", json_mode=json_output
+            )
 
     result = aggregate_similarity(funcs_a, funcs_b, low_count=low_count)
     result["binary_a"] = str(cfg.target_binary)
@@ -453,6 +471,10 @@ def main(
             json_output=json_output,
             low_count=low,
             target=target,
+            other_capstone=(
+                getattr(other_cfg, "capstone_arch", DEFAULT_CS_ARCH),
+                getattr(other_cfg, "capstone_mode", DEFAULT_CS_MODE),
+            ),
         )
         return
 

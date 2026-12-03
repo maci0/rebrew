@@ -12,6 +12,13 @@
 
 ### Fixed
 
+- `rebrew similarity binary` refuses a target with no function inventory, a
+  side none of whose functions could be read, and an `--other-target` that
+  disassembles with another architecture or mode. Each printed
+  `overall (byte-weighted): 0.0%` with exit 0 (or scored the other target's
+  code with the wrong disassembler), so a missing input read as "fully
+  diverged".
+
 - Bare `rebrew lint` in a project whose `rebrew-project.toml` fails to load
   exits 2 naming the error, as it does with no project. It warned and then
   linted every C file below the working directory, `.venv` and `build/`

@@ -136,6 +136,9 @@ class TestCli:
         other_list.write_text(
             _json.dumps([{"va": 0x2000, "size": 100, "name": "g1"}]), encoding="utf-8"
         )
+        (tmp_path / "function_structure.json").write_text(
+            _json.dumps([{"va": 0x1000, "size": 100, "name": "f1"}]), encoding="utf-8"
+        )
         cfg = SimpleNamespace(target_binary=target, reversed_dir=tmp_path)
         monkeypatch.setattr("rebrew.binary.similarity.require_config", lambda **kw: cfg)
         monkeypatch.setattr(
@@ -160,6 +163,46 @@ class TestCli:
         data = cli_payload(result)
         assert data["overall"] == 100.0
         assert data["binary_a"].endswith("a.dll")
+
+    def test_missing_target_inventory_is_refused_not_scored_zero(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing input must not read as a fully diverged binary."""
+        other, other_list = self._patch(monkeypatch, tmp_path)
+        (tmp_path / "function_structure.json").unlink()
+        result = CliRunner().invoke(app, ["--json", "--other-list", str(other_list), str(other)])
+        assert result.exit_code != 0, result.output
+        assert "function_structure.json" in cli_payload(result)["error"]
+
+    def test_a_side_with_no_readable_function_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binary.similarity as bs
+
+        other, other_list = self._patch(monkeypatch, tmp_path)
+        monkeypatch.setattr(
+            bs,
+            "_load_side",
+            lambda binary, func_list, arch, mode: (
+                [] if func_list == other_list else [_fn(0x1000, 100, "f1", MOV_RET)]
+            ),
+        )
+        result = CliRunner().invoke(app, ["--json", "--other-list", str(other_list), str(other)])
+        assert result.exit_code != 0, result.output
+        assert "b.dll" in cli_payload(result)["error"]
+
+    def test_other_target_of_another_architecture_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Its functions would be disassembled with this target's mode."""
+        other, _other_list = self._patch(monkeypatch, tmp_path)
+        other_cfg = SimpleNamespace(
+            target_binary=other, reversed_dir=tmp_path, capstone_arch=3, capstone_mode=0
+        )
+        monkeypatch.setattr("rebrew.config.load_config", lambda **kw: other_cfg)
+        result = CliRunner().invoke(app, ["--json", "--other-target", "CLIENT"])
+        assert result.exit_code != 0, result.output
+        assert "architecture" in cli_payload(result)["error"]
 
     def test_other_binary_missing_errors(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
