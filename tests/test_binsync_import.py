@@ -1491,3 +1491,23 @@ class TestNonAsciiDefinitionRejected:
 
         assert not is_safe_prototype("int café(void)")
         assert is_safe_prototype("int f(void)")
+
+
+def test_keys_by_va_keeps_the_first_canonical_key_per_va() -> None:
+    """The index finds what the per-VA scan found: exact kind, ``0x`` lowercase hex."""
+    from rebrew.binsync.importer import _keys_by_va
+
+    records: dict[str, dict[str, Any]] = {
+        "function.game.0x401000": {},
+        "function.other.0x401000": {},
+        "function.game.0x00402000": {},
+        "function.game.0xABC": {},
+        "functions.game.0x403000": {},
+        "global.game.0x404000": {},
+        "function.0x405000": {},
+    }
+    assert _keys_by_va(records, "function") == {
+        0x401000: "function.game.0x401000",
+        0x405000: "function.0x405000",
+    }
+    assert _keys_by_va(records, "global") == {0x404000: "global.game.0x404000"}

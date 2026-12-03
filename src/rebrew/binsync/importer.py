@@ -135,10 +135,24 @@ def is_meaningful(name: str) -> bool:
 _GLOBAL_SYNC_FIELDS: tuple[str, ...] = ("name", "type", "size")
 
 
-def _record_key(records: dict[str, dict[str, Any]], kind: str, va: int) -> str:
-    """The sync key of *kind* at *va* in *records* (``""`` when absent)."""
-    suffix = f".0x{va:x}"
-    return next((k for k in records if k.startswith(f"{kind}.") and k.endswith(suffix)), "")
+def _keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
+    """``{va: sync key}`` for the *kind* records, the first key per VA.
+
+    Built once per pass: looking each VA up by scanning every key made an
+    import O(functions x records).
+    """
+    keys: dict[int, str] = {}
+    for key in records:
+        _, _, va_text = key.rpartition(".")
+        if not key.startswith(f"{kind}.") or not va_text.startswith("0x"):
+            continue
+        try:
+            va = int(va_text, 16)
+        except ValueError:
+            continue
+        if va_text == f"0x{va:x}":
+            keys.setdefault(va, key)
+    return keys
 
 
 def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[str, Any]:
@@ -1058,6 +1072,7 @@ def import_state(
     # stamps, no origins) and a repeated pull is a no-op.
     from rebrew.metadata.data import get_data_entry
 
+    local_global_keys = _keys_by_va(before_sync, "global")
     for va, bs_entry in sorted(globals_by_va.items()):
         bs_name = bs_entry.get("name", "")
         if not bs_name or not is_meaningful(bs_name):
@@ -1078,7 +1093,7 @@ def import_state(
             skipped += 1
             continue
         if local is not None:
-            record = before_sync.get(_record_key(before_sync, "global", va), {})
+            record = before_sync.get(local_global_keys.get(va, ""), {})
         else:
             record = dict(get_data_entry(cfg.metadata_dir, va, mod))
         try:
@@ -1263,30 +1278,20 @@ def import_state(
                     skipped += 1
 
     # Per-instruction comments live only in the lossless metadata comments store.
+    incoming_function_keys = _keys_by_va(incoming_sync, "function")
     for va, entry in funcs_by_va.items():
-        original = incoming_sync.get(
-            next(
-                (
-                    k
-                    for k in incoming_sync
-                    if k.startswith("function.") and k.endswith(f".0x{va:x}")
-                ),
-                "",
-            ),
-            {},
-        )
+        original = incoming_sync.get(incoming_function_keys.get(va, ""), {})
         if "comments" in original and "comments" not in entry:
             comments_by_addr = {
                 a: c for a, c in comments_by_addr.items() if c.get("func_addr") != va
             }
     comments_by_func = _route_comments(comments_by_addr, local_by_va, module)
+    local_function_keys = _keys_by_va(before_sync, "function")
     for owner_va in sorted(comments_by_func):
         func_comments = comments_by_func[owner_va]
         owner = local_by_va.get(owner_va)
         owner_mod = _entry_module(cfg, owner)
-        local_comments = before_sync.get(_record_key(before_sync, "function", owner_va), {}).get(
-            "comments"
-        )
+        local_comments = before_sync.get(local_function_keys.get(owner_va, ""), {}).get("comments")
         if normalize_sync_value("comments", func_comments) == normalize_sync_value(
             "comments", local_comments
         ):
