@@ -863,62 +863,53 @@ def import_state(
         # A differing local prototype is a conflict like a differing name:
         # --accept-binsync overwrites, --accept-local keeps local, otherwise
         # reported and skipped.  Empty local applies cleanly either way.
-        if bs_proto and normalize_prototype(bs_proto) != normalize_prototype(local_proto):
-            if local_proto and not accept_binsync and (va, "prototype") not in remote_changes:
-                conflicts.append(
-                    {
-                        "va": f"0x{va:08x}",
-                        "field": "prototype",
-                        "local": local_proto,
-                        "binsync": bs_proto,
-                    }
-                )
-                if dry_run:
-                    proposed.append(
-                        {
-                            "va": f"0x{va:08x}",
-                            "field": "prototype",
-                            "local": local_proto,
-                            "binsync": bs_proto,
-                        }
-                    )
-                elif not json_output:
-                    console.print(f"  Conflict prototype 0x{va:08x} (use --accept-binsync)")
-                skipped += 1
-                continue
+        # A conflict or a failed apply skips this step only: the note and name
+        # below are independent of it.
+        proto_differs = bool(bs_proto) and normalize_prototype(bs_proto) != normalize_prototype(
+            local_proto
+        )
+        proto_row = {
+            "va": f"0x{va:08x}",
+            "field": "prototype",
+            "local": local_proto,
+            "binsync": bs_proto,
+        }
+        if (
+            proto_differs
+            and local_proto
+            and not accept_binsync
+            and (va, "prototype") not in remote_changes
+        ):
+            conflicts.append(dict(proto_row))
             if dry_run:
-                proposed.append(
-                    {
-                        "va": f"0x{va:08x}",
-                        "field": "prototype",
-                        "local": local_proto,
-                        "binsync": bs_proto,
-                    }
-                )
-                if not json_output:
-                    # Preview output belongs only to the dry-run path.
-                    console.print(f"  Would update prototype 0x{va:08x} (dry-run)")
+                proposed.append(dict(proto_row))
             elif not json_output:
+                console.print(f"  Conflict prototype 0x{va:08x} (use --accept-binsync)")
+            skipped += 1
+        elif proto_differs and dry_run:
+            proposed.append(dict(proto_row))
+            if not json_output:
+                # Preview output belongs only to the dry-run path.
+                console.print(f"  Would update prototype 0x{va:08x} (dry-run)")
+            applied_protos += 1
+        elif proto_differs:
+            if not json_output:
                 console.print(f"  Updating prototype 0x{va:08x}")
-            if not dry_run:
-                try:
-                    if not local_filepath:
-                        skipped += 1
-                    else:
-                        fp = Path(cfg.reversed_dir) / local_filepath
-                        if not _inside_project(fp, cfg) or not fp.exists():
-                            skipped += 1
-                        else:
-                            if not apply_binsync_prototype(cfg, local, bs_proto, local_filepath):
-                                skipped += 1
-                                continue
-                            applied_protos += 1
-                            touched_vas.append(va)
-                except Exception:
-                    log.warning("prototype apply failed for VA 0x%x", va, exc_info=True)
+            try:
+                fp = Path(cfg.reversed_dir) / local_filepath if local_filepath else None
+                if (
+                    fp is None
+                    or not _inside_project(fp, cfg)
+                    or not fp.exists()
+                    or not apply_binsync_prototype(cfg, local, bs_proto, local_filepath)
+                ):
                     skipped += 1
-            elif dry_run:
-                applied_protos += 1
+                else:
+                    applied_protos += 1
+                    touched_vas.append(va)
+            except Exception:
+                log.warning("prototype apply failed for VA 0x%x", va, exc_info=True)
+                skipped += 1
 
         # Note import from [comments] (independent of name/prototype)
         bs_note = bs_entry.get("note", "")

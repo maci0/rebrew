@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- `rebrew binsync import` still imports a function's note and name when its
+  prototype conflicts or fails to apply. Either ended the function's pass, so
+  a safe rename of a placeholder name was silently not imported while the
+  prototype conflicted.
+
 - `rebrew binsync diff` on a state with no functions or globals says it
   compares only those and points to `rebrew binsync import --dry-run` for
   types and comments; it reported "No BinSync data found" for a state the

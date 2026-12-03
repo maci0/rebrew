@@ -431,6 +431,27 @@ class TestBinsyncRoundTrip:
         src_file = renamed if renamed.exists() else tmp_path / "src" / "foo.c"
         assert "RenamedFromIDA" in src_file.read_text()
 
+    def test_a_prototype_conflict_does_not_skip_the_safe_rename(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The name step is independent of the prototype step."""
+        _make_project(
+            tmp_path,
+            {
+                "f.c": SourceFixture(
+                    "/* ADDRESS: SERVER 0x10001000 */\n\n\nint fcn_10001000(void){return 1;}\n",
+                    {"SERVER.0x10001000": {"kind": "FUNCTION", "size": 8}},
+                )
+            },
+        )
+        state = _make_state(tmp_path)
+        _write_state_function(state, 0x10001000, "_CheckSum", "int __cdecl CheckSum(int x)")
+        result = _invoke_import(tmp_path, state, monkeypatch, "--json", "--dry-run")
+        data = cli_payload(result)
+        fields = sorted(row["field"] for row in data.get("proposed", []))
+        assert fields == ["name", "prototype"], data
+        assert data["applied_names"] == 1, data
+
     def test_prototype_round_trip(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.binsync import state
 
