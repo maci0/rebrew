@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, ClassVar
 lazy from collections.abc import Callable, Iterator
@@ -2920,6 +2921,34 @@ class TestGeneratedBaseDependency:
         assert calls == [(f"rebrew/{item}:1.0", tmp_path / item) for item in chain] + [
             (spec.image, directory)
         ]
+
+
+@pytest.mark.parametrize(
+    "interrupt", [subprocess.TimeoutExpired(["docker"], 1), KeyboardInterrupt()]
+)
+def test_smoke_container_is_killed_by_name_when_interrupted(
+    interrupt: BaseException, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Killing the docker CLI leaves the named container running under dockerd."""
+    from rebrew.toolchain_cli.smoke import run_smoke_container
+
+    started: list[list[str]] = []
+    killed: list[tuple[str, str | None]] = []
+
+    def run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[str]:
+        started.append(cmd)
+        raise interrupt
+
+    monkeypatch.setattr(
+        "rebrew.compiler.toolchain.kill_container",
+        lambda name, **k: killed.append((name, k.get("runtime"))),
+    )
+    with pytest.raises(type(interrupt)):
+        run_smoke_container(
+            "img", "rebrew-smoke-x", tmp_path, ["cl"], run_fn=run, runtime_fn=lambda: "podman"
+        )
+    (cmd,) = started
+    assert killed == [(cmd[cmd.index("--name") + 1], "podman")]
 
 
 class TestSmokeObjectTarget:

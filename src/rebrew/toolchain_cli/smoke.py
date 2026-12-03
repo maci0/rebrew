@@ -2548,37 +2548,43 @@ def run_smoke_container(
     """Compile *flags* in *image* with *workdir* mounted at /work, offline.
 
     The container gets a unique name (a fixed name collided under parallel
-    runs); group-killed on timeout (a killed docker CLI leaves the container
-    under dockerd).  Re-raises :class:`subprocess.TimeoutExpired`.
+    runs).  On a timeout or Ctrl+C it is killed by that name, since killing
+    the docker CLI's process group leaves the container under dockerd; the
+    :class:`subprocess.TimeoutExpired` or :class:`KeyboardInterrupt` is re-raised.
     """
     import uuid
 
-    from rebrew.compiler.toolchain import bind_mount, docker_hardening_args
+    from rebrew.compiler.toolchain import bind_mount, docker_hardening_args, kill_container
 
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
     container = f"{name_prefix}-{uuid.uuid4().hex[:12]}"
-    return run_proc(
-        [
-            get_runtime(),
-            "run",
-            "--rm",
-            *docker_hardening_args(kvm=kvm),
-            "--name",
-            container,
-            "-v",
-            bind_mount(workdir, "/work"),
-            "-w",
-            "/work",
-            image,
-            *flags,
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=SMOKE_TIMEOUT_S,
-    )
+    runtime = get_runtime()
+    try:
+        return run_proc(
+            [
+                runtime,
+                "run",
+                "--rm",
+                *docker_hardening_args(kvm=kvm),
+                "--name",
+                container,
+                "-v",
+                bind_mount(workdir, "/work"),
+                "-w",
+                "/work",
+                image,
+                *flags,
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=SMOKE_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired, KeyboardInterrupt:
+        kill_container(container, runtime=runtime)
+        raise
 
 
 def masked_obj_sha256(obj: Path, mask: tuple[int, int] | list[tuple[int, int]] | None) -> str:

@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- `rebrew toolchain smoke` kills its named compile container when the run
+  times out or is interrupted, as compiles do. Killing the docker CLI's
+  process group left the container running under the daemon.
+
 - `rebrew build cmake-flags` escapes `\` and `"` in the flags it writes
   without `--cmake-target`, as it already did with it. A flag such as
   `/IC:\VC98\include` was read as CMake escape sequences, so the include
