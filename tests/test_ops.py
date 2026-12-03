@@ -7107,6 +7107,58 @@ class TestImportArchive:
         assert status == 200, reply
         assert reply["targets"][0]["sha256"] == SHA256
 
+    @pytest.mark.parametrize(
+        ("field", "value", "why"),
+        [
+            ("flags", 0x1, "is encrypted, which rebrew cannot read"),
+            ("method", 9, "uses a compression method rebrew cannot read"),
+        ],
+    )
+    def test_refuses_a_zip_member_it_cannot_read(
+        self,
+        analysed_project: tuple[WorkerConfig, Path, Path],
+        field: str,
+        value: int,
+        why: str,
+    ) -> None:
+        """An encrypted member, or one compressed with a method zipfile lacks (Deflate64,
+        which Windows Explorer writes), is the upload's fault: the import refusal, not 500
+        with the raw error text (D-engines10-1001)."""
+        import io
+        import zipfile
+
+        config, filestore, project = analysed_project
+        name = "src/unreadable_member.c"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for member, data, _kind in _project_members(project):
+                archive.writestr(member, data or b"")
+            archive.writestr(name, b"int x;\n")
+        data = bytearray(buffer.getvalue())
+        local = data.index(name.encode()) - 30
+        central = data.index(name.encode(), local + 30 + len(name)) - 46
+        # The flag bits and the method sit at +6 and +8 of a local header, +8 and +10 of a
+        # central record.
+        offset = {"flags": (6, 8), "method": (8, 10)}[field]
+        struct.pack_into("<H", data, local + offset[0], value)
+        struct.pack_into("<H", data, central + offset[1], value)
+        status, reply = _import(config, filestore, bytes(data))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert reply["detail"] == f"archive member {name!r} {why}"
+
+    def test_refuses_a_file_where_an_earlier_member_has_a_directory(
+        self, analysed_project: tuple[WorkerConfig, Path, Path]
+    ) -> None:
+        config, filestore, project = analysed_project
+        members = [
+            *_project_members(project),
+            ("src/a.c/x", b"int x;\n", "file"),
+            ("src/a.c", b"int a;\n", "file"),
+        ]
+        status, reply = _import(config, filestore, _tar_bytes(members))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert reply["detail"] == "archive member 'src/a.c' is also a directory"
+
 
 class TestCallerOpTable:
     """An engine serves its own ops through ``OpsServer(..., ops=..., answer=...)``."""

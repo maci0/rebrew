@@ -122,7 +122,19 @@ def _members(archive: Path) -> Iterator[tuple[str, bool, int, IO[bytes] | None, 
                 if refusal or is_dir:
                     yield info.filename, is_dir, 0, None, refusal
                     continue
-                with zipped.open(info) as reader:
+                try:
+                    reader = zipped.open(info)
+                except NotImplementedError:  # Deflate64, PKWARE implode, ...
+                    raise ProjectArchiveError(
+                        f"archive member {info.filename[:200]!r} uses a compression method"
+                        " rebrew cannot read"
+                    ) from None
+                except RuntimeError:  # zipfile's refusal of an encrypted member
+                    raise ProjectArchiveError(
+                        f"archive member {info.filename[:200]!r} is encrypted,"
+                        " which rebrew cannot read"
+                    ) from None
+                with reader:
                     yield info.filename, False, info.file_size, reader, ""
         return
     with archive.open("rb") as raw, _decompressed(raw) as stream:
@@ -146,6 +158,7 @@ def _unpack(archive: Path, into: Path) -> int:
     """
     seen: set[str] = set()
     files: set[str] = set()
+    dirs: set[str] = set()  # every directory a written member makes, named or implied
     entries = 0
     total = 0
     skipped = 0
@@ -188,6 +201,9 @@ def _unpack(archive: Path, into: Path) -> int:
                         f"the archive unpacks to more than {ARCHIVE_MAX_BYTES} bytes"
                     )
             continue
+        if not is_dir and folded in dirs:
+            raise ProjectArchiveError(f"archive member {shown!r} is also a directory")
+        dirs.update("/".join(parts[:depth]).casefold() for depth in range(1, len(parts) + is_dir))
         target = into.joinpath(*parts)
         if is_dir:
             target.mkdir(parents=True, exist_ok=True)
