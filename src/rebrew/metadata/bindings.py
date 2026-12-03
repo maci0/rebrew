@@ -599,6 +599,8 @@ def make_function_binding(
 _STDCALL_TYPE_SIZES: dict[str, int] = {
     "double": 8,
     "__int64": 8,
+    "unsigned __int64": 8,
+    "signed __int64": 8,
     "long long": 8,
     "unsigned long long": 8,
     "signed long long": 8,

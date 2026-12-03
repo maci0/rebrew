@@ -320,6 +320,15 @@ def test_msvc_symbol_uses_the_actual_calling_convention() -> None:
     assert derive_c_symbol("f", prototype) == "_f@4"
 
 
+@pytest.mark.parametrize("sign", ["", "unsigned ", "signed "])
+def test_a_64_bit_stdcall_parameter_takes_8_bytes_whatever_its_sign(sign: str) -> None:
+    """MSVC names ``int __stdcall f(unsigned __int64 x)`` ``_f@8``."""
+    from rebrew.metadata.bindings import derive_c_symbol
+
+    assert derive_c_symbol("f", f"int __stdcall f({sign}__int64 x)") == "_f@8"
+    assert derive_c_symbol("f", f"int __fastcall f(int a, {sign}__int64 x)") == "@f@12"
+
+
 class TestFindExternVariables:
     def test_scalar_global(self) -> None:
         vars_ = find_extern_variables("extern int g_counter;")

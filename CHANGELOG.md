@@ -2,6 +2,8 @@
 
 ### Fixed
 
+- A `__stdcall`, `__fastcall` or `__vectorcall` prototype with an `unsigned __int64` or `signed __int64` parameter is decorated with 8 bytes for it, as MSVC does (`int __stdcall f(unsigned __int64 x)` is `_f@8`). The size table held only `__int64`, so the derived symbol was `_f@4` and `rebrew.verify_function`, `apply_candidate` and `verify_target` asked `rebrew test` for a symbol the object does not hold; 6.76.0 decorated it `_f@8`. (D-engines10-212)
+
 - `rebrew.rename_identifier` (and `rebrew.source.c_rename.rename_identifier`) skips a rename whose new name is a parameter of a function-like macro whose body uses the old name, with that reason. Renaming `g` to `x` beside `#define SCALE(x) ((x) * g)` answered `applied`, and the macro body's `g` became its parameter, so every expansion changed meaning. (D-engines10-205)
 
 - A malformed binary answers 422 `unsupported-binary-format` on `rebrew.pe_info`, `rebrew.analyze`, `rebrew.strings` and `rebrew.crypto_scan`: an NE whose header is truncated or whose segments share file bytes, a PE whose optional-header magic is neither PE32 nor PE32+, or a file LIEF cannot parse. They answered 500 `engine-error` (which the backend reports as an engine fault), and the same file could be 422 on one op and 500 on another; `rebrew.pe_info` answered all-zero header fields for the bad-magic PE. `rebrew.formats.binary_loader.load_binary` raises these as `UnsupportedBinaryFormat` (a `ValueError`), and `crypto_scan` passes it through. The dispatch schema is unchanged (`DISPATCH_SCHEMA_SHA256` stays `7631ff53476f12722ac91f2dfe69d4940c2f346edda6820254696ee988642b76`): every op already declared the code. (D-engines10-201)
