@@ -2150,6 +2150,22 @@ class TestUrlBinaries:
             )
             assert refusal["detail"] == "url host must be a public address"
 
+    @pytest.mark.parametrize("address", ["64:ff9b::a00:1", "::127.0.0.1", "::ffff:10.0.0.1"])
+    def test_ipv6_wrapping_a_private_ipv4_is_refused(self, tmp_path: Path, address: str) -> None:
+        """NAT64 and IPv4-compatible forms count as global but reach the embedded IPv4."""
+        from unittest import mock
+
+        def _wrapped(*args: Any, **kwargs: Any) -> Any:
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (address, 443, 0, 0))]
+
+        with mock.patch.object(socket, "getaddrinfo", _wrapped):
+            refusal = _refusal(
+                self._config(tmp_path),
+                "rebrew.fingerprint",
+                json.dumps(self._url_file("https://evil.example.com/mini.exe")).encode(),
+            )
+            assert refusal["detail"] == "url host must be a public address"
+
     def test_download_fetches_the_validated_address_not_a_second_lookup(
         self, tmp_path: Path
     ) -> None:

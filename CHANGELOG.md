@@ -12,6 +12,12 @@
 
 ### Fixed
 
+- An ops `url` download refuses a host address that wraps a non-public IPv4
+  address in IPv6: the NAT64 prefix `64:ff9b::/96`, IPv4-compatible
+  `::a.b.c.d` and IPv4-mapped forms are judged by the IPv4 they carry.
+  `is_global` counted `64:ff9b::a00:1` and `::127.0.0.1` as public, and a
+  NAT64 gateway forwards them to the private address.
+
 - An ops request whose JSON nests deeper than the decoder can follow answers
   400 `invalid-request` ("request JSON is nested too deeply"). It raised
   `RecursionError`: over HTTP a 500 `engine-error` counted as an engine

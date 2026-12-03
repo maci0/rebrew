@@ -85,6 +85,29 @@ def stored_file(config: WorkerConfig, key: str, sha256: str) -> Path:
     return path
 
 
+#: IPv6 forms that carry an IPv4 address in their low 32 bits: NAT64's
+#: well-known prefix and the deprecated IPv4-compatible ``::a.b.c.d``.
+_IPV4_EMBEDDING_NETS = (
+    ipaddress.IPv6Network("64:ff9b::/96"),
+    ipaddress.IPv6Network("::/96"),
+)
+
+
+def _embedded_ipv4_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Whether the IPv4 address an IPv6 address carries, if any, is public.
+
+    ``is_global`` counts NAT64 and IPv4-compatible addresses as global whatever
+    they embed, and a NAT64 gateway forwards ``64:ff9b::a00:1`` to ``10.0.0.1``.
+    """
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return True
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped.is_global
+    if any(ip in net for net in _IPV4_EMBEDDING_NETS):
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF).is_global
+    return True
+
+
 def check_download_host(hostname: str) -> str:
     """Resolve *hostname* and return a public address to fetch from.
 
@@ -142,7 +165,7 @@ def check_download_host(hostname: str) -> str:
             ip = ipaddress.ip_address(address)
         except ValueError:
             raise OpsError("url host cannot be resolved") from None
-        if not ip.is_global:
+        if not ip.is_global or not _embedded_ipv4_is_global(ip):
             raise invalid_request("url host must be a public address")
         if not pinned:
             pinned = address
