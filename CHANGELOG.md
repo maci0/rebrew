@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### Added
+
+- Review redundant C casts across configured Windows x86 targets with
+  `rebrew source drop-dead-casts`. Check mode leaves sources untouched,
+  and apply requires the reviewed preview digest.
+- Repartition function TOML into module drop-ins with `metadata split-functions`
+  and refresh comment-only library inventories with `library headers`.
+- Review batches of destination bindings with `source binding rebind-batch`.
+  `source import-related --pair-evidence --global-search` adds pairing evidence
+  independently of link order.
+- Use `data resolve` to review the named allocations that cover an entire access.
+
 ## [6.103.0] - 2026-12-03
 
 ### Changed

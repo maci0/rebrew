@@ -164,6 +164,12 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             panel="",
         ),
         CliComponent(
+            name="drop-dead-casts",
+            module="rebrew.source.dead_casts",
+            help="Review redundant C casts across configured targets.",
+            panel="",
+        ),
+        CliComponent(
             name="check-symbol-rewrites",
             module="rebrew.source.check_symbol_rewrites",
             attr="main",

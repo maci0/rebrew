@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 252 surfaces: 218 leaf commands and 34 groups, including the
+The CLI exposes 257 surfaces: 223 leaf commands and 34 groups, including the
 root. Run `rebrew` for the overview. Run `rebrew help <command>` or
 `rebrew <command> --help` (or `-h`) for arguments, defaults, and examples.
 See [CLI migration](CLI_MIGRATION.md) for
@@ -147,18 +147,18 @@ itself and its nested operations.
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
 | [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
-| [`rebrew data`](#rebrew-data) | 18 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
-| [`rebrew metadata`](#rebrew-metadata) | 5 | Transfer metadata storage, reconcile replicas, and back up or restore metadata. |
+| [`rebrew data`](#rebrew-data) | 19 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
+| [`rebrew metadata`](#rebrew-metadata) | 6 | Transfer metadata storage, reconcile replicas, and back up or restore metadata. |
 | [`rebrew blocker`](#rebrew-blocker) | 4 | Record, inspect, and clear function blockers in dedicated metadata. |
 | [`rebrew orphans`](#rebrew-orphans) | 4 | List or prune metadata rows without a live source binding. |
 | [`rebrew types`](#rebrew-types) | 8 | Manage type bindings and declaration contracts, check layouts, and recover structures. |
 | [`rebrew cfg`](#rebrew-cfg) | 18 | Read and edit rebrew-project.toml programmatically. |
 | [`rebrew cache`](#rebrew-cache) | 3 | Manage the compile result cache (.rebrew/compile_cache/). |
 | [`rebrew skills`](#rebrew-skills) | 3 | Discover and display agent skills bundled with rebrew. |
-| [`rebrew library`](#rebrew-library) | 17 | Identify libraries, compare code, and manage source providers and compiler settings. |
+| [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
 | [`rebrew toolchain`](#rebrew-toolchain) | 11 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
-| [`rebrew source`](#rebrew-source) | 29 | Organize, import, and inspect C sources. |
+| [`rebrew source`](#rebrew-source) | 31 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
@@ -1529,10 +1529,27 @@ plan `line`, its `arguments` and either the change list of
 ### `rebrew source binding`
 
 Review source-claim changes while retaining native inventory and comparison history.
-The subcommands are `retire` and `rebind`. They never copy a counterpart verdict,
+The subcommands are `retire`, `rebind`, and `rebind-batch`. They never copy a counterpart verdict,
 and rewrite referring C identifiers only under `rebind --retarget-references`.
 `source_references` lists syntax references for
 review, including declarations and uses; it does not prove native callee identity.
+
+### `rebrew source binding rebind-batch`
+
+Pass a JSON array with `va` (hex), `file`, `name`, and optional `symbol` for
+each reviewed replacement in one target. Use `--reason` to record the evidence.
+Preview with `--dry-run --json`, then apply that digest. Each row uses the
+ordinary rebind writer. Apply stops at the first refusal and reports the rows
+already applied. Destination verdicts are earned separately.
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `PLAN_FILE` | path | required | JSON array of reviewed replacement rows |
+| `--reason` | str | required | Reviewed evidence |
+| `--expected-digest` | str | none | Apply a reviewed preview |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--json` | flag | False | Output results as JSON |
+| `--target` / `-t` | str | none | Select the destination target |
+
 
 ### `rebrew source binding retire`
 
@@ -1950,6 +1967,11 @@ callers supply operand pairs. Reviewed `--pair-anchors pairs.csv` with
 The report includes competing references and contiguous split-body
 candidates. Both targets must be 32-bit x86.
 
+`--global-search` adds candidates independently of link order to the same
+report. It considers remaining spans within the size window and reports pairs
+whose mnemonic scores are best in both directions and clear the score and gap
+thresholds. Verify candidate identities separately.
+
 `rebrew source import-related [OPTIONS]`
 
 `--limit 0` selects no imports; omit it to use the command
@@ -1984,6 +2006,7 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--same-va-preview` | flag | `False` | Read-only byte check only: report exact/reloc-equal/differ/unreadable/unavailable per `--va` against the `--from` target's matched function at the same VA (or `--source-va`), relocation-masked from the linked image's own base-relocation table, with an inputs digest. Writes nothing, never registers or imports. A same-VA row missing from the destination inventory is still compared directly; structural search for a destination VA is out of scope |
 | `--interior-preview` | flag | `False` | Read-only interior-entry evidence only: report the containing inventory head (greatest function start at or below the VA), offset, head end, external call/jmp callers outside the head and prologue per `--va`, with an inputs digest. Writes nothing and records no alias |
 | `--pair-evidence` | flag | `False` | Report caller, link-order and split-body candidates without importing |
+| `--global-search` | flag | `False` | With `--pair-evidence`, also search remaining pairs without link order |
 | `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs |
 | `--require-resolved` | flag | `False` | Record an import only when every relocation operand binds in the destination; otherwise report it as skipped-unresolved and write nothing |
 | `--candidates-only` | flag | `False` | Report only destination functions with a match: the per-function 'no match' rows for the whole inventory are hidden (use with --dry-run to answer 'is this code already reversed in another target, and where?') |
@@ -2080,6 +2103,28 @@ Set a function row's `file` to PATH after a definition moved by hand between mul
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
+### `rebrew source drop-dead-casts`
+
+`rebrew source drop-dead-casts FILE --dry-run --json` reviews one Windows x86 C
+translation unit with host Clang. Each configured compiler context selecting
+the file must parse. Candidates must leave the typed AST unchanged across
+those contexts after Clang reparses the edits. Macro expansions and
+same-type floating casts are left in place.
+Use `--image-headers` to read SDK headers from the local compiler images.
+
+`--check` exits 1 for removable casts and writes nothing. Apply with
+`--expected-digest HASH` from a preview. Rebuild and verify affected targets
+with their configured compilers before accepting byte-match results.
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `SOURCE` | path | required | Project-local C translation unit |
+| `--check` | flag | False | Check for removable casts without editing |
+| `--image-headers` | flag | False | Read SDK headers from local compiler images |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--expected-digest` | str | none | Apply a reviewed preview |
+| `--json` | flag | False | Output results as JSON |
+
 
 ### `rebrew source check-symbol-rewrites`
 
@@ -3721,9 +3766,26 @@ rebrew metadata restore --file "$backup_path"
 | Operation | Purpose |
 | --- | --- |
 | `rebrew metadata reconcile` | Catch up replicas and report unavailable destinations. |
+| `rebrew metadata split-functions` | Repartition existing function TOML records into drop-ins. |
 | `rebrew metadata migrate` | Transfer managed documents between storage backends. |
 | `rebrew metadata backup` | Export the active local metadata store and recovery files. |
 | `rebrew metadata restore` | Restore a reviewed local metadata bundle. |
+
+### `rebrew metadata split-functions`
+
+`rebrew metadata split-functions --dry-run --json` previews moving qualified
+function rows from the main TOML into module-named drop-ins. Repeat
+`--module MODULE` to name the modules that get their own files. The remaining
+rows go to `other-modules.toml`. Source evidence and existing drop-in ownership
+stay in place. Repeat with `--expected-digest HASH` to apply under the TOML lock.
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--module` | str (repeatable) | none | Modules to separate explicitly |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--expected-digest` | str | none | Apply a reviewed preview |
+| `--json` | flag | False | Output results as JSON |
+| `--target` / `-t` | str | none | Select the project target |
+
 
 ### `rebrew metadata reconcile`
 
@@ -3914,6 +3976,21 @@ rebrew data status --all-targets --json
 | `--json` | flag | `False` | Output results as JSON. |
 | `--target` / `-t` | str | none | Select a project target. Defaults to the configured default target. |
 | `--all-targets` | flag | `False` | Report each configured target separately. Excludes `--target`. |
+
+### `rebrew data resolve`
+
+`rebrew data resolve ADDRESS --width 4 --target TARGET --json` reports the named
+allocation candidates whose stored extents cover the complete access. Supply
+multiple addresses to look them up in the same target. Aliases and layout
+spans do not establish ownership. Overlap is reported as ambiguous. Treat
+the results as metadata evidence when reviewing address rewrites.
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `ADDRESSES` | str | required | One or more hexadecimal addresses |
+| `--width` | int | 1 | Width of the whole access in bytes |
+| `--json` | flag | False | Output results as JSON |
+| `--target` / `-t` | str | none | Select the target address space |
+
 
 ### `rebrew data set`
 
@@ -6311,6 +6388,20 @@ ownership are independent; no source provider, STATUS or verification is changed
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+
+### `rebrew library headers`
+
+`rebrew library headers FILE [FILE...] --dry-run --json` previews comment-only
+inventories of the LIBRARY rows that name the selected headers. Existing
+inventories keep their titles. Hand-written headers are refused. A header
+whose rows were removed is left as an empty inventory for project review.
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `FILES` | path | required | One or more project-local inventory headers |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--json` | flag | False | Output results as JSON |
+| `--target` / `-t` | str | none | Select the project target |
+
 
 ### `rebrew library show`
 

@@ -328,6 +328,11 @@ def main(
     pair_anchors: Path | None = typer.Option(
         None, "--pair-anchors", help="CSV of reviewed source_va,destination_va anchors"
     ),
+    global_search: bool = typer.Option(
+        False,
+        "--global-search",
+        help="With --pair-evidence, search remaining pairs without link order",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -339,8 +344,9 @@ def main(
     if cfg_src.target_name == cfg.target_name:
         error_exit("--from must name a different target", json_mode=json_output)
 
-    if pair_anchors is not None and not pair_evidence:
-        error_exit("--pair-anchors requires --pair-evidence", json_mode=json_output)
+    if (pair_anchors is not None or global_search) and not pair_evidence:
+        flag = "--global-search" if global_search else "--pair-anchors"
+        error_exit(f"{flag} requires --pair-evidence", json_mode=json_output)
     if pair_evidence:
         from rebrew.cross_import.evidence import collect_pairing_evidence
 
@@ -360,7 +366,12 @@ def main(
             error_exit("--pair-evidence is a separate read-only report", json_mode=json_output)
         try:
             report = collect_pairing_evidence(
-                cfg_src, cfg, pair_anchors, min_score=min_score, min_gap=min_gap
+                cfg_src,
+                cfg,
+                pair_anchors,
+                min_score=min_score,
+                min_gap=min_gap,
+                global_search=global_search,
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             error_exit(str(exc), json_mode=json_output)

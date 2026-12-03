@@ -123,3 +123,6 @@ No `conftest.py` (the `pytest_ansi_env` / `source_util` pytest plugins load via 
   static scope, ABI/value contradictions, and uncertain evidence distinct.
   Use exact snapshotted bytes and the source/provenance rollback writer for
   canonical-header edits. Never edit external SDK files or manufacture verdicts.
+- **Readability edits** use `source drop-dead-casts --dry-run` for typed cast
+  review, `data resolve` for candidate allocation ranges, and `source symbolize`
+  for relocation-backed changes. Recheck affected targets after editing.

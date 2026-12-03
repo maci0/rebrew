@@ -24,6 +24,11 @@ and user-overridden skills.
 | Data rows, canonical declarations and extents | `rebrew data list`, `rebrew data set`, `rebrew types bind`; read the data-analysis ownership reference before emitting storage |
 | Bare address operands or missing fixups | `rebrew source symbolize --dry-run`, `rebrew binary relocs --json` |
 | Review new external symbol uses and raw string casts | `rebrew source check-symbol-rewrites`, `rebrew source inline-strings --raw-addresses` |
+| Review redundant casts across editions | `rebrew source drop-dead-casts FILE --dry-run --json`, then verify with the configured compilers |
+| Review the allocation behind a data operand | `rebrew data resolve ADDRESS --width N --json` |
+| Find related functions independently of link order | `rebrew source import-related --from TARGET --pair-evidence --global-search` |
+| Bind reviewed replacement definitions in one edition | `rebrew source binding rebind-batch PLAN --reason EVIDENCE --dry-run` |
+| Repartition function TOML or refresh a library inventory | `rebrew metadata split-functions --dry-run`, `rebrew library headers FILE --dry-run` |
 | Review related-target pairs and inventory extents | `rebrew source import-related --pair-evidence`, `rebrew binary preview-extents` |
 | Source ordering, linked placement and TU data | `rebrew build order-sources`, `rebrew build link-order`, `rebrew build check-text-placement`, `rebrew build check-data-placement`, `rebrew build check-tu-data` |
 | Compare build objects, inspect providers or load a DLL | `rebrew build compare-objects`, `rebrew build link-providers`, `rebrew build wine-load` |

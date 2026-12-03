@@ -2,6 +2,7 @@
 
 from typing import Any
 from unittest.mock import patch
+lazy import json
 lazy from pathlib import Path
 
 import pytest
@@ -50,6 +51,31 @@ def _project(tmp_path: Path) -> ProjectConfig:
 
 
 class TestSourceBindingHistory:
+    def test_batch_rebind_checks_review_then_uses_normal_writers(self, tmp_path: Path) -> None:
+        from rebrew.source.binding import app
+
+        cfg = _project(tmp_path)
+        rows = []
+        for name, va in (("h", 0x401000), ("i", 0x402000)):
+            source = cfg.reversed_dir / f"{name}.c"
+            source.write_text(f"int {name}(void) {{ return 1; }}\n")
+            rows.append({"va": f"{va:#x}", "file": f"src/{name}.c", "name": name})
+        plan = tmp_path / "pairs.json"
+        plan.write_text(json.dumps(rows))
+        args = ["rebind-batch", str(plan), "--reason", "reviewed pairs", "--json"]
+        with patch("rebrew.source.binding.require_config", return_value=cfg):
+            reviewed = CliRunner().invoke(app, [*args, "--dry-run"])
+            assert reviewed.exit_code == 0, reviewed.output
+            digest = cli_payload(reviewed)["input_digest"]
+            stale = CliRunner().invoke(app, [*args, "--expected-digest", "wrong"])
+            assert stale.exit_code == 2, stale.output
+            assert get_entry(cfg.metadata_dir, 0x401000, "GAME")["name"] == "f"
+            applied = CliRunner().invoke(app, [*args, "--expected-digest", digest])
+            assert applied.exit_code == 0, applied.output
+        assert get_entry(cfg.metadata_dir, 0x401000, "GAME")["name"] == "h"
+        assert get_entry(cfg.metadata_dir, 0x402000, "GAME")["name"] == "i"
+        assert not get_entry(cfg.metadata_dir, 0x401000, "GAME").get("status")
+
     def test_preview_preserves_every_file_and_mode(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         before = {

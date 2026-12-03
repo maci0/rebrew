@@ -19,7 +19,12 @@ from rebrew.metadata.data import (
     save_data_metadata,
     set_data_field,
 )
-from rebrew.metadata.files import metadata_digest, metadata_fingerprint, metadata_paths
+from rebrew.metadata.files import (
+    metadata_digest,
+    metadata_fingerprint,
+    metadata_paths,
+    split_function_toml,
+)
 from rebrew.metadata.functions import (
     delete_entries_batch,
     get_entry,
@@ -48,6 +53,35 @@ def _dropin(root: Path, store: str, name: str = "game.toml") -> Path:
 
 
 class TestQualifiedDropins:
+    def test_split_function_store_preserves_records_and_refuses_stale_preview(
+        self, tmp_path: Path
+    ) -> None:
+        save_metadata(tmp_path, {("A", 0x1000): {"size": 4}, ("B", 0x1100): {"size": 8}})
+        main = tmp_path / "rebrew-functions.toml"
+        preview = split_function_toml(tmp_path, tmp_path, {"A"}, dry_run=True, expected_digest=None)
+        assert preview["total"] == 2
+        assert not main.with_suffix(".d").exists()
+        save_metadata(tmp_path, {("A", 0x1000): {"size": 6}, ("B", 0x1100): {"size": 8}})
+        before = load_metadata(tmp_path)
+        with pytest.raises(ValueError, match="changed"):
+            split_function_toml(
+                tmp_path, tmp_path, {"A"}, dry_run=False, expected_digest=preview["input_digest"]
+            )
+        split_function_toml(
+            tmp_path, tmp_path, {"A"}, dry_run=False, expected_digest=metadata_digest(main)
+        )
+        assert load_metadata(tmp_path) == before
+        assert {p.name for p in main.with_suffix(".d").iterdir()} == {
+            "A.toml",
+            "other-modules.toml",
+        }
+        assert (
+            split_function_toml(tmp_path, tmp_path, {"A"}, dry_run=True, expected_digest=None)[
+                "total"
+            ]
+            == 0
+        )
+
     @pytest.mark.parametrize("store", ["functions", "data"])
     def test_directory_only_updates_deletes_and_new_rows(self, tmp_path: Path, store: str) -> None:
         if store == "functions":

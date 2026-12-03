@@ -353,6 +353,87 @@ def _publish(rendered: list[tuple[Path, str]], before: dict[Path, bytes]) -> Non
         raise
 
 
+def split_function_toml(
+    directory: Path,
+    root: Path,
+    modules: set[str],
+    *,
+    dry_run: bool,
+    expected_digest: str | None,
+) -> dict[str, Any]:
+    """Move qualified function records into module drop-ins without editing their contents."""
+    path = directory / "rebrew-functions.toml"
+    dropins = path.with_suffix(".d")
+    store = TomlStore(path, root)
+    with contextlib.nullcontext() if dry_run else store.transaction():
+        if path.is_symlink() or dropins.is_symlink():
+            raise ValueError("function TOML and its drop-in directory must be regular paths")
+        members = metadata_paths(path)
+        if any(member.is_symlink() for member in members):
+            raise ValueError("function TOML drop-ins must be regular files")
+        digest = store.digest()
+        if digest is None:
+            raise ValueError("function TOML store does not exist")
+        if not dry_run and expected_digest != digest:
+            raise ValueError("function TOML changed or no preview digest was supplied")
+        before = {member: member.read_bytes() for member in members}
+        merged = store.read("function metadata", roundtrip=False)
+        moved: dict[str, int] = {}
+        if path not in before:
+            return {"input_digest": digest, "items": [], "total": 0}
+        split = split_records(before[path].decode("utf-8"))
+        if split is None or merged.get("format") != 3:
+            raise ValueError("cannot safely segment this format-3 function TOML")
+        preamble, _, records = split
+        pieces: dict[Path, list[str]] = {path: [preamble]}
+        for key, raw, _ in records:
+            if key == "source":
+                pieces[path].append(raw)
+                continue
+            module, separator, address = key.partition(".0x")
+            if (
+                not separator
+                or not module.isascii()
+                or not module.replace("_", "").isalnum()
+                or not address
+                or any(char not in "0123456789abcdefABCDEF" for char in address)
+            ):
+                raise ValueError(f"not a qualified function record: {key!r}")
+            name = f"{module}.toml" if not modules or module in modules else "other-modules.toml"
+            member = dropins / name
+            if member.is_symlink():
+                raise ValueError(f"refusing symlinked drop-in {member}")
+            if member not in pieces:
+                prior = before.get(member, b"format = 3\n").decode("utf-8")
+                pieces[member] = [prior]
+            pieces[member].append(raw)
+            moved[name] = moved.get(name, 0) + 1
+        rendered = [
+            (
+                member,
+                "".join(
+                    piece if not piece or piece.endswith("\n") else piece + "\n" for piece in chunks
+                ),
+            )
+            for member, chunks in pieces.items()
+        ]
+        texts = {member: text.decode("utf-8") for member, text in before.items()} | dict(rendered)
+        records_after = {}
+        for member, text in texts.items():
+            doc = _plain_member(member, text, "function metadata")
+            for key_parts, value in metadata_records(doc, path):
+                if key_parts in records_after:
+                    raise ValueError(f"duplicate function metadata record {key_parts!r}")
+                records_after[key_parts] = value
+        if records_after != dict(metadata_records(merged, path)) or store.digest() != digest:
+            raise ValueError("repartitioning would change function metadata or its input changed")
+        if moved and not dry_run:
+            dropins.mkdir(exist_ok=True)
+            _publish(rendered, before)
+        items = [{"file": name, "records": count} for name, count in sorted(moved.items())]
+        return {"input_digest": digest, "items": items, "total": sum(moved.values())}
+
+
 def _write_changed_records(path: Path, content: str) -> bool:
     """Route rendered store text to its members by record text; False to take the parsing path.
 

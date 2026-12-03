@@ -86,6 +86,7 @@ def pairing_candidates(
     *,
     min_score: float,
     min_gap: float,
+    global_search: bool = False,
 ) -> list[dict[str, Any]]:
     """Report conflicting votes and possible gap matches without choosing an identity."""
     items: list[dict[str, Any]] = []
@@ -206,10 +207,65 @@ def pairing_candidates(
                             "destination_fragments": [f"0x{va:x}" for va in unit],
                         }
                     )
+    if global_search:
+        items.extend(
+            global_pair_candidates(
+                {va: item for va, item in donors.items() if va not in by_source},
+                {va: item for va, item in destinations.items() if va not in by_destination},
+                min_score=min_score,
+                min_gap=min_gap,
+            )
+        )
     return sorted(
         items,
         key=lambda row: (int(row["destination_va"], 16), int(row["source_va"], 16), row["method"]),
     )
+
+
+def global_pair_candidates(
+    donors: dict[int, Instructions],
+    destinations: dict[int, Instructions],
+    *,
+    min_score: float,
+    min_gap: float,
+) -> list[dict[str, Any]]:
+    """Report mutual best mnemonic pairs when link order is unavailable."""
+    by_source: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    by_destination: dict[int, list[tuple[float, int]]] = defaultdict(list)
+    for source, left in donors.items():
+        matcher = SequenceMatcher(None, (), left.mnemonics, autojunk=False)
+        for destination, right in destinations.items():
+            if not 0.8 * left.size <= right.size <= 1.25 * left.size:
+                continue
+            matcher.set_seq1(right.mnemonics)
+            if 100 * matcher.quick_ratio() < min_score - min_gap:
+                continue
+            score = 100 * matcher.ratio()
+            by_source[source].append((score, destination))
+            by_destination[destination].append((score, source))
+    for ranked in (*by_source.values(), *by_destination.values()):
+        ranked.sort(reverse=True)
+
+    def unique(ranked: list[tuple[float, int]]) -> bool:
+        return len(ranked) == 1 or (
+            ranked[0][0] > ranked[1][0] and ranked[0][0] - ranked[1][0] >= min_gap
+        )
+
+    items = []
+    for source, ranked in sorted(by_source.items()):
+        score, destination = ranked[0]
+        reverse = by_destination[destination]
+        if score >= min_score and reverse[0][1] == source and unique(ranked) and unique(reverse):
+            items.append(
+                {
+                    "source_va": f"{source:#x}",
+                    "destination_va": f"{destination:#x}",
+                    "method": "global-mnemonics",
+                    "score": round(score, 6),
+                    "conflict": False,
+                }
+            )
+    return items
 
 
 def collect_pairing_evidence(
@@ -219,6 +275,7 @@ def collect_pairing_evidence(
     *,
     min_score: float,
     min_gap: float,
+    global_search: bool = False,
 ) -> dict[str, Any]:
     """Use managed byte-matched shared callers and optionally reviewed link-order anchors."""
     import capstone
@@ -271,7 +328,13 @@ def collect_pairing_evidence(
                 callers.append((old, new))
                 anchors.add((left, right))
     items = pairing_candidates(
-        donors, destinations, anchors, callers, min_score=min_score, min_gap=min_gap
+        donors,
+        destinations,
+        anchors,
+        callers,
+        min_score=min_score,
+        min_gap=min_gap,
+        global_search=global_search,
     )
     return {
         "source": source.target_name,

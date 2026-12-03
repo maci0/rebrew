@@ -67,6 +67,7 @@ _READ_ONLY_PATHS = frozenset(
         "data dispatch",
         "data layout audit",
         "data list",
+        "data resolve",
         "data status",
         "dev refactor",
         "diagnose config",

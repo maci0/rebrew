@@ -266,6 +266,7 @@ __all__ = [
     "DATA_METADATA_FIELD_TYPES",
     "DATA_METADATA_FILENAME",
     "DATA_STORAGE_KINDS",
+    "data_address_owners",
     "data_definition_hash",
     "data_file_index",
     "data_rows_for_path",
@@ -427,6 +428,39 @@ def module_visible_to_target(module: str, cfg: Any) -> bool:
     if not others:
         return False
     return mod not in others
+
+
+def data_address_owners(cfg: Any, addresses: list[int], *, width: int = 1) -> list[dict[str, Any]]:
+    """Report declared allocation candidates without treating aliases as objects."""
+    if width < 1:
+        raise ValueError("data access width must be positive")
+    rows = [
+        (module, va, row)
+        for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
+        if module_visible_to_target(module, cfg)
+        and row.get("name")
+        and (row.get("size") or 0) > 0
+        and row.get("storage_kind", "object") in {"object", "literal"}
+    ]
+    items = []
+    for address in addresses:
+        owners = [
+            {
+                "module": module,
+                "name": row["name"],
+                "address": f"{va:#x}",
+                "size": row["size"],
+                "offset": address - va,
+                "type": row.get("type"),
+                "storage_kind": row.get("storage_kind", "object"),
+                "link_symbol": row.get("link_symbol"),
+            }
+            for module, va, row in rows
+            if va <= address and address + width <= va + row["size"]
+        ]
+        state = "ambiguous" if len(owners) > 1 else "resolved" if owners else "unresolved"
+        items.append({"address": f"{address:#x}", "state": state, "owners": owners})
+    return items
 
 
 def load_data_document(path: Path) -> dict[str, Any]:

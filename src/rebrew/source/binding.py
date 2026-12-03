@@ -12,6 +12,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import (
+    EXIT_MISMATCH,
     EXPECTED_DIGEST_HELP,
     TargetOption,
     console,
@@ -783,6 +784,114 @@ def rebind(
     except (OSError, ValueError, RenameError) as exc:
         error_exit(str(exc), json_mode=json_output)
     _emit(result, json_output)
+
+
+@app.command(
+    "rebind-batch",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew source binding rebind-batch reviewed.json --reason proof --dry-run --json",
+)
+def rebind_batch(
+    plan_file: Path = typer.Argument(
+        ..., help="JSON array of reviewed va, file, name and optional symbol"
+    ),
+    reason: str = typer.Option(..., "--reason", help="Reviewed evidence for the batch"),
+    expected_digest: str | None = typer.Option(
+        None, "--expected-digest", help=EXPECTED_DIGEST_HELP
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+) -> None:
+    """Review several rebinds for one target and apply each accepted plan in order."""
+    from contextlib import nullcontext
+
+    from rebrew.metadata.storage import metadata_write_lock
+    from rebrew.utils import parse_int_literal
+
+    cfg = require_config(target=target, json_mode=json_output)
+    apply = not dry_run and expected_digest is not None
+    items: list[dict[str, Any]] = []
+    failed = False
+    try:
+        rows = json.loads(plan_file.read_text(encoding="utf-8"))
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("binding plan must be a nonempty JSON array")
+        operations = []
+        visited: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict) or not {"va", "file", "name"} <= row.keys():
+                raise ValueError("each binding needs va, file and name")
+            if set(row) - {"va", "file", "name", "symbol"} or not all(
+                isinstance(value, str) and value for value in row.values()
+            ):
+                raise ValueError("binding fields must be nonempty strings")
+            va = parse_int_literal(row["va"], base=16)
+            if va in visited:
+                raise ValueError(f"binding plan repeats {va:#x}")
+            visited.add(va)
+            operations.append(
+                {
+                    "va": va,
+                    "source": cfg.root / row["file"],
+                    "name": row["name"],
+                    "symbol": row.get("symbol"),
+                }
+            )
+        lock = (
+            metadata_write_lock(cfg.metadata_dir, "rebrew-functions.toml")
+            if apply
+            else nullcontext()
+        )
+        with lock:
+            previews = [
+                _change(
+                    cfg,
+                    **operation,
+                    reason=reason,
+                    counterpart_va=None,
+                    dry_run=True,
+                    expected_digest=None,
+                )
+                for operation in operations
+            ]
+            digest = hashlib.sha256(
+                json.dumps(
+                    [
+                        cfg.target_name,
+                        rows,
+                        reason,
+                        [preview["input_digest"] for preview in previews],
+                    ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            if apply and expected_digest != digest:
+                raise ValueError("binding review inputs changed; review a new preview")
+            items = previews
+            if apply:
+                items = []
+                for operation in operations:
+                    try:
+                        items.append(
+                            _change(
+                                cfg,
+                                **operation,
+                                reason=reason,
+                                counterpart_va=None,
+                                dry_run=False,
+                                expected_digest=None,
+                            )
+                        )
+                    except (OSError, ValueError, RenameError) as exc:
+                        items.append({"va": f"{operation['va']:#x}", "error": str(exc)})
+                        failed = True
+                        break
+    except (OSError, TypeError, ValueError, RenameError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    report = {"items": items, "total": len(items), "input_digest": digest, "applied": apply}
+    _emit(report, json_output)
+    if failed:
+        raise typer.Exit(EXIT_MISMATCH)
 
 
 def main_entry() -> None:

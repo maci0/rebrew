@@ -58,6 +58,44 @@ def migrate_cmd(
 
 
 @app.command(
+    "split-functions",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata split-functions --dry-run --json",
+)
+def split_functions_cmd(
+    module: list[str] = typer.Option(
+        [], "--module", help="Keep this module in its own drop-in (repeatable)"
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
+    expected_digest: str | None = typer.Option(
+        None, "--expected-digest", help=EXPECTED_DIGEST_HELP
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+) -> None:
+    """Move function TOML records into drop-ins grouped by module."""
+    from rebrew.metadata.files import split_function_toml
+
+    cfg = require_config(target=target, json_mode=json_output)
+    try:
+        report = split_function_toml(
+            cfg.metadata_dir,
+            cfg.root,
+            set(module),
+            dry_run=dry_run,
+            expected_digest=expected_digest,
+        )
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print(report)
+    else:
+        action = "Would move" if dry_run else "Moved"
+        console.print(
+            f"{action} {report['total']} function records. Input digest {report['input_digest']}"
+        )
+
+
+@app.command(
     "reconcile",
     epilog="[bold]Examples:[/bold]\n\n  rebrew metadata reconcile --dry-run --json\n\n  rebrew metadata reconcile",
 )
