@@ -5577,7 +5577,7 @@ operations. These routes retain different effects, as specified in ADR 028.
 
 Field synchronization is BinSync-primary: `sync push`, `pull`, `summary`, and `watch` use the shared state directory (`--state-dir` or the configured target default). Ghidra’s BinSync plugin relays fields. `sync pull-data` uses the MCP transport; `sync create-functions` and `bookmarks` follow `ghidra_backend` (ReVa MCP for `reva`, the default, or the ghidra-cli subprocess for `cli`, which is also the fallback when MCP fails before any operation lands).
 
-`sync pull --create-functions` remains a useful explicit chain: imported fields are accepted through BinSync first, then imported VAs are created structurally. Conflicts require an explicit acceptance policy; previews and failed synchronization do not advance the binary-scoped reconciliation baseline.
+`sync pull --create-functions` remains a useful explicit chain: imported fields are accepted through BinSync first, then the functions the pull created a stub for (`--create-missing`) are created structurally; imported globals and existing functions are not. Conflicts require an explicit acceptance policy; previews and failed synchronization do not advance the binary-scoped reconciliation baseline.
 
 `sync pull --create-functions --json` is one JSON document, with creation
 under `create_functions`. The standalone `sync bookmarks` and `sync create-functions`
