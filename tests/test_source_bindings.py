@@ -204,6 +204,35 @@ class TestSourceBindings:
 
 
 class TestRegistration:
+    def test_a_source_changed_while_planning_refuses_a_functions_only_write(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The planned rows came from text that is no longer on disk."""
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+        from rebrew.metadata.functions import load_metadata
+        from rebrew.source import register
+
+        (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
+        cfg = SimpleNamespace(
+            root=tmp_path, metadata_dir=tmp_path, target_modules={"GAME"}, library_modules=set()
+        )
+        source = tmp_path / "a.c"
+        source.write_text("/* ADDRESS: GAME 0x1000 */\nint f(void) { return 0; }\n")
+        real_plan = register.plan_registration
+
+        def plan_then_edit(cfg_arg: Any, paths: list[Path]) -> Any:
+            planned = real_plan(cfg_arg, paths)
+            source.write_text("/* ADDRESS: GAME 0x1000 */\nint g(void) { return 0; }\n")
+            return planned
+
+        monkeypatch.setattr("rebrew.source.register.require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr("rebrew.source.register.plan_registration", plan_then_edit)
+        result = CliRunner().invoke(app, ["source", "register", str(source), "--json"])
+        assert result.exit_code == 2, result.output
+        assert load_metadata(tmp_path) == {}
+
     @pytest.mark.parametrize("backend", ["toml", "sqlite"])
     @pytest.mark.parametrize("invalid_kind", [True, False], ids=["invalid-kind", "writer-failure"])
     def test_mixed_registration_keeps_both_stores_on_failure(
@@ -258,6 +287,7 @@ class TestRegistration:
         from rebrew.metadata.functions import load_metadata
 
         module = "GAME" if has_owner else "game"
+        (tmp_path / "rebrew-project.toml").write_text("", encoding="utf-8")
         cfg = SimpleNamespace(
             root=tmp_path, metadata_dir=tmp_path, target_modules={module}, library_modules=set()
         )

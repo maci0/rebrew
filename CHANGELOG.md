@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew source register` refuses the write when a source or store changed
+  while it planned, for every run that records rows. The check ran only when
+  a run recorded both function and data rows, so the usual run wrote rows
+  planned from text no longer on disk.
+
 - `rebrew match partitions` scores a member whose compiled size differs from
   the target as its matched bytes less the size difference. Both sides were
   truncated to the shorter length first, so a longer body sharing the

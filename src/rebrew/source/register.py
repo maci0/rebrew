@@ -173,7 +173,7 @@ def main(
                         coordinated_transaction(
                             cfg.metadata_dir, [], expected_inputs=expected, watched=paths
                         )
-                        if functions and data
+                        if functions or data
                         else nullcontext()
                     )
                     with transaction:
