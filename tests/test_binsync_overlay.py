@@ -602,6 +602,40 @@ class TestGlobalOverlay:
         assert stored.get("section") == ".text"
         assert stored.get("size") == 16
 
+    def test_accepted_rename_moves_the_declaration_with_the_row(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """As `binsync import` does, through the rename engine, not the row alone."""
+        from rebrew.metadata.data import get_data_entry
+
+        state = self._setup(tmp_path, monkeypatch)
+        source = tmp_path / "src" / "b" / "data.c"
+        source.write_text(
+            f"/* ADDRESS: B 0x{G_DST:08x} */\nunsigned char g_local[16];\n", encoding="utf-8"
+        )
+        registered = runner.invoke(app, ["source", "register", "--json"], catch_exceptions=False)
+        assert registered.exit_code == 0, registered.output
+        result = _invoke(tmp_path, state, "--fields", "global", "--accept-binsync", "--json")
+        assert result.exit_code == 0, result.output
+        assert get_data_entry(tmp_path / "src", G_DST, "B").get("name") == "g_shared"
+        assert "unsigned char g_shared[16];" in source.read_text(encoding="utf-8")
+
+    def test_placeholder_row_without_a_declaration_is_named(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from rebrew.metadata.data import get_data_entry, set_data_fields_batch
+
+        state = self._setup(tmp_path, monkeypatch)
+        placeholder = f"DAT_{G_DST:08x}"
+        set_data_fields_batch(
+            tmp_path,
+            [{"module": "B", "va": G_DST, "fields": {"name": placeholder}, "updated_by": "test"}],
+        )
+        result = _invoke(tmp_path, state, "--fields", "global", "--json")
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["applied_globals"] == 1
+        assert get_data_entry(tmp_path, G_DST, "B").get("name") == "g_shared"
+
     def test_duplicate_global_not_mapped(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.metadata.data import get_data_entry
 

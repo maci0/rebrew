@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `rebrew binsync overlay --fields global` renames a named global through the
+  project rename engine, as `binsync import` does, so its declarations and
+  references follow; it rewrote only the data row's name.
+
 - `rebrew binsync overlay` still overlays a function's note, stack variables
   and comments, and reports its row, when its prototype fails to apply; the
   failure ended the function's pass.

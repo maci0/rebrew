@@ -279,10 +279,18 @@ def _apply_global_entry(
 
     The name is always written; ``type``/``size``/``section`` follow when the
     source record carries them.  ``section`` uses the destination's own
-    section name (the span the content was matched in).
+    section name (the span the content was matched in).  A row with another
+    name is renamed through the project rename engine first, as ``binsync
+    import`` does, so the sources follow; a refused rename raises.
     """
-    from rebrew.metadata.data import set_data_fields_batch
+    from rebrew.binsync.importer import rename_global
+    from rebrew.metadata.data import get_data_entry, set_data_fields_batch
 
+    local_name = str(get_data_entry(cfg.metadata_dir, dst_va, module).get("name") or "").strip()
+    if local_name and local_name != bs_name:
+        reason = rename_global(cfg, module, dst_va, local_name, bs_name)
+        if reason is not None:
+            raise ValueError(reason)
     fields: dict[str, Any] = {"name": bs_name, "section": section}
     if entry.get("type"):
         fields["type"] = str(entry["type"]).strip()
