@@ -811,3 +811,161 @@ class TestMipsHalfWordAndLocalJumps:
         with BinaryMatchingGA("", target, "", "", "", "caller", tmp_path, cfg=cfg) as ga:
             build = BuildResult(ok=True, obj_bytes=code, reloc_offsets=offsets, typed_relocs=typed)
             assert ga._compute_fitness(build, "seed", "") < EXACT_SCORE_THRESHOLD
+
+
+_PPC_NOP = 0x60000000
+_PPC_NAME_TO_VA = {"g": 0x80400000, "h": 0x80400100, "callee": 0x80003200}
+_PPC_SECTION_VA = 0x80003100
+
+
+class TestPpcRelocationFields:
+    """Each R_PPC_* relocation masks the bits it writes; the opcode and registers compare.
+
+    The relocated instruction sits between two others and, separately, last in
+    the function, where a halfword relocation's ``r_offset`` (the instruction
+    + 2) leaves less than four bytes.
+    """
+
+    def _compare(
+        self, tmp_path: Path, rtype: int, at: int, obj_word: int, target: int, last: bool
+    ) -> Any:
+        from bin_util import make_ppc_obj
+
+        from rebrew.compiler.compile import compile_and_compare
+
+        tail = [] if last else [_PPC_NOP]
+        obj = make_ppc_obj(tmp_path / "f.o", [_PPC_NOP, obj_word, *tail], [(4 + at, rtype, "g")])
+        return compile_and_compare(
+            SimpleNamespace(arch="ppc32", check_known_bindings=False),
+            tmp_path / "f.c",
+            "f",
+            b"".join(word.to_bytes(4, "big") for word in [_PPC_NOP, target, *tail]),
+            "",
+            _precompiled_obj=str(obj),
+            name_to_va=_PPC_NAME_TO_VA,
+            section_va=_PPC_SECTION_VA,
+        )
+
+    @pytest.mark.parametrize(
+        ("rtype", "at", "obj_word", "target", "status"),
+        [
+            # 24-bit branch field, bits 2-25: AA and LK compare.
+            (10, 0, 0x48000001, 0x480000FD, "RELOC"),  # REL24: bl callee
+            (10, 0, 0x48000001, 0x480000FC, None),  # REL24: b, not bl
+            (2, 0, 0x48000003, 0x48001003, "RELOC"),  # ADDR24: bla
+            (2, 0, 0x48000003, 0x48001002, None),  # ADDR24: ba, not bla
+            (18, 0, 0x48000001, 0x480000FD, "RELOC"),  # PLTREL24
+            (18, 0, 0x48000001, 0x480000FC, None),
+            (23, 0, 0x48000001, 0x480000FD, "RELOC"),  # LOCAL24PC
+            (23, 0, 0x48000001, 0x4C0000FD, None),  # another primary opcode
+            # 14-bit conditional branch field, bits 2-15: BO, BI, AA, LK compare.
+            (11, 0, 0x41820000, 0x41820040, "RELOC"),  # REL14: beq
+            (11, 0, 0x41820000, 0x40820040, None),  # REL14: bne, not beq
+            (7, 0, 0x41820002, 0x41820402, "RELOC"),  # ADDR14: beqa
+            (7, 0, 0x41820002, 0x41860402, None),  # ADDR14: cr1, not cr0
+            # The BRTAKEN/BRNTAKEN forms also write the branch hint, bit 10.
+            (12, 0, 0x41820000, 0x41A20040, "RELOC"),  # REL14_BRTAKEN: beq+
+            (12, 0, 0x41820000, 0x40A20040, None),
+            (13, 0, 0x41A20000, 0x41820040, "RELOC"),  # REL14_BRNTAKEN: beq-
+            (13, 0, 0x41A20000, 0x41820041, None),  # LK set
+            (8, 0, 0x41820002, 0x41A20402, "RELOC"),  # ADDR14_BRTAKEN
+            (8, 0, 0x41820002, 0x41A20400, None),  # AA clear
+            (9, 0, 0x41A20002, 0x41820402, "RELOC"),  # ADDR14_BRNTAKEN
+            (9, 0, 0x41A20002, 0x41860402, None),
+            # Halfword fields: r_offset is the immediate, the instruction + 2.
+            (6, 2, 0x3C600000, 0x3C608040, "RELOC"),  # ADDR16_HA: lis r3
+            (6, 2, 0x3C600000, 0x3C808040, None),  # lis r4, not r3
+            (4, 2, 0x38630000, 0x38631234, "RELOC"),  # ADDR16_LO: addi r3,r3
+            (4, 2, 0x38630000, 0x80631234, None),  # lwz, not addi
+            (5, 2, 0x3C600000, 0x3C608040, "RELOC"),  # ADDR16_HI: lis r3
+            (5, 2, 0x3C600000, 0x3C648040, None),  # addis r3,r4, not lis
+            (3, 2, 0x38600000, 0x38601234, "RELOC"),  # ADDR16: li r3
+            (3, 2, 0x38600000, 0x38801234, None),  # li r4, not r3
+            (14, 2, 0x807E0000, 0x807E0010, "RELOC"),  # GOT16: lwz r3,(r30)
+            (14, 2, 0x807E0000, 0x809E0010, None),  # lwz r4
+            (15, 2, 0x807E0000, 0x807E0010, "RELOC"),  # GOT16_LO
+            (15, 2, 0x807E0000, 0x907E0010, None),  # stw, not lwz
+            (16, 2, 0x3C7E0000, 0x3C7E0001, "RELOC"),  # GOT16_HI
+            (16, 2, 0x3C7E0000, 0x3C9E0001, None),
+            (17, 2, 0x3C7E0000, 0x3C7E0001, "RELOC"),  # GOT16_HA
+            (17, 2, 0x3C7E0000, 0x3C7F0001, None),
+            (32, 2, 0x386D0000, 0x386D8010, "RELOC"),  # SDAREL16: addi r3,r13
+            (32, 2, 0x386D0000, 0x388D8010, None),
+            # A halfword relocation at a word boundary relocates the high half.
+            (3, 0, 0x00001234, 0x80401234, "RELOC"),
+            (3, 0, 0x00001234, 0x80401235, None),
+            # EMB_SDA21 writes rA and the 16-bit displacement (the low 21 bits).
+            (109, 2, 0x80600000, 0x806D8010, "RELOC"),  # lwz r3,g@sda21(r13)
+            (109, 2, 0x80600000, 0x906D8010, None),  # stw, not lwz
+            (109, 2, 0x80600000, 0x808D8010, None),  # lwz r4, not r3
+            # ADDR32 is a whole word bound to its symbol in big-endian order.
+            (1, 0, 0x00000000, 0x80400000, "RELOC"),
+            (1, 0, 0x00000000, 0x80400100, None),  # the catalogued h, not g
+            # No field model: the bytes compare as they are.
+            (26, 0, 0x00000000, 0x00000010, None),  # REL32
+            (37, 0, 0x00000000, 0x00000004, None),  # ADDR30
+            (37, 0, 0x00000004, 0x00000004, "EXACT"),
+        ],
+    )
+    @pytest.mark.parametrize("last", [False, True])
+    def test_relocation_masks_only_its_field(
+        self,
+        tmp_path: Path,
+        rtype: int,
+        at: int,
+        obj_word: int,
+        target: int,
+        status: str | None,
+        last: bool,
+    ) -> None:
+        result = self._compare(tmp_path, rtype, at, obj_word, target, last)
+        assert result.matched is (status is not None), result.message
+        if status is not None:
+            assert result.status == status
+
+    @pytest.mark.parametrize("rtype", [3, 4, 5, 6, 14, 15, 16, 17, 32, 109])
+    def test_halfword_relocation_leaves_the_next_instruction_compared(
+        self, tmp_path: Path, rtype: int
+    ) -> None:
+        from bin_util import make_ppc_obj
+
+        from rebrew.compiler.compile import compile_and_compare
+
+        # lwz r3,0(r3) then nop; the target's next instruction is li r3,0.
+        obj = make_ppc_obj(tmp_path / "f.o", [0x80630000, _PPC_NOP], [(2, rtype, "g")])
+        result = compile_and_compare(
+            SimpleNamespace(arch="ppc32", check_known_bindings=False),
+            tmp_path / "f.c",
+            "f",
+            (0x80630010_38600000).to_bytes(8, "big"),
+            "",
+            _precompiled_obj=str(obj),
+            name_to_va=_PPC_NAME_TO_VA,
+            section_va=_PPC_SECTION_VA,
+        )
+        assert not result.matched, result.message
+
+    def test_strict_comparison_refuses_an_unbound_field(self) -> None:
+        from rebrew.compare.coff_reloc import CoffRelocRecord, smart_reloc_compare
+
+        matched, _count, _total, valid, invalid = smart_reloc_compare(
+            (0x48000001).to_bytes(4, "big"),
+            (0x480000FD).to_bytes(4, "big"),
+            [CoffRelocRecord(0, 10, "callee", "elf-ppc")],
+            name_to_va=_PPC_NAME_TO_VA,
+            section_va=_PPC_SECTION_VA,
+            strict=True,
+        )
+        assert not matched
+        assert (valid, invalid) == ([], [0])
+
+    def test_round_trip_links_a_branch_in_the_records_byte_order(self) -> None:
+        from rebrew.compare.coff_reloc import CoffRelocRecord, apply_coff_relocations
+
+        linked = apply_coff_relocations(
+            (0x48000001).to_bytes(4, "big"),
+            [CoffRelocRecord(0, 10, "callee", "elf-ppc")],
+            _PPC_NAME_TO_VA.get,
+            section_va=_PPC_SECTION_VA,
+        )
+        assert linked == (0x48000101).to_bytes(4, "big")

@@ -460,12 +460,14 @@ def _parse_elf_symbol_bytes(
         offset = reloc.address - func_start
         name = _extract_reloc_name(reloc)
         reloc_offsets[offset] = name
+        big_endian = elf.header.identity_data == lief.ELF.Header.ELF_DATA.MSB
+        if records is not None and elf.header.machine_type == lief.ELF.ARCH.PPC and big_endian:
+            # The raw r_info type: LIEF warns on reading ``type`` for one it has no
+            # member for (EMB_SDA21, SDAREL16).
+            rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
+            records.append(CoffRelocRecord(offset, rtype, name, "elf-ppc", reloc.addend))
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.MIPS:
-            fmt = (
-                "elf-mips"
-                if elf.header.identity_data == lief.ELF.Header.ELF_DATA.MSB
-                else "elf-mipsel"
-            )
+            fmt = "elf-mips" if big_endian else "elf-mipsel"
             # A call to a static function names the section symbol, so its
             # destination is only known relative to this function.
             sym = reloc.symbol

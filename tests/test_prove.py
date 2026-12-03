@@ -1258,6 +1258,58 @@ class TestPrepareProveInputsDir32:
             pm._prepare_prove_inputs(cfg, src, ann, None)
         assert excinfo.value.new_status == "RELOC"  # _vr truthy
 
+    @pytest.mark.parametrize(("native", "promoted"), [(0x480000FD, True), (0x480000FC, False)])
+    def test_powerpc_early_match_masks_only_the_branch_field(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native: int, promoted: bool
+    ) -> None:
+        """A target ``b`` where the object has ``bl``: REL24 masks the field, LK compares."""
+        from bin_util import make_ppc_obj
+
+        import rebrew.matching.prove as pm
+
+        ann = SimpleNamespace(
+            va=0x80003100,
+            size=8,
+            cflags="",
+            symbol="f",
+            name="f",
+            module="GAME",
+            status="NEAR_MATCHING",
+            prototype="",
+            prove_constraints=None,
+        )
+        cfg = SimpleNamespace(
+            arch="ppc32",
+            target_binary=tmp_path / "x.dol",
+            metadata_dir=tmp_path,
+            reversed_dir=tmp_path,
+            module="GAME",
+            source_ext=".c",
+        )
+        (tmp_path / "x.dol").write_bytes(bytes(64))
+        src = tmp_path / "f.c"
+        write_source(
+            src,
+            "/* ADDRESS: GAME 0x80003100 */\nvoid f(void) { callee(); }\n",
+            encoding="utf-8",
+            metadata_fields={"GAME.0x80003100": {"kind": "FUNCTION"}},
+            metadata_dir=tmp_path,
+        )
+        obj = make_ppc_obj(tmp_path / "f.o", [0x48000001, 0x4E800020], [(0, 10, "callee")])
+        native_bytes = (native << 32 | 0x4E800020).to_bytes(8, "big")
+        monkeypatch.setattr(pm, "build_name_to_va", lambda cfg, **kw: {"callee": 0x80003200})
+        monkeypatch.setattr(pm, "build_iat_region", lambda cfg: frozenset())
+        monkeypatch.setattr(pm, "extract_raw_bytes", lambda b, va, size: native_bytes)
+        monkeypatch.setattr(pm, "compile_to_obj", lambda cfg, src, cflags, wd, **kw: (str(obj), ""))
+        monkeypatch.setattr(pm, "resolve_symbol", lambda ann, src: "f")
+
+        if promoted:
+            with pytest.raises(pm._AlreadyMatched) as excinfo:
+                pm._prepare_prove_inputs(cfg, src, ann, None)
+            assert excinfo.value.new_status == "RELOC"
+        else:
+            assert pm._prepare_prove_inputs(cfg, src, ann, None).symbol == "f"
+
 
 def _watch_va_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *watch_vas: str

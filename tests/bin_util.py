@@ -1,4 +1,4 @@
-"""Shared helper: hand-rolled COFF/PE binary builders for tests.
+"""Shared helper: hand-rolled COFF/PE and ELF binary builders for tests.
 
 These builders give tests minimal COFF and PE fixtures with controlled byte
 layouts for relocation parsing, FLIRT pattern generation, and catalog tests.
@@ -345,6 +345,43 @@ def make_coff_obj(
         symtab += _symbol(f"$L{i}", value, 1, 0, _STATIC)
 
     return file_hdr + sec_hdr + padded_code + reloc_bytes_out + symtab + strtab
+
+
+def make_ppc_obj(path: Path, words: list[int], relocs: list[tuple[int, int, str]]) -> Path:
+    """Write a big-endian EM_PPC relocatable object whose global ``f`` is *words*.
+
+    *relocs* are ``(r_offset, R_PPC type, symbol)`` RELA entries against ``.text``,
+    each naming an undefined global.
+    """
+    text = b"".join(word.to_bytes(4, "big") for word in words)
+    names = list(dict.fromkeys(symbol for _offset, _type, symbol in relocs))
+    strtab = b"\x00f\x00" + b"".join(name.encode() + b"\x00" for name in names)
+    name_at = {name: strtab.index(b"\x00" + name.encode() + b"\x00") + 1 for name in names}
+    symtab = bytes(16) + struct.pack(">IIIBBH", 0, 0, 0, 3, 0, 1)  # .text section symbol
+    symtab += struct.pack(">IIIBBH", 1, 0, len(text), 0x12, 0, 1)  # global function f
+    symtab += b"".join(struct.pack(">IIIBBH", name_at[name], 0, 0, 0x10, 0, 0) for name in names)
+    rela = b"".join(
+        struct.pack(">IIi", offset, ((names.index(symbol) + 3) << 8) | rtype, 0)
+        for offset, rtype, symbol in relocs
+    )
+    shstrtab = b"\x00.text\x00.rela.text\x00.symtab\x00.strtab\x00.shstrtab\x00"
+    body = [text, rela, symtab, strtab, shstrtab]
+    offsets = [52]
+    for blob in body[:-1]:
+        offsets.append(offsets[-1] + len(blob))
+    shoff = offsets[-1] + len(shstrtab)
+    headers = [
+        bytes(40),
+        struct.pack(">10I", 1, 1, 6, 0, offsets[0], len(text), 0, 0, 4, 0),
+        struct.pack(">10I", 7, 4, 0x40, 0, offsets[1], len(rela), 3, 1, 4, 12),
+        struct.pack(">10I", 18, 2, 0, 0, offsets[2], len(symtab), 4, 2, 4, 16),
+        struct.pack(">10I", 26, 3, 0, 0, offsets[3], len(strtab), 0, 0, 1, 0),
+        struct.pack(">10I", 34, 3, 0, 0, offsets[4], len(shstrtab), 0, 0, 1, 0),
+    ]
+    ident = b"\x7fELF\x01\x02\x01" + bytes(9)
+    elf_header = ident + struct.pack(">HHIIIIIHHHHHH", 1, 20, 1, 0, 0, shoff, 0, 52, 0, 0, 40, 6, 5)
+    path.write_bytes(elf_header + b"".join(body) + b"".join(headers))
+    return path
 
 
 def make_lib_archive(members: list[tuple[str, bytes]]) -> bytes:

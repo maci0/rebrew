@@ -1861,7 +1861,7 @@ def _prepare_prove_inputs(
         if obj_path is None:
             raise _ProveError(f"Compile error: {err}")
 
-        if getattr(cfg, "arch", "") in {"mips32", "mips64"}:
+        if getattr(cfg, "arch", "") in {"mips32", "mips64", "ppc32"}:
             obj_bytes, reloc_offsets, typed_relocs = parse_obj_symbol_and_relocs(obj_path, symbol)
         else:
             obj_bytes, reloc_offsets = parse_obj_symbol_bytes(obj_path, symbol)
