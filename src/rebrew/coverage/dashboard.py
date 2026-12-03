@@ -1041,12 +1041,13 @@ class Dashboard:
             # fails every query still probes "ok" for its whole life, and one
             # whose every request 404s reports no error at all.  So does
             # the in-flight connection gauge, the count admission refuses on.
-            payload: dict[str, Any] = {
-                "status": "ok",
-                "targets": len(_readable_snapshots(self)),
-            }
-            if failures := self.failures():
-                payload.update(status="degraded", failures=failures)
+            with self._snapshot_scope():
+                payload: dict[str, Any] = {
+                    "status": "ok",
+                    "targets": len(_readable_snapshots(self)),
+                }
+                if failures := self.failures():
+                    payload.update(status="degraded", failures=failures)
             if self.expose_paths:
                 # Named for what it is: a directory of coverage documents.
                 # The old key was `db`, from the SQLite store this replaced.
@@ -1062,12 +1063,14 @@ class Dashboard:
             )
             return self._json(200, payload)
         if parsed.path == "/api/targets":
-            targets = self.targets()
+            with self._snapshot_scope():
+                targets = self.targets()
+                failures = self.failures()
             return self._json(
                 200,
                 {
                     "targets": targets,
-                    **({"failures": self.failures()} if self.failures() else {}),
+                    **({"failures": failures} if failures else {}),
                     "count": len(targets),
                     "total": len(targets),
                     "limit": len(targets),

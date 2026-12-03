@@ -6114,3 +6114,28 @@ class TestSummaryAggregateContract:
             # client to send the one its envelope cannot honour.
             declared = [ref["$ref"].rsplit("/", 1)[-1] for ref in operation.get("parameters") or []]
             assert declared == (["Target"] if path == "/api/sections" else []), path
+
+
+@pytest.mark.parametrize("route", ["/api/targets", "/api/health"])
+def test_targets_and_failures_come_from_one_project_view(
+    route: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rebuild between two reads must not list one target as readable and failed."""
+    from rebrew.coverage.project import ProjectCoverageView
+
+    before = ProjectCoverageView(
+        snapshots={"game": object()},  # only the keys are read
+        failures={},
+        refused=frozenset(),
+        versions=(),
+        input_stats=(),
+    )
+    after = replace(before, snapshots={}, failures={"game": "unreadable"})
+    views = iter([before])
+    monkeypatch.setattr(
+        dashboard_module, "load_project_coverage", lambda *_a, **_k: next(views, after)
+    )
+    status, _, body = Dashboard(tmp_path).handle("GET", route, {})
+    payload = json.loads(body)
+    readable = ["game"] if route == "/api/targets" else 1
+    assert (status, payload["targets"], payload.get("failures")) == (200, readable, None)

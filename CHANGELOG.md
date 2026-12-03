@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- The coverage dashboard's `/api/targets` and `/api/health` read targets and
+  failures from one project view, as the other routes do. A rebuild between
+  their separate reads could list a target as both readable and failed.
+
 - `binsync import` and `pull` index the sync records by VA once per pass
   instead of scanning every record for each function, global and comment
   owner, which made a pass O(functions x records).
