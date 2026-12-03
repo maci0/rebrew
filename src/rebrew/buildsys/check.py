@@ -91,9 +91,18 @@ def parse_recorded(flags_text: str) -> dict[str, set[str]]:
     Use multiline anchors because each record ends on its own line. The
     caller reports the number compared so an empty match is visible.
     """
-    recorded: dict[str, set[str]] = {}
+    return {obj: set(tokens) for obj, tokens in _recorded_in_order(flags_text).items()}
+
+
+def _recorded_in_order(flags_text: str) -> dict[str, dict[str, None]]:
+    """:func:`parse_recorded` with each object's tokens kept in recorded order.
+
+    Dict keys de-duplicate like a set but keep order, so the pinned flag
+    string :func:`per_file_pin` joins is the same in every process.
+    """
+    recorded: dict[str, dict[str, None]] = {}
     for match in _RECORDED.finditer(flags_text):
-        recorded.setdefault(match.group(1), set()).update(match.group(2).split())
+        recorded.setdefault(match.group(1), {}).update(dict.fromkeys(match.group(2).split()))
     return recorded
 
 
@@ -438,7 +447,7 @@ def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tupl
             break
     if flags_make is None:
         return None, ""
-    recorded = parse_recorded(flags_make.read_text(encoding="utf-8", errors="replace"))
+    recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
     # The recorded key embeds the source's relative path, e.g.
     # ``CMakeFiles/dir/src/a/one.c.obj`` for ``src/a/one.c``.  Match the object
     # whose basename is ``<source-name>.obj`` (source NAME, not stem, because

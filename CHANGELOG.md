@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- The CMake per-file pin that `rebrew test` and `rebrew diagnose config`
+  read keeps the flags in the order `flags.make` records them. They were
+  joined from a set, so the same build tree gave `/O2 /Gd` in one process and
+  `/Gd /O2` in another.
+
 - `rebrew library bind-source` over a LIBRARY row identified as another
   function replaces the row's `name` and records the previous identity in
   `binding_history`, as `library adopt` does. It replaced `file` and `symbol`

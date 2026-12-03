@@ -342,7 +342,8 @@ def test_per_file_pin_reads_toolchain_and_flags(tmp_path: Path) -> None:
     build = _tree(tmp_path, BUILD_MAKE)
     tc, flags = per_file_pin(tmp_path / "src/a/one.c", build)
     assert tc == "msvc-6.0-sp5-pp"
-    assert "O2" in flags and "Gd" in flags
+    # Recorded order, the same in every process (a set reordered it per hash seed).
+    assert flags == "/O2 /Gd"
 
     # Flags-only pin (no /REBREW_TOOLCHAIN).
     tc2, flags2 = per_file_pin(tmp_path / "src/b/two.c", build)
