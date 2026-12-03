@@ -1533,6 +1533,22 @@ def test_lone_surrogate_in_a_name_still_renders_a_parsable_document() -> None:
     assert any(fn["name"] == "Caf\ufffd" for fn in doc["functions"])
 
 
+def test_text_outside_the_bmp_and_del_round_trip(
+    write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
+) -> None:
+    """``json.dumps`` writes a non-BMP character as a surrogate pair TOML rejects, and
+    leaves DEL raw, which TOML forbids; a second export must still read the first
+    (D-engines10-2001)."""
+    key = next(iter(data["functions"]))
+    name = "draw_\U0001f600\x7f"
+    data["functions"][key] = {**data["functions"][key], "name": name}
+    data["paths"] = {**data["paths"], "orig": "src/\U00020000"}
+    write(data)
+    snap = load_coverage_from(tmp_path / "db", TARGET)
+    assert name in [fn.name for fn in snap.functions]
+    assert write(data)
+
+
 def test_global_ownership_round_trips_and_old_rows_do_not_become_owners(
     write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
 ) -> None:

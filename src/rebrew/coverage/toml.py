@@ -196,8 +196,9 @@ _BARE_KEY_CACHE_MAX = 4096
 def _string(value: str) -> str:
     """Render a TOML basic string.
 
-    Use JSON quoting for common TOML-compatible escapes. The default ASCII
-    encoding emits surrogate pairs for non-BMP text, which TOML rejects.
+    Use JSON quoting for common TOML-compatible escapes, writing non-ASCII text
+    as itself: ASCII-only JSON emits surrogate pairs for non-BMP text, which
+    TOML rejects.  JSON leaves DEL raw, which TOML forbids, so it is escaped.
     toml_safe removes invalid input characters before quoting.
     """
     # Printable ASCII without quotes or backslashes needs no escaping.
@@ -206,7 +207,7 @@ def _string(value: str) -> str:
     for ch in value:
         code = ord(ch)
         if code < 0x20 or code >= 0x7F or ch in '"\\':
-            return json.dumps(toml_safe(value))
+            return json.dumps(toml_safe(value), ensure_ascii=False).replace("\x7f", "\\u007f")
     return '"' + value + '"'
 
 
