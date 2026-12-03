@@ -20,6 +20,7 @@ import typer
 
 lazy from rebrew.cli import console, error_exit, json_print
 lazy from rebrew.formats.lzexe import NotLzexeError, unpack_lzexe
+lazy from rebrew.utils import atomic_write_bytes
 
 app = typer.Typer(
     help="Unpack an LZEXE 0.90/0.91 compressed DOS executable.",
@@ -47,14 +48,16 @@ def main(
     if not binary.exists():
         msg = f"binary not found: {binary}"
         error_exit(msg, json_mode=json_output)
+    out = output if output is not None else Path(str(binary) + ".unpacked.exe")
+    if out.resolve() == binary.resolve():
+        error_exit("--output must differ from the packed input", json_mode=json_output)
 
     try:
         # unpack_lzexe runs detection internally — derive the version from
         # its result instead of probing the file twice.
         unpacked = unpack_lzexe(binary)
         version = unpacked.version
-        out = output if output is not None else Path(str(binary) + ".unpacked.exe")
-        out.write_bytes(unpacked.to_bytes())
+        atomic_write_bytes(out, unpacked.to_bytes())
     except NotLzexeError as exc:
         error_exit(str(exc), json_mode=json_output)
     except (OSError, ValueError, struct.error, IndexError) as exc:

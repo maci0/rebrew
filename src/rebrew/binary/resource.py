@@ -14,6 +14,7 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, error_exit, json_print
 lazy from rebrew.formats.binary_loader import load_binary
+lazy from rebrew.utils import atomic_write_bytes
 
 app = typer.Typer(
     help="Compare / extract PE resource (.rsrc) sections.",
@@ -132,6 +133,8 @@ def extract(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Extract the .rsrc section raw bytes to output."""
+    if output.resolve() == pe.resolve():
+        error_exit("--output must differ from the input PE", json_mode=json_output)
     try:
         raw, info = _rsrc_bytes(pe)
     except (OSError, ValueError) as exc:
@@ -143,7 +146,7 @@ def extract(
             console.print(f"[yellow]{pe} has no .rsrc section.[/yellow]")
         raise typer.Exit(code=EXIT_ERROR)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(raw)
+    atomic_write_bytes(output, raw)
     if json_output:
         json_print(
             {

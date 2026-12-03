@@ -145,3 +145,15 @@ def test_resource_payload_without_alignment_padding_is_accepted(tmp_path: Path) 
     extracted = runner.invoke(app, ["extract", str(source), "-o", str(output), "--json"])
     assert extracted.exit_code == 0
     assert output.read_bytes() == payload
+
+
+def test_extract_refuses_to_replace_its_input(tmp_path: Path) -> None:
+    """The PE is the only copy of the section; extracting over it destroys it."""
+    from rebrew.binary.resource import app
+
+    a = _rsrc_pe(tmp_path / "a.exe", b"\xde\xad\xbe\xef" * 16)
+    before = a.read_bytes()
+    result = runner.invoke(app, ["extract", str(a), "--output", str(a), "--json"])
+    assert result.exit_code != 0
+    assert "must differ" in cli_payload(result)["error"]
+    assert a.read_bytes() == before

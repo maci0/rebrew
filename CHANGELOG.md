@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew binary unpack-lzexe` and `rebrew binary resource extract` refuse an
+  `--output` that names their input, and write atomically. They replaced the
+  input in place with a plain write, so an interruption left a truncated file
+  where the only copy had been.
+
 - `rebrew match solutions` shows a GA score of 0.0, the best possible, as
   `0.00`; it printed `-`, the spelling of a missing score.
 

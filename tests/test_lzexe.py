@@ -258,6 +258,20 @@ class TestUnpackCli:
 
         return CliRunner().invoke(lzexe_cli.app, list(args))
 
+    def test_output_naming_the_packed_input_is_refused(self, tmp_path: Path) -> None:
+        """Unpacking over the input would destroy the only packed copy."""
+        import shutil
+
+        packed = tmp_path / "packed.exe"
+        shutil.copy(PACKED, packed)
+        before = packed.read_bytes()
+
+        result = self._run("--json", "--output", str(packed), str(packed))
+
+        assert result.exit_code != 0
+        assert "must differ" in cli_payload(result)["error"]
+        assert packed.read_bytes() == before
+
     def test_default_output_sits_beside_the_packed_file(self, tmp_path: Path) -> None:
         import shutil
 
