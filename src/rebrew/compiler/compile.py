@@ -157,6 +157,7 @@ lazy from rebrew.compiler.toolchain import (
     ToolchainErrorKind,
     ToolchainSpec,
     cached_image_digest,
+    compiler_backend_identity,
     image_content_id,
     run_toolchain,
     unshare_image_id,
@@ -175,6 +176,7 @@ lazy from rebrew.errors import RebrewError
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.utils import (
+    CONTAINERD_SHIMS,
     atomic_write_bytes,
     fold_ident,
     interruptible_pool,
@@ -1682,11 +1684,11 @@ def _cache_key_for(
     A batch-built object must hit on the next single-file lookup and vice
     versa, so both paths pass the same admitted id.
     """
-    if (
-        getattr(cfg, "execution_backend", "") == "unshare"
-        and spec is not None
-        and spec.image is None
-    ):
+    backend = (
+        getattr(cfg, "execution_backend", "")
+        or os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    )
+    if backend in ("unshare", *CONTAINERD_SHIMS) and spec is not None and spec.image is None:
         return None
     # Remote results are not cached.  A local Docker id is not the identity
     # of the service's runner, and the response has no image id of its own.
@@ -1696,10 +1698,9 @@ def _cache_key_for(
         toolchain_id = _toolchain_cache_id(spec, image_id)
         if toolchain_id is None:
             return None
-        if getattr(cfg, "execution_backend", "") == "unshare":
-            from rebrew.compiler.unshare import backend_identity
-
-            toolchain_id += ":" + backend_identity()
+        runner_id = compiler_backend_identity(backend)
+        if runner_id:
+            toolchain_id += ":" + runner_id
     elif spec is not None:
         # Native (host) spec: the compiler binary is the toolchain.  Two
         # native compilers must never share a cache entry, and neither may
@@ -1826,18 +1827,22 @@ def compile_to_obj(
         error_msg is an empty string on success."""
     profile = getattr(cfg, "compiler_profile", "")
     active = toolchain or profile
+    backend = (
+        getattr(cfg, "execution_backend", "")
+        or os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    )
+    if backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url(cfg):
+        return _not_run(
+            backend_errors,
+            f"execution_backend = {backend} conflicts with remote recompile",
+            kind="validation",
+            name=active,
+        )
     refusal = compiler_not_offered(cfg, active)
     if refusal is not None:
         if backend_errors is not None:
             backend_errors.append(refusal)
         return None, str(refusal)
-    if getattr(cfg, "execution_backend", "") == "unshare" and recompile_url(cfg):
-        return _not_run(
-            backend_errors,
-            "execution_backend = unshare conflicts with remote recompile",
-            kind="validation",
-            name=active,
-        )
     source_path = Path(source_path)
     workdir = Path(workdir)
 
@@ -1927,6 +1932,13 @@ def compile_to_obj(
         if tc_spec is not None
         else (toolchain_registry.TOOLCHAINS.get(profile) if profile else None)
     )
+    if backend in CONTAINERD_SHIMS and (spec is None or spec.image is None):
+        return _not_run(
+            backend_errors,
+            f"{backend} requires a toolchain with a local container image",
+            kind="validation",
+            name=active,
+        )
 
     use_timeout = cfg.compile_timeout
 

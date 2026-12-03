@@ -204,7 +204,7 @@ Select local compiler execution in `rebrew-project.toml`:
 
 ```toml
 [compiler]
-execution_backend = "docker" # docker | podman | unshare
+execution_backend = "docker" # docker | podman | unshare | edera | sbx
 ```
 
 The same key under `[targets.<name>.compiler]` overrides the project choice.
@@ -216,6 +216,35 @@ pull commands continue to use `REBREW_CONTAINER_RUNTIME`; set that variable to
 the project-level `compiler.execution_backend` for CL, LINK and LIB as well.
 CMake commands carry a profile pin rather than a Rebrew target identity, so
 per-target backend overrides apply to test/verify, not to CMake commands.
+
+Set `REBREW_OCI_RUNTIME=runc` to select a runtime registered with the container
+frontend. Use `crun` or `youki` where the frontend has them registered. The
+frontend still loads the cached image and runs the compiler with
+`--network=none` and `--pull=never`. This setting applies to Delphi and CMake
+container runs too. The unshare backend uses its own namespace runner.
+
+### Experimental Edera and Docker SBX backends
+
+Set `execution_backend = "edera"` or `execution_backend = "sbx"` in the
+project or target's compiler table. For standalone compiler scripts that
+read their backend from the environment, set `REBREW_CONTAINER_RUNTIME` to
+the same value. Both use `nerdctl` with a configured containerd service.
+
+- `edera` uses Edera's containerd shim and requires a running Protect
+  daemon. Prepare the local toolchain image, zone kernel, and initrd before
+  compiling. Keep registry egress disabled for the Protect daemon when the
+  host also needs to stay offline. See [Edera shim setup](https://docs.edera.dev/technical-overview/architecture/cri-shim/)
+  and [Protect image configuration](https://docs.edera.dev/reference/configuration/daemon-toml/#oci).
+- `sbx` uses Docker SBX's Nerdbox shim through containerd. Install the shim
+  and its guest assets and enable the EROFS snapshotter and differ for the
+  containerd service. See [Nerdbox setup](https://github.com/containerd/nerdbox#configuring-containerd).
+
+Load the compiler image into the same local containerd namespace before use.
+Rebrew resolves its manifest digest and runs with `--network=none` and
+`--pull=never`. The VM profiles use a restricted variant of containerd's
+default seccomp profile that allows only Unix sockets for local IPC.
+These backends require an image-backed
+profile and cannot be combined with remote recompilation.
 
 ### Experimental unshare backend
 

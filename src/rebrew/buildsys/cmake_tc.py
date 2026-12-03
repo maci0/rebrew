@@ -5,7 +5,7 @@ command-line tools, but CMake needs three tool commands —
 ``CMAKE_C_COMPILER`` / ``CMAKE_LINKER`` / ``CMAKE_AR`` — invoked with plain
 argv. ``rebrew build driver <cl|link|lib> -- <arguments>`` translates
 CMake's invocations into image-backed calls using the project compiler
-execution_backend (Docker/Podman or opt-in native unshare):
+execution_backend:
 
 - the project root (found by walking up from the cwd for
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
@@ -42,7 +42,9 @@ lazy from rebrew.compiler.temp_dirs import xdg_cache_home
 lazy from rebrew.compiler.toolchain import (
     ToolchainSpec,
     bind_mount,
+    containerd_image_id,
     docker_hardening_args,
+    kill_container,
 )
 lazy from rebrew.config import (
     ConfigError,
@@ -51,7 +53,11 @@ lazy from rebrew.config import (
     source_date_epoch,
 )
 lazy from rebrew.utils import (
+    COMPILER_EXECUTION_BACKENDS,
+    CONTAINERD_SHIMS,
+    EXECUTION_BACKEND_ERROR,
     atomic_write_text,
+    container_backend,
     container_runtime,
     file_lock,
     run_process_group,
@@ -347,7 +353,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                     container_runtime(runtime) if runtime else container_runtime(),
                     "run",
                     "--rm",
-                    *docker_hardening_args(pull=False),
+                    *docker_hardening_args(backend=runtime),
                     "--name",
                     name,
                     *_docker_user_args(),
@@ -365,7 +371,11 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                 timeout=300,
             )
         except subprocess.TimeoutExpired as exc:
+            kill_container(name, runtime=runtime)
             error_exit(f"wineprefix init timed out after 300s ({prefix}): {exc}")
+        except KeyboardInterrupt:
+            kill_container(name, runtime=runtime)
+            raise
         if r.returncode != 0:
             # A half-initialized prefix makes every later compile fail with
             # confusing wine errors — fail here where the cause is visible.
@@ -479,6 +489,9 @@ def _docker_run(
             "rebrew build driver: no rebrew-project.toml found above the cwd — run "
             "CMake from inside the project (build dir under the project root)"
         )
+    backend = container_backend(runtime)
+    if backend in CONTAINERD_SHIMS:
+        spec = replace(spec, image=containerd_image_id(spec, backend))
     prefix = _wineprefix(spec)
     _ensure_wineprefix(prefix, spec, **runtime_options)
 
@@ -489,13 +502,14 @@ def _docker_run(
     lib = "Z:" + str(tool_root.parent / "Lib").replace("/", "\\")
     epoch = source_date_epoch()
 
+    name = f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}"
     cmd = [
         container_runtime(runtime) if runtime else container_runtime(),
         "run",
         "--rm",
-        *docker_hardening_args(pull=False),
+        *docker_hardening_args(backend=runtime),
         "--name",
-        f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}",
+        name,
         *_docker_user_args(),
         "-e",
         f"WINEPREFIX={prefix}",
@@ -526,14 +540,18 @@ def _docker_run(
             _rewrite_args(mode, _rewrite_response_files(mode, args, Path(rsp_dir), root=root))
         )
         with file_lock(prefix / ".run.lock"):
-            r = run_process_group(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=3600,
-            )
+            try:
+                r = run_process_group(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=3600,
+                )
+            except subprocess.TimeoutExpired, KeyboardInterrupt:
+                kill_container(name, runtime=runtime)
+                raise
     sys.stdout.write((r.stdout + r.stderr).replace("\r", ""))
     sys.stdout.flush()
     return r.returncode
@@ -610,8 +628,8 @@ def driver_main(
 
     # CMake has a profile pin, but no Rebrew target identity: use the project backend.
     backend = project.get("compiler", {}).get("execution_backend", "")
-    if backend not in ("", "docker", "podman", "unshare"):
-        error_exit("compiler.execution_backend must be docker, podman, or unshare")
+    if backend not in ("", *COMPILER_EXECUTION_BACKENDS):
+        error_exit(EXECUTION_BACKEND_ERROR)
     try:
         if backend == "unshare":
             if mode == ToolMode.CL:

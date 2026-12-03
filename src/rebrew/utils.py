@@ -827,7 +827,15 @@ DEFAULT_CONTAINER_RUNTIME = "docker"
 #: (``dockre``, ``Podmam``) that would otherwise surface as a spawn failure
 #: from deep inside a compile; a value carrying a path separator is passed
 #: through as a path to a runtime binary instead of being name-checked.
-CONTAINER_RUNTIMES = ("docker", "podman", "nerdctl")
+CONTAINERD_SHIMS = {
+    "edera": ("io.containerd.edera.v2", ""),
+    "sbx": ("io.containerd.nerdbox.v1", "erofs"),
+}
+CONTAINER_RUNTIMES = ("docker", "podman", "nerdctl", *CONTAINERD_SHIMS)
+COMPILER_EXECUTION_BACKENDS = ("docker", "podman", "unshare", *CONTAINERD_SHIMS)
+EXECUTION_BACKEND_ERROR = "compiler.execution_backend must be one of " + ", ".join(
+    COMPILER_EXECUTION_BACKENDS
+)
 
 
 def join_under(root: str, text: str) -> str:
@@ -926,8 +934,8 @@ def xdg_cache_home() -> Path:
     )
 
 
-def container_runtime(runtime: str | None = None) -> str:
-    """The container runtime used for docker-shipped tools.
+def container_backend(runtime: str | None = None) -> str:
+    """Resolve the selected backend before mapping it to its frontend.
 
     Configurable via ``REBREW_CONTAINER_RUNTIME`` so podman (crun-backed,
     daemonless) or nerdctl can be used instead of dockerd — same knob the Go
@@ -965,6 +973,22 @@ def container_runtime(runtime: str | None = None) -> str:
             f"REBREW_CONTAINER_RUNTIME={runtime!r} is not a known container runtime "
             f"({', '.join(CONTAINER_RUNTIMES)}); set a path to the binary to use another one"
         )
+    return runtime
+
+
+def container_runtime(runtime: str | None = None) -> str:
+    """Return the local container frontend executable for the selected backend."""
+    backend = container_backend(runtime)
+    return "nerdctl" if backend in CONTAINERD_SHIMS else backend
+
+
+def container_oci_runtime(runtime: str | None = None) -> str:
+    """Return the optional OCI runtime name passed to the container frontend."""
+    if runtime is None:
+        runtime = os.environ.get("REBREW_OCI_RUNTIME", "")
+    runtime = runtime.strip()
+    if runtime and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", runtime):
+        raise ConfigError("REBREW_OCI_RUNTIME must be a runtime name registered with the frontend")
     return runtime
 
 

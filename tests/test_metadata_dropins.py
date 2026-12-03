@@ -498,6 +498,23 @@ class TestDropinIntegration:
             "S.0x5": {"size": 20},
         }
 
+    @pytest.mark.parametrize("replacement", ["", '["S.0x2"]\nsize = 8\n'])
+    def test_replica_text_preserves_a_malformed_record(
+        self, tmp_path: Path, replacement: str
+    ) -> None:
+        from rebrew.metadata.files import TomlStore
+
+        main = tmp_path / "rebrew-functions.toml"
+        directory = main.with_suffix(".d")
+        directory.mkdir()
+        member = directory / "a.toml"
+        broken = 'format = 3\n\n["S.0x2"]\nsize =\n'
+        member.write_text(broken)
+        with pytest.raises(ValueError, match="refusing to overwrite unparseable"):
+            TomlStore(main, tmp_path).write_text("format = 3\n\n" + replacement, "metadata")
+        assert member.read_text() == broken
+        assert not main.exists()
+
     def test_replica_text_the_router_cannot_split_takes_the_parsing_path(
         self, tmp_path: Path
     ) -> None:

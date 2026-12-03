@@ -32,7 +32,8 @@ class TestDelphiBuild:
     def test_copies_same_invocation_artifacts_and_uses_configured_flags(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        _project(tmp_path, monkeypatch)
+        cfg = _project(tmp_path, monkeypatch)
+        cfg.execution_backend = "edera"
         made = tmp_path / "made.exe"
         made.write_bytes(b"compiled")
         mapping = tmp_path / "made.map"
@@ -42,6 +43,7 @@ class TestDelphiBuild:
             assert source.name == "HELLO.DPR"
             assert kwargs["extra_args"] == ["-$S-", "-$R+"]
             assert kwargs["map_file"] is True
+            assert kwargs["execution_backend"] == "edera"
             return Delphi16Result(made, log="compiled", map_path=mapping)
 
         monkeypatch.setattr("rebrew.buildsys.delphi.compile_ne", build)

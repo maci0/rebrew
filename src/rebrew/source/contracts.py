@@ -174,6 +174,7 @@ def contract_contexts(
         sources = [source for source in sources if source.resolve() in selected_sources]
     contexts: dict[Path, set[Path]] = {}
     unknown = []
+    backend = getattr(cfg, "execution_backend", "")
     from rebrew.metadata.functions import load_metadata
 
     # One store read for the whole closure: read_source_bindings otherwise
@@ -234,7 +235,8 @@ def contract_contexts(
                     for flag in effective
                 ):
                     raise ValueError(f"{source}: unsupported include-affecting compiler flag")
-                includes.append(str(image_headers.get(profile)))
+                runtime = backend if backend != "unshare" else None
+                includes.append(str(image_headers.get(profile, runtime=runtime)))
             misses: list[tuple[str, tuple[str, ...]]] = []
             contents: dict[str, bytes] = {}
             paths, fallback, _stats, consistent = scan_include_closure(
@@ -492,7 +494,7 @@ def audit_contracts(
         report = _audit_contracts(cfg, name=name, image_headers=headers)
         if headers is not None:
             headers.verify()
-            report["compiler_images"] = {p: tree["id"] for p, tree in headers.trees.items()}
+            report["compiler_images"] = headers.image_ids()
             report = headers.normalize(report)
         return report
 
@@ -887,7 +889,7 @@ def _reconcile_contract(
     compiler_images = {}
     if image_headers is not None:
         image_headers.verify()
-        compiler_images = {p: tree["id"] for p, tree in image_headers.trees.items()}
+        compiler_images = image_headers.image_ids()
         digest_payload = {
             "inputs": image_headers.normalize(input_hashes),
             "compiler_images": compiler_images,

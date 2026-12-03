@@ -62,6 +62,7 @@ def main(
             + safe_shlex_split(cfg.cflags)
             + safe_shlex_split(dcc_args)
         )
+        backend = getattr(cfg, "execution_backend", "")
         result = compile_ne(
             source,
             workdir,
@@ -70,6 +71,7 @@ def main(
             extra_args=flags,
             dcc_cfg=cfg_file.read_bytes() if cfg_file is not None else None,
             map_file=map_output is not None,
+            execution_backend=backend or None,
         )
         output.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(result.exe_path, output)

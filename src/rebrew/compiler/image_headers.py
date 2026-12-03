@@ -8,25 +8,26 @@ import subprocess
 import tarfile
 import tempfile
 import uuid
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from rebrew.compiler.toolchain import (
+    cached_image_digest,
     docker_hardening_args,
     get_toolchain,
-    image_content_id,
     image_msvc_env,
 )
-from rebrew.utils import container_runtime, run_process_group
+from rebrew.utils import container_backend, container_runtime, run_process_group
 
 
 class ImageHeaders:
     """Extract headers directly from admitted images; never trust a host cache."""
 
     def __init__(self, runtime: str | None = None) -> None:
-        self.runtime = container_runtime(runtime)
+        self.backend = container_backend(runtime)
         self.temp = tempfile.TemporaryDirectory(prefix="rebrew-image-headers-")
-        self.trees: dict[str, dict[str, Any]] = {}
+        self.trees: dict[tuple[str, str], dict[str, Any]] = {}
 
     def __enter__(self) -> ImageHeaders:
         return self
@@ -34,39 +35,31 @@ class ImageHeaders:
     def __exit__(self, *args: Any) -> None:
         self.temp.cleanup()
 
-    def _image_id(self, image: str) -> str:
-        try:
-            result = run_process_group(
-                [self.runtime, "image", "inspect", "--format", "{{.Id}}", image],
-                capture_output=True,
-                timeout=30,
-            )
-            result.check_returncode()
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise ValueError(f"cannot inspect compiler image {image}") from exc
-        identity = image_content_id(result.stdout.decode("ascii", errors="replace"))
+    def _image_id(self, image: str, backend: str) -> str:
+        identity = cached_image_digest(image, runtime=backend, refresh=True)
         if not identity:
-            raise ValueError(f"compiler image has no immutable id: {image}")
+            raise ValueError(f"cannot inspect compiler image {image}: no immutable id")
         return identity
 
-    def get(self, profile: str) -> Path:
+    def get(self, profile: str, *, runtime: str | None = None) -> Path:
         """Return the image's INCLUDE directory, extracted from its content ID."""
-        if profile in self.trees:
-            return Path(self.trees[profile]["root"])
+        backend = container_backend(runtime) if runtime else self.backend
+        tree_key = (backend, profile)
+        if tree_key in self.trees:
+            return Path(self.trees[tree_key]["root"])
         spec = get_toolchain(profile)
         if not spec.image or not spec.tool_root or not image_msvc_env(spec):
             raise ValueError(f"unsupported image header profile: {profile}")
-        image_id = self._image_id(spec.image)
+        image_id = self._image_id(spec.image, backend)
         include = str(Path(spec.tool_root).parent / "Include")
         name = "rebrew-headers-" + uuid.uuid4().hex[:12]
         try:
             result = run_process_group(
                 [
-                    self.runtime,
+                    container_runtime(backend),
                     "run",
                     "--rm",
-                    *docker_hardening_args(pull=False),
-                    "--pull=never",
+                    *docker_hardening_args(backend=backend),
                     "--name",
                     name,
                     "--entrypoint",
@@ -87,6 +80,7 @@ class ImageHeaders:
         root = (
             Path(self.temp.name)
             / image_id.removeprefix("sha256:")
+            / str(len(self.trees))
             / hashlib.sha256(include.encode()).hexdigest()
         )
         root.mkdir(parents=True, exist_ok=True)
@@ -124,7 +118,7 @@ class ImageHeaders:
         names = [*manifest, *directories]
         if len({name.casefold() for name in names}) != len(names):
             raise ValueError("ambiguous case-insensitive image header path")
-        self.trees[profile] = {
+        self.trees[tree_key] = {
             "image": spec.image,
             "id": image_id,
             "root": root,
@@ -135,10 +129,18 @@ class ImageHeaders:
         self.verify()
         return root
 
+    def image_ids(self) -> dict[str, str]:
+        """Image digests keyed by profile, with backend names for shared profiles."""
+        counts = Counter(profile for _backend, profile in self.trees)
+        return {
+            (profile if counts[profile] == 1 else f"{profile}@{backend}"): tree["id"]
+            for (backend, profile), tree in self.trees.items()
+        }
+
     def verify(self) -> None:
         """Reject changed image tags, extracted files, symlinks or discovery sets."""
-        for tree in self.trees.values():
-            if self._image_id(tree["image"]) != tree["id"]:
+        for (backend, _profile), tree in self.trees.items():
+            if self._image_id(tree["image"], backend) != tree["id"]:
                 raise ValueError("compiler image changed during header review")
             root = tree["root"]
             actual = {}

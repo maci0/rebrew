@@ -336,7 +336,7 @@ profile = "msvc-7.0"
 | `libs` | `string` | `"toolchain/msvc/6.0-win32/source/VC98/Lib"` | Path to compiler lib directory (empty is valid; the compile-only mirrors ship no `Lib/`) |
 | `cflags` | `string` | `""` | Default compiler flags. When the key is absent, resolution falls back to `/O2 /Gd` for MSVC-style profiles and no flags for POSIX-style profiles; an explicit `cflags = ""` disables that fallback |
 | `base_cflags` | `string` | `"/nologo /c /MT"` | Always-on flags prepended to every compile. Every profile whose spec has `flags_style = "posix"` (gcc, clang, mingw, ido, watcom, borland and more; `rebrew toolchain list --json` shows each profile's style) omits the MSVC glue, and the loader default is `""` for them. `rebrew init` writes `base_cflags = "-c"` for the Borland and 16-bit Watcom profiles, which need it spelled out; that spelling is the project file's own value, not the loader's |
-| `execution_backend` | `string` | `"docker"` | Local compiler execution: `docker`, `podman`, or experimental `unshare`. Explicit project/target values override `REBREW_CONTAINER_RUNTIME`; when omitted that environment variable selects the runtime, defaulting to Docker. `unshare` supports 32-bit MSVC/Wine on unprivileged Linux x86_64, requires namespace/overlayfs support and native build prerequisites, and refuses remote recompile. See [experimental execution](TOOLCHAIN.md#experimental-unshare-backend) |
+| `execution_backend` | `string` | `"docker"` | Local compiler execution with `docker`, `podman`, or experimental `unshare`, `edera`, or `sbx`. Explicit project and target values override `REBREW_CONTAINER_RUNTIME`, which defaults to Docker. See [compile backends](TOOLCHAIN.md#compile-backends) for runtime prerequisites. |
 | `runner` | `string` | `""` | Win32 PE runner (`wine`, `wibo`, or empty). Auto-detected from `command` if not set explicitly. Under docker-only execution the runner is empty for image-backed profiles; `rebrew init --install-wibo` writes `tools/wibo` only for native (non-image) profiles: it is ignored for docker-backed ones. A relative runner path resolves against the project root and needs a `command` without the runner prefix |
 | `recompile_url` | `string` | `""` | Base URL of the recompile compile service (e.g. `http://localhost:8000`). When set (or `REBREW_RECOMPILE_URL`), every compile routes through `POST /api/v1/compile` instead of local docker images: the same pinned images, with optional assembly output |
 | `recompile_emit_assembly` | `bool` | `false` | Request assembly output on remote compiles. Off by default; when on, every remote compile sends it (`rebrew match run --collect-pairs` is unrelated). Current Recompile treats training consent separately. A non-boolean value is refused by `rebrew cfg set` and warned about by the loader |
@@ -722,10 +722,13 @@ rebrew receives.
   `POST /<op>`, continuing the caller's `traceparent`, plus a client span
   `recompile.compile` whose `traceparent` the recompile request carries. Unset
   exports nothing; an invalid value stops `serve` at start.
-- `REBREW_CONTAINER_RUNTIME`: container CLI (`docker` default; `podman` or
-  `nerdctl` also accepted). A bare name outside that set raises, so a typo
-  fails at load rather than at exec; set a path to the binary to use another
-  runtime.
+- `REBREW_CONTAINER_RUNTIME` selects the container CLI (`docker` by default,
+  `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
+  corresponding containerd shim through nerdctl. An executable path selects a
+  custom frontend.
+- `REBREW_OCI_RUNTIME`: optional runtime name registered with that frontend,
+  such as `runc`, `crun`, or `youki`. Rebrew passes it as `--runtime=NAME`
+  for local container runs. Unset uses the frontend's default.
 
 ### Host-wine / cmake (host-only plugin toolchains and the cmake bridge)
 

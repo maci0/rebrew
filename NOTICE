@@ -154,3 +154,13 @@ of recompile-toolchains release 1.19.6 (https://github.com/maci0/recompile-toolc
 tag v1.19.6), the manifest the toolchain source pins come from. It is under the
 MIT License, Copyright (c) 2026 rebrew-toolchains contributors; the license
 text is the repository's LICENSE.
+
+Vendored data: containerd seccomp profile
+-----------------------------------------
+
+``src/rebrew/compiler/offline-vm-seccomp.json`` is adapted from
+containerd v2.4.2's default seccomp profile for x86 and ARM containers with
+all capabilities dropped. Rebrew restricts socket creation to Unix sockets
+and excludes the legacy socketcall entry point.
+Copyright The containerd Authors. Apache License 2.0, see LICENSE.containerd.
+Source: https://github.com/containerd/containerd/blob/v2.4.2/contrib/seccomp/seccomp_default.go

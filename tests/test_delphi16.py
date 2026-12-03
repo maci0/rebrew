@@ -57,8 +57,12 @@ def _fake_runner(
 ) -> list[dict[str, Any]]:
     calls: list[dict[str, Any]] = []
 
-    def run(spec: Any, args: list[str], *, workdir: Path, timeout: int) -> RunResult:
-        calls.append({"spec": spec, "args": args, "workdir": workdir, "timeout": timeout})
+    def run(
+        spec: Any, args: list[str], *, workdir: Path, timeout: int, execution_backend: str | None
+    ) -> RunResult:
+        calls.append(
+            {"spec": spec, "args": args, "workdir": workdir, "execution_backend": execution_backend}
+        )
         stem = Path(args[-1]).stem.upper()
         code = b"\x01\x00\x55\x8b\xec\x5d\xc3" + b"\x90" * 8
         (workdir / f"{stem}.EXE").write_bytes(make_ne(segments=[(code, 0)]))
@@ -78,9 +82,12 @@ class TestCompileNe:
         source = tmp_path / "HELLO.DPR"
         source.write_bytes(b"program Hello; begin end.\r\n")
         calls = _fake_runner(monkeypatch)
-        result = compile_ne(source, tmp_path / "work", extra_args=("-$S-",), map_file=True)
+        result = compile_ne(
+            source, tmp_path / "work", extra_args=("-$S-",), map_file=True, execution_backend="sbx"
+        )
         assert calls[0]["spec"].image == "rebrew/delphi:1.0-win16"
         assert calls[0]["args"] == ["-B", "-$S-", "-GS", "HELLO.DPR"]
+        assert calls[0]["execution_backend"] == "sbx"
         assert (result.exe_path.parent / "HELLO.DPR").read_bytes() == source.read_bytes()
         assert result.map_path is not None and result.map_path.read_text() == "fresh map\n"
         # zero-based VA space: segment 1 starts at 0x00000

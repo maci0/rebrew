@@ -78,6 +78,7 @@ def compile_ne(
     dcc_cfg: str | bytes | None = None,
     stage_siblings: bool = True,
     map_file: bool = False,
+    execution_backend: str | None = None,
 ) -> Delphi16Result:
     """Compile a complete Pascal program in the delphi-1.0 Docker image.
 
@@ -147,6 +148,7 @@ def compile_ne(
                 [*flags, staged_name],
                 workdir=sandbox,
                 timeout=timeout,
+                execution_backend=execution_backend,
             )
         except ToolchainError as exc:
             raise Delphi16Error(str(exc)) from exc

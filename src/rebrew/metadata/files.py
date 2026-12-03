@@ -360,8 +360,8 @@ def _write_changed_records(path: Path, content: str) -> bool:
     already holds (up to trailing blank lines) are skipped by string comparison;
     a changed record replaces
     its text in the member that owns it, a new one is appended to the main
-    file, a missing one is removed. Only the records that differ and the members
-    that change are parsed, and a member is written only when its parse holds
+    file, a missing one is removed. Existing records reuse the split parse cache,
+    and a member is written only when its parse holds
     exactly the expected records with the new values. Any layout this cannot
     route exactly (unsegmentable text, a key in two members, a preamble that
     differs from the rendered one) returns False before writing anything.
@@ -381,17 +381,15 @@ def _write_changed_records(path: Path, content: str) -> bool:
     owner: dict[str, tuple[Path, int]] = {}
     for member in metadata_paths(path):
         texts[member] = read_toml_text(member)
-        split = segment_records(texts[member])
+        split = split_records(texts[member])
         if split is None:
             return False
-        try:
-            if rendered_toml.loads(split[0]) != head:
-                return False
-        except tomllib.TOMLDecodeError:
+        member_preamble, member_head, member_records = split
+        if member_head != head:
             return False
-        preambles[member] = split[0]
-        keys[member] = [key for key, _raw in split[1]]
-        raws[member] = [raw for _key, raw in split[1]]
+        preambles[member] = member_preamble
+        keys[member] = [key for key, _raw, _value in member_records]
+        raws[member] = [raw for _key, raw, _value in member_records]
         for index, key in enumerate(keys[member]):
             if key in owner:
                 return False

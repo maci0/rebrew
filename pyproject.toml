@@ -14,7 +14,7 @@ dynamic = ["version"]
 description = "Compiler-in-the-loop decompilation workbench for binary-matching game reversing"
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE", "LICENSE.containerd", "NOTICE"]
 authors = [
     { name = "Marcel W. Wysocki", email = "maci.stgn@gmail.com" },
 ]
@@ -100,7 +100,7 @@ version = { attr = "rebrew.__version__" }
 # (docs/codegen/README.md#machine-readable-corpus-codegen_corpusjson).
 # ``compiler/toolchains.json`` is the vendored recompile-toolchains release
 # manifest the toolchain source pins come from (docs/TOOLCHAIN.md).
-rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "templates/**/*", "**/py.typed", "py.typed"]
+rebrew = ["agent-skills/**/*", "*.template", "PRINCIPLES.md", "codegen_corpus.json", "rebrew.schema.json", "compiler/*.c", "compiler/toolchains.json", "compiler/offline-vm-seccomp.json", "templates/**/*", "**/py.typed", "py.typed"]
 
 # Exclude every subpackage contributor AGENTS.md from the wheel.
 [tool.setuptools.exclude-package-data]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path, PurePosixPath
-lazy import subprocess
 lazy import sys
 lazy import uuid
 
@@ -13,13 +12,20 @@ lazy from rebrew.compiler.toolchain import (
     ToolchainError,
     ToolchainSpec,
     bind_mount,
+    containerd_image_id,
     docker_hardening_args,
+    run_compiler_container,
 )
 lazy from rebrew.config import DEFAULT_COMPILE_TIMEOUT, ProjectConfig
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
-lazy from rebrew.utils import container_runtime, run_process_group, safe_shlex_split
+lazy from rebrew.utils import (
+    CONTAINERD_SHIMS,
+    container_backend,
+    container_runtime,
+    safe_shlex_split,
+)
 
 
 def linked_shell_source(function_source: str, pad: int) -> str:
@@ -56,8 +62,9 @@ def build_linked_link_cmd(
     obj_name: str,
     out_name: str,
     workdir: str | Path,
+    execution_backend: str | None = None,
 ) -> tuple[list[str], str]:
-    """Docker command and script that run the image's ``LINK.EXE`` on *obj_name*."""
+    """Container command and script that run the image's LINK.EXE on *obj_name*."""
     if spec.image is None or spec.tool_root is None:
         raise ToolchainError(
             f"linked compare needs a docker image with LINK.EXE (toolchain "
@@ -65,6 +72,8 @@ def build_linked_link_cmd(
             kind="missing",
             name=spec.name,
         )
+    backend = container_backend(execution_backend)
+    image = containerd_image_id(spec, backend) if backend in CONTAINERD_SHIMS else spec.image
     win_root = PurePosixPath(spec.tool_root).parent.as_posix().replace("/", "\\")
     script = '. /usr/local/lib/rebrew/wrapper-common.sh && rebrew_run "$REBREW_LINK_EXE" "$@"'
     link_args = [
@@ -83,10 +92,10 @@ def build_linked_link_cmd(
         obj_name,
     ]
     cmd = [
-        container_runtime(),
+        container_runtime(backend),
         "run",
         "--rm",
-        *docker_hardening_args(pull=False),
+        *docker_hardening_args(backend=backend),
         "--name",
         f"rebrew-link-{uuid.uuid4().hex[:12]}",
         "--env",
@@ -101,7 +110,7 @@ def build_linked_link_cmd(
         "/work",
         "--entrypoint",
         "sh",
-        spec.image,
+        image,
         "-c",
         script,
         "sh",
@@ -160,23 +169,10 @@ def _link_obj_docker(
         obj_name=Path(obj_path).name,
         out_name=Path(dll_path).name,
         workdir=workdir,
+        execution_backend=backend or None,
     )
-    if backend:
-        cmd[0] = container_runtime(backend)
     timeout = getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or DEFAULT_COMPILE_TIMEOUT
-    try:
-        r = run_process_group(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return False, f"LINK.EXE timed out after {timeout}s"
-    except OSError as exc:
-        return False, str(exc)
+    r = run_compiler_container(cmd, cmd[cmd.index("--name") + 1], timeout, spec)
     if r.returncode != 0 or not Path(dll_path).exists():
         err = (r.stdout + "\n" + r.stderr).strip()
         return False, err[-400:] if err else f"LINK.EXE exited {r.returncode} with no output"
@@ -315,7 +311,11 @@ def compile_and_compare_linked(
             else f"LINKED COMPARE: {sum(a != b for a, b in zip(target_bytes, linked_bytes, strict=True))} byte diffs"
         )
         return classify_compare_result(matched, msg, target_bytes, linked_bytes, None)
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError) as exc:
+    except ToolchainError as exc:
+        return classify_compare_result(
+            False, f"COMPILE_ERROR: {exc}", target_bytes, None, None, error=exc
+        )
+    except (OSError, ValueError) as exc:
         return classify_compare_result(False, f"COMPILE_ERROR: {exc}", target_bytes, None, None)
     finally:
         if workdir is not None:

@@ -391,12 +391,12 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
     # cache_identity_matches; mixing it in would bust the cache on
     # every run that touches the binary even when nothing relevant changed.
     from rebrew.compiler.compile import recompile_url as _recompile_url
+    from rebrew.compiler.toolchain import compiler_backend_identity
 
-    experimental_backend = ""
-    if getattr(cfg, "execution_backend", "") == "unshare":
-        from rebrew.compiler.unshare import backend_identity
-
-        experimental_backend = backend_identity()
+    remote_url = _recompile_url(cfg)
+    backend_identity = (
+        compiler_backend_identity(getattr(cfg, "execution_backend", "")) if not remote_url else ""
+    )
 
     parts = [
         cfg.compiler_command,
@@ -415,8 +415,8 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
         # Local and remote backends must not reuse each other's measurements.
         # Remote objects are not stored in the compile cache; this hash still
         # changes when the recompile URL changes so verify results do not either.
-        _recompile_url(cfg) or "",
-        experimental_backend,
+        remote_url or "",
+        backend_identity,
         getattr(cfg, "execution_backend", ""),
         # Content hash of the comparison/extraction logic: a code change that
         # alters results for the SAME source+compiler (e.g. the EXTRACT_ERROR

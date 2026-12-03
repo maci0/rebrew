@@ -52,7 +52,14 @@ lazy from rebrew.compiler.toolchain_spec import (
 )
 lazy from rebrew.config import TOOLCHAIN_OVERLAY_ENV, ConfigError, env_dir_path, source_date_epoch
 lazy from rebrew.registry import RegistryError, merge_provider_dict
-lazy from rebrew.utils import container_runtime, find_install_tool, run_process_group
+lazy from rebrew.utils import (
+    CONTAINERD_SHIMS,
+    container_backend,
+    container_oci_runtime,
+    container_runtime,
+    find_install_tool,
+    run_process_group,
+)
 
 _RUN_TIMEOUT = 300
 
@@ -865,7 +872,7 @@ def image_content_id(raw: str) -> str:
 
 
 def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool = False) -> str:
-    """Full docker image id for *image*, or ``""`` when it cannot be admitted.
+    """Full local image id for *image*, or ``""`` when it cannot be admitted.
 
     The id is ``sha256:`` plus 64 lowercase hex (:func:`image_content_id`).
     Empty means docker is unavailable, inspect failed, or the reported id
@@ -877,7 +884,12 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
     lifetime.  A batch admits once and reuses that id for every compile.
     """
     selected_runtime = container_runtime() if runtime is None else container_runtime(runtime)
-    key = (selected_runtime, image)
+    backend = container_backend(runtime)
+    nerdctl = Path(selected_runtime).stem == "nerdctl"
+    # nerdctl's Docker-compatible Id is the config digest. Runs resolve the
+    # manifest or index digest, which nerdctl exposes in RepoDigests.
+    inspect_format = "{{index .RepoDigests 0}}" if nerdctl else "{{.Id}}"
+    key = (backend if backend in CONTAINERD_SHIMS else selected_runtime, image)
     generation = 0
     while True:
         with _DOCKER_MEMO_LOCK:
@@ -910,7 +922,7 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                     "image",
                     "inspect",
                     "--format",
-                    "{{.Id}}",
+                    inspect_format,
                     image,
                 ],
                 capture_output=True,
@@ -920,7 +932,7 @@ def cached_image_digest(image: str, *, runtime: str | None = None, refresh: bool
                 timeout=15,
             )
             if r.returncode == 0:
-                digest = image_content_id(r.stdout)
+                digest = image_content_id(r.stdout.rpartition("@")[2] if nerdctl else r.stdout)
         except OSError, subprocess.TimeoutExpired:
             digest = ""
         if digest:
@@ -965,7 +977,7 @@ _ALREADY_GONE_RE = re.compile(r"no such (?:container|object)", re.IGNORECASE)
 
 
 def kill_container(name: str, timeout: int = 30, *, runtime: str | None = None) -> None:
-    """Best-effort ``docker kill`` of a timed-out run container.
+    """Best-effort cleanup of a timed-out run container.
 
     The container was started with ``--rm``, so killing it also removes it.
     Failures are logged but not raised: this is cleanup on an error path —
@@ -985,8 +997,10 @@ def kill_container(name: str, timeout: int = 30, *, runtime: str | None = None) 
     log = logging.getLogger(__name__)
     try:
         runtime = container_runtime() if runtime is None else container_runtime(runtime)
+        # nerdctl runs its auto-remove handler in the client we just killed.
+        action = ["rm", "-f"] if Path(runtime).stem == "nerdctl" else ["kill"]
         r = run_process_group(
-            [runtime, "kill", name],
+            [runtime, *action, name],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1003,11 +1017,11 @@ def kill_container(name: str, timeout: int = 30, *, runtime: str | None = None) 
         log.debug("container %s was already gone: %s", name, detail)
         return
     log.warning(
-        "docker kill %s failed (%s); the container may still be running: %s kill %s",
+        "%s %s failed for container %s (%s); the container may still be running",
+        runtime,
+        " ".join(action),
         name,
         detail,
-        runtime,
-        name,
     )
 
 
@@ -1379,7 +1393,11 @@ def bind_mount(host: str | Path, container: str | Path, *, readonly: bool = Fals
 
 
 def docker_hardening_args(
-    *, pull: bool = True, kvm: bool = False, kvm_available: bool | None = None
+    *,
+    pull: bool = True,
+    kvm: bool = False,
+    kvm_available: bool | None = None,
+    backend: str | None = None,
 ) -> list[str]:
     """Shared ``docker run`` isolation flags for every compile-only container.
 
@@ -1411,8 +1429,19 @@ def docker_hardening_args(
         available = Path("/dev/kvm").exists() if kvm_available is None else kvm_available
         if available:
             args += ["--device", "/dev/kvm"]
-    if pull:
+    shim = CONTAINERD_SHIMS.get(container_backend(backend))
+    if pull or shim:
         args.append("--pull=never")
+    if shim:
+        runtime, snapshotter = shim
+        args.append(f"--runtime={runtime}")
+        # VM shims can proxy sockets independently of the OCI network namespace.
+        profile = Path(__file__).with_name("offline-vm-seccomp.json")
+        args.append(f"--security-opt=seccomp={profile}")
+        if snapshotter:
+            args.append(f"--snapshotter={snapshotter}")
+    elif runtime := container_oci_runtime():
+        args.append(f"--runtime={runtime}")
     return args
 
 
@@ -1456,13 +1485,15 @@ WRAPPER_NOT_RUN = re.compile(
 _NOT_RUN_LINE_CHARS = 300
 
 
-def _refuse_compiler_not_run(who: str, returncode: int, stderr: str, name: str) -> None:
+def _refuse_compiler_not_run(
+    who: str, returncode: int, stderr: str, name: str, *, start_failure: bool = False
+) -> None:
     """Raise a ``ToolchainError`` for a *returncode* in :data:`_COMPILER_NOT_RUN_STATUSES`.
 
     The message quotes *who* (the runtime, or the compiler run directly) and the first
     non-empty line of *stderr*.
     """
-    retryable = _COMPILER_NOT_RUN_STATUSES.get(returncode)
+    retryable = True if start_failure else _COMPILER_NOT_RUN_STATUSES.get(returncode)
     if retryable is None:
         return
     line = next((text.strip() for text in stderr.splitlines() if text.strip()), "no output")
@@ -1494,10 +1525,17 @@ def _container_compile(
             errors="replace",
             timeout=timeout,
         )
-        _refuse_compiler_not_run(runtime, r.returncode, r.stderr, spec.name)
         if cidfile is not None:
             container_id = _compile_container_id(cidfile)
-        if container_id:
+        nerdctl = Path(runtime).stem == "nerdctl"
+        # nerdctl also exits 1 for frontend and shim failures. Verify a task exit.
+        start_failure = (
+            nerdctl and r.returncode == 1 and not _nerdctl_task_exited(runtime, container_id, 1)
+        )
+        _refuse_compiler_not_run(
+            runtime, r.returncode, r.stderr, spec.name, start_failure=start_failure
+        )
+        if container_id and not nerdctl:
             try:
                 inspected = run_process_group(
                     [runtime, "container", "inspect", "--format", "{{.Image}}", container_id],
@@ -1561,6 +1599,283 @@ def _compile_container_id(cidfile: Path) -> str:
     return value if re.fullmatch(r"[0-9a-f]{64}", value) else ""
 
 
+def _nerdctl_task_exited(runtime: str, container_id: str, exit_code: int) -> bool:
+    if not container_id:
+        return False
+    try:
+        result = run_process_group(
+            [
+                runtime,
+                "container",
+                "inspect",
+                "--mode=dockercompat",
+                "--format",
+                "{{.State.Status}} {{.State.ExitCode}}",
+                container_id,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except OSError, subprocess.SubprocessError:
+        return False
+    return result.returncode == 0 and result.stdout.strip() == f"exited {exit_code}"
+
+
+def run_compiler_container(
+    cmd: list[str],
+    container_name: str,
+    timeout: int,
+    spec: ToolchainSpec,
+    *,
+    capture_image: bool = False,
+) -> RunResult:
+    """Execute a named compiler container command and collect its outcome."""
+    runtime = Path(cmd[0]).stem
+    if runtime != "nerdctl" and (not capture_image or runtime not in {"docker", "podman"}):
+        return _container_compile(cmd, container_name, timeout, spec)
+    # Auto-removal discards image receipts and nerdctl's task exit status.
+    with tempfile.TemporaryDirectory(prefix="rebrew-compile-receipt-") as receipt_dir:
+        cidfile = Path(receipt_dir) / "cid"
+        assert cmd[2] == "--rm"
+        return _container_compile(
+            [*cmd[:2], "--cidfile", str(cidfile), *cmd[3:]],
+            container_name,
+            timeout,
+            spec,
+            cidfile,
+        )
+
+
+@dataclass(frozen=True)
+class _ToolchainRun:
+    """Prepared inputs shared by the compiler execution adapters."""
+
+    spec: ToolchainSpec
+    args: list[str]
+    workdir: Path
+    timeout: int
+    mounts: list[tuple[str, str]]
+    image_id: str | None
+    execution_backend: str | None
+    project_cwd: Path | None
+    capture_image: bool
+    session: list[str] | None
+
+
+def _image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
+    env = image_msvc_env(spec)
+    epoch = source_date_epoch()
+    if epoch is not None:
+        env.update(SOURCE_DATE_EPOCH=epoch, TZ="UTC0")
+    return env
+
+
+def compiler_backend_identity(execution_backend: str) -> str:
+    """Extra cache identity for an explicitly selected execution runtime."""
+    if execution_backend == "unshare":
+        from rebrew.compiler.unshare import backend_identity
+
+        return backend_identity()
+    backend = container_backend(execution_backend or None)
+    if shim := CONTAINERD_SHIMS.get(backend):
+        return ":".join((backend, *shim))
+    runtime = container_oci_runtime()
+    return f"oci:{runtime}" if runtime else ""
+
+
+def containerd_image_id(spec: ToolchainSpec, backend: str) -> str:
+    """Require an admitted local image for a containerd VM runner."""
+    assert spec.image is not None
+    digest = image_content_id(cached_image_digest(spec.image, runtime=backend, refresh=True))
+    if not digest:
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: no immutable local containerd image for {spec.image}",
+            kind="missing",
+            name=spec.name,
+        )
+    return digest
+
+
+def _prepare_workdir(run: _ToolchainRun) -> None:
+    workdir = run.workdir
+    try:
+        workdir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # An un-creatable workdir must surface as a ToolchainError (callers
+        # catch that), not a raw OSError escaping into the GA/flag-sweep path.
+        raise ToolchainError(
+            f"cannot create workdir {workdir}: {exc}",
+            kind="validation",
+            name=run.spec.name,
+        ) from exc
+
+
+def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
+    from rebrew.compiler.unshare import UnshareError, run_unshare
+
+    spec = run.spec
+    if not (
+        spec.image
+        and spec.family == "msvc"
+        and spec.runtime == "wine"
+        and spec.bits in (None, 32)
+        and spec.image.endswith("-win32")
+    ):
+        raise ToolchainError(
+            "--experimental-unshare supports image-backed 32-bit MSVC/Wine profiles only",
+            kind="validation",
+            name=spec.name,
+        )
+    admitted = image_content_id(run.image_id or "")
+    if not admitted:
+        raise ToolchainError(
+            "--experimental-unshare requires an admitted immutable image id",
+            kind="validation",
+            name=spec.name,
+        )
+    try:
+        env = _image_compile_env(spec)
+        run.workdir.mkdir(parents=True, exist_ok=True)
+        result = run_unshare(
+            admitted,
+            run.args,
+            entrypoint=spec.image_entrypoint,
+            workdir=run.workdir,
+            mounts=run.mounts,
+            env=env,
+            timeout=run.timeout,
+            project_cwd=run.project_cwd,
+            session=run.session,
+        )
+    except (UnshareError, ConfigError, OSError) as exc:
+        raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
+    if result.returncode != 125:
+        # 125 is the container runtimes' own code; the namespace helper has no such status.
+        _refuse_compiler_not_run("unshare", result.returncode, result.stderr, spec.name)
+    return RunResult(result.returncode, result.stdout, result.stderr, backend="unshare")
+
+
+def _run_container_compiler(run: _ToolchainRun) -> RunResult:
+    spec = run.spec
+    backend = container_backend(run.execution_backend)
+    runtime = (
+        container_runtime()
+        if run.execution_backend is None
+        else container_runtime(run.execution_backend)
+    )
+    runtime_options: dict[str, Any] = (
+        {"runtime": run.execution_backend} if run.execution_backend else {}
+    )
+    _prepare_workdir(run)
+    assert spec.image is not None
+    target = spec.image
+    if run.image_id is not None:
+        pinned = image_content_id(run.image_id)
+        if not pinned:
+            raise ToolchainError(
+                f"toolchain {spec.name!r}: image id {run.image_id!r} is not a full sha256 digest",
+                kind="validation",
+                name=spec.name,
+            )
+        target = pinned
+    if not docker_available(**runtime_options):
+        message = (
+            f"{backend} requires nerdctl and a reachable containerd service"
+            if backend in CONTAINERD_SHIMS
+            else "docker is not available to run toolchain images"
+        )
+        raise ToolchainError(
+            message,
+            kind="docker",
+            name=spec.name,
+            retryable=True,
+        )
+    if run.image_id is None and backend in CONTAINERD_SHIMS:
+        target = containerd_image_id(spec, backend)
+    elif run.image_id is None and not image_present(spec.image, **runtime_options):
+        raise ToolchainError(
+            f"toolchain {spec.name!r}: docker image {spec.image} not built. "
+            f"run `rebrew toolchain build {spec.name}`",
+            kind="missing",
+            name=spec.name,
+        )
+    container_name = f"rebrew-{uuid.uuid4().hex[:12]}"
+    cmd = [
+        runtime,
+        "run",
+        "--rm",
+        # Docker's default is --pull=missing.  An admitted id skips the
+        # tag presence check, so a vanished image would otherwise be
+        # fetched.  Never pull on this path; build and pull stay explicit.
+        *docker_hardening_args(kvm=spec.runtime == "dosemu2", backend=backend),
+        # A stable name lets the timeout path kill the container: when the
+        # docker CLI is killed, dockerd keeps the (attached) container
+        # running, so a hung compile would linger forever and accumulate
+        # one orphan per timed-out invocation.
+        "--name",
+        container_name,
+        "-v",
+        bind_mount(run.workdir, "/work"),
+        "-w",
+        "/work",
+    ]
+    for host_dir, container_dir in run.mounts:
+        # Read-only: include trees are only read, and the compiler
+        # must not be able to rewrite the project tree (e.g. .git/hooks).
+        cmd += ["-v", bind_mount(host_dir, container_dir, readonly=True)]
+    try:
+        for key, value in _image_compile_env(spec).items():
+            cmd += ["-e", f"{key}={value}"]
+    except ConfigError as exc:
+        raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
+    if spec.image_entrypoint is not None:
+        cmd += ["--entrypoint", spec.image_entrypoint]
+    cmd.append(target)
+    cmd.extend(run.args)
+    result = run_compiler_container(
+        cmd, container_name, run.timeout, spec, capture_image=run.capture_image
+    )
+    if backend in CONTAINERD_SHIMS:
+        result.backend = backend
+        if run.capture_image:
+            result.image_id = target
+    return result
+
+
+def _run_native_compiler(run: _ToolchainRun) -> RunResult:
+    spec = run.spec
+    # An image-less compiler uses the vendored binary
+    # executed directly.  No wine glue is involved.
+    binary = _resolve_binary(spec)
+    try:
+        env = native_compiler_env(os.environ)
+    except ConfigError as exc:
+        raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
+    try:
+        r = run_process_group(
+            [binary, *run.args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=run.timeout,
+            env=env,
+            cwd=str(run.workdir),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolchainError(
+            f"toolchain invocation failed: {exc}",
+            kind="invocation",
+            name=spec.name,
+            retryable=True,
+        ) from exc
+    if r.returncode == -9:
+        # Killed (the OOM killer, an operator): the compiler did not finish.
+        _refuse_compiler_not_run(spec.name, r.returncode, r.stderr, spec.name)
+    return RunResult(r.returncode, r.stdout, r.stderr, backend="native")
+
+
 def run_toolchain(
     spec: ToolchainSpec,
     args: list[str],
@@ -1609,7 +1924,7 @@ def run_toolchain(
             The tag remains the name in errors on the unpinned path.
 
         project_cwd: CMake cwd inside workdir; unshare mounts that project at its host path.
-        execution_backend: docker, podman, or experimental unshare. None uses
+        execution_backend: docker, podman, unshare, edera, or sbx. None uses
             the runtime environment. Unsupported setup never falls back.
         capture_image: Read the actual container's image ID before removing it.
         session: With project_cwd under unshare, the argv that starts state
@@ -1623,184 +1938,37 @@ def run_toolchain(
     refused = withdrawn_refusal(spec)
     if refused is not None:
         raise ToolchainError(str(refused), kind="validation", name=spec.name)
-    workdir = Path(workdir) if workdir is not None else Path.cwd()
     if project_cwd is not None and execution_backend != "unshare":
         raise ToolchainError("project_cwd requires unshare", kind="validation", name=spec.name)
     if session is not None and project_cwd is None:
-        raise ToolchainError(
-            "session requires project_cwd under unshare", kind="validation", name=spec.name
-        )
-    if execution_backend == "unshare":
-        from rebrew.compiler.unshare import UnshareError, run_unshare
-
-        if not (
-            spec.image
-            and spec.family == "msvc"
-            and spec.runtime == "wine"
-            and spec.bits in (None, 32)
-            and spec.image.endswith("-win32")
-        ):
-            raise ToolchainError(
-                "--experimental-unshare supports image-backed 32-bit MSVC/Wine profiles only",
-                kind="validation",
-                name=spec.name,
-            )
-        admitted = image_content_id(image_id or "")
-        if not admitted:
-            raise ToolchainError(
-                "--experimental-unshare requires an admitted immutable image id",
-                kind="validation",
-                name=spec.name,
-            )
-        try:
-            env = image_msvc_env(spec)
-            epoch = source_date_epoch()
-            if epoch is not None:
-                env["SOURCE_DATE_EPOCH"] = epoch
-                # Same clock pin as the docker backend: the rootfs' own TZ
-                # default would shift __DATE__/__TIME__/__TIMESTAMP__ off the
-                # epoch's UTC day, and the compile-cache key hashes only
-                # SOURCE_DATE_EPOCH — so an unpinned unshare compile and a
-                # pinned one would share a key and one would serve the
-                # other's .obj.
-                env["TZ"] = "UTC0"
-            workdir.mkdir(parents=True, exist_ok=True)
-            result = run_unshare(
-                admitted,
-                args,
-                entrypoint=spec.image_entrypoint,
-                workdir=workdir,
-                mounts=mounts or [],
-                env=env,
-                timeout=timeout,
-                project_cwd=Path(project_cwd) if project_cwd is not None else None,
-                session=session,
-            )
-        except (UnshareError, ConfigError, OSError) as exc:
-            raise ToolchainError(str(exc), kind="invocation", name=spec.name) from exc
-        if result.returncode != 125:
-            # 125 is the container runtimes' own code; the namespace helper has no such status.
-            _refuse_compiler_not_run("unshare", result.returncode, result.stderr, spec.name)
-        return RunResult(result.returncode, result.stdout, result.stderr, backend="unshare")
-    runtime = (
-        container_runtime() if execution_backend is None else container_runtime(execution_backend)
+        raise ToolchainError("session requires project_cwd", kind="validation", name=spec.name)
+    run = _ToolchainRun(
+        spec=spec,
+        args=args,
+        workdir=Path(workdir) if workdir is not None else Path.cwd(),
+        timeout=timeout,
+        mounts=mounts or [],
+        image_id=image_id,
+        execution_backend=execution_backend,
+        project_cwd=Path(project_cwd) if project_cwd is not None else None,
+        capture_image=capture_image,
+        session=session,
     )
-    runtime_options: dict[str, Any] = {"runtime": execution_backend} if execution_backend else {}
-    try:
-        workdir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        # An un-creatable workdir must surface as a ToolchainError (callers
-        # catch that), not a raw OSError escaping into the GA/flag-sweep path.
+    if execution_backend == "unshare":
+        return _run_unshare_compiler(run)
+    if spec.image is not None:
+        return _run_container_compiler(run)
+    backend = container_backend(execution_backend)
+    if backend in CONTAINERD_SHIMS:
         raise ToolchainError(
-            f"cannot create workdir {workdir}: {exc}",
+            f"toolchain {spec.name!r}: {backend} requires a local container image",
             kind="validation",
             name=spec.name,
-        ) from exc
-
-    if spec.image is not None:
-        target = spec.image
-        if image_id is not None:
-            pinned = image_content_id(image_id)
-            if not pinned:
-                raise ToolchainError(
-                    f"toolchain {spec.name!r}: image id {image_id!r} is not a full sha256 digest",
-                    kind="validation",
-                    name=spec.name,
-                )
-            target = pinned
-        if not docker_available(**runtime_options):
-            raise ToolchainError(
-                "docker is not available — cannot run toolchain images",
-                kind="docker",
-                name=spec.name,
-                retryable=True,
-            )
-        if image_id is None and not image_present(spec.image, **runtime_options):
-            raise ToolchainError(
-                f"toolchain {spec.name!r}: docker image {spec.image} not built — "
-                f"run `rebrew toolchain build {spec.name}`",
-                kind="missing",
-                name=spec.name,
-            )
-        container_name = f"rebrew-{uuid.uuid4().hex[:12]}"
-        cmd = [
-            runtime,
-            "run",
-            "--rm",
-            # Docker's default is --pull=missing.  An admitted id skips the
-            # tag presence check, so a vanished image would otherwise be
-            # fetched.  Never pull on this path; build and pull stay explicit.
-            *docker_hardening_args(kvm=spec.runtime == "dosemu2"),
-            # A stable name lets the timeout path kill the container: when the
-            # docker CLI is killed, dockerd keeps the (attached) container
-            # running, so a hung compile would linger forever and accumulate
-            # one orphan per timed-out invocation.
-            "--name",
-            container_name,
-            "-v",
-            bind_mount(workdir, "/work"),
-            "-w",
-            "/work",
-        ]
-        for host_dir, container_dir in mounts or []:
-            # Read-only: include trees are only read, and the compiler
-            # must not be able to rewrite the project tree (e.g. .git/hooks).
-            cmd += ["-v", bind_mount(host_dir, container_dir, readonly=True)]
-        for key, value in image_msvc_env(spec).items():
-            cmd += ["-e", f"{key}={value}"]
-        try:
-            epoch = source_date_epoch()
-        except ConfigError as exc:
-            raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
-        if epoch is not None:
-            cmd += ["-e", f"SOURCE_DATE_EPOCH={epoch}"]
-            # Pin the container clock to UTC so __DATE__/__TIME__ expansions
-            # match the epoch the cache key hashes; a host TZ is not
-            # forwarded by -e, but the image's own TZ default would
-            # otherwise shift the expanded date off the epoch's UTC day.
-            cmd += ["-e", "TZ=UTC0"]
-        if spec.image_entrypoint is not None:
-            cmd += ["--entrypoint", spec.image_entrypoint]
-        cmd.append(target)
-        cmd.extend(args)
-        if not capture_image or Path(runtime).stem not in {"docker", "podman"}:
-            return _container_compile(cmd, container_name, timeout, spec)
-        # Auto-removal would discard the per-container runtime receipt.
-        with tempfile.TemporaryDirectory(prefix="rebrew-compile-receipt-") as receipt_dir:
-            cidfile = Path(receipt_dir) / "cid"
-            cmd[2:3] = ["--cidfile", str(cidfile)]
-            return _container_compile(cmd, container_name, timeout, spec, cidfile)
-
+        )
+    # Validate the configured frontend and prepare the directory before using a native spec.
+    _prepare_workdir(run)
     if spec.runtime == "native":
-        # Image-less compiler (plugin/overlay spec) — vendored binary
-        # executed directly.  No wine glue is involved.
-        binary = _resolve_binary(spec)
-        try:
-            env = native_compiler_env(os.environ)
-        except ConfigError as exc:
-            raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
-        try:
-            r = run_process_group(
-                [binary, *args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                env=env,
-                cwd=str(workdir),
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise ToolchainError(
-                f"toolchain invocation failed: {exc}",
-                kind="invocation",
-                name=spec.name,
-                retryable=True,
-            ) from exc
-        if r.returncode == -9:
-            # Killed (the OOM killer, an operator): the compiler did not finish.
-            _refuse_compiler_not_run(spec.name, r.returncode, r.stderr, spec.name)
-        return RunResult(r.returncode, r.stdout, r.stderr, backend="native")
+        return _run_native_compiler(run)
 
     raise ToolchainError(
         f"toolchain {spec.name!r} ({spec.runtime}) has no docker image — every "
@@ -1944,6 +2112,8 @@ __all__ = [
     "build_toolchain_registry",
     "cached_image_digest",
     "check_experimental_unshare",
+    "compiler_backend_identity",
+    "containerd_image_id",
     "docker_available",
     "docker_hardening_args",
     "get_toolchain",
@@ -1961,6 +2131,7 @@ __all__ = [
     "registry_snapshot",
     "require_toolchains_repo",
     "resolve_msvc_toolchain",
+    "run_compiler_container",
     "run_toolchain",
     "runtime_on_path",
     "swap_toolchain_image",

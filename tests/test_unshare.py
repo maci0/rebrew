@@ -324,6 +324,29 @@ class TestUnshareArchive:
 
 
 class TestUnshareCacheIdentity:
+    def test_oci_runtime_separates_container_cache_keys(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import _cache_key_for
+        from rebrew.verify.hash import compiler_config_hash
+
+        cfg = ProjectConfig(root=tmp_path)
+        args = (
+            TOOLCHAINS["msvc-6.0-sp5"],
+            "int f(void){return 1;}",
+            "f.c",
+            [],
+            tmp_path,
+            None,
+            ".c",
+        )
+        monkeypatch.setenv("REBREW_OCI_RUNTIME", "runc")
+        runc_key = _cache_key_for(cfg, *args, image_id=_IMAGE_ID)
+        runc_hash = compiler_config_hash(cfg)
+        monkeypatch.setenv("REBREW_OCI_RUNTIME", "crun")
+        assert runc_key and runc_key != _cache_key_for(cfg, *args, image_id=_IMAGE_ID)
+        assert runc_hash != compiler_config_hash(cfg)
+
     def test_verify_identity_separates_default_and_experiment(self, tmp_path: Path) -> None:
         from rebrew.verify.hash import compiler_config_hash
 
@@ -612,7 +635,7 @@ class TestUnshareNative:
 
 
 class TestExecutionBackendConfig:
-    @pytest.mark.parametrize("backend", ["docker", "podman", "unshare"])
+    @pytest.mark.parametrize("backend", ["docker", "podman", "unshare", "edera", "sbx"])
     def test_project_and_target_override(self, tmp_path: Path, backend: str) -> None:
         from rebrew.config import load_config
 
@@ -625,6 +648,20 @@ class TestExecutionBackendConfig:
         cfg = load_config(root=tmp_path)
         assert cfg.execution_backend == backend
         assert cfg.as_dict()["execution_backend"] == backend
+
+    @pytest.mark.parametrize("backend", ["edera", "sbx"])
+    def test_containerd_environment_refuses_remote(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+    ) -> None:
+        from rebrew.config import ConfigError, load_config
+
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", backend)
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://127.0.0.1:1234")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\n[targets.game]\nbinary = "game.exe"\n'
+        )
+        with pytest.raises(ConfigError, match=f"{backend} conflicts with remote recompile"):
+            load_config(root=tmp_path)
 
     @pytest.mark.parametrize(
         "value", ['"container"', '"experimental-unshare"', '"runc"', "true", "7"]
@@ -657,7 +694,7 @@ class TestExecutionBackendConfig:
         assert result.exit_code == 2 and "namespace preflight denied" in result.output
         assert list(tmp_path.iterdir()) == []
 
-    @pytest.mark.parametrize("backend", ["docker", "podman"])
+    @pytest.mark.parametrize("backend", ["docker", "podman", "edera", "sbx"])
     def test_explicit_backend_controls_image_run_and_kill(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: str
     ) -> None:
@@ -669,10 +706,13 @@ class TestExecutionBackendConfig:
         )
         monkeypatch.setattr(tc, "docker_available", lambda runtime=None: True)
         monkeypatch.setattr(tc, "image_present", lambda *a, **kw: True)
+        monkeypatch.setattr(tc, "cached_image_digest", lambda *a, **kw: "sha256:" + "b" * 64)
 
         def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
             commands.append(args)
             if "run" in args:
+                if "--cidfile" in args:
+                    Path(args[args.index("--cidfile") + 1]).write_text("c" * 64)
                 raise subprocess.TimeoutExpired(args, 1)
             return subprocess.CompletedProcess(args, 0, "", "")
 
@@ -681,9 +721,12 @@ class TestExecutionBackendConfig:
             tc.run_toolchain(
                 TOOLCHAINS["msvc-6.0-sp5"], [], workdir=tmp_path, execution_backend=backend
             )
-        assert commands[0][:2] == [backend, "run"]
+        frontend = "nerdctl" if backend in {"edera", "sbx"} else backend
+        assert commands[0][:2] == [frontend, "run"]
         name = commands[0][commands[0].index("--name") + 1]
-        assert commands[1:] == [[backend, "kill", name]]
+        action = ["rm", "-f"] if frontend == "nerdctl" else ["kill"]
+        identity = "c" * 64 if frontend == "nerdctl" else name
+        assert commands[1:] == [[frontend, *action, identity]]
 
     def test_daemon_image_memos_are_separate(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import rebrew.compiler.toolchain as tc

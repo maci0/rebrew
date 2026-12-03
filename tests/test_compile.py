@@ -1692,7 +1692,7 @@ class TestLinkedLinkCmd:
         )
         from rebrew.compiler.toolchain import docker_hardening_args
 
-        hardening = docker_hardening_args(pull=False)
+        hardening = docker_hardening_args()
         assert cmd[:3] == ["docker", "run", "--rm"]
         assert cmd[3 : 3 + len(hardening)] == hardening
         # Named so a timed-out run can be killed instead of leaking under dockerd.
@@ -1722,6 +1722,44 @@ class TestLinkedLinkCmd:
         assert "/NODEFAULTLIB" in args
         assert "/OUT:out.dll" in args and "f.obj" in args
         assert args.index("/OUT:out.dll") < args.index("f.obj")
+
+    @pytest.mark.parametrize(("ambient", "configured"), [("docker", "sbx"), ("sbx", "docker")])
+    def test_link_uses_the_configured_backend(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ambient: str, configured: str
+    ) -> None:
+        from rebrew.compiler import linked
+        from rebrew.compiler.toolchain import RunResult
+
+        cmd: list[str] = []
+        image_id = "sha256:" + "a" * 64
+        output = tmp_path / "out.dll"
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", ambient)
+        monkeypatch.setattr(linked, "containerd_image_id", lambda spec, backend: image_id)
+
+        def run(argv: list[str], *args: Any) -> RunResult:
+            cmd.extend(argv)
+            output.touch()
+            return RunResult(0, "", "", backend=configured)
+
+        monkeypatch.setattr(linked, "run_compiler_container", run)
+        cfg: Any = SimpleNamespace(execution_backend=configured)
+        assert linked._link_obj_docker(
+            cfg,
+            self._spec(),
+            "f.obj",
+            str(output),
+            base=0x10000000,
+            workdir=tmp_path,
+        ) == (True, "")
+        assert {"--network=none", "--pull=never"} <= set(cmd)
+        if configured == "sbx":
+            assert cmd[0] == "nerdctl"
+            assert {"--runtime=io.containerd.nerdbox.v1", "--snapshotter=erofs", image_id} <= set(
+                cmd
+            )
+        else:
+            assert cmd[0] == "docker"
+            assert "--snapshotter=erofs" not in cmd
 
     def test_env_passed_as_docker_env_and_runs_link(self) -> None:
         from rebrew.compiler.compile import build_linked_link_cmd

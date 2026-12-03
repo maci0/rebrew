@@ -203,7 +203,10 @@ class TestFileLock:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
-def test_docker_run_builds_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("backend", ["docker", "edera", "sbx"])
+def test_docker_run_builds_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: str
+) -> None:
     """_docker_run serializes on the prefix lock and builds the docker argv."""
     proj = tmp_path / "proj"
     (proj / "build").mkdir(parents=True)
@@ -223,11 +226,21 @@ def test_docker_run_builds_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
 
     spec = TOOLCHAINS["msvc-6.0"]
-    rc = _docker_run(spec, "cl", ["/c", "x.c"])
+    image_id = "sha256:" + "c" * 64
+    monkeypatch.setattr(
+        "rebrew.buildsys.cmake_tc.containerd_image_id", lambda spec, backend: image_id
+    )
+    rc = _docker_run(spec, "cl", ["/c", "x.c"], runtime=backend)
     assert rc == 3
 
     # First invocation initializes the shared wineprefix exactly once.
     init_cmd, run_cmd = calls
+    image = spec.image if backend == "docker" else image_id
+    for cmd in calls:
+        assert "--network=none" in cmd and "--pull=never" in cmd
+        assert cmd[cmd.index("--entrypoint") + 2] == image
+    if backend != "docker":
+        assert init_cmd[0] == run_cmd[0] == "nerdctl"
     assert init_cmd[init_cmd.index("--entrypoint") + 1] == "/usr/bin/wine"
     assert init_cmd[-2:] == ["wineboot", "-u"]
     if hasattr(os, "getuid"):
@@ -238,7 +251,6 @@ def test_docker_run_builds_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     # Second invocation runs CL.EXE from the image's tool tree with the
     # INCLUDE/LIB env pointing at that same tree.
     assert run_cmd[run_cmd.index("--entrypoint") + 1] == "/usr/bin/wine"
-    assert run_cmd[run_cmd.index("--entrypoint") + 2] == spec.image
     tool = run_cmd[run_cmd.index("--entrypoint") + 3]
     assert tool == "/opt/msvc6.0/VC98/Bin/CL.EXE"
     env_args = [run_cmd[i + 1] for i in range(len(run_cmd) - 1) if run_cmd[i] == "-e"]
@@ -308,7 +320,9 @@ def test_docker_run_timeout_kills_container(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     killed: list[str] = []
-    monkeypatch.setattr("rebrew.utils.kill_process_group", lambda proc: killed.append("group"))
+    monkeypatch.setattr(
+        "rebrew.buildsys.cmake_tc.kill_container", lambda name, **kwargs: killed.append(name)
+    )
     monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
 
     spec = TOOLCHAINS["msvc-6.0"]
@@ -317,8 +331,7 @@ def test_docker_run_timeout_kills_container(
 
     init_cmd, run_cmd = calls
     assert init_cmd[-2:] == ["wineboot", "-u"]
-    assert run_cmd[run_cmd.index("--name") + 1]
-    assert killed == []  # group-kill is inside run_process_group; no docker-kill wrapper
+    assert killed == [run_cmd[run_cmd.index("--name") + 1]]
 
 
 def test_wineprefix_init_timeout_kills_container(
@@ -339,11 +352,16 @@ def test_wineprefix_init_timeout_kills_container(
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr("rebrew.buildsys.cmake_tc.run_process_group", fake_run)
+    killed: list[str] = []
+    monkeypatch.setattr(
+        "rebrew.buildsys.cmake_tc.kill_container", lambda name, **kwargs: killed.append(name)
+    )
 
     with pytest.raises(typer.Exit):
         _ensure_wineprefix(Path(os.environ["REBREW_WINEPREFIX"]), TOOLCHAINS["msvc-6.0"])
 
     assert len(calls) == 1
+    assert killed == [calls[0][calls[0].index("--name") + 1]]
 
 
 @pytest.mark.parametrize("failure", ["response", "lock", "spawn"])
@@ -826,7 +844,7 @@ def test_unshare_bridge_keeps_paths_and_tool(
     }
 
 
-@pytest.mark.parametrize("backend", ["docker", "podman"])
+@pytest.mark.parametrize("backend", ["docker", "podman", "edera", "sbx"])
 def test_driver_explicit_container_backend(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: str
 ) -> None:

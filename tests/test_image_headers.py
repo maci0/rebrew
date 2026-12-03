@@ -38,10 +38,15 @@ def runtime(monkeypatch):
 
     def run(args, **kwargs):
         calls.append(args)
-        data = state["id"].encode() if args[1:3] == ["image", "inspect"] else state["archive"]
-        return subprocess.CompletedProcess(args, 0, stdout=data, stderr=b"")
+        if args[1:3] == ["image", "inspect"]:
+            data = state["id"]
+            if "{{index .RepoDigests 0}}" in args:
+                data = f"rebrew/msvc@{data}"
+            return subprocess.CompletedProcess(args, 0, stdout=data, stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=state["archive"], stderr=b"")
 
     monkeypatch.setattr("rebrew.compiler.image_headers.run_process_group", run)
+    monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", run)
     return state, calls
 
 
@@ -54,6 +59,31 @@ def test_image_headers_are_fresh_and_extracted_from_immutable_id(runtime):
         assert IMAGE in command and "--pull=never" in command and "--network=none" in command
         assert images.normalize(str(root / "inner.h")).endswith("/Include/inner.h")
     assert not root.exists()
+
+
+def test_explicit_sbx_extraction_uses_a_manifest_digest(runtime, monkeypatch) -> None:
+    _, calls = runtime
+    monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "docker")
+    with ImageHeaders(runtime="sbx") as images:
+        assert (images.get("msvc-6.0-sp5-pp") / "inner.h").is_file()
+    inspect, run, verify = calls
+    assert inspect == verify
+    assert inspect[:3] == ["nerdctl", "image", "inspect"]
+    assert "{{index .RepoDigests 0}}" in inspect
+    assert run[:2] == ["nerdctl", "run"]
+    assert {IMAGE, "--runtime=io.containerd.nerdbox.v1", "--pull=never"} <= set(run)
+
+
+def test_shared_profile_keeps_images_from_each_backend(runtime, monkeypatch) -> None:
+    _, calls = runtime
+    monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "docker")
+    profile = "msvc-6.0-sp5-pp"
+    with ImageHeaders() as images:
+        docker_root = images.get(profile, runtime="docker")
+        sbx_root = images.get(profile, runtime="sbx")
+        assert docker_root != sbx_root
+        assert images.image_ids() == {f"{profile}@docker": IMAGE, f"{profile}@sbx": IMAGE}
+    assert [cmd[0] for cmd in calls if cmd[1] == "run"] == ["docker", "nerdctl"]
 
 
 def test_changed_extraction_and_image_identity_are_rejected(runtime):
@@ -333,16 +363,18 @@ class TestContractImageHeaders:
         assert (cfg.reversed_dir / "owner.c").read_bytes() == before
 
     @pytest.mark.parametrize("command", ["contracts", "reconcile"])
-    def test_cli_flag_is_forwarded(self, tmp_path, runtime, command):
+    def test_cli_flag_is_forwarded(self, tmp_path, runtime, command, monkeypatch):
         from unittest.mock import patch
 
         from typer.testing import CliRunner
 
         from rebrew.c_syntax.types_cli import app
 
-        state, _ = runtime
+        state, calls = runtime
         state["archive"] = archive({"sdk.h": b"int sdk_value;\n"})
         cfg = self.project(tmp_path)
+        cfg.execution_backend = "sbx"
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "docker")
         args = (
             ["contracts", "--name", "queue"]
             if command == "contracts"
@@ -363,6 +395,7 @@ class TestContractImageHeaders:
         # contracts still reports the deliberately incompatible old return type.
         assert result.exit_code == (1 if command == "contracts" else 0), result.output
         assert "image://" in result.output
+        assert {cmd[0] for cmd in calls} == {"nerdctl"}
 
     def test_preview_and_apply_in_separate_processes(self, tmp_path):
         import json
@@ -380,10 +413,13 @@ from rebrew.source.contracts import reconcile_contract
 import subprocess
 root = Path(sys.argv[1])
 def run(args, **kwargs):
-    data = IMAGE.encode() if args[1:3] == ["image", "inspect"] else archive({"sdk.h": b"int sdk_value;\\n"})
+    data = IMAGE if args[1:3] == ["image", "inspect"] else archive({"sdk.h": b"int sdk_value;\\n"})
     return subprocess.CompletedProcess(args, 0, stdout=data, stderr=b"")
 cfg = ProjectConfig(root=root, reversed_dir=root / "src", module="GAME")
-with patch("rebrew.compiler.image_headers.run_process_group", run):
+with (
+    patch("rebrew.compiler.image_headers.run_process_group", run),
+    patch("rebrew.compiler.toolchain.run_process_group", run),
+):
     report = reconcile_contract([cfg], "queue", Path("src/api.h"), "int queue(int value)",
                                dry_run=len(sys.argv) == 2, use_image_headers=True,
                                expected_digest=sys.argv[2] if len(sys.argv) > 2 else None)
@@ -424,11 +460,12 @@ def test_image_runtime_failures_are_rejected(monkeypatch, failed):
         return subprocess.CompletedProcess(
             args,
             1 if inspect == (failed == "inspect") else 0,
-            stdout=IMAGE.encode() if inspect else b"",
-            stderr=b"failed",
+            stdout=IMAGE if inspect else b"",
+            stderr="failed" if inspect else b"failed",
         )
 
     monkeypatch.setattr("rebrew.compiler.image_headers.run_process_group", run)
+    monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", run)
     with ImageHeaders() as images, pytest.raises(ValueError, match="cannot inspect|cannot extract"):
         images.get("msvc-6.0-sp5-pp")
 
@@ -441,7 +478,7 @@ def test_image_headers_use_real_process_runner(
 
     header_archive = archive({"api.h": b"int sdk;\n"})
 
-    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
         stage = "inspect" if args[1:3] == ["image", "inspect"] else "extract"
         data = IMAGE.encode() if stage == "inspect" else header_archive
         return run_process_group(
@@ -457,6 +494,7 @@ def test_image_headers_use_real_process_runner(
         )
 
     monkeypatch.setattr("rebrew.compiler.image_headers.run_process_group", run)
+    monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", run)
     with ImageHeaders() as images:
         if failure is None:
             root = images.get("msvc-6.0-sp5-pp")

@@ -91,6 +91,9 @@ from rebrew.errors import (
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.utils import (
     BYTES_PER_MIB,
+    COMPILER_EXECUTION_BACKENDS,
+    CONTAINERD_SHIMS,
+    EXECUTION_BACKEND_ERROR,
     load_tomllib,
 )
 lazy from rebrew.workspace import walk_up_to_root
@@ -955,9 +958,12 @@ def load_config(
     execution_backend = compiler.get("execution_backend", "")
     if "execution_backend" in compiler and (
         not isinstance(execution_backend, str)
-        or execution_backend not in ("docker", "podman", "unshare")
+        or execution_backend not in COMPILER_EXECUTION_BACKENDS
     ):
-        raise ConfigError("compiler.execution_backend must be docker, podman, or unshare")
+        raise ConfigError(EXECUTION_BACKEND_ERROR)
+    environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
+    if not execution_backend and environment_backend in CONTAINERD_SHIMS:
+        execution_backend = environment_backend
 
     sources = tgt
 
@@ -1088,8 +1094,10 @@ def load_config(
         recompile_raw = as_str(compiler.get("recompile_url"), "", "compiler.recompile_url").strip()
         recompile_label = "compiler.recompile_url"
     recompile_url_val = validate_http_url(recompile_raw, recompile_label) if recompile_raw else ""
-    if execution_backend == "unshare" and recompile_url_val:
-        raise ConfigError("compiler.execution_backend = unshare conflicts with remote recompile")
+    if execution_backend in ("unshare", *CONTAINERD_SHIMS) and recompile_url_val:
+        raise ConfigError(
+            f"compiler.execution_backend = {execution_backend} conflicts with remote recompile"
+        )
 
     # Every target, not just the active one: a bad module on a sibling
     # target would otherwise wait until ``--target`` switched to it, and

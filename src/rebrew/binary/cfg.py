@@ -59,7 +59,13 @@ from rebrew.config import (
     validate_target_name,
 )
 lazy from rebrew.config import find_root as _config_find_root
-lazy from rebrew.utils import atomic_write_text, parse_int_literal, preset_module_key
+lazy from rebrew.utils import (
+    COMPILER_EXECUTION_BACKENDS,
+    EXECUTION_BACKEND_ERROR,
+    atomic_write_text,
+    parse_int_literal,
+    preset_module_key,
+)
 
 #: Config key suffixes whose values must never be echoed to the terminal /
 #: JSON dumps (shell history and CI logs already see argv; do not double-expose).
@@ -1115,11 +1121,9 @@ def _set_value_locked(key: str, value: str, *, dry_run: bool, json_mode: bool) -
     if (
         final_key == "execution_backend"
         and "compiler" in parts
-        and parsed_value not in ("docker", "podman", "unshare")
+        and parsed_value not in COMPILER_EXECUTION_BACKENDS
     ):
-        error_exit(
-            "compiler.execution_backend must be docker, podman, or unshare", json_mode=json_mode
-        )
+        error_exit(EXECUTION_BACKEND_ERROR, json_mode=json_mode)
     if (key == "llm.model" or (final_key == "model" and "llm" in parts)) and parsed_value:
         try:
             from rebrew.config import validate_llm_model

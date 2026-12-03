@@ -149,6 +149,8 @@ class TestRegistry:
             "build_toolchain_registry",
             "cached_image_digest",
             "check_experimental_unshare",
+            "compiler_backend_identity",
+            "containerd_image_id",
             "docker_available",
             "docker_hardening_args",
             "get_toolchain",
@@ -168,6 +170,7 @@ class TestRegistry:
             "registry_snapshot",
             "require_toolchains_repo",
             "resolve_msvc_toolchain",
+            "run_compiler_container",
             "run_toolchain",
             "runtime_on_path",
             "swap_toolchain_image",
@@ -638,13 +641,15 @@ class TestRunToolchain:
         assert calls[0][image_at - 2 : image_at] == ["--entrypoint", "/usr/local/bin/dcc"]
         assert calls[0][image_at + 1 :] == ["hello.dpr"]
 
+    @pytest.mark.parametrize("oci_runtime", ["", "runc", "crun", "youki"])
     def test_image_id_pins_the_run_and_skips_tag_presence(
-        self, tmp_path: Path, monkeypatch
+        self, tmp_path: Path, monkeypatch, oci_runtime: str
     ) -> None:
         spec = ToolchainSpec(
             name="t", image="rebrew/t:latest", binary="cl", image_entrypoint="/usr/local/bin/cl"
         )
         calls = _monkey_docker(monkeypatch, image=False)
+        monkeypatch.setenv("REBREW_OCI_RUNTIME", oci_runtime)
         seen = {"n": 0}
 
         def _present(tag: str) -> bool:
@@ -659,6 +664,9 @@ class TestRunToolchain:
         assert seen["n"] == 0
         assert "--pull=never" in calls[0]
         assert "--network=none" in calls[0]
+        assert [arg for arg in calls[0] if arg.startswith("--runtime=")] == (
+            [f"--runtime={oci_runtime}"] if oci_runtime else []
+        )
         assert image_id in calls[0]
         assert spec.image not in calls[0]
 
@@ -668,6 +676,147 @@ class TestRunToolchain:
         with pytest.raises(ToolchainError, match="not a full sha256 digest") as ei:
             run_toolchain(spec, ["/c", "f.c"], workdir=tmp_path, image_id="sha256:abcd")
         assert ei.value.kind == "validation"
+
+    @pytest.mark.parametrize("oci_runtime", ["/tmp/runc", "--network=host", "runc --privileged"])
+    def test_oci_runtime_requires_a_frontend_name(
+        self, monkeypatch: pytest.MonkeyPatch, oci_runtime: str
+    ) -> None:
+        from rebrew.compiler.toolchain import docker_hardening_args
+        from rebrew.errors import ConfigError
+
+        monkeypatch.setenv("REBREW_OCI_RUNTIME", oci_runtime)
+        with pytest.raises(ConfigError, match="REBREW_OCI_RUNTIME"):
+            docker_hardening_args()
+
+    def test_vm_seccomp_preserves_32_bit_file_io_and_limits_sockets(self) -> None:
+        import json
+
+        from rebrew.compiler.toolchain import docker_hardening_args
+
+        prefix = "--security-opt=seccomp="
+        option = next(arg for arg in docker_hardening_args(backend="sbx") if arg.startswith(prefix))
+        profile = json.loads(Path(option.removeprefix(prefix)).read_text())
+        rules = {
+            name: rule
+            for rule in profile["syscalls"]
+            if rule["action"] == "SCMP_ACT_ALLOW"
+            for name in rule["names"]
+        }
+        assert profile["defaultAction"] == "SCMP_ACT_ERRNO"
+        assert {"_llseek", "_newselect", "read", "write"} <= rules.keys()
+        assert not {"socketcall", "io_uring_setup", "mount"} & rules.keys()
+        for name in ("socket", "socketpair"):
+            assert rules[name]["args"] == [{"index": 0, "value": 1, "op": "SCMP_CMP_EQ"}]
+
+    @pytest.mark.parametrize(
+        ("backend", "shim", "snapshotter"),
+        [
+            ("edera", "io.containerd.edera.v2", []),
+            ("sbx", "io.containerd.nerdbox.v1", ["--snapshotter=erofs"]),
+        ],
+    )
+    @pytest.mark.parametrize("configured", [True, False])
+    @pytest.mark.parametrize("has_image", [True, False])
+    def test_containerd_backend_runs_only_admitted_local_images(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        backend: str,
+        shim: str,
+        snapshotter: list[str],
+        configured: bool,
+        has_image: bool,
+    ) -> None:
+        import rebrew.compiler.toolchain as tc
+
+        spec = TOOLCHAINS["msvc-6.0"]
+        image_id = "sha256:" + "b" * 64
+        container_id = "c" * 64
+        commands: list[list[str]] = []
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "docker" if configured else backend)
+        monkeypatch.setenv("REBREW_OCI_RUNTIME", "runc")
+        monkeypatch.setattr(tc, "_toolchain_digest_cache", {})
+        monkeypatch.setattr(tc, "docker_available", lambda **kwargs: True)
+
+        def run(cmd: list[str], **kwargs: Any) -> _FakeProc:
+            commands.append(cmd)
+            if cmd[1] == "image":
+                return _FakeProc(0, f"rebrew/msvc@{image_id}\n" if has_image else "", "")
+            if cmd[1] == "run":
+                Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+            return _FakeProc(0, "", "")
+
+        monkeypatch.setattr(tc, "run_process_group", run)
+        options = {"execution_backend": backend} if configured else {}
+        if not has_image:
+            with pytest.raises(ToolchainError, match="no immutable local containerd image"):
+                run_toolchain(spec, [], workdir=tmp_path, **options)
+            assert len(commands) == 1
+        else:
+            result = run_toolchain(
+                spec, ["/c", "f.c"], workdir=tmp_path, capture_image=True, **options
+            )
+            assert result.backend == backend
+            assert result.image_id == image_id
+            cmd = commands[1]
+            assert cmd[:3] == ["nerdctl", "run", "--cidfile"]
+            assert {"--network=none", "--pull=never", f"--runtime={shim}", *snapshotter} <= set(cmd)
+            assert "--rm" not in cmd
+            profile_opt = next(arg for arg in cmd if arg.startswith("--security-opt=seccomp="))
+            assert Path(profile_opt.split("=", 2)[2]).is_file()
+            assert "--runtime=runc" not in cmd
+            assert cmd[-3:] == [image_id, "/c", "f.c"]
+            assert commands[2:] == [["nerdctl", "rm", "-f", container_id]]
+        assert commands[0] == [
+            "nerdctl",
+            "image",
+            "inspect",
+            "--format",
+            "{{index .RepoDigests 0}}",
+            spec.image,
+        ]
+
+    @pytest.mark.parametrize("task_state", [None, "created 0", "exited 1"])
+    def test_nerdctl_distinguishes_compiler_exit_from_runtime_failure(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_state: str | None
+    ) -> None:
+        import rebrew.compiler.toolchain as tc
+
+        container_id = "c" * 64
+        calls: list[list[str]] = []
+        monkeypatch.setattr(tc, "docker_available", lambda **kwargs: True)
+
+        def run(cmd: list[str], **kwargs: Any) -> _FakeProc:
+            calls.append(cmd)
+            if cmd[1] == "run":
+                if task_state is not None:
+                    Path(cmd[cmd.index("--cidfile") + 1]).write_text(container_id)
+                return _FakeProc(1, "", "compiler or shim diagnostic")
+            return _FakeProc(0, task_state or "", "")
+
+        monkeypatch.setattr(tc, "run_process_group", run)
+        spec = TOOLCHAINS["msvc-6.0"]
+        if task_state == "exited 1":
+            result = run_toolchain(
+                spec,
+                [],
+                workdir=tmp_path,
+                image_id="sha256:" + "a" * 64,
+                execution_backend="sbx",
+            )
+            assert result.returncode == 1
+        else:
+            with pytest.raises(ToolchainError, match=r"did not run the compiler \(exit 1\)"):
+                run_toolchain(
+                    spec,
+                    [],
+                    workdir=tmp_path,
+                    image_id="sha256:" + "a" * 64,
+                    execution_backend="sbx",
+                )
+        assert [cmd[1] for cmd in calls] == (
+            ["run"] if task_state is None else ["run", "container", "rm"]
+        )
 
     def test_wine_runtime_without_image_raises(self, tmp_path: Path, monkeypatch) -> None:
         """A wine-runtime spec without an image is not runnable — execution

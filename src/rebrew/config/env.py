@@ -562,7 +562,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
     Import the compiler and runtime helpers only when building the parser list.
     """
     from rebrew.compiler.toolchain_paths import TOOLCHAINS_DIR_ENV
-    from rebrew.utils import container_runtime
+    from rebrew.utils import container_oci_runtime, container_runtime
 
     def _wine_headless(raw: str) -> None:
         parse_env_bool("REBREW_WINE_HEADLESS", raw, default=True)
@@ -600,6 +600,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (ALLOW_PRIVATE_DOWNLOAD_ENV, _allow_private_download),
         (OTLP_ENDPOINT_ENV, _otlp_endpoint),
         ("REBREW_CONTAINER_RUNTIME", container_runtime),
+        ("REBREW_OCI_RUNTIME", container_oci_runtime),
         (DECOMPME_API_ENV, _decompme_api),
         (REBREW_FLIRT_SIGS_DIR_ENV, partial(check_env_dir, REBREW_FLIRT_SIGS_DIR_ENV)),
         (KUNA_SPECS_ENV, partial(check_env_dir, KUNA_SPECS_ENV)),
