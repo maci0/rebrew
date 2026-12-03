@@ -72,9 +72,13 @@ def _sub_outside_literals(
     return "".join(out)
 
 
-#: Leading ``*``/``&`` on function-returning decls that break declarations
-#: (``* FUN_00401000(...)`` at statement level is a Ghidra cast idiom).
-_LEADING_STAR_RE = re.compile(r"^(\s*)\*(?=\s*[A-Za-z_])", re.MULTILINE)
+#: A leading ``*`` before a call statement or a function declarator ending its
+#: line (``* FUN_00401000(...);``, a Ghidra cast idiom).  Only that form: a line
+#: that starts with a dereference (``*param_1 = 0;``, ``*f(x) = 1;``) or a
+#: comment line (`` * text``) keeps its star.
+_LEADING_STAR_RE = re.compile(
+    r"^([ \t]*)\*(?=[ \t]*[A-Za-z_]\w*[ \t]*\([^\n]*\)[ \t]*[;{][ \t]*$)", re.MULTILINE
+)
 
 
 def sanitize_tokens(source: str) -> tuple[str, list[str]]:
@@ -85,7 +89,8 @@ def sanitize_tokens(source: str) -> tuple[str, list[str]]:
     the source needed no repairs).  Never raises; degenerate input is
     returned unchanged.
 
-    Every pass skips literal and macro spans: a decompilation carrying the
+    The token passes skip literal and macro spans (the leading-star pass
+    rewrites only whole lines of the form :data:`_LEADING_STAR_RE` names): a decompilation carrying the
     literal ``"undefined4"`` (a field name it prints, a string the program
     compares against) must keep those bytes, and a char literal holding a
     pseudo-type word would otherwise change what the program does.

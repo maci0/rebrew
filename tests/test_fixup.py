@@ -152,6 +152,28 @@ class TestFixupCli:
         assert p.read_text(encoding="utf-8") == expected
         assert cli_payload(second)["changed"] is False
 
+    def test_keeps_a_leading_dereference(self, tmp_path: Path) -> None:
+        """Only Ghidra's ``* NAME(...);`` idiom loses its star: a statement that starts with
+        a dereference keeps it, and so does a comment line (D-engines10-1805)."""
+        src = (
+            "/*\n"
+            " * Stores the count.\n"
+            " */\n"
+            "void FUN_00401000(int *param_1, int **pp)\n"
+            "{\n"
+            "  *param_1 = 0;\n"
+            "  **pp = 1;\n"
+            "  *FUN_00401020(param_1) = 2;\n"
+            "  * FUN_00401010(param_1);\n"
+            "}\n"
+        )
+        p = self._write(tmp_path, src)
+        result = CliRunner().invoke(app, ["--output", str(p), str(p)])
+        assert result.exit_code == 0, result.output
+        assert p.read_text(encoding="utf-8") == src.replace(
+            "  * FUN_00401010(param_1);", "   FUN_00401010(param_1);"
+        )
+
     def test_dry_run_prints_source(self, tmp_path: Path) -> None:
         p = self._write(tmp_path, "undefined4 x;\n")
         result = CliRunner().invoke(app, ["--dry-run", str(p)])
