@@ -29,7 +29,7 @@ Usage:
     rebrew source inline-strings                    # inline + define
     rebrew source inline-strings --inline-only      # only the use-site rewrite
     rebrew source inline-strings --named            # same-file named arrays
-    rebrew source inline-strings --files a.c --files b.c
+    rebrew source inline-strings --files src/a.c --files src/b.c
 """
 
 from __future__ import annotations
@@ -1070,8 +1070,14 @@ def main(
         scanned = sorted(src_dir.rglob("*.c"))
     targets = scanned
     if files:
-        wanted = {p.name for p in files}
-        targets = [f for f in targets if f.name in wanted]
+        # By path, as --raw-addresses selects: a base name also matches the
+        # same file name in another directory of the target or shared tree.
+        wanted = {p.resolve() for p in files}
+        targets = [f for f in targets if f.resolve() in wanted]
+        unmatched = wanted - {f.resolve() for f in targets}
+        if unmatched:
+            names = ", ".join(sorted(str(p) for p in unmatched))
+            error_exit(f"--files names no scanned source: {names}", json_mode=json_output)
     if not targets:
         error_exit(f"no .c sources found under {src_dir}", json_mode=json_output)
 

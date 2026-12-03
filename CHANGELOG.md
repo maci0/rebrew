@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew source inline-strings --files` selects sources by path, as
+  `--raw-addresses` does, and refuses a path that names no scanned source.
+  It matched base names, so `--files src/a.c` also rewrote every other `a.c`
+  in the target or shared tree.
+
 - The coverage dashboard's `/api/targets` and `/api/health` read targets and
   failures from one project view, as the other routes do. A rebuild between
   their separate reads could list a target as both readable and failed.

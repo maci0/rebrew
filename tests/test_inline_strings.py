@@ -565,12 +565,38 @@ class TestNamedMode:
         (src / "b.c").write_text(
             "extern char s_shared[];\nint g(void) { return s_shared[0]; }\n", encoding="utf-8"
         )
-        payload = self._run("--files", "a.c")
+        payload = self._run("--files", "src/a.c")
         assert payload["named"] == 0
         files = payload["files"]
         assert isinstance(files, list)
         assert files[0]["skipped"] == {"s_shared": f"used from {src / 'b.c'}"}
         assert a.read_text(encoding="utf-8") == a_text
+
+    def test_files_selects_by_path_not_base_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        src = self._project(tmp_path, monkeypatch)
+        (src / "a.c").write_text(
+            'char s_x[] = "x";\nint f(void) { return s_x[0]; }\n', encoding="utf-8"
+        )
+        other = 'char s_y[] = "y";\nint g(void) { return s_y[0]; }\n'
+        (src / "sub").mkdir()
+        (src / "sub" / "a.c").write_text(other, encoding="utf-8")
+        payload = self._run("--files", "src/a.c")
+        assert payload["named"] == 1
+        assert (src / "a.c").read_text(encoding="utf-8") == 'int f(void) { return "x"[0]; }\n'
+        assert (src / "sub" / "a.c").read_text(encoding="utf-8") == other
+
+    def test_files_naming_no_scanned_source_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.source.inline_strings import app
+
+        src = self._project(tmp_path, monkeypatch)
+        (src / "a.c").write_text('char s_x[] = "x";\n', encoding="utf-8")
+        result = CliRunner().invoke(app, ["--named", "--json", "--files", "a.c"])
+        assert result.exit_code != 0
+        assert "a.c" in cli_payload(result)["error"]
 
     def test_definition_used_only_elsewhere_names_the_user(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
