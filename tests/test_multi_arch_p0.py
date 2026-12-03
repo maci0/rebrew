@@ -445,6 +445,23 @@ class TestRelocTables:
         )
         assert matched is matches
 
+    def test_mips_16_bit_fixup_is_no_whole_word_binding(self) -> None:
+        """No gp or GOT model binds the immediate, so the evidence claims no conflict."""
+        from rebrew.compare.coff_reloc import (
+            CoffRelocRecord,
+            binding_summary,
+            relocation_binding_evidence,
+            smart_reloc_compare,
+        )
+
+        candidate, target = (0x8F820000).to_bytes(4, "big"), (0x8F827FF0).to_bytes(4, "big")
+        relocs = [CoffRelocRecord(0, 7, "gvar", "elf-mips")]  # R_MIPS_GPREL16
+        names = {"gvar": 0x80001000}
+        assert smart_reloc_compare(candidate, target, relocs, name_to_va=names)[0]
+        evidence = relocation_binding_evidence(candidate, target, relocs, names)
+        assert [(row["kind"], row["status"]) for row in evidence] == [("mips_imm16", "UNSUPPORTED")]
+        assert binding_summary(evidence) == ""
+
 
 class TestNonX86Gates:
     def test_discover_non_x86_minimal_sweep(

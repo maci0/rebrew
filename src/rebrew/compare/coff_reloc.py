@@ -889,7 +889,9 @@ def relocation_binding_evidence(
         records = [
             (
                 rec.offset,
-                _MIPS_LINKED_KINDS.get(rec.type, "abs32")
+                _MIPS_LINKED_KINDS.get(
+                    rec.type, "mips_imm16" if rec.type in _MIPS_IMM16_TYPES else "abs32"
+                )
                 if rec.format in _MIPS_ELF_FORMATS
                 else (
                     table.get(rec.type, "unsupported")

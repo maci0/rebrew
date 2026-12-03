@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- A MIPS GPREL16, GOT16, CALL16 or other 16-bit fixup the comparison accepts
+  is no longer reported as a conflicting whole-word binding: its
+  `relocation_bindings` row has kind `mips_imm16` and status `UNSUPPORTED`,
+  the verdict message no longer counts a known binding conflict, and
+  `--fix-sizes` with `check_known_bindings` no longer refuses on it.
+
 - `rebrew build calibrate-bss` in a build tree with several CMake targets
   relinks the one whose `/out:` is `--target` (else the default target) and
   refuses when none or several match; it relinked the first target by name.
