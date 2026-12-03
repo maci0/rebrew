@@ -12,6 +12,14 @@
 
 ### Fixed
 
+- `rebrew build cmake-flags` writes a file's per-function toolchain pin into
+  its `COMPILE_FLAGS` as `/REBREW_TOOLCHAIN:<name>`, the pseudo-flag
+  `rebrew build driver` selects the compiler from and `rebrew test` reads
+  back, and reports functions of one file pinned to different compilers as a
+  problem. It dropped the pin with a note saying the build could not honour
+  it, so the build used the project compiler while `rebrew test` scored the
+  pinned one.
+
 - `rebrew toolchain smoke` kills its named compile container when the run
   times out or is interrupted, as compiles do. Killing the docker CLI's
   process group left the container running under the daemon.

@@ -139,19 +139,11 @@ def collect(
             tc, flags = resolve_compile_overrides_cached(
                 cfg, src.parent, entry.toolchain or None, entry.cflags or None, entry.module
             )
-            # A per-function `toolchain` pin is honoured by `rebrew test`/`verify`
-            # (they invoke the compiler directly) but NOT by the CMake build, whose
-            # compiler is fixed by the toolchain file.  Dropping the pin would let
-            # `rebrew test` score one compiler while the deliverable links
-            # another's bytes, so surface it instead of discarding it.
+            # A per-function `toolchain` pin rides in COMPILE_FLAGS as the
+            # pseudo-flag `rebrew build driver` selects the compiler from (and
+            # `rebrew test` reads back from the build tree).
             if tc:
-                notes.append(
-                    f"{src.relative_to(cfg.root)}: "
-                    f"{entry.symbol or f'0x{entry.va:08x}'} resolves toolchain "
-                    f"'{tc}', but the CMake build's compiler is fixed by the "
-                    f"toolchain file -- the pin affects `rebrew test`/`verify` "
-                    f"only, never the linked bytes."
-                )
+                flags = f"/REBREW_TOOLCHAIN:{tc} {flags}".strip()
             seen.append((entry.symbol or f"0x{entry.va:08x}", flags))
         distinct = {codegen_cflags_key(f) for _, f in seen}
         if len(distinct) > 1:

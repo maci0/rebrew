@@ -451,19 +451,14 @@ def test_cli_conflicting_flags_exit_error_with_json(
     assert cli_payload(dry)["problems"]
 
 
-def test_toolchain_pin_is_reported_because_the_build_cannot_honour_it(
-    tmp_path: Path,
-) -> None:
-    """A per-function toolchain changes `rebrew test`, never the linked bytes.
+def test_toolchain_pin_reaches_the_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A per-function toolchain is written as the pseudo-flag the build driver honours.
 
-    Regression: `collect` resolved the effective toolchain and threw it away
-    (`_tc, flags = resolve_compile_overrides(...)`), emitting only flags.  The
-    CMake build's compiler is fixed by the toolchain file, so a pin let the
-    metadata claim one compiler while the deliverable was built by another —
-    the same divergence class this module's docstring describes for CFLAGS,
-    and the reason a service-pack sweep could not be acted on.
+    `rebrew build driver` selects the compiler per file from
+    `/REBREW_TOOLCHAIN:<name>` in COMPILE_FLAGS, and `rebrew test` reads that
+    pin back from the build tree, so the linked bytes and the score agree.
     """
-    cfg = _project(
+    _project(
         tmp_path,
         'format = 3\n["SERVER.0x10001000"]\ntoolchain = "msvc-6.0"\n',
         {
@@ -473,11 +468,34 @@ def test_toolchain_pin_is_reported_because_the_build_cannot_honour_it(
             )
         },
     )
-    _files, problems, notes = collect(cfg, "SERVER")
-    assert problems == []
-    joined = " ".join(notes)
-    assert "msvc-6.0" in joined, notes
-    assert "never the linked bytes" in joined, notes
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "flags.cmake"
+    result = CliRunner().invoke(app, ["-o", str(out), "--json"])
+    assert result.exit_code == 0, result.output
+    assert cli_payload(result)["notes"] == []
+    assert 'COMPILE_FLAGS "/REBREW_TOOLCHAIN:msvc-6.0 ' in out.read_text(encoding="utf-8")
+
+
+def test_two_toolchain_pins_in_one_file_are_a_problem(tmp_path: Path) -> None:
+    """One file is one compile: functions pinned to different compilers cannot share it."""
+    cfg = _project(
+        tmp_path,
+        'format = 3\n["SERVER.0x10001000"]\ntoolchain = "msvc-6.0"\n'
+        '["SERVER.0x10001010"]\ntoolchain = "msvc-4.2"\n',
+        {
+            "a.c": SourceFixture(
+                "/* ADDRESS: SERVER 0x10001000 */\nint a(void) { return 0; }\n"
+                "/* ADDRESS: SERVER 0x10001010 */\nint b(void) { return 0; }\n",
+                {
+                    "SERVER.0x10001000": {"kind": "FUNCTION"},
+                    "SERVER.0x10001010": {"kind": "FUNCTION"},
+                },
+            )
+        },
+    )
+    _files, problems, _notes = collect(cfg, "SERVER")
+    assert len(problems) == 1
+    assert "msvc-4.2" in problems[0] and "msvc-6.0" in problems[0]
 
 
 def test_sources_file_unannotated_appears_in_json(
