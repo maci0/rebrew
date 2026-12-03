@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- `rebrew diagnose config` applies the CMake per-file pin (`/REBREW_TOOLCHAIN:`
+  and `COMPILE_FLAGS` in the build tree) where the metadata names no
+  toolchain or flags, as `rebrew test` does, and shows it as a `cmake` step.
+  It reported the project default for exactly the files the build pins.
+
 - `rebrew binary score` counts reference bytes a shorter build lacks as
   unmatched, in every section, `informative` and whole-file figure. It
   divided by the bytes both images held, so a build whose `.text` stopped

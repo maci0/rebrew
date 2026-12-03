@@ -220,3 +220,19 @@ class TestWarningsHelper:
         ]
         warnings = _warnings_for(steps, None)
         assert any("unknown toolchain 'msvc9'" in w for w in warnings)
+
+
+def test_cmake_pin_is_the_effective_compile_when_metadata_is_silent(tmp_path: Path) -> None:
+    """`rebrew test` compiles a CMake-pinned file with the pin; the trace says so."""
+    from test_build_check import BUILD_MAKE, _tree
+
+    build = _tree(tmp_path, BUILD_MAKE)
+    src = tmp_path / "src" / "a" / "one.c"
+    write_source(src, _FN, encoding="utf-8")
+    fn = diagnose_source(_cfg(tmp_path, build_dir=build), src)["functions"][0]
+    # per_file_pin joins a token set, so the flag order varies between processes.
+    step = fn["steps"][-1]
+    assert (step["source"], step["toolchain"]) == ("cmake", "msvc-6.0-sp5-pp")
+    assert fn["effective"]["toolchain"] == "msvc-6.0-sp5-pp"
+    for flags in (step["cflags"], fn["effective"]["cflags"]):
+        assert sorted(flags.split()) == ["/Gd", "/O2"]

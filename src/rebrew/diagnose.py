@@ -108,47 +108,49 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     Walks every function annotation in *source* (metadata merged), resolves
     each through the shared fallback chain, and validates the declarations.
     A file with no annotations still reports the project-default chain."""
+    from rebrew.buildsys.check import per_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
 
     annos = read_source_bindings(
         source, metadata_dir=cfg.metadata_dir, project_root=getattr(cfg, "root", None)
     )
-    functions: list[dict[str, Any]] = []
-    for anno in annos:
+    # The CMake per-file pin, as `rebrew test` reads it (`verify/test.py`
+    # `_cmake_pin_for`): it fills in what the metadata leaves unset.
+    pin_toolchain, pin_cflags = per_file_pin(Path(source), Path(getattr(cfg, "build_dir", "build")))
+
+    def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
         toolchain, cflags, steps = resolve_overrides_steps(
-            cfg,
-            source.parent,
-            getattr(anno, "toolchain", "") or None,
-            getattr(anno, "cflags", "") or None,
+            cfg, source.parent, fn_toolchain or None, fn_cflags or None, module
+        )
+        if pin_toolchain or pin_cflags:
+            steps = [
+                *steps,
+                {"source": "cmake", "toolchain": pin_toolchain or "", "cflags": pin_cflags},
+            ]
+            if pin_cflags and not fn_cflags:
+                cflags = pin_cflags
+            if pin_toolchain and not toolchain:
+                toolchain = pin_toolchain
+        return {
+            "va": va,
+            "module": module,
+            "steps": steps,
+            "effective": {
+                "toolchain": toolchain or getattr(cfg, "compiler_profile", ""),
+                "cflags": cflags,
+            },
+            "warnings": _warnings_for(steps, toolchain),
+        }
+
+    functions = [
+        resolved(
+            getattr(anno, "va", None),
             getattr(anno, "module", ""),
+            getattr(anno, "toolchain", "") or "",
+            getattr(anno, "cflags", "") or "",
         )
-        effective_toolchain = toolchain or getattr(cfg, "compiler_profile", "")
-        functions.append(
-            {
-                "va": getattr(anno, "va", None),
-                "module": getattr(anno, "module", ""),
-                "steps": steps,
-                "effective": {
-                    "toolchain": effective_toolchain,
-                    "cflags": cflags,
-                },
-                "warnings": _warnings_for(steps, toolchain),
-            }
-        )
-    if not functions:
-        toolchain, cflags, steps = resolve_overrides_steps(cfg, source.parent, None, None, "")
-        functions.append(
-            {
-                "va": None,
-                "module": "",
-                "steps": steps,
-                "effective": {
-                    "toolchain": toolchain or getattr(cfg, "compiler_profile", ""),
-                    "cflags": cflags,
-                },
-                "warnings": _warnings_for(steps, toolchain),
-            }
-        )
+        for anno in annos
+    ] or [resolved(None, "", "", "")]
     return {"source": str(source), "functions": functions}
 
 
@@ -176,6 +178,13 @@ def _print_trace(entry: dict[str, Any]) -> None:
                     )
                 else:
                     console.print("    library:            (no rebrew-libraries.toml found)")
+            elif step["source"] == "cmake":
+                console.print(
+                    "    CMake per-file pin: "
+                    f"toolchain={untrusted_ident(step['toolchain'] or '(none)')}  "
+                    f"cflags={untrusted_ident(step['cflags'] or '(none)')}  "
+                    "(used where the metadata names none)"
+                )
             else:  # project
                 mod_preset = (
                     f"  module preset={step['module_preset']!r}" if step["module_preset"] else ""
