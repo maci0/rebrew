@@ -12,6 +12,11 @@
 
 ### Fixed
 
+- Bare `rebrew lint` in a project whose `rebrew-project.toml` fails to load
+  exits 2 naming the error, as it does with no project. It warned and then
+  linted every C file below the working directory, `.venv` and `build/`
+  included, reporting their findings as the project's.
+
 - `rebrew cfg set` refuses a key that holds a table (or an array of tables).
   `cfg set compiler msvc-6.0` replaced `[compiler]` and everything under it
   with one string, after which every `cfg` command refused the project.

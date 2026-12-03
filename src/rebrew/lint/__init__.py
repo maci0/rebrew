@@ -240,14 +240,15 @@ def main(
     # such fallback — see the `reversed_dir` branch below.
     cfg = None
     no_config = False
+    config_error = ""
     try:
         cfg = load_config(target=target)
     except FileNotFoundError:
         no_config = True
     except (KeyError, ValueError) as exc:
+        config_error = untrusted_ident(exc)
         console.print(
-            f"[yellow]warning:[/yellow] config error ({untrusted_ident(exc)}); "
-            "config-aware rules disabled"
+            f"[yellow]warning:[/yellow] config error ({config_error}); config-aware rules disabled"
         )
 
     reversed_dir = cfg.reversed_dir if cfg else None
@@ -277,7 +278,14 @@ def main(
             json_mode=json_output,
         )
     else:
-        c_files = sorted({p for ext in exts for p in Path.cwd().rglob(f"*{ext}")})
+        # The project failed to load: the same guess as above would lint
+        # vendored trees as the project's.
+        error_exit(
+            f"rebrew-project.toml failed to load ({config_error}) and no files given. "
+            "Fix the project file, or pass the files to check explicitly "
+            "(rebrew lint path/to/file.c).",
+            json_mode=json_output,
+        )
 
     # Cross-file duplicate tracking: VAs (E013) and global names (W021).
     # seen_vas keys are (module, va) tuples — bare int would falsely flag

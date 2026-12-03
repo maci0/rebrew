@@ -497,6 +497,24 @@ class TestNoConfig:
         assert "rebrew-project.toml" in result.output
         assert "rebrew lint path/to/file.c" in result.output
 
+    def test_bare_lint_with_a_broken_config_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A project that fails to load must not fall back to every C file below the cwd."""
+        from typer.testing import CliRunner
+
+        from rebrew.lint import app
+
+        (tmp_path / "rebrew-project.toml").write_text("[project]\n", encoding="utf-8")
+        vendored = tmp_path / ".venv" / "lib"
+        vendored.mkdir(parents=True)
+        (vendored / "x.c").write_text("int f(void) { return 0; }\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, [])
+        assert result.exit_code == 2, result.output
+        assert "rebrew lint path/to/file.c" in result.output
+        assert "x.c" not in result.output
+
     def test_bare_lint_without_config_json_envelope(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
