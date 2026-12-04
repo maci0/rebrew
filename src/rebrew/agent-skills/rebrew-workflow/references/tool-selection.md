@@ -24,7 +24,13 @@ and user-overridden skills.
 | Data rows, canonical declarations and extents | `rebrew data list`, `rebrew data set`, `rebrew types bind`; read the data-analysis ownership reference before emitting storage |
 | Bare address operands or missing fixups | `rebrew source symbolize --dry-run`, `rebrew binary relocs --json` |
 | Review new external symbol uses and raw string casts | `rebrew source check-symbol-rewrites`, `rebrew source inline-strings --raw-addresses` |
-| Review redundant casts across editions | `rebrew source drop-dead-casts FILE --dry-run --json`, then verify with the configured compilers |
+| Review redundant casts across editions | `rebrew source drop-dead-casts FILE --dry-run --verify --json`. Keep `--verify` on apply to require unchanged native measurements |
+| Find repeated declarations that match a header | `rebrew types contracts --all-targets --json`, then review `header_duplicates` and include order |
+| Check new duplicate declarations and raw address casts | `rebrew source check-readability --base HEAD --json`, then review findings and unavailable evidence |
+| Simplify plain typed C expressions | `rebrew source simplify FILE --dry-run --json`; apply its digest with native verification |
+| Substitute an integer literal with a reviewed name | `rebrew source simplify FILE --constant LINE:COLUMN=NAME --dry-run --json` |
+| Review fixed-array bounds or local copies | `rebrew source simplify FILE --array-bound LINE:COLUMN=ARRAY --dry-run --json` or `rebrew source simplify FILE --copies --json` |
+| Review Clang-Tidy YAML or a Coccinelle patch | `rebrew source review-fixes PROPOSAL --dry-run --json`; applying requires native verification |
 | Review the allocation behind a data operand | `rebrew data resolve ADDRESS --width N --json` |
 | Find related functions independently of link order | `rebrew source import-related --from TARGET --pair-evidence --global-search` |
 | Bind reviewed replacement definitions in one edition | `rebrew source binding rebind-batch PLAN --reason EVIDENCE --dry-run` |

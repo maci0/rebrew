@@ -67,6 +67,7 @@ lazy from rebrew.compare.coff_reloc import (
     build_iat_region,
     build_name_to_va,
     known_bindings_match,
+    object_relocation_digest,
     refresh_binding_evidence,
     relocation_binding_evidence,
     smart_reloc_compare,
@@ -371,6 +372,9 @@ def main(
             "EXACT: both listings, their alignment rows and operand spans (single function only)"
         ),
     ),
+    object_evidence: bool = typer.Option(
+        False, "--object-evidence", help="Include compiled function and relocation digests in JSON"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
     all_targets: bool = AllTargetsOption,
@@ -420,6 +424,7 @@ def main(
         instructions: Add the ``instructions`` comparison
             (:func:`rebrew.compare.instruction_diff.instruction_diff`) to the JSON
             result; needs --json and one function.
+        object_evidence: Include function and relocation digests for a source-file run.
         json_output: Emit machine-readable JSON responses.
         target: Optional target profile name from ``rebrew-project.toml``.
         all_targets: Repeat the run across every configured target; refused with
@@ -433,6 +438,11 @@ def main(
     instructions = option_default(instructions, False)
     if instructions and not option_default(json_output, False):
         error_exit("--instructions requires --json", json_mode=False, code=EXIT_ERROR)
+    object_evidence = option_default(object_evidence, False)
+    if object_evidence and (
+        not option_default(json_output, False) or option_default(all_sources, False)
+    ):
+        error_exit("--object-evidence requires --json and a source file", json_mode=json_output)
     all_targets = option_default(all_targets, False)
     source_targets = option_default(source_targets, False)
     compile_timeout = option_default(compile_timeout, None)
@@ -519,6 +529,7 @@ def main(
             watch=False,
             context=context,
             instructions=instructions,
+            object_evidence=object_evidence,
             json_output=json_output,
             target=n,
             all_targets=False,
@@ -713,6 +724,7 @@ def main(
                 no_promote=no_promote,
                 dry_run=dry_run,
                 json_output=json_output,
+                object_evidence=object_evidence,
                 fix_sizes=fix_sizes,
                 toolchain=toolchain,
                 context=compile_context,
@@ -736,6 +748,7 @@ def main(
         no_promote=no_promote,
         json_output=json_output,
         instructions=instructions,
+        object_evidence=object_evidence,
         status_skip_reason=_status_skip_reason,
         lint_annos=lint_annos,
         name_to_va=name_to_va,
@@ -762,6 +775,7 @@ def build_result_dict_from_compare(
     target_bytes: bytes,
     *,
     include_mismatches: bool = True,
+    include_object_evidence: bool = False,
 ) -> dict[str, Any]:
     """Build JSON from a :class:`CompareResult` (canonical status source).
 
@@ -794,6 +808,16 @@ def build_result_dict_from_compare(
         result.update(cmp.alignment)
     if cmp.relocation_bindings is not None:
         result["relocation_bindings"] = cmp.relocation_bindings
+    if include_object_evidence and cmp.obj_bytes is not None:
+        full = cmp.full_obj_bytes if cmp.full_obj_bytes is not None else cmp.obj_bytes
+        result["object_evidence"] = {
+            "sha256": hashlib.sha256(full).hexdigest(),
+            "relocation_sha256": cmp.object_relocation_sha256,
+            "relocation_offsets": sorted(relocs),
+            "invalid_relocation_offsets": sorted(cmp.inv_reloc_offsets or []),
+            "relocation_symbols": sorted(cmp.reloc_symbols.items()),
+            "self_relocations": sorted(cmp.self_relocations.items()),
+        }
     return result
 
 
@@ -1431,6 +1455,7 @@ def _run_test_impl(
     no_promote: bool = False,
     json_output: bool = False,
     instructions: bool = False,
+    object_evidence: bool = False,
     status_skip_reason: str = "",
     lint_annos: list[SourceBinding],
     name_to_va: dict[str, int],
@@ -1744,6 +1769,7 @@ def _run_test_impl(
         # reads only status/status_skip_reason out of this dict, so building
         # a dict and two f-strings per differing byte there is pure waste.
         include_mismatches=json_output,
+        include_object_evidence=object_evidence,
     )
     if instructions:
         from rebrew.compare.instruction_diff import record_instructions
@@ -2022,6 +2048,7 @@ def _test_multi(
     no_promote: bool = False,
     dry_run: bool = False,
     json_output: bool = False,
+    object_evidence: bool = False,
     fix_sizes: bool = False,
     toolchain: str | None = None,
     context: CompileContext | None = None,
@@ -2382,6 +2409,8 @@ def _test_multi(
                 full_target_size=orig_tgt_len if size_mismatch else None,
             )
             cmp.context_hash = context.sha256 if context is not None else None
+            cmp.reloc_symbols = dict(reloc_dict or {})
+            cmp.object_relocation_sha256 = object_relocation_digest(full_relocs)
             if getattr(cfg, "check_known_bindings", False) or getattr(cfg, "arch", "") in {
                 "mips32",
                 "mips64",
@@ -2451,6 +2480,7 @@ def _test_multi(
                     ann.size,
                     cmp,
                     target_bytes,
+                    include_object_evidence=object_evidence,
                 )
                 if fixed_size:
                     # cmp.obj_bytes was truncated for the comparison — report

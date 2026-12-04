@@ -50,7 +50,7 @@ class DataRow:
     name: str
 
 
-def defined_data_rows(cfg: Any, link_symbols: set[str]) -> list[DataRow]:
+def defined_data_rows(cfg: Any, link_symbols: set[str], *, unique: bool = False) -> list[DataRow]:
     """Named data rows whose native symbol the link defines, sorted by VA.
 
     ``link_symbol`` wins over ``_`` + ``name``. Layout spans and import slots
@@ -66,6 +66,7 @@ def defined_data_rows(cfg: Any, link_symbols: set[str]) -> list[DataRow]:
             not name
             or not module_visible_to_target(module, cfg)
             or fields.get("storage_kind") in ("span", "import")
+            or (unique and (fields.get("storage_kind") == "alias" or not fields.get("size")))
         ):
             continue
         symbol = str(fields.get("link_symbol") or f"_{name}")
@@ -106,7 +107,9 @@ class SiteReport:
     unlinked: list[str]
 
 
-def missing_relocations(cfg: Any, source: Path, built: Path, link_map: Path) -> SiteReport:
+def missing_relocations(
+    cfg: Any, source: Path, built: Path, link_map: Path, *, unique: bool = False
+) -> SiteReport:
     """Reference-relocated operands the raw link lacks in *source*'s functions.
 
     A function counts when its row names *source* and the map places its
@@ -127,7 +130,9 @@ def missing_relocations(cfg: Any, source: Path, built: Path, link_map: Path) -> 
         for sym in symbols
         if sym.is_function and fold_ident(PureWindowsPath(sym.object).name) in objects
     }
-    rows = defined_data_rows(cfg, {sym.name for sym in symbols if not sym.is_function})
+    rows = defined_data_rows(
+        cfg, {sym.name for sym in symbols if not sym.is_function}, unique=unique
+    )
     row_starts = [row.va for row in rows]
 
     reference = load_binary(Path(cfg.target_binary))
@@ -138,6 +143,7 @@ def missing_relocations(cfg: Any, source: Path, built: Path, link_map: Path) -> 
     widths = dict(ref_spans)
 
     report = SiteReport({}, [], [])
+    claimed: set[tuple[str, int]] = set()
     annotations = read_source_bindings(
         source,
         target_name=target_module(cfg),
@@ -164,6 +170,12 @@ def missing_relocations(cfg: Any, source: Path, built: Path, link_map: Path) -> 
                 continue
             value = int.from_bytes(raw, "little")
             expression = symbolic_expression(value, rows, row_starts)
+            if unique:
+                key = function, value
+                if key in claimed or sum(row.va <= value < row.va + row.size for row in rows) != 1:
+                    report.targets.get(function, {}).pop(value, None)
+                    expression = None
+                claimed.add(key)
             if expression is None:
                 report.unresolved.append(
                     {"function": function, "site": f"0x{site:08x}", "value": f"0x{value:08x}"}

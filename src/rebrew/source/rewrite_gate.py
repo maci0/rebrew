@@ -1,0 +1,219 @@
+"""Verify and roll back a group of C source edits."""
+
+from __future__ import annotations
+
+lazy import hashlib
+lazy import json
+lazy import os
+lazy import subprocess
+lazy import sys
+lazy from collections.abc import Callable, Mapping
+lazy from difflib import unified_diff
+lazy from pathlib import Path
+lazy from typing import Any
+
+lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
+lazy from rebrew.utils import run_process_group, split_source_lines
+
+
+class RewriteRejected(ValueError):
+    """A failed verification whose published edits were rolled back."""
+
+    def __init__(self, message: str, paths: list[Path], root: Path) -> None:
+        super().__init__(
+            message
+            + ". Restored "
+            + ", ".join(path.relative_to(root.resolve()).as_posix() for path in paths)
+        )
+
+
+def reviewed_link_check(root: Path, path: Path | None, verify: bool) -> tuple[Path, str] | None:
+    """Resolve an explicitly selected project executable and pin its bytes."""
+    if path is None:
+        return None
+    if not verify:
+        raise ValueError("--link-check requires --verify")
+    script = (root / path).resolve()
+    if (
+        not script.is_relative_to(root.resolve())
+        or not script.is_file()
+        or not os.access(script, os.X_OK)
+    ):
+        raise ValueError("--link-check requires an executable file inside the project")
+    return script, hashlib.sha256(script.read_bytes()).hexdigest()
+
+
+def rewrite_diff(path: Path, root: Path, before: str, after: str) -> str:
+    """Render stable, project-relative unified diffs for review."""
+    relative = path.relative_to(root).as_posix()
+    lines = unified_diff(
+        split_source_lines(before, keepends=True),
+        split_source_lines(after, keepends=True),
+        fromfile=f"a/{relative}",
+        tofile=f"b/{relative}",
+    )
+    return "".join(
+        line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines
+    )
+
+
+def _measure(root: Path, sources: list[Path]) -> dict[tuple[Path, str, int], dict[str, Any]]:
+    measurements = {}
+    for source in sources:
+        result = run_process_group(
+            [
+                sys.executable,
+                "-m",
+                "rebrew.app.main",
+                "test",
+                str(source),
+                "--no-promote",
+                "--source-targets",
+                "--object-evidence",
+                "--json",
+            ],
+            cwd=root,
+            capture_output=True,
+            timeout=600,
+        )
+        if result.returncode not in (0, 1):
+            raise ValueError(f"{source}: native verification failed (exit {result.returncode})")
+        try:
+            targets = json.loads(result.stdout)["targets"]
+            if not isinstance(targets, dict):
+                raise ValueError("target receipts are not an object")
+            for target, report in targets.items():
+                if not isinstance(report, dict):
+                    raise ValueError("target receipt is not an object")
+                if "skipped" in report:
+                    continue
+                for row in report.get("results", [report]):
+                    if row["status"] in {
+                        "SKIPPED",
+                        "NOT_RUN",
+                        "EXTRACT_ERROR",
+                        "COMPILE_ERROR",
+                        "ERROR",
+                    } or not isinstance(row.get("object_evidence"), dict):
+                        raise ValueError("missing comparison")
+                    identity = source, target, int(row["va"], 16)
+                    if identity in measurements:
+                        raise ValueError("duplicate comparison")
+                    measurements[identity] = {
+                        field: row[field]
+                        for field in (
+                            "symbol",
+                            "status",
+                            "size",
+                            "obj_size",
+                            "match_count",
+                            "total",
+                            "reloc_count",
+                            "mismatches",
+                            "object_evidence",
+                        )
+                    } | {"relocation_bindings": row.get("relocation_bindings")}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{source}: invalid or incomplete native verification receipt"
+            ) from exc
+        if not any(path == source for path, _, _ in measurements):
+            raise ValueError(f"{source}: native verification returned no function comparisons")
+    return measurements
+
+
+def apply_verified_rewrite(
+    root: Path,
+    metadata_dir: Path,
+    changes: Mapping[Path, tuple[bytes | None, bytes]],
+    units: list[Path],
+    *,
+    validate: Callable[[], None] | None = None,
+    link_check: tuple[Path, str] | None = None,
+    required_functions: set[tuple[Path, str, str]] | None = None,
+    watch: set[Path] | None = None,
+) -> None:
+    """Publish reviewed bytes only when all baseline object measurements agree."""
+    if not units:
+        raise ValueError("native verification requires affected translation units")
+    paths = sorted(changes)
+    watched = sorted((set(units) | (watch or set())) - changes.keys())
+    if link_check is not None:
+        watched.append(link_check[0])
+    expected = coordinated_inputs(metadata_dir, paths, watched=watched)
+    unchanged_inputs = coordinated_inputs(metadata_dir, [], watched=watched)
+
+    def validate_after() -> None:
+        if coordinated_inputs(metadata_dir, [], watched=watched) != unchanged_inputs:
+            raise ValueError("read-only inputs changed during native verification")
+
+    def measure() -> dict[tuple[Path, str, int], dict[str, Any]]:
+        try:
+            return _measure(root, units)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("native verification timed out") from exc
+
+    baseline = measure()
+    if required_functions:
+        from rebrew.source.rename_ops import c_name_from_symbol
+
+        measured = {
+            (source, target, c_name_from_symbol(measurement["symbol"]))
+            for (source, target, _va), measurement in baseline.items()
+        }
+        if missing := required_functions - measured:
+            path, target, function = min(missing)
+            raise ValueError(f"{path}: no native comparison for {target} function {function}")
+    published = False
+    try:
+        with coordinated_transaction(
+            metadata_dir,
+            paths,
+            expected_inputs=expected,
+            watched=watched,
+            validate=validate,
+            validate_after=validate_after,
+        ) as stage:
+            for path in paths:
+                before, after = changes[path]
+                original = stage.get(path)
+                if (original.read_bytes() if original is not None else None) != before:
+                    raise ValueError(f"{path}: source changed before verification")
+                stage.publish(path, after)
+            published = True
+            candidate = measure()
+            if not all(stage.is_unchanged_publication(path) for path in paths):
+                raise ValueError("source changed during native verification")
+            if baseline.keys() != candidate.keys():
+                raise ValueError("native verification target or function scope changed")
+            for key, measurement in baseline.items():
+                if candidate[key] != measurement:
+                    path, target, va = key
+                    raise ValueError(f"{path}: native verification changed for {target} 0x{va:x}")
+            if link_check is not None:
+                script, digest = link_check
+                if hashlib.sha256(script.read_bytes()).hexdigest() != digest:
+                    raise ValueError("linked-image check changed after preview")
+                try:
+                    result = run_process_group(
+                        [str(script)],
+                        cwd=root,
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=900,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    raise ValueError("linked-image check timed out") from exc
+                if result.returncode:
+                    detail = (result.stderr or result.stdout).strip().splitlines()
+                    suffix = f": {detail[-1][:300]}" if detail else ""
+                    raise ValueError(
+                        f"linked-image check failed (exit {result.returncode}){suffix}"
+                    )
+                if not all(stage.is_unchanged_publication(path) for path in paths):
+                    raise ValueError("source changed during the linked-image check")
+    except (OSError, ValueError) as exc:
+        if published:
+            raise RewriteRejected(str(exc), paths, root) from exc
+        raise

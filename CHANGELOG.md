@@ -1,5 +1,36 @@
 ## [Unreleased]
 
+### Added
+
+- `source review-fixes` previews Clang-Tidy YAML and Coccinelle-style
+  unified patches for existing C function bodies. A digest-guarded apply
+  requires native verification for the affected functions and targets.
+
+- `source simplify` reviews typed C expressions in supported PE and ELF
+  contexts. It removes atomic parentheses, cancels redundant address and
+  dereference pairs, and replaces plain pointer indexing with subscripts.
+  Applying a reviewed diff requires unchanged native verification evidence.
+  It also folds plain negated equality checks and verifies explicitly
+  reviewed enum names, macro names and fixed-array bounds for integer
+  literals. `--copies` reports single-read locals initialized from a copy.
+
+- `source check-readability` reviews changed C lines for equivalent header
+  declarations and named address operands with agreeing native evidence
+  across the affected targets.
+- Readability rewrite previews include unified diffs and reasons. Their
+  verified apply compares the complete compiled function bytes and typed
+  relocations. Pass an existing project executable with `--link-check`
+  to check the linked image before keeping the source edits.
+
+- `source drop-dead-casts` rewrites simple same-type pointer additions
+  followed by dereference as subscripts. Use `--verify` in the preview
+  and apply to require unchanged native comparison measurements and
+  restore the source if verification refuses the change.
+- `types contracts` reports source declarations with equivalent header
+  declarations in the same audited context under `header_duplicates`.
+  `types reconcile --verify` applies one reviewed declaration and rolls
+  back its source and header changes if native comparison results change.
+
 ## [6.104.0] - 2026-12-03
 
 ### Added

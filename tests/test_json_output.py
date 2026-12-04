@@ -5,6 +5,7 @@ result dictionaries from ``rebrew test`` and JSON from ``rebrew binary asm``
 and ``rebrew library scan-signatures``.
 """
 
+import hashlib
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,7 @@ from source_util import write_source
 from status_util import accept_status_batch
 
 from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH
+from rebrew.compare.coff_reloc import CoffRelocRecord, object_relocation_digest
 from rebrew.compiler.compile import CompareResult
 from rebrew.matcher.scoring import diff_functions
 from rebrew.verify.test import build_result_dict_from_compare
@@ -194,6 +196,26 @@ class TestBuildResultDict:
         assert result["match_count"] == 5
         assert result["mismatches"] == []
         assert result["obj_size"] == 5
+
+    def test_object_evidence_keeps_the_tail_and_typed_relocations(self) -> None:
+        start = b"\x90\x90"
+        full = start + b"\xc3"
+        cmp = self._cmp(matched=False, status="SIZE_MISMATCH", match_percent=100.0, obj_bytes=start)
+        cmp.full_obj_size = len(full)
+        cmp.full_obj_bytes = full
+        first = CoffRelocRecord(1, 6, "_a")
+        second = CoffRelocRecord(7, 20, "_b")
+        cmp.object_relocation_sha256 = object_relocation_digest([first, second])
+        report = build_result_dict_from_compare(
+            "unit.c", "_f", "0x1000", 2, cmp, start, include_object_evidence=True
+        )
+        assert report["object_evidence"]["sha256"] == hashlib.sha256(full).hexdigest()
+        assert report["object_evidence"]["relocation_sha256"] == object_relocation_digest(
+            [second, first]
+        )
+        assert cmp.object_relocation_sha256 != object_relocation_digest(
+            [CoffRelocRecord(1, 6, "_a", addend=4), second]
+        )
 
     def test_reloc_match(self) -> None:
         data = b"\x00" * 10

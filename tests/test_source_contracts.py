@@ -39,6 +39,29 @@ def _project(tmp_path: Path) -> ProjectConfig:
 
 
 class TestContracts:
+    def test_reports_equivalent_visible_header_declarations(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        source = cfg.reversed_dir / "user.c"
+        header = cfg.reversed_dir / "api.h"
+        header.write_text("int queue(int value);\nextern int counter;\n")
+        source.write_text(
+            '#include "api.h"\nextern int queue(int id);\n'
+            "extern int counter;\nint wrapper(void) { return queue(counter); }\n"
+        )
+        report = audit_contracts(cfg)
+        assert [(row["name"], row["header"]) for row in report["header_duplicates"]] == [
+            ("queue", str(header)),
+            ("counter", str(header)),
+        ]
+        header.write_text("int queue(long value);\nextern int counter;\n")
+        report = audit_contracts(cfg)
+        assert [row["name"] for row in report["header_duplicates"]] == ["counter"]
+        source.write_text(
+            'extern int counter;\n#include "api.h"\nint wrapper(void) { return counter; }\n'
+        )
+        report = audit_contracts(cfg)
+        assert report["header_duplicates"] == []
+
     def test_msvc_context_searches_nested_parent_directories(self, tmp_path: Path) -> None:
         cfg = _project(tmp_path)
         source = cfg.reversed_dir / "user.c"
@@ -197,6 +220,24 @@ class TestContracts:
 
 
 class TestContractReconciliation:
+    def test_verified_reconcile_rolls_back_header_and_callers(self, tmp_path: Path) -> None:
+        cfg = _project(tmp_path)
+        (tmp_path / "rebrew-project.toml").write_text("[targets.game]\n")
+        inputs = [cfg.reversed_dir / name for name in ("owner.c", "api.h", "user.c")]
+        original = [path.read_bytes() for path in inputs]
+        args = [cfg], "queue", Path("src/api.h"), "int queue(int value)"
+        preview = reconcile_contract(*args, dry_run=True, verify=True)
+        key = inputs[0], "game", 0x401000
+        with (
+            patch(
+                "rebrew.source.rewrite_gate._measure",
+                side_effect=[{key: {"status": "EXACT"}}, {key: {"status": "RELOC"}}],
+            ),
+            pytest.raises(ValueError, match="native verification changed"),
+        ):
+            reconcile_contract(*args, expected_digest=preview["input_digest"], verify=True)
+        assert [path.read_bytes() for path in inputs] == original
+
     def test_preview_no_write_apply_preserves_parameter_names_and_metadata(
         self, tmp_path: Path
     ) -> None:
@@ -222,6 +263,10 @@ class TestContractReconciliation:
         assert "int queue(int value);\n#endif" in (cfg.reversed_dir / "api.h").read_text()
         assert (tmp_path / "rebrew-functions.toml").read_bytes() == metadata
         assert not audit_contracts(cfg, name="queue")["findings"]
+        repeated = reconcile_contract(
+            [cfg], "queue", Path("src/api.h"), "int queue(int value)", dry_run=True
+        )
+        assert repeated["files"] == []
 
     @pytest.mark.parametrize(
         "prototype",

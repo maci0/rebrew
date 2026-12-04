@@ -111,6 +111,8 @@ class CompareResult:
     self_relocations: dict[int, int] = field(default_factory=dict)
     #: Relocation symbol names keyed by field start offset.
     reloc_symbols: dict[int, str] = field(default_factory=dict)
+    #: Digest of typed relocation records in the compiled function, when available.
+    object_relocation_sha256: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a ``matched`` flag that contradicts ``status``."""

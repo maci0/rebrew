@@ -2365,6 +2365,19 @@ unknown accessed extents remain unresolved. Regression tests cover loads,
 stores, LEA, push, indirect calls/jumps, immediate references, x86-64, target/kind
 filters and rejection of register-relative/scalar displacements.
 
+Guild replay (2026-12-04, lane 204): `rebrew data pair 0x00470820
+0x00463d60 --from Europa1400Gold_TL.exe --target GildeGold_TL.exe
+--dry-run --json` stops at `+0x48: displacement`: the native operands are
+`[eax+0x67d268]` and `[eax+0x627a70]` in the two form loaders. The strict
+refusal is appropriate for an unproved register-based access, but hides later
+unambiguous absolute operands too. Consider a read-only candidate report that
+retains base/index/scale, lists later absolute pairs, and keeps source rewrites
+and metadata promotion blocked until the unresolved expressions are reviewed.
+Native inputs and the bounded, function-specific operand-role experiment stay
+in Guild `.scratch/fleet/204/form-{tl,de}-asm.json`,
+`form-de-address-map.json`, and `form-data-pair.err`; no accessed extent or
+storage owner is inferred from these indexed candidates.
+
 ## Surface matched assembly bodies in todo without relying on source metadata (2026-10-17)
 
 Problem: `todo` only emits `naked-reconstruction` for matched functions whose
@@ -4998,3 +5011,107 @@ Replay from Guild with `rebrew test references/minizip/unzip.c --source-targets 
 The diagnostic control adds `--no-promote`.
 
 Batch status write audit follow-up (2026-11-12): the minizip whole-file promoting run was interrupted after 23/31 durable verifications; it therefore has no completed `014.recorded.run.json`. Exact completed timing control is `013.recorded.run.json`; recovery evidence is guild-rebrew `.scratch/sol/flags/014.recovery.json`, `014.resume.*.run.json` and explicitly assembled `014.recorded.json`. Diagnostic measurements finished intact. Final report: `.scratch/sol/flags/REPORT.md`; 16 overrides cleared, no new byte matches, 11 previously linked EXACT server library rows now object RELOC pending renewed raw-link evidence.
+
+## December 4 readability tooling review
+
+Guild landed five source maintenance tools in `e459f7061`, extended
+record typing to 33 layouts across the tree in `4a9934bf0`, and reran
+the address tools after more data was named in `b0dbcb554`. These scripts
+still exercise cases beyond the Rebrew 6.104.0 commands.
+
+1. **Consolidate declarations using reviewed header owners.** Build on
+   `types contracts`, `types reconcile`, and `data header`. Report repeated
+   declarations and their visible header equivalents by translation unit
+   and target. Preview removal or a header include only when every active
+   configuration resolves the same ABI and declaration. Leave conflicts,
+   incomplete include closures, changed linkage, and uncertain K&R
+   prototypes for review. Guild lane 201 counted 15,170 extern lines and
+   about 23,300 function prototypes in C files. Its task and the lane
+   202/203 type decisions provide fixtures. Header choice and type
+   decisions belong to the project.
+   `types contracts` now reports header duplicate candidates.
+   `types reconcile --verify` can apply one reviewed prototype at a time.
+
+2. **Share the native verification and rollback step.** Reuse
+   `test --source-targets --no-promote`, the linked-image checks, and the
+   existing source/provenance rollback writer. Compare baseline and
+   candidate rows by target and VA. Reject missing rows or failed builds
+   and restore the exact input bytes of refused edit groups, including
+   generated headers. Keep object measurements and linked-image verdicts
+   distinct. Use an explicit policy for reviewed relocation-only
+   changes. Guild's first integration restored 17 files after cast
+   cleanup and five after record typing. In the same pass it accepted
+   109 equal-size, equal-match-count client EXACT to RELOC transitions
+   for address naming. See Guild's provenance ledger and
+   `.scratch/cross/verify_diff.py`.
+   The initial shared gate compares strict object measurements and is
+   available through `source drop-dead-casts --verify` and
+   `types reconcile --verify`. Linked-image
+   checks and an explicit relocation-only policy remain separate work.
+
+3. **Extend the existing cast pass to typed subscripts.** Add the
+   `*(T *)(p + K)` to `p[K]` case from `scripts/drop_dead_casts.py`
+   when the original pointer already has the same complete element type
+   and both forms preserve the address calculation in every active
+   context. Use typed syntax and preserve qualifiers and macro boundaries.
+   Replay `test_same_type_and_subscript` and
+   `test_config_specific_function_like_macro_arg_not_deleted`.
+   The typed subscript rewrite is implemented in `source drop-dead-casts`.
+
+4. **Teach `source symbolize` to resolve edition address aliases.** Start
+   with object-like aliases, including chains, from
+   `scripts/replace_addr_macros.py` and `scripts/name_raw_addresses.py`.
+   Use native operand evidence and `data resolve` to require one named
+   storage object and a valid offset in every active target. Remove a
+   definition or conditional block only after checking its remaining
+   uses. Treat callback and bare bound rewrites from
+   `scripts/name_literal_addresses.py` as separate evidence cases.
+   Fixtures cover conflicting editions, hidden declarations, interior
+   array offsets and one-past bounds.
+
+5. **Apply reviewed record layouts to existing C.** Build on
+   `types recover` for layout evidence and `types check` for
+   verification. Begin with a reviewed layout and a table, producer or
+   parameter whose type is known. Rewrite only accesses with proven
+   offset, width, and alignment. Later work can collect cross-file
+   type-flow evidence without silently changing public signatures or
+   ABI. Guild's `scripts/type_records.py` tests cover overlapping
+   fields, incompatible uses, protected definitions and target scoping.
+
+The five Guild script test files passed 41 tests at `7f812777b`.
+No source batch was applied during the review.
+
+## Deterministic readability follow-up
+
+The follow-up reviewed expressions, declarations, numeric values, control
+flow, types and layout, and source organization. The first implementation
+uses typed-expression rules that can apply outside Guild:
+
+1. Recognize atomic parentheses, address/dereference pairs, and plain
+   pointer subscripts through the parsed AST. Keep macro expansions,
+   volatile pointer reads, comments, and mixed-operator grouping.
+2. Preview one source file against its configured compiler contexts.
+   Require native comparison evidence for every edited function in every
+   affected target, and reuse grouped rollback on verification failure.
+3. Replay the same source with PE and ELF contexts, include missing native
+   evidence as a refusal case, and check that apply leaves an empty plan.
+
+The implementation is `source simplify`. Guild's
+`src/Develop/Units/Msx/msx_StartStream.c` provides a small read-only
+replay: `*&msx_Initialized` becomes `msx_Initialized`.
+
+| Candidate | Evidence required before a write |
+| --- | --- |
+| Named flags and enum constants | `source simplify --constant LINE:COLUMN=NAME` takes the reviewed name and checks the value, integer type, and native result across affected targets |
+| Floating-point pool loads | Native operand identity, immutable backing storage, exact bit-pattern round trip, and unchanged compiler output |
+| Unused temporaries or redundant copies | `source simplify --copies` reports single-read copies. Removal still needs def-use and alias proof, initializer and lifetime effects, and volatile access analysis |
+| Fixed-array bounds | `source simplify --array-bound LINE:COLUMN=ARRAY` requires a complete declared array and the same integer bound in each affected target |
+| Branch, loop, and guard-clause rewrites | Matching evaluation order and effects on every reachable path |
+| Include trimming and declaration relocation | Every dependent translation unit, preprocessing order, and ABI agreement |
+| Field and array view recovery | Reviewed layout with matching extents, alignment, types, and target ABI |
+| Code and header moves | Binding and include ownership, source provenance, and unaffected link order |
+| Formatting and comment cleanup | Stable source locations for macros and a project-owned style rule |
+
+Keep review-only cases out of the automatic pass until those inputs have
+an explicit source and validation step. Guild-specific names, types,
+and authoring rules stay in the project.

@@ -122,6 +122,23 @@ class CoffRelocRecord:
     local_offset: int | None = None
 
 
+def object_relocation_digest(records: Sequence[CoffRelocRecord]) -> str:
+    """Hash the typed relocation table independently of its entry order."""
+    fields = sorted(
+        (
+            rec.offset,
+            rec.format,
+            rec.type,
+            rec.symbol,
+            rec.addend,
+            rec.local_offset is not None,
+            rec.local_offset or 0,
+        )
+        for rec in records
+    )
+    return hashlib.sha256(repr(fields).encode("utf-8", errors="surrogateescape")).hexdigest()
+
+
 _RELOC_ALIGNMENT = 4
 
 

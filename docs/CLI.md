@@ -1,6 +1,6 @@
 # CLI Reference
 
-The CLI exposes 257 surfaces: 223 leaf commands and 34 groups, including the
+The CLI exposes 260 surfaces: 226 leaf commands and 34 groups, including the
 root. Run `rebrew` for the overview. Run `rebrew help <command>` or
 `rebrew <command> --help` (or `-h`) for arguments, defaults, and examples.
 See [CLI migration](CLI_MIGRATION.md) for
@@ -367,6 +367,7 @@ operand across the extended native window before writing metadata.
 | `--context` | path | none | C declarations to compile with the source (e.g. 'rebrew export context' output); the result records the context hash it was earned under |
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--instructions` | flag | `False` | With --json, add the instruction-level comparison of a rebuild that is not EXACT: both listings, their alignment rows and operand spans (single function only) |
+| `--object-evidence` | flag | `False` | Include compiled function and relocation digests in JSON |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 | `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
@@ -2112,19 +2113,122 @@ the file must parse. Candidates must leave the typed AST unchanged across
 those contexts after Clang reparses the edits. Macro expansions and
 same-type floating casts are left in place.
 Use `--image-headers` to read SDK headers from the local compiler images.
+For a plain pointer and an integer constant, a redundant cast in
+`*(T *)(p + K)` can become `p[K]`.
 
 `--check` exits 1 for removable casts and writes nothing. Apply with
-`--expected-digest HASH` from a preview. Rebuild and verify affected targets
-with their configured compilers before accepting byte-match results.
+`--expected-digest HASH` from a preview. Include `--verify` in both commands
+to compare before and after with `test --source-targets --no-promote`.
+The preview includes a unified diff and the reason for each edit.
+The gate compares complete extracted function bytes, relocation evidence
+and comparison measurements. A rejected apply restores the source and
+names the restored files.
+
+Include `--link-check PATH` in both commands to run an existing project
+executable after object verification. The script runs from the project root
+and must rebuild and check the linked image without editing source or
+metadata. It takes no arguments. A nonzero exit restores source edits.
+Build outputs from the script remain available for inspection.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | Project-local C translation unit |
 | `--check` | flag | False | Check for removable casts without editing |
+| `--verify` | flag | False | Require unchanged native measurements when applying |
+| `--link-check` | path | none | Run a project executable during verified apply |
 | `--image-headers` | flag | False | Read SDK headers from local compiler images |
 | `--dry-run` | flag | False | Preview changes without writing |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--json` | flag | False | Output results as JSON |
 
+
+### `rebrew source simplify`
+
+`rebrew source simplify FILE --dry-run --json` reviews one translation
+unit in every configured compiler context that selects it. It removes
+parentheses around atomic expressions, simplifies address and dereference
+pairs on plain identifiers, and rewrites plain pointer-plus-index
+dereferences as subscripts inside function bodies. Plain equality
+comparisons can be inverted directly. It preserves
+file-scope initializers, mixed-operator grouping, macros,
+comments, volatile accesses in the pointer rules, and line breaks.
+
+Clang checks Windows x86 PE and GCC/Clang x86 or AArch64 ELF contexts.
+The planner refuses configurations for which it cannot construct an AST
+view. Apply the preview with `--expected-digest HASH`. Apply requires
+a native comparison for every edited function in every target where
+the edit is active. An optional linked check uses the same rules as
+`source drop-dead-casts --link-check`.
+
+Use `--constant LINE:COLUMN=NAME` to review a named integer replacement
+at an explicit source position. Positions use one-based byte columns.
+Repeat the option for a group of reviewed sites. The command checks that
+each enum name or macro expansion preserves the value and integer type
+in every affected context. This mode processes only the requested sites.
+
+Use `--array-bound LINE:COLUMN=ARRAY` to replace a reviewed integer with
+the element count of a complete fixed array in scope. The generated
+`sizeof` expression preserves the original integer type and is checked in
+every affected context. Use `--copies` for a read-only report of locals
+initialized from another identifier and read once. This report does not
+prove that the original value stays available until the read.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `SOURCE` | path | required | Project-local C translation unit |
+| `--check` | flag | False | Exit 1 when simplifications are found |
+| `--link-check` | path | none | Run a project executable during verified apply |
+| `--image-headers` | flag | False | Read SDK headers from the local compiler images |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--expected-digest` | str | none | Apply a reviewed preview |
+| `--constant` | str | none | Review only these integer replacements (repeatable LINE:COLUMN=NAME) |
+| `--array-bound` | str | none | Review fixed-array bounds (repeatable LINE:COLUMN=ARRAY) |
+| `--copies` | flag | False | Report single-read local copies without editing |
+| `--json` | flag | False | Output results as JSON |
+
+### `rebrew source check-readability`
+
+`rebrew source check-readability --base HEAD --json` reviews added and
+modified lines in changed C files at the Git worktree root. New untracked
+C files are checked in full. A duplicate declaration must match the
+same header in every target that selects its translation unit. The
+source must include that header directly before the declaration.
+Raw pointer-cast addresses require a unique named storage candidate
+backed by native relocation and raw link-map evidence in every target.
+
+The check writes nothing and exits 1 when it finds a candidate.
+Missing evidence appears under `unavailable` in JSON.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--base` | str | HEAD | Git commit to compare with the working tree |
+| `--image-headers` | flag | False | Resolve SDK headers from local compiler images |
+| `--json` | flag | False | Output results as JSON |
+
+### `rebrew source review-fixes`
+
+`rebrew source review-fixes fixes.yaml --dry-run --json` previews a
+Clang-Tidy `--export-fixes` document. Pass `fixes.patch` to preview a
+unified patch, including patches exported by Coccinelle. Git interprets
+the patch in a temporary directory. Use `--strip 0` for project-relative
+patch paths without an `a/` or `b/` prefix.
+
+This importer supports edits inside functions in existing UTF-8 C
+sources. It rejects changes to signatures, headers, directives, or
+static data and reports which functions and targets the proposal affects.
+Apply with `--expected-digest HASH` only after reviewing the diff and
+source inputs. Rebrew requires unchanged native comparison evidence for
+the affected functions. An optional project executable selected with
+`--link-check` can additionally verify the linked image.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `PROPOSAL` | path | required | Clang-Tidy YAML or a unified patch |
+| `--strip` | int | 1 | Strip this many path components from a patch |
+| `--link-check` | path | none | Run a project linked-image check during apply |
+| `--dry-run` | flag | False | Preview changes without writing |
+| `--expected-digest` | str | none | Apply a reviewed preview |
+| `--json` | flag | False | Output results as JSON |
 
 ### `rebrew source check-symbol-rewrites`
 
@@ -4416,6 +4520,9 @@ resolve in each source context. Parse errors/missing C tokens, missing or
 ambiguous aliases, unresolved includes and unsupported declarations remain explicit
 uncertainty. This is a syntax/context
 audit, not a preprocessor or compiler proof. Errors or uncertainty exit 1.
+The JSON `header_duplicates` array reports matching function and object
+declarations with one header candidate per translation unit and target.
+Use it to review include order and declaration removal.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -4446,6 +4553,12 @@ variadic definitions, unknown contexts, incompatible argument counts and return
 statements that need a body repair are refused. Repair those explicitly before
 canonical-header reconciliation. Whole-header matching include guards are kept;
 comments and disabled includes cannot suppress insertion of a real declaration.
+
+Include `--verify` in both the preview and apply to compare native results
+for affected translation units and restore source and header edits if a
+comparison changes. The guarded apply requires the preview digest and leaves
+stored verdicts untouched. Add the same `--link-check PATH` to both commands
+to run a project executable that rebuilds and checks the linked image.
 
 Use `--image-headers` on either `types contracts` or `types reconcile` to
 resolve SDK includes from the configured compiler images. This is opt-in;
@@ -4484,6 +4597,8 @@ rebrew types reconcile queue src/api.h --prototype 'int queue(int id)' --image-h
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--image-headers` | flag | `False` | Resolve SDK headers from the admitted compiler images |
+| `--verify` | flag | `False` | Require unchanged native measurements when applying |
+| `--link-check` | path | none | Run a project executable during verified apply |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew types bind`

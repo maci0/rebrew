@@ -37,6 +37,7 @@ lazy from rebrew.source.c_rename import (
     non_external_function_declarations,
 )
 lazy from rebrew.source.rename_ops import FileChange, RenamePlan, SourceEdit, apply_rename_plan
+lazy from rebrew.source.rewrite_gate import reviewed_link_check, rewrite_diff
 lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import detect_source_encoding, read_source_text, source_newline
 
@@ -483,7 +484,11 @@ def _resolved_contract_sites(
 
 
 def audit_contracts(
-    cfg: ProjectConfig, *, name: str | None = None, use_image_headers: bool = False
+    cfg: ProjectConfig,
+    *,
+    name: str | None = None,
+    selected_sources: set[Path] | None = None,
+    use_image_headers: bool = False,
 ) -> dict[str, Any]:
     """Audit contracts, optionally resolving SDK includes from admitted compiler images."""
     from contextlib import nullcontext
@@ -491,7 +496,9 @@ def audit_contracts(
     from rebrew.compiler.image_headers import ImageHeaders
 
     with ImageHeaders() if use_image_headers else nullcontext() as headers:
-        report = _audit_contracts(cfg, name=name, image_headers=headers)
+        report = _audit_contracts(
+            cfg, name=name, selected_sources=selected_sources, image_headers=headers
+        )
         if headers is not None:
             headers.verify()
             report["compiler_images"] = headers.image_ids()
@@ -499,19 +506,69 @@ def audit_contracts(
         return report
 
 
+def _header_duplicates(
+    sites: list[ContractSite],
+    unknown: list[dict[str, Any]],
+    direct_includes: dict[tuple[str, str], int],
+) -> list[dict[str, Any]]:
+    """Find equivalent declarations in one visible header for each C declaration."""
+    incomplete = {item["context"] for item in unknown}
+    scopes: dict[tuple[str, str, str], list[ContractSite]] = {}
+    for site in sites:
+        scopes.setdefault((site.context, site.kind, site.name), []).append(site)
+    results = []
+    for (context, _kind, _name), claims in sorted(scopes.items()):
+        if context in incomplete or any(site.static or site.conditional for site in claims):
+            continue
+        if len({site.key for site in claims}) != 1:
+            continue
+        headers = {
+            site.file
+            for site in claims
+            if site.file != context
+            and not site.definition
+            and Path(site.file).suffix.lower() == ".h"
+        }
+        if len(headers) != 1:
+            continue
+        header = next(iter(headers))
+        include_line = direct_includes.get((context, header))
+        if include_line is None:
+            continue
+        for site in claims:
+            if site.file == context and not site.definition and include_line < site.line:
+                results.append(
+                    {
+                        "name": site.name,
+                        "kind": site.kind,
+                        "source": site.file,
+                        "line": site.line,
+                        "header": header,
+                    }
+                )
+    return sorted(results, key=lambda row: (row["source"], row["line"], row["name"]))
+
+
 def _audit_contracts(
-    cfg: ProjectConfig, *, name: str | None = None, image_headers: Any = None
+    cfg: ProjectConfig,
+    *,
+    name: str | None = None,
+    selected_sources: set[Path] | None = None,
+    image_headers: Any = None,
 ) -> dict[str, Any]:
     """Compare physical declarations, definitions and return-consuming call sites."""
     selection_inputs = list(metadata_store_paths(cfg.metadata_dir))
     if (cfg.root / "rebrew-project.toml").is_file():
         selection_inputs.append(cfg.root / "rebrew-project.toml")
     input_hashes = {str(p): input_digest(p) for p in selection_inputs}
-    contexts, unknown = contract_contexts(cfg, image_headers=image_headers)
+    contexts, unknown = contract_contexts(
+        cfg, selected_sources=selected_sources, image_headers=image_headers
+    )
     source_units = sorted({str(unit) for units in contexts.values() for unit in units})
     sites: list[ContractSite] = []
     calls: list[dict[str, Any]] = []
     source_texts: dict[Path, str] = {}
+    direct_includes: dict[tuple[str, str], int] = {}
     for path, units in contexts.items():
         before, text, _encoding = _read_text(path)
         if path.read_bytes() != before:
@@ -531,6 +588,18 @@ def _audit_contracts(
         # Absence skips extraction only: closure, parse, typedef and snapshot checks stay.
         if name is not None and name not in text:
             continue
+        if path in units:
+            for node in parsed.tree.root_node.named_children:
+                if node.type != "preproc_include":
+                    continue
+                include = node.child_by_field_name("path")
+                if include is not None and include.type == "string_literal":
+                    spelling = parsed.node_text(include)[1:-1]
+                    included = (path.parent / spelling).resolve()
+                    if included in contexts and path in contexts[included]:
+                        direct_includes.setdefault(
+                            (str(path), str(included)), node.start_point[0] + 1
+                        )
         function_sites = _functions(path, path, text)
         if name is not None:
             function_sites = [site for site in function_sites if site.name == name]
@@ -704,6 +773,7 @@ def _audit_contracts(
         "target": cfg.target_name,
         "findings": findings,
         "sites": [asdict(site) for site in sites if name is None or site.name == name],
+        "header_duplicates": _header_duplicates(sites, unknown, direct_includes),
         "calls": [call for call in calls if name is None or call["name"] == name],
         "unknown": unknown,
         "verdicts_changed": False,
@@ -767,6 +837,8 @@ def reconcile_contract(
     dry_run: bool = False,
     expected_digest: str | None = None,
     use_image_headers: bool = False,
+    verify: bool = False,
+    link_check: Path | None = None,
 ) -> dict[str, Any]:
     """Reconcile a reviewed contract with optional image-bound SDK include resolution."""
     from contextlib import nullcontext
@@ -782,6 +854,8 @@ def reconcile_contract(
             dry_run=dry_run,
             expected_digest=expected_digest,
             image_headers=headers,
+            verify=verify,
+            link_check=link_check,
         )
         if headers is not None:
             report = headers.normalize(report)
@@ -797,6 +871,8 @@ def _reconcile_contract(
     dry_run: bool = False,
     expected_digest: str | None = None,
     image_headers: Any = None,
+    verify: bool = False,
+    link_check: Path | None = None,
 ) -> dict[str, Any]:
     """Preview/apply one explicitly reviewed signature across every selected context.
 
@@ -807,6 +883,7 @@ def _reconcile_contract(
     if not cfgs or any(cfg.root.resolve() != cfgs[0].root.resolve() for cfg in cfgs):
         raise ValueError("contract reconciliation requires one project")
     root = cfgs[0].root.resolve()
+    linked = reviewed_link_check(root, link_check, verify)
     header = (root / header).resolve()
     if not header.is_relative_to(root) or not header.is_file() or header.suffix.lower() != ".h":
         raise ValueError("canonical header must be an existing project .h file")
@@ -893,6 +970,16 @@ def _reconcile_contract(
         digest_payload = {
             "inputs": image_headers.normalize(input_hashes),
             "compiler_images": compiler_images,
+        }
+    if verify:
+        digest_payload = {
+            "inputs": digest_payload,
+            "verify": True,
+            "name": name,
+            "header": str(header),
+            "prototype": prototype,
+            "targets": [cfg.target_name for cfg in cfgs],
+            "link_check": [str(linked[0]), linked[1]] if linked else None,
         }
     digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode()).hexdigest()
     if expected_digest is not None and digest != expected_digest:
@@ -1038,6 +1125,7 @@ def _reconcile_contract(
     ]
     report = {
         "dry_run": dry_run,
+        "applied": not dry_run and bool(changes),
         "input_digest": digest,
         "input_hashes": input_hashes,
         **({"compiler_images": compiler_images} if image_headers is not None else {}),
@@ -1046,7 +1134,13 @@ def _reconcile_contract(
         "prototype": canonical,
         "targets": [cfg.target_name for cfg in cfgs],
         "files": [
-            {"file": str(change.path), "before": change.old_text, "after": change.new_text}
+            {
+                "file": str(change.path),
+                "before": change.old_text,
+                "after": change.new_text,
+                "diff": rewrite_diff(change.path, root, change.old_text, change.new_text),
+                "reason": f"Use the reviewed declaration of {name} from {header.relative_to(root)}",
+            }
             for change in changes
         ],
         "calls": calls,
@@ -1057,15 +1151,39 @@ def _reconcile_contract(
         raise ValueError("contract inputs changed during planning")
     if image_headers is not None:
         image_headers.verify()
-    if not dry_run:
+
+    def validate_publication() -> None:
+        if image_headers is not None:
+            image_headers.verify()
+        if any(snapshot_input(path) != raw for path, raw in original.items()):
+            raise ValueError("contract inputs changed before publication")
+        for cfg, audit in zip(cfgs, reports, strict=True):
+            current, _ = collect_target_sources(cfg, target_module(cfg))
+            if sorted(str(p) for p in current) != audit["source_units"]:
+                raise ValueError("target provider scope changed before publication")
+
+    if not dry_run and verify:
+        from rebrew.source.rewrite_gate import apply_verified_rewrite
+
+        if expected_digest is None:
+            raise ValueError("verified reconciliation requires the reviewed --expected-digest")
+        if changes:
+            apply_verified_rewrite(
+                root,
+                cfgs[0].metadata_dir,
+                {
+                    change.path: (original[change.path], change.new_text.encode(change.encoding))
+                    for change in changes
+                },
+                affected,
+                validate=validate_publication,
+                link_check=linked,
+                watch=set(original),
+            )
+            report["native_verified"] = True
+            report["linked_verified"] = linked is not None
+    elif not dry_run:
         with metadata_write_lock(cfgs[0].metadata_dir, "rebrew-functions.toml"):
-            if image_headers is not None:
-                image_headers.verify()
-            if any(snapshot_input(path) != raw for path, raw in original.items()):
-                raise ValueError("contract inputs changed before publication")
-            for cfg, audit in zip(cfgs, reports, strict=True):
-                current, _ = collect_target_sources(cfg, target_module(cfg))
-                if sorted(str(p) for p in current) != audit["source_units"]:
-                    raise ValueError("target provider scope changed before publication")
+            validate_publication()
             apply_rename_plan(cfgs[0], RenamePlan("contract", name, name, files=changes))
     return report

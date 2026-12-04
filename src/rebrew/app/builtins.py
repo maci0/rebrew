@@ -170,12 +170,32 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             panel="",
         ),
         CliComponent(
+            name="simplify",
+            module="rebrew.source.dead_casts",
+            attr="simplify",
+            help="Simplify typed C expressions with native verification on apply.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew source simplify src/unit.c --dry-run --json",
+        ),
+        CliComponent(
             name="check-symbol-rewrites",
             module="rebrew.source.check_symbol_rewrites",
             attr="main",
             help="Check new symbol uses against an actual base and current compile for each target.",
             panel="",
             epilog="[bold]Examples:[/bold]\n\n  rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json",
+        ),
+        CliComponent(
+            name="check-readability",
+            module="rebrew.c_syntax.readability",
+            help="Check changed C lines for duplicate declarations and evidenced raw addresses.",
+            panel="",
+        ),
+        CliComponent(
+            name="review-fixes",
+            module="rebrew.source.review_fixes",
+            help="Review external fixes and require native verification to apply them.",
+            panel="",
         ),
     ),
     "types": (

@@ -130,6 +130,7 @@ lazy from rebrew.compare.coff_reloc import (
     apply_coff_relocations,
     binding_summary,
     build_iat_region,
+    object_relocation_digest,
     relocation_binding_evidence,
     self_relocations,
     smart_reloc_compare,
@@ -3239,6 +3240,7 @@ def _extract_and_compare(
         result.relocation_bindings = bindings
         result.self_relocations = self_relocations(full_relocs)
         result.reloc_symbols = dict(reloc_dict or {})
+        result.object_relocation_sha256 = object_relocation_digest(full_relocs)
         return result
     msg = (
         f"RELOC-NORM MATCH ({len(relocs)} relocs)"
@@ -3251,6 +3253,7 @@ def _extract_and_compare(
     result.relocation_bindings = bindings
     result.self_relocations = self_relocations(full_relocs)
     result.reloc_symbols = dict(reloc_dict or {})
+    result.object_relocation_sha256 = object_relocation_digest(full_relocs)
     return result
 
 

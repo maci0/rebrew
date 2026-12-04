@@ -396,6 +396,14 @@ def reconcile_cmd(
     image_headers: bool = typer.Option(
         False, "--image-headers", help="Resolve SDK headers from the admitted compiler images"
     ),
+    verify: bool = typer.Option(
+        False, "--verify", help="Require unchanged native measurements when applying"
+    ),
+    link_check: Path | None = typer.Option(
+        None,
+        "--link-check",
+        help="Run an existing project linked-image check during verified apply",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """Reconcile one reviewed signature and enumerate all caller verification contexts."""
@@ -418,6 +426,8 @@ def reconcile_cmd(
             dry_run=dry_run,
             expected_digest=expected_digest,
             use_image_headers=image_headers,
+            verify=verify,
+            link_check=link_check,
         )
     except (OSError, ValueError, RenameError) as exc:
         error_exit(str(exc), json_mode=json_output)
