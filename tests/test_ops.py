@@ -1279,6 +1279,35 @@ class TestJumpTableListings:
             *[(0x30 + k, "db", f"0x{slot:x}") for k, slot in enumerate([0, 1, 1, 2, 0, 2])],
         ]
 
+    def test_dispatches_sharing_a_table_read_it_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Many ``jmp [eax*4 + T]`` through one table: the table is read and its entries
+        kept once, not once per dispatch, so memory does not grow with the dispatches
+        (D-engines10-1402)."""
+        from rebrew.binary import cfg_ged
+
+        _in_process(monkeypatch, "rebrew.disassemble_bytes")
+        reads: list[int] = []
+        table_bytes = cfg_ged._table_bytes
+
+        def counted(*args: Any) -> bytes:
+            reads.append(args[3])
+            return table_bytes(*args)
+
+        monkeypatch.setattr(cfg_ged, "_table_bytes", counted)
+        texts = []
+        for dispatches in (10, 200):
+            table_va = ENTRY_VA + 7 * dispatches
+            code = b"".join(
+                b"\xff\x24\x85" + struct.pack("<I", table_va) for _ in range(dispatches)
+            )
+            code += struct.pack("<I", ENTRY_VA) * 256
+            request = {"code": base64.b64encode(code).decode(), "va": ENTRY_VA, "arch": "x86_32"}
+            reads.clear()
+            text = _call(WorkerConfig(), "rebrew.disassemble_bytes", request)["text"]
+            texts.append((len(reads), text.count("dd 0x401000")))
+        assert texts[0] == texts[1]
+        assert texts[0][1] == 256
+
 
 #: ``asm.LISTING_RENDERER`` and the SHA-256 of the listing text
 #: :func:`TestListingRenderer.test_the_renderer_names_the_listing_text` hashes.

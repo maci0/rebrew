@@ -529,6 +529,10 @@ def _jump_tables(
     end_va = va + len(code)
     tables: dict[int, list[int]] = {}
     entries: list[TableEntry] = []
+    # One read per distinct table: many dispatches through one table share its targets and add
+    # its entries once, so memory grows with the tables, not the dispatches.
+    resolved: dict[tuple[int, int, bool], list[int]] = {}
+    index_tables: dict[tuple[int, int], bytes] = {}
     # Positions of the borrow jumps by target, so each dispatch looks up its own rather than
     # scanning the range: the caller sets the range, and the dispatches in it.
     borrow_jumps: dict[int | None, list[int]] = {}
@@ -557,17 +561,28 @@ def _jump_tables(
                 case_max = index_bound(window, base_reg)
                 bound = None
                 if case_max is not None:
-                    index_bytes = _table_bytes(code, va, read_image, index_va, case_max + 1)
+                    index_key = (index_va, case_max)
+                    index_bytes = index_tables.get(index_key)
+                    if index_bytes is None:
+                        index_bytes = _table_bytes(code, va, read_image, index_va, case_max + 1)
+                        index_tables[index_key] = index_bytes
+                        if len(index_bytes) == case_max + 1:
+                            entries.extend(
+                                TableEntry(index_va + k, 1, slot, k == 0)
+                                for k, slot in enumerate(index_bytes)
+                            )
                     if len(index_bytes) == case_max + 1:
                         bound = max(index_bytes)
-                        entries.extend(
-                            TableEntry(index_va + k, 1, slot, k == 0)
-                            for k, slot in enumerate(index_bytes)
-                        )
         count = (
             MAX_TABLE_ENTRIES if bound is None else min(bound - first_slot + 1, MAX_TABLE_ENTRIES)
         )
         start_va = table_va + first_slot * _TABLE_ENTRY_WIDTH
+        key = (start_va, count, bound is None)
+        known = resolved.get(key)
+        if known is not None:
+            if known:
+                tables[insn.address] = known
+            continue
         raw = _table_bytes(code, va, read_image, start_va, count * _TABLE_ENTRY_WIDTH)
         targets: list[int] = []
         slot_vas: list[int] = []
@@ -580,8 +595,9 @@ def _jump_tables(
                 slot_vas.append(start_va + off)
             elif bound is None:
                 break
+        resolved[key] = list(dict.fromkeys(targets))
         if targets:
-            tables[insn.address] = list(dict.fromkeys(targets))
+            tables[insn.address] = resolved[key]
             entries.extend(
                 TableEntry(at, _TABLE_ENTRY_WIDTH, values[at], at == slot_vas[0])
                 for at in range(slot_vas[0], slot_vas[-1] + 1, _TABLE_ENTRY_WIDTH)
