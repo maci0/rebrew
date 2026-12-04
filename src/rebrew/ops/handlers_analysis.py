@@ -418,6 +418,7 @@ def decompile(config: WorkerConfig, req: DecompileRequest) -> dict[str, Any]:
 
 def identify_library(config: WorkerConfig, req: IdentifyLibraryRequest) -> dict[str, Any]:
     """Library candidates of the default target, as a dry run that writes nothing."""
+    from rebrew.library.flirt import SignatureIndexKeyError
     from rebrew.library.identify import collect_candidates
     from rebrew.naming import load_existing_vas
 
@@ -426,14 +427,17 @@ def identify_library(config: WorkerConfig, req: IdentifyLibraryRequest) -> dict[
     zero_fill: list[int] = []
     same_name: list[int] = []
     unknown_architecture: list[str] = []
-    candidates = collect_candidates(
-        cfg,
-        unreadable=unreadable,
-        zero_fill=zero_fill,
-        same_name=same_name,
-        include_unknown_architecture=req.include_unknown_architecture,
-        unknown_architecture=unknown_architecture,
-    )
+    try:
+        candidates = collect_candidates(
+            cfg,
+            unreadable=unreadable,
+            zero_fill=zero_fill,
+            same_name=same_name,
+            include_unknown_architecture=req.include_unknown_architecture,
+            unknown_architecture=unknown_architecture,
+        )
+    except SignatureIndexKeyError as exc:
+        raise invalid_request(bounded(str(exc))) from None
     existing = set(load_existing_vas(cfg.reversed_dir, cfg))
     return {
         "sigs_written": 0,

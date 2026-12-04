@@ -1728,37 +1728,52 @@ class TestFunctionOps:
         assert [row["name"] for row in reply["candidates"]] == ["_good"]
         assert reply["unreadable_signatures"] == ["empty.sig"]
 
-    def test_identify_library_reads_no_index_key_outside_its_directory(
-        self, world: tuple[WorkerConfig, Path]
+    @pytest.mark.parametrize("form", ["dotdot", "absolute", "symlink"])
+    def test_identify_library_refuses_an_index_key_outside_its_directory(
+        self, world: tuple[WorkerConfig, Path], form: str
     ) -> None:
-        """A project's ``flirt_sigs/index.json`` lists files of that directory only: a key that
-        climbs out names another tenant's file, which is neither matched nor probed
-        (D-engines10-2002)."""
+        """A project's ``flirt_sigs/index.json`` lists files of that directory only.  A key
+        that leaves it is the caller's to fix: 400 naming the index and the key as written,
+        and the answer is the same whether the file it names exists, so nothing outside the
+        project is revealed (D-engines10-2002)."""
         from rebrew.config import load_config
         from rebrew.formats.binary_loader import load_binary
         from rebrew.library.gen_flirt_pat import bytes_to_pat_line
 
-        config, project = _project_copy(world, "flirt-index-escape")
-        info = load_binary(load_config(project).target_binary)
-        text = info.sections[".text"]
-        pattern = bytes_to_pat_line(
-            "_other_tenant_func", info.data[text.file_offset : text.file_offset + 32], set()
+        answers = []
+        for present in (True, False):
+            config, project = _project_copy(world, f"flirt-index-{form}-{present}")
+            assert config.workspace is not None
+            other = config.workspace / "other-tenant" / form / "flirt_sigs"
+            other.mkdir(parents=True, exist_ok=True)
+            if present:
+                info = load_binary(load_config(project).target_binary)
+                text = info.sections[".text"]
+                code = info.data[text.file_offset : text.file_offset + 32]
+                pattern = bytes_to_pat_line("_other_tenant_func", code, set())
+                (other / "private.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
+            else:
+                (other / "private.pat").unlink(missing_ok=True)
+            sigs = project / "flirt_sigs"
+            sigs.mkdir()
+            if form == "symlink":
+                (sigs / "shared").symlink_to(other)
+                key = "shared/private.pat"
+            elif form == "absolute":
+                key = str(other / "private.pat")
+            else:
+                key = "../../../other-tenant/dotdot/flirt_sigs/private.pat"
+            index = {"schema_version": 3, "files": {key: {"arch": "x86"}}}
+            (sigs / "index.json").write_text(json.dumps(index), encoding="utf-8")
+            body = json.dumps({"project_dir": str(project)}).encode()
+            answers.append(_refusal(config, "rebrew.identify_library", body))
+        refusal = answers[0]
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert (
+            refusal["detail"]
+            == f"flirt_sigs/index.json: key {key!r} is not a path inside its directory"
         )
-        assert config.workspace is not None
-        other = config.workspace / "copies" / "other-tenant" / "flirt_sigs"
-        other.mkdir(parents=True)
-        (other / "private.pat").write_text(f"{pattern}\n---\n", encoding="utf-8")
-        sigs = project / "flirt_sigs"
-        sigs.mkdir()
-        escape = os.path.relpath(other / "private.pat", sigs)
-        missing = os.path.relpath(config.workspace / "absent" / "x.pat", sigs)
-        files = {escape: {"arch": "x86"}, missing: {"arch": "x86"}}
-        index = {"schema_version": 3, "files": files}
-        (sigs / "index.json").write_text(json.dumps(index), encoding="utf-8")
-
-        reply = _call(config, "rebrew.identify_library", {"project_dir": str(project)})
-        assert [row["name"] for row in reply["candidates"]] == []
-        assert reply["unreadable_signatures"] == []
+        assert answers[0] == answers[1]
 
     @pytest.mark.parametrize("include", [False, True])
     def test_identify_library_loads_unstated_architecture_only_on_request(

@@ -512,7 +512,9 @@ def _flirt_candidates(
     *same_name* when given.  A file whose architecture the index does not state
     is left out (its key to *unknown_architecture*) unless
     *include_unknown_architecture*; then it is matched on its own and its
-    candidates name it.
+    candidates name it.  Raises :class:`~rebrew.library.flirt.SignatureIndexKeyError`
+    when a signature index lists a key outside its directory; any other failure to
+    select the signature files skips the FLIRT scan with a warning.
     """
     if not getattr(cfg, "root", None):
         return []
@@ -520,6 +522,7 @@ def _flirt_candidates(
     from rebrew.library.flirt import (
         ARCH_FAMILIES,
         SignatureFileError,
+        SignatureIndexKeyError,
         arch_stride,
         code_regions,
         compile_signatures,
@@ -538,6 +541,8 @@ def _flirt_candidates(
         regions = code_regions(info)
         arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
         selected = select_signature_files(signature_roots(cfg.root), arch, unstated=unstated)
+    except SignatureIndexKeyError:
+        raise  # the caller's own index names a file outside it: a partial scan would look whole
     except Exception as exc:
         console.print(f"[yellow]warning:[/yellow] FLIRT identification skipped: {exc}")
         return []

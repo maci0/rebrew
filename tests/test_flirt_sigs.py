@@ -511,7 +511,7 @@ def test_literal_backslash_index_key(tmp_path: Path) -> None:
 
 def test_index_rejects_traversal_in_backslash_key(tmp_path: Path) -> None:
     repo = _checkout(tmp_path, {r"objects\..\io.pat": "x86"})
-    with pytest.raises(ConfigError, match="leaves"):
+    with pytest.raises(flirt.SignatureIndexKeyError, match="is not a path inside its directory"):
         flirt.select_signature_files([repo], "x86")
 
 
@@ -520,7 +520,7 @@ def test_index_rejects_symlink_outside_catalog(tmp_path: Path) -> None:
     target = tmp_path / "other.pat"
     _pat(target, 1)
     (repo / "sigs" / "linked.pat").symlink_to(target)
-    with pytest.raises(ConfigError, match="leaves"):
+    with pytest.raises(flirt.SignatureIndexKeyError, match="is not a path inside its directory"):
         flirt.select_signature_files([repo], "x86")
 
 

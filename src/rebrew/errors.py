@@ -83,6 +83,7 @@ if TYPE_CHECKING:
     from rebrew.ghidra.client import McpError as McpError
     from rebrew.ghidra.client import McpErrorKind as McpErrorKind
     from rebrew.library.flirt import SignatureFileError as SignatureFileError
+    from rebrew.library.flirt import SignatureIndexKeyError as SignatureIndexKeyError
     from rebrew.library.vendor import VendorError as VendorError
     from rebrew.matcher.scoring import SimilarityUnavailable as SimilarityUnavailable
     from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
@@ -313,6 +314,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "RewriteRejected": ("rebrew.source.rewrite_gate", "RewriteRejected"),
     "SecurityScanUnavailable": ("rebrew.security_scan", "SecurityScanUnavailable"),
     "SignatureFileError": ("rebrew.library.flirt", "SignatureFileError"),
+    "SignatureIndexKeyError": ("rebrew.library.flirt", "SignatureIndexKeyError"),
     "SimilarityUnavailable": ("rebrew.matcher.scoring", "SimilarityUnavailable"),
     "Tc16Error": ("rebrew.compiler.tc16", "Tc16Error"),
     "ToolchainError": ("rebrew.compiler.toolchain", "ToolchainError"),
@@ -430,6 +432,7 @@ __all__ = [
     "RewriteRejected",
     "SecurityScanUnavailable",
     "SignatureFileError",
+    "SignatureIndexKeyError",
     "SimilarityUnavailable",
     "SourceRefusal",
     "Tc16Error",

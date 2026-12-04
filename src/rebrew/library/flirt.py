@@ -30,8 +30,8 @@ from rebrew.cli import (
     require_config,
     untrusted_text,
 )
-from rebrew.errors import RebrewError
-lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, ConfigError, env_dir_path
+from rebrew.errors import ConfigError, RebrewError  # base classes: definition-time use
+lazy from rebrew.config import REBREW_FLIRT_SIGS_DIR_ENV, env_dir_path
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.utils import (
     SOURCE_CHECKOUT,
@@ -548,6 +548,14 @@ class SignatureFileError(RebrewError, ValueError):
     """A ``.sig`` or ``.pat`` file python-flirt cannot parse."""
 
 
+class SignatureIndexKeyError(ConfigError):
+    """A signature directory's ``index.json`` lists a key that is not a path inside it.
+
+    The message names the index as ``<directory>/index.json`` and the key as written,
+    never a host path.
+    """
+
+
 #: Exceptions a parse never turns into :class:`SignatureFileError`: the process is ending.
 _EXITS = (KeyboardInterrupt, SystemExit, GeneratorExit)
 
@@ -693,6 +701,29 @@ def _read_sig_index(base: Path) -> dict[str, Any] | None:
     return data
 
 
+def _index_key_inside(base: Path, key: Any) -> bool:
+    """Whether index key *key* names a path inside *base*, decided without leaving it.
+
+    The key must be a portable relative path (:func:`portable_path_parts`: no ``..``, no
+    absolute spelling), checked with backslashes read as separators too, since ReconDB's
+    POSIX filenames keep literal backslashes (as :func:`_local_signature_path` does).  No
+    directory or file ``base / key`` walks through may be a symlink.  Only paths under
+    *base* are ``lstat``-ed; the joined path is never resolved, so the answer does not
+    depend on anything outside *base*.
+    """
+    if not isinstance(key, str):
+        return False
+    spelling = key.replace("\\", "/") if os.sep == "/" else key
+    if not portable_path_parts(spelling):
+        return False
+    current = base
+    for part in Path(key).parts:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return True
+
+
 def _indexed_arch(meta: Any) -> str:
     """The architecture an index entry *meta* states; ``""`` when it states none."""
     return str(meta.get("arch", "")) if isinstance(meta, dict) else ""
@@ -712,7 +743,7 @@ def _arch_index(
     has none to read.  Raises :class:`ConfigError` for an index that cannot be
     read, whose ``schema_version`` is not :data:`SIGNATURE_INDEX_SCHEMA_VERSION`
     (a recondb before :data:`RECONDB_INDEX_RELEASE`), or that lists a key outside
-    its directory (:func:`_local_signature_path`).
+    its directory (:class:`SignatureIndexKeyError`, :func:`_index_key_inside`).
     """
     index: dict[str, str] = {}
     indexed: dict[Path, list[str]] = {}
@@ -726,7 +757,10 @@ def _arch_index(
             continue
         files = data["files"]
         for key in files:  # a project's own index must not name a file outside its directory
-            _local_signature_path(base, key)
+            if not _index_key_inside(base, key):
+                raise SignatureIndexKeyError(
+                    f"{base.name}/index.json: key {key!r} is not a path inside its directory"
+                )
         indexed[base] = list(files)
         for key, meta in files.items():
             index.setdefault(key, _indexed_arch(meta))

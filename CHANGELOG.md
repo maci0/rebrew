@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)
+
 ### Fixed
 
 - `test_binding_storage_macro_definition` preprocesses with the host `cc`
