@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.105.0] - 2026-12-04
+
 ### Added
 
 - `source review-fixes` previews Clang-Tidy YAML and Coccinelle-style
