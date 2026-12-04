@@ -215,6 +215,28 @@ class TestMultiMarkerScan:
         resolved = (cfg_v2.reversed_dir / e2[0].filepath).resolve()
         assert resolved == (cfg_v2.shared_dir / "common.c").resolve()
 
+    @pytest.mark.parametrize("same_va", [False, True])
+    def test_match_batch_work_list_is_the_targets_own(self, tmp_path: Path, same_va: bool) -> None:
+        """``match batch`` for V2 compares only V2's rows against V2's binary, and a VA both
+        targets use keeps V2's row (D-engines10-1207)."""
+        from rebrew.matching.batch import find_all_stubs
+
+        cfg_v1 = _cfg(tmp_path, "V1")
+        cfg_v2 = _cfg(tmp_path, "V2")
+        v2_va = 0x401000 if same_va else 0x501000
+        write_source(
+            cfg_v1.shared_dir / "common.c",
+            f"/* ADDRESS: V1 0x401000 */\n/* ADDRESS: V2 0x{v2_va:x} */\n"
+            "int common(void){ return 1; }\n",
+            encoding="utf-8",
+            metadata_fields={
+                "V1.0x401000": {"kind": "FUNCTION", "status": "STUB", "size": 32},
+                f"V2.0x{v2_va:x}": {"kind": "FUNCTION", "status": "STUB", "size": 32},
+            },
+        )
+        stubs = find_all_stubs(cfg_v2.reversed_dir, cfg=cfg_v2, warn_duplicates=False)
+        assert [(stub.module, int(stub.va, 16)) for stub in stubs] == [("V2", v2_va)]
+
     def test_local_and_shared_coexist(self, tmp_path: Path) -> None:
         cfg = _cfg(tmp_path)
         write_source(

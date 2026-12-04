@@ -18,7 +18,7 @@ lazy from typing import Any
 
 from rebrew.limits import NO_DELTA
 lazy from rebrew.cli import console
-lazy from rebrew.config import ProjectConfig
+lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.metadata.bindings import (
     has_skip_annotation,
     min_valid_va_for,
@@ -65,8 +65,13 @@ def _parse_annotations(
     metadata_dir: Path | None = None,
     min_va: int = 0x1000,
     min_size: int = 0,
+    target_name: str | None = None,
 ) -> list[StubInfo]:
     """Parse annotations with configurable status and delta filters.
+
+    *target_name* (the active target's module) keeps only that target's
+    bindings: a shared source carries one anchor per target, and another
+    target's row compared against this target's binary is no evidence.
 
     *metadata_dir* defaults to ``filepath.parent``; batch callers pass
     ``cfg.metadata_dir`` so rows stored at the project's metadata root are
@@ -82,7 +87,7 @@ def _parse_annotations(
         ignored = set()
     meta_dir = metadata_dir if metadata_dir is not None else filepath.parent
 
-    entries = read_source_bindings(filepath, metadata_dir=meta_dir)
+    entries = read_source_bindings(filepath, target_name=target_name, metadata_dir=meta_dir)
     if not entries:
         return []
 
@@ -180,11 +185,11 @@ def _collect_with_dedup(
     sort_key: Callable[[StubInfo], Any],
     warn_duplicates: bool = True,
 ) -> list[StubInfo]:
-    """Collect StubInfo entries from source files, deduplicating by VA."""
+    """Collect StubInfo entries from source files, deduplicating by module and VA."""
     from rebrew.utils import rel_display_path
 
     results: list[StubInfo] = []
-    seen_vas: dict[str, str] = {}
+    seen: dict[tuple[str, str], str] = {}
     dup_warnings: list[str] = []
 
     if not reversed_dir.exists():
@@ -194,15 +199,15 @@ def _collect_with_dedup(
         infos = parser_fn(cfile)
         rel_name = rel_display_path(cfile, reversed_dir)
         for info in infos:
-            va_str = info.va
-            if va_str in seen_vas:
+            key = (info.module, info.va)
+            if key in seen:
                 if warn_duplicates:
                     dup_warnings.append(
-                        f"  [yellow]warning:[/yellow] Duplicate VA {va_str} found in {rel_name} "
-                        f"(already in {seen_vas[va_str]}), skipping"
+                        f"  [yellow]warning:[/yellow] Duplicate VA {info.va} found in {rel_name} "
+                        f"(already in {seen[key]}), skipping"
                     )
                 continue
-            seen_vas[va_str] = rel_name
+            seen[key] = rel_name
             results.append(info)
 
     for w in dup_warnings:
@@ -225,6 +230,7 @@ def _find_by_status(
     """Collect every source in *reversed_dir* whose status is in *status_filter*."""
     md = cfg.metadata_dir if cfg is not None else None
     min_va = min_valid_va_for(cfg)
+    module = target_module(cfg) if cfg is not None else None
 
     def parse(cfile: Path) -> list[StubInfo]:
         return _parse_annotations(
@@ -235,6 +241,7 @@ def _find_by_status(
             metadata_dir=md,
             min_va=min_va,
             min_size=min_size,
+            target_name=module,
         )
 
     return _collect_with_dedup(
@@ -414,7 +421,7 @@ def update_stub_to_matched(
     candidates = [
         a
         for a in source_bindings(original, filepath, None, None, metadata_dir)
-        if a.va == int(stub.va, 16) and a.is_function
+        if a.va == int(stub.va, 16) and a.module == stub.module and a.is_function
     ]
     if len(candidates) != 1:
         return False

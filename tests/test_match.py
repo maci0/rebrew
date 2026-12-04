@@ -1110,7 +1110,7 @@ class TestUpdateStubToMatched:
             symbol="f",
             cflags="/O2",
             status="STUB",
-            module="T",
+            module="SERVER",
         )
 
     def test_splices_second_function_not_first(
