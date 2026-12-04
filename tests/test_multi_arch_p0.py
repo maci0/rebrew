@@ -800,6 +800,45 @@ class TestMipsHalfWordAndLocalJumps:
         ]
 
     @pytest.mark.parametrize(("triple", "order"), [("mips", "big"), ("mipsel", "little")])
+    def test_jal_to_an_uncatalogued_callee_is_masked_like_other_unbound_operands(
+        self, tmp_path: Path, triple: str, order: str
+    ) -> None:
+        """Nothing binds ``ext`` (no function of that name reversed yet): the 26-bit field is
+        masked when the opcode agrees, as an x86 call or a MIPS %hi/%lo is, and refused under
+        strict (D-engines10-1201)."""
+        from rebrew.compare.coff_reloc import smart_reloc_compare
+        from rebrew.compiler.compile import compile_and_compare
+        from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+        obj = _assemble_mips(tmp_path, triple)
+        config = SimpleNamespace(arch="mips32", target_binary=tmp_path / "absent")
+        catalog = {"g_var": self._G_VAR}
+
+        def compare(target: bytes) -> Any:
+            return compile_and_compare(
+                config,
+                tmp_path / "pair.s",
+                "caller",
+                target,
+                "",
+                _precompiled_obj=str(obj),
+                name_to_va=catalog,
+                section_va=0x1000,
+            )
+
+        target = _mips_words(order, 0x0C000404, 0, 0x0C000ABC, 0)
+        result = compare(target)
+        assert result.matched, result.message
+        assert result.status == "RELOC"
+        # j (opcode 2) where the object has jal (3): the opcode bits still compare.
+        assert not compare(_mips_words(order, 0x0C000404, 0, 0x08000ABC, 0)).matched
+        code, _offsets, typed = parse_obj_symbol_and_relocs(obj, "caller")
+        strict = smart_reloc_compare(
+            code, target, typed, name_to_va=catalog, section_va=0x1000, strict=True
+        )
+        assert not strict[0]
+
+    @pytest.mark.parametrize(("triple", "order"), [("mips", "big"), ("mipsel", "little")])
     def test_jal_to_static_function_binds_through_section_offset(
         self, tmp_path: Path, triple: str, order: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -1271,8 +1271,12 @@ def smart_reloc_compare(
                         if bound is None or bound < 0
                         else _mips_linked_word(typed_relocs, idx, obj_bytes, fmt, bound)
                     )
-                    if rec.type == _R_MIPS_26 and (
-                        rec.local_offset is None or section_va is not None
+                    # A bound jump must reach its callee. An external callee the
+                    # catalog does not name is masked below like any unbound operand.
+                    if (
+                        rec.type == _R_MIPS_26
+                        and linked is not None
+                        and (rec.local_offset is None or section_va is not None)
                     ):
                         valid = actual == linked
                         mips_jump_conflict |= not valid
