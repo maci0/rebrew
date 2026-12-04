@@ -362,6 +362,11 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
         raw = ne.seg_bytes(segment.index - 1)
         direct: dict[int, tuple[int, int] | None] = {}
         chained: dict[int, tuple[int, int] | None] = {}
+        # (kind, word) -> the record values that walked on from it, at most two.  A record
+        # whose values already walked from a word would claim the rest of the chain again
+        # with the same results; past a word two different values walked, every chained
+        # claim is a conflict already.  Each word is walked at most twice per kind.
+        walked: dict[tuple[int, int], set[tuple[int, int]]] = {}
         for location, fixup in records:
             kind = fixup.address_type & 0xF
             if (
@@ -372,19 +377,27 @@ def internal_far_calls(ne: NeImage) -> dict[tuple[int, int], tuple[int, int]]:
             ):
                 continue
             field = 3 if kind == SOURCE_SELECTOR else 1
+            values = (fixup.target, fixup.addend if kind == SOURCE_FAR_POINTER else 0)
             for word in walk_fixup_chain(raw, location):
+                walkers = walked.setdefault((kind, word), set())
+                done = values in walkers or len(walkers) >= 2
+                if done and word != location:
+                    break
+                if len(walkers) < 2:
+                    walkers.add(values)
                 site = word - field
-                if site < 0 or site + 5 > len(raw) or raw[site] != FAR_CALL_OPCODE:
-                    continue
-                offset = (
-                    int.from_bytes(raw[site + 1 : site + 3], "little")
-                    if kind == SOURCE_SELECTOR
-                    else fixup.addend
-                )
-                result = (fixup.target, offset)
-                claims = direct if word == location else chained
-                if claims.setdefault(site, result) != result:
-                    claims[site] = None
+                if site >= 0 and site + 5 <= len(raw) and raw[site] == FAR_CALL_OPCODE:
+                    offset = (
+                        int.from_bytes(raw[site + 1 : site + 3], "little")
+                        if kind == SOURCE_SELECTOR
+                        else fixup.addend
+                    )
+                    result = (fixup.target, offset)
+                    claims = direct if word == location else chained
+                    if claims.setdefault(site, result) != result:
+                        claims[site] = None
+                if done:  # the head's own direct claim is made; the rest is walked already
+                    break
         targets.update(
             ((segment.index, site), result)
             for site, result in (chained | direct).items()

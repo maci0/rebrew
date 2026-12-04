@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
 import pytest
@@ -202,3 +203,36 @@ def test_far_calls_prefer_direct_fixups_and_omit_conflicting_chain_claims(
     path = tmp_path / "conflict.exe"
     path.write_bytes(_ne(bytes(code), _records(*records)))
     assert internal_far_calls(NeImage(path)) == ({(1, 20): (2, 8)} if direct else {})
+
+
+def test_far_calls_walk_each_chain_word_a_bounded_number_of_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Records sharing one chain do not each walk it again: the work is linear in the
+    records and the chain, not their product (D-engines10-1403)."""
+    from rebrew.formats import ne_analysis
+    from rebrew.formats.ne_analysis import NeImage, internal_far_calls
+
+    links, heads = 500, 200
+    code = bytearray(2 * links)
+    for offset in range(0, len(code) - 2, 2):
+        struct.pack_into("<H", code, offset, offset + 2)
+    struct.pack_into("<H", code, len(code) - 2, 0xFFFF)
+    # Many records name the chain's head, some with another target, some start mid-chain.
+    records = (
+        [(2, 0, 0, 2, 0)] * heads + [(2, 0, 0, 1, 0)] * 3 + [(2, 0, 2 * k, 2, 0) for k in range(50)]
+    )
+    path = tmp_path / "chain.exe"
+    path.write_bytes(_ne(bytes(code), _records(*records)))
+    steps = 0
+    walk = ne_analysis.walk_fixup_chain
+
+    def counted(raw: bytes, location: int) -> Iterator[int]:
+        nonlocal steps
+        for word in walk(raw, location):
+            steps += 1
+            yield word
+
+    monkeypatch.setattr(ne_analysis, "walk_fixup_chain", counted)
+    assert internal_far_calls(NeImage(path)) == {}
+    assert steps <= 2 * links + len(records)
