@@ -397,3 +397,41 @@ class TestReturnCoverage:
         o.memory = c.memory = types.SimpleNamespace(load=unreadable)
         proven, reason = prove_mod._compare_state_pairs([o], [c], False, [0x2000])
         assert not proven and "INCONCLUSIVE" in reason and "0x2000" in reason
+
+
+# ---------------------------------------------------------------------------
+# 6. A reloc call shares its return only between calls with equal arguments
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not has_claripy, reason="angr not installed")
+class TestRelocCallReturnsFollowTheArguments:
+    """Order-paired reloc calls share a return only when their arguments can be read and match."""
+
+    @staticmethod
+    def _wrapper(argument_offset: int) -> bytes:
+        # mov eax, [esp+N]; push eax; call <external>; add esp, 4; ret
+        return bytes.fromhex(f"8b4424{argument_offset:02x}50e80001000083c404c3")
+
+    @pytest.mark.parametrize("symbol", ["_g", "_g@4"])
+    def test_a_wrapper_passing_another_argument_is_not_proven(self, symbol: str) -> None:
+        proven, message = prove_mod.prove_equivalence(
+            self._wrapper(4),
+            self._wrapper(8),
+            {6: symbol},
+            "int __cdecl f(int a, int b)",
+            timeout=60,
+        )
+        assert not proven, message
+        # Only a call without readable arguments gets an unshared return.
+        assert ("not shared" in message) == (symbol == "_g"), message
+
+    def test_a_stdcall_wrapper_passing_the_same_argument_is_proven(self) -> None:
+        proven, message = prove_mod.prove_equivalence(
+            self._wrapper(4),
+            self._wrapper(4),
+            {6: "_g@4"},
+            "int __cdecl f(int a, int b)",
+            timeout=60,
+        )
+        assert proven, message

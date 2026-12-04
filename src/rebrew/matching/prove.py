@@ -331,6 +331,11 @@ _CC_TOKEN_RE = re.compile(
 #: ``arg<N>`` constraint key.
 _ARG_KEY_RE = re.compile(r"arg(\d+)$")
 
+#: MSVC stdcall symbol ``_Name@N``: the callee takes exactly N bytes of stack
+#: arguments (``ret imm16`` bounds N).
+_STDCALL_SYMBOL_RE = re.compile(r"^_[^@]+@(\d{1,5})$")
+_MAX_STDCALL_ARG_BYTES = 0xFFFF
+
 
 def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     """Walk *declarator* to find the function's own ``function_declarator``.
@@ -1009,6 +1014,8 @@ def prove_equivalence(
     # followed by stubs for COFF reloc call targets in the compiled blob.
     stub_offset_base = len(iat_stub_map_orig)  # reloc stubs start here
     stub_hooks: list[int] = list(iat_stub_map_orig.values())
+    # Reloc stubs whose symbol names the stack argument words (stdcall ``@N``).
+    stub_arg_words: dict[int, int] = {}
 
     # Each COFF IMAGE_REL_I386_REL32 relocation holds a 4-byte near-call displacement. In a raw
     # blob, angr may follow it anywhere inside or outside the blob, causing path explosion.
@@ -1049,9 +1056,13 @@ def prove_equivalence(
                 "--watch-va for the differing side effect."
             )
         orig_call_k = 0  # next orig call site to pair by order
-        for i, (offset, _sym_name) in enumerate(sorted(reloc_offsets.items())):
+        for i, (offset, sym_name) in enumerate(sorted(reloc_offsets.items())):
             if 0 <= offset <= len(compiled_bytes) - 4:
                 stub_addr = (STUB_BASE + (stub_offset_base + i) * 4) & 0xFFFFFFFF
+                stdcall = _STDCALL_SYMBOL_RE.match(sym_name)
+                arg_bytes = int(stdcall[1]) if stdcall else -1
+                if 0 <= arg_bytes <= _MAX_STDCALL_ARG_BYTES and arg_bytes % 4 == 0:
+                    stub_arg_words[stub_addr] = arg_bytes // 4
                 # REL32: target = (offset + 4) + displacement
                 # => displacement = stub_addr - (offset + 4)  (mod 2^32)
                 disp = (stub_addr - (offset + 4)) & 0xFFFFFFFF
@@ -1126,25 +1137,22 @@ def prove_equivalence(
     except Exception as e:
         return False, f"Failed to create angr projects: {e}"
 
-    # Shared registry of return-value symbols keyed by (stub address,
-    # call-site address, argument fingerprint).  Both projects' SimProcedures
-    # look up the same BV when the same call site fires with equal arguments,
-    # so external call returns are constrained-equal across the equivalence
-    # check.  Without sharing, ReturnUnconstrained creates fresh symbols per
-    # project, and Z3 finds counterexamples where two wrappers return
-    # "different" nondet values for the same external call — making RELOC
-    # wrapper functions unprovable.  Without the call-site + args key, one
-    # shared BV per stub would instead equate *distinct* calls (two strcmp
-    # results, two malloc pointers), which can fake an equivalence.
-    shared_stub_returns: dict[tuple[int, int, str], Any] = {}
+    # Shared registry of return-value symbols keyed by (stub address, argument
+    # fingerprint).  Each reloc stub is one order-paired call site, so both
+    # projects reach it for the same logical call; sharing its return when the
+    # arguments are equal keeps reloc wrappers provable.  angr hands a
+    # ``run(*args)`` procedure no arguments, so they are read from the stack,
+    # which needs the callee's argument size: only a stdcall ``_Name@N``
+    # symbol states it.  Any other call returns a fresh value in each
+    # function, like an import, since a key without the arguments would equate
+    # calls that pass different ones (D-engines10-045).
+    shared_stub_returns: dict[tuple[int, str], Any] = {}
 
     class SharedReturnStub(angr.SimProcedure):
-        """SimProcedure returning a shared 32-bit BV per (stub, call site, args).
+        """SimProcedure returning a shared 32-bit BV per (stub, stack arguments).
 
-        ``claripy.BVS`` names embed a per-site counter when an arg is
-        symbolic, so each distinct call site (and each distinct symbolic
-        argument formula at that site) gets its own symbol.  Concrete args
-        hash by value; anything unhashable falls back to ``repr``.
+        Concrete args hash by value, symbolic ones by formula structure
+        (:func:`_fingerprint_args`).
         """
 
         ARGS_MISMATCH = True
@@ -1153,22 +1161,26 @@ def prove_equivalence(
         def run(self, *args: Any, **kwargs: Any) -> Any:
             stub_addr = self.addr
             assert stub_addr is not None  # angr sets addr before invoking run()
-            callsite = self.state.solver.eval(self.state.regs.eip - 5)
-            key = (stub_addr, callsite, _fingerprint_args(self.state.solver, args))
+            esp = self.state.regs.esp  # the return address; arguments follow
+            stack_args = tuple(
+                self.state.memory.load(esp + 4 * (1 + i), 4, endness="Iend_LE")
+                for i in range(stub_arg_words[stub_addr])
+            )
+            key = (stub_addr, _fingerprint_args(self.state.solver, stack_args))
             bv = shared_stub_returns.get(key)
             if bv is None:
-                bv = claripy.BVS(f"shared_ret_0x{stub_addr:x}_0x{callsite:x}", 32)
+                bv = claripy.BVS(f"shared_ret_0x{stub_addr:x}", 32)
                 shared_stub_returns[key] = bv
             return bv
 
-    class ImportReturnStub(angr.SimProcedure):
-        """A fresh 32-bit return per call of an import nothing models."""
+    class UnsharedReturnStub(angr.SimProcedure):
+        """A fresh 32-bit return per call of an external function nothing models."""
 
         ARGS_MISMATCH = True
 
         @override
         def run(self, *args: Any, **kwargs: Any) -> Any:
-            return self.state.solver.BVS("import_ret", 32)  # type: ignore[no-untyped-call]
+            return self.state.solver.BVS("external_ret", 32)  # type: ignore[no-untyped-call]
 
     # Hook all stub addresses on both blobs.  Prefer specific Win32
     # SimProcedures (constrained return values) over a generic stub to reduce
@@ -1177,7 +1189,7 @@ def prove_equivalence(
     # pass different arguments would otherwise return the same value and prove
     # equivalent (D-engines10-045).  A function whose result depends on one
     # stays unproven.
-    import_stubs = frozenset(iat_stub_map_orig.values())
+    unshared_stubs = frozenset(s for s in stub_hooks if s not in stub_arg_words)
     win32_procs = get_win32_simprocs()
     for stub_addr in stub_hooks:
         api_name = iat_api_names.get(stub_addr, "")
@@ -1192,11 +1204,10 @@ def prove_equivalence(
             else:
                 ret_proc_orig = win32_procs[api_name]()
                 ret_proc_comp = win32_procs[api_name]()
-        elif stub_addr in import_stubs:
-            ret_proc_orig = ImportReturnStub()
-            ret_proc_comp = ImportReturnStub()
+        elif stub_addr in unshared_stubs:
+            ret_proc_orig = UnsharedReturnStub()
+            ret_proc_comp = UnsharedReturnStub()
         else:
-            # Use shared-return stub so both projects see equal returns
             ret_proc_orig = SharedReturnStub()
             ret_proc_comp = SharedReturnStub()
         with warnings.catch_warnings():
@@ -1286,15 +1297,16 @@ def prove_equivalence(
         return False, f"INCONCLUSIVE: path coverage is incomplete ({incomplete})"
     if (
         not proven
-        and import_stubs
+        and unshared_stubs
         and any(
-            addr in import_stubs
+            addr in unshared_stubs
             for state in (*states_orig, *states_comp)
             for addr in state.history.bbl_addrs
         )
     ):
         message += (
-            " (an import was called: its return is not shared between the two functions, "
+            " (an import, or an external function without a stdcall argument size, was called: "
+            "its return is not shared between the two functions, "
             "so a result that depends on it is not proven)"
         )
     return proven, message

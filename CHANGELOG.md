@@ -27,6 +27,13 @@
 - `rebrew match batch` and `match run` no longer promote a genetic-search match that depends on a `#pragma` outside the function (`optimize`, `intrinsic`, `check_stack`, `auto_inline`, which the pragma mutations add around the definition or above its anchor). The match was confirmed on the whole mutated file but only the definition was spliced, so STATUS became RELOC for a source that no longer compiled to the target and the next `rebrew test` demoted it, losing the winning variant. Such a match is now left unspliced with a warning, and the matched source stays in `output/ga_runs/<symbol>.best.c`. (D-engines10-1211)
 - A MIPS `jal` to a callee the catalog does not name (any function not reversed yet) is masked in tolerant comparison when its opcode bits agree, like an x86 `call` or a MIPS `%hi`/`%lo` to an uncatalogued symbol, and still refused under `strict`. It was a hard mismatch, so `rebrew test`, `verify`, the genetic search and the flag sweep reported a byte-exact reconstruction that calls an unreversed function as NEAR_MATCHING, with a message saying the operand was masked. A `jal` to a catalogued callee must still reach it. (D-engines10-1201)
 - An i386 ELF object (the `gcc-3.2-rh8` and `ack-6.2-*-linux386` profiles) gives typed relocations, and a `call` (`R_386_PC32`, `R_386_PLT32`) is checked as PC-relative, `R_386_32` as an absolute address. Every relocation was checked as an absolute address, so tolerant comparison masked a call to the wrong catalogued function as RELOC, and with `check_known_bindings` a call to the right one was a `CONFLICT` and the function failed. (D-engines10-1204)
+- `rebrew prove` shares a reloc call's return between the two functions only
+  when the paired calls pass equal arguments. The stub saw no arguments, so
+  its key was one per call site whatever was passed, and a candidate passing
+  another argument to an external function was reported PROVEN. The
+  arguments are read from the stack for a stdcall `_Name@N` symbol; any other
+  reloc call now returns a fresh value per call, like an import, so a
+  wrapper whose result depends on it no longer proves. (D-engines10-045)
 
 ## [6.116.0] - 2026-12-07
 
