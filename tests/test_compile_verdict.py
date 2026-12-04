@@ -237,3 +237,32 @@ def test_a_retained_toolchain_rejection_is_a_verdictless_422(
         refusal = json.loads(raw)
         assert (status, refusal["error"]) == (422, "toolchain-rejected"), raw
         assert "error C2065" in refusal["detail"]
+
+
+@pytest.mark.parametrize(
+    "op", ["rebrew.verify_function", "rebrew.apply_candidate", "rebrew.flag_search"]
+)
+def test_a_snapshot_config_rebrew_refuses_is_invalid_project_config(
+    tmp_path: Path, op: str
+) -> None:
+    """The caller's own rebrew-project.toml is at fault: 400, never the engine's 500."""
+    config, entries = _stage(tmp_path)
+    assert config.filestore is not None and config.workspace is not None
+    outside = config.workspace / "another-project" / "src"
+    outside.mkdir(parents=True)
+    refused = PROJECT.replace(b'reversed_dir = "src"', f'reversed_dir = "{outside}"'.encode())
+    digest = hashlib.sha256(refused).hexdigest()
+    (config.filestore / "binaries" / digest).write_bytes(refused)
+    staged = {"digest": digest, "size": len(refused), "key": f"binaries/{digest}"}
+    entries = [
+        {**entry, **staged} if entry["path"] == "rebrew-project.toml" else entry
+        for entry in entries
+    ]
+    body = json.loads(_request(entries))
+    if op == "rebrew.flag_search":
+        fields = ("source", "source_sha256", "va", "files", "rebrew_target", "sha256", "binary_key")
+        body = {field: body[field] for field in fields}
+    status, raw = dispatch(config, op, json.dumps(body).encode())
+    refusal = json.loads(raw)
+    assert (status, refusal["error"]) == (400, "invalid-project-config"), raw
+    assert refusal["detail"].startswith("invalid project config: rebrew-project.toml"), raw

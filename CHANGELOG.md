@@ -12,6 +12,14 @@
   and `error` keys. `rebrew.c_syntax.fixup` no longer re-exports
   `mask_msvc_syntax` and `parse_c_source`; import them from
   `rebrew.c_syntax.parser`. (D-engines10-029)
+- **Breaking:** `rebrew.verify_function`, `rebrew.apply_candidate` and `rebrew.flag_search`
+  answer a retained `rebrew-project.toml` rebrew refuses (for example a
+  `reversed_dir` that puts `[project].shared_dir` outside the metadata
+  directory) with 400 `invalid-project-config`, not 500 `engine-error`: they
+  load the snapshot config through the same check as the other retained ops.
+  `rebrew.ops.core.OP_PROBLEMS` (`rebrew.ops.OP_PROBLEMS`) and the dispatch schema list
+  `invalid-project-config` for `apply_candidate` and `flag_search`;
+  `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-217)
 
 ### Fixed
 

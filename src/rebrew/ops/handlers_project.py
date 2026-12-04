@@ -73,6 +73,7 @@ from rebrew.ops.staging import (
     binary_file,
     checked_coverage_input,
     confined_snapshot_config,
+    project_config,
     project_file,
     project_root,
     retained_metadata_backend,
@@ -359,7 +360,6 @@ def _run_candidate(
 ) -> dict[str, Any]:
     applying = req if isinstance(req, ApplyCandidateRequest) and apply else None
     from rebrew.c_syntax.parser import find_c_function_definitions
-    from rebrew.config import load_config
     from rebrew.utils import portable_path_parts
 
     if len(req.candidate.encode()) > CANDIDATE_MAX_BYTES:
@@ -412,7 +412,7 @@ def _run_candidate(
         except ValueError:
             # A source shared by targets anchors this address for several of them (a game and
             # its setup program): the request's target names the function.
-            module = target_module(load_config(root, target=req.rebrew_target))
+            module = target_module(project_config(root, req.rebrew_target))
             if not any(
                 binding.va == req.va and binding.module == module
                 for binding in read_source_bindings(source)
@@ -425,7 +425,7 @@ def _run_candidate(
         candidate = _candidate_with_anchor(req.candidate, module, req.va)
         source.write_text(candidate, encoding="utf-8")
         rewritten = apply_project_cflags(root, req.rebrew_target, req.project_cflags)
-        cfg = load_config(root, target=req.rebrew_target)
+        cfg = project_config(root, req.rebrew_target)
         confined_snapshot_config(cfg, root)
         retained_compile_refusal(cfg, [source])
         from rebrew.c_syntax.parser import function_signatures
@@ -854,7 +854,6 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
         len(value) > 1024 or "\x00" in value for value in (req.toolchains, req.exclude_toolchains)
     ):
         raise invalid_request("toolchain selectors must be at most 1024 characters")
-    from rebrew.config import load_config
 
     check_manifest_size(req.files)
     paths = [f.path for f in req.files]
@@ -877,7 +876,7 @@ def flag_search(config: WorkerConfig, req: FlagSearchRequest) -> dict[str, Any]:
         source = project_file(root, req.source, "source")
         if sha256_file(source) != req.source_sha256:
             raise invalid_request("source does not match its retained digest")
-        cfg = load_config(root, target=req.rebrew_target)
+        cfg = project_config(root, req.rebrew_target)
         remote_header_refusal(cfg, [source])
         arguments = [
             "match",

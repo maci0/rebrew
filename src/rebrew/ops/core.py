@@ -764,13 +764,13 @@ _COVERAGE_PROBLEMS = _RETAINED_PROBLEMS | {COVERAGE_INPUT_UNVERIFIED}
 #: ``errors``; a test holds every refusal an op's code reaches to its entry.
 OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.analyse": frozenset({ANALYSIS_CAPTURE_FAILED, COMPILER_NOT_OFFERED, READSET_TOO_LARGE}),
-    "rebrew.apply_candidate": _CANDIDATE_PROBLEMS,
+    "rebrew.apply_candidate": _CANDIDATE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_function": _CANDIDATE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.build": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.verify_target": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.retained_source_operation": _COMPILE_PROBLEMS
     | {INVALID_PROJECT_CONFIG, CANDIDATE_NAME_TAKEN, DECOMPME_CONTEXT_CHANGED},
-    "rebrew.flag_search": _COMPILE_PROBLEMS,
+    "rebrew.flag_search": _COMPILE_PROBLEMS | {INVALID_PROJECT_CONFIG},
     "rebrew.coverage_report": _COVERAGE_PROBLEMS,
     "rebrew.report": _COVERAGE_PROBLEMS | {REPORT_OUTPUT_INVALID},
     "rebrew.data_list": _COVERAGE_PROBLEMS | {COMPILER_NOT_OFFERED},

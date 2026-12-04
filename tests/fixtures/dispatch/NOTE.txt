@@ -81,3 +81,5 @@ in the local fixture unless a backend source is named.
   including zero totals when no remote compile calls ran.
 - Declared the splat_parse reply, with minimum 0 and maximum 2^63-1 on every
   segment and subsegment offset, address and size and on rom_end.
+- Added invalid-project-config to apply_candidate and flag_search: both
+  load the snapshot config through project_config.
