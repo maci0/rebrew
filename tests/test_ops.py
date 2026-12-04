@@ -1457,6 +1457,67 @@ class TestFunctionOps:
             )
             assert calls == []
 
+    @pytest.mark.parametrize(("va", "symbol"), [(ENTRY_VA, "_first"), (ENTRY_VA + 0x10, "_second")])
+    def test_verify_function_tests_the_function_at_the_requested_va(
+        self,
+        world: tuple[WorkerConfig, Path],
+        monkeypatch: pytest.MonkeyPatch,
+        va: int,
+        symbol: str,
+    ) -> None:
+        """A published source with two functions: the request's ``va`` picks the one tested,
+        and a ``va`` no binding of the file has is refused (D-engines10-1602)."""
+        from rebrew.compiler.compile import CompareResult
+        from rebrew.config import load_config
+        from rebrew.metadata.functions import record_function_identity
+
+        _in_process(monkeypatch, "rebrew.verify_function")
+        config, project = _project_copy(world, f"verify-va-{va:x}")
+        cfg = load_config(project)
+        # The fixture's two functions, each in its own stub, move into one source.
+        for offset in (0, 0x10):
+            (cfg.reversed_dir / f"fcn_{ENTRY_VA + offset:08x}.c").unlink()
+        source = cfg.reversed_dir / "pair.c"
+        module = cfg.module
+        source.write_text(
+            f"/* ADDRESS: {module} 0x{ENTRY_VA:08x} */\nint first(void) {{ return 0; }}\n"
+            f"/* ADDRESS: {module} 0x{ENTRY_VA + 0x10:08x} */\nint second(void) {{ return 1; }}\n"
+        )
+        for offset, name in ((0, "first"), (0x10, "second")):
+            record_function_identity(
+                cfg.metadata_dir,
+                module=cfg.module,
+                va=ENTRY_VA + offset,
+                file=source.relative_to(cfg.metadata_dir).as_posix(),
+                kind="FUNCTION",
+                symbol=f"_{name}",
+                name=name,
+                overwrite_name=True,
+            )
+        compiled: list[str] = []
+
+        def compare(_cfg: Any, _source: Any, sym: str, target: bytes, *_a: Any, **_k: Any) -> Any:
+            compiled.append(sym)
+            return CompareResult(
+                matched=True,
+                status="EXACT",
+                match_percent=100.0,
+                delta=0,
+                obj_bytes=target,
+                reloc_offsets=[],
+                message="EXACT",
+            )
+
+        monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
+        relative = source.relative_to(project).as_posix()
+        request = {"project_dir": str(project), "source": relative, "no_promote": True}
+        reply = _call(config, "rebrew.verify_function", {**request, "va": va, "size": 4})
+        assert (int(reply["va"], 16), reply["symbol"], compiled) == (va, symbol, [symbol])
+        body = json.dumps({**request, "va": ENTRY_VA + 2, "size": 4}).encode()
+        refusal = _refusal(config, "rebrew.verify_function", body)
+        assert (refusal["status"], refusal["error"]) == (400, "invalid-request"), refusal
+        assert "0x00401002" in refusal["detail"]
+
     def test_named_decompile_scales_pointer_arithmetic_by_the_element_width(
         self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
     ) -> None:

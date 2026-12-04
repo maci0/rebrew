@@ -244,14 +244,15 @@ def reference_flirt(config: WorkerConfig, req: ReferenceFlirtRequest) -> dict[st
 
 
 def verify_function(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]:
-    """Compile one source and byte-compare it to the target (``rebrew test <source> --json``).
+    """Compile one source and byte-compare the function at ``va`` to the target
+    (``rebrew test <source> --va <va> --json``; the first binding when ``va`` is 0).
 
     A mismatch is a result.  Without ``no_promote`` the comparison writes the
     function's STATUS into the project metadata, as ``rebrew test`` does.
     ``instructions`` (a candidate only) adds ``rebrew test --instructions``'s
     comparison.
     """
-    from rebrew.verify.test import run_test
+    from rebrew.verify.test import UnboundVaError, run_test
 
     if req.candidate:
         return verify_candidate(config, req)
@@ -262,7 +263,17 @@ def verify_function(config: WorkerConfig, req: VerifyRequest) -> dict[str, Any]:
     cfg = target_config(root, req.sha256)
     source = project_file(root, req.source, "source")
     remote_header_refusal(cfg, [source])
-    result = run_test(cfg, source, no_promote=req.no_promote, json_output=True)
+    try:
+        result = run_test(
+            cfg,
+            source,
+            no_promote=req.no_promote,
+            json_output=True,
+            va=req.va or None,
+            size=req.size or None,
+        )
+    except UnboundVaError as exc:
+        raise invalid_request(str(exc)) from None
     if "source" in result:
         # The project's path for it, as a candidate's report names it: the host's never leaves.
         result["source"] = req.source

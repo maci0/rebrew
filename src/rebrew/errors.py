@@ -101,6 +101,7 @@ if TYPE_CHECKING:
     from rebrew.source.c_rename import IdentifierRenameRefused as IdentifierRenameRefused
     from rebrew.source.rename_ops import RenameError as RenameError
     from rebrew.source.rewrite_gate import RewriteRejected as RewriteRejected
+    from rebrew.verify.test import UnboundVaError as UnboundVaError
     from rebrew.wibo import WiboError as WiboError
     from rebrew.workspace.config import WorkspaceConfigError as WorkspaceConfigError
     from rebrew.workspace.config import WorkspaceNotFound as WorkspaceNotFound
@@ -316,6 +317,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "UnshareError": ("rebrew.compiler.unshare", "UnshareError"),
     "UnsupportedBinaryFormat": ("rebrew.formats.binary_loader", "UnsupportedBinaryFormat"),
     "UnresolvedSymbolError": ("rebrew.compare.coff_reloc", "UnresolvedSymbolError"),
+    "UnboundVaError": ("rebrew.verify.test", "UnboundVaError"),
     "CoverageTomlError": ("rebrew.coverage.toml", "CoverageTomlError"),
     "ProjectCoverageError": ("rebrew.coverage.project", "ProjectCoverageError"),
     "VendorError": ("rebrew.library.vendor", "VendorError"),
@@ -430,6 +432,7 @@ __all__ = [
     "Tc16Error",
     "ToolchainError",
     "ToolchainErrorKind",
+    "UnboundVaError",
     "UnresolvedSymbolError",
     "UnshareError",
     "UnsupportedBinaryFormat",

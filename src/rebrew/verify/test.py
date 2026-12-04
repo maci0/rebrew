@@ -61,6 +61,7 @@ from rebrew.cli import (
     require_source_arg,
     source_targets_run,
 )
+from rebrew.errors import RebrewError  # base class: definition-time use
 lazy from rebrew.compare.coff_reloc import (
     CatalogScanError,
     binding_summary,
@@ -86,7 +87,6 @@ lazy from rebrew.compiler.compile import (
 )
 lazy from rebrew.compiler.context import CompileContext
 lazy from rebrew.config import ProjectConfig, target_module
-lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import PADDING_BYTES, extract_raw_bytes
 lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import (
@@ -2000,19 +2000,26 @@ def _run_test_impl(
     return result_dict
 
 
+class UnboundVaError(RebrewError, ValueError):
+    """:func:`run_test` was asked for a VA no binding of its source has."""
+
+
 def run_test(
     cfg: ProjectConfig,
     source: Path | str,
     *,
     no_promote: bool = False,
     json_output: bool = False,
+    va: int | None = None,
+    size: int | None = None,
 ) -> dict[str, Any]:
-    """Compile one source file and byte-compare its function to the target.
+    """Compile one source file and byte-compare one of its functions to the target.
 
-    The single-function pipeline ``rebrew test <source> --json`` runs, with
-    no CLI overrides: the symbol, VA and SIZE come from the source binding
-    and the project metadata, and the compile flags from the project's
-    toolchain resolution.  Returns the exact object the CLI prints
+    The single-function pipeline ``rebrew test <source> --va <va> --json``
+    runs: *va* selects the function bound at that address (the file's first
+    binding when None), *size* overrides its SIZE, and the symbol comes from
+    the source binding and the project metadata, the compile flags from the
+    project's toolchain resolution.  Returns the object the CLI prints
     (``source``, ``symbol``, ``va``, ``size``, ``status``, ``match_count``,
     ``total``, ``reloc_count``, ``obj_size``, ``context_hash``,
     ``mismatches``).  A byte mismatch is a result, not an error: the object
@@ -2020,15 +2027,21 @@ def run_test(
     engine from writing STATUS/SIZE back into the project metadata.
 
     Raises:
+        UnboundVaError: *va* is no address a binding of the source has.
         typer.Exit: A tooling failure that the CLI reports through
             ``error_exit`` (compile error, unextractable target bytes).
     """
     resolved = str(require_source_arg(cfg, str(source), json_mode=json_output))
     no_promote, status_skip_reason = _status_skip_for_source(cfg, resolved, no_promote)
-    lint_annos, name_to_va = _lint_preamble(cfg, resolved, size=None, json_output=json_output)
+    lint_annos, name_to_va = _lint_preamble(cfg, resolved, size=size, json_output=json_output)
+    if va is not None and all(binding.va != va for binding in lint_annos):
+        # The CLI's --va may override a stale binding; a caller naming a function may not.
+        raise UnboundVaError(f"no function of {Path(resolved).name} is bound at 0x{va:08x}")
     return _run_test_impl(
         cfg,
         resolved,
+        va=None if va is None else f"0x{va:x}",
+        size=size,
         no_promote=no_promote,
         json_output=json_output,
         status_skip_reason=status_skip_reason,

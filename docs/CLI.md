@@ -7811,6 +7811,9 @@ Op details the contract leaves open:
 - `rebrew.verify_function` with `instructions` true (a candidate only, else
   400) passes `--instructions` to `rebrew test`; `rebrew.verify_target` with
   `instructions` true passes it to `rebrew verify`.
+- `rebrew.verify_function` without a candidate tests the function of `source`
+  bound at `va` (the file's first binding when `va` is 0), with `size` as its
+  SIZE when non-zero; a `va` no binding of the file has is 400.
 - `rebrew.instruction_listing` answers the `instructions` object of
   `[va, va+size)` compared with itself (every row `equal`), standing in for an
   `EXACT` rebuild. `size` is 1 to 8192 bytes.
