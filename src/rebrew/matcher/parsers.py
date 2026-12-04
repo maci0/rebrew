@@ -518,6 +518,10 @@ def _parse_elf_symbol_bytes(
             # member for (EMB_SDA21, SDAREL16).
             rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
             records.append(CoffRelocRecord(offset, rtype, name, "elf-ppc", reloc.addend))
+        if records is not None and elf.header.machine_type == lief.ELF.ARCH.I386:
+            # REL: the addend is the slot's own bytes, which the comparison reads.
+            rtype = reloc.r_info(lief.ELF.Header.CLASS.ELF32) & 0xFF
+            records.append(CoffRelocRecord(offset, rtype, name, "elf-i386"))
         if records is not None and elf.header.machine_type == lief.ELF.ARCH.MIPS:
             fmt = "elf-mips" if big_endian else "elf-mipsel"
             # A call to a static function names the section symbol, so its

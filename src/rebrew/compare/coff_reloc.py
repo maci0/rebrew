@@ -118,6 +118,13 @@ _RELOC_TABLES: dict[str, dict[int, str]] = {
         1: "abs32",  # R_PPC_ADDR32
         10: "ppc_rel24",  # R_PPC_REL24 (24-bit word-aligned PC-relative branch)
     },
+    # i386 ELF is REL: the addend is the slot's own bytes, and a PC-relative
+    # one already holds the -4 to the next instruction (:func:`_rel32_pc_bias`).
+    "elf-i386": {
+        1: "abs32",  # R_386_32
+        2: "rel32",  # R_386_PC32
+        4: "rel32",  # R_386_PLT32 (a call, linked statically to the function)
+    },
 }
 _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 
@@ -129,6 +136,7 @@ _RELOC_TABLES["elf-mipsel"] = _RELOC_TABLES["elf-mips"]
 # the patched value byte-reversed and silently mislinks.
 _RELOC_BYTE_ORDER: dict[str, str] = {
     "coff-i386": "little",
+    "elf-i386": "little",
     "elf-mips": "big",
     "elf-mipsel": "little",
     "elf-ppc": "big",
@@ -145,6 +153,12 @@ def reloc_byte_order(reloc_table: str) -> str:
 def _reloc_fmt(reloc_table: str) -> str:
     """Format string for a 4-byte relocation addend slot in *reloc_table*."""
     return f"{reloc_byte_order(reloc_table)}I"
+
+
+def _rel32_pc_bias(reloc_table: str) -> int:
+    """Bytes past a PC-relative slot its value is measured from: COFF's REL32 counts from
+    the end of the 4-byte field; ELF's ``R_386_PC32`` from the field, the -4 in its addend."""
+    return 0 if reloc_table == "elf-i386" else 4
 
 
 @dataclass(frozen=True)
@@ -862,7 +876,7 @@ def _validate_rel32(
         actual = struct.unpack_from(fmt, target_bytes, offset)[0]
     except struct.error:
         return False
-    pc = section_va + offset + 4
+    pc = section_va + offset + _rel32_pc_bias(reloc_table)
     expected = (target_va + addend - pc) & 0xFFFFFFFF
     return bool(actual == expected)
 
@@ -960,6 +974,8 @@ def relocation_binding_evidence(
                 else (
                     table.get(rec.type, "unsupported")
                     if rec.format == "coff-i386"
+                    else _RELOC_TABLES["elf-i386"].get(rec.type, "unsupported")
+                    if rec.format == "elf-i386"
                     else "unsupported"
                 ),
                 rec.symbol,
@@ -985,7 +1001,8 @@ def relocation_binding_evidence(
             row["status"] = "UNSUPPORTED"
         else:
             mips = record is not None and record.format in _MIPS_ELF_FORMATS
-            fmt = record.format if mips and record is not None else reloc_table
+            own_format = record is not None and (mips or record.format == "elf-i386")
+            fmt = record.format if own_format and record is not None else reloc_table
             addend = struct.unpack_from(_reloc_fmt(fmt), obj_bytes, offset)[0]
             bound = _resolve_exact_then_stripped(name_to_va or {}, symbol)
             if mips and record is not None and record.local_offset is not None:
@@ -999,7 +1016,7 @@ def relocation_binding_evidence(
             ):
                 expected = (bound + addend) & 0xFFFFFFFF
                 if kind == "rel32" and section_va is not None:
-                    expected = (expected - section_va - offset - 4) & 0xFFFFFFFF
+                    expected = (expected - section_va - offset - _rel32_pc_bias(fmt)) & 0xFFFFFFFF
                 if kind in _MIPS_LINKED_KINDS.values():
                     expected = _mips_linked_word(
                         cast("Sequence[CoffRelocRecord]", coff_relocs),
@@ -1309,7 +1326,10 @@ def smart_reloc_compare(
                     valid = False
                 elif name_to_va:
                     # Other MIPS ELF fixups retain the legacy offset-map policy.
-                    kind = "abs32" if mips_elf or ppc else table.get(rec.type)
+                    own = "elf-i386" if rec.format == "elf-i386" else reloc_table
+                    kind = (
+                        "abs32" if mips_elf or ppc else _RELOC_TABLES.get(own, table).get(rec.type)
+                    )
                     if kind == "none":
                         # ABSOLUTE: a no-op reloc (alignment/terminator).  Do not
                         # mask — a real difference at this offset must show.
@@ -1323,7 +1343,7 @@ def smart_reloc_compare(
                             name_to_va,
                             catalog_va_set,
                             iat_region,
-                            rec.format if mips_elf or ppc else reloc_table,
+                            rec.format if mips_elf or ppc else own,
                             strict=strict,
                             check_known_bindings=check_known_bindings,
                         )
@@ -1335,7 +1355,7 @@ def smart_reloc_compare(
                             rec.symbol,
                             name_to_va,
                             section_va,
-                            reloc_table,
+                            own,
                             strict=strict,
                         )
                     else:

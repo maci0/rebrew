@@ -6,6 +6,7 @@ These tests assert public behavior (load_config values, detect/discover
 results, reloc application), never private table contents.
 """
 
+import struct
 from types import SimpleNamespace
 from typing import Any
 lazy from pathlib import Path
@@ -866,6 +867,57 @@ class TestMipsHalfWordAndLocalJumps:
         with BinaryMatchingGA("", target, "", "", "", "caller", tmp_path, cfg=cfg) as ga:
             build = BuildResult(ok=True, obj_bytes=code, reloc_offsets=offsets, typed_relocs=typed)
             assert ga._compute_fitness(build, "seed", "") < EXACT_SCORE_THRESHOLD
+
+
+class TestElfI386Calls:
+    """An i386 ELF ``call`` is ``R_386_PC32``: checked as PC-relative, not as an absolute
+    address (D-engines10-1204)."""
+
+    _VA, _EXT, _OTHER = 0x8048000, 0x8049000, 0x804A000
+
+    @pytest.mark.parametrize("callee", ["right", "wrong"])
+    @pytest.mark.parametrize("check_known_bindings", [False, True])
+    def test_a_call_binds_its_callee(
+        self, tmp_path: Path, callee: str, check_known_bindings: bool
+    ) -> None:
+        import shutil
+        import subprocess
+
+        from rebrew.compiler.compile import compile_and_compare
+
+        clang = shutil.which("clang")
+        if clang is None:
+            pytest.skip("clang is needed to assemble the i386 fixture")
+        source = tmp_path / "call386.s"
+        source.write_text(
+            ".text\n.globl caller\n.type caller,@function\ncaller:\n call ext\n ret\n"
+            ".size caller, .-caller\n"
+        )
+        obj = tmp_path / "call386.o"
+        command = [clang, "--target=i386-linux-gnu", "-c", str(source), "-o", str(obj)]
+        subprocess.run(command, check=True, capture_output=True)
+        dest = self._EXT if callee == "right" else self._OTHER
+        target = b"\xe8" + struct.pack("<i", dest - (self._VA + 5)) + b"\xc3"
+        config = SimpleNamespace(
+            arch="x86_32",
+            target_binary=tmp_path / "absent",
+            check_known_bindings=check_known_bindings,
+        )
+        result = compile_and_compare(
+            config,
+            source,
+            "caller",
+            target,
+            "",
+            _precompiled_obj=str(obj),
+            name_to_va={"ext": self._EXT, "other": self._OTHER},
+            section_va=self._VA,
+        )
+        assert result.matched is (callee == "right"), result.message
+        if check_known_bindings:
+            rows = [(row["kind"], row["status"]) for row in result.relocation_bindings]
+            status = "VALIDATED" if callee == "right" else "CONFLICT"
+            assert rows == [("rel32", status)]
 
 
 _PPC_NOP = 0x60000000
