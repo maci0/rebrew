@@ -24,6 +24,7 @@
   cache key) failed `uv build --offline` with "No interpreter found for
   Python 3.15.2" (run 47753778610).
 - `rebrew match batch` and `match run` splice a genetic-search match into a source that holds several functions. The search returns the whole mutated file, and the splice took a replacement only from a champion with exactly one definition, so a confirmed match in a multi-function file was never written or promoted and the log blamed the stub's binding. The stub's definition is now taken from the champion by name; the file's other functions keep their source text. (D-engines10-1208)
+- `rebrew match batch` and `match run` no longer promote a genetic-search match that depends on a `#pragma` outside the function (`optimize`, `intrinsic`, `check_stack`, `auto_inline`, which the pragma mutations add around the definition or above its anchor). The match was confirmed on the whole mutated file but only the definition was spliced, so STATUS became RELOC for a source that no longer compiled to the target and the next `rebrew test` demoted it, losing the winning variant. Such a match is now left unspliced with a warning, and the matched source stays in `output/ga_runs/<symbol>.best.c`. (D-engines10-1211)
 
 ## [6.116.0] - 2026-12-07
 

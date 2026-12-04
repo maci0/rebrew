@@ -701,9 +701,12 @@ def _run_one_stub_ga(
                             log.warning(
                                 "GA match for %s not spliced: the stub's VA does not "
                                 "bind to exactly one C definition (unrecognized "
-                                "return type or no source row), or the matched source "
-                                "has no definition of that name; the .c still holds a stub",
+                                "return type or no source row), the matched source "
+                                "has no definition of that name, or it depends on a "
+                                "#pragma outside the function; the .c still holds a "
+                                "stub and %s the matched source",
                                 stub.symbol,
+                                best_c,
                             )
                         # Under `--algorithm flags-then-ga` the GA ran with swept
                         # flags that differ from stub.cflags — persist them or the

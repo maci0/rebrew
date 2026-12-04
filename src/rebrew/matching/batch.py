@@ -8,6 +8,7 @@ the metadata.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 lazy import shutil
@@ -353,6 +354,19 @@ def update_cflags_annotation(
     return True
 
 
+#: A ``#pragma`` directive line (``# pragma`` spacing included).
+_PRAGMA_LINE_RE = re.compile(rb"^[ \t]*#[ \t]*pragma\b.*?[ \t]*\r?$", re.MULTILINE)
+
+
+def _pragmas_outside(raw: bytes, start: int, end: int) -> list[bytes]:
+    """The ``#pragma`` lines of *raw* outside the bytes ``[start, end)``, in order, stripped."""
+    return [
+        m.group(0).strip()
+        for m in _PRAGMA_LINE_RE.finditer(raw)
+        if m.end() <= start or m.start() >= end
+    ]
+
+
 def update_stub_to_matched(
     filepath: Path, best_src: str, stub: StubInfo, metadata_dir: Path | None = None
 ) -> bool:
@@ -405,6 +419,15 @@ def update_stub_to_matched(
         return False
     _, start, end = own[0]
     _, best_start, best_end = replacements[0]
+    # The match was confirmed on the whole champion file. A ``#pragma`` it adds,
+    # drops or moves outside the definition does not travel with the splice, so
+    # the written source would not be the one confirmed: refuse.
+    if _pragmas_outside(raw, start, end) != _pragmas_outside(best_raw, best_start, best_end):
+        log.warning(
+            "GA match for %s depends on a #pragma outside the function; not spliced",
+            stub.symbol,
+        )
+        return False
     updated = (raw[:start] + best_raw[best_start:best_end] + raw[end:]).decode(
         "utf-8", errors="surrogateescape"
     )

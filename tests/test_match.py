@@ -1216,6 +1216,48 @@ class TestUpdateStubToMatched:
         assert "return 42;" in text and "return 1;" in text and "return 7;" not in text
         assert get_entry(tmp_path, 0x10002000, module="SERVER")["status"] == "RELOC"
 
+    @pytest.mark.parametrize("operator", ["optimize", "check_stack", "auto_inline", "intrinsic"])
+    def test_a_match_that_depends_on_a_pragma_outside_the_function_is_not_promoted(
+        self, tmp_path: Path, operator: str
+    ) -> None:
+        """The confirmation compiled the champion with its ``#pragma``; the splice copies the
+        definition only, so promoting it would record RELOC for a source that no longer
+        compiles to the target (D-engines10-1211)."""
+        import random
+
+        from rebrew.matcher.mutations import pragmas
+        from rebrew.matcher.mutations.basic import split_preamble_body
+        from rebrew.matching.batch import update_stub_to_matched
+        from rebrew.metadata.functions import get_entry
+
+        f = tmp_path / "one.c"
+        seed = "/* ADDRESS: SERVER 0x10002000 */\nint second(void) { return 2; }\n"
+        write_source(
+            f,
+            seed,
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x10002000": {"kind": "FUNCTION", "status": "STUB"}},
+            metadata_dir=tmp_path,
+        )
+        mutate = {
+            "optimize": pragmas.mut_add_optimize_pragma,
+            "check_stack": pragmas.mut_toggle_check_stack_pragma,
+            "auto_inline": pragmas.mut_add_auto_inline_pragma,
+            "intrinsic": pragmas.mut_add_intrinsic_pragma,
+        }[operator]
+        preamble, body = split_preamble_body(f.read_text(encoding="utf-8"))
+        new_body = mutate(body, random.Random(1))
+        assert new_body is not None and "#pragma" in new_body
+        champion = (preamble + "\n" + new_body if preamble else new_body).replace(
+            "return 2;", "return 42;"
+        )
+        before = f.read_bytes()
+        assert not update_stub_to_matched(
+            f, champion, self._stub("0x10002000"), metadata_dir=tmp_path
+        )
+        assert f.read_bytes() == before
+        assert get_entry(tmp_path, 0x10002000, module="SERVER")["status"] == "STUB"
+
     def test_siblings_after_target_preserved(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
