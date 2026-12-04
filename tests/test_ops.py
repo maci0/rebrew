@@ -1903,6 +1903,30 @@ class TestScanOps:
         config, _project = world
         assert _call(config, "rebrew.analyze", _binary_file())["meta"]["format"] == "pe"
 
+    def test_analyze_reads_every_section_it_answers(self, world: tuple[WorkerConfig, Path]) -> None:
+        """Nothing failed, so nothing is unread; library needs a project, so it is not answered."""
+        config, _project = world
+        reply = _call(config, "rebrew.analyze", _binary_file())
+        assert reply["unread"] == []
+        assert "library" not in reply
+
+    def test_analyze_names_a_section_whose_scan_raised(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failed scan is null and listed, never an empty result read as a fact."""
+        import rebrew.binary.analysis as analysis
+
+        def fail(*_args: Any, **_kwargs: Any) -> Any:
+            raise RuntimeError("decoder error at 0x401000")
+
+        monkeypatch.setattr(analysis, "scan_references", fail)
+        config, _project = world
+        reply = _call(config, "rebrew.analyze", _binary_file())
+        assert reply["references"] is None
+        assert {"section": "references", "reason": "scan-failed"} in reply["unread"]
+        assert "decoder error" not in json.dumps(reply)
+        assert reply["meta"]["format"] == "pe"
+
     def test_crypto_scan_names_each_constant(self, tmp_path: Path) -> None:
         sha1_h = struct.pack("<5I", 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0)
         pe = append_pe_section(BINARY.read_bytes(), ".rdata", sha1_h)

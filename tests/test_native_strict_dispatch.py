@@ -39,7 +39,9 @@ def test_empty_scan_and_failures_are_distinct(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(data_scan, "find_dispatch_tables", fail)
     with pytest.raises(ValueError, match="unavailable"):
         _collect_dispatch(info, cfg, strict=True)
-    assert _collect_dispatch(info, cfg) == []
+    dossier = build_dossier(cfg, binary)
+    assert dossier["dispatch_tables"] is None
+    assert {"section": "dispatch_tables", "reason": "scan-failed"} in dossier["unread"]
     monkeypatch.setattr(catalog, "cached_function_list", fail)
     with pytest.raises(ValueError, match="unavailable"):
         _collect_dispatch(info, cfg, strict=True)

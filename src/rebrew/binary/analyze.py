@@ -8,7 +8,8 @@ has FLIRT signatures) library identification.
 
 Best-effort by design: every section is independently optional.  A binary
 without PDB/flirt_sigs/function list still yields the sections that apply,
-and one broken backend (e.g. diec missing) never aborts the others.
+and one broken backend (e.g. diec missing) never aborts the others: its
+section is null and ``unread`` names it.
 
     rebrew binary analyze                       # project target
     rebrew binary analyze other.exe             # any binary on disk
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import logging
 lazy from collections import Counter
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -82,14 +84,10 @@ def _collect_binary_meta(info: Any) -> dict[str, Any]:
 
 
 def _collect_toolchain(binary: Path) -> dict[str, Any] | None:
-    """Run the layered toolchain detector; None when it fails entirely."""
+    """Run the layered toolchain detector."""
     from rebrew.toolchain_detect import detect_toolchain
 
-    try:
-        info = detect_toolchain(binary)
-    except Exception:  # best-effort dossier section
-        logger.debug("toolchain detection failed for %s", binary, exc_info=True)
-        return None
+    info = detect_toolchain(binary)
     return {
         "family": info.family,
         "version_hint": info.version_hint,
@@ -136,7 +134,7 @@ def _collect_strings(
 def _collect_imports(binary: Path) -> dict[str, Any]:
     """Summarize imported APIs and stubs, or imported module counts for NE."""
     from rebrew.formats.binary_loader import is_ne, load_binary
-    from rebrew.formats.import_table import find_import_stubs, parse_imports
+    from rebrew.formats.import_table import find_import_stubs, read_imports
 
     # 16-bit NE: the loader parses the module reference + imported names
     # tables directly (Borland Delphi/Turbo Pascal Windows targets).  The
@@ -154,15 +152,13 @@ def _collect_imports(binary: Path) -> dict[str, Any]:
             "entries": [],
         }
 
-    imports = parse_imports(binary)
+    imports = read_imports(binary)
+    if imports is None:
+        raise ValueError("the import table could not be read")
     dlls = Counter[str]()
     for rec in imports:
         dlls[str(rec.get("dll", ""))] += 1
-    try:
-        stubs = find_import_stubs(binary)
-    except Exception:  # stub scan is best-effort
-        logger.debug("IAT stub scan failed for %s", binary, exc_info=True)
-        stubs = {}
+    stubs = find_import_stubs(binary)
     return {
         "count": len(imports),
         "dlls": [{"dll": d, "count": c} for d, c in dlls.most_common()],
@@ -182,15 +178,8 @@ def _collect_imports(binary: Path) -> dict[str, Any]:
     }
 
 
-def _collect_references(info: Any, all_refs: list[Any] | None = None) -> dict[str, Any]:
-    """Code-reference profile: total references broken down by kind."""
-    from rebrew.binary.analysis import scan_references
-
-    try:
-        refs = all_refs if all_refs is not None else scan_references(info)
-    except Exception:  # disassembly is best-effort
-        logger.debug("reference scan failed for %s", getattr(info, "path", "?"), exc_info=True)
-        return {"total": 0, "by_kind": {}}
+def _collect_references(refs: list[Any]) -> dict[str, Any]:
+    """Code-reference profile of *refs* (``scan_references``): total and count by kind."""
     kinds = Counter(r.kind for r in refs)
     return {"total": len(refs), "by_kind": dict(kinds.most_common())}
 
@@ -211,11 +200,7 @@ def _collect_far_calls(binary: Path) -> list[dict[str, Any]] | None:
 
     if not is_ne(binary):
         return None
-    try:
-        info = load_binary(binary)
-    except Exception:  # best-effort dossier section
-        logger.debug("NE load failed for %s", binary, exc_info=True)
-        return None
+    info = load_binary(binary)
     if info.ne_header is None:
         return None
 
@@ -261,14 +246,15 @@ def _function_list_stats(cfg: Any) -> tuple[int, int]:
 
 
 def _collect_functions(cfg: Any) -> dict[str, Any] | None:
-    """Report coverage against the Ghidra inventory, or discovery totals and source counts."""
+    """Report coverage against the Ghidra inventory, or discovery totals and source counts.
+
+    None outside a project: there is no function list to cover.
+    """
     from rebrew.naming import load_data
 
-    try:
-        ghidra_funcs, existing, _covered = load_data(cfg)
-    except Exception:  # coverage needs the function list
-        logger.debug("coverage load failed for %s", getattr(cfg, "name", "?"), exc_info=True)
+    if getattr(cfg, "metadata_dir", None) is None:
         return None
+    ghidra_funcs, existing, _covered = load_data(cfg)
     if ghidra_funcs:
         total = len(ghidra_funcs)
         total_bytes = sum(getattr(f, "size", 0) or 0 for f in ghidra_funcs)
@@ -299,20 +285,16 @@ def _collect_near_match(cfg: Any) -> list[dict[str, Any]] | None:
     from rebrew.metadata.functions import canonical_status, load_metadata
 
     items: list[dict[str, Any]] = []
-    try:
-        for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False).items():
-            # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
-            # in the NEAR_MATCHING dossier section.
-            if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":
-                items.append(
-                    {
-                        "va": f"0x{va:08x}",
-                        "blocker": entry.get("blocker", ""),
-                    }
-                )
-    except Exception:  # best-effort dossier section
-        logger.debug("metadata load failed for %s", metadata_dir, exc_info=True)
-        return None
+    for (_module, va), entry in load_metadata(metadata_dir, deepcopy=False).items():
+        # Canonicalize so legacy NEAR_MATCH (and mixed case) still lands
+        # in the NEAR_MATCHING dossier section.
+        if canonical_status(str(entry.get("status") or "")) == "NEAR_MATCHING":
+            items.append(
+                {
+                    "va": f"0x{va:08x}",
+                    "blocker": entry.get("blocker", ""),
+                }
+            )
     items.sort(key=lambda i: i["va"])
     return items
 
@@ -327,30 +309,24 @@ def _collect_dispatch(info: Any, cfg: Any, *, strict: bool = False) -> list[dict
     """
     from rebrew.data.scan import build_dispatch_known_functions, find_dispatch_tables
 
-    try:
-        sections = _section_dicts(info)
-        if strict:
-            if info.format != "ne" and ".text" not in sections:
-                raise ValueError("dispatch scan has no code section")
-            names = {".text", ".data", ".rdata"}
-            if info.format == "ne":
-                names = {f"SEG{s.index}" for s in info.ne_segments}
-                if not names or not names.issubset(sections):
-                    raise ValueError("dispatch scan has missing segments")
-            for name in names & sections.keys():
-                section = sections[name]
-                offset, size = section["file_offset"], section["raw_size"]
-                if offset < 0 or size < 0 or offset + size > len(info.data):
-                    raise ValueError("dispatch scan has invalid section bounds")
-        known = build_dispatch_known_functions(cfg, cfg.reversed_dir, strict=strict)
-        tables = find_dispatch_tables(
-            info.data, sections, known, ptr_size=None, min_entries=3, info=info
-        )
-    except Exception:  # best-effort dossier section
-        if strict:
-            raise
-        logger.debug("dispatch-table scan failed", exc_info=True)
-        return []
+    sections = _section_dicts(info)
+    if strict:
+        if info.format != "ne" and ".text" not in sections:
+            raise ValueError("dispatch scan has no code section")
+        names = {".text", ".data", ".rdata"}
+        if info.format == "ne":
+            names = {f"SEG{s.index}" for s in info.ne_segments}
+            if not names or not names.issubset(sections):
+                raise ValueError("dispatch scan has missing segments")
+        for name in names & sections.keys():
+            section = sections[name]
+            offset, size = section["file_offset"], section["raw_size"]
+            if offset < 0 or size < 0 or offset + size > len(info.data):
+                raise ValueError("dispatch scan has invalid section bounds")
+    known = build_dispatch_known_functions(cfg, cfg.reversed_dir, strict=strict)
+    tables = find_dispatch_tables(
+        info.data, sections, known, ptr_size=None, min_entries=3, info=info
+    )
     return [
         {
             "va": f"0x{t.va:08x}",
@@ -368,13 +344,10 @@ def _collect_flirt(
     """FLIRT library identification over the project's signature roots, as a scan reads them.
 
     Returns None (section skipped) outside a project, when no signature file is
-    selected, the scan finds no code, or anything in the pipeline fails — a
-    dossier never aborts over missing optional data.
+    selected, or the scan finds no code.
     """
     if not getattr(cfg, "root", None):
         return None
-
-    import warnings
 
     import flirt
 
@@ -388,51 +361,47 @@ def _collect_flirt(
         unstated_matchers,
     )
 
-    try:
-        info = load_binary(cfg.target_binary)
-        # Filter to the target's architecture family first: python-flirt builds
-        # one matcher for everything loaded, so loading a mixed-arch flirt_sigs/
-        # is the documented out-of-memory case and probes far slower.
-        arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
-        unstated: list[tuple[Path, str]] = []
-        sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
-        matchers = [(flirt.compile(sigs), "")] if sigs else []
-        if include_unknown_architecture:
-            matchers += unstated_matchers(unstated)
-        if not matchers:
-            return None
-        regions = code_regions(info)
-        if not regions:
-            return None
-        matches: list[dict[str, Any]] = []
-        names_seen: set[tuple[str, str]] = set()
-        zero_fill: list[int] = []
-        same_name: list[int] = []
-        for matcher, source in matchers:
-            for base_va, code_data, _name in regions:
-                for m in match_text(
-                    matcher,
-                    code_data,
-                    base_va,
-                    arch=getattr(info, "arch", ""),
-                    endian=getattr(info, "endian", ""),
-                    zero_fill=zero_fill,
-                    same_name=same_name,
-                    source=source,
-                ):
-                    if not m["name"] or (source, m["name"]) not in names_seen:
-                        names_seen.add((source, m["name"]))
-                        matches.append({**m, "va": f"0x{m['va']:08x}"})
-        return {
-            "signature_count": len(sigs),
-            "skipped_zero_fill": len(zero_fill),
-            "skipped_same_name_overlap": len(same_name),
-            "skipped_unknown_architecture": 0 if include_unknown_architecture else len(unstated),
-            "matches": matches,
-        }
-    except Exception as exc:
-        warnings.warn(f"FLIRT section skipped: {exc}", stacklevel=2)
+    info = load_binary(cfg.target_binary)
+    # Filter to the target's architecture family first: python-flirt builds
+    # one matcher for everything loaded, so loading a mixed-arch flirt_sigs/
+    # is the documented out-of-memory case and probes far slower.
+    arch = ARCH_FAMILIES.get(getattr(info, "arch", "") or "", "")
+    unstated: list[tuple[Path, str]] = []
+    sigs = load_signatures_for(signature_roots(cfg.root), arch, unstated=unstated)
+    matchers = [(flirt.compile(sigs), "")] if sigs else []
+    if include_unknown_architecture:
+        matchers += unstated_matchers(unstated)
+    if not matchers:
         return None
+    regions = code_regions(info)
+    if not regions:
+        return None
+    matches: list[dict[str, Any]] = []
+    names_seen: set[tuple[str, str]] = set()
+    zero_fill: list[int] = []
+    same_name: list[int] = []
+    for matcher, source in matchers:
+        for base_va, code_data, _name in regions:
+            for m in match_text(
+                matcher,
+                code_data,
+                base_va,
+                arch=getattr(info, "arch", ""),
+                endian=getattr(info, "endian", ""),
+                zero_fill=zero_fill,
+                same_name=same_name,
+                source=source,
+            ):
+                if not m["name"] or (source, m["name"]) not in names_seen:
+                    names_seen.add((source, m["name"]))
+                    matches.append({**m, "va": f"0x{m['va']:08x}"})
+    return {
+        "signature_count": len(sigs),
+        "skipped_zero_fill": len(zero_fill),
+        "skipped_same_name_overlap": len(same_name),
+        "skipped_unknown_architecture": 0 if include_unknown_architecture else len(unstated),
+        "matches": matches,
+    }
 
 
 def _collect_library(
@@ -441,13 +410,7 @@ def _collect_library(
     """Library-glue view: which VAs are library functions (identify-library)."""
     from rebrew.library.identify import collect_candidates
 
-    try:
-        candidates = collect_candidates(
-            cfg, include_unknown_architecture=include_unknown_architecture
-        )
-    except Exception:  # best-effort section
-        logger.debug("library candidate scan failed", exc_info=True)
-        return []
+    candidates = collect_candidates(cfg, include_unknown_architecture=include_unknown_architecture)
     return [candidate.as_dict() for candidate in candidates]
 
 
@@ -479,17 +442,13 @@ def _collect_vtordisp(info: Any) -> list[dict[str, Any]]:
     from rebrew.c_syntax.vtordisp import find_vtordisps
     from rebrew.formats.binary_loader import va_to_file_offset
 
-    try:
-        found: list[Any] = []
-        for sec in info.sections.values():
-            if not _is_exec_section(sec):
-                continue
-            start = va_to_file_offset(info, sec.va)
-            code = info.data[start : start + sec.raw_size]
-            found.extend(find_vtordisps(code, sec.va))
-    except Exception:  # best-effort
-        logger.debug("vtordisp scan failed", exc_info=True)
-        return []
+    found: list[Any] = []
+    for sec in info.sections.values():
+        if not _is_exec_section(sec):
+            continue
+        start = va_to_file_offset(info, sec.va)
+        code = info.data[start : start + sec.raw_size]
+        found.extend(find_vtordisps(code, sec.va))
     return [
         {
             "va": f"0x{t.addr:08x}",
@@ -518,31 +477,30 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
             const_regions.append((sec.va, sec.va + sec.raw_size))
     if not code_regions:
         return []
-    try:
-        from rebrew.config import arch_byte_order
+    from rebrew.config import arch_byte_order
 
-        order = arch_byte_order(
-            str(getattr(info, "arch", "") or ""), getattr(info, "endian", "") or ""
+    order = arch_byte_order(str(getattr(info, "arch", "") or ""), getattr(info, "endian", "") or "")
+    consts = list(
+        find_float_consts(
+            code_regions,
+            const_regions,
+            lambda va, size: info.data[va_to_file_offset(info, va) :][:size],
+            byte_order=order,
         )
-        consts = list(
-            find_float_consts(
-                code_regions,
-                const_regions,
-                lambda va, size: info.data[va_to_file_offset(info, va) :][:size],
-                byte_order=order,
-            )
-        )
-    except Exception:  # best-effort
-        logger.debug("float-const scan failed", exc_info=True)
-        return []
+    )
     return [{"va": f"0x{c.address:08x}", "size": c.size, "value": repr(c.value)} for c in consts]
+
+
+#: ``unread`` reason: the section's scan raised, so the section is null.
+SCAN_FAILED = "scan-failed"
 
 
 def standalone_config(binary: Path) -> Any:
     """The stand-in config :func:`build_dossier` reads for *binary* outside a project.
 
     No root, metadata or reversed sources, so the project-scoped dossier
-    sections (FLIRT sigs, library headers, near-match metadata) come back empty.
+    sections (functions, near-match metadata, FLIRT) are null and ``library``
+    is left out.
     """
     from types import SimpleNamespace
 
@@ -570,40 +528,63 @@ def build_dossier(
 ) -> dict[str, Any]:
     """Assemble the full intelligence dossier for *binary*.
 
-    Every section is independently collected; failures degrade to a
-    documented null/empty value instead of raising.  This is the single
-    testable entry point (mirrors ``collect_status``).
+    Every section is collected on its own.  A section whose scan raised is
+    null and named in ``unread`` (reason :data:`SCAN_FAILED`); the others
+    are kept.  A null section ``unread`` does not name does not apply (no
+    project, or not an NE binary).  ``library`` needs a project and is left
+    out without one.  This is the single testable entry point (mirrors
+    ``collect_status``).
     """
+    from rebrew.binary.analysis import scan_references
     from rebrew.formats.binary_loader import load_binary
 
     info = load_binary(binary)
+    unread: list[dict[str, str]] = []
+
+    def read(name: str, collect: Callable[[], Any]) -> Any:
+        try:
+            return collect()
+        except Exception:  # one failed scan never aborts the dossier; ``unread`` names it
+            logger.debug("%s scan failed for %s", name, binary, exc_info=True)
+            unread.append({"section": name, "reason": SCAN_FAILED})
+            return None
+
     # One full code-section disassembly feeds both the string census and the
     # reference profile; scanned twice, it doubled the dossier's slowest step.
-    try:
-        from rebrew.binary.analysis import scan_references
-
-        all_refs: list[Any] | None = scan_references(info)
-    except Exception:  # disassembly is best-effort; sections degrade to empty
-        logger.debug("reference scan failed for %s", binary, exc_info=True)
-        all_refs = None
+    all_refs: list[Any] | None = read("references", lambda: scan_references(info))
+    dispatch = (
+        _collect_dispatch(info, cfg, strict=True)
+        if strict_dispatch
+        else read("dispatch_tables", lambda: _collect_dispatch(info, cfg))
+    )
     dossier: dict[str, Any] = {
         "binary": str(binary),
         "meta": _collect_binary_meta(info),
-        "toolchain": _collect_toolchain(binary),
-        "strings": _collect_strings(info, min_len, top_n, all_refs),
-        "imports": _collect_imports(binary),
-        "references": _collect_references(info, all_refs),
-        "far_calls": _collect_far_calls(binary),
-        "functions": _collect_functions(cfg),
-        "near_match": _collect_near_match(cfg),
-        "dispatch_tables": _collect_dispatch(info, cfg, strict=strict_dispatch),
-        "vtordisp": _collect_vtordisp(info),
-        "float_consts": _collect_float_consts(info),
-        "flirt": _collect_flirt(
-            cfg, info, include_unknown_architecture=include_unknown_architecture
+        "toolchain": read("toolchain", lambda: _collect_toolchain(binary)),
+        "strings": read("strings", lambda: _collect_strings(info, min_len, top_n, all_refs)),
+        "imports": read("imports", lambda: _collect_imports(binary)),
+        "references": None if all_refs is None else _collect_references(all_refs),
+        "far_calls": read("far_calls", lambda: _collect_far_calls(binary)),
+        "functions": read("functions", lambda: _collect_functions(cfg)),
+        "near_match": read("near_match", lambda: _collect_near_match(cfg)),
+        "dispatch_tables": dispatch,
+        "vtordisp": read("vtordisp", lambda: _collect_vtordisp(info)),
+        "float_consts": read("float_consts", lambda: _collect_float_consts(info)),
+        "flirt": read(
+            "flirt",
+            lambda: _collect_flirt(
+                cfg, info, include_unknown_architecture=include_unknown_architecture
+            ),
         ),
-        "library": _collect_library(cfg, include_unknown_architecture=include_unknown_architecture),
     }
+    if getattr(cfg, "root", None) is not None:
+        dossier["library"] = read(
+            "library",
+            lambda: _collect_library(
+                cfg, include_unknown_architecture=include_unknown_architecture
+            ),
+        )
+    dossier["unread"] = unread
     if strict_dispatch:
         dossier["dispatch_name_context"] = "unavailable"
         dossier["dispatch_scan_status"] = "partial"
@@ -690,23 +671,24 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
     else:
         out.append("- Not identified")
 
+    unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
-    out += ["", "## Strings", "", f"{strings['count']} found.", ""]
-    if strings["top"]:
+    out += ["", "## Strings", "", f"{strings['count']} found." if strings else "Not read.", ""]
+    if strings and strings["top"]:
         out += ["| VA | Size | Kind | Refs | Text |", "|---|---|---|---|---|"]
         for s in strings["top"]:
             out.append(f"| {s['va']} | {s['size']} | {s['kind']} | {s['refs']} | `{s['text']}` |")
 
     imports = dossier["imports"]
-    out += ["", "## Imports", "", f"{imports['count']} APIs."]
-    if imports["dlls"]:
+    out += ["", "## Imports", "", f"{imports['count']} APIs." if imports else "Not read."]
+    if imports and imports["dlls"]:
         out += ["", "| DLL | Count |", "|---|---|"]
         for d in imports["dlls"]:
             out.append(f"| {d['dll']} | {d['count']} |")
 
     refs = dossier["references"]
-    out += ["", "## References", "", f"{refs['total']} total."]
-    if refs["by_kind"]:
+    out += ["", "## References", "", f"{refs['total']} total." if refs else "Not read."]
+    if refs and refs["by_kind"]:
         out.append("")
         for kind, count in refs["by_kind"].items():
             out.append(f"- {kind}: {count}")
@@ -759,8 +741,11 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
             )
         for m in flirt_result["matches"][:50]:
             out.append(f"- `{m['va']}` — {_match_label(m)} ({m['size']}B)")
-    else:
+    elif "flirt" not in unread:
         out.append("Skipped (no `flirt_sigs/` in project).")
+
+    if unread:
+        out += ["", "## Not read", "", *(f"- `{name}`: its scan failed" for name in sorted(unread))]
 
     if fn is not None:
         out += [
@@ -921,21 +906,24 @@ def main(
     else:
         console.print("[dim]Toolchain: not identified[/dim]")
 
+    unread = {u["section"] for u in dossier["unread"]}
     strings = dossier["strings"]
-    console.print(f"[bold]Strings:[/bold] {strings['count']} found")
-    for s in strings["top"]:
-        console.print(f"  [dim]{s['va']}[/dim] ({s['refs']} refs): {s['text']!r}")
+    if strings:
+        console.print(f"[bold]Strings:[/bold] {strings['count']} found")
+        for s in strings["top"]:
+            console.print(f"  [dim]{s['va']}[/dim] ({s['refs']} refs): {s['text']!r}")
 
     imports = dossier["imports"]
-    console.print(
-        f"[bold]Imports:[/bold] {imports['count']} APIs from {len(imports['dlls'])} DLLs"
-        + (f", {imports['iat_stubs']} IAT stubs" if imports["iat_stubs"] else "")
-    )
-    for d in imports["dlls"]:
-        console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
+    if imports:
+        console.print(
+            f"[bold]Imports:[/bold] {imports['count']} APIs from {len(imports['dlls'])} DLLs"
+            + (f", {imports['iat_stubs']} IAT stubs" if imports["iat_stubs"] else "")
+        )
+        for d in imports["dlls"]:
+            console.print(f"  {untrusted_ident(d['dll'])} ({d['count']})")
 
     refs = dossier["references"]
-    if refs["total"]:
+    if refs and refs["total"]:
         kinds = ", ".join(f"{k}={c}" for k, c in refs["by_kind"].items())
         console.print(f"[bold]References:[/bold] {refs['total']} ({kinds})")
 
@@ -981,8 +969,11 @@ def main(
         for match in flirt_result["matches"]:
             if match.get("names"):
                 console.print(f"  [dim]{match['va']}[/dim] {untrusted_ident(_match_label(match))}")
-    else:
+    elif "flirt" not in unread:
         console.print("[dim]FLIRT: skipped (no flirt_sigs/ in project)[/dim]")
+
+    for name in sorted(unread):
+        console.print(f"[yellow]Not read:[/yellow] {name} (its scan failed)")
 
     if fn_dossier is not None:
         _render_function_terminal(fn_dossier)

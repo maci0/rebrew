@@ -965,20 +965,41 @@ class FlirtSection(TypedDict):
     matches: list[FlirtSignatureMatch]
 
 
+class UnreadSection(TypedDict):
+    """A dossier section whose scan raised; the section itself is null."""
+
+    section: Literal[
+        "toolchain",
+        "strings",
+        "imports",
+        "references",
+        "far_calls",
+        "functions",
+        "near_match",
+        "dispatch_tables",
+        "vtordisp",
+        "float_consts",
+        "flirt",
+    ]
+    reason: Literal["scan-failed"]
+
+
 class AnalyzeReply(TypedDict):
+    """The standalone dossier.  A null section ``unread`` does not name does not apply."""
+
     meta: BinaryMeta
     toolchain: DossierToolchain | None
-    strings: StringCensus
-    imports: ImportSummary
-    references: ReferenceProfile
+    strings: StringCensus | None
+    imports: ImportSummary | None
+    references: ReferenceProfile | None
     far_calls: list[FarCall] | None
     functions: FunctionCoverage | None
     near_match: list[NearMatch] | None
-    dispatch_tables: list[DispatchTable]
-    vtordisp: list[Vtordisp]
-    float_consts: list[FloatConst]
+    dispatch_tables: list[DispatchTable] | None
+    vtordisp: list[Vtordisp] | None
+    float_consts: list[FloatConst] | None
     flirt: FlirtSection | None
-    library: list[LibraryCandidate]
+    unread: list[UnreadSection]
 
 
 class CryptoFinding(TypedDict):

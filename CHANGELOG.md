@@ -28,6 +28,17 @@
   returns `None` for such a table; `parse_imports` still returns an empty
   list. The dispatch schema gains the code; `DISPATCH_SCHEMA_SHA256`
   changes. (D-engines10-202)
+- **Breaking:** `rebrew binary analyze --json` and `rebrew.analyze` answer a
+  dossier section whose scan raised as `null` and name it in the new
+  required `unread` list (`{"section", "reason"}`, reason `scan-failed`,
+  `rebrew.binary.analyze.SCAN_FAILED`), where `references`, `dispatch_tables`,
+  `vtordisp`, `float_consts` and `library` read as empty and a failed import
+  stub scan as zero stubs. `strings`, `imports`, `references`,
+  `dispatch_tables`, `vtordisp` and `float_consts` are nullable in the
+  dispatch schema. Without a project `library` is left out (the stand-in
+  config made it raise on every `rebrew.analyze` call, answered `[]`), so the
+  `rebrew.analyze` reply no longer has it, and `functions` is `null` without
+  a scan. `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-203)
 
 ### Fixed
 

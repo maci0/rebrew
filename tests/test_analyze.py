@@ -17,7 +17,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _cfg() -> SimpleNamespace:
-    return SimpleNamespace(root=Path("/nonexistent"), target_binary=FIXTURES / "mini_pe.exe")
+    return SimpleNamespace(
+        root=Path("/nonexistent"),
+        target_binary=FIXTURES / "mini_pe.exe",
+        reversed_dir=Path("/nonexistent"),
+    )
 
 
 def _write_project(root: Path, binary: str = "mini_pe.exe") -> Path:
@@ -202,11 +206,12 @@ class TestBuildDossier:
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
         assert d["near_match"] is None  # mock cfg has no metadata_dir
         assert d["imports"]["entries"][0]["dll"] == "KERNEL32.dll"
-        # Strings / references / dispatch are lists or counts, never absent,
+        # Strings / references / dispatch are lists or counts when their scans ran,
         # even when mini_pe.exe has nothing to report.
         assert d["strings"]["count"] == 0
         assert d["references"]["total"] == 1
         assert d["dispatch_tables"] == []
+        assert d["unread"] == []
         assert d["functions"] is None
         # No flirt_sigs in this project → FLIRT section skipped (null).
         assert d["flirt"] is None
@@ -263,8 +268,8 @@ class TestAnalyzeCli:
 
         The whole point of the dossier is intelligence on an *unknown*
         binary; requiring a project first would force setup before
-        analysis.  Project-scoped sections (flirt/library/near_match)
-        degrade to null/[] instead of aborting.
+        analysis.  Project-scoped sections (flirt/near_match/functions)
+        are null and library is left out, instead of aborting.
         """
         monkeypatch.chdir(tmp_path)  # no rebrew-project.toml anywhere
         binary = FIXTURES / "mini_pe.exe"
@@ -274,7 +279,8 @@ class TestAnalyzeCli:
         assert payload["binary"].endswith("mini_pe.exe")
         assert payload["meta"]["format"] == "pe"
         assert payload["flirt"] is None  # no project sig dir
-        assert payload["library"] == []  # no project library headers
+        assert "library" not in payload  # needs a project
+        assert payload["unread"] == []  # nothing failed; project sections are null
         assert "warning:" not in result.stderr  # project backends degrade silently
 
     def test_standalone_output_report(

@@ -85,3 +85,6 @@ in the local fixture unless a backend source is named.
   load the snapshot config through project_config.
 - Added the import-table-unreadable refusal (422) to imports: a binary
   whose import table rebrew cannot read is refused, not answered empty.
+- Made analyze's strings, imports, references, dispatch_tables, vtordisp
+  and float_consts nullable, added required unread (section, reason) and
+  removed library, which needs a project the standalone dossier lacks.

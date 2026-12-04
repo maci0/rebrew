@@ -3330,13 +3330,17 @@ One-shot intelligence dossier: binary layout, toolchain detection (diec →
 PDB → PE metadata → heuristics), strings + references, imports + IAT stubs, reversed-function
 coverage, dispatch tables, vtordisp (MI thunk) detection, the float-constant
 pool referenced from code, FLIRT matches (when `flirt_sigs/` exists), and
-NEAR_MATCHING blockers. Best-effort by design: every section is optional.
+NEAR_MATCHING blockers. Best-effort by design: a section whose scan raised
+is `null` and named in `unread` (`[{"section", "reason"}]`, reason
+`scan-failed`), and the other sections are kept. A `null` section that
+`unread` does not name does not apply.
 
 Works **standalone**: `rebrew binary analyze some_unknown.exe --json` runs outside
 a project too (the binary argument becomes required). Project-scoped
-sections (FLIRT sigs, library headers, near-match metadata) degrade to
-`null`/`[]` instead of aborting: the dossier is usable as the first
-intelligence step on a binary you haven't onboarded yet.
+sections (functions, near-match metadata, FLIRT) are `null` and `library`
+is left out: the dossier is usable as the first intelligence step on a
+binary you haven't onboarded yet. `rebrew.analyze` answers this standalone
+dossier.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

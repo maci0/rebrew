@@ -758,31 +758,38 @@
         "additionalProperties": false,
         "properties": {
           "dispatch_tables": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "entries": {
-                  "type": "integer"
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "entries": {
+                      "type": "integer"
+                    },
+                    "resolved": {
+                      "type": "integer"
+                    },
+                    "section": {
+                      "type": "string"
+                    },
+                    "va": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "section",
+                    "entries",
+                    "resolved"
+                  ],
+                  "type": "object"
                 },
-                "resolved": {
-                  "type": "integer"
-                },
-                "section": {
-                  "type": "string"
-                },
-                "va": {
-                  "type": "string"
-                }
+                "type": "array"
               },
-              "required": [
-                "va",
-                "section",
-                "entries",
-                "resolved"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "far_calls": {
             "oneOf": [
@@ -893,27 +900,34 @@
             ]
           },
           "float_consts": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "size": {
-                  "type": "integer"
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "size": {
+                      "type": "integer"
+                    },
+                    "va": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "size",
+                    "value"
+                  ],
+                  "type": "object"
                 },
-                "va": {
-                  "type": "string"
-                },
-                "value": {
-                  "type": "string"
-                }
+                "type": "array"
               },
-              "required": [
-                "va",
-                "size",
-                "value"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "functions": {
             "oneOf": [
@@ -943,127 +957,71 @@
             ]
           },
           "imports": {
-            "additionalProperties": false,
-            "properties": {
-              "count": {
-                "type": "integer"
-              },
-              "dlls": {
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "count": {
-                      "type": "integer"
-                    },
-                    "dll": {
-                      "type": "string"
-                    }
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer"
                   },
-                  "required": [
-                    "dll",
-                    "count"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "entries": {
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "dll": {
-                      "type": "string"
+                  "dlls": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "count": {
+                          "type": "integer"
+                        },
+                        "dll": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "dll",
+                        "count"
+                      ],
+                      "type": "object"
                     },
-                    "iat_va": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    }
+                    "type": "array"
                   },
-                  "required": [
-                    "dll",
-                    "name",
-                    "iat_va"
-                  ],
-                  "type": "object"
+                  "entries": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "dll": {
+                          "type": "string"
+                        },
+                        "iat_va": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "dll",
+                        "name",
+                        "iat_va"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "iat_stubs": {
+                    "type": "integer"
+                  }
                 },
-                "type": "array"
+                "required": [
+                  "count",
+                  "dlls",
+                  "iat_stubs",
+                  "entries"
+                ],
+                "type": "object"
               },
-              "iat_stubs": {
-                "type": "integer"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "count",
-              "dlls",
-              "iat_stubs",
-              "entries"
-            ],
-            "type": "object"
-          },
-          "library": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "architecture_not_stated": {
-                  "type": "boolean"
-                },
-                "confidence": {
-                  "type": "number"
-                },
-                "kind": {
-                  "enum": [
-                    "crt",
-                    "flirt",
-                    "import"
-                  ],
-                  "type": "string"
-                },
-                "module": {
-                  "description": "The library, when exactly one is in modules; empty when several are, and then it names no library.",
-                  "type": "string"
-                },
-                "modules": {
-                  "description": "Sorted, at most 8. For a flirt candidate: the libraries whose signature sets DECLARE its first real name, not the libraries whose pattern matched at this address. For crt and import candidates: the one library their evidence names.",
-                  "items": {
-                    "type": "string"
-                  },
-                  "maxItems": 8,
-                  "type": "array"
-                },
-                "more_modules": {
-                  "description": "How many more libraries declare the name than modules lists.",
-                  "type": "integer"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "names": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "signature_file": {
-                  "type": "string"
-                },
-                "va": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "va",
-                "name",
-                "module",
-                "kind",
-                "confidence",
-                "modules",
-                "more_modules"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+            ]
           },
           "meta": {
             "additionalProperties": false,
@@ -1148,71 +1106,85 @@
             ]
           },
           "references": {
-            "additionalProperties": false,
-            "properties": {
-              "by_kind": {
-                "additionalProperties": {
-                  "type": "integer"
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "by_kind": {
+                    "additionalProperties": {
+                      "type": "integer"
+                    },
+                    "type": "object"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
                 },
+                "required": [
+                  "total",
+                  "by_kind"
+                ],
                 "type": "object"
               },
-              "total": {
-                "type": "integer"
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "total",
-              "by_kind"
-            ],
-            "type": "object"
+            ]
           },
           "strings": {
-            "additionalProperties": false,
-            "properties": {
-              "count": {
-                "type": "integer"
-              },
-              "top": {
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "type": "string"
-                    },
-                    "refs": {
-                      "type": "integer"
-                    },
-                    "section": {
-                      "type": "string"
-                    },
-                    "size": {
-                      "type": "integer"
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "va": {
-                      "type": "string"
-                    }
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "type": "integer"
                   },
-                  "required": [
-                    "va",
-                    "size",
-                    "kind",
-                    "section",
-                    "refs",
-                    "text"
-                  ],
-                  "type": "object"
+                  "top": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "refs": {
+                          "type": "integer"
+                        },
+                        "section": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "va": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "va",
+                        "size",
+                        "kind",
+                        "section",
+                        "refs",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
                 },
-                "type": "array"
+                "required": [
+                  "count",
+                  "top"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
               }
-            },
-            "required": [
-              "count",
-              "top"
-            ],
-            "type": "object"
+            ]
           },
           "toolchain": {
             "oneOf": [
@@ -1270,36 +1242,78 @@
               }
             ]
           },
-          "vtordisp": {
+          "unread": {
             "items": {
               "additionalProperties": false,
               "properties": {
-                "addend": {
-                  "type": "integer"
-                },
-                "disp": {
-                  "type": "integer"
-                },
-                "size": {
-                  "type": "integer"
-                },
-                "target": {
+                "reason": {
+                  "enum": [
+                    "scan-failed"
+                  ],
                   "type": "string"
                 },
-                "va": {
+                "section": {
+                  "enum": [
+                    "toolchain",
+                    "strings",
+                    "imports",
+                    "references",
+                    "far_calls",
+                    "functions",
+                    "near_match",
+                    "dispatch_tables",
+                    "vtordisp",
+                    "float_consts",
+                    "flirt"
+                  ],
                   "type": "string"
                 }
               },
               "required": [
-                "va",
-                "target",
-                "disp",
-                "addend",
-                "size"
+                "section",
+                "reason"
               ],
               "type": "object"
             },
             "type": "array"
+          },
+          "vtordisp": {
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "addend": {
+                      "type": "integer"
+                    },
+                    "disp": {
+                      "type": "integer"
+                    },
+                    "size": {
+                      "type": "integer"
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "va": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "target",
+                    "disp",
+                    "addend",
+                    "size"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1315,7 +1329,7 @@
           "vtordisp",
           "float_consts",
           "flirt",
-          "library"
+          "unread"
         ],
         "type": "object"
       },
