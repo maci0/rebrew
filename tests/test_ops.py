@@ -1448,6 +1448,33 @@ class TestFunctionOps:
             )
             assert calls == []
 
+    def test_named_decompile_scales_pointer_arithmetic_by_the_element_width(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``param_1 + 3`` on an ``undefined4 *`` is byte 12, not byte 3 (D-engines10-1804).
+        A named-struct pointer keeps the decompilers' byte-offset reading."""
+        from rebrew.config import load_config
+
+        TestDecompilersOffered._engine(monkeypatch, kuna=True)
+        config, project = _project_copy(world, "named-scale")
+        (load_config(project).reversed_dir / "rec_types.c").write_text(
+            "typedef struct rec_s {\n    char a;\n    char b;\n    char c;\n    char at3;\n"
+            "    int at4;\n    int at8;\n    int at12;\n} rec;\n",
+            encoding="utf-8",
+        )
+        code = (
+            "int sub_401000(undefined4 *param_1, struct other *param_2)\n"
+            "{\n"
+            "  return *(int *)(param_1 + 3) + param_1[0] + *(int *)(param_2 + 3) + param_2->x;\n"
+            "}\n"
+        )
+        monkeypatch.setattr("rebrew.decompiler.fetch_decompilation", lambda *_args: (code, "kuna"))
+        request = {**self._address(project), "backend": "kuna", "named": True}
+        reply = _call(config, "rebrew.decompile", request)
+        assert "param_1->at12" in reply["code"]
+        assert "at3" not in reply["code"]
+        assert "*(int *)(param_2 + 3)" in reply["code"]
+
     def test_decompile(self, world: tuple[WorkerConfig, Path]) -> None:
         config, project = world
         request = {**self._address(project), "backend": "auto", "named": True}

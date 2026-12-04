@@ -646,11 +646,8 @@ def _rewrite_expr_node(
             ):
                 var = node_text(left, data)
                 struct = var_structs.get(var)
-                if struct is None:
-                    return None
-                try:
-                    off = parse_int_literal(node_text(right, data))
-                except ValueError:
+                off = _byte_offset(var, node_text(right, data), elem_widths)
+                if struct is None or off is None:
                     return None
                 fld = layouts[struct].fields.get(off)
                 if fld is None:
@@ -740,17 +737,23 @@ def _rewrite_expr_node(
             if var not in pointer_vars:
                 return None
             struct = var_structs.get(var)
-            if struct is None:
-                return None
-            try:
-                off = parse_int_literal(node_text(right, data))
-            except ValueError:
+            off = _byte_offset(var, node_text(right, data), elem_widths)
+            if struct is None or off is None:
                 return None
             fld = layouts[struct].fields.get(off)
             if fld is None:
                 return None
             return f"&{var}->{fld[0]}"
     return None
+
+
+def _byte_offset(var: str, literal: str, elem_widths: dict[str, int]) -> int | None:
+    """The byte offset ``var + literal`` names: the literal scaled by the element width of a
+    declared primitive ``T *var``, as is for any other variable; None for a non-integer."""
+    try:
+        return parse_int_literal(literal) * elem_widths.get(var, 1)
+    except ValueError:
+        return None
 
 
 def _elem_type(elem_width: int) -> str:

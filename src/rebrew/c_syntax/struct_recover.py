@@ -383,8 +383,9 @@ def pointer_element_widths(text: str) -> dict[str, int]:
     type is a primitive (``short *a0`` → 2, ``char *s`` → 1).
 
     Kuna types struct pointers as primitive arrays (``short *a0``) and
-    indexes them (``a0[10]``); the byte offset is index × element width.
-    ``rebrew.c_syntax.name_decomp`` uses this to rewrite array-index accesses.
+    indexes them (``a0[10]``); the byte offset is index × element width, and
+    ``a0 + N`` is N elements, not N bytes.  ``rebrew.c_syntax.name_decomp``
+    uses this to rewrite array-index accesses and pointer arithmetic.
     """
     from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 
@@ -497,6 +498,9 @@ def parse_decomp_for_structs(
     # var → declared/cast base type; a NAMED type always wins over a
     # pseudo-type so ``(PlayerInfo *)raw`` overrides ``void *raw``.
     var_types: dict[str, str] = {}
+    # var → element width of its primitive ``T *var`` declaration.  A named-struct
+    # pointer keeps byte offsets: the decompilers' ``*(int *)(this + 0x8)`` convention.
+    declared_widths: dict[str, int] = {}
 
     def _set_var_type(var: str, t: str) -> None:
         if _is_primitive_type(t):
@@ -511,6 +515,8 @@ def parse_decomp_for_structs(
         if node.type in ("declaration", "parameter_declaration"):
             for base, var in _single_pointer_decl_vars(node, data):
                 _set_var_type(var, base)
+                if (elem := _declared_width(base)) is not None:
+                    declared_widths[var] = elem
         elif node.type == "cast_expression":
             type_desc = node.child_by_field_name("type")
             val = _unwrap_parens(node.child_by_field_name("value"))
@@ -591,11 +597,12 @@ def parse_decomp_for_structs(
             if val.type == "binary_expression" and _binary_op(val, data) == "+":
                 left = _unwrap_parens(val.child_by_field_name("left"))
                 right = _unwrap_parens(val.child_by_field_name("right"))
-                if (
+                addressed = (
                     left is not None
                     and left.type == "pointer_expression"
                     and _pointer_op(left, data) == "&"
-                ):
+                )
+                if addressed and left is not None:
                     left = _unwrap_parens(left.child_by_field_name("argument"))
                 if (
                     left is not None
@@ -603,9 +610,12 @@ def parse_decomp_for_structs(
                     and right is not None
                     and right.type == "number_literal"
                 ):
+                    var = node_text(left, data)
                     parsed_off = _parse_offset_literal(node_text(right, data))
+                    # On a declared primitive ``T *var``, ``var + N`` advances N elements.
+                    scale = 1 if addressed else declared_widths.get(var, 1)
                     if parsed_off is not None:
-                        _record(node_text(left, data), parsed_off, width)
+                        _record(var, parsed_off * scale, width)
                 continue
 
             # ``*(T *)&var[idx]`` / ``*(T *)var[idx]``
