@@ -4,14 +4,9 @@ Decompiler pseudo-C (Ghidra, r2ghidra, r2dec, Kuna, angr) rarely compiles
 as-is: pseudo-types (``undefined4``), illegal tokens (``GLIBC_2.2.5::stderr``),
 missing prototypes and undeclared type names.  Naive recompilation would
 score almost everything 0, so this module applies the DecBench fairness
-principle to rebrew's byte-match loop:
-
-1. **Token sanitization** — deterministic rewrites of decompiler idioms to
-   plain C (pseudo-type → int/char/short/..., qualified symbol names
-   stripped, placeholder casts normalized).
-2. **Diagnostic-driven injection.** The library can make one pass over
-   supplied compiler diagnostics to add missing typedefs and prototypes.
-   Existing declarations take precedence.
+principle to rebrew's byte-match loop: deterministic rewrites of decompiler
+idioms to plain C (pseudo-type → int/char/short/..., qualified symbol names
+stripped, placeholder casts normalized).  Missing declarations are not added.
 
 The CLI sanitizes the source and optionally compiles the result with
 ``--compile-check``. A failed check writes the fixed source with a diagnostic
@@ -25,7 +20,6 @@ Usage::
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 lazy import contextlib
 lazy from pathlib import Path
@@ -34,146 +28,30 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
-lazy from rebrew.c_syntax.parser import mask_msvc_syntax, parse_c_source
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
 lazy from rebrew.utils import atomic_write_text, read_source_text
-
-# ---------------------------------------------------------------------------
-# Diagnostic-driven injection
-# ---------------------------------------------------------------------------
-
-#: Compiler diagnostics we can act on: ``'X' undeclared`` → typedef X;
-#: ``implicit declaration of function 'f'`` → prototype f();
-#: ``'f' undeclared`` where a call is implied → prototype.
-_UNDECLARED_TYPE_RE = re.compile(
-    r"'(?P<name>[A-Za-z_]\w*)' undeclared|unknown type name '(?P<name2>[A-Za-z_]\w*)'"
-)
-_IMPLICIT_FN_RE = re.compile(r"implicit declaration of function '(?P<name>[A-Za-z_]\w*)'")
-
-_DECL_WRAPPERS = frozenset(
-    {
-        "init_declarator",
-        "pointer_declarator",
-        "array_declarator",
-        "function_declarator",
-        "attributed_declarator",
-    }
-)
 
 
 @dataclass
 class FixupResult:
-    """Outcome of a fixup pass (sanitize + optional injection)."""
+    """Outcome of a fixup pass."""
 
     source: str
     changes: list[str] = field(default_factory=list)
-    injected: list[str] = field(default_factory=list)
     iterations: int = 0
-    error: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "changed": bool(self.changes or self.injected),
+            "changed": bool(self.changes),
             "changes": self.changes,
-            "injected": self.injected,
             "iterations": self.iterations,
-            "error": self.error,
         }
 
 
-def _declarator_name(node: Any, data: bytes) -> str | None:
-    """Extract the declared identifier from a tree-sitter C declarator."""
-    cur = node
-    while cur is not None:
-        if cur.type in ("identifier", "type_identifier", "field_identifier"):
-            return data[cur.start_byte : cur.end_byte].decode("utf-8", errors="surrogateescape")
-        if cur.type in _DECL_WRAPPERS:
-            cur = cur.child_by_field_name("declarator")
-            continue
-        if cur.type == "parenthesized_declarator":
-            cur = next((c for c in cur.named_children if c.type != "comment"), None)
-            continue
-        return None
-    return None
-
-
-def _existing_identifiers(source: str) -> set[str]:
-    """Type/function names already declared in *source* (never re-define)."""
-    tree, data = parse_c_source(mask_msvc_syntax(source))
-    out: set[str] = set()
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
-        ntype = node.type
-        if ntype in ("type_definition", "declaration"):
-            for decl in node.children_by_field_name("declarator"):
-                name = _declarator_name(decl, data)
-                if name:
-                    out.add(name)
-        elif ntype == "function_definition":
-            name = _declarator_name(node.child_by_field_name("declarator"), data)
-            if name:
-                out.add(name)
-        elif ntype in ("struct_specifier", "union_specifier", "enum_specifier"):
-            name_node = node.child_by_field_name("name")
-            if name_node is not None:
-                out.add(
-                    data[name_node.start_byte : name_node.end_byte].decode(
-                        "utf-8", errors="surrogateescape"
-                    )
-                )
-        stack.extend(node.named_children)
-    return out
-
-
-def _inject_from_errors(source: str, errors: str) -> tuple[str, list[str]]:
-    """Inject typedefs/prototypes for the names the compiler reported missing.
-
-    Returns ``(fixed_source, injected_descriptions)``.  Injects only names
-    NOT already declared in the source (the DecBench no-redefine rule).
-    """
-    existing = _existing_identifiers(source)
-    injections: list[str] = []
-    pending: list[tuple[str, str]] = []
-
-    for m in _UNDECLARED_TYPE_RE.finditer(errors):
-        name = m.group("name") or m.group("name2")
-        if name and name not in existing:
-            pending.append((name, f"typedef int {name};"))
-
-    for m in _IMPLICIT_FN_RE.finditer(errors):
-        name = m.group("name")
-        if name and name not in existing and not any(n == name for n, _ in pending):
-            pending.append((name, f"int {name}();"))
-
-    for name, decl in pending:
-        if name in existing:
-            continue
-        injections.append(decl)
-        existing.add(name)
-
-    if not injections:
-        return source, []
-    # Prepend the injections at the top of the file; a widened typedef and an
-    # implicit-int prototype are both valid C89 declarations there.  All
-    # pending injections are emitted.
-    return "\n".join(injections) + "\n\n" + source, injections
-
-
-def fixup_source(source: str, compile_errors: str | None = None) -> FixupResult:
-    """Run the full fixup: sanitize, then inject from *compile_errors*.
-
-    The injection step is applied once (bounded: the sanitize pass already
-    resolves most blockers); a second compile-and-fixup round is the
-    caller's choice.
-    """
+def fixup_source(source: str) -> FixupResult:
+    """Sanitize decompiler idioms in *source* to plain C."""
     fixed, changes = sanitize_tokens(source)
-    result = FixupResult(source=fixed, changes=changes, iterations=1)
-    if compile_errors:
-        fixed, injected = _inject_from_errors(fixed, compile_errors)
-        result.source = fixed
-        result.injected = injected
-    return result
+    return FixupResult(source=fixed, changes=changes, iterations=1)
 
 
 # ---------------------------------------------------------------------------
@@ -280,25 +158,19 @@ def main(
         payload["compile_check"] = bool(compile_check)
         if compile_error:
             payload["compile_error"] = compile_error.splitlines()[0]
-        if not dry_run and not result.error:
+        if not dry_run:
             dest = out or source_file.with_suffix(source_file.suffix + ".fixed.c")
             atomic_write_text(dest, result.source, encoding=encoding, lenient=True)
             payload["wrote"] = str(dest)
         json_print(payload)
-        if compile_error or result.error:
+        if compile_error:
             raise typer.Exit(code=EXIT_ERROR)
         return
-
-    if result.error:
-        console.print(f"[red]error:[/red] {result.error}")
-        raise typer.Exit(code=EXIT_ERROR)
 
     console.print(f"[bold]{source_file.name}[/bold]:")
     for c in result.changes:
         console.print(f"  [dim]fix:[/dim] {c}")
-    for i in result.injected:
-        console.print(f"  [green]inject:[/green] {i}")
-    if not result.changes and not result.injected:
+    if not result.changes:
         console.print("  [dim]no fixes applied[/dim]")
 
     if compile_check:
@@ -315,10 +187,7 @@ def main(
         return
     dest = out or source_file.with_suffix(source_file.suffix + ".fixed.c")
     atomic_write_text(dest, result.source, encoding=encoding, lenient=True)
-    console.print(
-        f"\n[green]Wrote {dest}[/green] ({len(result.changes)} fix(es), "
-        f"{len(result.injected)} injection(s))"
-    )
+    console.print(f"\n[green]Wrote {dest}[/green] ({len(result.changes)} fix(es))")
     if compile_error:
         raise typer.Exit(code=EXIT_ERROR)
 

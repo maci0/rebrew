@@ -7,7 +7,7 @@ import pytest
 from cli_json import cli_payload
 from typer.testing import CliRunner
 
-from rebrew.c_syntax.fixup import app, fixup_source
+from rebrew.c_syntax.fixup import app
 from rebrew.c_syntax.pseudo_c import sanitize_tokens
 
 
@@ -85,39 +85,6 @@ class TestSanitizeTokens:
         assert changes == []
 
 
-class TestFixupSource:
-    def test_inject_undeclared_type(self) -> None:
-        src = "void f(void) { mytype x; x = 1; }\n"
-        result = fixup_source(src, compile_errors="error: unknown type name 'mytype'")
-        assert "typedef int mytype;" in result.source
-        assert result.injected == ["typedef int mytype;"]
-
-    def test_inject_implicit_function(self) -> None:
-        src = "void f(void) { foo(); }\n"
-        result = fixup_source(src, compile_errors="warning: implicit declaration of function 'foo'")
-        assert "int foo();" in result.source
-
-    def test_no_redefinition_of_declared_symbol(self) -> None:
-        src = "int foo(void);\nvoid f(void) { foo(); }\n"
-        result = fixup_source(src, compile_errors="implicit declaration of function 'foo'")
-        assert "int foo();" not in result.source
-        assert result.injected == []
-
-    def test_sanitize_and_inject_compose(self) -> None:
-        src = "void f(void) { undefined4 x; bar(x); }\n"
-        result = fixup_source(
-            src,
-            compile_errors="implicit declaration of function 'bar'; unknown type name 'mytype'",
-        )
-        assert "int x;" in result.source  # sanitized
-        assert "int bar();" in result.source  # injected
-
-    def test_no_errors_skips_injection(self) -> None:
-        result = fixup_source("int f(void) { return 0; }\n", compile_errors=None)
-        assert result.injected == []
-        assert result.iterations == 1
-
-
 class TestFixupCli:
     def _write(self, tmp_path: Path, src: str) -> Path:
         p = tmp_path / "out.c"
@@ -188,6 +155,7 @@ class TestFixupCli:
         data = cli_payload(result)
         assert data["changed"] is True
         assert any("undefined4" in c for c in data["changes"])
+        assert set(data) == {"changed", "changes", "iterations", "file", "compile_check", "wrote"}
         assert "wrote" in data
 
     def test_legacy_encoding_is_decoded_not_replaced(self, tmp_path: Path) -> None:
@@ -275,96 +243,3 @@ class TestFixupCli:
         result = CliRunner().invoke(app, [str(tmp_path / "nope.c")])
         assert result.exit_code == 2
         assert "not found" in result.output
-
-
-class TestMultiwordBases:
-    def test_unsigned_int_declared(self) -> None:
-        from rebrew.c_syntax.fixup import _existing_identifiers
-
-        assert "size" in _existing_identifiers("unsigned int size;\n")
-
-    def test_long_long_function_declared(self) -> None:
-        from rebrew.c_syntax.fixup import _existing_identifiers
-
-        assert "big" in _existing_identifiers("long long big(void);\n")
-
-    def test_const_pointer_declared(self) -> None:
-        from rebrew.c_syntax.fixup import _existing_identifiers
-
-        assert "p" in _existing_identifiers("const unsigned char *p;\n")
-
-    def test_multiword_decl_not_redefined(self) -> None:
-        src = "unsigned int size;\nvoid f(void) { size = 1; }\n"
-        result = fixup_source(src, compile_errors="'size' undeclared")
-        assert result.injected == []
-        assert "typedef int size;" not in result.source
-
-    def test_multiword_function_not_redefined(self) -> None:
-        src = "unsigned long big(void);\nvoid f(void) { big(); }\n"
-        result = fixup_source(src, compile_errors="implicit declaration of function 'big'")
-        assert result.injected == []
-
-    def test_parenthesized_declarator_is_not_redefined(self) -> None:
-        """``int (*table[4]);`` already names ``table``.
-
-        The parentheses hid the name, so ``'table' undeclared`` injected
-        ``typedef int table;`` on top of the array. ``char (*row)[4];``
-        is one pointer and stays declared too.
-        """
-        src = "int (*table[4]);\nvoid f(void) { table[0] = 0; }\n"
-        result = fixup_source(src, compile_errors="'table' undeclared")
-        assert result.injected == []
-        assert "typedef int table;" not in result.source
-
-        row = "char (*row)[4];\nvoid f(void) { row[0] = 0; }\n"
-        result = fixup_source(row, compile_errors="'row' undeclared")
-        assert result.injected == []
-        assert "typedef int row;" not in result.source
-
-    def test_typedef_captures_alias_not_base_type(self) -> None:
-        from rebrew.c_syntax.fixup import _existing_identifiers
-
-        ids = _existing_identifiers("typedef int my_t;\n")
-        assert "my_t" in ids
-        assert "int" not in ids
-        result = fixup_source(
-            "typedef int my_t;\nvoid f(void) { my_t x; }\n",
-            compile_errors="unknown type name 'my_t'",
-        )
-        assert result.injected == []
-        assert "typedef int my_t;\n\n" not in result.source
-
-    def test_prototype_captures_function_name(self) -> None:
-        from rebrew.c_syntax.fixup import _existing_identifiers
-
-        ids = _existing_identifiers("int foo(int a);\n")
-        assert "foo" in ids
-        assert "a" not in ids
-        result = fixup_source(
-            "int foo(int a);\nvoid f(void) { foo(1); }\n",
-            compile_errors="implicit declaration of function 'foo'",
-        )
-        assert result.injected == []
-        assert "int foo();" not in result.source
-
-    def test_cdecl_pointer_array_is_not_redefined(self) -> None:
-        """``int (__cdecl *table[2])[3]`` already names ``table``.
-
-        ``__cdecl`` sat before the star, so ``'table' undeclared`` injected
-        ``typedef int table;``. ``char (__cdecl *row)[4]`` and
-        ``void (__cdecl *cb)(int)`` stay declared too.
-        """
-        src = "int (__cdecl *table[2])[3];\nvoid f(void) { table[0] = 0; }\n"
-        result = fixup_source(src, compile_errors="'table' undeclared")
-        assert result.injected == []
-        assert "typedef int table;" not in result.source
-
-        row = "char (__cdecl *row)[4];\nvoid f(void) { row[0] = 0; }\n"
-        result = fixup_source(row, compile_errors="'row' undeclared")
-        assert result.injected == []
-        assert "typedef int row;" not in result.source
-
-        cb = "void (__cdecl *cb)(int);\nvoid f(void) { cb(1); }\n"
-        result = fixup_source(cb, compile_errors="'cb' undeclared")
-        assert result.injected == []
-        assert "typedef int cb;" not in result.source
