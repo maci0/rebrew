@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- `source binding rebind` preprocesses a named definition whose body splits
+  braces across conditional branches. It rejected valid target C before checking
+  the compiled definition, even with `--name`.
+
 - Staged shared-source candidates keep the shared root on their include path.
   A `match climb --dry-run` scratch copy could fail to find a project header
   that the normal source compile found.
