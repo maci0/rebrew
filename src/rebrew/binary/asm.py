@@ -1386,25 +1386,8 @@ def disassemble_to_nasm(
         )
     total_insns = sum(1 for entry in insn_data if not entry["data"])
 
-    pass1_lines = _build_nasm_lines(insn_data, base_va, safe_label, trailing, set())
-    pass1_src = "\n".join(pass1_lines)
-    pass1_bin = _run_nasm(pass1_src)
-
-    bad_indices: set[int] = set()
-    if pass1_bin is not None and len(pass1_bin) == len(code):
-        for idx, entry in enumerate(insn_data):
-            off = entry["offset"]
-            sz = entry["size"]
-            if not entry["data"] and pass1_bin[off : off + sz] != entry["raw"]:
-                bad_indices.add(idx)
-    else:
-        bad_indices = _find_bad_instructions_individually(insn_data, base_va, code)
-
-    final_lines = (
-        _build_nasm_lines(insn_data, base_va, safe_label, trailing, bad_indices)
-        if bad_indices
-        else pass1_lines
-    )
+    bad_indices = _nasm_rejects(insn_data, base_va, safe_label, trailing, code)
+    final_lines, _ = _build_nasm_lines(insn_data, base_va, safe_label, trailing, bad_indices)
 
     db_fallbacks = len(bad_indices)
     nasm_ok = total_insns - db_fallbacks
@@ -1421,43 +1404,51 @@ def disassemble_to_nasm(
     return "\n".join(final_lines), stats
 
 
-def _find_bad_instructions_individually(
+#: Assemblies :func:`_nasm_rejects` runs before it lists every instruction as ``db``.
+MAX_NASM_PASSES = 8
+
+
+def _nasm_rejects(
     insn_data: list[dict[str, Any]],
     base_va: int,
+    safe_label: str | None,
+    trailing: bytes,
     code: bytes,
 ) -> set[int]:
-    """Test each instruction by embedding it in a db-padded file.
+    """Indices of the instructions the listing must spell as ``db``.
 
-    Reuses a single temporary directory for all NASM invocations to avoid
-    the overhead of creating/destroying one per instruction.
+    Assembles the whole listing; each pass turns into ``db`` every line NASM
+    rejects (it names them all in one run) or, when the output has the wrong
+    length, the first instruction whose bytes differ, and assembles again.
+    Once the output has the right length, every instruction whose bytes
+    differ is ``db``.  At most :data:`MAX_NASM_PASSES` assemblies of the whole
+    listing run, so the cost is linear in its size; past that, or without
+    nasm, every instruction is ``db`` (exact, unverified as mnemonics).
     """
+    code_indices = {idx for idx, entry in enumerate(insn_data) if not entry["data"]}
+
+    def differs(idx: int, output: bytes) -> bool:
+        entry = insn_data[idx]
+        raw: bytes = entry["raw"]
+        return output[entry["offset"] : entry["offset"] + entry["size"]] != raw
+
     bad: set[int] = set()
-    total_insn_size = sum(e["size"] for e in insn_data)
-    trailing = code[total_insn_size:]
-    # Every probe differs only at one instruction. Format the db padding once
-    # instead of re-walking and re-hexing the whole function for each NASM call.
-    padded_lines = ["bits 32", f"org 0x{base_va:08X}"]
-    padded_lines.extend(
-        "db " + ", ".join(f"0x{b:02X}" for b in entry["raw"]) for entry in insn_data
-    )
-    if trailing:
-        padded_lines.append("db " + ", ".join(f"0x{b:02X}" for b in trailing))
     with tempfile.TemporaryDirectory() as td:
-        tmp = Path(td)
-        for idx, entry in enumerate(insn_data):
-            if entry["data"]:
-                continue
-            src_lines = padded_lines.copy()
-            src_lines[idx + 2] = entry["nasm"]
-            result = _run_nasm("\n".join(src_lines), tmpdir=tmp)
-            if result is None or len(result) != len(code):
-                bad.add(idx)
-                continue
-            off = entry["offset"]
-            sz = entry["size"]
-            if result[off : off + sz] != entry["raw"]:
-                bad.add(idx)
-    return bad
+        for _ in range(MAX_NASM_PASSES):
+            lines, line_of = _build_nasm_lines(insn_data, base_va, safe_label, trailing, bad)
+            output, rejected_lines = _assemble_nasm("\n".join(lines), Path(td))
+            if output is not None and len(output) == len(code):
+                return bad | {idx for idx in code_indices - bad if differs(idx, output)}
+            rejected = {idx for idx, line in line_of.items() if line in rejected_lines} - bad
+            if not rejected and output is not None:
+                first = next(
+                    (idx for idx in sorted(code_indices - bad) if differs(idx, output)), None
+                )
+                rejected = set() if first is None else {first}
+            if not rejected:
+                break
+            bad |= rejected
+    return code_indices
 
 
 def _build_nasm_lines(
@@ -1466,8 +1457,10 @@ def _build_nasm_lines(
     safe_label: str | None,
     trailing: bytes,
     db_indices: set[int],
-) -> list[str]:
+) -> tuple[list[str], dict[int, int]]:
+    """The listing's NASM source lines, and each instruction's 1-based line number."""
     lines: list[str] = []
+    line_of: dict[int, int] = {}
     lines.append("bits 32")
     lines.append(f"org 0x{base_va:08X}")
     lines.append("")
@@ -1484,11 +1477,12 @@ def _build_nasm_lines(
             lines.append(f"    db {db_hex:40s} ; {addr:08X}  {nasm_text}")
         else:
             lines.append(f"    {nasm_text:40s} ; {addr:08X}  {raw.hex()}")
+        line_of[idx] = len(lines)
     if trailing:
         db_hex = ", ".join(f"0x{b:02X}" for b in trailing)
         lines.append(f"    db {db_hex}  ; trailing data")
     lines.append("")
-    return lines
+    return lines, line_of
 
 
 def generate_inline_c(
@@ -1651,43 +1645,51 @@ def _record_inline_c_identity(
     )
 
 
+#: A NASM diagnostic naming a rejected source line: ``input.asm:<line>: error: ...``.
+_NASM_ERROR_LINE_RE = re.compile(rb"^input\.asm:(\d+): error:", re.MULTILINE)
+
+
+def _assemble_nasm(source: str, tmp: Path) -> tuple[bytes | None, frozenset[int]]:
+    """Assemble *source* in the directory *tmp*: the output, or None with the 1-based
+    numbers of the lines NASM rejected (empty when it named none or did not run)."""
+    asm_path = tmp / "input.asm"
+    bin_path = tmp / "output.bin"
+    asm_path.write_text(source, encoding="utf-8")
+    bin_path.unlink(missing_ok=True)
+    try:
+        # run_process_group kills the whole group on timeout; plain
+        # subprocess.run would orphan nasm children after the 5s bound.
+        # Relative names, so a diagnostic reads ``input.asm:<line>``.
+        r = run_process_group(
+            ["nasm", "-f", "bin", "-o", bin_path.name, asm_path.name],
+            capture_output=True,
+            cwd=tmp,
+            timeout=5,
+        )
+    except subprocess.TimeoutExpired:
+        # None is also "nasm rejected this encoding", so a timeout would
+        # be reported as an encoding mismatch, not a tooling failure.
+        logger.warning("nasm timed out assembling %s", asm_path, exc_info=True)
+        return None, frozenset()
+    except FileNotFoundError:
+        logger.warning("nasm not found on PATH; cannot assemble %s", asm_path)
+        return None, frozenset()
+    if r.returncode != 0:
+        stderr = r.stderr if isinstance(r.stderr, bytes) else b""
+        return None, frozenset(int(m) for m in _NASM_ERROR_LINE_RE.findall(stderr))
+    return (bin_path.read_bytes() if bin_path.exists() else None), frozenset()
+
+
 def _run_nasm(source: str, *, tmpdir: Path | None = None) -> bytes | None:
     """Run nasm on source text, return binary output or None.
 
     When *tmpdir* is provided the caller owns the directory lifetime and
     this function reuses it (avoids creating/destroying a temp dir per call).
     """
-
-    def _assemble(tmp: Path) -> bytes | None:
-        asm_path = tmp / "input.asm"
-        bin_path = tmp / "output.bin"
-        asm_path.write_text(source, encoding="utf-8")
-        try:
-            # run_process_group kills the whole group on timeout; plain
-            # subprocess.run would orphan nasm children after the 5s bound.
-            r = run_process_group(
-                ["nasm", "-f", "bin", "-o", str(bin_path), str(asm_path)],
-                capture_output=True,
-                timeout=5,
-            )
-            if r.returncode != 0:
-                return None
-            if bin_path.exists():
-                return bin_path.read_bytes()
-            return None
-        except subprocess.TimeoutExpired:
-            # None is also "nasm rejected this encoding", so a timeout would
-            # be reported as an encoding mismatch, not a tooling failure.
-            logger.warning("nasm timed out assembling %s", asm_path, exc_info=True)
-            return None
-        except FileNotFoundError:
-            logger.warning("nasm not found on PATH; cannot assemble %s", asm_path)
-            return None
-
     if tmpdir is not None:
-        return _assemble(tmpdir)
+        return _assemble_nasm(source, tmpdir)[0]
     with tempfile.TemporaryDirectory() as td:
-        return _assemble(Path(td))
+        return _assemble_nasm(source, Path(td))[0]
 
 
 @functools.lru_cache(maxsize=1)

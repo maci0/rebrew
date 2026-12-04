@@ -1279,6 +1279,38 @@ class TestJumpTableListings:
             *[(0x30 + k, "db", f"0x{slot:x}") for k, slot in enumerate([0, 1, 1, 2, 0, 2])],
         ]
 
+    @pytest.mark.skipif(shutil.which("nasm") is None, reason="nasm not installed")
+    def test_nasm_listing_runs_nasm_a_bounded_number_of_times(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Capstone's ``rep movsd dword ptr es:[edi], dword ptr [esi]`` is a line NASM
+        rejects: the listing spells every such line as ``db`` after one more assembly,
+        never one assembly per instruction (D-engines10-1401)."""
+        from rebrew.binary import asm
+
+        _in_process(monkeypatch, "rebrew.disassemble_bytes")
+        runs: list[list[str]] = []
+        run = asm.run_process_group
+
+        def counted(cmd: Any, **kwargs: Any) -> Any:
+            runs.append(list(cmd))
+            return run(cmd, **kwargs)
+
+        monkeypatch.setattr(asm, "run_process_group", counted)
+        unit = bytes.fromhex("f3a5b801000000")  # rep movsd; mov eax, 1
+        for units in (5, 100):
+            runs.clear()
+            request = {
+                "code": base64.b64encode(unit * units).decode(),
+                "va": ENTRY_VA,
+                "arch": "x86_32",
+            }
+            text = _call(WorkerConfig(), "rebrew.disassemble_bytes", request)["text"]
+            lines = text.splitlines()
+            assert sum("input.asm" in cmd for cmd in runs) == 2, units
+            assert sum(line.lstrip().startswith("db 0xF3, 0xA5") for line in lines) == units
+            assert sum(line.lstrip().startswith("mov eax, 1 ") for line in lines) == units
+
     def test_dispatches_sharing_a_table_read_it_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Many ``jmp [eax*4 + T]`` through one table: the table is read and its entries
         kept once, not once per dispatch, so memory does not grow with the dispatches
