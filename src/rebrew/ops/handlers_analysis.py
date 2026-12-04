@@ -40,6 +40,7 @@ from rebrew.ops.core import (
     DISASM_FORMATS,
     DISASSEMBLE_MAX_BYTES,
     DISPATCH_SCHEMA_SHA256,
+    IMPORT_TABLE_UNREADABLE,
     INTAKE_TIMEOUT_SECONDS,
     MAX_READSET_BYTES,
     MAX_READSET_FILE_BYTES,
@@ -600,10 +601,17 @@ def _scan_binary(config: WorkerConfig, req: BinaryFile) -> contextlib.AbstractCo
 
 
 def imports(config: WorkerConfig, req: BinaryFile) -> dict[str, Any]:
-    """Import table of the stored binary, as its JSON payload."""
+    """Import table of the stored binary, as its JSON payload; 422 when it cannot be read."""
     from rebrew.binary.imports import imports_payload
+    from rebrew.formats.import_table import read_imports
 
     with _scan_binary(config, req) as path:
+        if read_imports(path) is None:
+            raise OpsError(
+                "the binary's import table could not be read",
+                code=IMPORT_TABLE_UNREADABLE,
+                status=422,
+            )
         return imports_payload(path)
 
 

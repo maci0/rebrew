@@ -7546,6 +7546,7 @@ with missing fields, unknown fields, or incorrect JSON types. Refusal replies ca
 | `engine-error` | 500 | Unclassified failure. Over HTTP, a fault such as a native panic returns `the engine failed while answering this call` and the server keeps serving. |
 | `unsupported-binary-format` | 422 | On `pe_info`, `analyze`, `strings`, and `crypto_scan`, an unsupported format or truncated or malformed PE, ELF, Mach-O, MZ, or NE file. Examples include overlapping NE segment tables and PE optional-header magic other than PE32 or PE32+. The detail identifies the file by name. |
 | `malformed-signatures` | 422 | `rebrew.reference_flirt` rejects an uploaded `.sig` or `.pat` that python-flirt cannot read or compile into a matcher, or whose compressed body inflates past 64 MiB. |
+| `import-table-unreadable` | 422 | `rebrew.imports` cannot read the binary's import table (truncated, malformed, or not an executable), so no part of an imports reply would be true. |
 | `remote-compile-headers` | 422 | Remote compilation cannot use the required headers. See the operation details below. |
 | `toolchain-rejected` | 422 | The compiler ran and rejected the source. The detail starts with `COMPILE_ERROR: ` and includes each line of compiler diagnostics. There is no verdict. |
 | `invalid-project-config` | 400 | Invalid project settings, including a retained source operation whose function record disagrees with its source anchor. See `rebrew doctor` and `rebrew.project_targets`. |

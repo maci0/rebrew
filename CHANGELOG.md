@@ -20,6 +20,14 @@
   `rebrew.ops.core.OP_PROBLEMS` (`rebrew.ops.OP_PROBLEMS`) and the dispatch schema list
   `invalid-project-config` for `apply_candidate` and `flag_search`;
   `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-217)
+- **Breaking:** `rebrew.imports` refuses a binary whose import table rebrew
+  cannot read (truncated, malformed, or not an executable) with 422 and the
+  new code `import-table-unreadable` (`rebrew.ops.IMPORT_TABLE_UNREADABLE`),
+  where it answered 200 with empty `imports` and `stubs`, the same reply as a
+  binary that imports nothing. `rebrew.formats.import_table.read_imports`
+  returns `None` for such a table; `parse_imports` still returns an empty
+  list. The dispatch schema gains the code; `DISPATCH_SCHEMA_SHA256`
+  changes. (D-engines10-202)
 
 ### Fixed
 

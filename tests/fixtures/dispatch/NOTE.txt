@@ -83,3 +83,5 @@ in the local fixture unless a backend source is named.
   segment and subsegment offset, address and size and on rom_end.
 - Added invalid-project-config to apply_candidate and flag_search: both
   load the snapshot config through project_config.
+- Added the import-table-unreadable refusal (422) to imports: a binary
+  whose import table rebrew cannot read is refused, not answered empty.

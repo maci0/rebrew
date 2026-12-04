@@ -47,7 +47,7 @@ def parse_imports(binary_path: Path) -> list[dict[str, Any]]:
     classic import table, or for an ELF's DT_NEEDED library entries, which
     precede its symbols.  ``iat_va`` is 0 for NE imports (Win16 uses
     per-segment thunks, not an IAT).  Empty list for unrecognized files or
-    parse failures.
+    parse failures; :func:`read_imports` tells those apart.
 
     ``hint_name_rva`` is the PE named import's hint/name entry RVA, not its
     IAT slot or the hint value. It is None for ordinal imports and non-PE
@@ -62,6 +62,12 @@ def parse_imports(binary_path: Path) -> list[dict[str, Any]]:
     rewrite whose mtime was restored.  The caller gets fresh dicts, so a
     consumer that annotates a record cannot poison the cache.
     """
+    records = read_imports(binary_path)
+    return [] if records is None else records
+
+
+def read_imports(binary_path: Path) -> list[dict[str, Any]] | None:
+    """:func:`parse_imports`, but ``None`` when the import table could not be read."""
     key = _cache_key(binary_path)
     if key is not None:
         with _imports_lock:
@@ -75,7 +81,7 @@ def parse_imports(binary_path: Path) -> list[dict[str, Any]]:
             _imports_cache[key] = [dict(record) for record in records]
             if len(_imports_cache) > _IMPORTS_CACHE_MAX:
                 _imports_cache.pop(next(iter(_imports_cache)))
-    return [] if records is None else records
+    return records
 
 
 def _cache_key(binary_path: Path) -> str | None:

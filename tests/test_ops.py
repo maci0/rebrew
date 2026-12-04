@@ -7966,6 +7966,24 @@ class TestMalformedInput:
             "the signatures are not a sig file python-flirt reads, or inflate past 67108864 bytes",
         )
 
+    @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe", "notes.txt"])
+    def test_an_import_table_rebrew_cannot_read_is_the_callers_422(
+        self, tmp_path: Path, name: str
+    ) -> None:
+        """No part of an imports reply over an unread table would be true: refuse it."""
+        filestore, workspace = _worker_dirs(tmp_path)
+        path = MALFORMED / name
+        data = path.read_bytes() if path.exists() else b"not an executable\n"
+        digest, key = _store(filestore, data)
+        request = {"binary_id": 1, "sha256": digest, "name": name, "key": key}
+        refusal = _refusal(
+            WorkerConfig(filestore.resolve(), workspace.resolve()),
+            "rebrew.imports",
+            json.dumps(request).encode(),
+        )
+        assert (refusal["error"], refusal["status"]) == ("import-table-unreadable", 422)
+        assert str(filestore) not in refusal["detail"]
+
     @pytest.mark.parametrize("name", ["truncated-pe.exe", "truncated-mz.exe"])
     def test_a_truncated_binary_is_the_callers_422(self, tmp_path: Path, name: str) -> None:
         filestore, workspace = _worker_dirs(tmp_path)

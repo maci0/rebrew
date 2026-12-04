@@ -192,6 +192,11 @@
         403
       ]
     },
+    "import-table-unreadable": {
+      "status": [
+        422
+      ]
+    },
     "invalid-project-config": {
       "status": [
         400
@@ -8635,6 +8640,11 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "import-table-unreadable": {
+          "status": [
+            422
           ]
         },
         "invalid-request": {

@@ -222,6 +222,9 @@ from rebrew.ops.core import (
     HOST_NOT_ALLOWED as HOST_NOT_ALLOWED,
 )
 from rebrew.ops.core import (
+    IMPORT_TABLE_UNREADABLE as IMPORT_TABLE_UNREADABLE,
+)
+from rebrew.ops.core import (
     IMPORT_TIMEOUT_SECONDS as IMPORT_TIMEOUT_SECONDS,
 )
 from rebrew.ops.core import (

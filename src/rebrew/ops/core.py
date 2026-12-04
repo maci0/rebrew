@@ -672,6 +672,9 @@ MAX_REPORT_BYTES = 64 * 1024 * 1024
 UNSUPPORTED_BINARY_FORMAT = "unsupported-binary-format"
 #: A ``.sig`` or ``.pat`` file the caller supplied that python-flirt cannot parse (422).
 MALFORMED_SIGNATURES = "malformed-signatures"
+#: A stored binary whose import table rebrew cannot read (422): an empty list
+#: would read as a binary that imports nothing.
+IMPORT_TABLE_UNREADABLE = "import-table-unreadable"
 #: The context changed between the preview and an attempted decomp.me upload.
 DECOMPME_CONTEXT_CHANGED = "decompme-context-changed"
 #: A project archive the worker will not import: an unsafe or oversized entry, no matching
@@ -721,6 +724,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     REPORT_OUTPUT_INVALID: (500,),
     UNSUPPORTED_BINARY_FORMAT: (422,),
     MALFORMED_SIGNATURES: (422,),
+    IMPORT_TABLE_UNREADABLE: (422,),
     PROJECT_IMPORT_REFUSED: (422,),
     COVERAGE_INPUT_UNVERIFIED: (409,),
 }
@@ -797,6 +801,7 @@ OP_PROBLEMS: dict[str, frozenset[str]] = {
     "rebrew.instruction_listing": frozenset({INVALID_PROJECT_CONFIG}),
     "rebrew.security_scan": frozenset({INVALID_PROJECT_CONFIG}),
     "rebrew.xrefs": frozenset({INVALID_PROJECT_CONFIG}),
+    "rebrew.imports": frozenset({IMPORT_TABLE_UNREADABLE}),
 }
 
 
