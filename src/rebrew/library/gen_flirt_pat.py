@@ -209,35 +209,63 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
             candidates.setdefault(sym.section_idx, []).append((sym, sym_name))
 
     i386 = coff.header.machine == lief.PE.Header.MACHINE_TYPES.I386
-    # Every DIR32 field naming a defined symbol: (section, field offset) ->
-    # (symbol's section, symbol's offset, the offset the field resolves to).
-    dir32: dict[tuple[int, int], tuple[int, int, int]] = {}
+    # Each section's relocations, read from LIEF once and sorted by address (stably, so
+    # relocations at one address keep the file's order): (address, fixup width, DIR32,
+    # target symbol).  Each function then takes its own by bisection instead of walking
+    # the whole section, so cutting a section is linear in its relocations and symbols.
+    section_relocations: dict[int, list[tuple[int, int, bool, Any]]] = {}
+
+    def relocations_of(section_idx: int, section: Any) -> list[tuple[int, int, bool, Any]]:
+        known = section_relocations.get(section_idx)
+        if known is None:
+            known = sorted(
+                (
+                    (
+                        reloc.address,
+                        _reloc_fixup_width(reloc),
+                        str(reloc.type).rsplit(".", 1)[-1] == _I386_DIR32,
+                        reloc.symbol,
+                    )
+                    for reloc in section.relocations
+                ),
+                key=lambda row: row[0],
+            )
+            section_relocations[section_idx] = known
+        return known
+
+    # Every DIR32 field naming a defined symbol, by the field's section (field offset ->
+    # (symbol's section, symbol's offset)) and by the symbol's section ((field section,
+    # field offset) -> the offset the field resolves to).
+    dir32_fields: dict[int, dict[int, tuple[int, int]]] = {}
+    dir32_entries: dict[int, dict[tuple[int, int], int]] = {}
     for section_idx, section in enumerate(coff.sections, 1) if i386 else ():
         content = bytes(section.content)
-        for reloc in section.relocations:
-            target = reloc.symbol
+        for address, _width, is_dir32, target in relocations_of(section_idx, section):
             if (
-                str(reloc.type).rsplit(".", 1)[-1] == _I386_DIR32
+                is_dir32
                 and target is not None
                 and target.section_idx > 0
-                and reloc.address + 4 <= len(content)
+                and address + 4 <= len(content)
             ):
-                field = content[reloc.address : reloc.address + 4]
+                field = content[address : address + 4]
                 addend = int.from_bytes(field, "little", signed=True)
-                dir32[section_idx, reloc.address] = (
+                dir32_fields.setdefault(section_idx, {})[address] = (
                     target.section_idx,
                     target.value,
-                    target.value + addend,
+                )
+                dir32_entries.setdefault(target.section_idx, {})[section_idx, address] = (
+                    target.value + addend
                 )
     for section_idx, section_syms in candidates.items():
         section = section_syms[0][0].section
         content = bytes(section.content)
+        relocations = relocations_of(section_idx, section)
         if not i386:
             starts = {sym.value for sym, _ in section_syms}
         else:
             relocated: set[int] = set()
-            for reloc in section.relocations:
-                relocated.update(range(reloc.address, reloc.address + _reloc_fixup_width(reloc)))
+            for address, width, _is_dir32, _target in relocations:
+                relocated.update(range(address, address + width))
             starts = _i386_function_starts(
                 section_idx,
                 content,
@@ -246,18 +274,13 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
                     for sym, _ in section_syms
                 ],
                 relocated,
-                {
-                    at: (target_section, value)
-                    for (field_section, at), (target_section, value, _) in dir32.items()
-                    if field_section == section_idx
-                },
-                {
-                    field: resolved
-                    for field, (target_section, _, resolved) in dir32.items()
-                    if target_section == section_idx
-                },
+                dir32_fields.get(section_idx, {}),
+                dir32_entries.get(section_idx, {}),
             )
         ordered = sorted(starts)
+        by_value = sorted(((sym.value, name) for sym, name in section_syms), key=lambda row: row[0])
+        values = [value for value, _ in by_value]
+        addresses = [row[0] for row in relocations]
         for sym, sym_name in section_syms:
             if sym.value not in starts:
                 continue
@@ -266,26 +289,21 @@ def parse_coff_obj(obj_data: bytes) -> Iterator[ObjectFunction]:
             func_end = ordered[idx] if idx < len(ordered) else len(content)
             if func_end > len(content) or func_end - func_start < 4:
                 continue
-            labels = {
-                other.value - func_start: name
-                for other, name in section_syms
-                if func_start < other.value < func_end
-            }
+            inside = by_value[
+                bisect.bisect_right(values, func_start) : bisect.bisect_left(values, func_end)
+            ]
+            labels = {value - func_start: name for value, name in inside}
             # Relocation byte offsets, expanded to the full fixup width.
             reloc_offsets: set[int] = set()
             self_relocations: dict[int, int] = {}
-            for reloc in section.relocations:
-                rva = reloc.address
-                if func_start <= rva < func_end:
-                    func_rel = rva - func_start
-                    reloc_offsets.update(range(func_rel, func_rel + _reloc_fixup_width(reloc)))
-                    target = reloc.symbol
-                    if (
-                        str(reloc.type).rsplit(".", 1)[-1] == _I386_DIR32
-                        and target is not None
-                        and target.section_idx == section_idx
-                    ):
-                        self_relocations[func_rel] = target.value - func_start
+            first = bisect.bisect_left(addresses, func_start)
+            for address, width, is_dir32, target in relocations[
+                first : bisect.bisect_left(addresses, func_end, first)
+            ]:
+                func_rel = address - func_start
+                reloc_offsets.update(range(func_rel, func_rel + width))
+                if is_dir32 and target is not None and target.section_idx == section_idx:
+                    self_relocations[func_rel] = target.value - func_start
             yield ObjectFunction(
                 sym_name, content[func_start:func_end], reloc_offsets, self_relocations, labels
             )

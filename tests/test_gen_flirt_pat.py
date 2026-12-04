@@ -2,6 +2,7 @@
 
 import struct
 from types import SimpleNamespace
+from typing import Any
 lazy from pathlib import Path
 
 import pytest
@@ -566,6 +567,51 @@ class TestGenFlirtPatCli:
 
 class TestParseCoffObjReal:
     """parse_coff_obj against hand-rolled COFF objects (no MSVC needed)."""
+
+    def test_cutting_a_section_reads_each_relocation_a_bounded_number_of_times(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every function used to walk every relocation (and label) of its section: work
+        grew with functions x relocations (D-engines10-2004).  Each function's relocation
+        and label stay its own."""
+        from rebrew.library import gen_flirt_pat
+        from rebrew.library.gen_flirt_pat import parse_coff_obj
+
+        walks = 0
+
+        class Counting:
+            """A LIEF object whose sections count each read of their relocation list."""
+
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+
+            def __getattr__(self, name: str) -> Any:
+                nonlocal walks
+                value = getattr(self._inner, name)
+                if name == "relocations":
+                    walks += 1
+                if name == "section" and value is not None:
+                    return Counting(value)
+                if name == "sections":
+                    return [Counting(section) for section in value]
+                return value
+
+        load = gen_flirt_pat.load_coff
+
+        def counted_load(data: bytes) -> Any:
+            coff, symbols, names = load(data)
+            return Counting(coff), [Counting(symbol) for symbol in symbols], names
+
+        monkeypatch.setattr(gen_flirt_pat, "load_coff", counted_load)
+        count = 300
+        code = b"\x90\xa1\x00\x00\x00\x00\x90\xc3" * count
+        relocs = [(8 * i + 2, 0x0006, f"_ext{i}") for i in range(count)]
+        extra = [(f"_f{i}", 8 * i) for i in range(1, count)]
+        blob = make_coff_obj(code, relocs=relocs, func_symbol="_f0", extra_funcs=extra)
+        functions = list(parse_coff_obj(blob))
+        assert [f.name for f in functions] == [f"_f{i}" for i in range(count)]
+        assert all(f.relocations == {2, 3, 4, 5} for f in functions)
+        assert walks <= 4
 
     def test_basic_yield_with_reloc(self) -> None:
         from rebrew.library.gen_flirt_pat import parse_coff_obj
