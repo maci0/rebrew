@@ -2958,6 +2958,20 @@ class TestSharedIncludeFlags:
         flags = effective_compile_flags(cfg, spec, "/Gd", shared / "Units")
         assert f"/I{shared.resolve()}" in flags
 
+    @pytest.mark.parametrize("style,prefix", [("msvc", "/I"), ("posix", "-I")])
+    def test_staged_shared_source_keeps_shared_root(self, tmp_path: Path, style, prefix) -> None:
+        from rebrew.compiler.compile import effective_compile_flags
+
+        shared = tmp_path / "src" / "shared"
+        original = shared / "Units"
+        original.mkdir(parents=True)
+        cfg = SimpleNamespace(root=tmp_path, base_cflags="", defines=[], shared_dir=shared)
+        spec = SimpleNamespace(flags_style=style)
+        flags = effective_compile_flags(
+            cfg, spec, "", tmp_path / ".rebrew" / "climb", extra_include_dirs=[str(original)]
+        )
+        assert flags == [f"{prefix}{shared.resolve()}"]
+
     def test_per_target_source_gets_no_shared_include(self, tmp_path: Path) -> None:
         from types import SimpleNamespace
 

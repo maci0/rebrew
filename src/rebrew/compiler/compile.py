@@ -456,6 +456,8 @@ def effective_compile_flags(
     spec: ToolchainSpec | None,
     cflags: list[str] | str,
     src_parent: Path,
+    *,
+    extra_include_dirs: list[str] | None = None,
 ) -> list[str]:
     """Flags that shape the compile-cache key (single-file and batch).
 
@@ -464,7 +466,8 @@ def effective_compile_flags(
     A posix spec drops MSVC switches (``/nologo /c /MT``) so they are not
     hashed into the cache key or passed to gcc. Batch cache lookup/put
     must call this so a batch-built object and a later single-file compile
-    share one key for the same inputs.
+    share one key for the same inputs. Staged candidates inherit shared-root
+    visibility from the original source directories in *extra_include_dirs*.
     """
     own = safe_shlex_split(cflags) if isinstance(cflags, str) else list(cflags)
     base_flags = resolve_include_flags(
@@ -485,7 +488,10 @@ def effective_compile_flags(
     shared = getattr(cfg, "shared_dir", None)
     if shared is not None:
         try:
-            is_shared = Path(src_parent).resolve().is_relative_to(Path(shared).resolve())
+            is_shared = any(
+                Path(directory).resolve().is_relative_to(Path(shared).resolve())
+                for directory in [str(src_parent), *(extra_include_dirs or [])]
+            )
         except OSError, ValueError:
             is_shared = False
         if is_shared:
@@ -1947,7 +1953,9 @@ def compile_to_obj(
 
     # Per-target version defines (targets.<name>.defines → /DV2 or -DV2)
     # join here via effective_compile_flags so they shape the cache key.
-    all_flags = effective_compile_flags(cfg, spec, cflags, src_parent)
+    all_flags = effective_compile_flags(
+        cfg, spec, cflags, src_parent, extra_include_dirs=extra_include_dirs
+    )
 
     # --- Compile cache lookup ---
     cc = cache if use_cache else None

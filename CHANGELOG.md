@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- Staged shared-source candidates keep the shared root on their include path.
+  A `match climb --dry-run` scratch copy could fail to find a project header
+  that the normal source compile found.
+
 - `rebrew lint --fix` for one target keeps a global `cflags_presets` entry
   that another target inherits under different cflags; it deleted the entry,
   so that target built the module with its own default flags.
