@@ -1293,16 +1293,55 @@ def split_preamble_body(source: str) -> tuple[str, str]:
     return "\n".join(preamble), "\n".join(body)
 
 
+#: ``long long long``: ``long long`` is a type, a third ``long`` is a typo.
+_RE_TRIPLE_LONG = re.compile(r"\blong\s+long\s+long\b")
+
+
+def _code_only(source: str) -> str:
+    """*source* with its comments and string/char literals blanked (bytes kept in place).
+
+    Raises when tree-sitter cannot parse it (the caller then reads the raw text).
+    """
+    from rebrew.matcher.ast_engine import parse_c_ast
+
+    data = bytearray(encode_source(source))
+    stack = [parse_c_ast(bytes(data)).root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in ("comment", "string_literal", "char_literal", "system_lib_string"):
+            data[node.start_byte : node.end_byte] = b" " * (node.end_byte - node.start_byte)
+            continue
+        stack.extend(node.children)
+    return data.decode("utf-8", errors="surrogateescape")
+
+
+def _doubled_type_keyword(code: str) -> bool:
+    """True for a type keyword written twice in a row (``int int``), except ``long long``."""
+    return bool(_RE_TRIPLE_LONG.search(code)) or any(
+        m.group(1) != "long" for m in _RE_VALIDATE_DOUBLE_TYPE.finditer(code)
+    )
+
+
 def quick_validate(source: str) -> bool:
-    """Fast check for obvious syntax errors that would waste a compilation round."""
-    if source.count("{") != source.count("}"):
+    """Fast check for obvious syntax errors that would waste a compilation round.
+
+    Brackets and doubled type keywords are counted in code only: a ``)`` in a
+    string, a ``{`` char literal or a ``1)`` in a comment is no syntax error.
+    """
+    try:
+        code = _code_only(source)
+    except Exception as exc:
+        logging.getLogger(__name__).debug("quick_validate parse failed, raw text: %s", exc)
+        code = source
+    if code.count("{") != code.count("}"):
         return False
-    if source.count("(") != source.count(")"):
+    if code.count("(") != code.count(")"):
         return False
     if not _RE_FUNC_START.search(source):
         return False
     try:
-        return _quick_validate_ast_checks(source)
+        if not _quick_validate_ast_checks(source):
+            return False
     except Exception as exc:
         # Parse failure: fall back to the whole-source scan.  A duplicate
         # check scoped per function needs the AST; without it, identical
@@ -1316,7 +1355,7 @@ def quick_validate(source: str) -> bool:
             if seen_label in seen:
                 return False
             seen.add(seen_label)
-    return not _RE_VALIDATE_DOUBLE_TYPE.search(source)
+    return not _doubled_type_keyword(code)
 
 
 def _block_has_C89_declaration_order(block: ts.Node) -> bool:
@@ -1373,7 +1412,7 @@ def _quick_validate_ast_checks(source: str) -> bool:
             if node.type == "compound_statement" and not _block_has_C89_declaration_order(node):
                 return False
             stack.extend(node.children)
-    return not _RE_VALIDATE_DOUBLE_TYPE.search(source)
+    return True
 
 
 def compute_population_diversity(pop: list[str]) -> float:

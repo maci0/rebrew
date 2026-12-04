@@ -14,6 +14,8 @@ import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
+
 from rebrew.matcher.mutations.structural import (
     mut_call_prototype_view,
     mut_compare_negate_to_ternary,
@@ -251,3 +253,40 @@ class TestCallPrototypeView:
     def test_skips_a_call_with_no_arguments(self) -> None:
         src = "int f(void) {\n    return g();\n}\n"
         assert _first(mut_call_prototype_view, src) is None
+
+
+_VALID_SEEDS = {
+    "long long": "long long f(int a)\n{\n    long long b = a + 1;\n"
+    "    if (a == 0) {\n        b = 2;\n    }\n    return b;\n}\n",
+    "paren in a string": 'int f(int a)\n{\n    int b = a + 1;\n    if (a == 0) {\n        puts(":(");\n'
+    "    }\n    return b;\n}\n",
+    "brace in a char": "int f(int a)\n{\n    int b = a + 1;\n    if (a == '{') {\n        b = 2;\n"
+    "    }\n    return b;\n}\n",
+    "paren in a comment": "int f(int a)\n{\n    int b = a + 1; /* 1) init */\n"
+    "    if (a == 0) {\n        b = 2;\n    }\n    return b;\n}\n",
+    "doubled word in a string": "int f(int a)\n{\n    int b = a + 1;\n    if (a == 0) {\n"
+    '        puts("int int");\n    }\n    return b;\n}\n',
+}
+
+
+class TestQuickValidate:
+    """The gate every mutant passes reads code, not literals or comments (D-engines10-1210)."""
+
+    @pytest.mark.parametrize("seed", list(_VALID_SEEDS.values()), ids=list(_VALID_SEEDS))
+    def test_a_valid_seed_passes_and_mutates(self, seed: str) -> None:
+        from rebrew.matcher.mutator import mutate_code
+
+        assert quick_validate(seed)
+        assert any(mutate_code(seed, random.Random(i)) != seed for i in range(40))
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "int f(void)\n{\n    if (1) {\n        return 0;\n}\n",
+            "int f(void)\n{\n    return (1;\n}\n",
+            "int f(void)\n{\n    int int x = 0;\n    return x;\n}\n",
+            "long long long f(void)\n{\n    return 0;\n}\n",
+        ],
+    )
+    def test_a_broken_source_is_refused(self, source: str) -> None:
+        assert not quick_validate(source)
