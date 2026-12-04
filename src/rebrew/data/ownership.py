@@ -247,6 +247,22 @@ def _common_definitions(
     return found
 
 
+def project_build_file(cfg: ProjectConfig, path: Path) -> Path | None:
+    """*path*, named by the project's ``compile_commands.json``, when it is a regular file
+    inside the project root; else None, with a warning.
+
+    The compile database is a project file like any other: an entry naming another
+    project's source, a host file or a FIFO must not be opened on its say-so.
+    """
+    from rebrew.utils import path_is_relative_to
+
+    resolved = path.resolve()
+    if path_is_relative_to(resolved, Path(cfg.root).resolve()) and resolved.is_file():
+        return resolved
+    log.warning("compile_commands.json names %s, which is not a file in the project", path)
+    return None
+
+
 def enrich_library_owners(
     scan: ScanResult, cfg: ProjectConfig, link_map: Path | None = None
 ) -> None:
@@ -346,7 +362,8 @@ def enrich_library_owners(
                 source = Path(command["file"])
                 if not source.is_absolute():
                     source = Path(command["directory"]) / source
-                source_objects.setdefault(source.name.casefold() + ".obj", set()).add(source)
+                if (inside := project_build_file(cfg, source)) is not None:
+                    source_objects.setdefault(source.name.casefold() + ".obj", set()).add(inside)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("cannot resolve data object sources from %s: %s", compilation_db, exc)
     function_symbols = {row.name for row in rows if row.is_function}

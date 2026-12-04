@@ -369,6 +369,35 @@ def test_external_compilation_source_can_own_data(tmp_path: Path) -> None:
     assert not entry.library_owners
 
 
+@pytest.mark.parametrize("where", ["outside", "fifo"])
+def test_compilation_source_outside_the_project_or_not_a_file_is_not_read(
+    tmp_path: Path, where: str
+) -> None:
+    """The compile database is a project file: an entry naming a file outside the project
+    (another project's source) or a FIFO in it is not opened (D-engines10-1801)."""
+    import json
+    import os
+
+    root = tmp_path / "project"
+    build = root / "build"
+    build.mkdir(parents=True)
+    if where == "outside":
+        source = tmp_path / "other-project" / "secret.c"
+        source.parent.mkdir()
+        source.write_text("int g_x = 5;\n")
+    else:
+        source = root / "src" / "secret.c"
+        source.parent.mkdir()
+        os.mkfifo(source)
+    link_map = build / "game.map"
+    link_map.write_text(" 0003:00000000 _g_x 20003000 secret.c.obj\n")
+    (build / "compile_commands.json").write_text(json.dumps([{"file": str(source)}]))
+    entry = GlobalEntry("g_x")
+    cfg = _cfg(root, reversed_dir=root / "src")
+    enrich_library_owners(ScanResult(globals={entry.name: entry}), cfg, link_map)
+    assert entry.defined_in == []
+
+
 def test_import_slot_is_linker_owned_without_a_link_map(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

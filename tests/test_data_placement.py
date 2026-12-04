@@ -223,7 +223,7 @@ def test_private_symbol_selection_keeps_map_order_and_collisions(
         return {"private": 10 if body == b"object" else 20}
 
     monkeypatch.setattr("rebrew.data.placement.coff_data_symbols", recover)
-    assert private_data_symbols(SimpleNamespace(), tmp_path / "built", map_path) == {}
+    assert private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", map_path) == {}
     assert seen == [(b"object", {}), (b"member", {"b": 3})]
 
 
@@ -254,4 +254,4 @@ def test_private_symbols_reject_malformed_compile_commands(
         "rebrew.formats.binary_loader.load_binary", lambda _: SimpleNamespace(format="pe")
     )
     with pytest.raises(ValueError, match="compile_commands.json"):
-        private_data_symbols(SimpleNamespace(), tmp_path / "built", map_path)
+        private_data_symbols(SimpleNamespace(root=tmp_path), tmp_path / "built", map_path)

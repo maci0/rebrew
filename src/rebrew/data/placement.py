@@ -108,7 +108,7 @@ def coff_data_symbols(
 
 def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dict[str, int]:
     """Read selected project objects and cached archives, without compiling."""
-    from rebrew.data.ownership import cached_data_archives, parse_link_map
+    from rebrew.data.ownership import cached_data_archives, parse_link_map, project_build_file
     from rebrew.formats.archives import parse_archive
     from rebrew.formats.binary_loader import load_binary
 
@@ -166,8 +166,8 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
                     raise ValueError(f"{commands}: relative output requires a directory path")
                 obj = Path(directory) / obj
             selected = by_object.get(obj.name, [])
-            if selected and obj.is_file():
-                add(obj.read_bytes(), selected)
+            if selected and (inside := project_build_file(cfg, obj)) is not None:
+                add(inside.read_bytes(), selected)
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
         for member, body in parse_archive(str(archive)):
