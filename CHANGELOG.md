@@ -23,6 +23,7 @@
   only from a warm cache, so any `pyproject.toml` or `uv.lock` edit (a new
   cache key) failed `uv build --offline` with "No interpreter found for
   Python 3.15.2" (run 47753778610).
+- `rebrew match batch` and `match run` splice a genetic-search match into a source that holds several functions. The search returns the whole mutated file, and the splice took a replacement only from a champion with exactly one definition, so a confirmed match in a multi-function file was never written or promoted and the log blamed the stub's binding. The stub's definition is now taken from the champion by name; the file's other functions keep their source text. (D-engines10-1208)
 
 ## [6.116.0] - 2026-12-07
 

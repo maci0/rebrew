@@ -1188,6 +1188,34 @@ class TestUpdateStubToMatched:
         entry = get_entry(tmp_path, 0x10002000, module="SERVER")
         assert entry.get("status") == "RELOC"
 
+    def test_splices_from_a_whole_file_champion(self, tmp_path: Path) -> None:
+        """The GA mutates and returns the whole source file; the stub's definition is taken
+        from it by name, siblings left as the source has them (D-engines10-1208)."""
+        from rebrew.matching.batch import update_stub_to_matched
+        from rebrew.metadata.functions import get_entry
+
+        f = tmp_path / "multi.c"
+        source = (
+            "/* ADDRESS: SERVER 0x10001000 */\nint first(void) { return 1; }\n\n"
+            "/* ADDRESS: SERVER 0x10002000 */\nint second(void) { return 2; }\n"
+        )
+        write_source(
+            f,
+            source,
+            encoding="utf-8",
+            metadata_fields={
+                "SERVER.0x10001000": {"kind": "FUNCTION", "status": "RELOC"},
+                "SERVER.0x10002000": {"kind": "FUNCTION", "status": "STUB"},
+            },
+            metadata_dir=tmp_path,
+        )
+        champion = f.read_text(encoding="utf-8").replace("return 2;", "return 42;")
+        champion = champion.replace("return 1;", "return 7;")  # a sibling mutated too
+        assert update_stub_to_matched(f, champion, self._stub("0x10002000"), metadata_dir=tmp_path)
+        text = f.read_text(encoding="utf-8")
+        assert "return 42;" in text and "return 1;" in text and "return 7;" not in text
+        assert get_entry(tmp_path, 0x10002000, module="SERVER")["status"] == "RELOC"
+
     def test_siblings_after_target_preserved(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

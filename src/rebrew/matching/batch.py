@@ -373,7 +373,8 @@ def update_stub_to_matched(
 
     Returns True when the splice landed, the file was rewritten, and STATUS
     was promoted; False when the stub's VA does not bind to exactly one C
-    definition in the file (the file is left untouched).
+    definition in the file, or the champion holds no definition of that name
+    (the file is left untouched).
     """
     bak_path = filepath.with_suffix(".c.bak")
 
@@ -394,7 +395,12 @@ def update_stub_to_matched(
     raw = original.encode("utf-8", errors="surrogateescape")
     best_raw = best_src.encode("utf-8", errors="surrogateescape")
     own = [s for s in function_definition_spans(original) if s[0] == selected.name]
-    replacements = function_definition_spans(best_src)
+    # The GA's champion is the whole mutated file: take the stub's definition by name.
+    # A champion of one definition is that definition, whatever it names.
+    definitions = function_definition_spans(best_src)
+    replacements = [s for s in definitions if s[0] == selected.name]
+    if not replacements and len(definitions) == 1:
+        replacements = definitions
     if len(own) != 1 or len(replacements) != 1:
         return False
     _, start, end = own[0]
