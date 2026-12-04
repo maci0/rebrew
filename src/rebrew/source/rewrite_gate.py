@@ -20,13 +20,6 @@ lazy from rebrew.utils import run_process_group, split_source_lines
 class RewriteRejected(RebrewError, ValueError):
     """A failed verification whose published edits were rolled back."""
 
-    def __init__(self, message: str, paths: list[Path], root: Path) -> None:
-        super().__init__(
-            message
-            + ". Restored "
-            + ", ".join(path.relative_to(root.resolve()).as_posix() for path in paths)
-        )
-
 
 def reviewed_link_check(root: Path, path: Path | None, verify: bool) -> tuple[Path, str] | None:
     """Resolve an explicitly selected project executable and pin its bytes."""
@@ -216,5 +209,6 @@ def apply_verified_rewrite(
                     raise ValueError("source changed during the linked-image check")
     except (OSError, ValueError) as exc:
         if published:
-            raise RewriteRejected(str(exc), paths, root) from exc
+            restored = ", ".join(path.relative_to(root.resolve()).as_posix() for path in paths)
+            raise RewriteRejected(f"{exc}. Restored {restored}") from exc
         raise
