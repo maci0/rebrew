@@ -202,8 +202,16 @@ def _span_step(
         return
     if node.type in _COND_TYPES:
         if _contains_code(node, raw):
+            # The directive's condition (``#if A > 1``) or macro name (``#ifdef A``) is no
+            # top-level construct of its own.
+            heading = {
+                (child.start_byte, child.end_byte)
+                for field in ("condition", "name")
+                if (child := node.child_by_field_name(field)) is not None
+            }
             for child in node.named_children:
-                yield child, True
+                if (child.start_byte, child.end_byte) not in heading:
+                    yield child, True
         else:
             acc.append(SourceSpan("preamble", node.start_byte, node.end_byte))
         return
@@ -221,6 +229,10 @@ def _span_step(
             end = follower.end_byte
         acc.append(SourceSpan(kind, node.start_byte, end))
         return
+    # Any other top-level construct (``DEFINE_GUID(...);``, ``extern "C" { ... }``, a parse
+    # error) is no definition, declaration or preamble; an empty statement (``;``) is nothing.
+    if node_text(node, raw).strip() != ";":
+        acc.append(SourceSpan("unclassified", node.start_byte, node.end_byte, inside_pp=inside_pp))
 
 
 def mask_for_parse(raw: bytes) -> bytes:
@@ -236,7 +248,10 @@ def source_layout(text: str) -> tuple[bytes, list[SourceSpan]]:
 
     Returns the UTF-8 bytes actually parsed and every top-level span in file
     order: function definitions, storage declarations, preprocessor/preamble
-    nodes and comments.  Offsets are byte offsets into the returned bytes, so
+    nodes, comments, and ``unclassified`` spans for any other top-level
+    construct (a macro statement, ``extern "C" { ... }``, a parse error), which a
+    caller that rebuilds a file from spans must refuse rather than drop.
+    Offsets are byte offsets into the returned bytes, so
     callers slice that value rather than ``text``.  A function or storage span
     that starts inside an ``#if``/``#ifdef`` region carries ``inside_pp``, and
     lists the comments directly above it (blank lines allowed) in ``attached``,

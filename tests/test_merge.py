@@ -1,5 +1,6 @@
 """Tests for the rebrew source merge command."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -82,6 +83,35 @@ class TestMergeBasic:
 
         assert result.exit_code == 2, result.output
         assert "independent file-local definitions of counter" in result.output
+        assert not output.exists()
+        assert {path: path.read_bytes() for path in before} == before
+
+    @pytest.mark.parametrize(
+        "construct",
+        ["DEFINE_GUID(IID_X, 1, 2, 3);\n", 'extern "C" { int helper(void); }\n'],
+    )
+    def test_refuses_top_level_code_it_would_drop(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, construct: str
+    ) -> None:
+        """The merged file is built from definitions and declarations; any other top-level
+        construct would vanish, with ``--delete`` from the input too (D-engines10-1803).
+        ``#if`` conditions and a stray ``;`` are not such code."""
+        first = _write(
+            tmp_path / "a.c",
+            _single(
+                0x10001000, "_func_a", extra=f"#if defined(A) && B > 1\n#endif\n;\n{construct}"
+            ),
+        )
+        second = _write(tmp_path / "b.c", _single(0x10002000, "_func_b"))
+        before = {path: path.read_bytes() for path in (first, second)}
+
+        result, output = _invoke(
+            tmp_path, monkeypatch, "--force", "--delete", "--json", str(first), str(second)
+        )
+
+        assert result.exit_code == 2, result.output
+        message = json.loads(result.output.strip().splitlines()[-1])["error"]["message"]
+        assert message.startswith(f"a.c:4: top-level `{construct.strip()}` is neither")
         assert not output.exists()
         assert {path: path.read_bytes() for path in before} == before
 

@@ -50,6 +50,7 @@ lazy from rebrew.source.discovery import (
     iter_sources,
     source_exts,
 )
+lazy from rebrew.source.layout import decode_span
 lazy from rebrew.source.paths import rebase_includes
 lazy from rebrew.source.split import (
     SourceSpan,
@@ -616,7 +617,14 @@ def _layout_one(
         if row_labels(row[2]) & data_names and row not in file_data
     )
 
-    problems: list[str] = []
+    # The output is composed from spans only: unclassified text would vanish from it.
+    problems: list[str] = [
+        f"{file_path.name}:{raw.count(b'\n', 0, span.start) + 1}: top-level "
+        f"`{' '.join(decode_span(raw, span.start, span.end).split())[:80]}` is neither a "
+        "definition nor a declaration, and the merged file would drop it"
+        for span in spans
+        if span.kind == "unclassified"
+    ]
     func_pieces: list[_Piece] = []
     seen_funcs: set[tuple[str, int]] = set()
     for span in functions:
