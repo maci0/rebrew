@@ -31,6 +31,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    refusal_kind,
     require_config,
 )
 lazy from rebrew.config import ProjectConfig
@@ -738,7 +739,7 @@ def _read_layouts(
             error_exit(
                 f"{exc}. Nothing was written.",
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
         layout, layout_problems = _layout_one(
             file_path,
@@ -1503,7 +1504,7 @@ def _merge_definitions(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
     guarded_masks = None
     guarded_parameters: set[str] = set()
@@ -1545,7 +1546,7 @@ def _merge_definitions(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
     entries = load_metadata(meta, deepcopy=False)
     data_entries = load_data_metadata(meta, deepcopy=False)
@@ -1613,7 +1614,7 @@ def _merge_definitions(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
     else:
         store_out, func_out = _assemble_pieces(
@@ -1708,7 +1709,7 @@ def _merge_definitions(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
     elif expected_digest is not None:
         error_exit(
@@ -1827,7 +1828,7 @@ def _merge_definitions(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
     _report_merge(
         json_output=json_output,

@@ -26,6 +26,7 @@ from rebrew.cli import (
     console,
     error_exit,
     json_print,
+    refusal_kind,
     require_config,
 )
 lazy from rebrew.c_syntax.parser import (
@@ -675,7 +676,7 @@ def main(
         error_exit(
             str(exc),
             json_mode=json_output,
-            kind="usage" if isinstance(exc, ValueError) else "failure",
+            kind=refusal_kind(exc),
         )
     _split_definitions(
         cfg=cfg,

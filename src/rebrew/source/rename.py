@@ -20,6 +20,7 @@ from rebrew.cli import (
     error_exit,
     json_print,
     option_default,
+    refusal_kind,
     require_config,
 )
 from rebrew.metadata.bindings import strict_bindings
@@ -326,12 +327,12 @@ def run_rename(
         try:
             header_plan = plan_header_row_rename(cfg, identity[0], identity[1], new_name)
         except ValueError as exc:
-            error_exit(str(exc), json_mode=json_output, kind="usage")
+            error_exit(str(exc), json_mode=json_output, kind=refusal_kind(exc))
         except RenameError as exc:
             error_exit(
                 _rename_failure(exc, getattr(cfg, "root", None)),
                 json_mode=json_output,
-                kind="usage",
+                kind=refusal_kind(exc.__cause__),
             )
     if reviewed_references and header_plan is not None:
         error_exit(
@@ -386,11 +387,16 @@ def run_rename(
                 preserved_references=_parse_preserved_references(cfg, preserve_reference_file),
                 pending_owners=_parse_reference_owners(cfg, pending_owner, "--pending-owner"),
             )
-    except (FileExistsError, ValueError) as exc:
+    except FileExistsError as exc:
         error_exit(str(exc), json_mode=json_output, kind="usage")
+    except ValueError as exc:
+        error_exit(str(exc), json_mode=json_output, kind=refusal_kind(exc))
     except RenameError as exc:
+        # A refusal of its own is the caller's; one caused by the disk or store is not.
         error_exit(
-            _rename_failure(exc, getattr(cfg, "root", None)), json_mode=json_output, kind="usage"
+            _rename_failure(exc, getattr(cfg, "root", None)),
+            json_mode=json_output,
+            kind=refusal_kind(exc.__cause__),
         )
 
     updated = len(plan.files)
@@ -407,7 +413,7 @@ def run_rename(
             error_exit(
                 _rename_failure(exc, getattr(cfg, "root", None)),
                 json_mode=json_output,
-                kind="usage",
+                kind=refusal_kind(exc.__cause__),
             )
     return plan, extra, updated
 

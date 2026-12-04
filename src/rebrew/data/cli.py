@@ -24,6 +24,7 @@ from rebrew.cli import (
     json_print,
     option_default,
     parse_va,
+    refusal_kind,
     require_config,
 )
 from rebrew.data.pair import pair as _pair
@@ -402,7 +403,7 @@ def execute_data(
             error_exit(
                 str(exc),
                 json_mode=json_output,
-                kind="usage" if isinstance(exc, ValueError) else "failure",
+                kind=refusal_kind(exc),
             )
         if json_output:
             json_print(report)

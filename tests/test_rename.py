@@ -1,5 +1,6 @@
 """Tests for rebrew.source.rename_ops: cross-reference rename with dry-run and file renaming."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1060,6 +1061,40 @@ class TestRenameCli:
         data = cli_payload(result)
         assert data["new_name"] == "new_fn"
         assert data["files_updated"] >= 1
+
+    @pytest.mark.parametrize("cause", ["disk", "store"])
+    def test_a_disk_or_store_failure_is_no_usage_error(
+        self, tmp_path: Path, monkeypatch: Any, cause: str
+    ) -> None:
+        """A rename that cannot publish (read-only source directory) or whose metadata
+        store is busy is the engine's failure, not a request to change (D-engines10-1806)."""
+        import stat
+
+        from rebrew.metadata.sqlite import MetadataStorageError
+
+        f = tmp_path / "src" / "SERVER" / "old_fn.c"
+        f.parent.mkdir(parents=True)
+        write_source(
+            f,
+            "/* ADDRESS: SERVER 0x1000 */\nint old_fn(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        if cause == "disk":
+            f.parent.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        else:
+
+            def busy(*_args: Any, **_kwargs: Any) -> None:
+                raise MetadataStorageError("database is locked")
+
+            monkeypatch.setattr("rebrew.metadata.source_provenance.rename_source_provenance", busy)
+        try:
+            result = self._invoke(tmp_path, monkeypatch, "--json", "old_fn", "new_fn")
+        finally:
+            f.parent.chmod(stat.S_IRWXU)
+        assert result.exit_code != 0
+        error = json.loads(result.output.strip().splitlines()[-1])["error"]
+        assert error["kind"] == "failure", error
 
     def test_not_found_errors(self, tmp_path: Path, monkeypatch: Any) -> None:
         result = self._invoke(tmp_path, monkeypatch, "--json", "nope", "new_fn")

@@ -735,6 +735,21 @@ def _emit_outcome(message: str, *, json_mode: bool) -> None:
     )
 
 
+def refusal_kind(exc: BaseException | None) -> str:
+    """The :func:`error_exit` kind for *exc*: ``usage`` for a ``ValueError`` (the request
+    is invalid), ``failure`` for anything else, the metadata store failing under the
+    request included (:class:`~rebrew.metadata.sqlite.MetadataStorageError` is also a
+    ``ValueError``).  ``None`` (a refusal with no underlying error) is ``usage``.
+    """
+    from rebrew.metadata.sqlite import MetadataStorageError
+
+    if exc is None:
+        return "usage"
+    if isinstance(exc, ValueError) and not isinstance(exc, MetadataStorageError):
+        return "usage"
+    return "failure"
+
+
 def error_exit(
     msg: str,
     *,
@@ -1847,6 +1862,7 @@ __all__ = [
     "no_input_requested",
     "option_default",
     "parse_va",
+    "refusal_kind",
     "require_config",
     "require_non_negative",
     "require_positive_size",
