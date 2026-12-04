@@ -30,6 +30,7 @@ from typing import (
     Literal,
     NotRequired,
     Required,
+    TypeAliasType,
     TypedDict,
     Union,
     get_args,
@@ -39,6 +40,8 @@ from typing import (
 )
 
 lazy import msgspec
+
+lazy from rebrew.limits import SPLAT_MAX_INT
 
 log = logging.getLogger(__name__)
 
@@ -57,6 +60,8 @@ _SCHEMA_KEYWORDS = frozenset(
         "items",
         "minItems",
         "maxItems",
+        "minimum",
+        "maximum",
         "oneOf",
         "enum",
         "contentEncoding",
@@ -104,6 +109,10 @@ def _validate(schema: Any, value: Any, where: str) -> None:
             raise _ReplySchemaError(f"{where}: expected {' or '.join(kinds)}")
     if "enum" in schema and value not in schema["enum"]:
         raise _ReplySchemaError(f"{where}: value outside enum")
+    if type(value) in (int, float) and not (
+        schema.get("minimum", value) <= value <= schema.get("maximum", value)
+    ):
+        raise _ReplySchemaError(f"{where}: number outside bounds")
     if "oneOf" in schema:
         matches = 0
         for choice in schema["oneOf"]:
@@ -1389,6 +1398,45 @@ class ReleaseReply(TypedDict):
     schema_sha256: str
 
 
+#: An offset or address a splat config gives: the parser refuses any other value (400).
+type SplatOffset = Annotated[int, {"minimum": 0, "maximum": SPLAT_MAX_INT}]
+
+
+class SplatSubsegment(TypedDict):
+    rom_start: SplatOffset
+    kind: str
+    name: str
+
+
+class SplatSegment(TypedDict):
+    name: str
+    kind: str
+    rom_start: SplatOffset | None
+    rom_end: SplatOffset | None
+    vram: SplatOffset | None
+    bss_size: SplatOffset | None
+    subsegments: list[SplatSubsegment]
+
+
+class SplatIgnored(TypedDict):
+    key: str
+    reason: str
+
+
+class SplatParseReply(TypedDict):
+    platform: str
+    compiler: str
+    basename: str
+    target_path: str | None
+    elf_path: str | None
+    rom_end: SplatOffset | None
+    segments: list[SplatSegment]
+    symbol_addrs_paths: list[str]
+    undefined_funcs_auto_path: str | None
+    undefined_syms_auto_path: str | None
+    ignored: list[SplatIgnored]
+
+
 class SecuritySnapshotReply(TypedDict):
     result: SecurityScanReply
     source_revision: str
@@ -1728,6 +1776,7 @@ DECLARED: dict[str, Any] = {
     "rebrew.structs": StructsReply,
     "rebrew.xrefs": XrefsReply,
     "rebrew.release": ReleaseReply,
+    "rebrew.splat_parse": SplatParseReply,
     "rebrew.security_scan_snapshot": SecuritySnapshotReply,
     "rebrew.report": ReportReply,
     "rebrew.apply_candidate": ApplyCandidateReply,
@@ -1777,6 +1826,8 @@ def json_schema(hint: Any) -> dict[str, Any]:
 
     ``Annotated[T, {...}]`` adds the dict's keywords to ``T``'s schema (``minItems``).
     """
+    if isinstance(hint, TypeAliasType):
+        return json_schema(hint.__value__)
     if get_origin(hint) is Annotated:
         base, *keywords = get_args(hint)
         annotated = json_schema(base)
@@ -1788,6 +1839,8 @@ def json_schema(hint: Any) -> dict[str, Any]:
     ):
         return {"oneOf": [json_schema(arg) for arg in get_args(hint)]}
     inner, nullable = _optional_inner(hint)
+    if nullable and (isinstance(inner, TypeAliasType) or get_origin(inner) is Annotated):
+        return {"oneOf": [json_schema(inner), {"type": "null"}]}
     schema: dict[str, Any]
     if is_typeddict(inner):
         members, required = _members(inner)

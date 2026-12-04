@@ -118,6 +118,8 @@ _KEYWORDS = {
     "items",
     "minItems",
     "maxItems",
+    "minimum",
+    "maximum",
     "contentEncoding",
     "oneOf",
     "enum",
@@ -144,6 +146,10 @@ def _validate(schema: Any, value: Any, where: str = "$") -> None:
         assert any(_TYPES[t](value) for t in types), f"{where}: {value!r} is not {types}"
     if "enum" in schema:
         assert value in schema["enum"], f"{where}: {value!r} is not one of {schema['enum']}"
+    if "minimum" in schema:
+        assert value >= schema["minimum"], f"{where}: {value!r} is below the minimum"
+    if "maximum" in schema:
+        assert value <= schema["maximum"], f"{where}: {value!r} is above the maximum"
     if "oneOf" in schema:
         matched = 0
         for option in schema["oneOf"]:
@@ -2838,6 +2844,20 @@ class TestStoredFileOps:
         refusal = _refusal(WorkerConfig(), "rebrew.splat_parse", body)
         assert (refusal["status"], refusal["error"]) == (400, "invalid-request")
         assert key in refusal["detail"]
+
+    def test_splat_parse_reply_schema_states_the_int64_bound(self) -> None:
+        """The contract states the bound the parser enforces, on every offset and address
+        the reply carries (D-engines10-1601)."""
+        from rebrew.limits import SPLAT_MAX_INT
+
+        bound = {"minimum": 0, "maximum": SPLAT_MAX_INT, "type": "integer"}
+        response = _op_schema("rebrew.splat_parse", "response")["properties"]
+        segment = response["segments"]["items"]["properties"]
+        subsegment = segment["subsegments"]["items"]["properties"]
+        assert response["rom_end"] == {"oneOf": [bound, {"type": "null"}]}
+        for name in ("rom_start", "rom_end", "vram", "bss_size"):
+            assert segment[name] == {"oneOf": [bound, {"type": "null"}]}, name
+        assert subsegment["rom_start"] == bound
 
     def test_splat_parse_refuses_unreadable_text(self) -> None:
         body = json.dumps({"config": "segments: [unclosed"}).encode()

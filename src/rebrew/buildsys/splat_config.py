@@ -91,6 +91,7 @@ from rebrew.cli import (
     require_config,
 )
 lazy from rebrew.config import target_module
+lazy from rebrew.limits import SPLAT_MAX_INT
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import (
@@ -110,10 +111,6 @@ lazy from rebrew.cli import console
 
 #: This importer supports the win32 splat segment and asset vocabulary.
 SUPPORTED_PLATFORM = "win32"
-
-#: The largest offset or address a config may give: int64, which holds every
-#: PE32 and PE32+ offset and VA and is the width of the backend's fields.
-SPLAT_MAX_INT = (1 << 63) - 1
 
 #: splat ``compiler`` tags -> rebrew compiler profile.  Tags splat can emit but
 #: rebrew has no matching profile for (``CLANG_LLD``, ``MSVC12``, ``MSVC14``,

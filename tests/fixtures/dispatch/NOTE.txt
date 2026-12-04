@@ -79,3 +79,5 @@ in the local fixture unless a backend source is named.
 - Added optional rebrew_target to decompile.
 - Documented that refusals of compiling ops always include remote_compile,
   including zero totals when no remote compile calls ran.
+- Declared the splat_parse reply, with minimum 0 and maximum 2^63-1 on every
+  segment and subsegment offset, address and size and on rom_end.
