@@ -239,7 +239,7 @@ def main(
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     expected_digest: str | None = typer.Option(
-        None, "--expected-digest", help=EXPECTED_DIGEST_HELP
+        None, "--expected-digest", help=EXPECTED_DIGEST_HELP, rich_help_panel="Output options"
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:

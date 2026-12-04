@@ -100,6 +100,7 @@ if TYPE_CHECKING:
     from rebrew.security_scan import SecurityScanUnavailable as SecurityScanUnavailable
     from rebrew.source.c_rename import IdentifierRenameRefused as IdentifierRenameRefused
     from rebrew.source.rename_ops import RenameError as RenameError
+    from rebrew.source.rewrite_gate import RewriteRejected as RewriteRejected
     from rebrew.wibo import WiboError as WiboError
     from rebrew.workspace.config import WorkspaceConfigError as WorkspaceConfigError
     from rebrew.workspace.config import WorkspaceNotFound as WorkspaceNotFound
@@ -306,6 +307,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "RegistryError": ("rebrew.registry", "RegistryError"),
     "RenameError": ("rebrew.source.rename_ops", "RenameError"),
     "ResidueError": ("rebrew.buildsys.residue", "ResidueError"),
+    "RewriteRejected": ("rebrew.source.rewrite_gate", "RewriteRejected"),
     "SecurityScanUnavailable": ("rebrew.security_scan", "SecurityScanUnavailable"),
     "SignatureFileError": ("rebrew.library.flirt", "SignatureFileError"),
     "SimilarityUnavailable": ("rebrew.matcher.scoring", "SimilarityUnavailable"),
@@ -420,6 +422,7 @@ __all__ = [
     "RegistryError",
     "RenameError",
     "ResidueError",
+    "RewriteRejected",
     "SecurityScanUnavailable",
     "SignatureFileError",
     "SimilarityUnavailable",

@@ -170,14 +170,6 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             panel="",
         ),
         CliComponent(
-            name="simplify",
-            module="rebrew.source.dead_casts",
-            attr="simplify",
-            help="Simplify typed C expressions with native verification on apply.",
-            panel="",
-            epilog="[bold]Examples:[/bold]\n\n  rebrew source simplify src/unit.c --dry-run --json",
-        ),
-        CliComponent(
             name="check-symbol-rewrites",
             module="rebrew.source.check_symbol_rewrites",
             attr="main",
@@ -196,6 +188,14 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
             module="rebrew.source.review_fixes",
             help="Review external fixes and require native verification to apply them.",
             panel="",
+        ),
+        CliComponent(
+            name="simplify",
+            module="rebrew.source.dead_casts",
+            attr="simplify",
+            help="Simplify typed C expressions with native verification on apply.",
+            panel="",
+            epilog="[bold]Examples:[/bold]\n\n  rebrew source simplify src/unit.c --dry-run --json",
         ),
     ),
     "types": (

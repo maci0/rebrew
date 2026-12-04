@@ -31,6 +31,11 @@
   `types reconcile --verify` applies one reviewed declaration and rolls
   back its source and header changes if native comparison results change.
 
+### Removed
+
+- **Breaking:** `rebrew.source.dead_casts.Cast` was removed. Use
+  `rebrew source drop-dead-casts src/unit.c --dry-run --json` to review cast edits.
+
 ## [6.104.0] - 2026-12-03
 
 ### Added

@@ -12,11 +12,12 @@ lazy from difflib import unified_diff
 lazy from pathlib import Path
 lazy from typing import Any
 
+from rebrew.errors import RebrewError
 lazy from rebrew.metadata.coordinated import coordinated_inputs, coordinated_transaction
 lazy from rebrew.utils import run_process_group, split_source_lines
 
 
-class RewriteRejected(ValueError):
+class RewriteRejected(RebrewError, ValueError):
     """A failed verification whose published edits were rolled back."""
 
     def __init__(self, message: str, paths: list[Path], root: Path) -> None:
