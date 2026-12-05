@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-lazy from collections.abc import Iterator
 
 import pytest
 
@@ -22,28 +20,24 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def cfg() -> Iterator[SimpleNamespace]:
-    """Give each compile a private project under the Docker-visible checkout."""
-    cache = Path(__file__).resolve().parents[1] / ".cache"
-    cache.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="rt-includes-", dir=cache) as directory:
-        root = Path(directory)
-        headers = root / "Units" / "Error"
-        headers.mkdir(parents=True)
-        (headers / "error.h").write_text("int error_code(void);\n", encoding="utf-8")
-        yield SimpleNamespace(
-            root=root,
-            compiler_profile="msvc-6.0",
-            compiler_command="",
-            compiler_runner="",
-            compiler_includes=str(toolchains_repo() / "msvc" / "6.0-win32" / "VC98" / "Include"),
-            base_cflags="/nologo /c",
-            compile_timeout=180,
-            posix_style=False,
-            cflags_presets={},
-            cflags="",
-            cflags_explicit=False,
-        )
+def cfg(docker_project: Path) -> SimpleNamespace:
+    root = docker_project
+    headers = root / "Units" / "Error"
+    headers.mkdir(parents=True)
+    (headers / "error.h").write_text("int error_code(void);\n", encoding="utf-8")
+    return SimpleNamespace(
+        root=root,
+        compiler_profile="msvc-6.0",
+        compiler_command="",
+        compiler_runner="",
+        compiler_includes=str(toolchains_repo() / "msvc" / "6.0-win32" / "VC98" / "Include"),
+        base_cflags="/nologo /c",
+        compile_timeout=180,
+        posix_style=False,
+        cflags_presets={},
+        cflags="",
+        cflags_explicit=False,
+    )
 
 
 def _source(root: Path, subdir: str, include: str) -> Path:

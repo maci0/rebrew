@@ -494,7 +494,7 @@ class TestGANativeEndToEnd:
         not _image_built("mingw-16.2.0"),
         reason="rebrew/mingw:16.2.0-win32 not built",
     )
-    def test_ga_finds_exact_match_with_mingw(self, tmp_path: Path) -> None:
+    def test_ga_finds_exact_match_with_mingw(self, docker_project: Path) -> None:
         from bin_util import make_pe
 
         from rebrew.formats.binary_loader import extract_raw_bytes
@@ -502,15 +502,15 @@ class TestGANativeEndToEnd:
 
         # mov eax,1; ret — the seed below compiles to exactly this.
         target = bytes.fromhex("b8 01 00 00 00 c3")
-        binary = tmp_path / "game.exe"
+        binary = docker_project / "game.exe"
         binary.write_bytes(make_pe(target + CC * 16))
 
         cfg = ProjectConfig(
-            root=tmp_path,
+            root=docker_project,
             target_name="GAME",
             module="GAME",
             target_binary=binary,
-            reversed_dir=tmp_path / "src" / "GAME",
+            reversed_dir=docker_project / "src" / "GAME",
             shared_dir=None,
             compiler_command="i686-w64-mingw32-gcc",
             compiler_profile="mingw-16.2.0",
@@ -525,10 +525,10 @@ class TestGANativeEndToEnd:
             seed_source="int f(void){ return 1; }\n",
             target_bytes=target_bytes,
             cl_cmd="i686-w64-mingw32-gcc",
-            inc_dir=str(tmp_path),
+            inc_dir=str(docker_project),
             cflags="-O2",
             symbol="_f",
-            out_dir=tmp_path / "ga",
+            out_dir=docker_project / "ga",
             pop_size=2,  # The exact seed competes with one real compiled mutation.
             num_generations=1,
             num_jobs=1,  # Bound real compiler concurrency independently of pytest workers.
@@ -549,20 +549,20 @@ class TestVerifySharedFile:
         not _image_built("mingw-16.2.0"),
         reason="rebrew/mingw:16.2.0-win32 not built",
     )
-    def test_verify_compiles_shared_function(self, tmp_path: Path) -> None:
+    def test_verify_compiles_shared_function(self, docker_project: Path) -> None:
         from bin_util import make_pe
 
         F1 = bytes.fromhex("55 8b ec 8b 05 00 00 00 00 5d c3")
-        binary = tmp_path / "b.exe"
+        binary = docker_project / "b.exe"
         binary.write_bytes(make_pe(F1 + CC * 16))
 
         cfg = ProjectConfig(
-            root=tmp_path,
+            root=docker_project,
             target_name="V2",
             module="V2",
             target_binary=binary,
-            reversed_dir=tmp_path / "src_V2",
-            shared_dir=tmp_path / "src" / "shared",
+            reversed_dir=docker_project / "src_V2",
+            shared_dir=docker_project / "src" / "shared",
             compiler_command="i686-w64-mingw32-gcc",
             compiler_profile="mingw-16.2.0",
             base_cflags="",

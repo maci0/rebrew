@@ -1472,18 +1472,18 @@ class TestMingwEndToEnd:
         not image_present(TOOLCHAINS["mingw-16.2.0"].image or ""),
         reason="mingw-16.2.0 image not built (rebrew toolchain build mingw-16.2.0)",
     )
-    def test_import_compiles_and_verifies(self, tmp_path: Path) -> None:
+    def test_import_compiles_and_verifies(self, docker_project: Path) -> None:
         from rebrew.config import ProjectConfig
 
-        pa = tmp_path / "a.exe"
-        pb = tmp_path / "b.exe"
+        pa = docker_project / "a.exe"
+        pb = docker_project / "b.exe"
         pa.write_bytes(_pe_a())
         pb.write_bytes(_pe_b())
 
         def _cfg(target: str, binary: Path) -> ProjectConfig:
-            rev = tmp_path / f"src_{target}"
+            rev = docker_project / f"src_{target}"
             rev.mkdir(parents=True, exist_ok=True)
-            fl = tmp_path / f"{target}.txt"
+            fl = docker_project / f"{target}.txt"
             if target == "SRC":
                 fl.write_text(
                     f"0x{A_F1:08x} {len(F1)} f1\n0x{A_F2:08x} {len(F2)} f2\n", encoding="utf-8"
@@ -1493,7 +1493,7 @@ class TestMingwEndToEnd:
                     f"0x{B_F1:08x} {len(F1)} f1\n0x{B_F2:08x} {len(F2)} f2\n", encoding="utf-8"
                 )
             return ProjectConfig(
-                root=tmp_path,
+                root=docker_project,
                 target_name=target,
                 target_binary=binary,
                 reversed_dir=rev,

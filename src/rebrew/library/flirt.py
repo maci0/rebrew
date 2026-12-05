@@ -269,7 +269,9 @@ def _signature_version(meta: Any) -> tuple[int, int]:
 
 def _local_signature_path(base: Path, key: str) -> Path:
     path = base / key
-    if not portable_path_parts(key) or not path.parent.resolve().is_relative_to(base.resolve()):
+    # ReconDB ships POSIX filenames containing literal backslashes. Validate both spellings.
+    spelling = key.replace("\\", "/") if os.sep == "/" else key
+    if not portable_path_parts(spelling) or not path.resolve().is_relative_to(base.resolve()):
         raise ConfigError(f"signature path {key!r} leaves {base}")
     return path
 

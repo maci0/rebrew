@@ -19,6 +19,8 @@
 
 ### Fixed
 
+- FLIRT scans and installs on POSIX preserve literal backslashes in ReconDB filenames and reject signature paths that resolve outside their directory.
+
 - `build postlink` refuses to overwrite configured `raw_link` files with changed bytes.
 
 - `source binding rebind` preprocesses a named definition whose body splits

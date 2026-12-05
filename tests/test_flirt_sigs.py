@@ -15,6 +15,8 @@ from rebrew.config import ConfigError
 from rebrew.library import flirt
 from rebrew.library.flirt import NO_SIGS_CHECKOUT, _flirt_sigs_repo, signature_files
 
+_REAL_CHECKOUT = os.environ.get("REBREW_FLIRT_SIGS_DIR", "")
+
 
 def test_sig_files_dedup_project_wins(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
@@ -495,8 +497,35 @@ def test_a_copy_without_a_recorded_architecture_is_an_unstated_one(
     assert [key for _base, key in unstated] == [UBOOT_DTC]
 
 
+@pytest.mark.skipif(os.sep != "/", reason="literal backslashes require POSIX filenames")
+def test_literal_backslash_index_key(tmp_path: Path) -> None:
+    key = r"harvested/obj\i386\io.pat"
+    repo = _checkout(tmp_path, {key: "x86"})
+    _pat(repo / "sigs" / key, 1)
+    assert len(flirt.load_signatures_for([repo], "x86")) == 1
+    dest = tmp_path / "copies"
+    dest.mkdir()
+    flirt._sync_project_sigs(repo, dest, None)
+    assert (dest / key).read_bytes() == (repo / "sigs" / key).read_bytes()
+
+
+def test_index_rejects_traversal_in_backslash_key(tmp_path: Path) -> None:
+    repo = _checkout(tmp_path, {r"objects\..\io.pat": "x86"})
+    with pytest.raises(ConfigError, match="leaves"):
+        flirt.select_signature_files([repo], "x86")
+
+
+def test_index_rejects_symlink_outside_catalog(tmp_path: Path) -> None:
+    repo = _checkout(tmp_path, {"linked.pat": "x86"})
+    target = tmp_path / "other.pat"
+    _pat(target, 1)
+    (repo / "sigs" / "linked.pat").symlink_to(target)
+    with pytest.raises(ConfigError, match="leaves"):
+        flirt.select_signature_files([repo], "x86")
+
+
 @pytest.mark.skipif(
-    not os.environ.get("REBREW_FLIRT_SIGS_DIR"),
+    not _REAL_CHECKOUT,
     reason="REBREW_FLIRT_SIGS_DIR names no recondb checkout",
 )
 def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
@@ -506,7 +535,7 @@ def test_a_recondb_checkout_loads_for_an_architecture_what_its_index_counts(
     scan selects for x86 are the ones the index lists as x86."""
     import json
 
-    repo = Path(os.environ["REBREW_FLIRT_SIGS_DIR"])
+    repo = Path(_REAL_CHECKOUT)
     index = json.loads((repo / "sigs" / "index.json").read_text(encoding="utf-8"))["files"]
     # The selection, not the parse: twelve million patterns do not belong in a test.
     monkeypatch.setattr(flirt, "_parse_sig_files", lambda files: files)

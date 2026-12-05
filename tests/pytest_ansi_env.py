@@ -38,7 +38,9 @@ from __future__ import annotations
 
 import gc
 import os
+import tempfile
 import uuid
+from pathlib import Path
 from typing import Any
 lazy from collections.abc import Iterator
 
@@ -72,6 +74,26 @@ def pytest_unconfigure() -> None:
     functions stayed alive and nanobind printed a "leaked" report after every run.
     """
     gc.unfreeze()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolated_signatures(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Give unit tests and their subprocesses an empty shared signature checkout."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("REBREW_FLIRT_SIGS_DIR", str(tmp_path_factory.mktemp("recondb")))
+        yield
+
+
+@pytest.fixture
+def docker_project(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Keep Docker bind mounts visible to a daemon outside pytest's temp namespace."""
+    cache = Path(__file__).resolve().parents[1] / ".cache"
+    cache.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as directory:
+        root = Path(directory)
+        (root / "rebrew-project.toml").touch()
+        monkeypatch.setenv("XDG_CACHE_HOME", str(root / ".cache"))
+        yield root
 
 
 @pytest.fixture(autouse=True)
