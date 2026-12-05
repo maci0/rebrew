@@ -192,6 +192,34 @@ class TestGenerateDataJsonGrid:
             root_dir=tmp_path,
         )
 
+    def test_managed_text_span_has_its_own_cell(self, monkeypatch, tmp_path: Path) -> None:
+        blob = b"\x90" * 4 + b"\xcc" * 2 + b"SIGN" + b"\x90" * 6
+        binary = tmp_path / "sample.dll"
+        binary.write_bytes(blob)
+        _patch_binary(monkeypatch, blob, sections_size=len(blob))
+        row = {"section": ".text", "size": 4, "name": "signature", "storage_kind": "span"}
+        monkeypatch.setattr(
+            "rebrew.metadata.data.load_data_metadata",
+            lambda *args, **kwargs: {("SERVER", 0x1006): row},
+        )
+        data = build_coverage_data(
+            [_ann(0x1000, "first", "EXACT", 4), _ann(0x100A, "second", "EXACT", 6)],
+            [],
+            text_size=len(blob),
+            bin_path=binary,
+            metadata_dir=tmp_path,
+        )
+        cells = data["sections"][".text"]["cells"]
+        assert [(c["start"], c["end"], c["state"]) for c in cells] == [
+            (0, 4, "exact"),
+            (4, 6, "padding"),
+            (6, 10, "data"),
+            (10, 16, "exact"),
+        ]
+        assert cells[2]["label"] == "signature"
+        assert not cells[2].get("functions")
+        assert data["summary"]["dataBytes"] == 4
+
     def test_cfg_is_forwarded_to_globals_scan(self, monkeypatch, tmp_path: Path) -> None:
         """Global discovery must receive the project config: without it
         iter_sources falls back to .c only and never appends cfg.shared_dir, so

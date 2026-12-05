@@ -12,7 +12,6 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 if TYPE_CHECKING:
-    from rebrew.catalog.models import GhidraDataLabel
     from rebrew.formats.binary_model import BinaryInfo
 
 lazy from rebrew.binary.sections import (
@@ -22,6 +21,7 @@ lazy from rebrew.binary.sections import (
     trim_trailing_padding,
 )
 lazy from rebrew.catalog.loaders import load_ghidra_data_labels
+lazy from rebrew.catalog.models import GhidraDataLabel
 lazy from rebrew.catalog.registry import RegistryEntry, is_jump_table
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
@@ -336,6 +336,7 @@ def build_coverage_data(
     if trusted:
         for value in globals_dict.values():
             value.pop("status", None)
+    embedded_labels: dict[int, GhidraDataLabel] = {}
     if metadata_dir is not None and not trusted:
         from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 
@@ -352,8 +353,22 @@ def build_coverage_data(
         for (module, va), fields in data_entries.items():
             if not module_visible_to_target(module, cfg):
                 continue
+            extent = fields.get("size")
+            text_section = _bin_info.sections.get(".text") if _bin_info else None
+            if (
+                text_section is not None
+                and fields.get("section") == ".text"
+                and fields.get("storage_kind") in {"span", "literal", "object"}
+                and isinstance(extent, int)
+                and text_section.va
+                <= va
+                < va + extent
+                <= text_section.va + min(text_section.size, text_section.raw_size)
+            ):
+                embedded_labels[va] = GhidraDataLabel(va, extent, str(fields.get("name") or ""))
             if va in globals_dict and fields.get("status"):
                 globals_dict[va]["status"] = str(fields["status"])
+    embedded_index = _build_label_index(embedded_labels) if embedded_labels else None
     ghidra_data_labels = load_ghidra_data_labels(src_dir)
     label_index = _build_label_index(ghidra_data_labels) if ghidra_data_labels else None
 
@@ -582,6 +597,10 @@ def build_coverage_data(
         # document hides them (reported: `time` 220B inflated to 282B, two list
         # functions invisible).
         boundary_starts = list(item_starts)
+        embedded_starts = (
+            sorted(va - sec_va for va in embedded_labels) if sec_name == ".text" else []
+        )
+        boundary_starts.extend(embedded_starts)
         if sec_name == ".text" and registry:
             for va in registry:
                 reg_off = va - sec_va
@@ -623,6 +642,8 @@ def build_coverage_data(
                         boundary_starts[bis_idx] if bis_idx < len(boundary_starts) else sec_size
                     )
 
+                    if _find_ghidra_data_label(sec_va + func_end_off, embedded_index) is not None:
+                        continue
                     gap_bytes = text_data[func_end_off:next_func_off]
                     if not gap_bytes:
                         continue
@@ -724,8 +745,17 @@ def build_coverage_data(
             gap_label: str | None = None
             gap_parent: str | None = None
             if sec_name == ".text" and text_data is not None:
+                next_label = bisect.bisect_right(embedded_starts, off)
+                if next_label < len(embedded_starts):
+                    gap_end = min(gap_end, embedded_starts[next_label])
+                embedded_label = _find_ghidra_data_label(sec_va + off, embedded_index)
                 gap_bytes = text_data[off:gap_end]
-                if gap_bytes and trim_trailing_padding(gap_bytes) == 0:
+                if embedded_label is not None:
+                    label_va, label_info = embedded_label
+                    gap_end = min(next_off, sec_size, label_va + label_info.size - sec_va)
+                    gap_state = "data"
+                    gap_label = label_info.label or None
+                elif gap_bytes and trim_trailing_padding(gap_bytes) == 0:
                     gap_state = "padding"
                 else:
                     dl_result = _find_ghidra_data_label(sec_va + off, label_index)
@@ -753,7 +783,11 @@ def build_coverage_data(
                         gap_state = "data"
 
                 # Auto-detect parent function (gap starts where a function ends)
-                if gap_state in ("data", "thunk") and off in func_end_to_name:
+                if (
+                    embedded_label is None
+                    and gap_state in ("data", "thunk")
+                    and off in func_end_to_name
+                ):
                     gap_parent = func_end_to_name[off]
 
             # Merge consecutive same-state heuristic gaps

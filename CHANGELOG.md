@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+## [6.105.2] - 2026-12-05
+
+### Fixed
+
+- Live and exported coverage grids give explicitly sized data between functions
+  in the text section its own named cell. Adjacent function sizes and alignment
+  fill retain their boundaries.
+
 ## [6.105.1] - 2026-12-05
 
 ### Fixed
