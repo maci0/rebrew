@@ -49,8 +49,8 @@ records the grant string under ``lmdb`` rather than leaving it blank.
 
 prove extra — pyvex (via angr)
 ------------------------------
-angr 10.0.7 includes its Claripy solver and declares BSD-2-Clause.
-Its dependency pyvex 10.0.7 declares
+angr 10.0.8 includes its Claripy solver and declares BSD-2-Clause.
+Its dependency pyvex 10.0.8 declares
 ``License-Expression: BSD-2-Clause AND GPL-2.0-or-later``. The Python
 bindings are BSD-2-Clause, copyright 2015 The Regents of the University
 of California. LibVEX, included in that distribution, is GPL-2.0-or-later

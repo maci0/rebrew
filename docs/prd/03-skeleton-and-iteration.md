@@ -84,7 +84,7 @@ you what to attack next.
 - `--force` overwrites an existing file.
 - `--append PATH` appends the definition and its ADDRESS anchor to an existing multi-function
   `.c` file rather than creating a new one.
-- `--decomp [--decompiler auto|r2ghidra|r2dec|ghidra|kuna|m2c]` embeds a
+- `--decomp [--decompiler auto|r2ghidra|r2dec|ghidra|kuna|m2c|angr]` embeds a
   decompilation as a starting point; `--decomp-body` writes the decompiled C
   as the function body (a real GA seed) instead of a comment block.
 - `--xrefs --endpoint URL` fetches cross-references from Ghidra and
@@ -257,9 +257,7 @@ See the current command reference for [`rebrew skeleton`](../CLI.md#rebrew-skele
 - `rebrew diff` only classifies systemic compiler differences (register
   allocation, branch layout, frame choice). It does not classify
   algorithmic or type-level differences.
-- `rebrew skeleton --decomp` requires r2 + r2ghidra/r2dec/ghidra to be
-  installed on the host; failure modes degrade to a bare skeleton with a
-  warning.
+- `rebrew skeleton --decomp` requires its selected backend. An unavailable backend yields a bare skeleton with a warning.
 - `rebrew source rename` does best-effort cross-reference updates by scanning the
   reversed directory; it deliberately does not rewrite macros or string
   literals: `grep` for the old name afterwards if you suspect any.

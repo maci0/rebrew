@@ -36,10 +36,10 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew binsync import` | Reconcile local state without pulling Git. |
 | `rebrew recommend` | Deterministic advice lanes (TU layout, hygiene, next action); `--apply` fixes safe lanes. |
 | `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
-| `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c; default kuna). |
+| `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr; default kuna). |
 | `rebrew source fix` | Make raw decompiler output compilable (DecBench-style fixup). |
 | `rebrew diagnose drift` | Localize where compiled bytes drift from reference, from branch targets. |
-| `rebrew binary switches` | Decode jump-table switch dispatches in a function (case → handler map). |
+| `rebrew binary switches` | Decode jump-table dispatches (case → handler VA). Try `--angr` when the native scan misses a table. |
 | `rebrew match solutions` | Query the GA solutions database (`.rebrew/ga_runs.jsonl` wins + run history). |
 | `rebrew build residue` | Compare input and postlink image bytes with the reference. |
 | `rebrew binary xrefs` | Show cross-references (callers/callees) to/from a target address. |

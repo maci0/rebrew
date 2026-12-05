@@ -31,6 +31,79 @@ from rebrew.ghidra.client import DEFAULT_MCP_ENDPOINT
 _FIXTURES = Path(__file__).parent / "fixtures"
 
 
+class TestAngrBackend:
+    def test_only_unused_unicorn_diagnostic_is_filtered_during_import(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        from rebrew.angr_analysis import import_angr
+
+        logger = logging.getLogger("angr.state_plugins.unicorn_engine")
+        startup = 'failed loading "%s", unicorn support disabled (%s)'
+        level, filters = logger.level, logger.filters.copy()
+
+        def failed_import(name: str) -> None:
+            assert name == "angr"
+            logger.error(startup, "unicornlib.so", "during import")
+            logger.error("engine error")
+            raise ImportError("broken install")
+
+        monkeypatch.setattr(importlib, "import_module", failed_import)
+        with pytest.raises(ImportError, match="broken install"):
+            import_angr()
+        logger.error(startup, "unicornlib.so", "after import")
+        assert [r.getMessage() for r in caplog.records if r.name == logger.name] == [
+            "engine error",
+            'failed loading "unicornlib.so", unicorn support disabled (after import)',
+        ]
+        assert (logger.level, logger.filters) == (level, filters)
+
+    def test_explicit_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew import angr_analysis, decompiler
+
+        assert "angr" in decompiler.complete_backends("")
+        assert "angr" not in decompiler._AUTO_PROBE_BACKENDS
+        monkeypatch.setattr(angr_analysis, "angr_available", lambda: False)
+        assert decompiler._check("angr", None).reason == "no-angr"
+
+    @pytest.mark.skipif(importlib.util.find_spec("angr") is None, reason="requires [prove]")
+    @pytest.mark.parametrize("binary", ["mini_pe.exe", "mini_mips32.elf"])
+    def test_fixture_entry(self, binary: str, tmp_path: Path) -> None:
+        code, backend = fetch_decompilation("angr", _FIXTURES / binary, 0x401000, tmp_path)
+        assert backend == "angr"
+        assert code and "{" in code and "}" in code
+
+    @pytest.mark.skipif(importlib.util.find_spec("angr") is None, reason="requires [prove]")
+    def test_unsupported_ne(self, tmp_path: Path) -> None:
+        assert fetch_decompilation("angr", _FIXTURES / "mini_ne.exe", 0x10000, tmp_path) == (
+            None,
+            "angr",
+        )
+
+    def test_no_output(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        from rebrew import angr_analysis
+
+        function = object()
+        graph = SimpleNamespace(kb=SimpleNamespace(functions={0x401000: function}), model=object())
+        decompile = MagicMock(return_value=SimpleNamespace(codegen=None))
+        image = SimpleNamespace(
+            cfg=graph,
+            mapped=lambda va: va + 0x400000,
+            project=SimpleNamespace(
+                loader=SimpleNamespace(main_object=SimpleNamespace(contains_addr=lambda va: True)),
+                analyses=SimpleNamespace(Decompiler=decompile),
+            ),
+        )
+        monkeypatch.setattr(angr_analysis, "AngrImage", lambda path: image)
+        for va in (0x1000, 0x2000):
+            assert fetch_decompilation("angr", tmp_path / "game", va, tmp_path) == (None, "angr")
+
+        decompile.assert_called_once_with(function, cfg=graph.model)
+        decompile.side_effect = RuntimeError("codegen failed")
+        assert fetch_decompilation("angr", tmp_path / "game", 0x1000, tmp_path) == (None, "angr")
+
+
 class TestCleanOutput:
     def test_strips_and_trims(self) -> None:
         text = "\n\n\x1b[32mint main() {\x1b[0m\n  return 0;\n}\n\n"

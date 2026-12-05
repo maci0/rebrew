@@ -3,6 +3,7 @@
 from pathlib import Path
 from typing import Any
 
+import pytest
 from cli_json import cli_payload
 from source_util import write_source
 
@@ -251,6 +252,19 @@ class TestAnalyzeVerdict:
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_EBX + RET, None, 0x1000)
         assert result["verdict"] == "MATCH"
         assert result["categories"]["match"]["bytes"] == 3
+
+    def test_explain_defs_unpaired_instruction(self) -> None:
+        pytest.importorskip("angr")
+        original = MOV_EAX_1 + RET
+        compiled = MOV_EAX_1 + XOR_EAX_EAX + RET
+        trace = nd.analyze(original, compiled, None, 0x1000, explain_defs=True)[
+            "reaching_definitions"
+        ]
+        assert trace["target"] == {"reason": "No aligned instruction on this side."}
+        assert trace["compiled"]["offset"] == len(MOV_EAX_1)
+        assert trace["compiled"]["effects"] == [
+            {"offset": len(compiled) - 1, "instruction": "ret", "kind": "eax at return"}
+        ]
 
     def test_register_verdict_mentions_register(self) -> None:
         # Register-dominant WITH structural churn → REGISTER verdict (the

@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, override
 # Same names ``__getattr__`` loads at runtime.  Present here so a type
 # checker sees ``from rebrew.errors import ConfigError`` as that class.
 if TYPE_CHECKING:
+    from rebrew.angr_analysis import AngrAnalysisError as AngrAnalysisError
     from rebrew.app.plugin import ComponentError as ComponentError
     from rebrew.binary.analysis import CapstoneUnavailable as CapstoneUnavailable
     from rebrew.binary.fingerprints import FingerprintError as FingerprintError
@@ -264,6 +265,7 @@ class WorkerAddressCommentPatternError(ConfigError):
 #: ``ConfigError`` and its subclasses are not lazy: they are defined in this
 #: module so leaf modules can raise them.
 _LAZY_ERRORS: dict[str, tuple[str, str]] = {
+    "AngrAnalysisError": ("rebrew.angr_analysis", "AngrAnalysisError"),
     "ConfigError": ("rebrew.errors", "ConfigError"),
     "ConfigKeyError": ("rebrew.errors", "ConfigKeyError"),
     "ConfigNotFoundError": ("rebrew.errors", "ConfigNotFoundError"),
@@ -376,6 +378,7 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "AngrAnalysisError",
     "BindingConflictError",
     "CapstoneUnavailable",
     "CatalogScanError",

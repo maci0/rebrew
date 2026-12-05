@@ -13,8 +13,8 @@ only the shared prefix contributes matches.
 requirements. The remaining older transitive versions are intentional:
 `cle` pins `arpy==1.1.1`; `pyvex` requires `bitstring<5`, whose 4.4.0 release
 requires `tibs<0.6`; `angr` requires `pycparser~=3.11.0`,
-`pypcode<=4.0.1`, `z3-solver==5.3.3.0` and `cachetools<8` (which also holds
-rebrew's own `cachetools` cap below 8); and the pinned m2c Git HEAD requires
+`pypcode==4.1.0`, `z3-solver==5.4.1.0` and `cachetools<9` (Rebrew requires
+`cachetools<8`); and the pinned m2c Git HEAD requires
 `graphviz<0.21.0`. Update those owners before changing their transitives. The PyPI package named `m2c` is unrelated to the decompiler and
 must never replace the Git dependency.
 
@@ -149,12 +149,11 @@ published globals around every test in that module.
 - Matching helper and CLI tests can stub compile dependencies. Toolchain
   round-trip tests exercise the real compile and comparison when the required
   image is available and skip otherwise.
-- `src/rebrew/matching/prove.py` needs `angr` (the `prove` extra).  `make setup` (the documented
-  dev install: `uv sync --locked --all-extras --group similarity`) enables the
-  full prove test classes for real (the angr-gated tests in
-  `tests/test_prove.py` are skipped when angr is absent).  The
-  module-level `_run_simulation` is patchable so tests can inject crafted
-  states and still exercise the real `_compare_state_pairs` logic.
+- `make setup` (`uv sync --locked --all-extras --group similarity`) installs
+  `rebrew[prove]` for real angr tests. Keep ordinary discovery, matching and
+  decompilation independent of this extra. Gate tests requiring angr on its
+  availability. Proof tests can inject states through `_run_simulation` to
+  exercise `_compare_state_pairs` without executing a binary.
 - The FLIRT pipeline (`src/rebrew/library/flirt.py`, `src/rebrew/library/gen_flirt_pat.py`) needs real `.sig`/`.pat`
   files and COFF `.lib` archives; `tests/bin_util.py` now covers the COFF
   parsing side without MSVC, and `tests/test_property_parsers.py` fuzzes the

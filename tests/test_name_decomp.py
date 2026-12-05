@@ -461,6 +461,7 @@ class TestCliDecompilerNotAvailable:
         [
             ("kuna", "kuna is not installed"),
             ("ghidra", "the configured Ghidra endpoint did not answer"),
+            ("angr", "angr requires the [prove] extra"),
         ],
     )
     def test_a_decompiler_that_cannot_run_is_refused_before_it_runs(
@@ -481,6 +482,7 @@ class TestCliDecompilerNotAvailable:
             port = sock.getsockname()[1]
         monkeypatch.setenv("REBREW_GHIDRA_MCP_ENDPOINT", f"http://127.0.0.1:{port}/mcp/message")
         monkeypatch.setattr(dc, "_states", {})
+        monkeypatch.setattr("rebrew.angr_analysis.angr_available", lambda: False)
         real = shutil.which
         monkeypatch.setattr(
             dc.shutil,

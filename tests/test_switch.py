@@ -413,3 +413,108 @@ class TestRegisterCompareIsNotABound:
         m = _CMP_IMM_RE.search("ecx, 0xf")
         assert m is not None
         assert m.group(2) == "0xf"
+
+
+class TestAngrFallback:
+    def test_relative_table_via_cli(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import json
+
+        from typer.testing import CliRunner
+
+        import rebrew.binary.switch as switch
+
+        pytest.importorskip("angr")
+        binary = tmp_path / "relative.exe"
+        handlers = [TEXT_VA + 26 + i * 6 for i in range(4)]
+        table_va = TEXT_VA + 50
+        # Load a signed offset from the table, add its base, then jump through EAX.
+        code = bytes.fromhex("8b4c2404 83f903 770e 8b048d") + struct.pack("<I", table_va)
+        code += b"\x05" + struct.pack("<I", table_va) + bytes.fromhex("ffe0 31c0c3")
+        code += b"".join(b"\xb8" + struct.pack("<I", n) + b"\xc3" for n in range(4))
+        code += b"".join(struct.pack("<i", va - table_va) for va in handlers)
+        binary.write_bytes(make_pe(code))
+        cfg = _cfg(binary)
+        monkeypatch.setattr(switch, "require_config", lambda **kwargs: cfg)
+        assert not find_switches(cfg, TEXT_VA)
+        runner = CliRunner()
+        result = runner.invoke(switch.app, ["--angr", "--json", hex(TEXT_VA)])
+        assert result.exit_code == 0, result.output
+        (row,) = json.loads(result.stdout)["switches"]
+        assert row["jmp_va"] == TEXT_VA + 21
+        assert row["table_va"] == table_va
+        assert row["entry_width"] == 4
+        assert row["entries_guessed"] is False
+        assert row["entry_encoding"] == "table-relative"
+        assert row["source"] == "angr"
+        assert row["cases"] == [[i, va] for i, va in enumerate(handlers)]
+        result = runner.invoke(switch.app, ["--angr", "--window", "21", "--json", hex(TEXT_VA)])
+        assert result.exit_code == 0 and json.loads(result.stdout)["switches"] == []
+
+    def test_pie_reports_linked_dispatch_table_and_handlers(self, tmp_path: Path) -> None:
+        from bin_util import make_elf
+
+        from rebrew.angr_analysis import AngrImage
+        from rebrew.binary.switch import _angr_switches
+
+        pytest.importorskip("angr")
+        # call/pop supplies the runtime PC; all table slots are negative table-relative offsets.
+        code = bytes.fromhex(
+            "8b4c2404 83f903 7713 e800000000 5a 81c2 29000000 8b048a 01d0 ffe0 31c0c3"
+        )
+        handlers = [0x101F + i * 6 for i in range(4)]
+        table = 0x1037
+        code += b"".join(b"\xb8" + struct.pack("<I", i) + b"\xc3" for i in range(4))
+        code += b"".join(struct.pack("<i", va - table) for va in handlers)
+        raw = bytearray(make_elf(code, image_base=0, text_va=0x1000))
+        struct.pack_into("<H", raw, 16, 3)  # ET_DYN
+        binary = tmp_path / "switch.elf"
+        binary.write_bytes(raw)
+        image = AngrImage(binary)
+        assert image.mapped(0x1000) != 0x1000
+        (row,) = _angr_switches(image, 0x1000, 512)
+        assert row["jmp_va"] == 0x101A
+        assert row["table_va"] == table
+        assert row["cases"] == list(enumerate(handlers))
+        assert row["entry_encoding"] == "table-relative"
+        assert not _angr_switches(image, 0x1000, 27)  # Ends inside the two-byte jmp.
+        assert _angr_switches(image, 0x1000, 28) == [row]
+        assert not _angr_switches(image, image.mapped(0x1000), 512)  # Caller supplied an MVA.
+        assert not _angr_switches(image, 0x101C, 512)  # Default block, not the function entry.
+
+    def test_all_reuses_one_lazy_image(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import json
+
+        from typer.testing import CliRunner
+
+        import rebrew.angr_analysis as analysis
+        import rebrew.binary.switch as switch
+        from rebrew import catalog
+
+        cfg = _cfg(tmp_path / "game.exe")
+        native = {"entries": 2}
+        recovered = {"entries": 4}
+        monkeypatch.setattr(switch, "require_config", lambda **kwargs: cfg)
+        monkeypatch.setattr(
+            catalog, "cached_function_list", lambda _: [{"va": va} for va in (100, 200, 300)]
+        )
+        monkeypatch.setattr(
+            switch, "find_switches", lambda _, va, window: [native] if va == 100 else []
+        )
+        images: list[Path] = []
+        monkeypatch.setattr(analysis, "AngrImage", lambda path: images.append(path) or object())
+        fallback_calls: list[int] = []
+        monkeypatch.setattr(
+            switch, "_angr_switches", lambda _, va, window: fallback_calls.append(va) or [recovered]
+        )
+        runner = CliRunner()
+        plain = runner.invoke(switch.app, ["--all", "--json"])
+        assert plain.exit_code == 0, plain.output
+        assert len(json.loads(plain.stdout)["with_dispatches"]) == 1
+        assert not images
+        result = runner.invoke(switch.app, ["--all", "--angr", "--json"])
+        assert result.exit_code == 0, result.output
+        assert [r["cases"] for r in json.loads(result.stdout)["with_dispatches"]] == [2, 4, 4]
+        assert images == [cfg.target_binary]
+        assert fallback_calls == [200, 300]

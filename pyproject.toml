@@ -63,7 +63,7 @@ dependencies = [
 # Keep path/git-only deps (similarity, m2c) under [dependency-groups] to prevent
 # wrong-package resolution by `pip install rebrew[...]` or direct-URL rejection on PyPI upload.
 prove = [
-    "angr>=10.0.7,<11",  # BSD-2-Clause; pulls pyvex (LibVEX is GPL-2.0-or-later, see NOTICE)
+    "angr>=10.0.8,<11",  # BSD-2-Clause; pulls pyvex (LibVEX is GPL-2.0-or-later, see NOTICE)
     "gitpython>=3.2.1,<4",  # NO direct import — transitive security pin (same pattern as idna): 3.1.58+ fixes the RCE-class advisories angr would otherwise resolve
 ]
 # BinSync state I/O: declib is BinSync's artifact layer.  rebrew.binsync.serial

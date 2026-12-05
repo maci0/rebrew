@@ -179,6 +179,8 @@ def align_and_classify(
     target_insns: list[Insn],
     compiled_insns: list[Insn],
     reloc_offsets: set[int],
+    *,
+    mismatch_sites: dict[str, int] | None = None,
 ) -> tuple[dict[str, int], dict[str, Any] | None]:
     """Align both instruction streams and classify every byte.
 
@@ -216,15 +218,22 @@ def align_and_classify(
     }
     first_mismatch: dict[str, Any] | None = None
 
-    def _note(offset: int, category: str, target_text: str, compiled_text: str) -> None:
+    def _note(category: str, target: Insn | None, compiled: Insn | None) -> None:
         nonlocal first_mismatch
         if first_mismatch is None:
+            insn = target or compiled
+            assert insn is not None
             first_mismatch = {
-                "offset": offset,
+                "offset": insn.va,
                 "category": category,
-                "target": target_text,
-                "compiled": compiled_text,
+                "target": instruction_text(target) if target else "",
+                "compiled": instruction_text(compiled) if compiled else "",
             }
+            if mismatch_sites is not None:
+                if target:
+                    mismatch_sites["target"] = target.va
+                if compiled:
+                    mismatch_sites["compiled"] = compiled.va
 
     for op in matcher.get_opcodes():
         a0, a1, b0, b1 = op.a_start, op.a_end, op.b_start, op.b_end
@@ -238,21 +247,21 @@ def align_and_classify(
                     cat = classify_pair(t, c)
                     byte_counts[cat] += t.size
                     if cat != "match":
-                        _note(t.va, cat, instruction_text(t), instruction_text(c))
+                        _note(cat, t, c)
                 if t.raw == c.raw and t.op_str != c.op_str:
                     # Register aliases can change operand width while retaining
                     # the same encoding (for example EAX versus AX on an
                     # accumulator load). Keep byte counts intact, but report the
                     # decoded operand difference as the decisive mismatch.
-                    _note(t.va, "register", instruction_text(t), instruction_text(c))
+                    _note("register", t, c)
         elif tgt_span or comp_span:
             # Insertion/deletion: the longer side's extra bytes are structural.
             if len(tgt_span) > len(comp_span):
                 extra = tgt_span
-                _note(extra[0].va, "structural", instruction_text(extra[0]), "")
+                _note("structural", extra[0], None)
             else:
                 extra = comp_span
-                _note(extra[0].va, "structural", "", instruction_text(extra[0]))
+                _note("structural", None, extra[0])
             byte_counts["structural"] += sum(i.size for i in extra)
 
     return byte_counts, first_mismatch
@@ -493,6 +502,8 @@ def analyze(
     va: int,
     cs_arch: str = DEFAULT_CS_ARCH,
     cs_mode: str = DEFAULT_CS_MODE,
+    *,
+    explain_defs: bool = False,
 ) -> dict[str, Any]:
     """Full classification of a NEAR_MATCHING pair.
 
@@ -502,7 +513,10 @@ def analyze(
     target_insns = disasm_insns(target_bytes, va, cs_arch, cs_mode)
     compiled_insns = disasm_insns(compiled_bytes, va, cs_arch, cs_mode)
     reloc_set = set(reloc_offsets or {})
-    counts, first_mismatch = align_and_classify(target_insns, compiled_insns, reloc_set)
+    sites: dict[str, int] | None = {} if explain_defs else None
+    counts, first_mismatch = align_and_classify(
+        target_insns, compiled_insns, reloc_set, mismatch_sites=sites
+    )
     raw_total = sum(counts.values())
     label, suggestion = _verdict(counts, raw_total)
     # ``raw_total`` is the reported byte count and stays 0 when nothing
@@ -535,7 +549,7 @@ def analyze(
             for op in mutation_suggestions(secondary):
                 if op not in mutations:
                     mutations.append(op)
-    return {
+    result: dict[str, Any] = {
         "va": f"0x{va:08x}",
         "target_insns": len(target_insns),
         "compiled_insns": len(compiled_insns),
@@ -548,6 +562,13 @@ def analyze(
         "frame": _frame_comparison(target_bytes, compiled_bytes, va, cs_arch, cs_mode),
         "cfg": _cfg_score(target_bytes, compiled_bytes, va, cs_mode, cs_arch),
     }
+    if sites is not None:
+        from rebrew.compare.reaching_defs import explain_mismatch
+
+        result["reaching_definitions"] = explain_mismatch(
+            target_bytes, compiled_bytes, va, cs_arch, cs_mode, sites
+        )
+    return result
 
 
 def _cfg_score(

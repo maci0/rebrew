@@ -143,14 +143,10 @@ size = 31
 
 ## PROVEN
 
-Equivalence verified by `rebrew prove` using angr symbolic execution and Z3
-constraint solving, within the proof's assumptions and checked observations.
-The compiled bytes differ structurally (register allocation, instruction
-reordering or loop unrolling). The proof applies to the configured argument
-constraints, modeled external calls and explored paths; execution has loop and
-time limits. It compares selected return registers and watched memory locations,
-not every possible side effect. A timeout or incomplete exploration does not
-establish equivalence.
+A whole-function `rebrew prove` comparison records `PROVEN` when Z3 finds
+no difference in the selected returns and watched memory for all modeled
+return paths. Argument constraints and call models limit this claim. A timeout,
+cut-off loop, unresolved path or unsupported signature prevents promotion.
 
 Used when a function is stuck on NEAR_MATCHING due to compiler jitter that can't be
 resolved by flag sweeps or code restructuring. Single-function proof also admits

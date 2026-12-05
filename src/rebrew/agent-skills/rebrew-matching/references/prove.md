@@ -8,6 +8,7 @@ BLOCKER_DELTA. Classify first, then prove.
 rebrew diagnose near src/<target>/<file>.c --json    # classify: register/equivalent/reloc/structural
 rebrew diagnose near src/<target>/<file>.c --fix-blocker
 rebrew diagnose near --all --fix-blocker --json
+rebrew diagnose near src/<target>/<file>.c --explain-defs --json
 rebrew prove src/<target>/<file>.c --json
 rebrew prove src/<target>/<file>.c --dry-run --json
 rebrew prove src/<target>/<file>.c --timeout 120 --json
@@ -15,6 +16,7 @@ rebrew prove src/<target>/<file>.c --loop-bound 50
 rebrew prove my_func --start-offset 0 --end-offset 48   # prove a slice
 rebrew prove --all --json                                 # batch proof
 rebrew prove my_func --check-edx --json
+rebrew prove my_func --suggest-watch --json
 rebrew prove my_func --watch-va 0x10123456 --json
 ```
 
@@ -28,14 +30,15 @@ rejects `--json`. Selection rules are in `rebrew-workflow`.
 `rebrew diagnose near --json` → `categories` + `verdict`. Invalid relocs surface as `structural`.
 `--fix-blocker` writes each verdict as BLOCKER (including suggested GA mutations).
 
-How it works: extract target bytes + compile source → angr symbolic exec both →
-parse C calling convention → hook external call relocs with `ReturnUnconstrained` →
-LoopSeer-bounded exec → Z3 compare selected return registers and watched memory.
-An import (an IAT slot or `--stub-thunks` thunk) returns a fresh value per call
-in each function, never one shared between them: a result that depends on an
-import's return is not proven, and the message says an import was called.
+Rebrew runs both x86 functions with shared symbolic inputs placed by the C
+calling convention. Z3 compares selected returns and watched memory across
+modeled return paths. Timeouts, loop cutoffs, unresolved exits, execution
+errors and unsupported signatures prevent promotion. An unmodeled import
+returns a fresh value on each call and side; inspect the import if that value
+affects the result.
 
-**64-bit / EDX**: `long long` / `__int64` / `int64_t` / `uint64_t` use EDX:EAX.
+Integer returns compare AL, AX, EAX or EDX:EAX according to width.
+`long long` / `__int64` / `int64_t` / `uint64_t` use EDX:EAX.
 `--check-edx` forces EDX; return types derived from the C signature auto-enable it.
 Void functions skip return-register comparison and require at least one watched
 address through `--watch-va` or `prove_constraints.watched_vas`.
@@ -50,8 +53,11 @@ requirement and continue work that does not need proving:
 From a checkout, install the extra into that same tool environment:
 `uv tool install --reinstall --editable '<path-to-rebrew>[prove]'`.
 
-Limitations: float-heavy may not prove; raise `--timeout` / `--loop-bound` for
-loops. A proof is bounded by modeled calls, inputs, and loop limits; inspect
-those assumptions before treating it as semantic evidence. `--watch-va` always reads hexadecimal addresses; the `0x` prefix is optional,
-consistent with other Rebrew VA inputs. Keep watched set small (<10).
-`prove_constraints.watched_vas` metadata is the durable form.
+Use `--suggest-watch` to inspect observed global writes and unresolved
+destinations without changing status. Choose the globals relevant to the
+function, then pass their addresses to `--watch-va`. Bare addresses are
+hexadecimal; `0x` is optional. Keep fewer than ten watches. Persist them in
+`prove_constraints.watched_vas`. Proofs cover only the modeled inputs, calls
+and observations.
+
+Unseeded memory and registers start at zero. A proof covers those initial values and the supplied argument constraints.

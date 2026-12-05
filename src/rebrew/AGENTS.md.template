@@ -210,9 +210,10 @@ for reviewed selected native inventory boundaries, separately from source SIZE.
 in the raw link: linked EXACT) > `RELOC` (match after masking relocations) >
 `NEAR_MATCHING` (close) > `STUB` (incomplete). `PROVEN`
 (semantically verified) is **not** a byte match and does **not** outrank `EXACT`: it ranks
-**below** `RELOC`. Its proof depends on the modeled inputs, calls, and loop
-bounds. Exclude `PROVEN` from byte-match totals and labels. The next
-byte verdict from `rebrew test` or `rebrew verify` replaces it.
+**below** `RELOC`. Proof requires complete modeled return paths for the selected
+inputs, calls and observations. A loop cutoff or unresolved exit prevents
+promotion. Exclude `PROVEN` from byte-match totals and labels. The next byte
+verdict from `rebrew test` or `rebrew verify` replaces it.
 
 A RELOC function earns linked EXACT when its raw linked bytes match at the
 reference VA. Run `rebrew verify --text` on the configured `raw_link`, or pass

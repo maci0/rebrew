@@ -22,7 +22,8 @@ yield an empty result, and unresolvable entries are shown as raw VAs.
 from __future__ import annotations
 
 import logging
-lazy from typing import Any
+lazy from collections.abc import Callable
+lazy from typing import Any, Literal
 
 import typer
 
@@ -124,6 +125,120 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
             }
         )
     return results
+
+
+def _entry_encoding(image: Any, table: Any, targets: list[int]) -> str:
+    """Classify entries only when the loaded bytes reproduce all reported targets."""
+    width = table.entry_size
+    if width not in (1, 2, 4, 8):
+        return "unknown"
+    loader = image.project.loader
+    try:
+        raw = loader.memory.load(table.addr, len(targets) * width)
+    except KeyError:
+        return "unknown"
+    if len(raw) != len(targets) * width:
+        return "unknown"
+    order: Literal["little", "big"] = (
+        "little" if image.project.arch.memory_endness == "Iend_LE" else "big"
+    )
+    slots = [raw[i : i + width] for i in range(0, len(raw), width)]
+    values = [int.from_bytes(slot, order) for slot in slots]
+    if values == targets:
+        return "absolute"
+    if [table.addr + int.from_bytes(slot, order, signed=True) for slot in slots] == targets:
+        return "table-relative"
+    if [loader.main_object.mapped_base + value for value in values] == targets:
+        return "image-relative"
+    return "unknown"
+
+
+def _angr_switches(image: Any, va: int, window: int) -> list[dict[str, Any]]:
+    """Report primary CFGFast switch tables belonging to this function and window."""
+    main_object = image.project.loader.main_object
+    start = image.mapped(va)
+    if not main_object.contains_addr(start):
+        return []
+    cfg = image.cfg
+    function = cfg.kb.functions.get(start)
+    if function is None:
+        return []
+    tables = cfg.jump_tables
+    found = []
+    for block in sorted(function.block_addrs_set & tables.keys()):
+        jump = tables[block]
+        jmp_va = image.linked(jump.ins_addr)
+        if jump.jumpkind != "Ijk_Boring" or not jump.jumptable or not jump.jumptables:
+            continue
+        if not va <= jmp_va < va + window:
+            continue
+        node = cfg.model.get_any_node(block)
+        if node is None:
+            continue
+        # A delay slot can follow the jump. Count only the jump's own bytes.
+        end = next(
+            (addr for addr in node.instruction_addrs if addr > jump.ins_addr), node.addr + node.size
+        )
+        if end > start + window:
+            continue
+        table = jump.jumptables[0]
+        # Computed jumps without a backing table provide no table bytes to inspect.
+        if table.addr is None or not main_object.contains_addr(table.addr):
+            continue
+        targets = table.entries[:MAX_TABLE_ENTRIES]
+        cases = [
+            (i, image.linked(addr))
+            for i, addr in enumerate(targets)
+            if main_object.contains_addr(addr)
+        ]
+        if not cases:
+            continue
+        found.append(
+            {
+                "jmp_va": jmp_va,
+                "index_reg": None,
+                "table_va": image.linked(table.addr),
+                "bounds": None,
+                "cases": cases,
+                "entries": len(cases),
+                "entry_width": table.entry_size,
+                "source": "angr",
+                "entry_encoding": _entry_encoding(image, table, targets),
+                "entries_guessed": table.entries_guessed,
+                "truncated": len(targets) < len(table.entries),
+            }
+        )
+    return found
+
+
+def _switch_scanner(
+    cfg: Any, window: int, use_angr: bool, json_output: bool
+) -> Callable[[int], list[dict[str, Any]]]:
+    """Build one CFG on the first fallback in this invocation."""
+    image = None
+
+    def scan(va: int) -> list[dict[str, Any]]:
+        nonlocal image
+        # The native pattern decoder is x86-only. Other architectures go straight to CFGFast.
+        arch = getattr(cfg, "arch", "")
+        rows = (
+            find_switches(cfg, va, window=window)
+            if not use_angr or not arch or arch in {"x86_16", "x86_32", "x86_64"}
+            else []
+        )
+        if not use_angr or any(row["entries"] for row in rows):
+            return rows
+
+        from rebrew.angr_analysis import AngrAnalysisError, AngrImage
+
+        try:
+            if image is None:
+                image = AngrImage(cfg.target_binary)
+            return _angr_switches(image, va, window) or rows
+        except AngrAnalysisError as exc:
+            error_exit(str(exc), json_mode=json_output)
+
+    return scan
 
 
 def _dispatch_operand(index_reg: str | None, table_va: int, entry_width: int) -> str:
@@ -243,6 +358,11 @@ def main(
     va: str | None = typer.Argument(None, help="Function VA in hex (omit with --all)"),
     window: int = typer.Option(512, "--window", help="Disassembly window size"),
     all_functions: bool = all_items_option("function-list entry"),
+    use_angr: bool = typer.Option(
+        False,
+        "--angr",
+        help="Try CFGFast when the pattern scan finds no dispatch (requires the prove extra)",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -251,7 +371,7 @@ def main(
     from rebrew.cli import parse_va
 
     if all_functions:
-        _scan_all(cfg, window, json_output)
+        _scan_all(cfg, window, json_output, use_angr=use_angr)
         return
 
     if va is None:
@@ -263,7 +383,7 @@ def main(
     if not cfg.target_binary.exists():
         error_exit(f"Binary not found at {cfg.target_binary}", json_mode=json_output)
 
-    switches = find_switches(cfg, va_int, window=window)
+    switches = _switch_scanner(cfg, window, use_angr, json_output)(va_int)
     if json_output:
         json_print({"va": f"0x{va_int:08x}", "switches": switches})
         return
@@ -292,8 +412,18 @@ def main(
         # swallowed, so the header showed only "jmp dword ptr".
         from rich.markup import escape
 
-        operand = _dispatch_operand(sw["index_reg"], sw["table_va"], sw["entry_width"])
-        console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
+        if sw.get("source") == "angr":
+            detail = sw["entry_encoding"]
+            if sw["entries_guessed"]:
+                detail += ", guessed entries"
+            if sw["truncated"]:
+                detail += ", truncated"
+            console.print(
+                f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] CFGFast table @ 0x{sw['table_va']:08x} ({detail})"
+            )
+        else:
+            operand = _dispatch_operand(sw["index_reg"], sw["table_va"], sw["entry_width"])
+            console.print(f"[bold]Dispatch @ 0x{sw['jmp_va']:08x}:[/] jmp {escape(operand)}")
         if sw["bounds"] is not None:
             console.print(f"  bounds: index <= 0x{sw['bounds']:x} ({sw['entries']} entries)")
         table = TerminalTable(show_header=True, header_style="bold")
@@ -309,7 +439,7 @@ def main(
         console.print(table)
 
 
-def _scan_all(cfg: Any, window: int, json_output: bool) -> None:
+def _scan_all(cfg: Any, window: int, json_output: bool, *, use_angr: bool = False) -> None:
     """Scan every discovery entry and report those containing dispatches.
 
     Recon pass for the "which of my remaining functions are switch
@@ -327,6 +457,7 @@ def _scan_all(cfg: Any, window: int, json_output: bool) -> None:
         )
 
     found: list[dict[str, Any]] = []
+    scan = _switch_scanner(cfg, window, use_angr, json_output)
     for func in funcs:
         va = func.get("va")
         if va is None:
@@ -336,7 +467,7 @@ def _scan_all(cfg: Any, window: int, json_output: bool) -> None:
             va_int = parse_int_literal(str(va))
         except ValueError:
             continue
-        switches = find_switches(cfg, va_int, window=window)
+        switches = scan(va_int)
         if switches:
             name = func.get("name") or f"fcn.{va_int:08x}"
             found.append(
@@ -365,7 +496,7 @@ def _scan_all(cfg: Any, window: int, json_output: bool) -> None:
             untrusted_ident(f["name"]),
             str(f["dispatches"]),
             str(f["cases"]),
-            f"rebrew binary switches {f['va']}",
+            f"rebrew binary switches {f['va']}" + (" --angr" if use_angr else ""),
         )
     console.print(table)
 

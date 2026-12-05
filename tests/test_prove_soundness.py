@@ -117,12 +117,14 @@ def _install_fake_angr(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
 
 
 def _fake_run_simulation(
-    monkeypatch: pytest.MonkeyPatch, first: tuple[list[Any], bool], second: tuple[list[Any], bool]
+    monkeypatch: pytest.MonkeyPatch,
+    first: tuple[list[Any], str | None],
+    second: tuple[list[Any], str | None],
 ) -> None:
     """Patch ``_run_simulation`` to return crafted (states, timed_out) pairs."""
     calls = {"n": 0}
 
-    def _fake(proj: object, state: object, **kw: object) -> tuple[list[Any], bool]:
+    def _fake(proj: object, state: object, **kw: object) -> tuple[list[Any], str | None]:
         calls["n"] += 1
         return first if calls["n"] == 1 else second
 
@@ -159,7 +161,7 @@ class TestTimeoutFailClosed:
 
     def test_timeout_orig_side_is_inconclusive(self, monkeypatch: pytest.MonkeyPatch) -> None:
         o, c = self._equal_states()
-        _fake_run_simulation(monkeypatch, ([o], True), ([c], False))
+        _fake_run_simulation(monkeypatch, ([o], "timed out"), ([c], None))
         proven, msg = self._prove_no_relocs(monkeypatch)
         assert proven is False
         assert "INCONCLUSIVE" in msg
@@ -167,14 +169,14 @@ class TestTimeoutFailClosed:
 
     def test_timeout_comp_side_is_inconclusive(self, monkeypatch: pytest.MonkeyPatch) -> None:
         o, c = self._equal_states()
-        _fake_run_simulation(monkeypatch, ([o], False), ([c], True))
+        _fake_run_simulation(monkeypatch, ([o], None), ([c], "timed out"))
         proven, msg = self._prove_no_relocs(monkeypatch)
         assert proven is False
         assert "INCONCLUSIVE" in msg
 
     def test_no_timeout_still_proves_equal_states(self, monkeypatch: pytest.MonkeyPatch) -> None:
         o, c = self._equal_states()
-        _fake_run_simulation(monkeypatch, ([o], False), ([c], False))
+        _fake_run_simulation(monkeypatch, ([o], None), ([c], None))
         proven, msg = self._prove_no_relocs(monkeypatch)
         assert proven is True, msg
 
@@ -331,12 +333,13 @@ class TestImportReturnsAreNotShared:
         from bin_util import make_import_call_pe
 
         def body(argument_offset: int) -> Any:
-            # mov eax, [esp+N]; push eax; call [lstrlenW slot]; ret
+            # mov eax, [esp+N]; push eax; call [unknown cdecl import]; add esp,4; ret
             return lambda slot_a, _slot_b: (
-                f"8b4424{argument_offset:02x}50ff15{slot_a.to_bytes(4, 'little').hex()}c3"
+                f"8b4424{argument_offset:02x}50ff15{slot_a.to_bytes(4, 'little').hex()}83c404c3"
             )
 
         binary, slot, _ = make_import_call_pe(tmp_path, body(4))
+        binary.write_bytes(binary.read_bytes().replace(b"lstrlenW", b"OtherApi"))
         original = bytes.fromhex(body(4)(slot, 0))
         compiled = bytes.fromhex(body(8)(slot, 0))
         proven, message = prove_mod.prove_equivalence(
@@ -344,3 +347,53 @@ class TestImportReturnsAreNotShared:
         )
         assert not proven, message
         assert "import" in message and "not shared" in message
+
+
+@pytest.mark.skipif(not has_claripy, reason="requires the prove extra")
+class TestReturnCoverage:
+    @staticmethod
+    def _score(k: int) -> bytes:
+        # Count down n; return k for n > 3, otherwise zero.
+        return (
+            bytes.fromhex("8b 4c 24 04 31 c0 85 c9 74 0f 49 75 fd 83 7c 24 04 03 76 05 b8")
+            + k.to_bytes(4, "little")
+            + b"\xc3"
+        )
+
+    def test_loop_bound_cannot_hide_a_different_return(self) -> None:
+        args = (self._score(1), self._score(2), None, "int score(unsigned n)")
+        proven, reason = prove_mod.prove_equivalence(*args, loop_bound=1)
+        assert not proven and "loop bound" in reason
+        proven, reason = prove_mod.prove_equivalence(*args, loop_bound=8)
+        assert not proven and "EAX=1 vs 2" in reason
+
+    def test_deadend_outside_return_is_inconclusive(self) -> None:
+        # HLT ends execution without returning to the caller.
+        proven, reason = prove_mod.prove_equivalence(b"\xf4", b"\xf4", None, "int f(void)")
+        assert not proven and "INCONCLUSIVE" in reason
+
+    def test_void_path_with_no_observable_value(self) -> None:
+        from types import SimpleNamespace
+
+        from angr import claripy
+
+        def missing(va: int, size: int) -> None:
+            from angr.errors import SimMemoryMissingError
+
+            raise SimMemoryMissingError(va, size)
+
+        state = SimpleNamespace(solver=claripy.Solver(), memory=SimpleNamespace(load=missing))
+        proven, reason = prove_mod._compare_state_pairs(
+            [state], [state], False, [1], check_eax=False
+        )
+        assert not proven and "no observable" in reason
+
+    def test_failed_watch_read_cannot_prove_matching_registers(self) -> None:
+        o, c = TestTimeoutFailClosed()._equal_states()
+
+        def unreadable(*args: Any) -> None:
+            raise RuntimeError("memory backend failed")
+
+        o.memory = c.memory = types.SimpleNamespace(load=unreadable)
+        proven, reason = prove_mod._compare_state_pairs([o], [c], False, [0x2000])
+        assert not proven and "INCONCLUSIVE" in reason and "0x2000" in reason

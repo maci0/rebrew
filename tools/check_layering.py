@@ -86,6 +86,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "binary": frozenset(
         {
+            "angr_analysis",
             "buildsys.layout_meta",
             "c_syntax.float_const",
             "c_syntax.parser",
@@ -252,6 +253,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "compare": frozenset(
         {
+            "angr_analysis",
             "binary.analysis",
             "binary.asm",
             "binary.cfg_ged",
@@ -355,6 +357,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "cross_import": frozenset(
         {
+            "angr_analysis",
             "binary.analysis",
             "c_syntax.parser",
             "catalog",
@@ -545,6 +548,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "matching": frozenset(
         {
+            "angr_analysis",
             "binary.analysis",
             "binary.sections",
             "c_syntax.parser",

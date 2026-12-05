@@ -1184,6 +1184,81 @@ class TestCLI:
         (tmp_path / "b.exe").write_bytes(_pe_b())
         return tmp_path
 
+    @pytest.mark.parametrize(
+        "flag", ["--shared", "--promote", "--same-va-preview", "--pair-evidence"]
+    )
+    def test_bindiff_review_refuses_conflicting_modes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flag: str
+    ) -> None:
+        from typer.testing import CliRunner
+
+        self._project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(ci.app, ["--from", "SRC", "--bindiff-review", flag, "--json"])
+        assert result.exit_code == 2
+        assert "separate read-only report" in result.output
+
+    def test_bindiff_reviews_ambiguous_donors_without_writing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        pytest.importorskip("angr")
+        self._project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        call = bytes.fromhex("e8 0b 00 00 00 c3")
+        leaf = bytes.fromhex("31 c0 c3")
+        binary = make_pe(call.ljust(16, b"\xcc") * 2 + leaf)
+        (tmp_path / "a.exe").write_bytes(binary)
+        (tmp_path / "b.exe").write_bytes(binary)
+        _patch_matching(
+            monkeypatch, "matched_source_bytes", lambda cfg, only_va: {A_F1: call, A_F2: call}
+        )
+        _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, va: {A_F2: call})
+        before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+        result = CliRunner().invoke(
+            ci.app,
+            [
+                "--from",
+                "SRC",
+                "--bindiff-review",
+                "--va",
+                hex(A_F2),
+                "--source-va",
+                hex(A_F2),
+                "--json",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        row = cli_payload(result)["items"][0]
+        assert row["structural"] == "ambiguous"
+        assert row["bindiff_src_va"] == f"0x{A_F2:08x}"
+        candidate, alternative = row["candidates"]
+        assert candidate["bindiff_match"] and not alternative["bindiff_match"]
+        assert candidate["matched_callers"] == [
+            {"src_va": f"0x{A_F1:08x}", "dst_va": f"0x{A_F1:08x}"}
+        ]
+        assert candidate["matched_callees"] == [
+            {"src_va": f"0x{A_F3:08x}", "dst_va": f"0x{A_F3:08x}"}
+        ]
+        assert before == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    def test_bindiff_reports_missing_optional_dependency(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import sys
+
+        from typer.testing import CliRunner
+
+        self._project(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        _patch_matching(monkeypatch, "matched_source_bytes", lambda cfg, only_va: {A_F1: F1})
+        _patch_matching(monkeypatch, "unmatched_dest_bytes", lambda cfg, va: {B_F1: F1})
+        monkeypatch.setitem(sys.modules, "angr", None)
+        result = CliRunner().invoke(ci.app, ["--from", "SRC", "--bindiff-review", "--json"])
+        assert result.exit_code == 2
+        assert "[prove]" in cli_payload(result)["error"]
+
     def test_conditional_donor_reports_row_and_continues(self, tmp_path: Path, monkeypatch) -> None:
         import json as json_mod
 

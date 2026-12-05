@@ -1,8 +1,20 @@
 ## [Unreleased]
 
+### Added
+
+- `binary switches --angr` recovers additional jump tables. `--decompiler angr` supplies an optional pseudocode backend.
+- `source import-related --bindiff-review` compares structural donors with BinDiff call-graph evidence. `diagnose near --explain-defs` traces definitions at the first mismatch. Both are read-only.
+- `prove --suggest-watch` reports observed global writes and unresolved destinations for choosing four-byte memory watches.
+
+### Changed
+
+- **Breaking:** Refresh the pinned dispatch schema digest for the new `no-angr` backend reason. `rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256`, and `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256` expose the updated digest.
+
 ### Fixed
 
 - `test <va>` and `diagnose config` ignore CMake pins from other targets sharing the same source (#74).
+- `prove` rejects incomplete path coverage and unsupported signatures. It models integer argument widths, including both halves of x86 64-bit arguments.
+- `rebrew[prove]` requires angr 10.0.8 or later within major version 10. Bounded string models cover CRT length, reverse search, span and character-set search.
 
 ## [6.106.0] - 2026-12-05
 

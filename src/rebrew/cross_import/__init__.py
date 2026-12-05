@@ -240,6 +240,7 @@ app = typer.Typer(
         "  rebrew source import-related --from v1.1\n"
         "  rebrew source import-related --from game.exe --min-score 90\n"
         "  rebrew source import-related --from v1.1 --dry-run --json  # Preview\n"
+        "  rebrew source import-related --from GOLD --bindiff-review --va 0x401000\n"
         "  rebrew source import-related --from GOLD --same-va-preview --va 0x401000\n"
         "  rebrew source import-related --from GOLD --interior-preview --va 0x401000\n\n"
         "[dim]Matches the source target's EXACT/RELOC functions against this target's unmatched functions structurally (no compile needed to match); imported sources are verified against this target before STATUS promotion.[/dim]\n\n"
@@ -275,7 +276,7 @@ def main(
     source_va: str | None = typer.Option(
         None,
         "--source-va",
-        help="Restrict to one matched source VA (hex); score, gap and verification still apply",
+        help="Select one matched source VA (hex). BinDiff review includes it beside the ranked donors.",
     ),
     limit: int | None = typer.Option(
         None, "--limit", help="Import at most N functions (0 = none; omitted = unlimited)"
@@ -307,6 +308,12 @@ def main(
         help="Read-only interior-entry evidence only: report the containing "
         "inventory head, offset, head end, external call/jmp callers and "
         "prologue per --va, with an inputs digest. Writes nothing.",
+    ),
+    bindiff_review: bool = typer.Option(
+        False,
+        "--bindiff-review",
+        help="Review structural candidates against angr BinDiff and paired callers/callees. "
+        "Read-only. Requires the prove extra.",
     ),
     require_resolved: bool = typer.Option(
         False,
@@ -359,6 +366,7 @@ def main(
                 promote,
                 same_va_preview,
                 interior_preview,
+                bindiff_review,
                 require_resolved,
                 candidates_only,
             )
@@ -381,6 +389,19 @@ def main(
             console.print(report, markup=False)
         return
 
+    if bindiff_review:
+        if (
+            shared
+            or promote
+            or require_resolved
+            or candidates_only
+            or limit is not None
+            or same_va_preview
+            or interior_preview
+        ):
+            error_exit("--bindiff-review is a separate read-only report", json_mode=json_output)
+        if source_va and not va:
+            error_exit("--source-va with --bindiff-review requires --va", json_mode=json_output)
     if va and len(va) > 1 and not same_va_preview and not interior_preview:
         error_exit(
             "--va may be repeated only with --same-va-preview or --interior-preview "
@@ -477,7 +498,9 @@ def main(
 
     try:
         dest_bytes = unmatched_dest_bytes(cfg, only_va)
-        src_bytes = matched_source_bytes(cfg_src, only_va=only_source_va)
+        src_bytes = matched_source_bytes(
+            cfg_src, only_va=None if bindiff_review else only_source_va
+        )
     except (OSError, ValueError) as exc:
         error_exit(f"cannot read target binary: {exc}", json_mode=json_output)
     if only_source_va is not None and only_source_va not in src_bytes:
@@ -508,6 +531,68 @@ def main(
         for va, code in src_bytes.items()
         if (sig := signature_for(cfg_src, code, va)) is not None
     }
+    if bindiff_review:
+        from itertools import chain
+
+        from rebrew.angr_analysis import AngrAnalysisError
+        from rebrew.cross_import.bindiff import review_pairs
+
+        rankings = _matching.rank_source_candidates(
+            dest_sigs, src_sigs, min_score, min_gap, similarity_scores_fn=similarity_scores
+        )
+        try:
+            items = review_pairs(
+                cfg_src.target_binary,
+                cfg.target_binary,
+                chain(
+                    rankings,
+                    ((v, [], "no-signature") for v in dest_bytes.keys() - dest_sigs.keys()),
+                ),
+                set(src_bytes),
+                only_source_va,
+            )
+        except AngrAnalysisError as exc:
+            error_exit(str(exc), json_mode=json_output)
+        items.sort(key=lambda row: int(row["dst_va"], 16))
+        if json_output:
+            json_print(
+                {
+                    "mode": "bindiff-review",
+                    "from": from_target,
+                    "target": cfg.target_name,
+                    "dry_run": True,
+                    "items": items,
+                    "total": len(items),
+                }
+            )
+        else:
+            table = TerminalTable(title="BinDiff candidate review")
+            for col in (
+                "Dest VA",
+                "Structural gate",
+                "BinDiff VA",
+                "Candidate VA",
+                "Score",
+                "Matched callers / callees",
+            ):
+                table.add_column(col)
+            for row in items:
+                graph_match = row["bindiff_src_va"] or "-"
+                if row["bindiff_src_va"] and not row["bindiff_eligible"]:
+                    graph_match += " (ineligible donor)"
+                for candidate in row["candidates"] or [{}]:
+                    score = candidate.get("ranked_score")
+                    table.add_row(
+                        row["dst_va"],
+                        row["structural"],
+                        graph_match,
+                        candidate.get("src_va", "-"),
+                        f"{score:.1f}" if score is not None else "-",
+                        f"{len(candidate.get('matched_callers', []))} / {len(candidate.get('matched_callees', []))}",
+                    )
+            console.print(table)
+        return
+
     matches = cross_match(dest_sigs, src_sigs, min_score=min_score, min_gap=min_gap)
 
     # Destination VA -> (status, filepath) for choosing the write target and

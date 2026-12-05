@@ -1,0 +1,101 @@
+"""String import models for x86 equivalence proofs."""
+
+from __future__ import annotations
+
+from typing import Any
+lazy from pathlib import Path
+
+import pytest
+
+from rebrew.matching.prove_simprocs import get_win32_simprocs
+
+angr = pytest.importorskip("angr")
+claripy = angr.claripy
+
+
+@pytest.fixture
+def state() -> Any:
+    project = angr.load_shellcode(b"\xc3", arch="x86")
+    return project.factory.blank_state(add_options={angr.options.ZERO_FILL_UNCONSTRAINED_MEMORY})
+
+
+def _run(state: Any, name: str, *args: Any) -> Any:
+    return get_win32_simprocs()[name]().execute(state, arguments=list(args)).ret_expr
+
+
+class TestStringImports:
+    @pytest.mark.parametrize(
+        ("name", "arg", "expected"),
+        [
+            ("strlen", None, 4),
+            ("strrchr", ord("a"), 0x1002),
+            ("_strrchr", 0, 0x1004),
+            ("strrchr", ord("z"), 0),
+            ("strspn", 0x2000, 3),
+            ("strcspn", 0x2000, 0),
+            ("strpbrk", 0x2000, 0x1000),
+        ],
+    )
+    def test_concrete_import(self, state: Any, name: str, arg: int | None, expected: int) -> None:
+        state.memory.store(0x1000, b"abac\x00")
+        state.memory.store(0x2000, b"ba\x00")
+        args = [claripy.BVV(value, 32) for value in ([0x1000] if arg is None else [0x1000, arg])]
+        assert state.solver.eval_one(_run(state, name, *args)) == expected
+
+    def test_win32_wide_length_pops_its_argument(self, tmp_path: Path) -> None:
+        from bin_util import make_import_call_pe
+
+        from rebrew.matching.prove import prove_equivalence
+
+        def body(slot: int, unused: int) -> str:
+            # Push L"ba" and its address, call lstrlenW, then drop the string.
+            return "6a00686200610089e050ff15" + slot.to_bytes(4, "little").hex() + "83c408c3"
+
+        binary, slot, _ = make_import_call_pe(tmp_path, body)
+        proven, message = prove_equivalence(
+            bytes.fromhex(body(slot, 0)),
+            bytes.fromhex("b802000000c3"),
+            None,
+            "int length(void)",
+            binary_path=binary,
+        )
+        assert proven, message
+
+    def test_wide_length_counts_utf16_units(self, state: Any) -> None:
+        state.memory.store(0x1000, "a\u0100\0".encode("utf-16le"))
+        assert state.solver.eval_one(_run(state, "_wcslen", claripy.BVV(0x1000, 32))) == 2
+
+    def test_symbolic_contents_preserve_both_lengths(self, state: Any) -> None:
+        char = claripy.BVS("first", 8)
+        state.memory.store(0x1000, char)
+        state.memory.store(0x1001, b"z\0")
+        size = _run(state, "strlen", claripy.BVV(0x1000, 32))
+        assert not state.solver.satisfiable(
+            extra_constraints=(
+                size != claripy.If(char == 0, claripy.BVV(0, 32), claripy.BVV(2, 32)),
+            )
+        )
+
+    def test_missing_terminator_does_not_become_zero_filled(self, state: Any) -> None:
+        state.memory.store(0x1000, b"abc")
+        with pytest.raises(angr.errors.SimMemoryError):
+            _run(state, "strlen", claripy.BVV(0x1000, 32))
+
+    def test_strlen_prefetch_does_not_initialize_adjacent_bytes(self, state: Any) -> None:
+        state.memory.store(0x1000, b"a\0")
+        assert state.solver.eval_one(_run(state, "strlen", claripy.BVV(0x1000, 32))) == 1
+        with pytest.raises(angr.errors.SimMemoryError):
+            _run(state, "strlen", claripy.BVV(0x1002, 32))
+
+    def test_scan_cap_cannot_prove_a_truncated_result(self, state: Any) -> None:
+        state.libc.max_str_len = 3
+        state.memory.store(0x1000, b"abc\0")
+        with pytest.raises(angr.errors.SimProcedureError, match="no definite NUL"):
+            _run(state, "strrchr", claripy.BVV(0x1000, 32), claripy.BVV(0, 32))
+
+    def test_symbolic_charset_is_inconclusive(self, state: Any) -> None:
+        state.memory.store(0x1000, b"abc\0")
+        state.memory.store(0x2000, claripy.BVS("charset", 8))
+        state.memory.store(0x2001, b"\0")
+        with pytest.raises(angr.errors.SimProcedureError, match="symbolic bytes"):
+            _run(state, "strcspn", claripy.BVV(0x1000, 32), claripy.BVV(0x2000, 32))

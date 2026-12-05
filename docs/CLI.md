@@ -654,7 +654,7 @@ skeleton warns with the real extent and suggests `rebrew binary asm show --size 
 | `--append` | path | none | Append function to an existing .c file (multi-function file). Excludes --batch |
 | `--decomp` | flag | `False` | Embed decompilation in skeleton |
 | `--decomp-body` | flag | `False` | With --decomp: embed the complete validated C implementation |
-| `--decompiler` | str | `auto` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c |
+| `--decompiler` | str | `auto` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr |
 | `--xrefs` | flag | `False` | Fetch cross-references from Ghidra and embed in skeleton |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
 | `--output` / `-o` | path | none | Output file path. Excludes --batch |
@@ -746,10 +746,13 @@ where `applied` lists `{var, struct, offsets}`.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `ADDRESS` | str | required | Function VA (hex, e.g. 0x1000d350) |
-| `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c |
+| `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr |
 | `--output` / `-o` | path | `None` | Write C to this file in text mode (default: stdout); JSON mode prints the result instead |
 | `--named` | flag | `False` | Apply known struct names to the output |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+Select `--decompiler angr` explicitly for a second pseudocode view. Install
+`rebrew[prove]` in the Rebrew environment. For 16-bit NE images use Kuna.
 
 ### `rebrew diff`
 
@@ -1109,11 +1112,36 @@ metadata or the verify cache, or a `STUB` with nonempty `BLOCKER` or nonzero
 `BLOCKER_DELTA`. `--all` selects stored NEAR_MATCHING/SIZE_MISMATCH candidates
 with known sizes; it does not select blocker-documented STUBs.
 
-On success, updates the eligible function's `STATUS` to `PROVEN`. On failure (timeout, path explosion, or Z3 finds a distinguishing input), status remains unchanged. When Z3 finds a distinguishing input, the message includes a concrete counterexample (register/memory values from the model). `SIZE_MISMATCH` is accepted so functions whose compiled size differs structurally can still be proven semantically equivalent: the proof makes them PROVEN.
+Whole-function success records `PROVEN`, including for `SIZE_MISMATCH`. Both
+executions must cover their feasible paths through modeled returns. A timeout,
+loop cutoff, unresolved exit, execution error or unsupported signature leaves
+equivalence unproven. A distinguishing input reports differing register or
+memory values. Neither outcome changes the byte verdict.
 
-**64-bit returns**: Functions that return `long long`, `__int64`, `int64_t`, or `uint64_t` use the EDX:EAX register pair for their return value. `rebrew prove` auto-detects this from the C function signature and enables EDX comparison automatically: no flag needed. Pass `--check-edx` explicitly to force EDX checking even when the heuristic does not trigger.
+String import models read bounded, initialized strings through concrete
+addresses. Supported CRT imports include `strlen`, `wcslen`, `strrchr`,
+`strspn`, `strcspn` and `strpbrk`, including leading-underscore spellings.
+Win32 `lstrlenA` and `lstrlenW` use stdcall. Missing terminators or unresolved
+inputs leave the modeled call inconclusive.
 
-**Memory side effects**: By default only return registers (EAX, optionally EDX) are compared. Functions that write to globals or output-pointer arguments can thus pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
+The x86-32 prover supports cdecl, stdcall (including WINAPI/CALLBACK/APIENTRY),
+fastcall and thiscall. Pointers, arrays, callbacks and 8/16/32/64-bit integer
+parameters use their ABI slots. Qualified thiscall supplies the implicit
+receiver. Unqualified thiscall needs an explicit receiver pointer. Use `(void)`
+for zero arguments. Variadics, by-value aggregates, unresolved typedefs,
+plain `char` with unknown signedness, floating-point values and unsupported
+attributes or calling conventions leave equivalence unproven.
+
+Integer results compare AL, AX, EAX or EDX:EAX according to return width.
+Pointers compare EAX. A 64-bit integer return (`long long`, `__int64`,
+`int64_t`, `uint64_t`) enables EDX automatically. `--check-edx` forces
+an EDX comparison for other non-void results.
+
+**Memory side effects**: Functions that write to globals or output-pointer arguments can thus pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
+Use `rebrew prove my_func --suggest-watch --json` to find candidate addresses,
+including for void functions. Review the global names and offsets before
+passing `--watch-va`. Unobserved writes can still occur. Suggestions never
+promote a status or record a counterexample.
 
 `--start-offset` and `--end-offset` slice one function. A slice that proves
 equivalent is reported (`slice`, `action: "none"`) and writes no STATUS:
@@ -1135,6 +1163,7 @@ exits 2. These rejections happen before symbolic execution.
 | `--end-offset` | int | `0` | End byte offset within one function (0 means the full function). Excludes --all when non-zero (exit 2) |
 | `--check-edx` | flag | `False` | Also compare EDX register (forced on when return type is 64-bit) |
 | `--watch-va` | str (repeatable) | none | Also compare 4 bytes of memory at this VA (hex, repeatable; adds to prove_constraints.watched_vas) |
+| `--suggest-watch` | flag | `False` | Report candidate four-byte watches from observed writes to known globals on each side, plus unresolved destinations. Diagnostic only. |
 | `--stub-thunks` | flag | `False` | Stub every absolute thunk address the compiled blob references via DIR32 (including thunks LIEF did not list as imports), seeding both sides' IAT slots so indirect thunk calls terminate instead of dead-ending the CFG at address 0 |
 | `--watch` | flag | `False` | Watch the source file and re-prove on every change (terminal only; no --json) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
@@ -1948,6 +1977,12 @@ Import functions already matched in **another target** of the same project into 
 Signatures exclude trailing x86 `0x90`/`0xCC` alignment bytes only when a bounded disassembly walk reaches a real return covering all observed forward conditional targets and the entire suffix is padding. Reachable NOPs and later return blocks remain in the body; jumps, incomplete extents and non-padding tails keep the supplied span. BinSync related-target overlays use the same signature rule. The original inventory span still reaches compile verification; a structural score alone never establishes a byte match.
 
 
+For ambiguous pairs, `--bindiff-review` shows the top two structural donors,
+their score/gap outcome and BinDiff evidence from both call graphs. Use one
+`--va` to focus the review. Add `--source-va` to inspect a particular matched
+donor. This mode never imports a candidate. Run the ordinary import separately
+for byte verification.
+
 The import writes pure C and records the destination `MODULE.0xVA` row, including `SIZE`. The destination's existing file for that VA is replaced. Only the matched function is emitted: a multi-function source file imports as that one function, so no co-resident functions leak into the destination tree. With `--shared` the destination row names the shared source instead: the one file then serves both targets, still verified before STATUS promotion. A source still living in the per-target tree is moved under `src/shared` first (same as `--promote`), and rows whose `file` named the old path move with it. A matched shared import deletes the destination's old stub file so the VA is claimed once (an unverified shared import leaves the stub in place). Run with `--dry-run` first to review.
 
 The compare masks a relocation operand the destination cannot bind, so an import can verify as
@@ -1969,6 +2004,7 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--limit` | int | none | Import at most N functions (0 = none; omitted = unlimited) |
 | `--shared` | flag | `False` | Record the destination MODULE.0xVA row on the shared source file instead of copying into the destination tree (one file, one row per target). Promotes the source into src/shared first when needed |
 | `--promote` | flag | `False` | Move the source file into src/shared (preserving relative path) without importing, the manual step before --shared |
+| `--bindiff-review` | flag | `False` | Compare structural candidates with angr BinDiff and its caller/callee matches. Read-only. Requires `rebrew[prove]`. |
 | `--same-va-preview` | flag | `False` | Read-only byte check only: report exact/reloc-equal/differ/unreadable/unavailable per `--va` against the `--from` target's matched function at the same VA (or `--source-va`), relocation-masked from the linked image's own base-relocation table, with an inputs digest. Writes nothing, never registers or imports. A same-VA row missing from the destination inventory is still compared directly; structural search for a destination VA is out of scope |
 | `--interior-preview` | flag | `False` | Read-only interior-entry evidence only: report the containing inventory head (greatest function start at or below the VA), offset, head end, external call/jmp callers outside the head and prologue per `--va`, with an inputs digest. Writes nothing and records no alias |
 | `--pair-evidence` | flag | `False` | Report caller, link-order and split-body candidates without importing |
@@ -2746,6 +2782,10 @@ pinned (reccmp-adapted): instructions whose raw encoding is byte-identical
 and unique on both sides act as anchors, so structural churn in one block
 cannot scramble the classification of later blocks.  See
 [RECCMP_ADAPTATIONS.md](RECCMP_ADAPTATIONS.md).
+`--explain-defs --json` adds `reaching_definitions` to the diagnosis. The
+offsets are function-relative and the rebuilt instructions are unlinked.
+Memory aliasing, indirect control flow and external calls can leave origins
+unknown. A side without an aligned instruction reports why.
 `--fix-blocker` writes the verdict as `BLOCKER` metadata (skipped on a
 match), closing the classify → document loop in one command.  The written
 blocker text includes the top GA mutation operators to try next (the
@@ -2764,6 +2804,7 @@ aborting the batch).
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
 | `--fix-blocker` | flag | `False` | Write the verdict as BLOCKER metadata for the function (skipped on a match) |
+| `--explain-defs` | flag | `False` | For one x86-32/64 function, trace the first mismatch's incoming definitions and affected returns or stores on both sides. Requires `rebrew[prove]`. Excludes --all, --catalog and --fix-blocker. |
 | `--catalog` | flag | `False` | Print the symptom index (delta category → suggestion → GA mutations); with `--json`, returns it as `{"catalog": <markdown>}` |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -2917,12 +2958,16 @@ table until a non-image entry (capped at 256).
 `--all` scans every function-list entry and reports the ones containing
 dispatches (the "which of my remaining functions are switches?" recon
 pass): one line per function with dispatch/case counts and the exact
-`rebrew binary switches <va>` command to decode it.
+`rebrew binary switches <va>` command to decode it. With `--angr`, the scan
+builds one CFG per target on the first miss. Recovered rows report linked VAs,
+table indices, entry encoding and whether the entry count was guessed. The
+256-entry cap also applies to recovered tables.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | none | Function VA in hex (omit with --all) |
 | `--window` | int | `512` | Disassembly window size |
+| `--angr` | flag | `False` | On a native scan miss, recover jump tables with CFGFast. Requires `rebrew[prove]`. |
 | `--all` | flag | `False` | Every function-list entry in the selected target. Does not select other targets. |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -4591,7 +4636,7 @@ or a Ghidra MCP endpoint.  For guild-rebrew-style projects this is the
 | `--functions` | str | none | Comma-separated VAs to decompile. Excludes --all and --filter (exit 2) |
 | `--all` | flag | `False` | Every function bound in metadata in the selected target. Does not select other targets. |
 | `--filter` | str | none | Only functions whose name contains SUBSTR. Excludes --functions (exit 2) |
-| `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c |
+| `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr |
 | `--limit` | int | none | Cap functions decompiled (default: unlimited; 0 = none) |
 | `--output` / `-o` | path | none | Append recovered definitions to this header; required with --dry-run |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |

@@ -49,6 +49,7 @@ def _install_fake_claripy(monkeypatch: pytest.MonkeyPatch) -> None:
     fake.Or = lambda *terms: any(terms)
     fake.Solver = _Solver
     fake_angr = types.ModuleType("angr")
+    fake_angr.errors = SimpleNamespace(SimMemoryMissingError=KeyError)
     fake_angr.claripy = fake
     monkeypatch.setitem(sys.modules, "angr", fake_angr)
 
@@ -63,7 +64,7 @@ def _make_state(eax: int, edx: int, mem: dict[int, int], mapped: set[int]) -> An
 
         def load(self, va: int, size: int) -> int:
             if va not in self.mapped:
-                raise RuntimeError("unmapped")
+                raise KeyError(va)
             return self.mem[va]
 
     state = SimpleNamespace()
@@ -78,7 +79,8 @@ class TestMemValue:
         s = _make_state(1, 0, {0x1000: 7}, {0x1000})
         assert prove_mod._mem_value(s, 0x1000) == 7
 
-    def test_unmapped_returns_none(self) -> None:
+    def test_unmapped_returns_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _install_fake_claripy(monkeypatch)
         s = _make_state(1, 0, {}, set())
         assert prove_mod._mem_value(s, 0x1000) is None
 
@@ -292,3 +294,126 @@ class TestCompareStatePairsRealClaripy:
         comp.memory = _Mem()
         proven, _msg = prove_mod._compare_state_pairs([orig], [comp], False, [0x1000])
         assert proven  # same symbolic value on both sides — Z3 can't distinguish
+
+
+@pytest.mark.skipif(not has_claripy, reason="requires the prove extra")
+class TestWatchSuggestions:
+    def test_void_reports_relocated_store_and_symbolic_destination(self) -> None:
+        from rebrew.matching.prove_writes import WriteObservations
+
+        base = 0x402000
+
+        # Write g[1] on both sides; only the original also writes through its parameter.
+        def store(operand: int) -> bytes:
+            return b"\xc7\x05" + operand.to_bytes(4, "little") + bytes.fromhex("01000000")
+
+        orig = store(base + 4) + bytes.fromhex("8b4c2404c70101000000c3")
+        comp = store(4) + b"\xc3"
+        events = WriteObservations()
+        proven, message = prove_mod.prove_equivalence(
+            orig,
+            comp,
+            None,
+            "void f(int *p)",
+            check_eax=False,
+            dir32_watched={2: base},
+            write_observations=events,
+        )
+        assert not proven
+        assert not events.completed
+        assert "INCONCLUSIVE" in message
+        assert events.suggestions({base: ("g", 8)}) == [
+            {
+                "name": "g",
+                "global_va": "0x00402000",
+                "offset": 4,
+                "watch_va": "0x00402004",
+                "original": True,
+                "compiled": True,
+            }
+        ]
+        assert events.unresolved == {"original": 1, "compiled": 0}
+
+    def test_only_the_side_that_wrote_is_marked(self) -> None:
+        from rebrew.matching.prove_writes import WriteObservations
+
+        events = WriteObservations()
+        base = 0x402000
+        orig = bytes.fromhex("c7050020400001000000c3")
+        proven, _message = prove_mod.prove_equivalence(
+            orig, b"\xc3", None, "void f(void)", check_eax=False, write_observations=events
+        )
+        assert not proven
+        assert events.completed
+        assert [
+            (row["original"], row["compiled"]) for row in events.suggestions({base: ("g", 4)})
+        ] == [(True, False)]
+
+    @pytest.mark.parametrize("batch", [False, True])
+    def test_cli_diagnostic_leaves_status_untouched(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, batch: bool
+    ) -> None:
+        import json
+
+        from source_util import write_source
+        from typer.testing import CliRunner
+
+        from rebrew.metadata.functions import get_entry, update_source_status
+
+        src = tmp_path / "f.c"
+        write_source(
+            src,
+            "/* ADDRESS: GAME 0x1000 */\nvoid f(void) {}\n",
+            metadata_fields={"GAME.0x1000": {"kind": "FUNCTION", "size": 1}},
+            metadata_dir=tmp_path,
+        )
+        update_source_status(tmp_path, "NEAR_MATCHING" if batch else "EXACT", "GAME", 0x1000)
+        cfg = SimpleNamespace(
+            root=tmp_path,
+            reversed_dir=tmp_path,
+            metadata_dir=tmp_path,
+            source_ext=".c",
+            module="GAME",
+            target_binary=tmp_path / "game.exe",
+        )
+        monkeypatch.setattr(prove_mod, "require_config", lambda **_: cfg)
+        monkeypatch.setattr(prove_mod, "global_ranges", lambda _: {0x402000: ("score", 4)})
+
+        def prepare(*_: Any, **kwargs: Any) -> Any:
+            assert kwargs["observed_globals"] == {0x402000: ("score", 4)}
+            return SimpleNamespace(
+                target_bytes=bytes.fromhex("c7050020400001000000c3"),
+                obj_bytes=b"\xc3",
+                prototype="void f(void)",
+                skip_regs=True,
+                reloc_offsets=None,
+                arg_constraints=None,
+                dir32_watched={},
+            )
+
+        monkeypatch.setattr(prove_mod, "_prepare_prove_inputs", prepare)
+        before = get_entry(tmp_path, 0x1000, "GAME").copy()
+        monkeypatch.setattr(prove_mod, "build_name_to_va", lambda *args, **kw: {})
+        result = CliRunner().invoke(
+            prove_mod.app, ["--suggest-watch", "--json", "--all" if batch else str(src)]
+        )
+        assert result.exit_code == 0, (result.exception, result.output)
+        report = json.loads(result.stdout)
+        if batch:
+            assert report["total"] == 1
+            report = report["items"][0]
+        assert report["mode"] == "suggest-watch" and report["action"] == "none"
+        assert report["items"][0]["name"] == "score"
+        assert report["items"][0]["original"] and not report["items"][0]["compiled"]
+        assert get_entry(tmp_path, 0x1000, "GAME") == before
+
+
+def test_watch_suggestions_include_overlapping_stores() -> None:
+    from rebrew.matching.prove_writes import WriteObservations
+
+    events = WriteObservations(original={(0x1000, 4)}, compiled={(0x1002, 2)})
+    rows = events.suggestions({0x1000: ("buffer", 16)})
+    assert [(row["offset"], row["original"], row["compiled"]) for row in rows] == [
+        (0, True, False),
+        (2, True, True),
+    ]

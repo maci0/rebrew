@@ -134,9 +134,6 @@ def _build_win32_simprocs() -> dict[str, type]:
     def _constrain_bool(solver: Any, b: Any) -> None:
         solver.add(claripy.ULE(b, 1))
 
-    def _constrain_strlen(solver: Any, result: Any) -> None:
-        solver.add(claripy.ULE(result, 0x10000))  # bound to 64K
-
     ReturnSymbolicDword = _make_symbolic_return(
         "ReturnSymbolicDword",
         "api_retval",
@@ -154,12 +151,70 @@ def _build_win32_simprocs() -> dict[str, type]:
         constraint_fn=_constrain_bool,
         doc="Return 0 or 1 (symbolic BOOL).",
     )
-    SimStrlen = _make_symbolic_return(
-        "SimStrlen",
-        "strlen_ret",
-        constraint_fn=_constrain_strlen,
-        doc="Model strlen: return symbolic non-negative length.",
-    )
+
+    def string_state(state: Any) -> Any:
+        # strlen may prefetch past NUL. A fresh memory prevents those reads filling the caller's pages.
+        local = state.project.factory.blank_state(
+            add_options={angr.options.ZERO_FILL_UNCONSTRAINED_MEMORY}
+        )
+        local.register_plugin("libc", state.libc.copy({}))
+        local.add_constraints(*state.solver.constraints)
+        return local
+
+    def checked_string(
+        state: Any, local: Any, ptr: Any, *, width: int = 1, concrete: bool = False
+    ) -> Any:
+        """Require initialized input and a definite NUL within every upstream scan limit."""
+        try:
+            addr = state.solver.eval_one(ptr)
+        except angr.errors.SimValueError as exc:
+            raise angr.errors.SimProcedureError(
+                "string pointer has multiple feasible values"
+            ) from exc
+        if addr == 0:
+            raise angr.errors.SimProcedureError("null CRT string pointer")
+        limit = min(
+            state.libc.max_str_len, state.libc.max_buffer_size, state.libc.buf_symbolic_bytes
+        )
+        for offset in range(0, limit - width + 1, width):
+            unit = state.memory.load(addr + offset, width, fill_missing=False)
+            if concrete and unit.symbolic:
+                raise angr.errors.SimProcedureError("string character set contains symbolic bytes")
+            local.memory.store(addr + offset, unit)
+            if state.solver.is_true(unit == 0):
+                return claripy.BVV(addr, state.arch.bits)
+        raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
+
+    def string_result(state: Any, local: Any, name: str, args: list[Any], **kwargs: Any) -> Any:
+        call = angr.SIM_PROCEDURES["libc"][name](**kwargs).execute(local, arguments=args)
+        state.add_constraints(*local.solver.constraints)
+        return call.ret_expr
+
+    class SimStrlen(angr.SimProcedure):
+        width = 1
+
+        @override
+        def run(self, ptr: Any, *, null_is_empty: bool = False) -> Any:
+            if null_is_empty and self.state.solver.is_true(ptr == 0):
+                return 0
+            local = string_state(self.state)
+            addr = checked_string(self.state, local, ptr, width=self.width)
+            size = string_result(self.state, local, "strlen", [addr], wchar=self.width == 2)
+            return size // self.width
+
+    class SimWcslen(SimStrlen):
+        width = 2
+
+    class StringSearch(angr.SimProcedure):
+        function: str
+
+        @override
+        def run(self, ptr: Any, arg: Any) -> Any:
+            local = string_state(self.state)
+            addr = checked_string(self.state, local, ptr)
+            if self.function != "strrchr":
+                arg = checked_string(self.state, local, arg, concrete=True)
+            return string_result(self.state, local, self.function, [addr, arg])
 
     class ReturnVoid(angr.SimProcedure):
         """Void return — no value, no side effects."""
@@ -221,6 +276,9 @@ def _build_win32_simprocs() -> dict[str, type]:
         procs[name] = SimMemset
     for name in ("strlen", "_strlen", "lstrlenA"):
         procs[name] = SimStrlen
+
+    for name in ("strrchr", "strspn", "strcspn", "strpbrk"):
+        procs[name] = procs[f"_{name}"] = type(name, (StringSearch,), {"function": name})
 
     # --- File I/O ---
     for name in ("CreateFileA", "CreateFileW", "_lopen", "_lcreat"):
@@ -336,7 +394,7 @@ def _build_win32_simprocs() -> dict[str, type]:
     ):
         procs[name] = ReturnSymbolicDword
     for name in ("lstrlenW", "wcslen", "_wcslen"):
-        procs[name] = SimStrlen
+        procs[name] = SimWcslen
 
     # --- Synchronisation ---
     for name in (

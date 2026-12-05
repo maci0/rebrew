@@ -24,7 +24,7 @@ from typer.testing import Result
 
 from rebrew.matching.prove import (
     _apply_arg_constraints,
-    _parse_prototype,
+    _proof_signature,
     angr_available,
     prove_equivalence,
 )
@@ -34,216 +34,39 @@ FIXTURES = Path(__file__).parent / "fixtures"
 has_angr = importlib.util.find_spec("angr") is not None
 
 # ---------------------------------------------------------------------------
-# _parse_prototype
+# Prototype ABI
 # ---------------------------------------------------------------------------
 
 
-class TestParsePrototype:
-    def test_cdecl_no_args(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int __cdecl foo(void)")
-        assert cc == "cdecl"
-        assert n == 0
-        assert w == 32
-
-    def test_cdecl_with_args(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int __cdecl foo(int a, int b, char *c)")
-        assert cc == "cdecl"
-        assert n == 3
-        assert w == 32
-
-    def test_stdcall(self) -> None:
-        cc, n, w, is_void = _parse_prototype("BOOL __stdcall WinFunc(HWND hWnd, int nShowCmd)")
-        assert cc == "stdcall"
-        assert n == 2
-        assert w == 32
-
-    def test_thiscall(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int __thiscall CClass::Method(int x)")
-        assert cc == "thiscall"
-        assert n == 1
-        assert w == 32
-
-    def test_fastcall(self) -> None:
-        cc, n, w, is_void = _parse_prototype("void __fastcall fast_func(int a, int b, int c)")
-        assert cc == "fastcall"
-        assert n == 3
-        assert w == 32
-
-    def test_no_calling_convention_defaults_to_cdecl(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int foo(int x)")
-        assert cc == "cdecl"
-        assert n == 1
-        assert w == 32
-
-    def test_empty_args(self) -> None:
-        cc, n, w, is_void = _parse_prototype("void __cdecl bar()")
-        assert cc == "cdecl"
-        assert n == 0
-        assert w == 32
-        assert is_void
-
-    def test_static_void_is_void(self) -> None:
-        """A leading storage class must not hide the void return type: a void
-        function leaves EAX undefined at exit, so comparing it yields a
-        spurious "EAX differs" counterexample and the function can never be
-        PROVEN (the raw declaration line carries `static`)."""
-        for proto in (
-            "static void f(void)",
-            "static void __cdecl f(int a)",
-            "extern void f(void)",
-            "inline void f(void)",
-        ):
-            _cc, _n, _w, is_void = _parse_prototype(proto)
-            assert is_void, proto
-        # A non-void static function still reports a return value.
-        _cc, _n, _w, is_void = _parse_prototype("static int f(void)")
-        assert not is_void
-
-    def test_winapi_and_vectorcall_stay_void(self) -> None:
-        """A convention outside the four ``__`` names is part of the return
-        type today, so ``void WINAPI foo(void)`` looks like it returns a
-        value and the prover compares EAX."""
-        cc, n, w, is_void = _parse_prototype("void WINAPI foo(void)")
-        assert cc == "winapi"
-        assert n == 0
-        assert w == 32
-        assert is_void
-
-        cc, n, w, is_void = _parse_prototype("void __vectorcall foo(int a)")
-        assert cc == "vectorcall"
-        assert n == 1
-        assert w == 32
-        assert is_void
-
-        cc, n, _w, is_void = _parse_prototype("static void CALLBACK foo(int a)")
-        assert cc == "callback"
-        assert n == 1
-        assert is_void
-
-        cc, n, _w, is_void = _parse_prototype("void APIENTRY foo(void)")
-        assert cc == "apientry"
-        assert n == 0
-        assert is_void
-
-        cc, n, _w, is_void = _parse_prototype("void __clrcall foo(void)")
-        assert cc == "clrcall"
-        assert is_void
-
-        cc, n, _w, is_void = _parse_prototype("void REBREW_NAKED foo(void)")
-        assert cc == "rebrew_naked"
-        assert is_void
-
-        cc, _n, _w, is_void = _parse_prototype("void _CRTIMP foo(void)")
-        assert cc == "crtimp"
-        assert is_void
-
-        cc, n, _w, is_void = _parse_prototype("int WINAPI foo(int a)")
-        assert cc == "winapi"
-        assert n == 1
-        assert not is_void
-
-        cc, _n, _w, is_void = _parse_prototype("void * WINAPI foo(void)")
-        assert cc == "winapi"
-        assert is_void is False
-
-        cc, _n, w, is_void = _parse_prototype("__int64 __vectorcall foo(void)")
-        assert cc == "vectorcall"
-        assert w == 64
-        assert is_void is False
-
-    def test_pointer_args_counted_correctly(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int __cdecl baz(int *p, char *q)")
-        assert cc == "cdecl"
-        assert n == 2
-        assert w == 32
-
-    def test_invalid_prototype_returns_defaults(self) -> None:
-        cc, n, w, is_void = _parse_prototype("this is not a prototype")
-        assert cc == "cdecl"
-        assert n == 0
-        assert w == 32
-        assert is_void is False
-
-    def test_empty_string_returns_defaults(self) -> None:
-        cc, n, w, is_void = _parse_prototype("")
-        assert cc == "cdecl"
-        assert n == 0
-        assert w == 32
-        assert is_void is False
-
-    def test_prototype_with_class_scope(self) -> None:
-        """C++ style class::method prototype."""
-        cc, n, w, is_void = _parse_prototype("int __cdecl Ns::Cls::Method(int a, int b)")
-        assert cc == "cdecl"
-        assert n == 2
-        assert w == 32
-
-    # --- 64-bit return type detection ---
-
-    def test_long_long_return_is_64bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("long long __cdecl foo(int a)")
-        assert w == 64
-
-    def test_int64_t_return_is_64bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("int64_t __cdecl foo(void)")
-        assert w == 64
-
-    def test_uint64_t_return_is_64bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("uint64_t __cdecl foo(void)")
-        assert w == 64
-
-    def test___int64_return_is_64bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("__int64 __cdecl foo(int x, int y)")
-        assert w == 64
-
-    def test_long_double_return_is_64bit(self) -> None:
-        """long double is conservatively marked 64-bit (returned via st0, but flagged)."""
-        _cc, _n, w, is_void = _parse_prototype("long double __cdecl foo(void)")
-        assert w == 64
-
-    def test_void_return_is_32bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("void __cdecl foo(void)")
-        assert w == 32
-        assert is_void is True
-
-    def test_char_ptr_return_is_32bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("char * __cdecl foo(int n)")
-        assert w == 32
-        assert is_void is False
-
-    def test_void_pointer_return_is_not_void(self) -> None:
-        """``void*`` returns a pointer (EAX is meaningful) — not a void function."""
-        _cc, _n, w, is_void = _parse_prototype("void * __cdecl foo(void)")
-        assert w == 32
-        assert is_void is False
-
-    def test_struct_ptr_return_is_32bit(self) -> None:
-        _cc, _n, w, is_void = _parse_prototype("struct Foo * __cdecl foo(void)")
-        assert w == 32
-
-    def test_function_pointer_param_counts_as_one_arg(self) -> None:
-        """Commas inside a function-pointer parameter must not inflate arg count."""
-        cc, n, w, is_void = _parse_prototype("int __cdecl with_cb(int (*cb)(int, int), int x)")
-        assert cc == "cdecl"
-        assert n == 2
-        assert w == 32
-        assert is_void is False
-
-    def test_function_pointer_param_with_inner_cc_keeps_outer_cc(self) -> None:
-        cc, n, w, is_void = _parse_prototype(
-            "void __stdcall with_cc_cb(int (__cdecl *cb)(int, int), char *s)"
-        )
-        assert cc == "stdcall"
-        assert n == 2
-        assert w == 32
-        assert is_void is True
-
-    def test_function_returning_function_pointer(self) -> None:
-        cc, n, w, is_void = _parse_prototype("int (*__cdecl ret_fn(int a))(int, int)")
-        assert cc == "cdecl"
-        assert n == 1
-        assert w == 32
-        assert is_void is False
+class TestProofSignature:
+    @pytest.mark.parametrize(
+        ("proto", "cc", "arg_widths", "ret"),
+        [
+            ("int __cdecl foo(void)", "cdecl", [], 32),
+            ("int /* __fastcall */ f(int x)", "cdecl", [32], 32),
+            ("int foo(int a, int b, char *s)", "cdecl", [32, 32, 32], 32),
+            ("void __fastcall f(int a, int b, int c)", "fastcall", [32, 32, 32], None),
+            ("int __thiscall Ns::Class::f(int a)", "thiscall", [32], 32),
+            ("int __thiscall C::f()", "thiscall", [], 32),
+            ("static void CALLBACK f(int a)", "callback", [32], None),
+            ("extern void APIENTRY f(void)", "apientry", [], None),
+            ("inline void WINAPI f(void)", "winapi", [], None),
+            ("void _CRTIMP f(void)", "cdecl", [], None),
+            ("void __stdcall _CRTIMP f(void)", "stdcall", [], None),
+            ("void * WINAPI f(void)", "winapi", [], 32),
+            ("struct Foo * __cdecl f(void)", "cdecl", [], 32),
+            ("uint64_t f(void)", "cdecl", [], 64),
+            ("int64_t f(unsigned short s)", "cdecl", [16], 64),
+            ("__int64 f(int a, int b)", "cdecl", [32, 32], 64),
+            ("long long f(int a)", "cdecl", [32], 64),
+            ("void __stdcall cb(int (__cdecl *fn)(int,int), char *s)", "stdcall", [32, 32], None),
+            ("int (*__cdecl choose(int n))(int, int)", "cdecl", [32], 32),
+        ],
+    )
+    def test_supported(self, proto: str, cc: str, arg_widths: list[int], ret: int | None) -> None:
+        sig = _proof_signature(proto)
+        assert sig.cc == cc and [arg.width for arg in sig.args] == arg_widths
+        assert (sig.result.width if sig.result else None) == ret
 
 
 class TestVoidFunctionGuard:
@@ -1298,7 +1121,8 @@ class TestPrepareProveInputsDir32:
                 pm._prepare_prove_inputs(cfg, src, ann, None)
             assert excinfo.value.new_status == "RELOC"
         else:
-            assert pm._prepare_prove_inputs(cfg, src, ann, None).symbol == "f"
+            with pytest.raises(pm._ProveError, match="x86-32 ABI"):
+                pm._prepare_prove_inputs(cfg, src, ann, None)
 
 
 def _watch_va_run(
@@ -2095,3 +1919,74 @@ class TestProveSelectionFlags:
         assert "Excludes --all" in rendered
         assert "Excludes --max-delta" in rendered
         assert "\u2014" not in rendered
+
+
+@pytest.mark.skipif(not has_angr, reason="proof requires angr")
+class TestX86ProofABI:
+    @pytest.mark.parametrize("param", ["unsigned long long x", "uint64_t x", "unsigned __int64"])
+    def test_high_word_is_a_shared_symbolic_input(self, param: str) -> None:
+        # A 64-bit stack argument's upper word can differ from zero.
+        high = bytes.fromhex("8b442408c3")
+        zero = bytes.fromhex("31c0c3")
+        proto = f"unsigned int upper({param})"
+        proven, message = prove_equivalence(high, zero, None, proto)
+        assert not proven and "Z3 found" in message
+        assert prove_equivalence(high, high, None, proto)[0]
+
+    @pytest.mark.parametrize(
+        ("ctype", "extension"),
+        [("signed char", "be"), ("unsigned char", "b6"), ("short", "bf"), ("unsigned short", "b7")],
+    )
+    def test_narrow_stack_argument_has_its_declared_extension(
+        self, ctype: str, extension: str
+    ) -> None:
+        wide_read = bytes.fromhex("8b442404c3")
+        narrow_read = bytes.fromhex(f"0f{extension}442404c3")
+        assert prove_equivalence(wide_read, narrow_read, None, f"int value({ctype} x)")[0]
+
+    @pytest.mark.parametrize(("ctype", "reg"), [("unsigned char", "AL"), ("short", "AX")])
+    def test_narrow_return_ignores_undefined_upper_bits(self, ctype: str, reg: str) -> None:
+        left = bytes.fromhex("b801000100c3")
+        right = bytes.fromhex("b801000000c3")
+        proven, message = prove_equivalence(left, right, None, f"{ctype} one(void)")
+        assert proven and reg in message
+        assert not prove_equivalence(left, bytes.fromhex("31c0c3"), None, f"{ctype} one(void)")[0]
+
+    def test_thiscall_member_has_receiver_before_written_arguments(self) -> None:
+        # The explicit parameter of C::f is at esp+4; ECX holds the implicit receiver.
+        read_arg = bytes.fromhex("8b442404c20400")
+        assert not prove_equivalence(
+            read_arg, bytes.fromhex("31c0c20400"), None, "int __thiscall C::f(int x)"
+        )[0]
+
+    def test_default_range_does_not_truncate_64_bit_arg(self) -> None:
+        assert not prove_equivalence(
+            bytes.fromhex("8b442408c3"),
+            bytes.fromhex("31c0c3"),
+            None,
+            "unsigned int high(uint64_t n)",
+            arg_constraints={"arg0": {"type": "range"}},
+        )[0]
+
+    @pytest.mark.parametrize(
+        "prototype",
+        [
+            "",
+            "not a declaration",
+            "int f()",
+            "int f(int x, ...)",
+            "float f(int x)",
+            "double f(void)",
+            "struct S f(void)",
+            "int f(struct S s)",
+            "int f(MyType x)",
+            "int __vectorcall f(int x)",
+            "int REBREW_NAKED f(int x)",
+            "void __clrcall f(void)",
+            "long double f(void)",
+            "int f(int x) __attribute__((fastcall))",
+        ],
+    )
+    def test_unsupported_abi_is_inconclusive(self, prototype: str) -> None:
+        proven, message = prove_equivalence(b"\xc3", b"\xc3", None, prototype)
+        assert not proven and message.startswith("INCONCLUSIVE")

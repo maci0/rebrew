@@ -115,9 +115,8 @@ prover that promotes NEAR_MATCHING → PROVEN.
 - Extracts target bytes from the DLL and compiles the C source.
 - Refuses promotion when post-compile bytes already match (that is RELOC).
 - Loads both blobs into angr; uses claripy/Z3 to compare the selected return
-  registers and explicitly watched memory under the modeled inputs and bounds.
-  Non-void functions compare EAX (`--check-edx` adds EDX, automatically enabled
-  for 64-bit return types). Void functions skip return registers and require at
+  registers and explicitly watched memory across all modeled return paths.
+  Integer returns compare AL, AX, EAX or EDX:EAX according to width. Void functions skip return registers and require at
   least one watched VA; each watched address compares four bytes. See the
   [proof contract](../CLI.md#rebrew-prove).
 - `--timeout N` (default 60 s) and `--loop-bound N` (default 10) govern
@@ -222,16 +221,12 @@ subsequent byte comparison determines byte-match status independently.
 
 - The GA explores deterministic mutations; novel "creative" rewrites
   (e.g. changing data structures) require a human edit before re-seeding.
-- For non-void functions, `rebrew prove` checks `EAX` by default and `EDX:EAX` when
-  `--check-edx` is passed or when the C function signature declares a
-  64-bit return type (`long long`, `__int64`, `int64_t`, `uint64_t`,
-  `long double`).
+- Floating-point and aggregate returns remain unsupported.
   Void functions omit return-register comparisons and require watched memory.
   Memory side-effect checking is opt-in per VA via `--watch-va` or metadata
   `prove_constraints.watched_vas` (compares
-  4 bytes at each listed VA across state pairs); general tracking of writes to
-  globals or output-pointer arguments is still unimplemented, so functions
-  that write there can still be falsely promoted if those writes differ.
+  four bytes per address). `--suggest-watch` reports observed writes to
+  known globals. A proof can miss differing writes outside the selected addresses.
 - angr is a heavy optional dependency (~500 MB) and must be installed via
   the `prove` extra (`uv pip install -e ".[prove]"`).
 - The flag-sweep tier definitions cover MSVC, Watcom, Borland and GCC-style

@@ -6,7 +6,7 @@ from typing import Any
 lazy import hashlib
 lazy import heapq
 lazy import logging
-lazy from collections.abc import Callable, Iterable
+lazy from collections.abc import Callable, Iterable, Iterator
 
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.catalog import RegistryEntry
@@ -26,6 +26,7 @@ __all__ = [
     "library_vas",
     "matched_source_bytes",
     "merge_sizeless_warning",
+    "rank_source_candidates",
     "registry",
     "same_va_preview_rows",
     "signature_for",
@@ -71,9 +72,27 @@ def cross_match(
 
     Returns ``{dest_va: (src_va, score)}``.
     """
+    return {
+        va: (ranked[0][1], ranked[0][0])
+        for va, ranked, verdict in rank_source_candidates(
+            dest_sigs, src_sigs, min_score, min_gap, similarity_score_fn, similarity_scores_fn
+        )
+        if verdict == "matched"
+    }
+
+
+def rank_source_candidates(
+    dest_sigs: dict[int, dict[str, Any]],
+    src_sigs: dict[int, dict[str, Any]],
+    min_score: float,
+    min_gap: float,
+    similarity_score_fn: Callable[[dict[str, Any], dict[str, Any]], float] | None = None,
+    similarity_scores_fn: Callable[[dict[str, Any], list[dict[str, Any]]], Iterable[float]]
+    | None = None,
+) -> Iterator[tuple[int, list[tuple[float, int]], str]]:
+    """Yield each destination with its top two (score, source VA) pairs and gate outcome."""
     if similarity_score_fn is None and similarity_scores_fn is None:
         raise ValueError("similarity_score_fn or similarity_scores_fn is required")
-    out: dict[int, tuple[int, float]] = {}
     candidates = list(src_sigs.values())
     for d_va, d_sig in dest_sigs.items():
         # Only the top two scores are read, so select them instead of sorting
@@ -85,13 +104,11 @@ def cross_match(
             assert similarity_score_fn is not None
             scores = (similarity_score_fn(d_sig, sig) for sig in candidates)
         ranked = heapq.nlargest(2, zip(scores, src_sigs, strict=True))
-        if not ranked:
-            continue
-        best_score, best_src = ranked[0]
-        second_score = ranked[1][0] if len(ranked) > 1 else -1.0
-        if best_score >= min_score and (best_score - second_score) >= min_gap:
-            out[d_va] = (best_src, best_score)
-    return out
+        verdict = "no-match"
+        if ranked and ranked[0][0] >= min_score:
+            second = ranked[1][0] if len(ranked) > 1 else -1.0
+            verdict = "matched" if ranked[0][0] - second >= min_gap else "ambiguous"
+        yield d_va, ranked, verdict
 
 
 def signature_for(

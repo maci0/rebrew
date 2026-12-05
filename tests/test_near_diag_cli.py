@@ -85,6 +85,46 @@ class TestNearDiagCli:
         assert "verdict" in data
         assert "categories" in data
 
+    def test_explain_defs_traces_compared_loads_to_return_and_store(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pytest.importorskip("angr")
+        cfg = _setup(tmp_path, monkeypatch)
+        original = bytes.fromhex("8b4c24040fbf4104890580204000c3")
+        compiled = bytes.fromhex("8b4c24040fb74104890580204000c3")
+        monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a: original)
+        monkeypatch.setattr(
+            "rebrew.matcher.parsers.parse_obj_symbol_and_relocs", lambda *a: (compiled, {}, [])
+        )
+        path = _write_src(
+            cfg,
+            SourceFixture(
+                "/* ADDRESS: SERVER 0x1000 */\nint f(void) { return 0; }\n",
+                {"SERVER.0x1000": {"kind": "FUNCTION", "size": len(original)}},
+            ),
+        )
+        runner = CliRunner()
+        baseline = cli_payload(runner.invoke(app, ["--json", str(path)]))
+        result = runner.invoke(app, ["--explain-defs", "--json", str(path)])
+        assert result.exit_code == 0, result.output
+        report = cli_payload(result)
+        trace = report.pop("reaching_definitions")
+        assert report == baseline
+        for side, load in (("target", "movsx"), ("compiled", "movzx")):
+            row = trace[side]
+            assert row["offset"] == 4 and row["instruction"].startswith(load)
+            assert [origin["offset"] for origin in row["origins"]] == [0]
+            assert [(effect["kind"], effect["offset"]) for effect in row["effects"]] == [
+                ("memory write", 8),
+                ("eax at return", 14),
+            ]
+
+    @pytest.mark.parametrize("flag", ["--all", "--fix-blocker", "--catalog"])
+    def test_explain_defs_only_reads_one_function(self, flag: str) -> None:
+        result = CliRunner().invoke(app, ["--json", "--explain-defs", flag])
+        assert result.exit_code != 0
+        assert "--explain-defs" in cli_payload(result)["error"]
+
     def test_va_size_flags(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _setup(tmp_path, monkeypatch)
         _write_src(

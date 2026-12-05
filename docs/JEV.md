@@ -636,13 +636,13 @@ serialized link-test queue.
 #### Decompiler backend / seed policy
 
 `rebrew decompile` takes `--decompiler` (default `kuna`; also
-`auto`, `r2ghidra`, `r2dec`, `ghidra`, `m2c`). `rebrew match run --seed-llm` is
+`auto`, `r2ghidra`, `r2dec`, `ghidra`, `m2c`, `angr`). `rebrew match run --seed-llm` is
 optional. Pick the expensive path only when the cheap one is
 hopeless.
 
 | Question | Options / type | Action |
 | -------- | -------------- | ------ |
-| `decomp_backend` | Choice: `auto` / `r2ghidra` / `r2dec` / `ghidra` / `kuna` / `m2c` | `rebrew decompile --decompiler …` |
+| `decomp_backend` | Choice: `auto` / `r2ghidra` / `r2dec` / `ghidra` / `kuna` / `m2c` / `angr` | `rebrew decompile --decompiler …` |
 | `seed_policy` | Choice: `none` / `seed_solved` / `seed_llm` / `both` | `match run` uses solved seeds by default and supports `--no-seeds` and `--seed-llm`; `match batch` controls solved seeds with `--seed-solved/--no-seed-solved` |
 
 State = size, `diagnose near`, whether a solved sibling exists,

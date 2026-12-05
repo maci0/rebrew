@@ -126,6 +126,7 @@ class TestErrorsLazyExports:
         import rebrew.errors as err_mod
 
         expected = {
+            "AngrAnalysisError",
             "CapstoneUnavailable",
             "BindingConflictError",
             "CatalogScanError",
@@ -203,6 +204,7 @@ class TestErrorsLazyExports:
         assert "ConfigError" in d
         assert "DecompmeError" in d
         assert err_mod.__all__ == [
+            "AngrAnalysisError",
             "BindingConflictError",
             "CapstoneUnavailable",
             "CatalogScanError",

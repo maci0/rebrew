@@ -1,7 +1,7 @@
 """decompiler.py - Pluggable decompiler backend for skeleton generation.
 
 Provides a unified interface to fetch pseudo-C decompilation from multiple
-backends (r2ghidra/rz-ghidra, r2dec/rz-dec, Ghidra via ReVa MCP, Kuna, and m2c for
+backends (r2ghidra/rz-ghidra, r2dec/rz-dec, Ghidra via ReVa MCP, Kuna, angr, and m2c for
 MIPS/PPC/ARM/SH targets).  Used by rebrew skeleton when the ``--decomp``
 flag is set.
 
@@ -1127,6 +1127,26 @@ def fetch_m2c(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
     return None
 
 
+def fetch_angr(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
+    """Decompile a recovered function at its linked VA with the optional [prove] extra."""
+    from rebrew.angr_analysis import AngrImage
+
+    try:
+        image = AngrImage(binary)
+        addr = image.mapped(va)
+        if not image.project.loader.main_object.contains_addr(addr):  # type: ignore[no-untyped-call]
+            return None
+        cfg = image.cfg
+        function = cfg.kb.functions.get(addr)
+        if function is None:
+            return None
+        codegen = image.project.analyses.Decompiler(function, cfg=cfg.model).codegen
+    except Exception as exc:  # optional loader and analysis plugins raise backend-specific errors
+        logger.warning("angr could not decompile 0x%x: %s", va, untrusted_literal(str(exc)))
+        return None
+    return _clean_output(codegen.text) if codegen and codegen.text else None
+
+
 # Backends share the (binary, va, root) core plus optional keyword args;
 # fetch_ghidra ignores root (the MCP server holds its own project).
 #: The packaged backends every discovery pass starts from.  A refresh must
@@ -1140,6 +1160,7 @@ PACKAGED_BACKEND_MAP: dict[str, Callable[..., str | None]] = {
     "ghidra": fetch_ghidra,
     "kuna": fetch_kuna,
     "m2c": fetch_m2c,
+    "angr": fetch_angr,
 }
 _BACKEND_MAP: dict[str, Callable[..., str | None]] = dict(PACKAGED_BACKEND_MAP)
 
@@ -1227,13 +1248,9 @@ def complete_backends(incomplete: str) -> list[str]:
 #: endpoint it is configured with did not answer (an outage, retried later).
 DecompilerState = Literal["available", "not-installed", "unreachable"]
 
-#: Why a backend is not available: no rizin or radare2 on PATH (``no-rizin``),
-#: rizin loads no plugin for the backend's command (``no-plugin``), no ``kuna`` on
-#: PATH (``no-kuna``), no ``m2c`` module (``no-m2c``), no Ghidra MCP endpoint
-#: configured (``no-endpoint``), or the configured one did not answer
-#: (``endpoint-unreachable``).
+#: Stable reasons used by doctor and the dispatch schema.
 DecompilerReason = Literal[
-    "no-rizin", "no-plugin", "no-kuna", "no-m2c", "no-endpoint", "endpoint-unreachable"
+    "no-rizin", "no-plugin", "no-kuna", "no-m2c", "no-angr", "no-endpoint", "endpoint-unreachable"
 ]
 
 
@@ -1244,6 +1261,7 @@ REASON_TEXT: dict[str, str] = {
     "no-plugin": "rizin loads no plugin for it",
     "no-kuna": "kuna is not installed",
     "no-m2c": "m2c is not installed",
+    "no-angr": "angr requires the [prove] extra",
     "no-endpoint": "no Ghidra endpoint is configured",
     "endpoint-unreachable": "the configured Ghidra endpoint did not answer",
 }
@@ -1363,6 +1381,14 @@ def _check(name: str, endpoint: str | None) -> BackendState:
         if shutil.which("kuna") is None:
             return BackendState(name, "not-installed", "no-kuna")
         return BackendState(name, "available")
+    if name == "angr":
+        from rebrew.angr_analysis import angr_available
+
+        return (
+            BackendState(name, "available")
+            if angr_available()
+            else BackendState(name, "not-installed", "no-angr")
+        )
     if name == "m2c":
         if importlib.util.find_spec("m2c") is None:
             return BackendState(name, "not-installed", "no-m2c")
@@ -1381,7 +1407,7 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
 
     A plugin backend (``r2ghidra``, ``r2dec``) needs rizin or radare2 on PATH
     and a plugin serving its command; ``kuna`` needs ``kuna`` on PATH; ``m2c``
-    its module; ``ghidra`` an *endpoint* (``None``: not configured) whose
+    and ``angr`` need their modules; ``ghidra`` an *endpoint* (``None``: not configured) whose
     ReVa MCP server opens a session.  Raises :class:`ValueError` for a name
     that is not a packaged backend.
     """

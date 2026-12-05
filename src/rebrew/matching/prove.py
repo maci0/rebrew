@@ -60,8 +60,14 @@ from rebrew.cli import (
     require_config,
     require_source_arg,
 )
+lazy from rebrew.angr_analysis import angr_available as angr_available
 lazy from rebrew.binary.analysis import capstone_handle
-lazy from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+lazy from rebrew.c_syntax.parser import (
+    mask_comments_and_literals,
+    mask_msvc_syntax,
+    node_text,
+    parse_c_source,
+)
 lazy from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va, smart_reloc_compare
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.config import ProjectConfig, target_module
@@ -73,6 +79,7 @@ lazy from rebrew.matcher.parsers import (
     parse_obj_symbol_bytes,
 )
 lazy from rebrew.matching.prove_simprocs import get_win32_simprocs
+lazy from rebrew.matching.prove_writes import WriteObservations, global_ranges
 lazy from rebrew.metadata.bindings import (
     find_source_binding_by_symbol,
     read_source_bindings,
@@ -83,6 +90,7 @@ lazy from rebrew.utils import parse_int_literal, safe_shlex_split, untrusted_ide
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 log = logging.getLogger(__name__)
+_RETURN_SENTINEL = 0xBAADF00D
 
 # ---------------------------------------------------------------------------
 # Guarded angr import
@@ -100,32 +108,6 @@ _ANGR_MISSING_MSG = (
     "  From a checkout, install the extra into that same tool environment:\n"
     f"  {PROVE_CHECKOUT_INSTALL}"
 )
-
-
-def angr_available() -> bool:
-    """Return True when the optional angr extra is installed.
-
-    A ``find_spec`` probe, not an import: importing angr costs ~0.5 s and
-    every capability check on a hot path (``rebrew todo`` probes the prover
-    lane on each run) would pay it, plus angr logs an ERROR about its
-    optional unicorn engine at import time.  The probe never imports, so it
-    never needs to silence the logger — ``rebrew prove`` silences angr
-    before its own real import instead (see the ``rebrew prove`` entry
-    point).  A broken install still fails fast there, via
-    :func:`_require_angr`.
-    """
-    import importlib.util
-    import sys
-
-    if "angr" in sys.modules:
-        # Already loaded (or a test-poisoned None) — answer from the cache,
-        # never triggering the import ourselves.
-        return sys.modules["angr"] is not None
-    try:
-        return importlib.util.find_spec("angr") is not None
-    except ImportError, ValueError:
-        # Broken spec machinery can also make find_spec raise.
-        return False
 
 
 def _require_angr() -> None:
@@ -254,6 +236,8 @@ def _apply_arg_constraints(
         constraint_type = spec.get("type", "unconstrained")
 
         if constraint_type == "pointer":
+            if len(arg) != 32:
+                raise ValueError(f"{key} must be a 32-bit address for a pointer constraint")
             struct_size = int(spec.get("struct_size", 32))
             alloc_base = 0xA000_0000 + idx * 0x1000
             state.solver.add(arg == alloc_base)
@@ -313,13 +297,16 @@ def _apply_arg_constraints(
                     # "dword" is already handled by the generic fill above
 
         elif constraint_type == "range":
-            lo = int(spec.get("min", 0))
-            hi = int(spec.get("max", 0xFFFF_FFFF))
-            state.solver.add(claripy.UGE(arg, lo))
-            state.solver.add(claripy.ULE(arg, hi))
+            max_value = (1 << len(arg)) - 1
+            lo = max(0, int(spec.get("min", 0)))
+            hi = min(max_value, int(spec.get("max", max_value)))
+            if lo > hi:
+                state.solver.add(claripy.BoolV(False))
+            else:
+                state.solver.add(claripy.UGE(arg, lo), claripy.ULE(arg, hi))
 
         elif constraint_type == "bitmask":
-            mask = parse_int_literal(str(spec.get("mask", "0xFFFFFFFF")))
+            mask = parse_int_literal(str(spec.get("mask", (1 << len(arg)) - 1)))
             state.solver.add((arg & ~mask) == 0)
 
         elif constraint_type == "null":
@@ -339,11 +326,8 @@ def _apply_arg_constraints(
 # preceding the function's parameter list.
 _CC_TOKEN_RE = re.compile(
     r"\b(__vectorcall|__thiscall|__fastcall|__clrcall|__stdcall|__cdecl"
-    r"|REBREW_NAKED|APIENTRY|CALLBACK|_CRTIMP|WINAPI)\b"
+    r"|REBREW_NAKED|APIENTRY|CALLBACK|WINAPI)\b"
 )
-
-#: Return type tokens treated as 64-bit (EDX:EAX pair on x86-32).
-_64BIT_RETURN_TOKENS = ("long long", "__int64", "int64_t", "uint64_t", "long double")
 
 #: ``arg<N>`` constraint key.
 _ARG_KEY_RE = re.compile(r"arg(\d+)$")
@@ -380,47 +364,84 @@ def _extract_func_declarator(declarator: Any) -> tuple[Any | None, bool]:
     return func_decl, is_pointer_return
 
 
-def _parse_prototype(proto: str) -> tuple[str, int, int, bool]:
-    """Parse a C prototype string into (calling_convention, arg_count, return_width_bits, is_void).
+@dataclass(frozen=True)
+class _Scalar:
+    width: int
+    signed: bool = False
+    pointer: bool = False
 
-    Uses ``tree-sitter-c`` via :func:`rebrew.c_syntax.parser.parse_c_source` on the
-    MSVC-masked prototype so nested function-pointer parameters such as
-    ``int (*cb)(int, int)`` count as a single parameter rather than splitting
-    on inner commas.
+    def sim_type(self, angr: Any) -> Any:
+        """Build the angr type only when the proof engine is requested."""
+        types = angr.sim_type
+        if self.pointer:
+            return types.SimTypePointer(types.SimTypeBottom())
+        name = {8: "SimTypeChar", 16: "SimTypeShort", 32: "SimTypeInt", 64: "SimTypeLongLong"}[
+            self.width
+        ]
+        return getattr(types, name)(signed=self.signed)
 
-    Returns ("cdecl", 0, 32, False) as default if parsing fails.
 
-    ``return_width_bits`` is 64 when the return type is a 64-bit integer
-    (``long long``, ``__int64``, ``int64_t``, ``uint64_t``, or
-    ``long double`` — conservative), 32 otherwise.  ``is_void`` is True when
-    the return type is ``void`` — a void function leaves EAX (and EDX)
-    undefined at exit, so those registers must not be compared.  Leading
-    storage-class specifiers (``static``, ``extern``, ``inline``) are
-    separated by the C grammar from the return type node.
-    """
+@dataclass(frozen=True)
+class _Signature:
+    cc: str
+    args: list[_Scalar]
+    result: _Scalar | None
+    implicit_this: bool
+
+
+def _integer_type(text: str) -> _Scalar:
+    words = text.split()
+    unsigned = "unsigned" in words
+    base = " ".join(w for w in words if w not in ("unsigned", "signed"))
+    widths = {
+        "": 32,
+        "int": 32,
+        "long": 32,
+        "long int": 32,
+        "char": 8,
+        "short": 16,
+        "short int": 16,
+        "long long": 64,
+        "long long int": 64,
+        "__int8": 8,
+        "__int16": 16,
+        "__int32": 32,
+        "__int64": 64,
+    }
+    if text == "char":
+        raise ValueError("plain char signedness depends on compiler flags")
+    if text and base in widths:
+        return _Scalar(widths[base], not unsigned)
+    fixed = re.fullmatch(r"(u?)int(8|16|32|64)_t", text)
+    if fixed:
+        return _Scalar(int(fixed[2]), not fixed[1])
+    if text in ("size_t", "uintptr_t", "ptrdiff_t", "intptr_t"):
+        return _Scalar(32, text in ("ptrdiff_t", "intptr_t"))
+    raise ValueError(f"unsupported x86 ABI type {text!r}")
+
+
+def _proof_signature(proto: str) -> _Signature:
     stripped = proto.strip()
     if not stripped:
-        return "cdecl", 0, 32, False
+        raise ValueError("missing or malformed function prototype")
 
+    stripped = mask_comments_and_literals(stripped)
     src = stripped if stripped.endswith((";", "}")) else f"{stripped};"
     masked = mask_msvc_syntax(src)
     tree, masked_bytes = parse_c_source(masked)
 
-    stmt: Any = None
-    for child in tree.root_node.named_children:
-        if child.type in {"declaration", "function_definition"}:
-            stmt = child
-            break
-    if stmt is None:
-        return "cdecl", 0, 32, False
+    children = tree.root_node.named_children
+    if len(children) != 1 or children[0].type not in {"declaration", "function_definition"}:
+        raise ValueError("expected one function prototype")
+    stmt = children[0]
 
     func_decl, is_pointer_return = _extract_func_declarator(stmt.child_by_field_name("declarator"))
     if func_decl is None:
-        return "cdecl", 0, 32, False
+        raise ValueError("missing or malformed function prototype")
 
     param_list = func_decl.child_by_field_name("parameters")
     if param_list is None:
-        return "cdecl", 0, 32, False
+        raise ValueError("missing or malformed function prototype")
 
     # Extract calling convention from original source bytes before the
     # function's own parameter list (ignoring any convention inside a
@@ -432,33 +453,58 @@ def _parse_prototype(proto: str) -> tuple[str, int, int, bool]:
 
     type_node = stmt.child_by_field_name("type")
     ret_type = node_text(type_node, masked_bytes).strip() if type_node is not None else ""
-    ret_lower = " ".join(ret_type.lower().split())
 
-    is_void = (not is_pointer_return) and (ret_lower == "void")
-    return_width = (
-        64
-        if (not is_pointer_return) and any(tok in ret_lower for tok in _64BIT_RETURN_TOKENS)
-        else 32
+    # The C parser recovers a C++ qualified name as an ERROR before the declarator.
+    errors = [c for c in stmt.named_children if c.type == "ERROR"]
+    scoped = len(errors) == 1 and bool(
+        re.fullmatch(r"(?:[A-Za-z_]\w*::)+", node_text(errors[0], masked_bytes))
     )
-
-    params = [
-        p
-        for p in param_list.named_children
-        if p.type in {"parameter_declaration", "variadic_parameter"}
-    ]
-    if not params:
-        return cc, 0, return_width, is_void
-    if len(params) == 1 and params[0].type == "parameter_declaration":
-        p0 = params[0]
-        p0_type = p0.child_by_field_name("type")
-        if (
-            p0.child_by_field_name("declarator") is None
-            and p0_type is not None
-            and node_text(p0_type, masked_bytes).strip().lower() == "void"
-        ):
-            return cc, 0, return_width, is_void
-
-    return cc, len(params), return_width, is_void
+    if (stmt.has_error and not scoped) or param_list.has_error:
+        raise ValueError("malformed function prototype")
+    if cc not in {"cdecl", "stdcall", "winapi", "callback", "apientry", "thiscall", "fastcall"}:
+        raise ValueError(f"unsupported calling convention {cc}")
+    if scoped and cc != "thiscall":
+        raise ValueError("class-qualified prototype without explicit thiscall receiver ABI")
+    if "__attribute__" in proto or "__declspec" in proto:
+        raise ValueError("unmodeled function attributes")
+    ptr = _Scalar(32, pointer=True)
+    result = ptr if is_pointer_return else None if ret_type == "void" else _integer_type(ret_type)
+    args: list[_Scalar] = []
+    parameters = [p for p in param_list.named_children if p.type != "comment"]
+    if not parameters and not scoped:
+        raise ValueError("unspecified parameter list; use (void) for zero arguments")
+    for param in parameters:
+        typ = param.child_by_field_name("type")
+        if param.type != "parameter_declaration" or typ is None:
+            raise ValueError("variadic or unspecified parameter type")
+        text = node_text(typ, masked_bytes)
+        decl = param.child_by_field_name("declarator")
+        if decl is None and text == "void" and len(parameters) == 1:
+            break
+        if decl is not None and decl.type != "identifier":
+            if decl.type not in {
+                "pointer_declarator",
+                "abstract_pointer_declarator",
+                "array_declarator",
+                "abstract_array_declarator",
+                "function_declarator",
+                "abstract_function_declarator",
+            }:
+                raise ValueError("unsupported parameter declarator")
+            args.append(ptr)
+        else:
+            # tree-sitter parses an unnamed MSVC 'unsigned __int64' suffix as an identifier.
+            if decl is not None and node_text(decl, masked_bytes) in {
+                "__int8",
+                "__int16",
+                "__int32",
+                "__int64",
+            }:
+                text += " " + node_text(decl, masked_bytes)
+            args.append(_integer_type(text))
+    if cc == "thiscall" and not scoped and (not args or not args[0].pointer):
+        raise ValueError("unqualified thiscall requires an explicit receiver pointer")
+    return _Signature(cc, args, result, scoped)
 
 
 # ---------------------------------------------------------------------------
@@ -474,8 +520,12 @@ def _mem_value(state: Any, va: int) -> Any:
     """
     try:
         return state.memory.load(va, 4)
-    except Exception:  # SimMemoryMissingError and concretization failures
-        return None
+    except Exception as exc:
+        from angr import errors
+
+        if isinstance(exc, errors.SimMemoryMissingError):
+            return None
+        raise _ProveError(f"INCONCLUSIVE: cannot read watched VA 0x{va:x}: {exc}") from exc
 
 
 def _compare_state_pairs(
@@ -484,6 +534,7 @@ def _compare_state_pairs(
     check_edx: bool,
     watched_vas: list[int],
     check_eax: bool = True,
+    return_width: int = 32,
 ) -> tuple[bool, str]:
     """Check return registers (EAX, optionally EDX) and watched memory equal.
 
@@ -503,22 +554,30 @@ def _compare_state_pairs(
     """
     from angr import claripy
 
+    reg_name = {8: "al", 16: "ax"}.get(return_width, "eax")
     regs_label = ""
     if check_eax:
-        regs_label = "EAX+EDX" if check_edx else "EAX"
+        regs_label = reg_name.upper() + ("+EDX" if check_edx else "")
     mem_label = f"+mem({len(watched_vas)} VA)" if watched_vas else ""
     both_label = f"{regs_label}{mem_label}".lstrip("+") or "nothing"
 
-    for s_orig in states_orig:
-        eax_orig = s_orig.regs.eax if check_eax else None
+    try:
+        orig_memory = [[_mem_value(s, va) for va in watched_vas] for s in states_orig]
+        comp_memory = [[_mem_value(s, va) for va in watched_vas] for s in states_comp]
+    except _ProveError as exc:
+        return False, str(exc)
+
+    paired_compiled: set[int] = set()
+    for s_orig, mem_orig in zip(states_orig, orig_memory, strict=True):
+        paired = False
+        eax_orig = getattr(s_orig.regs, reg_name) if check_eax else None
         edx_orig = s_orig.regs.edx if check_eax else None
-        mem_orig = [_mem_value(s_orig, va) for va in watched_vas]
         can_differ = False
         diff_desc = ""
-        for s_comp in states_comp:
-            eax_comp = s_comp.regs.eax if check_eax else None
+        for comp_index, s_comp in enumerate(states_comp):
+            eax_comp = getattr(s_comp.regs, reg_name) if check_eax else None
             edx_comp = s_comp.regs.edx if check_eax else None
-            mem_comp = [_mem_value(s_comp, va) for va in watched_vas]
+            mem_comp = comp_memory[comp_index]
 
             try:
                 diff_terms: list[Any] = []
@@ -535,14 +594,19 @@ def _compare_state_pairs(
                         break
                     diff_terms.append(m_orig != m_comp)
 
-                if not diff_terms:
-                    continue  # nothing compared in this pair
-
                 solver = claripy.Solver()
                 for expr in s_orig.solver.constraints:
                     solver.add(expr)
                 for expr in s_comp.solver.constraints:
                     solver.add(expr)
+                if (
+                    s_orig.solver.constraints or s_comp.solver.constraints
+                ) and not solver.satisfiable():
+                    continue
+                if not diff_terms:
+                    return False, "INCONCLUSIVE: no observable value on a feasible return path"
+                paired = True
+                paired_compiled.add(comp_index)
                 solver.add(claripy.Or(*diff_terms))
 
                 different = solver.satisfiable()
@@ -575,10 +639,12 @@ def _compare_state_pairs(
                         if check_edx:
                             edx_o, edx_c = next(it), next(it)
                             regs_same = eax_o == eax_c and edx_o == edx_c
-                            reg_part = f"EAX={eax_o} vs {eax_c}, EDX={edx_o} vs {edx_c}"
+                            reg_part = (
+                                f"{reg_name.upper()}={eax_o} vs {eax_c}, EDX={edx_o} vs {edx_c}"
+                            )
                         else:
                             regs_same = eax_o == eax_c
-                            reg_part = f"EAX={eax_o} vs {eax_c}"
+                            reg_part = f"{reg_name.upper()}={eax_o} vs {eax_c}"
                         if not regs_same:
                             desc_parts.append(reg_part)
                     # Report the first differing watched VA when EAX agrees
@@ -605,6 +671,11 @@ def _compare_state_pairs(
                 f"(checked {len(states_orig)} x {len(states_comp)} state pairs){diff_desc}"
             )
 
+        if not paired:
+            return False, "INCONCLUSIVE: an original return has no compatible compiled return"
+
+    if not states_orig or len(paired_compiled) != len(states_comp):
+        return False, "INCONCLUSIVE: incomplete terminal-state comparison"
     return True, (
         f"Proven equivalent ({both_label}; {len(states_orig)} original state(s), "
         f"{len(states_comp)} compiled state(s))"
@@ -618,22 +689,14 @@ def _run_simulation(
     loop_bound: int,
     timeout: int,
     clock: Callable[[], float] | None = None,
-) -> tuple[list[Any], bool]:
-    """Return deadended states and the timeout flag after symbolic execution.
-
-    If no state deadends, return unconstrained states or, failing that, active states.
-
-    Module-level so tests can patch it with crafted states and exercise the
-    real comparison logic (:func:`_compare_state_pairs`).  The ``timed_out``
-    flag is True when the monotonic budget expired while states were still
-    active — callers must treat that as an inconclusive proof (fail closed),
-    never as equivalence, because unexplored paths may still differ.
-
-    *clock* is the budget's only time source: inject it to run the same
-    states for a step-bounded budget instead of a wall-clock one.
-    """
+) -> tuple[list[Any], str | None]:
+    """Return confirmed function returns and any reason path coverage is incomplete."""
     import angr  # lazy import (angr is an optional extra)
 
+    from rebrew.matching.prove_coverage import track_address_coverage
+
+    incomplete: list[str] = []
+    track_address_coverage(state, incomplete)
     sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
     sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
 
@@ -651,17 +714,20 @@ def _run_simulation(
             break
         sm.step()
 
+    returns = [
+        s for s in sm.deadended if s.addr == _RETURN_SENTINEL and s.history.jumpkind == "Ijk_Ret"
+    ]
     if timed_out:
-        warnings.warn(
-            "Symbolic execution timed out — path cover is incomplete",
-            stacklevel=2,
-        )
-    # Prefer fully-terminated states (PathTerminator at RETURN_SENTINEL);
-    # fall back to unconstrained (if sentinel hook missed) or active.
-    terminal = list(sm.deadended)
-    if not terminal:
-        terminal = list(sm.unconstrained) or list(sm.active)
-    return terminal, timed_out
+        incomplete.append("timed out")
+    if spinning := sm.stashes.get("spinning"):
+        incomplete.append(f"{len(spinning)} path(s) exceeded the loop bound")
+    if sm.errored:
+        incomplete.append(f"{len(sm.errored)} execution error(s): {sm.errored[0].error}")
+    if sm.unconstrained:
+        incomplete.append(f"{len(sm.unconstrained)} unconstrained exit(s)")
+    if len(sm.deadended) != len(returns):
+        incomplete.append("execution stopped outside a function return")
+    return returns, ", ".join(incomplete) or None
 
 
 def _find_call_sites(blob: bytes) -> list[int]:
@@ -771,6 +837,7 @@ def prove_equivalence(
     watched_vas: list[int] | None = None,
     dir32_watched: dict[int, int] | None = None,
     stub_thunks: bool = False,
+    write_observations: WriteObservations | None = None,
 ) -> tuple[bool, str]:
     """Compare return registers and watched memory for two x86 blobs under the modeled paths.
 
@@ -787,11 +854,12 @@ def prove_equivalence(
         end_offset: End byte offset within the function (for block-level proving).
         check_edx: Also compare EDX register in addition to EAX.  Auto-enabled
             when the prototype's return type is 64-bit (``long long``, ``__int64``,
-            ``int64_t``, ``uint64_t``, ``long double``).
-        check_eax: Compare the EAX return register.  Set to False for ``void``
+            ``int64_t``, ``uint64_t``).
+        check_eax: Compare AL, AX, or EAX according to the return width. Set to False for ``void``
             functions, whose EAX at exit is undefined junk.  When False, at
             least one ``watched_vas`` is required — otherwise the proof has
             nothing to compare and is refused (it would be trivially true).
+        write_observations: Collect observed destinations without issuing a proof verdict.
         watched_vas: Optional list of virtual addresses whose first 4 bytes must
             also compare equal across state pairs (memory side effects).  VAs
             unmapped in both states are skipped; unmapped in one is a difference.
@@ -811,7 +879,12 @@ def prove_equivalence(
         (proven, message), with True when the modeled observations agree.
 
     """
-    if not check_eax and not watched_vas:
+    try:
+        signature = _proof_signature(prototype)
+    except ValueError as exc:
+        return False, f"INCONCLUSIVE: {exc}"
+    check_eax = check_eax and signature.result is not None
+    if not check_eax and not watched_vas and write_observations is None:
         return False, (
             "Function returns void and no --watch-va was given — there is nothing to "
             "compare (EAX is undefined at exit for void functions). Pass --watch-va for "
@@ -825,7 +898,6 @@ def prove_equivalence(
     # This seeds concrete call targets for the original binary's IAT-indirect calls,
     # preventing angr from creating 256+ symbolic successors.
     STUB_BASE = 0xDEAD0000
-    RETURN_SENTINEL = 0xBAADF00D  # Concrete return address pushed on stack
     iat_stub_map_orig: dict[int, int] = {}  # IAT_addr -> stub_addr
     iat_api_names: dict[int, str] = {}  # stub_addr -> API name
     if binary_path is not None:
@@ -863,12 +935,20 @@ def prove_equivalence(
             stub_addr = (STUB_BASE + len(iat_stub_map_orig) * 4) & 0xFFFFFFFF
             iat_stub_map_orig.setdefault(va, stub_addr)
 
-    cc, arg_count, return_width, _is_void = _parse_prototype(prototype)
-
-    # Auto-enable EDX check when the return type is 64-bit (EDX:EAX pair)
-    check_edx = check_edx or (return_width == 64)
-
-    sym_args = [claripy.BVS(f"arg_{i}", 32) for i in range(arg_count)]
+    check_edx = check_edx or (signature.result is not None and signature.result.width == 64)
+    sym_args = [claripy.BVS(f"arg_{i}", arg.width) for i, arg in enumerate(signature.args)]
+    call_args = sym_args.copy()
+    call_types = [arg.sim_type(angr) for arg in signature.args]
+    if signature.implicit_this:
+        call_args.insert(0, claripy.BVS("this", 32))
+        call_types.insert(0, _Scalar(32, pointer=True).sim_type(angr))
+    widened = {
+        i + int(signature.implicit_this): (
+            sym.sign_extend(32 - arg.width) if arg.signed else sym.zero_extend(32 - arg.width)
+        )
+        for i, (arg, sym) in enumerate(zip(signature.args, sym_args, strict=True))
+        if arg.width < 32
+    }
 
     cc_mod = angr.calling_conventions
     cc_map: dict[str, type] = {
@@ -880,10 +960,10 @@ def prove_equivalence(
         "thiscall": cc_mod.SimCCMicrosoftThiscall,
         "fastcall": cc_mod.SimCCMicrosoftFastcall,
     }
-    cc_cls = cc_map.get(cc, cc_mod.SimCCCdecl)
+    cc_cls = cc_map[signature.cc]
     arg_proto = angr.sim_type.SimTypeFunction(
-        [angr.sim_type.SimTypeInt(signed=False)] * len(sym_args),
-        angr.sim_type.SimTypeInt(signed=False),
+        call_types,
+        signature.result.sim_type(angr) if signature.result else angr.sim_type.SimTypeBottom(),
     )
 
     def _setup_state(proj: angr.Project) -> angr.SimState[Any, Any]:
@@ -896,18 +976,24 @@ def prove_equivalence(
         scratch registers.
         """
         STACK_TOP = 0x7FFF0000
+        convention = cc_cls(proj.arch)
         state: angr.SimState[Any, Any] = proj.factory.call_state(  # type: ignore[no-untyped-call]
             0,
-            *sym_args,
-            cc=cc_cls(proj.arch),
+            *call_args,
+            cc=convention,
             prototype=arg_proto,
-            ret_addr=RETURN_SENTINEL,
+            ret_addr=_RETURN_SENTINEL,
             stack_base=STACK_TOP,
             add_options={
                 angr.options.ZERO_FILL_UNCONSTRAINED_MEMORY,
                 angr.options.ZERO_FILL_UNCONSTRAINED_REGISTERS,
             },
         )
+        # call_state places only the declared bytes; x86 widens small arguments to 32 bits.
+        if widened:
+            locations = convention.arg_locs(arg_proto)
+            for i, word in widened.items():
+                locations[i].refine(4, arch=proj.arch).set_value(state, word, stack_base=STACK_TOP)
         state.regs.ebp = state.regs.esp
         return state
 
@@ -1097,8 +1183,16 @@ def prove_equivalence(
     for stub_addr in stub_hooks:
         api_name = iat_api_names.get(stub_addr, "")
         if api_name and api_name in win32_procs:
-            ret_proc_orig = win32_procs[api_name]()
-            ret_proc_comp = win32_procs[api_name]()
+            if api_name in {"lstrlenA", "lstrlenW"}:
+                ret_proc_orig = win32_procs[api_name](
+                    cc=cc_mod.SimCCStdcall(proj_orig.arch), null_is_empty=True
+                )
+                ret_proc_comp = win32_procs[api_name](
+                    cc=cc_mod.SimCCStdcall(proj_comp.arch), null_is_empty=True
+                )
+            else:
+                ret_proc_orig = win32_procs[api_name]()
+                ret_proc_comp = win32_procs[api_name]()
         elif stub_addr in import_stubs:
             ret_proc_orig = ImportReturnStub()
             ret_proc_comp = ImportReturnStub()
@@ -1120,8 +1214,8 @@ def prove_equivalence(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         try:
-            proj_comp.hook(RETURN_SENTINEL, _path_terminator(), length=0)
-            proj_orig.hook(RETURN_SENTINEL, _path_terminator(), length=0)
+            proj_comp.hook(_RETURN_SENTINEL, _path_terminator(), length=0)
+            proj_orig.hook(_RETURN_SENTINEL, _path_terminator(), length=0)
         except Exception:
             log.debug("Failed to hook return sentinel", exc_info=True)
 
@@ -1142,51 +1236,55 @@ def prove_equivalence(
     # with a bogus field-value counterexample.
     if arg_constraints:
         arg_syms: dict[tuple[str, int], Any] = {}
-        _apply_arg_constraints(state_orig, sym_args, arg_constraints, syms=arg_syms)
-        _apply_arg_constraints(state_comp, sym_args, arg_constraints, syms=arg_syms)
+        try:
+            _apply_arg_constraints(state_orig, sym_args, arg_constraints, syms=arg_syms)
+            _apply_arg_constraints(state_comp, sym_args, arg_constraints, syms=arg_syms)
+        except ValueError as exc:
+            return False, f"INCONCLUSIVE: invalid argument constraint: {exc}"
+
+    if write_observations is not None:
+        write_observations.attach(state_orig, state_comp)
 
     try:
-        states_orig, timed_out_orig = _run_simulation(
+        states_orig, incomplete_orig = _run_simulation(
             proj_orig, state_orig, loop_bound=loop_bound, timeout=timeout
         )
-        states_comp, timed_out_comp = _run_simulation(
+        states_comp, incomplete_comp = _run_simulation(
             proj_comp, state_comp, loop_bound=loop_bound, timeout=timeout
         )
     except Exception as e:
         return False, f"Symbolic execution failed: {e}"
 
-    if not states_orig:
-        return False, (
-            "No terminal states reached for original binary (timeout or path explosion) — "
-            "try --timeout higher or --loop-bound higher; batch mode cannot slice, "
-            "so for slice proving run rebrew prove <va> --start-offset/--end-offset"
+    incomplete = "; ".join(
+        f"{side}: {reason}"
+        for side, reason in (("original", incomplete_orig), ("compiled", incomplete_comp))
+        if reason
+    )
+    if not states_orig or not states_comp:
+        return (
+            False,
+            f"INCONCLUSIVE: No terminal states reached on one or both sides. {incomplete}".rstrip(),
         )
-    if not states_comp:
-        return False, (
-            "No terminal states reached for compiled code (timeout or path explosion) — "
-            "try --timeout higher or --loop-bound higher; batch mode cannot slice, "
-            "so for slice proving run rebrew prove <va> --start-offset/--end-offset"
-        )
+    if incomplete and (write_observations is not None or "timed out" in incomplete):
+        return False, f"INCONCLUSIVE: path coverage is incomplete ({incomplete})"
 
-    if timed_out_orig or timed_out_comp:
-        # Fail closed: partial states only cover the paths explored before
-        # the budget expired, so a comparison over them could PROVEN a pair
-        # whose unexplored paths differ.  Report inconclusive instead.
-        side = "original" if timed_out_orig else "compiled"
-        if timed_out_orig and timed_out_comp:
-            side = "original and compiled"
-        return False, (
-            f"INCONCLUSIVE: symbolic execution timed out on the {side} side — path "
-            "cover is incomplete, so equivalence is unproven. Retry with a higher "
-            "--timeout (or narrow the range with --start-offset/--end-offset)."
-        )
+    if write_observations is not None:
+        write_observations.completed = True
+        return False, "Observed writes on the modeled execution paths."
 
     # Compare return register(s) and (optionally) watched-VA memory across all
     # terminal state pairs — see _compare_state_pairs for the equivalence rule.
     watched = list(watched_vas or [])
     proven, message = _compare_state_pairs(
-        states_orig, states_comp, check_edx, watched, check_eax=check_eax
+        states_orig,
+        states_comp,
+        check_edx,
+        watched,
+        check_eax=check_eax,
+        return_width=signature.result.width if signature.result else 32,
     )
+    if proven and incomplete:
+        return False, f"INCONCLUSIVE: path coverage is incomplete ({incomplete})"
     if (
         not proven
         and import_stubs
@@ -1271,6 +1369,11 @@ def main(
         "--watch-va",
         help="Also compare 4 bytes of memory at this VA (hex, repeatable; adds to prove_constraints.watched_vas)",
     ),
+    suggest_watch: bool = typer.Option(
+        False,
+        "--suggest-watch",
+        help="Report observed writes to known globals without recording a verdict",
+    ),
     stub_thunks: bool = typer.Option(
         False,
         "--stub-thunks",
@@ -1293,6 +1396,7 @@ def main(
         error_exit("--watch is terminal-only; omit --json", json_mode=True)
     if option_default(watch, False):
         ensure_watch_terminal(json_mode=option_default(json_output, False))
+    suggest_watch = option_default(suggest_watch, False)
     all_sources = option_default(all_sources, False)
     ceiling_only = option_default(ceiling_only, False)
     max_delta = option_default(max_delta, None)
@@ -1351,6 +1455,7 @@ def main(
             max_delta=max_delta,
             ceiling_only=ceiling_only,
             stub_thunks=stub_thunks,
+            suggest_watch=suggest_watch,
         )
         return
 
@@ -1378,6 +1483,7 @@ def main(
                 end_offset=end_offset,
                 check_edx=check_edx,
                 watch_va=watch_va,
+                suggest_watch=suggest_watch,
                 dry_run=dry_run,
                 watch=False,
                 json_output=json_output,
@@ -1425,6 +1531,26 @@ def main(
         ann = annotations[0]  # fallback to first for error reporting
     if ann is None:
         error_exit(f"No metadata found in {source_path}", json_mode=json_output)
+
+    if suggest_watch:
+        report = _watch_report(
+            cfg,
+            source_path,
+            ann,
+            timeout,
+            loop_bound,
+            global_ranges(cfg),
+            start_offset=start_offset,
+            end_offset=end_offset,
+            stub_thunks=stub_thunks,
+        )
+        if json_output:
+            json_print(report)
+        else:
+            _print_watch_report(report)
+        if not report["completed"]:
+            raise typer.Exit(code=EXIT_MISMATCH)
+        return
 
     # Effective-status overlay: the metadata STATUS can lag the verify cache
     # (e.g. a flag-sweep that found the gap but did not promote).  A cached
@@ -1792,6 +1918,7 @@ def _prepare_prove_inputs(
     end_offset: int = 0,
     check_edx: bool = False,
     name_to_va: dict[str, int] | None = None,
+    observed_globals: dict[int, tuple[str, int]] | None = None,
 ) -> _ProveInputs:
     """Extract target bytes, compile the source, and detect early matches.
 
@@ -1857,7 +1984,7 @@ def _prepare_prove_inputs(
 
     # Build the name→VA map once per function, before either consumer needs it:
     # watched-VA resolution and the RELOC gate below both read it.
-    if name_to_va is None and (watched_vas or not (start_offset or end_offset)):
+    if name_to_va is None and (watched_vas or observed_globals or not (start_offset or end_offset)):
         name_to_va = build_name_to_va(cfg)
 
     workdir = writable_temp_dir("rebrew_prove_")
@@ -1879,7 +2006,17 @@ def _prepare_prove_inputs(
             typed_relocs = []
         if obj_bytes is None:
             raise _ProveError(f"Symbol '{symbol}' not found in compiled .obj")
-        dir32_watched = _resolve_watched_dir32(obj_path, symbol, cfg, set(watched_vas), name_to_va)
+        bases = set(watched_vas)
+        if observed_globals is not None:
+            bases.update(observed_globals)
+        elif watched_vas:
+            # An interior watch still needs its allocation's DIR32 relocated.
+            bases.update(
+                base
+                for base, (_, size) in global_ranges(cfg).items()
+                if any(base <= watch < base + size for watch in watched_vas)
+            )
+        dir32_watched = _resolve_watched_dir32(obj_path, symbol, cfg, bases, name_to_va)
     finally:
         from rebrew.compiler.temp_dirs import remove_temp_dir
 
@@ -1892,7 +2029,7 @@ def _prepare_prove_inputs(
     # the target's globals would be wrongly promoted to RELOC (prove
     # reported ALREADY_MATCHED:RELOC for CreateListenSocket while
     # test/verify correctly classify it NEAR_MATCHING).
-    if not (start_offset or end_offset):
+    if observed_globals is None and not (start_offset or end_offset):
         if name_to_va is None:
             name_to_va = build_name_to_va(cfg)
         matched, _mc, _tot, _vr, _ir = smart_reloc_compare(
@@ -1908,17 +2045,18 @@ def _prepare_prove_inputs(
                 measured_inputs = None
             raise _AlreadyMatched("RELOC" if _vr else "EXACT", measured_inputs)
 
+    if getattr(cfg, "arch", "x86_32") != "x86_32":
+        raise _ProveError("INCONCLUSIVE: symbolic proof requires the x86-32 ABI")
     prototype = ann.prototype or ""
     arg_constraints = ann.prove_constraints if ann.prove_constraints else None
 
-    # Determine whether EDX will be checked — also detect from prototype.
-    _cc, _nargs, return_width, is_void = _parse_prototype(prototype)
-    edx_auto_detected = (return_width == 64) and not check_edx
-    effective_check_edx = check_edx or (return_width == 64)
-
-    # void functions leave EAX undefined at exit — skip the register
-    # comparison entirely and rely on watched-VA memory only.
-    skip_regs = is_void
+    try:
+        signature = _proof_signature(prototype)
+    except ValueError:
+        # The engine returns the unsupported signature as an inconclusive verdict.
+        signature = None
+    wide = bool(signature and signature.result and signature.result.width == 64)
+    skip_regs = signature is not None and signature.result is None
 
     return _ProveInputs(
         symbol=symbol,
@@ -1930,11 +2068,83 @@ def _prepare_prove_inputs(
         dir32_watched=dir32_watched,
         prototype=prototype,
         arg_constraints=arg_constraints,
-        effective_check_edx=effective_check_edx,
-        edx_auto_detected=edx_auto_detected,
+        effective_check_edx=check_edx or wide,
+        edx_auto_detected=wide and not check_edx,
         skip_regs=skip_regs,
         watched_vas=watched_vas,
     )
+
+
+def _watch_report(
+    cfg: ProjectConfig,
+    source: Path,
+    ann: Any,
+    timeout: int,
+    loop_bound: int,
+    ranges: dict[int, tuple[str, int]],
+    *,
+    name_to_va: dict[str, int] | None = None,
+    start_offset: int = 0,
+    end_offset: int = 0,
+    stub_thunks: bool = False,
+) -> dict[str, Any]:
+    from rebrew.errors import RebrewError
+
+    observed = WriteObservations()
+    try:
+        inputs = _prepare_prove_inputs(
+            cfg,
+            source,
+            ann,
+            None,
+            start_offset=start_offset,
+            end_offset=end_offset,
+            name_to_va=name_to_va,
+            observed_globals=ranges,
+        )
+        _, message = prove_equivalence(
+            inputs.target_bytes,
+            inputs.obj_bytes,
+            inputs.reloc_offsets,
+            inputs.prototype,
+            timeout=timeout,
+            loop_bound=loop_bound,
+            binary_path=cfg.target_binary,
+            arg_constraints=inputs.arg_constraints,
+            start_offset=start_offset,
+            end_offset=end_offset,
+            check_eax=not inputs.skip_regs,
+            dir32_watched=inputs.dir32_watched,
+            stub_thunks=stub_thunks,
+            write_observations=observed,
+        )
+    except (_ProveError, RebrewError, OSError) as exc:
+        message = str(exc)
+    items = observed.suggestions(ranges)
+    return {
+        "schema_version": 1,
+        "mode": "suggest-watch",
+        "action": "none",
+        "source": str(source),
+        "va": f"0x{ann.va:08x}",
+        "completed": observed.completed,
+        "message": message,
+        "items": items,
+        "total": len(items),
+        "unresolved_write_events": observed.unresolved,
+    }
+
+
+def _print_watch_report(report: dict[str, Any]) -> None:
+    console.print(f"{report['va']} {untrusted_ident(report['message'])}")
+    for row in report["items"]:
+        sides = ", ".join(side for side in ("original", "compiled") if row[side])
+        console.print(
+            f"  --watch-va {row['watch_va']}  {untrusted_ident(row['name'])}+{row['offset']:#x} ({sides})"
+        )
+    for side, count in report["unresolved_write_events"].items():
+        if count:
+            console.print(f"  {side}: {count} write event(s) with unresolved destination or size")
 
 
 def _prove_single(
@@ -2077,6 +2287,7 @@ def _run_all_batch(
     max_delta: int | None = None,
     ceiling_only: bool = False,
     stub_thunks: bool = False,
+    suggest_watch: bool = False,
 ) -> None:
     """Batch-prove all NEAR_MATCHING/SIZE_MISMATCH functions.
 
@@ -2125,6 +2336,38 @@ def _run_all_batch(
                 if delta is not None and delta > max_delta:
                     continue  # too far from EXACT — don't burn Z3 time yet
             candidates.append((src, a))
+
+    if suggest_watch:
+        ranges = global_ranges(cfg)
+        name_to_va = build_name_to_va(cfg, annotations=all_annos) if candidates else {}
+        reports = [
+            _watch_report(
+                cfg,
+                src,
+                ann,
+                timeout,
+                loop_bound,
+                ranges,
+                name_to_va=name_to_va,
+                stub_thunks=stub_thunks,
+            )
+            for src, ann in candidates
+        ]
+        if json_output:
+            json_print(
+                {
+                    "schema_version": 1,
+                    "mode": "suggest-watch",
+                    "items": reports,
+                    "total": len(reports),
+                }
+            )
+        else:
+            for report in reports:
+                _print_watch_report(report)
+        if any(not report["completed"] for report in reports):
+            raise typer.Exit(code=EXIT_MISMATCH)
+        return
 
     if not candidates:
         if json_output:

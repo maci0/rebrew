@@ -51,6 +51,8 @@ def _diagnose_one(
     dry_run: bool = False,
     name_to_va: dict[str, int] | None = None,
     pending: list[dict[str, Any]] | None = None,
+    *,
+    explain_defs: bool = False,
 ) -> dict[str, Any]:
     """Compile and classify ONE function; returns the analysis result.
 
@@ -141,6 +143,7 @@ def _diagnose_one(
         va_int,
         cs_arch=getattr(cfg, "capstone_arch", DEFAULT_CS_ARCH),
         cs_mode=getattr(cfg, "capstone_mode", DEFAULT_CS_MODE),
+        explain_defs=explain_defs,
     )
     blocker_written = False
     if fix_blocker and not result["verdict"].startswith("MATCH"):
@@ -419,11 +422,21 @@ def main(
         "--catalog",
         help="Print the symptom index (delta category → suggestion → GA mutations)",
     ),
+    explain_defs: bool = typer.Option(
+        False,
+        "--explain-defs",
+        help="Trace x86 register and memory definitions at the first mismatch (requires the prove extra)",
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
     """Compile SOURCE and classify its byte delta against the target function."""
+    if explain_defs and (catalog or all_funcs or fix_blocker):
+        error_exit(
+            "--explain-defs requires a single function and excludes --catalog and --fix-blocker",
+            json_mode=json_output,
+        )
     if catalog:
         if json_output:
             json_print({"catalog": catalog_markdown()})
@@ -506,7 +519,9 @@ def main(
         )
 
     try:
-        result = _diagnose_one(cfg, source_path, ann, va_int, size_val, fix_blocker, dry_run)
+        result = _diagnose_one(
+            cfg, source_path, ann, va_int, size_val, fix_blocker, dry_run, explain_defs=explain_defs
+        )
     except _DiagnoseError as e:
         error_exit(str(e), json_mode=json_output)
     blocker_written = result["blocker_written"]
@@ -526,6 +541,22 @@ def main(
     console.print(f"[bold]{result['verdict']}[/bold]")
     console.print(untrusted_ident(result["suggestion"]))
     _print_first_mismatch(console, result.get("first_mismatch"))
+    if explain_defs:
+        trace = result["reaching_definitions"]
+        console.print(trace["scope"], markup=False)
+        for side in ("target", "compiled"):
+            row = trace.get(side, {})
+            if row.get("reason"):
+                console.print(f"  {side}: {untrusted_ident(row['reason'])}")
+                continue
+            if row:
+                console.print(f"  {side} +{row['offset']:#x}: {row['instruction']}", markup=False)
+                for label in ("origins", "effects"):
+                    for item in row[label]:
+                        kind = item.get("kind", "input")
+                        console.print(
+                            f"    {kind}: +{item['offset']:#x} {item['instruction']}", markup=False
+                        )
     if result.get("mutations"):
         console.print("[dim]GA mutations to try:[/dim] " + ", ".join(result["mutations"]))
     if blocker_written:
