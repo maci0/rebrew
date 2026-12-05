@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.107.0] - 2026-12-05
+
 ### Added
 
 - `binary switches --angr` recovers additional jump tables. `--decompiler angr` supplies an optional pseudocode backend.
