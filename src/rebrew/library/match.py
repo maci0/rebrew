@@ -152,7 +152,13 @@ def _equal_under_mask(data: bytes, body: bytes, masked: set[int]) -> bool:
     return all(i in masked for i in compress(count(), map(ne, data, body, strict=False)))
 
 
-def match_bytes(index: Index, data: bytes) -> list[tuple[str, str]]:
+def match_bytes(
+    index: Index,
+    data: bytes,
+    *,
+    min_bytes: int = MIN_BYTES,
+    min_fixed_fraction: float = MIN_FIXED_FRACTION,
+) -> list[tuple[str, str]]:
     """Return candidate ``(symbol, object)`` pairs matching fixed bytes.
 
     Relocation masking can make different functions identical, such as
@@ -160,7 +166,7 @@ def match_bytes(index: Index, data: bytes) -> list[tuple[str, str]]:
     """
     matches: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    if len(data) < MIN_BYTES:
+    if len(data) < min_bytes:
         return matches
     for sym, entries in index.items():
         for obj_name, body, relocs in entries:
@@ -177,7 +183,7 @@ def match_bytes(index: Index, data: bytes) -> list[tuple[str, str]]:
             if not _equal_under_mask(data, body, relocs):
                 continue
             fixed_count = len(data) - sum(1 for i in relocs if 0 <= i < len(data))
-            if fixed_count < MIN_FIXED_FRACTION * len(data):
+            if fixed_count < min_fixed_fraction * len(data):
                 continue  # a mostly-relocation table trivially matches anything
             candidate = (sym, obj_name)
             if candidate not in seen:
@@ -186,7 +192,13 @@ def match_bytes(index: Index, data: bytes) -> list[tuple[str, str]]:
     return matches
 
 
-def match_complete_body(index: Index, data: bytes) -> list[tuple[str, str]]:
+def match_complete_body(
+    index: Index,
+    data: bytes,
+    *,
+    min_bytes: int = MIN_BYTES,
+    min_fixed_fraction: float = MIN_FIXED_FRACTION,
+) -> list[tuple[str, str]]:
     """Match a native extent against a complete object span, allowing alignment padding."""
     bounded: Index = {}
     for sym, entries in index.items():
@@ -199,7 +211,7 @@ def match_complete_body(index: Index, data: bytes) -> list[tuple[str, str]]:
             if any(i >= len(data) for i in relocs):
                 continue
             bounded.setdefault(sym, []).append((obj, body, relocs))
-    return match_bytes(bounded, data)
+    return match_bytes(bounded, data, min_bytes=min_bytes, min_fixed_fraction=min_fixed_fraction)
 
 
 def native_sizes(cfg: Any) -> dict[int, int]:

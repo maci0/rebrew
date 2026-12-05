@@ -481,6 +481,28 @@ def test_cmake_pin_ignores_a_same_named_source_of_another_tree(
     assert _cmake_pin_for(source, cfg) == (None, "")
 
 
+def test_cmake_pin_for_uses_raw_link_dir_when_build_dir_is_default(tmp_path: Path) -> None:
+    """When build_dir is the default 'build', raw_link's dir avoids reading another target's pin."""
+    from types import SimpleNamespace
+
+    from rebrew.verify.test import _cmake_pin_for
+
+    _tree(tmp_path, BUILD_MAKE)
+    other_dir = tmp_path / "build-other"
+    other_dir.mkdir()
+    cfg = SimpleNamespace(root=tmp_path, build_dir="build", raw_link=other_dir / "other.dll")
+    assert _cmake_pin_for(tmp_path / "src/a/one.c", cfg) == (None, "")
+
+
+def test_extract_pin_skips_define_tokens() -> None:
+    """_extract_pin must not leak bare /D or -D tokens from flags.make."""
+    from rebrew.buildsys.check import _extract_pin
+
+    tc, flags = _extract_pin(["/REBREW_TOOLCHAIN:msvc-6.0-sp5", "/D", "/O2", "/Gd", "-DFOO=1"])
+    assert tc == "msvc-6.0-sp5"
+    assert flags == "/O2 /Gd"
+
+
 def test_pin_generated_from_metadata_does_not_block_a_cflags_write() -> None:
     """The per-file flags CMake records come from the metadata (via
     `rebrew build cmake-flags`), so matching flags are the metadata's own value and

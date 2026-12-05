@@ -6561,6 +6561,7 @@ the recondb checkout, so a project needs no `init-signatures` to be identified.
 | `--build-sigs` | flag | `False` | Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them |
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
+| `--imports-only` | flag | `False` | Only identify PE import thunks (skip FLIRT and CRT heuristics) |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library signatures`

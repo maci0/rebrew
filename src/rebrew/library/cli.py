@@ -749,6 +749,12 @@ def adopt_cmd(
         )
     data = extract_raw_bytes(cfg.target_binary, address, size)
     hit = match_complete_body(index, data)
+    if not hit and symbol is not None and symbol in index:
+        # An explicitly reviewed symbol may be shorter than MIN_BYTES or have
+        # >50% relocation bytes (e.g. __fpmath, ___endstdio, __NLG_Dispatch).
+        hit = match_complete_body(
+            {symbol: index[symbol]}, data, min_bytes=1, min_fixed_fraction=0.0
+        )
     pairs = {(symbol, obj) for symbol, obj in hit}
     if not pairs:
         error_exit(
