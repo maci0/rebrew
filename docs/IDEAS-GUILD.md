@@ -28,6 +28,15 @@ Guild `server.dll` byte-matching campaign. Entries with dates and status notes g
   in the earlier consolidation audit; an old unchecked box is not evidence that
   its feature is missing.
 
+## Shared CMake driver files for multiple profiles (2026-12-06)
+
+Generating the SP5 and SP5 Processor Pack toolchains into one directory used
+to duplicate the Windows setup and the compiler, linker, and librarian rules.
+The generator now emits shared driver files and keeps the profile name and
+compiler version in each entry point. Guild uses both profiles in one checkout.
+
+Replay with `uv run --frozen pytest tests/test_cmake_tc.py -k generated_toolchain`.
+
 ## Inventory retirement and enclosing replacements — implemented (2026-10-24)
 
 Status: implemented in Rebrew 6.0.4. `binary repair-extents --retire 0xVA` removes

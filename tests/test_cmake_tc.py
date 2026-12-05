@@ -403,8 +403,11 @@ def test_generate_toolchain_file(tmp_path: Path) -> None:
     assert "configured execution backend" in text
     assert "docker runs against" not in text
     assert "-DCMAKE_TOOLCHAIN_FILE=" in text
-    assert 'CMAKE_C_COMPILER_ID "MSVC"' in text
-    assert 'CMAKE_C_OUTPUT_EXTENSION ".obj"' in text
+    assert '_rebrew_cmake_profile "msvc-6.0"' in text
+    assert 'include("${CMAKE_CURRENT_LIST_DIR}/toolchain-rebrew-msvc.cmake")' in text
+    common = (tmp_path / "toolchain-rebrew-msvc.cmake").read_text(encoding="utf-8")
+    assert 'CMAKE_C_COMPILER_ID "MSVC"' in common
+    assert 'CMAKE_C_OUTPUT_EXTENSION ".obj"' in common
 
 
 def test_generated_toolchain_binds_one_installation(
@@ -479,10 +482,11 @@ def test_generated_toolchain_replaces_a_dead_cached_path(
 
 
 @pytest.mark.parametrize("generator,tool", [("Unix Makefiles", "make"), ("Ninja", "ninja")])
+@pytest.mark.parametrize("profile", ["msvc-6.0", "msvc-6.0-sp5-pp"])
 def test_generated_toolchain_builds_with_only_umbrella_executable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: str, tool: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: str, tool: str, profile: str
 ) -> None:
-    """Actual CMake builds route compile, archive, and both link rules through rebrew."""
+    """Shared rules route compile, archive, and link through the selected profile."""
     cmake = shutil.which("cmake")
     if os.name != "posix" or cmake is None or shutil.which(tool) is None:
         pytest.skip("POSIX CMake and build tool required for the fake driver")
@@ -494,7 +498,7 @@ def test_generated_toolchain_builds_with_only_umbrella_executable(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         "assert sys.argv[1:3] == ['build', 'driver'] and sys.argv[4] == '--', sys.argv\n"
-        "assert sys.argv[5] == '/REBREW_TOOLCHAIN:msvc-6.0', sys.argv\n"
+        f"assert sys.argv[5] == '/REBREW_TOOLCHAIN:{profile}', sys.argv\n"
         "with open(os.environ['REBREW_FAKE_DRIVER_LOG'], 'a') as log:\n"
         "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "for arg in sys.argv[5:]:\n"
@@ -516,7 +520,12 @@ def test_generated_toolchain_builds_with_only_umbrella_executable(
         "add_library(shared SHARED unit.c)\n"
         "add_executable(exe unit.c)\n"
     )
-    toolchain = generate_toolchain_file(TOOLCHAINS["msvc-6.0"], tmp_path / "cmake")
+    toolchain_dir = tmp_path / "cmake"
+    toolchains = {
+        name: generate_toolchain_file(TOOLCHAINS[name], toolchain_dir)
+        for name in ("msvc-6.0", "msvc-6.0-sp5-pp")
+    }
+    assert len(list(toolchain_dir.glob("*.cmake"))) == 4
     build = tmp_path / "build"
     configured = subprocess.run(
         [
@@ -528,7 +537,7 @@ def test_generated_toolchain_builds_with_only_umbrella_executable(
             "-B",
             str(build),
             "--toolchain",
-            str(toolchain),
+            str(toolchains[profile]),
         ],
         capture_output=True,
         text=True,

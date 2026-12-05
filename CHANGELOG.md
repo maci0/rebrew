@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Changed
+
+- Generated CMake toolchains share the MSVC driver files when several profiles are written to one directory. Each profile keeps its existing toolchain entry point.
+
 ## [6.107.0] - 2026-12-05
 
 ### Added
