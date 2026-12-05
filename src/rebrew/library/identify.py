@@ -491,6 +491,7 @@ def _flirt_candidates(
     *,
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
+    imports_only: bool = False,
 ) -> list[LibCandidate]:
     """FLIRT hits over the project's signature roots, the files a scan selects.
 
@@ -768,6 +769,7 @@ def collect_candidates(
     same_name: list[int] | None = None,
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
+    imports_only: bool = False,
 ) -> list[LibCandidate]:
     """Run all three backends and merge by VA (best provenance wins).
 
@@ -789,19 +791,24 @@ def collect_candidates(
     merged: dict[int, LibCandidate] = {}
     names_at_va: dict[int, dict[str, None]] = {}
     unstated_at_va: dict[int, str] = {}
-    for cand in (
-        _crt_candidates(cfg)
-        + _flirt_candidates(
-            cfg,
-            default_module,
-            unreadable,
-            zero_fill,
-            same_name,
-            include_unknown_architecture=include_unknown_architecture,
-            unknown_architecture=unknown_architecture,
+    sources = (
+        _import_candidates(cfg, default_module)
+        if imports_only
+        else (
+            _crt_candidates(cfg)
+            + _flirt_candidates(
+                cfg,
+                default_module,
+                unreadable,
+                zero_fill,
+                same_name,
+                include_unknown_architecture=include_unknown_architecture,
+                unknown_architecture=unknown_architecture,
+            )
+            + _import_candidates(cfg, default_module)
         )
-        + _import_candidates(cfg, default_module)
-    ):
+    )
+    for cand in sources:
         existing = merged.get(cand.va)
         if existing is None or _KIND_RANK[cand.kind] > _KIND_RANK[existing.kind]:
             merged[cand.va] = cand
@@ -1018,6 +1025,11 @@ def main(
             "program they added 5,525 matches, 2 of them right"
         ),
     ),
+    imports_only: bool = typer.Option(
+        False,
+        "--imports-only",
+        help="Only identify PE import thunks (skip FLIRT and CRT heuristics)",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -1041,6 +1053,7 @@ def main(
         same_name=same_name,
         include_unknown_architecture=include_unknown_architecture,
         unknown_architecture=unknown_architecture,
+        imports_only=imports_only,
     )
     skipped_zero_fill = len(set(zero_fill))
     skipped_same_name = len(set(same_name))

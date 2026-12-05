@@ -6509,6 +6509,7 @@ the recondb checkout, so a project needs no `init-signatures` to be identified.
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
 | `--dry-run` | flag | `False` | Preview changes without writing |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
+| `--imports-only` | flag | `False` | Only identify PE import thunks (skip FLIRT and CRT heuristics) |
 | `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
 

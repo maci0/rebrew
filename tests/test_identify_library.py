@@ -1150,3 +1150,27 @@ class TestAppendEntryNewline:
         assert entry["kind"] == "LIBRARY"
         assert entry["symbol"] == "_malloc"
         assert entry["name"] == "malloc"
+
+    def test_imports_only_skips_flirt_and_crt(self, tmp_path: Path, monkeypatch) -> None:
+        from rebrew.library.identify import collect_candidates
+
+        cfg = _cfg(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.library.identify._crt_candidates",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("CRT should be skipped")),
+        )
+        monkeypatch.setattr(
+            "rebrew.library.identify._flirt_candidates",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("FLIRT should be skipped")),
+        )
+        monkeypatch.setattr(
+            "rebrew.library.identify._import_candidates",
+            lambda *_a, **_kw: [
+                LibCandidate(
+                    va=0x2000, name="_closesocket@4", module="WS2_32", kind="import", confidence=0.3
+                )
+            ],
+        )
+        cands = collect_candidates(cfg, imports_only=True)
+        assert len(cands) == 1
+        assert cands[0].name == "_closesocket@4"

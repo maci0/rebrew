@@ -516,3 +516,16 @@ def test_adopt_updates_the_archive_family_row_instead_of_adding_one(tmp_path: Pa
     again = _adopt(cfg, tmp_path / "mylib.lib", "--json")
     assert again.exit_code == 2
     assert "already" in again.output
+
+
+def test_adopt_short_body_with_explicit_symbol() -> None:
+    from rebrew.library.match import match_complete_body
+
+    short_body = b"\x59\x5b\xc2\x04\x00"  # 5 bytes (< MIN_BYTES)
+    idx = {"__NLG_Dispatch": [("LIBCMT:exsup.obj", short_body, frozenset())]}
+    # Default guards reject bodies shorter than MIN_BYTES.
+    assert match_complete_body(idx, short_body) == []
+    # Explicit reviewed --symbol lowers min_bytes=1, min_fixed_fraction=0.0.
+    assert match_complete_body(idx, short_body, min_bytes=1, min_fixed_fraction=0.0) == [
+        ("__NLG_Dispatch", "LIBCMT:exsup.obj")
+    ]
