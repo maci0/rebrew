@@ -73,10 +73,8 @@ def stats(
     size_limit = getattr(cfg, "cache_size_limit", DEFAULT_CACHE_SIZE_LIMIT_MIB * BYTES_PER_MIB)
     if backend == "diskcache" and not cache_dir.exists():
         if json_output:
-            # Same key set as the present-cache payload below, so a consumer
-            # indexes one shape either way.  The limit is the configured one
-            # (a cache that does not exist yet still has a budget), and the
-            # counters are zero because no lookup has run.
+            # Keep the present-cache schema and configured budget.
+            # No lookups have run, so all counters are zero.
             emit(
                 {
                     "exists": False,

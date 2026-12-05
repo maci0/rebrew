@@ -195,7 +195,7 @@ class StatusReport:
     verify_info: VerifyInfo | None = None
 
     # Set when the function inventory could not be loaded and every count on
-    # this report is therefore zero rather than measured.  Empty on a normal
+    # this report is thus zero rather than measured.  Empty on a normal
     # run.  Rendered and serialized so a degraded report never reads as
     # "nothing left to do".
     load_error: str = ""

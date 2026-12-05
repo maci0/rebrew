@@ -15,7 +15,7 @@ the corpus:
    with content mean MSVC 16-bit.
 2. PE binaries whose diec record lacks a compiler entry (explorer.exe on
    Win2K SP4: only a Linker + Installer detection) got no version hint,
-   even though the Microsoft Linker version pins the MSVC era.
+   although the Microsoft Linker version pins the MSVC era.
 
 ## Decision
 

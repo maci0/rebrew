@@ -1,9 +1,8 @@
 # Cordis component tutorial
 
 Build a service provider and a command registration, replace the provider,
-then tear down their contributions. This example uses only the public
-`rebrew.app.plugin` API and a small in-memory command book. It needs no binary,
-project config, Docker image, or network connection.
+then tear down their contributions. Only the public `rebrew.app.plugin` API and an in-memory command book are needed.
+The example runs offline without a binary, project config, or Docker image.
 
 For concepts and exact API behavior, read the [Cordis guide](CORDIS.md).
 The real CLI uses Typer registrations through `CliComponent`; the same

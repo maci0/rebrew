@@ -2,6 +2,9 @@
 
 ### Changed
 
+- `build residue` reports whole-file equality, per-section differences before and after normalization, and applied fixers.
+- **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` describes both comparison stages in the help for `build residue`.
+
 - Metadata replication no longer builds a per-record source-line map that
   nothing read since the journal parser moved to `rtoml`; no behaviour
   changes.
@@ -15,6 +18,16 @@
   allowlists the status drops it.
 
 ### Fixed
+
+- `build postlink` refuses to overwrite configured `raw_link` files with changed bytes.
+
+- `source binding rebind` preprocesses a named definition whose body splits
+  braces across conditional branches. It rejected valid target C before checking
+  the compiled definition, even with `--name`.
+
+- Staged shared-source candidates keep the shared root on their include path.
+  A `match climb --dry-run` scratch copy could fail to find a project header
+  that the normal source compile found.
 
 - `rebrew lint --fix` for one target keeps a global `cflags_presets` entry
   that another target inherits under different cflags; it deleted the entry,

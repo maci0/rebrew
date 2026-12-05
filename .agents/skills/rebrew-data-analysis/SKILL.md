@@ -14,7 +14,7 @@ license: MIT
 
 # Rebrew Data Analysis
 
-Inspect global variables and detect type conflicts across translation units.
+Inspect globals and detect type conflicts across translation units.
 
 ## When NOT to use this skill
 
@@ -107,10 +107,10 @@ rebrew verify --data --built build/bench     # compare built data bytes and plac
 rebrew todo --category data-drift --json                # DRIFT (built bytes differ) and DISPLACED (linked away from the reference VA) symbols
 ```
 
-`--data` reports comparisons but writes stored verdicts/evidence only with
-`--raw-link` or a configured `raw_link` image. Without that acknowledgment,
-existing metadata stays unchanged. Compare a raw link: postlink-copied data
-can match without demonstrating that the source reproduces it.
+`verify --data` writes verdicts only for an acknowledged raw link
+(`--raw-link` or configured `raw_link`). To identify reference-supplied data,
+run `rebrew build residue <raw-image> --json` and inspect `.data` in each
+fixer's `section_changes`.
 
 `data header` emits externs grouped by physical section, not game/CRT ownership.
 Use `--dry-run` for counts or `--output` to inspect declarations before merging

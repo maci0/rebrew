@@ -14,7 +14,7 @@ Merges function sources (discovery inventory, Ghidra JSON, binary exports) into 
 | `inventory.py` | `repair_inventory_extents` (guarded native inventory extent repairs) |
 | `cli.py` | `run_catalog` + Typer entry |
 
-Externals (the only packages this one may import): `binary.sections`, `cli`, `config`, `formats.binary_loader`, `formats.binary_model`, `formats.import_table`, `function_providers`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `present`, `source.discovery`, `status`, `utils`, `verify.hash`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `binary.sections`, `cli`, `config`, `formats.binary_loader`, `formats.binary_model`, `formats.import_table`, `function_providers`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `present`, `source.discovery`, `status`, `utils`, `verify.hash`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Data flow
 

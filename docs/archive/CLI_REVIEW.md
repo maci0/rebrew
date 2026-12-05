@@ -6,7 +6,7 @@
 > [CLI.md](../CLI.md) documents the current commands.
 
 Review the complete CLI for simpler discovery, consistent options, and clear
-operation boundaries. The original 2026-10-03 baseline had: **103 top-level
+operation boundaries. The 2026-10-03 baseline had **103 top-level
 entries, 150 routes including the root and groups, and 139 distinct callbacks**.
 All 150 help and 150 version invocations returned exit 0. Third-party extension APIs remain
 subject to the existing [component registration contract](../CLI.md#component-registration-plugins).

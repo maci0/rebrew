@@ -307,7 +307,7 @@ def cluster_functions(
             # ``b""`` means the section's file-backed bytes are exhausted (a
             # zero-filled tail with VirtualSize > SizeOfRawData): unavailable,
             # NOT padding.  Classifying it as padding kept two functions in one
-            # TU on a positive signal that does not exist.
+            # TU on a positive signal that is absent.
             if not gap_data:
                 gc = "unknown"
             else:

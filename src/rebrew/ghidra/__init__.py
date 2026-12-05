@@ -18,10 +18,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    # Mirrors _LAZY_EXPORTS so a consumer type-checking
-    # ``from rebrew.ghidra import fetch_mcp_tool_raw`` sees the real signature
-    # instead of ``Any`` from __getattr__.  tests/test_sdk_surface.py fails
-    # when the two lists drift.  Nothing here runs at import time.
+    # Mirror _LAZY_EXPORTS so type-checking ``from rebrew.ghidra import fetch_mcp_tool_raw``
+    # sees the real signature instead of __getattr__’s ``Any``. tests/test_sdk_surface.py guards
+    # drift. No import-time execution.
     from .cli_backend import (
         resolve_ghidra_cli as resolve_ghidra_cli,
     )

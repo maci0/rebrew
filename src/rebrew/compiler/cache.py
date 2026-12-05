@@ -197,21 +197,15 @@ class CompileCache:
         # ``+= 1`` is not atomic across the GIL — protect the increments so
         # stats are not silently undercounted under contention.
         self._counter_lock = threading.Lock()
-        # diskcache is thread-safe, but ``close()`` is not: it tears down the
-        # SQLite handle and nulls ``self._cache`` while a worker on another
-        # target may be mid-``get()`` on the same instance.  The LRU eviction in
-        # ``get_compile_cache`` reaches it once _CACHES_MAX project roots are
-        # open, which ``match batch --all-targets`` does: each target compiles under
-        # its own pool thread and calls get_compile_cache per compile, so one
-        # target's eviction lands inside another's lookup.  Serialize store use
-        # against close so the handle is never used after it is torn down.
-        # Held only around a single SQLite call, never across a compile, so it
-        # cannot order against any other lock.  ``get_compile_cache`` is the
-        # one caller that nests: it takes ``_caches_lock`` and then this one,
-        # for ``is_open`` and the evicting ``close``.  Nothing reachable from
-        # inside a store operation calls back into ``get_compile_cache``, so
-        # the pair is acyclic; keep it that way, since the two are not
-        # reentrant and an inversion would deadlock.
+        # diskcache is thread-safe except for ``close()``, which releases SQLite and clears
+        # ``self._cache``, potentially during another target's ``get()``. At _CACHES_MAX project roots, LRU
+        # eviction in ``get_compile_cache`` can close a store being read: each ``match batch
+        # --all-targets`` target calls get_compile_cache per compile from its own pool thread.
+        #
+        # Serialize close and store access for one SQLite call, never across a compile. Only
+        # ``get_compile_cache`` nests locks: it takes ``_caches_lock`` first, then this lock for
+        # ``is_open`` and evicting ``close``. Store operations must never call back into
+        # ``get_compile_cache``. Both locks are nonreentrant and inversion deadlocks.
         self._store_lock = threading.Lock()
         # None when the store could not be opened (corrupt SQLite file,
         # unwritable directory): the cache runs disabled instead of raising,
@@ -353,27 +347,17 @@ class CompileCache:
 # ---------------------------------------------------------------------------
 
 
-#: Minimal store interface a cache backend must satisfy.  ``CompileCache``
-#: (the packaged diskcache backend) implements it; a plugin backend plugs in
-#: through the ``rebrew.cache_backends`` entry-point group.
+#: Backend store contract for packaged diskcache (CompileCache) and plugins registered through
+#: ``rebrew.cache_backends``. The shared key functions below own source/flags/toolchain digest
+#: semantics. Backends may store bytes anywhere but must never reinterpret a key.
 #:
-#: The *keying* (what makes a hit valid — source/flags/toolchain digests)
-#: lives in the shared key functions below and is deliberately NOT part of
-#: the contract: a different caching mechanism may store the bytes wherever
-#: it likes, but it must not reinterpret what the keys mean.
+#: ``is_open`` reports usability after ``close``. It must not block: the registry holds its
+#: process-wide lock while discarding dead stores before the next compile.
 #:
-#: ``is_open`` reports whether the store is still usable after ``close``; the
-#: registry consults it under its own lock to drop a dead backend rather than
-#: hand it to the next compile.  A plugin backend must answer it without
-#: blocking, since the registry lock is process-wide.
-#:
-#: ``stats`` is the reporting surface ``rebrew cache stats`` reads, and it is
-#: the only one: a backend that tracks its own counters does so privately and
-#: publishes them here.  ``entries``, ``volume_mib`` and ``size_limit_mib``
-#: are required (the command renders all three); the ``session_*`` keys are
-#: per-process counters a remote or shared store has no way to attribute, so a
-#: backend that cannot count them omits those three and the command reports no
-#: lookups instead of failing on a missing key.
+#: ``stats`` is the sole reporting interface for ``rebrew cache stats``. Track counters
+#: privately and publish them here. Rendering requires ``entries``, ``volume_mib``, and
+#: ``size_limit_mib``. Backends unable to attribute per-process lookups (e.g. remote/shared
+#: stores) omit all three ``session_*`` keys. The command then reports no lookups.
 class CacheBackend(Protocol):
     """Store interface for compile-cache backends."""
 
@@ -463,7 +447,7 @@ def available_cache_backends() -> list[str]:
 # ``dir → (((subdir, mtime_ns, ctime_ns, ino), ...), paths)``.  The list is reused only while
 # the identity of the root AND every subdirectory is unchanged: a create /
 # delete / rename bumps only the immediate parent's mtime, so a header added
-# under ``sys/`` must invalidate even though the root mtime is stable.  Change
+# under ``sys/`` must invalidate although the root mtime is stable.  Change
 # time and inode catch a subdirectory replaced by a rename-over that restores
 # the old mtime (``cp -a``), which would otherwise keep a path list missing the
 # headers the replacement added.  Each call still re-stats every listed header
@@ -667,8 +651,7 @@ def source_digest(source_content: str) -> str:
             return raced[1]
         _source_digest_memo[source_content] = (len(raw), digest)
         _SOURCE_DIGEST_BYTES += len(raw)
-        # Keep at least the newest entry: a source larger than the budget
-        # would otherwise be evicted the moment it is stored.
+        # Keep the newest entry even if its source alone exceeds the budget.
         while _SOURCE_DIGEST_BYTES > _SOURCE_DIGEST_MAX_BYTES and len(_source_digest_memo) > 1:
             _SOURCE_DIGEST_BYTES -= _source_digest_memo.popitem(last=False)[1][0]
     return digest
@@ -1384,8 +1367,7 @@ def _store_include_closure_locked(
         _include_closure_memo_chars -= stale[5]
     _INCLUDE_CLOSURE_MEMO[key] = (paths, fallback, observed, misses, shadows, cost)
     _include_closure_memo_chars += cost
-    # Keep at least the newest entry: a source larger than the budget
-    # would otherwise be evicted the moment it is stored.
+    # Keep the newest entry even if its source alone exceeds the budget.
     while (
         _include_closure_memo_chars > _INCLUDE_CLOSURE_MEMO_MAX_BYTES
         and len(_INCLUDE_CLOSURE_MEMO) > 1
@@ -1551,7 +1533,7 @@ def scan_include_closure(
                     # which may sit below a searched directory and so never reach
                     # the directory mtimes the memo is keyed on.  Record the miss
                     # instead: re-running these lookups is a few stats per
-                    # unresolved include, and it is what makes a header added
+                    # unresolved include, and it makes a header added
                     # mid-run invalidate the memo.
                     if kind != "next":
                         misses.append((name, tuple(str(d) for d in dirs)))

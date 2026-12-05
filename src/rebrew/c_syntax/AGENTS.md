@@ -22,7 +22,7 @@ C AST parsing, conditionals, cast rewriting, struct recovery, and type metadata.
 | `types_cli.py` | Manage type identities, check struct layouts and apply types to signatures. |
 | `vtordisp.py` | Find multiple-inheritance thunk (vtordisp) functions. |
 
-Externals (the only packages this one may import): `binary.analysis`, `cli`, `compiler.compile`, `compiler.overrides`, `compiler.temp_dirs`, `config`, `data.ownership`, `decompiler`, `errors`, `formats.binary_loader`, `formats.relocations`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `metadata.storage`, `source.contracts`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.config`, `formats.import_table`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `binary.analysis`, `cli`, `compiler.compile`, `compiler.overrides`, `compiler.temp_dirs`, `config`, `data.ownership`, `decompiler`, `errors`, `formats.binary_loader`, `formats.relocations`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `metadata.storage`, `source.contracts`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.config`, `formats.import_table`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

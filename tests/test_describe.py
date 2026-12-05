@@ -467,7 +467,7 @@ class TestContainingNameSmallestRange:
         ranges = [(0x1000, 0x1200, "outer"), (0x1040, 0x1080, "inner")]
         assert resolve(0x1050, {}, ranges) == "inner"
         assert resolve(0x1150, {}, ranges) == "outer"
-        # The shorter range is still the one that contains the site when it
+        # The shorter range is still the one containing the site when it
         # is listed first, and equal lengths keep the earlier entry.
         listed_first = [(0x1040, 0x1080, "inner"), (0x1000, 0x1200, "outer")]
         assert resolve(0x1050, {}, listed_first) == "inner"

@@ -258,8 +258,8 @@ def agent_skill_files(target_name: str) -> dict[str, bytes]:
     user_skills = user_skills_dir()
     if user_skills is not None and user_skills.is_dir():
         for skill_dir in sorted(user_skills.iterdir()):
-            # A skill directory that is itself a symlink would let rglob walk
-            # an arbitrary host tree after the name is sanitized for writes.
+            # Even with a sanitized output name, rglob could follow a symlinked
+            # skill directory into an arbitrary host tree.
             if skill_dir.is_symlink() or not skill_dir.is_dir():
                 continue
             skill_md = skill_dir / "SKILL.md"

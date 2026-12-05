@@ -112,7 +112,7 @@ def _get_with_trusted_redirects(
     and the body is read with a running cap, so an oversized response is
     refused before it is all in memory.
     """
-    import httpx  # deferred: ~46 ms of startup for non-wibo commands
+    import httpx  # Defer to save ~46 ms on non-wibo startup.
 
     current = trust(url)
     for _ in range(_MAX_WIBO_REDIRECTS):

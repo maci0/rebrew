@@ -16,7 +16,7 @@ Scaffold a project and select its target and compiler profile. Use
 
 ## Scaffold
 
-Run from the project root directory:
+Run from the project root:
 
 ```bash
 mkdir -p original && cp <path-to-binary> original/

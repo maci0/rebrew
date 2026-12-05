@@ -358,8 +358,8 @@ def collect_library_annotations(
     library_modules = {preset_module_key(m) for m in getattr(cfg, "library_modules", [])}
     from rebrew.metadata.functions import load_metadata
 
-    # One store read for the whole walk: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per source.
+    # Read the store once per walk. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per source.
     metadata_dir = getattr(cfg, "metadata_dir", None)
     function_entries = (
         load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else None

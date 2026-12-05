@@ -175,4 +175,4 @@ Probe `/O1`/`/O2` via `rebrew/msvc:7.1-win32` (`msvc710_{O1,O2}.obj`);
 smoke `msvc-7.1/t.obj`, `msvc-7.1-sp1/t.obj`, `msvc-7.0/t.obj` (all
 unoptimized `_add`, byte-identical).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

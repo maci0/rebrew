@@ -13,7 +13,7 @@
 
 ## Context
 
-Rebrew accumulated many persistence surfaces over time: `.c` annotation
+Rebrew persisted state in `.c` annotation
 markers, three TOML stores (`rebrew-functions.toml`, `rebrew-data.toml`,
 `rebrew-libraries.toml`), `functions.txt`, a coverage grid JSON, a SQLite
 coverage DB, a verify cache, compile caches, and GA solutions/history

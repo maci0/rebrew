@@ -1,7 +1,7 @@
 # Global ownership and users
 
-Read when consolidating headers, investigating multiple files per global, separating
-CRT/game data, or repairing inventory gaps.
+Use when consolidating headers, tracing globals across files, separating CRT/game
+data, or repairing inventory gaps.
 
 ## Owners, declarations, and users
 

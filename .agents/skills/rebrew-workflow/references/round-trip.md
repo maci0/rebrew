@@ -1,8 +1,8 @@
 # Round-trip splice details
 
 `rebrew build round-trip` compiles every EXACT/RELOC function, applies COFF relocations
-against the function + data catalogs, splices patched bytes into a byte copy of
-the target PE, SHA-256s the result, and writes `<binary>.reasm` next to the original.
+against the function + data catalogs, splices the patched bytes into a copy of the target PE, hashes it with
+SHA-256, and writes `<binary>.reasm` beside the original.
 
 ```bash
 rebrew build round-trip --json                # splice every EXACT/RELOC function back into the PE

@@ -443,7 +443,7 @@ def fetch_xref_context(
 
     Returns a formatted comment block string, or None if MCP is unavailable.
     """
-    import httpx  # deferred: ~46 ms of startup for non-MCP commands
+    import httpx  # Defer to save ~46 ms on non-MCP startup.
 
     _sync_mod = importlib.import_module("rebrew.ghidra")
     _fetch_mcp_tool_raw = _sync_mod.fetch_mcp_tool_raw

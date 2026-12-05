@@ -8,8 +8,7 @@
 ## Context
 
 A C type has no unique VA. Function/data address rows identify instances or
-code, while BinSync struct artifacts are external interchange. Neither binds a
-local C definition to a durable type identity with separate target layouts.
+code, while BinSync struct artifacts are external interchange. Neither binds local C definitions to durable type identities with per-target layouts.
 Raw preprocessor branches and partial accessed views cannot establish native
 allocation extents.
 

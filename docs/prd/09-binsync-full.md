@@ -9,8 +9,8 @@
 > repos fetch and reconcile peer branches individually; plain state repos use
 > `git pull --ff-only`. Divergent Git-history merging remains out of scope.
 
-**Feature name:** Bidirectional BinSync ↔ Rebrew Sync (git-backed state, declib format)
-**One-line value:** Turn rebrew into a first-class BinSync peer so reverse-engineering knowledge round-trips losslessly between IDA Pro, Binary Ninja, Ghidra, and rebrew's C source; collaborators on different decompilers share names, types, comments, and stack vars without conversion friction.
+**Feature:** Bidirectional BinSync ↔ Rebrew Sync (git-backed state, declib format)
+**Value:** Turn rebrew into a first-class BinSync peer so reverse-engineering knowledge round-trips losslessly between IDA Pro, Binary Ninja, Ghidra, and rebrew's C source; collaborators on different decompilers share names, types, comments, and stack vars without conversion friction.
 
 ## Problem It Solves
 

@@ -5,8 +5,8 @@ with `jq` or Python; do not parse the terminal output.
 
 ## Inventory (`--json` / `--conflicts` / `--summary`)
 
-All three emit this inventory. `--conflicts` keeps only conflicting names in
-`globals` (and recounts `summary`); `--summary` replaces `summary` with
+All three emit this inventory. `--conflicts` filters `globals` to conflicting names
+and recounts `summary`. `--summary` replaces `summary` with
 `{"sections": [{"name", "globals", "annotated", "annotated_bytes", "declared_bytes",
 "section_size", "coverage_pct"}], "conflicts"}` (`annotated_bytes` is the union
 of the annotated spans clipped to the section, the same number `coverage_pct`

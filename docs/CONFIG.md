@@ -2,8 +2,8 @@
 
 Project commands read target and toolchain settings from `rebrew-project.toml`.
 
-Copy [`rebrew-project.toml.example`](../rebrew-project.toml.example) to
-`rebrew-project.toml` for a starting configuration and commented examples.
+Start with the commented configuration in [`rebrew-project.toml.example`](../rebrew-project.toml.example).
+Copy it to `rebrew-project.toml`.
 The loader warns about unknown top-level, project, target, compiler, and linker keys.
 It rejects unknown keys in strict sections such as `[metadata]` and
 `address_comments`, and rejects the retired `marker` key.
@@ -91,7 +91,7 @@ for the supported combinations, migrations, and backups.
 | `external_ranges` | `[targets.<name>].external_ranges` | Inclusive address bands (`["0x5e0000-0x64ffff"]`) the binary fills from a statically linked library rather than project sources; tools that enumerate work left skip them |
 | `defines` | `[targets.<name>].defines` | Per-target compile-time defines (`["CLIENT"]`, `["CLIENT=1"]`) for shared multi-version sources (ADR-010). Each entry is `NAME` or `NAME=value` with no whitespace; anything else fails at load instead of compiling the wrong `#ifdef` side. `NAME=value` is emitted as `/DNAME=value` (or `-DNAME=value`) |
 | `library_modules` | `[targets.<name>].library_modules` | Module names recorded as `LIBRARY` |
-| `raw_link` | `[targets.<name>].raw_link` | Pre-postlink image to compare against instead of `build/<target>`; acknowledges data-verdict write-back when selected by default or by a matching `--built` path. Also gates the `postlink-mangled` todo category. Unset by default |
+| `raw_link` | `[targets.<name>].raw_link` | Optional linker output used by `status` and `todo --category postlink-mangled`. Selecting this path acknowledges raw-link evidence for `verify --text` and `verify --data`. Postlink protects it from changed writes. |
 | `content_window` | `[targets.<name>].content_window` | NE content overlap window: the shortest run of reference bytes counted when found at any offset in the built image, by `rebrew status` and by `rebrew binary ne-compare` without `--original` or `--window`. A value below 1 warns and falls back; a value above 65536, the largest NE segment, refuses the project. Default `32` |
 | `source_ext` | `[targets.<name>].source_ext` | Source extension used when discovering and creating files; one extension (`".c"`, the default) or a comma-separated list (`".c,.cpp"`) for a mixed tree. A missing leading dot is added, and a value carrying a path separator is refused |
 | `ghidra_program_path` | `[targets.<name>].ghidra_program_path` | ReVa MCP program path override |

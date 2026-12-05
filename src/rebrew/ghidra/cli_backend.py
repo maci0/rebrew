@@ -109,9 +109,8 @@ def apply_commands_via_cli(
     success = 0
     errors = 0
     started = time.perf_counter()
-    # Every failure, keyed by op tool and reason: the console stream stops
-    # printing partway through a bulk failure, so this is the only place that
-    # still says which op class broke and how often.
+    # Count every failure by op tool and reason. Only these counts retain every failing op class
+    # and frequency when bulk console output is truncated.
     unreported: dict[str, int] = {}
 
     def _report_failure(tool: str, addr: object, reason: object) -> None:

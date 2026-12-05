@@ -1,7 +1,7 @@
 # Flag sweep and batch GA: details
 
-Use when `rebrew diff --json` reports `flag_sensitive: true`, or for batch
-NEAR_MATCHING sweeps. Start with `quick`/`targeted`; escalate only if needed.
+Use for `flag_sensitive: true` in `rebrew diff --json` or batch NEAR_MATCHING sweeps.
+Start with `quick`/`targeted`. Escalate only if needed.
 
 ## Safety
 

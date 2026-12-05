@@ -24,7 +24,7 @@ eligible outputs, and compare the extracted bytes against the target.
 | `dosbox.py`, `msvc16.py`, `tc16.py`, `delphi16.py` | 16-bit DOSBox compile drivers |
 | `image_headers.py` | Fresh image-bound MSVC header trees for read-only include reviews |
 
-Externals (the only packages this one may import): `compare.coff_reloc`, `config`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_loader`, `formats.xtensa`, `matcher.parsers`, `metadata.functions`, `registry`, `source.discovery`, `telemetry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `config`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_loader`, `formats.xtensa`, `matcher.parsers`, `metadata.functions`, `registry`, `source.discovery`, `telemetry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

@@ -1,8 +1,7 @@
 # Rebrew Ecosystem
 
-This guide describes Rebrew and [Resembl](https://github.com/maci0/resembl)
-integration boundaries for contributors and tool authors. Both projects are
-open source.
+Rebrew and [Resembl](https://github.com/maci0/resembl) are open source.
+These integration boundaries apply to contributors and tool authors.
 
 For Rebrew's own modules and data flow, see
 [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -51,7 +50,7 @@ Integration with rebrew is at the package level: the `similarity` dependency
 group selects the `resembl` checkout and its optional `code_similarity` helper.
 Rebrew's `test` / `verify` do not call that helper; they populate
 `CompareResult.similarity` through normalized instruction alignment. Missing
-Resembl therefore does not leave verification unscored. The neighbouring
+Resembl thus does not leave verification unscored. The neighbouring
 `diff_lines` is unmatched-only. resembl itself has no rebrew dependency and
 keeps its own database.
 

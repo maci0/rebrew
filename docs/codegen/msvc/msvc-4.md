@@ -183,4 +183,4 @@ The corpora record VC 4.1 at `/O1` and `/O2`, including
 `probe_4.1.obj` / `msvc410_O2.obj`. The smoke object is `msvc-4.1/t.obj`.
 The 4.0 and 4.2 profiles are listed for identification.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

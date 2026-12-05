@@ -604,7 +604,7 @@ def bytes_to_pat_line(
     # behavior): a reloc byte holds a linker-filled address in the binary, so
     # including it in the CRC would guarantee a mismatch — the matcher CRCs
     # the real bytes, and the object's reloc slot is zeroed.  Truncating the
-    # window is what makes functions with tail relocs (e.g. MSVC6 isalpha,
+    # window makes functions with tail relocs (e.g. MSVC6 isalpha,
     # which references __pctype at offset 0x20) matchable at all.
     crc_start = lead_len
     tail_relocs = sorted(r for r in reloc_offsets if r >= crc_start)

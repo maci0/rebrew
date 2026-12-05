@@ -628,6 +628,62 @@ class TestRebindRejectingControls:
 
 
 class TestConditionalRebind:
+    @pytest.mark.parametrize("compiled_count", [0, 1, 2])
+    def test_conditional_brace_body_uses_the_target_preprocessor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compiled_count: int
+    ) -> None:
+        from rebrew.source.binding import app
+
+        cfg = _project(tmp_path)
+        change_source_binding(tmp_path, "GAME", 0x401000, reason="wrong claim")
+        source = cfg.reversed_dir / "replacement.c"
+        original = (
+            "int replacement(int x) {\n"
+            "#ifdef VERSION_A\n"
+            " if (x) {\n"
+            "#else\n"
+            " if (x > 1) {\n"
+            "#endif\n"
+            "  return x;\n }\n return 0;\n}\n"
+        )
+        source.write_text(original)
+        expanded = "int replacement(int x) { return x; }\n" * compiled_count
+        seen = []
+
+        def preprocess(selected, path, flags, *, toolchain, source_lines):
+            assert selected is cfg and path == source
+            seen.append(path)
+            source_lines.extend([1] * compiled_count)
+            return expanded
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("rebrew.source.binding.require_config", lambda **kw: cfg)
+        monkeypatch.setattr("rebrew.compiler.compile.preprocess_source", preprocess)
+        args = [
+            "rebind",
+            "0x401000",
+            str(source),
+            "--name",
+            "replacement",
+            "--reason",
+            "proof",
+            "--json",
+        ]
+        runner = CliRunner()
+        preview = runner.invoke(app, [*args, "--dry-run"])
+        assert source.read_text() == original
+        assert "file" not in get_entry(tmp_path, 0x401000, "GAME")
+        if compiled_count != 1:
+            assert preview.exit_code == 2, preview.output
+            assert "unambiguous definition" in cli_payload(preview)["error"]
+        else:
+            assert preview.exit_code == 0, preview.output
+            report = cli_payload(preview)
+            result = runner.invoke(app, [*args, "--expected-digest", report["input_digest"]])
+            assert result.exit_code == 0, result.output
+            assert get_entry(tmp_path, 0x401000, "GAME")["name"] == "replacement"
+        assert seen
+
     def test_targets_anchor_their_own_definitions(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

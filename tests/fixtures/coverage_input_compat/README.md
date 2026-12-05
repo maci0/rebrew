@@ -8,6 +8,5 @@ it: `plan_coverage_readset` rows with `origin` assigned, and
 `without_shared` case has no `src/shared`, `with_shared` has `src/shared/common.h`.
 
 `tests/test_coverage_input_compat.py` verifies every fixture under the current
-code. A deliberate change to the readset contract must add a migration note to
-the CHANGELOG and regenerate or add fixtures in the same commit; never edit a
-committed envelope to make the test pass.
+code. Readset contract changes require a CHANGELOG migration note and regenerated
+or new fixtures in the same commit. Never edit a committed envelope to pass the test.

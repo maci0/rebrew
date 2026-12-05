@@ -14,7 +14,7 @@ from rebrew.cli import EXIT_ERROR
 #: ``main`` leaves omitted parameters as typer ``OptionInfo`` sentinels, which
 #: are truthy, so a partial direct call trips an unrelated guard (the
 #: ``--linked``/``--fix-sizes`` check) before reaching the one under test. Every
-#: parameter is therefore passed explicitly.
+#: parameter is thus passed explicitly.
 _CLI_DEFAULTS: dict[str, Any] = {
     "va": None,
     "symbol": None,

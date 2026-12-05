@@ -4,8 +4,8 @@
 - **Date**: 2026-05 (updated 2026-09)
 - **Owner**: rebrew team
 
-**Feature name:** Skeleton & Iteration Loop
-**One-line value:** Compress the inner loop of "write candidate C, compile,
+**Feature:** Skeleton & Iteration Loop
+**Value:** Compress the inner loop of "write candidate C, compile,
 compare against the original, fix" into one keystroke per step, with
 auto-promoted STATUS and next actions prioritised by affected bytes.
 

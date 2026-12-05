@@ -1,7 +1,7 @@
 # GA Mutation Engine Reference
 
-The Genetic Algorithm (GA) matching engine uses **128 C source mutation operators** to
-explore the MSVC6 code generation space.  Each mutation transforms syntactically valid
+The genetic algorithm (GA) explores MSVC6 code generation with
+**128 C source mutation operators**.  Each mutation transforms syntactically valid
 C89 source into a candidate. The GA compiles the candidate with the configured
 backend and scores its function bytes against the target.
 

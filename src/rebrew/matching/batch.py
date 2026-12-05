@@ -473,7 +473,7 @@ def update_stub_to_matched(
     # the write succeeded — otherwise the metadata would claim RELOC on an
     # unchanged stub body (a failed atomic_write_text — disk full, read-only
     # dir — must not leave rebrew-functions.toml saying RELOC while the .c
-    # still holds the stub).  The promotion therefore runs AFTER the write.
+    # still holds the stub).  The promotion thus runs AFTER the write.
 
     if not bak_path.exists():
         shutil.copy2(filepath, bak_path)

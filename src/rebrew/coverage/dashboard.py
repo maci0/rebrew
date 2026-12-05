@@ -195,7 +195,7 @@ def _next_request_id() -> str:
 
 #: The request in flight on this thread.  ``socketserver`` hands a fault to
 #: ``handle_error`` on the handler's own thread but not the handler instance,
-#: so this is what lets that fault name the request it belongs to.
+#: so this lets that fault name the request it belongs to.
 _REQUEST_LOCAL = threading.local()
 
 
@@ -1013,7 +1013,7 @@ class Dashboard:
         parsed = urlparse(path)
         # 404 before 405: a path this server does not serve has no resource to
         # list methods for, and ``Allow: GET, HEAD`` on a 405 for an unknown
-        # path advertises a resource that does not exist.  A GET of the same
+        # path advertises a resource that is absent.  A GET of the same
         # unknown path already answers ``not_found``.
         if parsed.path not in _KNOWN_ROUTES:
             return self._error(404, "not_found", "no such endpoint")

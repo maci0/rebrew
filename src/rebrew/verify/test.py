@@ -652,9 +652,9 @@ def main(
         ensure_watch_terminal(json_mode=option_default(json_output, False))
 
         def _retest() -> None:
-            # Re-run the full single-file test path; --watch must not nest.
-            # Forward every CLI param — an omitted one leaks as a truthy
-            # OptionInfo on direct main() re-entry (see docs/DEVELOPMENT.md).
+            # Re-run the full single-file test path; --watch must not nest. Forward every CLI
+            # param: direct main() re-entry receives a truthy OptionInfo for each omission
+            # (docs/DEVELOPMENT.md).
             main(
                 source=source,
                 va=va,
@@ -1914,7 +1914,7 @@ def _run_test_impl(
             # A refused promotion with the SAME status still carries fresh
             # metrics: status/todo rank ROI from the cache's match_percent and
             # byte delta, so a NEAR_MATCHING improved from 60% to 92% must land
-            # even though there is no status transition to hang the patch on
+            # although there is no status transition to hang the patch on
             # (the batch path patches every result for this reason).
             if not dry_run and new_status == old_status and compile_context is None:
                 if measured_inputs:

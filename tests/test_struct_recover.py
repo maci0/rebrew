@@ -232,7 +232,7 @@ class TestAnonymousCandidates:
         assert "param_1" in ev.anonymous
 
     def test_named_type_beats_pseudo(self) -> None:
-        # (PlayerInfo *)a0 names the base even though a0 is declared int.
+        # (PlayerInfo *)a0 names the base although a0 is declared int.
         text = "int a0;\n*(char *)(a0 + 0x10) = 1;\na0 = (PlayerInfo *)a0;\n"
         ev = parse_decomp_for_structs(text)
         assert "PlayerInfo" in ev.named

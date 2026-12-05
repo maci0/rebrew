@@ -1022,7 +1022,7 @@ def _remove_target_locked(name: str, *, force: bool, dry_run: bool, json_mode: b
             console.print(f'[cyan]dry-run:[/cyan] would remove [targets."{name}"]')
         return
     if not force:
-        # Interactive confirm breaks scripted --json; require --force instead.
+        # Scripted --json requires --force for confirmation.
         if json_mode:
             error_exit(
                 f"refusing to remove target '{name}' without --force under --json "
@@ -1402,7 +1402,7 @@ def _remove_module_locked(
             )
         return
     if not force:
-        # Interactive confirm breaks scripted --json; require --force instead.
+        # Scripted --json requires --force for confirmation.
         if json_mode:
             error_exit(
                 f"refusing to remove module '{module_upper}' without --force under --json "

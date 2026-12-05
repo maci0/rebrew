@@ -1,8 +1,7 @@
 # Multi-Arch Roadmap
 
-Goal: make rebrew able to onboard, annotate, and **byte-match** binaries of
-other architectures besides x86; starting with **MIPS 32-bit** (N64/PS1) as the
-first-class proof target, with PPC/ARM as the follow-on set.
+Extend onboarding, annotation, and **byte-matching** beyond x86. Prove support
+first on **MIPS 32-bit** (N64/PS1), then target PPC/ARM.
 
 - **Status**: RFC (phased roadmap; Phase 0/1 MIPS milestone)
 - **Date**: 2026-08 (updated 2026-09)

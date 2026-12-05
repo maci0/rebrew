@@ -1,7 +1,7 @@
 # Project setup and troubleshooting
 
-Use [Getting started](GETTING_STARTED.md) to onboard a binary and match your
-first function. This guide covers setup choices and recovery from common errors.
+For onboarding and a first match, see [Getting started](GETTING_STARTED.md).
+Use this guide for setup choices and common errors.
 
 ## Choose a setup command
 

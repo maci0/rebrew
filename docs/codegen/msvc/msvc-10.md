@@ -177,4 +177,4 @@ Probe `/O1`/`/O2` via `rebrew/msvc:10.0-win32`
 magic, cdq-abs, `jns` clamp) diffed against 9.0 and 11.0; smoke
 `msvc-10.0/t.obj`, `msvc-10.0-sp1/t.obj`.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

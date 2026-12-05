@@ -6,7 +6,7 @@
 ## Context
 
 A project can use SQLite or PostgreSQL for reads while retaining TOML files and
-other database replicas. A writer can fail after another destination commits.
+other database replicas. Writes can fail after another destination commits.
 Existing domain `updated_at` fields are optional, do not cover every store and
 cannot describe deletions. Wall-clock ordering alone can discard independent
 offline edits or prefer a machine with a fast clock.

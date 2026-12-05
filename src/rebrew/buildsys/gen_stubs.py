@@ -677,8 +677,7 @@ def _stripped_source(path_str: str, mtime_ns: int, size: int, ino: int, text: st
             _STRIPPED_SOURCE_MEMO_CHARS -= stale[2]
         _STRIPPED_SOURCE_MEMO[key] = (text, stripped, cost)
         _STRIPPED_SOURCE_MEMO_CHARS += cost
-        # The newest entry survives even when it alone exceeds the budget, so
-        # one oversized source is still memoized for the second walk.
+        # Keep the newest source for the second walk even if it alone exceeds the budget.
         while len(_STRIPPED_SOURCE_MEMO) > 1 and _STRIPPED_SOURCE_MEMO_CHARS > (
             _STRIPPED_SOURCE_MAX_CHARS
         ):

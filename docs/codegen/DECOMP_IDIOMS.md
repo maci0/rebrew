@@ -1,6 +1,6 @@
 # Decomp Project Idioms: codegen cheat-sheet
 
-For each idiom a decomp project actually matches (probes 19-30): the C
+For each matching idiom in probes 19-30: the C
 shape, the per-version signature (VC 6.0 /O2 unless noted), and what
 to look for in the disassembly.  The machine-readable bytes are in
 [codegen_corpus.json](../../src/rebrew/codegen_corpus.json) (probes 19-30); the probe 19-20 rows are verified across the

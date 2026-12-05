@@ -250,7 +250,7 @@ the reader keeps the last row and logs a warning.
 
 The storable vocabulary is derived, not hand-listed: `KNOWN_STATUSES` lowercased,
 unioned with the gap/label states and the data-metadata verdicts
-(`KNOWN_CELL_STATES` in `coverage/db.py`).  Adding a function `STATUS` therefore
+(`KNOWN_CELL_STATES` in `coverage/db.py`).  Adding a function `STATUS` thus
 widens the set without a format change.  The table below is the full set;
 `tests/test_build_db.py::TestCellStateVocabulary` fails if it and the code drift
 apart.
@@ -282,7 +282,7 @@ apart.
 A state gets a mark only when it is a function `STATUS`: the report and the
 dashboard paint `STATUS_HEX[<STATUS>]`, so a cell state that names a status
 (`exact`, `reloc`, `stub`, the machine verdicts) is coloured the same as a
-function row carrying it, and the gap/label/data states are only ever counts in
+function row carrying it, and the gap/label/data states are only counts in
 the sections table.  `tests/test_docs_hygiene.py::TestCellStateMarks` fails if a
 hex here and `rebrew.status_style.STATUS_HEX` disagree.
 

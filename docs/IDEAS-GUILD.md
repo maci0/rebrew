@@ -68,7 +68,7 @@ LIBRARY rows, so the zlib bodies are already accounted for by the library.
 At the time (before `library adopt`), no supported writer applied that evidence
 to a row that already contained a FUNCTION binding. `library identify` never touches annotated functions, and
 both `library review-native` and `library bind-source` require an existing
-LIBRARY declaration. The row therefore stays misclassified: a local FUNCTION
+LIBRARY declaration. The row thus stays misclassified: a local FUNCTION
 body for the same code duplicates a linked library member, and leaving it STUB
 means the link has no bytes for that VA.
 
@@ -107,7 +107,7 @@ Replay: `tests/test_imports.py::TestImportsMarkRebindRetired`,
 Guild's `scripts/gen_import_includes.py` needs physical hint/name positions as
 inputs to a reviewed server-specific import-retention recipe. Existing
 `binary imports list` and `formats.import_table.parse_imports` already enumerate
-imports through LIEF, but discarded that RVA. The script therefore repeated the
+imports through LIEF, but discarded that RVA. The script thus repeated the
 PE import traversal. `build layout` emits an IAT-order seed; it cannot replace
 the measured recipe or infer linker load order from table positions.
 
@@ -510,7 +510,7 @@ workflow failures without an additional authority or storage system.
   annotations (543 entries against 283 annotated functions) and its entry sizes
   are gaps to the *next inventory entry*. Reading a size divergence as "missing
   functions" produced a four-round false lead in guild-rebrew, including a
-  proposed tool fix for a defect that does not exist.
+  proposed tool fix for a defect that is absent.
   Feature: have `verify` report the annotation count beside the inventory count
   (shipped: the text summary prints both and JSON carries `inventory_count`),
   and label a size divergence as an inventory-coarseness fact rather than a
@@ -655,7 +655,7 @@ reordered directly as ordinary source-tree repair; no warning is suppressed.
 **Current workflow:** `rebrew source binding retire` can retire the source claim and retain historical evidence. Archive attribution and build-provider selection are separate steps.
 
 Pain: library identify deliberately never touches annotated functions; a later
-whole-body archive hit therefore leaves an erroneous Game C implementation
+whole-body archive hit thus leaves an erroneous Game C implementation
 and its failed verification history in the tree. Correcting classification
 requires a manual source/header move, with separate accounting checks.
 Proposed library adopt/retire command: accept an exact archive-match receipt,
@@ -692,11 +692,11 @@ Pain: import-related --shared only considers unmatched destination functions. Na
 
 **Current behavior:** The explicit-VA path requires a native extent from inventory or metadata. The short-prefix comparison described below is historical.
 
-At the time, library match --va chose managed SIZE or a 32-byte prefix instead of the native inventory span. Un-sized LIBRARY markers for TL66080a/Gold5eaad6 therefore produced both strlwr/strupr candidates, while complete native 308/158-byte comparisons uniquely identified strupr.obj (strlwr had 7/4 fixed mismatches). Current JSON does not expose compared byte count or prefix-vs-complete provenance. Future request: report explicit `compared_bytes` and `comparison_scope` fields in library-match JSON. The original proposal also requested `--size` and a previewed inventory-size fallback. Keep prefix hits visibly provisional; report whole-body only after proving the extent. Evidence guild-rebrew/.scratch/goal-vfs-casefold/full-runtime-attribution.json and .scratch/goal-net-stats/next-helper*-library.json.
+At the time, library match --va chose managed SIZE or a 32-byte prefix instead of the native inventory span. Un-sized LIBRARY markers for TL66080a/Gold5eaad6 thus produced both strlwr/strupr candidates, while complete native 308/158-byte comparisons uniquely identified strupr.obj (strlwr had 7/4 fixed mismatches). Current JSON does not expose compared byte count or prefix-vs-complete provenance. Future request: report explicit `compared_bytes` and `comparison_scope` fields in library-match JSON. The original proposal also requested `--size` and a previewed inventory-size fallback. Keep prefix hits visibly provisional; report whole-body only after proving the extent. Evidence guild-rebrew/.scratch/goal-vfs-casefold/full-runtime-attribution.json and .scratch/goal-net-stats/next-helper*-library.json.
 
 ### 2026-10-04 — Native bindings for declaration-only game callees across targets
 
-Pain: shared TL442c00/442cb0 and Gold4471b0/447260 callers refer to fcn_00450a00, but its body exists only for TL450a00. Gold calls a different native body at453890. FUNCTION parsing deliberately skips prototypes; the declaration alone cannot supply a target-scoped function binding. Unknown REL32 fallback can therefore mask a wrong or unmapped legacy callee name (TL40ec60 currently names Gold453890 while actually calling TL450a00). Adding a fake DATA owner or an empty C definition would misrepresent the tree. Proposed feature: a declaration-only native function binding, stored target-scoped through a supported CLI/API and attached to a canonical prototype, resolved for call validation/link planning without adding a reversed-function body or storage owner. Preview collisions and preserve distinction between build-specific bodies, DLL imports, and data. Evidence: guild-rebrew/.scratch/goal-client-call-api/jobs.json and helper-import-preview.json; .scratch/goal-small-extents/next-tl-40ec60-native.json; src/GOLDTL.fcn_00450a00.c and shared442c00/442cb0 callers. Independently bind native call operands until available; do not claim an unchanged Gold helper import.
+Pain: shared TL442c00/442cb0 and Gold4471b0/447260 callers refer to fcn_00450a00, but its body exists only for TL450a00. Gold calls a different native body at453890. FUNCTION parsing deliberately skips prototypes; the declaration alone cannot supply a target-scoped function binding. Unknown REL32 fallback can thus mask a wrong or unmapped legacy callee name (TL40ec60 currently names Gold453890 while actually calling TL450a00). Adding a fake DATA owner or an empty C definition would misrepresent the tree. Proposed feature: a declaration-only native function binding, stored target-scoped through a supported CLI/API and attached to a canonical prototype, resolved for call validation/link planning without adding a reversed-function body or storage owner. Preview collisions and preserve distinction between build-specific bodies, DLL imports, and data. Evidence: guild-rebrew/.scratch/goal-client-call-api/jobs.json and helper-import-preview.json; .scratch/goal-small-extents/next-tl-40ec60-native.json; src/GOLDTL.fcn_00450a00.c and shared442c00/442cb0 callers. Independently bind native call operands until available; do not claim an unchanged Gold helper import.
 
 ### Batch function-extent reconciliation from native boundaries and padding
 
@@ -1030,7 +1030,7 @@ guild-rebrew/.scratch/goal20/provenance-field-writer-before.log.
 
 ## Validate recorded native data spellings (2026-10-11)
 
-Pain: the shared name-to-VA catalog ignored data link_symbol even though the
+Pain: the shared name-to-VA catalog ignored data link_symbol although the
 locked writer and ownership tools preserve it. A scalar year field shares
 an address with a packed calendar view in the client; recording its verified
 COFF spelling could not validate the shared formatter without replacing the
@@ -1132,7 +1132,7 @@ CMake property checks pass; full11,582 passed/51 skipped.
 
 Pain: compile_to_obj applies targets.<name>.defines, but build cmake-flags
 emits only metadata code-generation flags and drops configured target defines.
-A shared implementation can therefore pass test/verify under its server/client
+A shared implementation can thus pass test/verify under its server/client
 branch while the configured CMake link compiles a different branch. The
 recursive object-list repair requires a genuine SERVER-only empty cleanup
 versus the existing54-byte client cleanup; inventing compiler-sensitive game
@@ -1204,7 +1204,7 @@ regressions cover both climb objectives, qualifier candidates and API forwarding
 Pain: TL64d4fa's __CIfmod entry appears as40 native bytes but COFF splits it
 into a10-byte thunk plus30-byte local fFMOD implementation. The thunk has only
 two fixed bytes, so the existing half-fixed-byte guard correctly rejects it.
-library match returns a miss even though all50 bytes of stock87fmod.obj's
+library match returns a miss although all50 bytes of stock87fmod.obj's
 _fmod/__CIfmod/fFMOD text, all six operands and rejecting controls agree.
 Proposed feature: report whole-member text/data graph candidates, including
 local-label implementation blocks and dispatch-table references; retain the
@@ -1273,7 +1273,7 @@ and `text-gaps.json`; no new project inventory/parser or status edits.
 Follow-up: provide an evidence-backed, atomic edit of selected inventory extents
 without replacing the entire discovery catalog. `binary functions --output`
 regenerates all rows; `source register` owns managed source sizes, not the
-inventory. A stale discovery extent can therefore block CU recommendations
+inventory. A stale discovery extent can thus block CU recommendations
 even when the source's complete native size is already correct.
 
 Guild TL0x4186c0 is a five-byte external tail jump followed by eleven NOPs;
@@ -1476,7 +1476,7 @@ single shared chain dispatcher at SERVER0x1000ca00 / TL0x4c4d30 / Gold0x4c43c0.
 ## Resolve blocker commands through managed names and symbols
 
 Pain: `blocker set cm_ExecCommand ... --target Europa1400Gold_TL.exe` cannot
-resolve the function even though its managed row names `cm_ExecCommand` and
+resolve the function although its managed row names `cm_ExecCommand` and
 binds `_cm_ExecCommand` to `GOLDTL.cm_ExecCommand.c`. The command's existing
 symbol route resolves file stems; bare managed names are not file stems.
 The same problem occurs for `d3_LoadObjectAnim`. Address selection succeeds.
@@ -1638,7 +1638,7 @@ reported TL0x57c7b0 against its one-argument daily-update body.
 file, while `library scan-signatures` merges that directory with the configured
 shared recondb database and applies architecture selection. The difference is
 not visible in identify's JSON summary. A project with millions of configured
-signatures can therefore run identify without using its shared DirectX/CRT
+signatures can thus run identify without using its shared DirectX/CRT
 signatures. Reuse a common signature-source resolver, retain per-file provenance
 and cross-file ambiguity, and report the actual directories/counts. Preserve
 whole-body/callee validation and keep ambiguous short signatures as candidates;
@@ -2064,7 +2064,7 @@ promote byte/data verdicts to bypass this gap. Guild receipts are retained in
 
 Guild's event runner establishes a first-slot callback contract represented by
 `typedef void (__cdecl* EVENT_RUN)(char* event);`. The registry stores this
-four-byte value at the beginning of records with a 20-byte native stride.
+four-byte value at the start of records with a 20-byte native stride.
 `types contracts` understands the callable typedef, but `types bind` accepts only
 parseable struct definitions and cannot retain an identity for this declaration.
 
@@ -2236,7 +2236,7 @@ and the reviewed caller COFF baseline are in `.scratch/goal81-vfs/`.
 ## Prototype replacement must mask preceding MSVC assembly (2026-10-17)
 
 Problem: `replace_function_prototype` could not find `vfs_OpenStream` in Guild's
-valid `vfs.c`, even though the shared ParsedSource walker found it. A preceding
+valid `vfs.c`, although the shared ParsedSource walker found it. A preceding
 MSVC assembly copy loop made the raw C grammar swallow later definitions into
 an error node. The prototype editor masked calling conventions but not assembly.
 
@@ -2727,7 +2727,7 @@ Replay: `uv run --frozen pytest tests/test_data_verify.py tests/test_data_owners
 ### Image-only verify unnecessarily compiled the entire project (2026-10-17)
 
 `rebrew verify --data` always called `run_batch`, walking thousands of sources,
-validating each function's inputs/cache and compiling misses even though the
+validating each function's inputs/cache and compiling misses although the
 requested result only needs an existing binary, data metadata and the link map.
 It also initialized the compiler runner before reading the image. A faster
 runner cannot eliminate that unrelated work, and a built CMake object is not
@@ -2869,7 +2869,7 @@ Gold comparison names fcn_0041f5f0, fcn_0041f9b0 and fcn_0041f9d0. The current
 manual phased operation uses the public C AST and hash guards, without adding a
 second verifier or provider store.
 
-The same phased preview should cover newly introduced COFF data references.
+The same phased preview should cover new COFF data references.
 Goal105's recovered Gold initializer needs g_10405e0; its six writes require24
 bytes in a comparison scaffold, while the native allocation extent and owner
 remain unknown. Composition through public generate_stubs and the C AST stages
@@ -3096,7 +3096,7 @@ The 5.1.0 artifacts remain unchanged. Replay:
 
 The packaged `PRINCIPLES.md` still claimed that identity and state use format-2
 metadata after function/source metadata moved to format 3. A project with the
-correct version-neutral wording therefore received W033, and refreshing would
+correct version-neutral wording thus received W033, and refreshing would
 restore the false instruction. The template now refers to managed metadata
 without conflating the two formats. A scaffold-refresh regression test rejects
 the stale claim; existing drift checks remain unchanged. Replay:
@@ -3463,7 +3463,7 @@ existing canonical-header users and two provider contexts. Existing
 `types reconcile`/source_contracts.reconcile_contract explicitly rejects a
 prototype containing `...`, so it cannot publish the reviewed canonical
 `void __cdecl d2_SetElementValue(int id, ...);` declaration. This integration
-therefore requires explicit reviewed source edits rather than a supported
+thus requires explicit reviewed source edits rather than a supported
 variadic reconciliation plan. Conditional payload count/type depends on native
 widget kind/flags; inventing fixed arguments or defaults is not a valid substitute.
 
@@ -3643,7 +3643,7 @@ whose metadata SIZE is 0. A 1,720-row project shows 96,985 unattributed `.text`
 bytes concentrated in 39 gaps (45,554 bytes) between such rows and the next known
 start; the declared library bands contain 1,585 of those rows. The rows identify
 native D3DX8 and LIBCMT symbols from an audit link map, but no CLI writes an
-extent for them, so their bytes fall through the accounting even though the
+extent for them, so their bytes fall through the accounting although the
 native symbol boundary is known.
 
 Proposed capability: when a LIBRARY row has no recorded SIZE, derive its span the
@@ -4000,7 +4000,7 @@ and malformed records remain visible. Replay profile and measured before/after:
 
 `build symbol-stubs` feeds file-scope declarations without `extern` to its
 extern parser, which previously removed the first six characters of every
-input. A declaration such as `char* __cdecl f(int);` therefore lost its
+input. A declaration such as `char* __cdecl f(int);` thus lost its
 return type. The parser now removes the `extern` keyword only when present;
 focused tests cover both declaration forms and the emitted function.
 
@@ -4199,7 +4199,7 @@ verification and builds keep updating the project. For example, review
 Provide a read-only, immutable project snapshot for review and an atomic guarded
 apply that validates all inputs actually used for ambiguity, ownership, and
 provider decisions against the live project. The operation must still reject a
-relevant change or newly introduced competing reference; it must not bypass the
+relevant change or new competing reference; it must not bypass the
 existing ownership guards. Report which inputs changed so callers can distinguish
 an unrelated verification update from a source or binding conflict. Include a
 concurrent-writer regression test and preserve locked metadata updates.
@@ -4311,7 +4311,7 @@ has mutually exclusive `REBREW_SERVER` and client declarations, because the
 current audit includes both conditional branches for each target. In guild-rebrew,
 replay `rebrew types contracts --name ch_PlaceOnGround --all-targets --json`:
 client contexts report both the server `void` declaration and client `int`
-declaration even though configured target compilation selects only one.
+declaration although configured target compilation selects only one.
 Add target-aware preprocessing or a conservative conditional evaluation mode
 that records the exact macro/include context and leaves unresolvable branches
 explicit. This would distinguish real per-target contract conflicts from
@@ -4791,7 +4791,7 @@ Status: preview shipped; the writer and link resolution remain open.
 
 The read-only preview shipped as `rebrew source import-related --interior-preview --va <VA>`: for each VA it reports the containing inventory head (greatest function start at or below the VA), head offset, head end, external call/jmp callers outside the head, whether the VA bytes open with a function prologue, and an inputs digest. It writes nothing and records no alias. The reviewed, digest-guarded writer that records an interior alias as head identity plus byte offset in metadata, and the build/link resolution of `_fcn_<VA>` to head plus offset, remain to be built.
 
-In the Guild project, 112 of 114 unresolved GOLD `_fcn_<VA>` link references target retired rows whose VA lies strictly inside a merged head function, from a reviewed extent merge in a declared library band. Examples: 0x00402480 at offset 272 inside GOLDTL fcn_00402370, 0x00404c20 inside fcn_00404b60, and 0x00406c60 inside ch_DroppingObject. The retired row is no longer an inventory function start, so rename and rebind cannot resolve the reference: rebind of a retired row is refused by design, and binding the interior VA would contradict the reviewed merge. The link therefore has no symbol for a real secondary entry point, even though the head function bytes cover the target.
+In the Guild project, 112 of 114 unresolved GOLD `_fcn_<VA>` link references target retired rows whose VA lies strictly inside a merged head function, from a reviewed extent merge in a declared library band. Examples: 0x00402480 at offset 272 inside GOLDTL fcn_00402370, 0x00404c20 inside fcn_00404b60, and 0x00406c60 inside ch_DroppingObject. The retired row is no longer an inventory function start, so rename and rebind cannot resolve the reference: rebind of a retired row is refused by design, and binding the interior VA would contradict the reviewed merge. The link thus has no symbol for a real secondary entry point, although the head function bytes cover the target.
 
 Proposed capability: a reviewed, digest-guarded way to record an interior entry-point alias as head identity plus byte offset in metadata, and have the build/link or stub generator resolve `_fcn_<VA>` to head plus offset. Verification should compare the call-site target in the raw link against the alias target, so resolution is proved at the linked image rather than assumed from source text. The record should preserve the retired row and its history, refuse an alias that falls outside the head extent or contradicts the reviewed merge, and require independent verification after apply.
 
@@ -5010,7 +5010,7 @@ and cache-write ordering. Receipts are under `.scratch/sol/flags/` in Guild.
 Replay from Guild with `rebrew test references/minizip/unzip.c --source-targets --json`.
 The diagnostic control adds `--no-promote`.
 
-Batch status write audit follow-up (2026-11-12): the minizip whole-file promoting run was interrupted after 23/31 durable verifications; it therefore has no completed `014.recorded.run.json`. Exact completed timing control is `013.recorded.run.json`; recovery evidence is guild-rebrew `.scratch/sol/flags/014.recovery.json`, `014.resume.*.run.json` and explicitly assembled `014.recorded.json`. Diagnostic measurements finished intact. Final report: `.scratch/sol/flags/REPORT.md`; 16 overrides cleared, no new byte matches, 11 previously linked EXACT server library rows now object RELOC pending renewed raw-link evidence.
+Batch status write audit follow-up (2026-11-12): the minizip whole-file promoting run was interrupted after 23/31 durable verifications; it thus has no completed `014.recorded.run.json`. Exact completed timing control is `013.recorded.run.json`; recovery evidence is guild-rebrew `.scratch/sol/flags/014.recovery.json`, `014.resume.*.run.json` and explicitly assembled `014.recorded.json`. Diagnostic measurements finished intact. Final report: `.scratch/sol/flags/REPORT.md`; 16 overrides cleared, no new byte matches, 11 previously linked EXACT server library rows now object RELOC pending renewed raw-link evidence.
 
 ## December 4 readability tooling review
 
@@ -5115,3 +5115,28 @@ replay: `*&msx_Initialized` becomes `msx_Initialized`.
 Keep review-only cases out of the automatic pass until those inputs have
 an explicit source and validation step. Guild-specific names, types,
 and authoring rules stay in the project.
+
+## 2026-12-05: Bind a legacy C data spelling to an existing canonical identity
+
+Problem: Guild data rows already name `gm_DynastySequenceCounter` in GoldTL, Gold and German Gold, while C declarations/users and the two client scaffold definitions still spell `g_773d68`. `source rename g_773d68 gm_DynastySequenceCounter --data --dry-run --json` rejects the existing destination identities as duplicates; including the reviewed data rows rejects them because they do not name the legacy spelling. Neither refusal is permission to rewrite managed metadata or temporarily rename its identities.
+
+Proposed capability: a reviewed source-reference binding operation for data, analogous to binding function placeholders to an existing identity. Select explicit destination rows and source/scaffold owners, show every definition/declaration/user and target-specific macro, retain canonical metadata names, and reject ambiguous storage or target ownership. Keep linked-provider and storage-extent proof separate from spelling changes.
+
+Evidence/replay: `/home/maci/Projects/guild-rebrew/.scratch/readability-named-paths/dynasty-rename-preview.json`; `uv run --frozen rebrew data resolve 0x773d68 --width 4 --json`; search C for `g_773d68`. GoldTL raw map places the current scaffold symbol at0x8843f4, while native counter/getter load uses0x773d68. The raw-address getter is object EXACT; replacing its operand with an extern produces a different comparison scope and cannot be presented as an unchanged EXACT result. No source rename or metadata workaround applied.
+
+## Account for evidenced data inside executable sections
+
+Guild's German server contains eight bytes of the stock LIBCMT exsup3.obj signature
+at 0x1001ceb4, immediately before the handler at object offset eight. The archive,
+original image and unmodified raw link all contain VC20XC00. A managed DATA span
+records the extent. Status still presents the bytes as NO_FUNCTION.
+
+Report embedded data separately from game code, archive functions and padding.
+Use the verified intersection of a data span with gaps in the function inventory.
+Preserve unresolved and overlapping spans and distinguish registration from a byte
+comparison. Replay in guild-rebrew with `rebrew status --target server_de.dll --json`
+and `rebrew library inspect LIBCMT --member exsup3.obj --target server_de.dll`.
+
+Implemented in released Rebrew 6.105.1 (status) and 6.105.2 (live and exported
+section grids). On this project the status comparison verifies all eight bytes,
+and Recoverage serves one eight-byte data cell at the reference address.

@@ -25,7 +25,7 @@ const elements = installDom(
 		},
 		focus() {},
 	}),
-	// Focus is not modeled here; report it as held so restoreFocus is a no-op.
+	// Report focus held so restoreFocus is a no-op in this stub.
 	{ activeElement: {} },
 );
 globalThis.location = { hash: "" };
@@ -88,7 +88,7 @@ globalThis.AbortController = class {
 };
 
 const { start } = await loadApp(["start"]);
-// The client boots itself at the end of the module; wait for that run.
+// Wait for the client to boot at module end.
 for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -109,8 +109,7 @@ assert.equal(elements.get("no-targets").hidden, true);
 assert.equal(elements.get("controls").hidden, false);
 assert.match(elements.get("rows").innerHTML, /first/);
 
-// The next bootstrap returns updated coverage. Reload should show those rows
-// without a browser reload.
+// Reload must display the next bootstrap’s updated coverage without a browser reload.
 boot = 2;
 const pending = elements.get("reload").onclick();
 assert.equal(elements.get("reload").textContent, "Reloading…");
@@ -121,9 +120,8 @@ assert.match(elements.get("rows").innerHTML, /second/);
 assert.equal(elements.get("reload").textContent, "Reload");
 assert.equal(elements.get("reload").disabled, false);
 
-// Coverage can disappear while the page is open. Reload must replace the old
-// target's controls and tables with the empty state, not leave stale data under
-// a message that says there are no targets.
+// If coverage disappears while the page is open, Reload must replace stale target controls
+// and tables with the empty state.
 boot = 3;
 await elements.get("reload").onclick();
 assert.equal(elements.get("no-targets").hidden, false);

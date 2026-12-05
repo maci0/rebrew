@@ -1,8 +1,7 @@
 # Source addresses and metadata
 
-Function and data records live in dedicated metadata stores. C source may carry optional
-address anchors immediately above a function definition, variable declaration,
-or data constant:
+Dedicated stores hold function and data records. C source may anchor a function
+definition, variable declaration, or data constant immediately above it:
 
 ```c
 /* ADDRESS: SERVER 0x10001000 */

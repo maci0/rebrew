@@ -1473,7 +1473,7 @@ def find_declarator_name(declarator: Any, source_bytes: bytes) -> str | None:
                     name = yield child
                     if name:
                         return name
-        # Function declarator — this is a function declaration, not a variable
+        # Function declarator declares a function, not a variable
         if declarator.type == "function_declarator":
             return None  # Caller should skip this
         for child in declarator.children:

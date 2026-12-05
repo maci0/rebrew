@@ -1,8 +1,7 @@
 # Metadata & Derived-State Architecture (the "store tiers")
 
-Use [backend selection](#storage-api-and-backend-selection) to choose where
-Rebrew stores metadata and [backup and restore](#backup-and-restore) to
-preserve it. See [field ownership](#who-owns-which-fact) for authoritative
+Choose storage under [backend selection](#storage-api-and-backend-selection).
+Preserve metadata with [backup and restore](#backup-and-restore). See [field ownership](#who-owns-which-fact) for authoritative
 writers and [store formats](#store-formats) for on-disk artifacts.
 
 ## Storage API and backend selection
@@ -741,12 +740,10 @@ for inspection. Sync health reports stale measurement evidence independently.
 `rebrew build layout` writes the reference-derived package under
 `layout/<target>/`, including `rebrew-layout.toml` and the `*.hex` byte files.
 `--layout-config` prints the standalone layout document. `--link-config` prints
-reference-derived values for the project's `[link]` table. Commit the layout
-package to git.
-`rebrew build postlink --layout <dir>` consumes it to normalize a built binary onto the
-reference **without the original DLL present**.  Regenerate the package
-whenever the reference binary changes: the layout files carry
-"do not hand-edit" headers.
+reference-derived values for the project's `[link]` table. Commit the layout package.
+`rebrew build postlink <built.dll> --layout <dir> --output <normalized.dll>`
+normalizes a copy using the recorded bytes. Regenerate the package when the
+reference changes. Keep the raw image for [linked verification](MATCH_TYPES.md#linked-exact).
 
 ## Store formats
 

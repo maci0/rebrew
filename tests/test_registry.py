@@ -656,8 +656,7 @@ class TestMutationRegistry:
             calls.append(s)
             return None
 
-        # Weights key on the function __name__; only the plugin is positive,
-        # so a fresh memo must route every attempt to it.
+        # Only the plugin __name__ has positive weight. A fresh memo must select it every time.
         weights = dict.fromkeys((m.__name__ for m in mutator._BUILTIN_MUTATIONS), 0.0)
         weights[_mut_plugin.__name__] = 5.0
         src = "int f(int a) { return a + 1; }\n"

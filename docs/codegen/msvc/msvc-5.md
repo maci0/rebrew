@@ -245,4 +245,4 @@ constants) disassembled and diffed against every other version; smoke
 win2k-* binaries (linker 5.12, VC 5.0; `rep movs/stos` counts, frame
 prologues, magic `0x66666667`/`0xCCCCCCCD` hits).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

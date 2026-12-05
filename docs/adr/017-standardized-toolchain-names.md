@@ -13,7 +13,7 @@ Profile names had grown organically and encoded three different conventions at
 once.  MSVC profiles used a compressed version with no separator (`msvc6`,
 `msvc600sp6`), Borland/Turbo C used the vendor's product code (`tc20`, `tc16`,
 `borlandc55`), and the MinGW GCC images were named after the object format
-(`gcc-pe`, `gcc-pe14`) even though PE is the target, not the compiler.  The
+(`gcc-pe`, `gcc-pe14`) although PE is the target, not the compiler.  The
 image tag next to a profile already used a clean `<family>:<version>-<target>`
 form, so a project's `profile = "msvc6"` and its image `rebrew/msvc:6.0-win32`
 disagreed on how to spell the same thing, and `msvc7` (the 7.1 compiler carried

@@ -1,7 +1,6 @@
 # Turbo C / Turbo C++: codegen patterns
 
-Turbo C 2.0 (1988) and Turbo C++ 3.1 (1992): 16-bit DOS compilers
-(`TCC.EXE` under DOSBox); the classic DOS-game compilers.
+Turbo C 2.0 (1988) and Turbo C++ 3.1 (1992): classic 16-bit DOS game compilers (`TCC.EXE` under DOSBox).
 
 **Profiles:** `borland-3.1` (3.1), `borland-2.0` (2.0); images
 `rebrew/borland:{3.1,2.0}-win16` (tcc wrapper).

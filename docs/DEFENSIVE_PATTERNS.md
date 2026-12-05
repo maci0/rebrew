@@ -1,7 +1,6 @@
 # Defensive patterns
 
-Bug classes that bit this repo, each stated as the rule that prevents a
-recurrence. Adapted from the DeepSeek Harness `defensive-patterns.md`. Read before writing
+Rules for preventing regressions in this repo. Adapted from the DeepSeek Harness `defensive-patterns.md`. Read before writing
 lifecycle, subprocess, container-staging, or cache-key code.
 
 ## Symlinks do not survive the container mount

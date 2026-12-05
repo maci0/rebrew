@@ -62,20 +62,15 @@ class DosboxError(RebrewError, RuntimeError):
 #: One atexit hook sweeps the list — registering ``rmtree`` per call would
 #: accumulate one callback (and leave every dir live) until process exit.
 _SANDBOXES: list[Path] = []
-#: Reuse one live sandbox per *(prefix, thread)* so a long-lived process that
-#: compiles many 16-bit TUs sequentially does not accumulate one dir + staged
-#: tree per call until atexit, while parallel workers (verify -j N / GA) each
-#: get an isolated tree — sharing one sandbox across threads raced on
-#: ``.OBJ``/``.EXE`` names and silently mixed compile outputs.
-#: The per-thread half of the key is a token from :data:`_SANDBOX_TOKENS`, not
-#: ``threading.get_ident()``: CPython recycles an ident once its thread dies, so
-#: a new worker inheriting a retired id also inherited its staged tree — the
-#: exact cross-run output mixing the per-thread key exists to prevent.  Tokens
-#: are never reused, so dead workers (a new ThreadPoolExecutor each
-#: ``verify --watch`` pass) are reaped instead of leaving one orphaned dir per
-#: retired thread until process exit.
-#: Guarded by :data:`_SANDBOX_LOCK`: unlocked check-then-create orphaned dirs
-#: and raced list/dict mutations.
+#: Reuse one sandbox per *(prefix, thread)*. Sequential 16-bit TU compiles no longer accumulate
+#: staged trees until atexit. Parallel verify -j N / GA workers need isolated trees: shared
+#: ``.OBJ``/``.EXE`` names silently mixed outputs.
+#:
+#: Use never-reused :data:`_SANDBOX_TOKENS` instead of ``threading.get_ident()``: CPython
+#: recycles dead thread IDs, giving new workers stale trees. Reap retired workers, including
+#: each ``verify --watch`` pass's ThreadPoolExecutor, to avoid one leaked dir per thread until
+#: exit. :data:`_SANDBOX_LOCK` guards check-and-create and list/dict mutation against races and
+#: orphaned dirs.
 _SANDBOX_BY_PREFIX: dict[tuple[str, int], Path] = {}
 _SANDBOX_TOKENS = threading.local()
 _SANDBOX_TOKEN_SEQ = itertools.count(1)

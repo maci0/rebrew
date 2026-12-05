@@ -15,11 +15,12 @@ Build-system integration, CMake toolchain/file generation, linker order/sweep/po
 | `layout_map.py` / `layout_meta.py` / `gen_layout.py` | PE layout metadata, text maps, and layout generator |
 | `gen_stubs.py` / `gen_link_stubs.py` | Extern/link stub generators |
 | `postlink.py` | Post-link binary patching and verification |
-| `residue.py` | Build residue inspection |
+| `residue.py` | Input and postlink measurements, fixer effects, and stage-aware baselines |
 | `splat_config.py` | Splat YAML config import |
 
-Externals (the only packages this one may import): `binary.gate`, `c_syntax.parser`, `catalog.loaders`, `catalog.registry`, `cli`, `compiler`, `compiler.cache`, `compiler.compile`, `compiler.delphi16`, `compiler.overrides`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.unshare`, `config`, `cu_map`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.pe_headers`, `formats.pe_image`, `library.identify`, `lint_cflags`, `metadata.anchors`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `metadata.locking`, `metadata.storage`, `naming`, `skeleton`, `source.c_rename`, `source.discovery`, `source.selection`, `symbol_addrs`, `toolchain_detect`, `utils`, `verify.cache`, `verify.hash`, `workspace`, `data.ownership`, `formats.coff`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `binary.gate`, `c_syntax.parser`, `catalog.loaders`, `catalog.registry`, `cli`, `compiler`, `compiler.cache`, `compiler.compile`, `compiler.delphi16`, `compiler.overrides`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.unshare`, `config`, `cu_map`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.pe_headers`, `formats.pe_image`, `library.identify`, `lint_cflags`, `metadata.anchors`, `metadata.bindings`, `metadata.coordinated`, `metadata.data`, `metadata.functions`, `metadata.locking`, `metadata.storage`, `naming`, `skeleton`, `source.c_rename`, `source.discovery`, `source.selection`, `symbol_addrs`, `toolchain_detect`, `utils`, `verify.cache`, `verify.hash`, `workspace`, `data.ownership`, `formats.coff`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 
+- Protect configured `raw_link` destinations. Compare complete files for whole-file equality. Record the measurement stage in residue baselines.
 - Build generators and link-order/postlink helpers stay cycle-free and respect `PACKAGE_EXTERNALS`.

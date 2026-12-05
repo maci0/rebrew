@@ -2,7 +2,7 @@
 # Install: uv run --frozen pre-commit install
 # Run all: uv run --frozen pre-commit run --all-files
 
-# `default_install_hook_types` is what makes plain `pre-commit install`
+# `default_install_hook_types` makes plain `pre-commit install`
 # (`make setup`) install the pre-push hook. Without this key only the
 # pre-commit type is installed, and the pytest and idempotency hooks below never run.
 default_install_hook_types: [pre-commit, pre-push]
@@ -91,7 +91,7 @@ repos:
       # Dashboard interaction tests are the repo's only JS; biome is the
       # de-facto linter/formatter for that tree. Same skip-if-absent shape
       # as shellcheck/yamllint: CI's pre-commit job installs biome, and
-      # `make check` warns locally when it is missing (warn-biome).
+      # `make check` warns locally when missing (warn-biome).
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: bash -c 'command -v biome >/dev/null 2>&1 || exit 0; exec biome check "$@"' --

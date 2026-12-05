@@ -862,8 +862,8 @@ def load_layout(
     sizes: dict[int, int] = {}
     from rebrew.metadata.functions import load_metadata
 
-    # One store read for the whole walk: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per source.
+    # Read the store once per walk. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per source.
     metadata_dir = cfg.metadata_dir
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     target = target_module(cfg)

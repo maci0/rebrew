@@ -17,7 +17,7 @@ declib BinSync state I/O: the artifact layer a `rebrew binsync` push/pull moves 
 | `git.py` | Sandboxed git invocations against that envelope |
 | `cli.py` | `rebrew binsync` umbrella: `push` / `pull` / `summary` (defined here) plus `init` / `diff` / `overlay` mounted as subcommands |
 
-Externals (the only packages this one may import): `c_syntax.parser`, `c_syntax.struct_parser`, `c_syntax.types`, `catalog`, `cli`, `config`, `cross_import`, `data.scan`, `formats.binary_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.names`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.struct_parser`, `c_syntax.types`, `catalog`, `cli`, `config`, `cross_import`, `data.scan`, `formats.binary_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.names`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

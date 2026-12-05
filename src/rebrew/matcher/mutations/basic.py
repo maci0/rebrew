@@ -234,7 +234,7 @@ def mut_return_to_goto(s: str, rng: random.Random) -> str | None:
 
     # Anchor the label to a FALSE-returning statement AFTER the goto.  A
     # raw-text regex can match inside string literals/comments (leaving the
-    # goto referencing a label that does not exist — compile error) or land
+    # goto referencing a missing label (compile error)) or land
     # before an arbitrary later `return 1;` (wrong value on the error path).
     label_pos = None
     tree2 = parse_c_ast(result)
@@ -323,7 +323,7 @@ def mut_add_cast(s: str, rng: random.Random) -> str | None:
         ident_node = captures["expr"]
         ident = b_source[ident_node.start_byte : ident_node.end_byte]
 
-        # Don't cast type keywords. Even though tree-sitter distinguishes
+        # Don't cast type keywords. Although tree-sitter distinguishes
         # identifiers from keywords, it's safer to have a small blocklist.
         if ident in (
             b"BOOL",

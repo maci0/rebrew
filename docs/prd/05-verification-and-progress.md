@@ -4,8 +4,8 @@
 - **Date**: 2026-05 (updated 2026-09)
 - **Owner**: rebrew team
 
-**Feature name:** Verification, Progress Reporting & Caching
-**One-line value:** Give the project a single source of truth for "what
+**Feature:** Verification, Progress Reporting & Caching
+**Value:** Give the project a single source of truth for "what
 percentage of bytes match today" with caching so it's cheap to ask, and
 guard against regressions when changes ship.
 
@@ -147,7 +147,7 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 
 ### `rebrew build round-trip`
 
-- Attempt to compile and splice functions marked EXACT or RELOC into a copy
+- Try to compile and splice functions marked EXACT or RELOC into a copy
   of the original PE or ELF image. Functions not successfully spliced
   leave the original bytes in place.
 - Apply supported relocations from the compiled object. An unresolved catalog symbol
@@ -202,7 +202,7 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 ### Story 5: End-to-end reassembly check before shipping
 
 1. CI bot runs `rebrew build round-trip --json` after `rebrew verify` passes.
-2. The round-trip attempts to splice each eligible byte match, then compares
+2. The round-trip tries to splice each eligible byte match, then compares
    the full binary hash. CI can require `--strict-catalog` and inspect splice
    counts to see how much of the image was rebuilt.
 3. A compilation or splice mismatch fails the job even when the original bytes

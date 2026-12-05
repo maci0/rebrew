@@ -1,9 +1,8 @@
 # Cordis composition in Rebrew
 
-Read this when writing a component, extending CLI composition, or maintaining
-plugin lifetimes. The [tutorial](CORDIS_TUTORIAL.md) runs a complete component
-through activation, dependency withdrawal, replacement, and disposal. This
-page owns the concepts, API contracts, and recipes; [ADR 014](adr/014-component-composition.md)
+Use these concepts, contracts, and recipes to write components, extend CLI
+composition, or manage plugin lifetimes. The [tutorial](CORDIS_TUTORIAL.md) covers
+activation, dependency withdrawal, replacement, and disposal. [ADR 014](adr/014-component-composition.md)
 records why the CLI uses this design.
 
 Rebrew implements a synchronous Python composition runtime in

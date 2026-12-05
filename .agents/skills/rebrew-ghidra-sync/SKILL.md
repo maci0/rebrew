@@ -13,7 +13,7 @@ license: MIT
 
 # Rebrew Ghidra Sync
 
-Synchronize names, types, and dedicated Rebrew metadata with Ghidra.
+Sync names, types, and dedicated Rebrew metadata with Ghidra.
 **Field-level sync is BinSync-primary**: rebrew exports and imports the shared
 BinSync state dir; the BinSync Ghidra plugin (or a collaborator's tool) relays
 the state to and from Ghidra. Function creation and bookmarks follow

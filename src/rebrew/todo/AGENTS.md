@@ -11,7 +11,7 @@ Prioritized action dashboard (`rebrew todo`): synthesizes verify cache verdicts,
 | `collectors.py` | Per-lane action collectors (`collect_setup_steps`, `collect_active_functions`, `collect_new_functions`, data/prover/postlink/binding collectors) and `collect_all` |
 | `render.py` | Terminal rendering helpers (`CATEGORY_COLORS`, `render_matched_headline`, `render_stats_header`, `render_todo_panel`) |
 
-Externals (the only packages this one may import): `c_syntax.parser`, `catalog`, `cli`, `compiler.compile`, `config`, `data.layout`, `formats.binary_loader`, `library.identify`, `library.match`, `matching.prove`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status`, `status_style`, `utils`, `verify.cache`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `catalog`, `cli`, `compiler.compile`, `config`, `data.layout`, `formats.binary_loader`, `library.identify`, `library.match`, `matching.prove`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status`, `status_style`, `utils`, `verify.cache`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

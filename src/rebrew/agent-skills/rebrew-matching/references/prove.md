@@ -1,6 +1,6 @@
 # Prove (symbolic equivalence): details
 
-Use when structural diffs block EXACT/RELOC. Single-function mode accepts
+Use for structural diffs blocking EXACT/RELOC. Single-function mode accepts
 NEAR_MATCHING/SIZE_MISMATCH or a STUB with nonempty BLOCKER or nonzero
 BLOCKER_DELTA. Classify first, then prove.
 

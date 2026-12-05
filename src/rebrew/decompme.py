@@ -436,7 +436,7 @@ def upload_scratch(
     a retry sequence from virtual time instead of waiting it out.  Left unset
     it reads :func:`time.sleep` per attempt, so a patched clock is honoured.
     """
-    import httpx  # deferred: ~46 ms of startup for non-decomp.me commands
+    import httpx  # Defer to save ~46 ms on non-decomp.me startup.
 
     if retries < 0:
         raise DecompmeError(f"retries must be >= 0, got {retries}", kind="validation")

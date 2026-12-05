@@ -675,7 +675,7 @@ def _detect_toolchain_core(
     # The pack replaces c2.dll and rewrites every x87 compare; the two idiom
     # sets are disjoint across all nine registered VC6 generators and all nine
     # flag sets probed, so this narrows a VC6 target to one generator family
-    # even though the cl.exe version is identical (12.00.8804).
+    # although the cl.exe version is identical (12.00.8804).
     if info.family == "msvc":
         codegen = x87_codegen_family(signals)
         if codegen != "unknown":

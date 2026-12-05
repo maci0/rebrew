@@ -431,7 +431,9 @@ def _change(
         replacement_lines = {
             line for candidate, line in find_c_function_definitions(text) if candidate == name
         }
-        if len(replacement_lines) > 1 and "#" in text:
+        if "#" in text and (
+            len(replacement_lines) != 1 or not has_unique_source_definition(text, name)
+        ):
             from rebrew.compiler.compile import preprocess_source
             from rebrew.compiler.overrides import resolve_compile_overrides
 

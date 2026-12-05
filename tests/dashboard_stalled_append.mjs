@@ -56,10 +56,8 @@ await start();
 
 const el = (id) => document.getElementById(id);
 
-// A page that fails to append leaves the rows already loaded on screen, so the
-// count stays with them: a table of results with no idea how many of the match
-// it is showing is the worse state. The hint names Show more, so Show more
-// stays too, ready to fetch the page the failure swallowed.
+// After append fails, keep loaded rows and their count visible. Keep Show more available to
+// retry the missing page, as the hint instructs.
 assert.match(el("results-hint").textContent, /Showing 1 of 1200 functions/);
 failNext = true;
 await el("show-more").onclick();

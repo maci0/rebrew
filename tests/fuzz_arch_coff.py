@@ -57,7 +57,7 @@ def TestOneInput(data: bytes) -> None:
             if name:
                 assert name in names or name.encode("utf-8", "replace")
 
-    # Archive surface via a temp file (parse_archive takes a path).
+    # Stage the archive: parse_archive requires a path.
     fd, name = tempfile.mkstemp(suffix=".lib")
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -72,7 +72,7 @@ def TestOneInput(data: bytes) -> None:
             assert isinstance(mname, str) and mname
             assert isinstance(body, bytes)
             assert body in data or body == b""
-            # Round-trip across the boundary: same bytes, same names.
+            # Round-trip must preserve bytes and names.
             direct = _coff_symbol_names(body)
             assert isinstance(direct, list)
             via = load_coff(body)

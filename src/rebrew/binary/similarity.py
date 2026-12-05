@@ -80,7 +80,7 @@ def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     are clamped to zero, matching :func:`rebrew.compare.similar._ratio`: unclamped,
     -5/10 is -0.5 and -2/-10 is 5.0, pushing the 0-100 score out of range.
     """
-    import numpy as np  # deferred: ~60 ms of startup for non-similarity commands
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     a = np.maximum(a, 0)
     b = np.maximum(b, 0)
@@ -101,7 +101,7 @@ def score_matrix(sigs_a: list[dict[str, Any]], sigs_b: list[dict[str, Any]]) -> 
     one shared mnemonic vocabulary, normalised histogram rows, and a single
     matrix product for all cosine pairs.
     """
-    import numpy as np  # deferred: ~60 ms of startup for non-similarity commands
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     if not sigs_a or not sigs_b:
         return np.zeros((len(sigs_a), len(sigs_b)), dtype=float)
@@ -156,7 +156,7 @@ def _count_agreement(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     computed once per pair and gathered.  Small matrices and mostly-distinct
     counts take the direct form, where the lookup would cost more than it saves.
     """
-    import numpy as np  # deferred: ~60 ms of startup for non-similarity commands
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     if a.size * b.size >= _COUNT_TABLE_MIN_CELLS:
         ua, ia = np.unique(a, return_inverse=True)
@@ -181,7 +181,7 @@ def aggregate_similarity(
     ``mean``/``median``, threshold buckets with byte shares, and the
     *low_count* lowest-scoring A functions with their B match).
     """
-    import numpy as np  # deferred: ~60 ms of startup for non-similarity commands
+    import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
     sig_a: list[dict[str, Any]] = []
     meta_a: list[tuple[int, int, str]] = []  # (va, size, name)
@@ -300,7 +300,7 @@ def _load_side(
             if image is None:
                 image = load_binary(binary)
             code = extract_bytes_at_va(image, va, size, trim_padding=False)
-        except Exception as exc:  # one bad function must not kill the report
+        except Exception as exc:  # continue the report on function failure
             skipped.append(va)
             log.debug("skipped function at %#x: %s", va, exc)
             continue

@@ -4,10 +4,10 @@
 - **Date**: 2026-05 (updated 2026-09)
 - **Owner**: rebrew team
 
-**Feature name:** Project Onboarding
-**One-line value:** Make standing up a new Rebrew project a single command, with safe
+**Feature:** Project Onboarding
+**Value:** Make standing up a new Rebrew project a single command, with safe
 defaults for compiler, layout, and target binary, and provide diagnostics that prove
-the toolchain works before the user attempts to match a single function.
+the toolchain works before the user tries to match a single function.
 
 ## Problem It Solves
 
@@ -78,7 +78,7 @@ commands that round-trip TOML.
   Only a plugin/overlay toolchain registered without an `image` may exec a
   vendored host binary. The legacy `--install-wibo` host runner is
   ignored for image-backed profiles.
-- Doctor does not attempt to **fix** problems. It diagnoses and exits non-zero;
+- Doctor does not try to **fix** problems. It diagnoses and exits non-zero;
   fixes use the appropriate command, such as `rebrew cfg set`.
   `rebrew toolchain install-wibo` separately downloads an
   optional host runner; it does not change Docker-backed runner settings.

@@ -7,7 +7,7 @@
 
 Both dashboards consumed generated coverage TOMLs while notes and blockers already
 came from canonical metadata. Projects carried `db_dir` despite having no database.
-Normal viewing required a second generation step and could display stale state.
+Normal viewing required regeneration and could show stale state.
 Historical transitions lived only in exports and could not simply be discarded.
 
 ## Decision

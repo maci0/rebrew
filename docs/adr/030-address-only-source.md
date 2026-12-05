@@ -9,8 +9,7 @@
 
 ## Context
 
-Inline identity blocks and partial metadata migration create two authorities for
-source state. Keeping naked-reconstruction flags, structure hints and support
+Inline identity blocks and partial metadata migration duplicate authority over source state. Keeping naked-reconstruction flags, structure hints and support
 purposes in source perpetuates that ambiguity. The workbench already has locked
 stores for identity, provenance and comparison evidence.
 

@@ -1,8 +1,7 @@
 # Requests for comments (RFC)
 
-Technical proposals for decisions not yet made. An accepted RFC becomes an
-[ADR](../adr/README.md); the RFC then links to it and stays as the record of
-the proposal.
+RFCs propose technical decisions. On acceptance, record the decision in an
+[ADR](../adr/README.md) and retain the RFC with a link to it.
 
 ## Convention
 

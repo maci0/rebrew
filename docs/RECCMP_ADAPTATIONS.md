@@ -1,11 +1,9 @@
 # Reccmp Adaptations
 
 Rebrew reimplements reccmp's toolset natively (see [ECOSYSTEM.md](ECOSYSTEM.md)).
-Beyond the tool equivalents, four adaptations from the reccmp source are
-**carried in the tree** (MIT License, © reccmp contributors; attribution
-kept beside each): three modules plus the jump-swap check inside
-`near_analysis`. They close capability gaps where rebrew had no equivalent,
-without adding a reccmp dependency.
+Four source adaptations fill gaps without a reccmp dependency: three modules and
+the jump-swap check in `near_analysis`. Each carries its attribution
+(MIT License, © reccmp contributors).
 
 | Module | Adapted from | What it adds |
 |---|---|---|

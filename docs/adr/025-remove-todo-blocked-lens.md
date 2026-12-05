@@ -7,7 +7,7 @@
 
 ADR-019 added `rebrew todo -c blocked`, and `rebrew status` reported
 "N blocked" (JSON `unresolved_blockers`): unmatched functions with BLOCKER
-text.  In use, the word says nothing: every unmatched function is blocked
+text.  The label was ambiguous: every unmatched function is blocked
 until someone unblocks it, and one with no BLOCKER note (a 5-byte near-miss
 nobody has written up) is not less stuck than one with a note.  The lens was
 also not a category: `-c blocked` sat beside the categories the table's `Cat`

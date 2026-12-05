@@ -1948,7 +1948,7 @@ class TestPromoteToShared:
         assert not (tmp_path / "src" / "SRC" / "f1.c").exists()
 
         # Recreate the state left by a crash between the move and metadata
-        # publication. The retry must repair it even though the shared file
+        # publication. The retry must repair it although the shared file
         # already exists and the import itself is mocked as successful.
         from rebrew.metadata.functions import get_entry, identity_file, record_function_identity
 

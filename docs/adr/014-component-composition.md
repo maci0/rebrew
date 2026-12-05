@@ -8,9 +8,8 @@
 
 ## Context
 
-The umbrella CLI concentrated four concerns in `main.py`: the Typer app
-object, a help-panel table keyed by command name, the list of command
-registrations, and third-party plugin discovery.  Built-in commands took a
+The umbrella CLI's `main.py` held the Typer app, a help-panel table keyed by
+command name, command registrations, and third-party plugin discovery.  Built-in commands took a
 path distinct from plugins, and the panel table was a second name-keyed
 structure that had to be kept in sync with the command list by hand.
 

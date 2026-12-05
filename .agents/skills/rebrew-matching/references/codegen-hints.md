@@ -1,6 +1,6 @@
 # MSVC6 codegen hints
 
-Load this only when picking flags by hand or deciding a blocker is cheaper than more GA.
+Use only for manual flag selection or to weigh a blocker against further GA.
 
 ## Read the codegen before sweeping
 
@@ -52,3 +52,15 @@ For each: write the STUB `.c` (SIZE from the function list) and
 | Relocation-normalized byte differences | 500.0 | After masking relocatable fields |
 | Mnemonic differences | 200.0 | Via capstone disassembly |
 | Prologue bonus | -100.0 | If first 20 bytes match |
+
+## Declaration-only changes in historical MSVC
+
+In the [MSVC 4.2 control](https://github.com/isledecomp/reprobit/tree/c54b7a48/examples/grind),
+one of four declaration shapes reproduced the 137-byte reference body on a
+fresh compile. Similar trials left Notepad's `GetPrinterDC` (MSVC 5.0) and
+The Guild's `gm_GetEntityTableEntry` (MSVC 6.0 SP5 Processor Pack) unchanged
+but altered 12 other functions in the Guild translation unit.
+
+Compile the baseline twice. Try declarations in scratch with the same compiler
+and flags. Recompile a winner from scratch and check sibling bodies and
+relocations before adopting it.

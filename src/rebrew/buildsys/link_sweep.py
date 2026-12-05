@@ -234,7 +234,7 @@ def main(
                     timeout=300,
                 )
             except subprocess.TimeoutExpired:
-                # One hung link must not kill the sweep — record it and move on.
+                # Record hung links and continue the sweep.
                 results.append(
                     {
                         "candidate": cand.name,

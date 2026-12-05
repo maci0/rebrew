@@ -13,8 +13,7 @@ license: MIT
 
 # Rebrew Matching
 
-Deep dive into diff analysis and the GA engine.
-For the overall reversing workflow, see the `rebrew-workflow` skill.
+Analyze diffs and run the GA. For the full reversing loop, see `rebrew-workflow`.
 
 ## When NOT to use this skill
 
@@ -170,7 +169,8 @@ rebrew match qualifiers src/<target>/<file>.c --dry-run --json
 ```
 
 `match qualifiers --dry-run` lists candidate declarations without compiling.
-Run without `--dry-run` to score candidates and keep improvements.
+Recompile a winning declaration change and check the other functions in the
+translation unit before adopting it.
 
 `rebrew match climb` swaps adjacent statements. `rebrew match qualifiers` tries
 every qualifier set on one function and keeps winners. Batch flag/GA details:

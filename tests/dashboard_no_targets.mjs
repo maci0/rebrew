@@ -78,8 +78,7 @@ for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-// Keep Reload visible when the empty state appears, so the reader can
-// try again after fixing the coverage inputs.
+// Keep Reload visible in the empty state so readers can retry after fixing coverage inputs.
 assert.equal(elements.get("no-targets").hidden, false);
 assert.equal(
 	elements.get("reload").hidden,

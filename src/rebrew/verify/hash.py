@@ -606,17 +606,13 @@ def _header_entries(src_dir: Path) -> list[_HeaderEntry]:
     return entries
 
 
-#: Retained source bodies, keyed by (resolved path, mtime_ns, size, inode,
-#: ctime_ns), in LRU order.  The value is ``(bytes, sha256)``: one read serves
-#: the digest and the header-dependency fingerprint, and the digest is memoized
-#: beside the bytes it was taken from instead of in a second cache keyed on
-#: those same bytes — such a key pins a file body for as long as its digest
-#: entry lives, so the bodies outlive their own read cache and every revision
-#: of every source a watch session touched stays resident.
-#: The bound is on retained bytes, not entries: an edit re-keys (see below),
-#: so ``verify --watch`` adds a fresh body per save and an entry count would
-#: let the total grow with the length of the session.
-#: Guarded: ``verify -j N`` fingerprints entries from worker threads.
+#: LRU source bodies keyed by (resolved path, mtime_ns, size, inode, ctime_ns). Store ``(bytes,
+#: sha256)`` together: one read serves the digest and header-dependency fingerprint. A separate
+#: digest cache keyed by bytes pins those bodies beyond read-cache eviction, retaining every
+#: revision touched during a watch session.
+#:
+#: Cap bytes. Each save re-keys (below), so under ``verify --watch`` a count limit alone cannot
+#: bound retained memory by size. Lock access for concurrent ``verify -j N`` fingerprinting.
 _SOURCE_MEMO_MAX_BYTES = 64 * BYTES_PER_MIB
 _SOURCE_MEMO: OrderedDict[tuple[str, int, int, int, int], tuple[bytes, str]] = OrderedDict()
 _SOURCE_MEMO_BYTES = 0
@@ -665,8 +661,7 @@ def _source_body(
             return _SOURCE_MEMO[key]
         _SOURCE_MEMO[key] = (data, digest)
         _SOURCE_MEMO_BYTES += len(data)
-        # Keep at least the newest entry: a source larger than the budget
-        # would otherwise be evicted the moment it is stored.
+        # Keep the newest entry even if its source alone exceeds the budget.
         while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
             _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
             _SOURCE_MEMO_BYTES -= len(evicted)

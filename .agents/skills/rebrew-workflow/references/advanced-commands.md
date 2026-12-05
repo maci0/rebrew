@@ -1,7 +1,7 @@
 # Advanced / linkage commands
 
-Manual inspection and linkage tools outside the main reverse loop. Run
-`rebrew <cmd> --help` for options; structured output uses `--json`.
+Manual inspection and linkage outside the main reversing loop. Use
+`rebrew <cmd> --help` for options and `--json` for structured output.
 
 | Command | Purpose |
 |---------|---------|
@@ -41,7 +41,7 @@ Manual inspection and linkage tools outside the main reverse loop. Run
 | `rebrew diagnose drift` | Localize where compiled bytes drift from reference, from branch targets. |
 | `rebrew binary switches` | Decode jump-table switch dispatches in a function (case → handler map). |
 | `rebrew match solutions` | Query the GA solutions database (`.rebrew/ga_runs.jsonl` wins + run history). |
-| `rebrew build residue` | Measure linked byte-identity residue after postlink fixers. |
+| `rebrew build residue` | Compare input and postlink image bytes with the reference. |
 | `rebrew binary xrefs` | Show cross-references (callers/callees) to/from a target address. |
 | `rebrew cache` | Manage the compile result cache (`rebrew cache stats` to inspect; `rebrew cache clear` refuses a non-terminal stdin, `--force` skips the prompt, and a piped answer does not approve). |
 | `rebrew binary imports list` | List import-table symbols (PE IAT/ELF/NE) and detect import stubs. |

@@ -35,8 +35,7 @@ globalThis.fetch = async (path) => {
 	return { ok: true, json: async () => body };
 };
 
-// A real <select> takes the first option's value when its markup is assigned;
-// the stub does not, so seed it the way the browser would.
+// Seed the stub with the first option, as browsers do on markup assignment.
 document.getElementById("target").value = "a.exe";
 
 const { start } = await loadApp(["start"]);
@@ -50,8 +49,7 @@ assert.equal(
 	"the title names the target",
 );
 
-// A target switch must not leave the previous target's rows under the loading
-// veil, which is translucent.
+// Clear the previous target’s rows on switch: the loading veil is translucent.
 const target = el("target");
 target.value = "b.exe";
 void target.onchange();

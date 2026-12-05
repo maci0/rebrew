@@ -113,7 +113,7 @@ size = 42
 
 ## EXACT
 
-Byte-for-byte identical. Every single byte in the compiled `.obj` matches the target
+Byte-for-byte identical. Every byte in the compiled `.obj` matches the target
 bytes extracted from the target binary.
 
 ```
@@ -127,14 +127,11 @@ linker-dependent). Common for leaf functions with no calls or global refs.
 
 ### Linked EXACT
 
-A RELOC function also earns EXACT when its bytes in the raw link equal the
-reference bytes with no masking: the linker resolved every relocation to the
-reference value. `rebrew verify --text --raw-link` records it when the built
-image places the function at its reference VA. The linked bytes are identical,
-so it is a byte match like any other EXACT. The `verification` table carries
-`linked_image` and `linked_image_hash`; a later object compare of RELOC keeps
-EXACT only while the compile inputs and the image hash are unchanged. See
-[linked EXACT](CLI.md#rebrew-verify).
+A RELOC function earns EXACT when the raw link places its unmasked reference
+bytes at the reference VA. Use `rebrew verify --text --raw-link` on the raw image.
+Verification records `linked_image` and `linked_image_hash`. A later object
+RELOC retains EXACT while the compile inputs and image hash match.
+See [verification](CLI.md#rebrew-verify) and [postlink output](POSTLINK.md#integration).
 
 ```toml
 ["SERVER.0x10008880"]

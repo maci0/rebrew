@@ -1,6 +1,6 @@
 # MSVC 7.0: codegen patterns
 
-MSVC 7.0 (VS .NET 2002, CL 13.00.9466).  The first compiler to emit
+MSVC 7.0 (VS .NET 2002, CL 13.00.9466).  First compiler to emit
 **`lea esp,[esp]` loop-alignment nops inside function bodies**. Unsigned
 reciprocal division shifts `edx` before moving the result to `eax`.
 

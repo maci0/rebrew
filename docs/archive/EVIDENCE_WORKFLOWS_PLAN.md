@@ -1,6 +1,6 @@
 # Evidence and project workflow implementation plan
 
-> Archived implementation plan: every item is checked. [CLI.md](../CLI.md)
+> Completed implementation plan. [CLI.md](../CLI.md)
 > documents the shipped commands.
 
 Scope: close the remaining evidenced Guild workflow gaps without weakening byte

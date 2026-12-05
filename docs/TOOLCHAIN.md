@@ -440,7 +440,7 @@ semantic decomp and blocker the byte delta rather than forcing a pass.
 (`rebrew/gcc:16.2.0-linux-x64`, `rebrew/gcc:14.2.0-linux-x64`,
 `rebrew/gcc:12.3.0-linux-x64`, `rebrew/clang:23.1.4-linux-x64`,
 `rebrew/clang:18.1.8-linux-x64`, `rebrew/clang:16.0.4-linux-x64`). Select the
-version that matches the reference compiler. The GNU images build
+version matching the reference compiler. The GNU images build
 GCC from the release tarball; the Clang images extract LLVM's prebuilt
 release.  All six carry a minimal posix flag-sweep axis set
 (`rebrew.flag_data.GCC_FLAGS`), so `rebrew match flags SOURCE` emits flags
@@ -1103,7 +1103,7 @@ Notes:
 - **SP1/SP2/SP4 profiles**: SP1/SP2/SP3 changed no compiler binaries and no
   include headers (verified from the official SP2 disc payload); the delta
   is CRT/MFC sources+libs and the runtime DLLs.  `msvc-6.0-sp1` and
-  `msvc-6.0-sp2` therefore share msvc-6.0's byte-identical smoke object; the
+  `msvc-6.0-sp2` thus share msvc-6.0's byte-identical smoke object; the
   `msvc-6.0-sp1` tree is a reconstruction (RTM + the SP1-fixed files from the
   cumulative SP2 payload) because the standalone SP1 payload
   (`VSE600SP1.EXE`) is not preserved in any public archive: see the repo

@@ -5,9 +5,7 @@
 
 ## Context
 
-ADR 026 retained four CMake/objdiff executables beside `rebrew`. Both callers
-can supply subcommand arguments, so these executables and their PATH links
-are unnecessary.
+ADR 026 retained four CMake/objdiff executables beside `rebrew`. Both callers accept subcommands, making these executables and PATH links redundant.
 
 ## Decision
 

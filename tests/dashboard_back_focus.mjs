@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 
 import { installDom, loadApp, stubElement } from "./dashboard_dom.mjs";
 
-// Start with focus on <body> to model the browser's fallback when a focused
-// control is removed.
+// Browsers focus <body> when the focused control is removed.
 const body = { id: "body" };
 const elements = installDom(
 	(id) => stubElement(id, { hidden: id !== "main" }),
@@ -37,7 +36,7 @@ globalThis.fetch = async (path) => {
 };
 
 await loadApp([]);
-// The client boots itself at the end of the module; wait for that run.
+// Wait for the client to boot at module end.
 for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }

@@ -26,10 +26,9 @@ from rebrew.flags import Flags as Flags
 from rebrew.flags import FlagSet as FlagSet
 
 if TYPE_CHECKING:
-    # Mirrors _LAZY_EXPORTS so a consumer type-checking
-    # ``from rebrew.matcher import build_candidate`` sees the real signature
-    # instead of ``Any`` from __getattr__.  tests/test_sdk_surface.py fails
-    # when the two lists drift.  Nothing here runs at import time.
+    # Mirror _LAZY_EXPORTS so type-checking ``from rebrew.matcher import build_candidate`` sees
+    # the real signature instead of __getattr__’s ``Any``. tests/test_sdk_surface.py guards
+    # drift. No import-time execution.
     from .ast_engine import (
         parse_c_ast as parse_c_ast,
     )

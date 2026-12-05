@@ -234,7 +234,7 @@ def test_hostile_reply_never_escapes_as_an_untyped_error(body: dict[str, Any]) -
         return
     assert isinstance(res, RecompileResult)
     if res.ok:
-        # An ok verdict is only ever reached by actually downloading bytes.
+        # An ok verdict is only reached by actually downloading bytes.
         assert client.calls.count("get") == 1
         assert res.obj_bytes == _ARTIFACT
         assert res.compiler_version is None or isinstance(res.compiler_version, str)

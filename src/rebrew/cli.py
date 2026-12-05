@@ -693,7 +693,7 @@ def _binding_conflict_message(module: str, va: int) -> str:
 
 
 #: The ``error_exit`` kind of a compile the toolchain ran and rejected: the
-#: source does not build, as opposed to a toolchain that could not run.
+#: source does not build, rather than a toolchain that could not run.
 TOOLCHAIN_REJECTED_KIND = "toolchain_rejected"
 
 #: The ``error_exit`` kind of a compile refused unsent because its compiler is not

@@ -124,7 +124,7 @@ def angr_available() -> bool:
     try:
         return importlib.util.find_spec("angr") is not None
     except ImportError, ValueError:
-        # find_spec can also raise when the spec machinery is unusable.
+        # Broken spec machinery can also make find_spec raise.
         return False
 
 
@@ -925,34 +925,20 @@ def prove_equivalence(
     stub_offset_base = len(iat_stub_map_orig)  # reloc stubs start here
     stub_hooks: list[int] = list(iat_stub_map_orig.values())
 
-    # For COFF IMAGE_REL_I386_REL32 relocations, the 4 bytes at each reloc
-    # offset are a near-call REL32 displacement.  When angr executes the raw
-    # (unrelocated) blob, those displacements resolve to arbitrary addresses
-    # that may fall inside the blob or outside — causing path explosion.
+    # Each COFF IMAGE_REL_I386_REL32 relocation holds a 4-byte near-call displacement. In a raw
+    # blob, angr may follow it anywhere inside or outside the blob, causing path explosion.
+    # Patch compiled displacements at their authoritative COFF offsets to unique harmless stubs
+    # (STUB_BASE + i*4). Hook each stub as ReturnUnconstrained in both projects to prove
+    # structural near-matches despite relocation-only differences.
     #
-    # Fix: patch each displacement so calls resolve to a unique stub address
-    # in a harmless region (STUB_BASE + i*4), then hook those stubs as
-    # ReturnUnconstrained on both projects.  This neutralises relocation-only
-    # differences so structural near-matches can be proven.
+    # Pair the original blob's direct external (E8) calls with compiled relocated calls only
+    # when counts match. Both sides then have the same external calls in execution order. Route
+    # call #k on each side to the same stub so the logical call observes the same return value.
     #
-    # The compiled blob is patched at its own reloc offsets (authoritative
-    # COFF data).  The original blob is patched depending on how closely its
-    # external call sites correspond to the compiled blob's reloc'd calls:
-    #
-    #  * Order-paired: when the original blob's direct external (E8) calls
-    #    are exactly as numerous as the compiled blob's reloc'd calls, every
-    #    external call is present on both sides in the same execution order,
-    #    so pairing call #k of each side to the same stub makes both observe
-    #    the same return value for the same logical call.  Writing the
-    #    compiled offsets into the original blob instead would corrupt its
-    #    instruction stream (a REL32 displacement landing in the middle of a
-    #    push immediate) and produce bogus "EAX differs" counterexamples —
-    #    e.g. m_AllocTracked, where the g_array_ptr==0 fatal path was
-    #    reported as returning the malloc stub value vs 0.
-    #
-    #  * Count mismatch: no sound pairing exists, so the proof is refused as
-    #    INCONCLUSIVE rather than patching the original blob at compiled
-    #    offsets (the historical fallback, which proved corrupted bytes).
+    # On a count mismatch, refuse proof as INCONCLUSIVE. The old fallback wrote compiled offsets
+    # into the original blob and proved corrupted bytes. A REL32 displacement inside a push
+    # immediate produced false "EAX differs" counterexamples: m_AllocTracked's g_array_ptr==0
+    # fatal path appeared to return the malloc stub value versus 0.
     patched_comp = bytearray(compiled_bytes)
     patched_orig = bytearray(original_bytes)
 
@@ -1377,9 +1363,9 @@ def main(
         from rebrew.utils import watch_files
 
         def _retest() -> None:
-            # Re-run the full single-function prove path; --watch must not nest.
-            # Forward every CLI param — an omitted one leaks as a truthy
-            # OptionInfo on direct main() re-entry (see docs/DEVELOPMENT.md).
+            # Re-run the full single-function prove path; --watch must not nest. Forward every
+            # CLI param: direct main() re-entry receives a truthy OptionInfo for each omission
+            # (docs/DEVELOPMENT.md).
             main(
                 source=source,
                 all_sources=all_sources,
@@ -2111,8 +2097,8 @@ def _run_all_batch(
     project_root = getattr(cfg, "root", None)
     from rebrew.metadata.functions import load_metadata
 
-    # One store read for the whole walk: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per source.
+    # Read the store once per walk. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     for src in sources:
         try:

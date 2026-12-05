@@ -67,8 +67,8 @@ const el = (id) => document.getElementById(id);
 const countFunctions = () =>
 	requested.filter((p) => p === "/api/functions").length;
 
-// Enter should fetch once. A separate search-event handler could dispatch
-// a duplicate request after keydown and cancel the first request.
+// Enter must fetch once. A search event after keydown could issue a duplicate and cancel
+// the first request.
 assert.equal(
 	typeof el("q").onsearch,
 	"undefined",
@@ -85,8 +85,8 @@ assert.equal(
 	"Enter in the search box fetches the page once",
 );
 
-// Changing a filter while a search debounce is pending applies immediately.
-// The obsolete debounce must not start a second request for the same filters.
+// Apply filter changes immediately. A pending search debounce must not repeat the request
+// for identical filters.
 const beforeStatus = countFunctions();
 el("q").value = "WinMain";
 el("q").oninput();
@@ -108,9 +108,8 @@ assert.equal(
 	"Show more during a pending search starts the new query at its first page",
 );
 
-// A failed load empties the panel and hides Show more, so the paging hint
-// pointing at that button must go too: it otherwise sends the reader after a
-// control that is gone. The banner carries the reason and the retry.
+// A failed load clears the panel, Show more, and its paging hint. The banner gives the
+// reason and retry.
 functionsFail = true;
 setView("globals");
 await new Promise((resolve) => setImmediate(resolve));
@@ -131,9 +130,8 @@ assert.equal(
 assert.match(el("dashboard-error").textContent, /Retry functions/);
 assert.equal(el("retry-functions").hidden, false, "the retry is offered");
 
-// Sections is unpaged but shares the message path: a failure must clear its
-// hint too, or it keeps claiming rows the panel no longer shows. A loaded
-// view is cached, so the second load is called directly.
+// Unpaged Sections shares this message path. Clear its hint on failure to avoid reporting
+// absent rows. Call the second load directly because loaded views are cached.
 setView("sections");
 await new Promise((resolve) => setImmediate(resolve));
 assert.match(el("sections-hint").textContent, /Showing 1 section/);

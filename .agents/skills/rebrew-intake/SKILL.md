@@ -12,7 +12,7 @@ license: MIT
 
 # Rebrew Intake
 
-Onboard a binary and run the first recon pass (library ID → catalog → triage).
+Onboard a binary, then identify libraries, catalog functions, and triage.
 
 Use `rebrew-init` for scaffolding alone and `rebrew-workflow` for an
 already-onboarded target.
@@ -44,9 +44,9 @@ rebrew build layout --target <name>
 ```
 
 Writes `src/bench/bench.def`, `src/bench/crt_region/crt_imports.c`, and
-`layout/bench/` (`rebrew-layout.toml` + hex dumps). Then
-`rebrew build postlink <built.dll> --layout layout/bench` can converge without the
-original DLL. Keep `layout/` in VCS.
+`layout/bench/` (layout metadata and reference bytes). Commit the layout
+package. To normalize a copy without the original DLL, run
+`rebrew build postlink <built.dll> --layout layout/bench --output <normalized.dll>`.
 
 Identify data provenance alongside library code: a fully linked CRT supplies its
 own storage. Keep game constants in game/subsystem sources and runtime externs in

@@ -65,9 +65,17 @@ from rebrew.buildsys.layout_meta import (
 )
 from rebrew.formats.binary_model import MAX_BINARY_SIZE, BinaryInfo, SectionInfo
 lazy from rebrew.cli import EXIT_ERROR, console, error_exit, json_print
+lazy from rebrew.config import (
+    ConfigError,
+    as_table,
+    normalized_targets,
+    read_project_toml,
+    required_path,
+)
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.pe_headers import find_section, pe_layout, pe_lfanew, sections_at
 lazy from rebrew.utils import atomic_write_bytes
+lazy from rebrew.workspace import walk_up_to_root
 
 # ---------------------------------------------------------------------------
 # Fixer protocol
@@ -503,17 +511,15 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     report.changed = report.changed or rel32 > 0
 
     # ---- 3. trim the extra .text tail + fix .text VirtualSize ----
-    # Preserve reference padding between VirtualSize and the raw section end: `postlink X X` reproduces X
-    # byte-for-byte.  Only bytes BEYOND the reference's raw extent are
-    # trimmed.  (The fixer deliberately carries no reference .text bytes —
-    # operands/calls are sparse maps — so the reference's tail region is
-    # left as the built binary's, which for X X is the reference itself.)
-    # Both sides resolve through their own headers: the built trim point
-    # from the built geometry, not the reference's file offsets.
-    # The trim start is the BUILT section's own file offset plus the
-    # reference's raw size.  Using the reference's ``raw_ptr`` here would index
-    # the built buffer with the reference's layout: a built link whose .text
-    # sits at a different file offset would zero real built .text bytes.
+    #
+    # Trim only beyond the reference raw extent. Keeping reference padding from VirtualSize to
+    # the raw section end makes `postlink X X` reproduce X byte-for-byte. The fixer carries
+    # sparse operand/call maps, no reference .text bytes. The retained tail comes from the built
+    # binary (the reference itself for X X).
+    #
+    # Read each side's own headers. Start trimming at the built section's file offset plus the
+    # reference raw size. Indexing the built buffer with the reference ``raw_ptr`` could zero
+    # real .text when their file offsets differ.
     trim_start = text_b.file_offset + text_m.raw
     built_raw_end = text_b.file_offset + text_b.raw_size
     if trim_start < built_raw_end:
@@ -529,23 +535,16 @@ def _fix_data(built: bytearray, meta: LayoutMetadata, info_b: BinaryInfo) -> Fix
     struct.pack_into("<I", built, _text_hdr + 8, text_m.vs)
     report.changed = True
 
-    # The trim above starts at the reference's RAW size, so anything the link
-    # emitted between the reference's VirtualSize and its raw size survives it.
-    # When the BUILT .text overshot the reference's VirtualSize, that span
-    # holds code this link emitted past the reference's end, which the
-    # original build does not have: zero it.  guild-rebrew shipped 638 such
-    # bytes (a stub DllMain `6a 01 58 c2 0c 00` plus ~100 `ff 25` IAT thunks
-    # the original build dead-stripped) because its link overshoots by 0x282.
-    # guild-rebrew's scripts/postlink_residual.py normalized that span for its
-    # own measurement while `rebrew build postlink` shipped it -- a measure-vs-ship
-    # divergence.
+    # The raw-size trim leaves bytes between reference VirtualSize and raw size. Zero that span
+    # only when built .text exceeds reference VirtualSize, the span fits inside built raw size,
+    # and it contains nonzero bytes. Then it holds code emitted beyond the reference's end.
+    # Without overshoot it holds reference padding, which linkers can fill with 0xCC. Zeroing it
+    # would corrupt a match.
     #
-    # Guarded three ways, because a correct build must not be touched: the
-    # overshoot must be real (built vs > reference vs), the span must actually
-    # hold nonzero bytes, and it must lie inside the built raw size.  When the
-    # built .text does NOT overshoot, this is the reference's own padding --
-    # which real linkers fill with 0xCC, not zeros -- and zeroing it would
-    # corrupt an already-matching build.
+    # guild-rebrew overshot by 0x282 and shipped 638 bytes: a stub DllMain (`6a 01 58 c2 0c 00`)
+    # and ~100 `ff 25` IAT thunks dead-stripped from the original. Its
+    # scripts/postlink_residual.py normalized them for measurement while `rebrew build postlink`
+    # still shipped them.
     if text_b.size > text_m.vs:
         pad_start = text_b.file_offset + text_m.vs
         pad_end = min(text_b.file_offset + text_m.raw, text_b.file_offset + text_b.raw_size)
@@ -900,13 +899,38 @@ def run_fixers(
 
 
 # ---------------------------------------------------------------------------
+# Raw-link write protection
+# ---------------------------------------------------------------------------
+
+
+def _raw_link_owner(target: Path) -> str | None:
+    """Find a target that uses the destination as verification evidence."""
+    destination = target.resolve()
+    roots = dict.fromkeys(
+        walk_up_to_root(start) for start in (Path.cwd(), target.parent, destination.parent)
+    )
+    for root in roots:
+        if root is None:
+            continue
+        raw = read_project_toml(root / "rebrew-project.toml")
+        targets = normalized_targets(as_table(raw.get("targets"), "targets"))
+        for name, settings in targets.items():
+            if "raw_link" in settings:
+                path = required_path(root, settings["raw_link"], "", f"targets.{name}.raw_link")
+                if path.resolve() == destination:
+                    return name
+    return None
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Normalize the built layout\n"
-    "  rebrew build postlink build/game.exe ref/game.exe\n\n"
+    "  out=build/normalized.exe\n"
+    '  rebrew build postlink build/game.exe ref/game.exe --output "$out"\n\n'
     "  # Report the fixes, apply none\n"
     "  rebrew build postlink build/game.exe original/game.exe --dry-run\n\n"
     "  # Run only these fixers\n"
@@ -1017,9 +1041,23 @@ def main(
             detail = f" [{stats}]" if stats else ""
             console.print(f"[dim]Would apply {report.name}{detail} → {target}[/dim]")
         return
-    # Atomic replace: a crash or disk-full mid-write must not truncate the
-    # (by default in-place) built binary.
-    atomic_write_bytes(target, patched)
+    try:
+        owner = _raw_link_owner(target)
+        if owner is None:
+            atomic_write_bytes(target, patched)
+        elif not (
+            target.is_file()
+            and target.stat().st_size == len(patched)
+            and target.read_bytes() == patched
+        ):
+            error_exit(
+                f"refusing to overwrite configured raw_link for target {owner!r}: {target}",
+                json_mode=json_output,
+                code=EXIT_ERROR,
+                hint="Use --output to write the normalized image to a separate path.",
+            )
+    except (ConfigError, OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output, code=EXIT_ERROR)
 
     if json_output:
         json_print(payload)

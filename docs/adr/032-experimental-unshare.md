@@ -7,7 +7,7 @@
 
 ## Context
 
-Docker frontend/daemon startup adds overhead to small translation units. Local
+Docker frontend/daemon startup slows small translation-unit builds. Local
 experiments can reuse toolchain image filesystems while creating namespaces
 directly. This changes execution and isolation assumptions, so selection must be
 explicit and comparison evidence must identify the backend.

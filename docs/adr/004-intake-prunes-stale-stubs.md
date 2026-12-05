@@ -23,7 +23,7 @@ On re-discovery, intake prunes stale stubs after documenting the new list:
   or user-written source survives untouched.
 - The metadata entry for a pruned VA is deleted together with the file
   (new `delete_metadata_entry` in `rebrew.metadata`), so a progressed
-  function (whose source was renamed/edited and therefore not pruned)
+  function (whose source was renamed/edited and thus not pruned)
   never loses metadata.
 - Pruning runs only when the project already existed (a fresh onboarding
   has nothing stale) and reports the count as an intake note.
@@ -36,5 +36,5 @@ On re-discovery, intake prunes stale stubs after documenting the new list:
   user has meaningfully changed, which is the invariant that makes
   destructive cleanup safe on re-discovery.
 - Discovery changes (NE fixes, rizin upgrades) can now be applied by
-  simply re-running intake, which is what makes the corpus-onboarding
+  simply re-running intake, which makes the corpus-onboarding
   workflow idempotent.

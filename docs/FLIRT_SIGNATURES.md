@@ -1,6 +1,6 @@
 # FLIRT Signatures Guide
 
-How to obtain, create, and use [IDA FLIRT](https://hex-rays.com/products/ida/tech/flirt/)
+Obtain, create, and use [IDA FLIRT](https://hex-rays.com/products/ida/tech/flirt/)
 signatures with Rebrew.
 
 ## Background

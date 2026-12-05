@@ -9,8 +9,8 @@
 > `--accept-binsync` / `--accept-local`). Structural operations use
 > `rebrew sync create-functions`, `bookmarks`, and `pull-data`.
 
-**Feature name:** Bidirectional Ghidra ↔ Rebrew Sync (BinSync state dir + ReVa MCP structural ops)
-**One-line value:** Keep Rebrew's local C source the source of truth for
+**Feature:** Bidirectional Ghidra ↔ Rebrew Sync (BinSync state dir + ReVa MCP structural ops)
+**Value:** Keep Rebrew's local C source the source of truth for
 "what we know about this binary" while letting users edit names, types,
 comments, and structures in Ghidra and re-converge with one command.
 

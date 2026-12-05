@@ -21,8 +21,8 @@ assert.match(
 	/Dashboard failed to load \(server returned 500, database error\)\. Use Reload dashboard/,
 	"the server's error reason reaches the user",
 );
-// The alert sits above the tables, so a repeat of the same failure must not
-// yank the reader away from wherever they are; a new one must reach them.
+// The alert above the tables must draw attention to new failures without moving the reader
+// for a repeat.
 assert.equal(
 	el("dashboard-error").scrolled,
 	1,
@@ -44,8 +44,8 @@ assert.equal(
 	"a different alert scrolls itself into view",
 );
 
-// View switches re-enter syncError with the alert already showing. role=alert
-// speaks on every text write, so an unchanged message must not be rewritten.
+// Switching views re-enters syncError with the alert visible. Rewriting unchanged text
+// makes role=alert repeat it.
 const box = el("dashboard-error");
 let writes = 0;
 let shown = box.textContent;
@@ -62,8 +62,7 @@ syncError();
 assert.equal(writes, 0, "the same alert is not rewritten");
 assert.equal(box.scrolled, 2, "the same alert does not scroll again");
 
-// Reload stays reachable alongside the retry buttons and can restart a
-// failed bootstrap before the normal controls have been bound.
+// Keep Reload beside retry buttons so failed bootstrap can restart before controls bind.
 assert.equal(
 	el("reload").hidden,
 	false,

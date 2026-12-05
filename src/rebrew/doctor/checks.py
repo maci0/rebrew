@@ -561,7 +561,7 @@ def check_toolchain_alignment(
         # Microsoft's own settings and must not decide the code-generator family.
         excluded = exclude_ranges_fn(cfg) if exclude_ranges_fn is not None else []
         info = detect_toolchain(binary, exclude_ranges=excluded)
-    except Exception as exc:  # a broken detector must not kill the doctor
+    except Exception as exc:  # doctor must survive detector failure
         return CheckResult(
             name="Toolchain alignment", status=SKIP, message=f"detection failed: {exc}"
         )

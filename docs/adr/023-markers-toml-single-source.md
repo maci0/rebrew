@@ -8,7 +8,7 @@
 
 ## Context
 
-Rebrew's function annotations began as reccmp's inline marker format: every
+Rebrew originally used reccmp's inline function markers: every
 `.c` file carries `// FUNCTION: MODULE 0xVA` blocks plus key-value comment
 lines (`// SIZE:`, `// CFLAGS:`, historically `// STATUS:` and friends).
 Rebrew already moved the volatile state (STATUS, BLOCKER, NOTE, GHIDRA, …)

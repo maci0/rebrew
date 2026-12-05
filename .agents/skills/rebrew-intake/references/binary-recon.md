@@ -1,7 +1,6 @@
 # Optional binary recon (fingerprint / PE / crypto / source security)
 
-Run these after doctor when you need identity or threat surface before triage.
-None of them are required for the core intake path.
+Optional after doctor: check identity or threat surface before triage.
 
 ## Binary dossier
 

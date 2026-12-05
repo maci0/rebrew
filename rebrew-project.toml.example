@@ -100,11 +100,9 @@ reversed_dir = "src/game"
 # Default: "bin/<target_name>"
 bin_dir = "bin/game"
 
-# Pre-postlink image the linker wrote, read by `rebrew status` for the
-# whole-file score and by `rebrew todo` to tell a postlink-rewritten span from
-# toolchain output. Point it at the raw link. When this field is absent,
-# status scores build/<target> if that file exists. A configured but missing
-# raw link suppresses the score and produces a warning.
+# Linker output used by status and the postlink-mangled todo category.
+# Write normalized copies elsewhere. Without raw_link, status checks build/<target>.
+# A configured but missing raw_link produces a warning and no whole-file score.
 raw_link = "build/raw/game.exe"
 
 # NE only: the shortest run of reference bytes that counts as content when it

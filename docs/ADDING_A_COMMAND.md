@@ -1,8 +1,7 @@
 # Adding a command
 
-Checklist for adding a `rebrew <name>` command or a domain operation such as
-`rebrew build <name>`. Each step names the gate that enforces it, so a red CI
-run tells you which step you skipped.
+Each step for adding a `rebrew <name>` command or domain operation such as
+`rebrew build <name>` names its CI gate.
 
 ## 1. Module
 

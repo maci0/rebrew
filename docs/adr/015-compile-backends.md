@@ -7,8 +7,7 @@
 
 ## Context
 
-The compile path had one backend, the local docker image for the profile's
-toolchain. A second backend exists over HTTP, served by the sibling
+Compilation used only the profile's local toolchain docker image. A second backend exists over HTTP, served by the sibling
 `recompile` service with the same pinned images (`POST /api/v1/compile`
 plus artifact download). At acceptance, a branch
 (`fix/remote-compile-backend`) also made every toolchain image-backed and

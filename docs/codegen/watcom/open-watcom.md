@@ -256,4 +256,4 @@ probed via the image's `/opt/watcom/binl/wcc`** (`out4/wcc16_p3.o`;
 (`push 4; call __CHK`).  Disassembly via
 objconv (OMF-386).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

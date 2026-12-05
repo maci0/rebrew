@@ -221,4 +221,4 @@ Probe compiled with `rebrew/msvc:2.0-win32` at `/O1` and `/O2`
 capstone; smoke object `.cache/smoke/msvc-2.0/t.obj` (unoptimized `add`).
 These objects verify the early probe observations. The separate Probe29 results above distinguish VC 2.0 from 4.1.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

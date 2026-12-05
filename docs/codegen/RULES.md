@@ -1,12 +1,10 @@
 # Codegen Rules Catalog
 
-Categorized reference of **codegen rules**: behavior-level statements
-about how each toolchain/version generates code.  Complements the
+**Codegen rules** describe behavior by toolchain and version.  Complements the
 [uniqueness table](README.md) (byte markers), the per-toolchain files
 (verified records), and [codegen_corpus.json](../../src/rebrew/codegen_corpus.json) (machine-readable
-bytes).  Where a rule is empirically verified, its probe and corpus
-records are cited; where it is documented from an external source, the
-source is cited and the verification status is marked.
+bytes).  Verified rules cite probes and corpus records. Externally documented rules
+cite the source and give their verification status.
 
 ## Status legend
 

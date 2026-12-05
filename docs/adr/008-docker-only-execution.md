@@ -11,7 +11,7 @@
 
 ## Context
 
-The toolchain abstraction (ADR-006) standardized invocation as
+ADR-006 standardized toolchain invocation as
 `docker run <image> <compiler> <args>` with a **host-path fallback**: when
 docker or the image was unavailable, rebrew exec'd the vendored binary
 directly; `wine CL.EXE` for MSVC, `wibo` as a lighter alternative, the

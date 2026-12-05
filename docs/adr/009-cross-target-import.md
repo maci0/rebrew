@@ -8,7 +8,7 @@
   (command path `cross-import` becomes `source import-related`)
 - **Date**: 2026-08
 
-> [ADR 030](030-address-only-source.md) replaced the inline identity markers described below with dedicated metadata and optional address anchors.
+> [ADR 030](030-address-only-source.md) replaced these inline identity markers with dedicated metadata and optional address anchors.
 
 ## Context
 
@@ -49,7 +49,7 @@ best-matching source function is imported when the match is unambiguous:
   a genuinely different function with a shared prologue/epilogue scores in
   the high 80s–low 90s against a sibling (92.9 on the two-PE fixture),
   while identical code scores 100 (or ~99.x for reloc-only differences).
-  A wrong match below the threshold is reported as skipped, never forced.
+  A wrong match below threshold is reported as skipped, never forced.
 - **Import**: the source `.c` marker line is rewritten to the destination
   module + VA and its `SIZE` to the destination's canonical size, the file
   is written into the destination's `reversed_dir` (replacing the

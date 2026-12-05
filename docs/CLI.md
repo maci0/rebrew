@@ -45,6 +45,17 @@ configured targets. The JSON envelope is `{"items","total","default_target"}`.
 `init` and `intake` use `--target` to name a target. Standalone inspection
 commands may accept a binary path without project selection.
 
+## Shared options
+
+Each command table names the options it accepts. Grouped options use these types, defaults, and meanings.
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--dry-run` | flag | `False` | Preview changes without writing |
+| `--json` | flag | `False` | Output results as JSON |
+| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--all-targets` | flag | `False` | Repeat the same item selection for every configured target. Excludes --target. |
+
 ## Exit Codes
 
 Every `rebrew <cmd>` invocation uses the same exit contract, enforced by
@@ -60,8 +71,8 @@ Every `rebrew <cmd>` invocation uses the same exit contract, enforced by
 
 See each command's section or `--help` for the exit codes it uses.
 
-Status messages, progress, warnings, and errors go to stderr. JSON and data
-exports go to stdout unless the command writes to a file. Choose JSON with
+Status, progress, warnings, and errors use stderr. JSON and data exports use
+stdout unless written to a file. Choose JSON with
 `rebrew -o json <command>` or, for commands that declare it,
 `rebrew <command> --json`. `--json` follows the command name. Before the command, `-o` / `--output` accepts
 `auto`, `text`, or `json`. An explicit `-o text` overrides `--json`, and
@@ -367,13 +378,10 @@ operand across the extended native window before writing metadata.
 | `--linked` | flag | `False` | Compare linker-resolved bytes in a padded shell; requires a VA; excludes --all, --context, and --fix-sizes |
 | `--watch` | flag | `False` | Watch the source file and re-test on every change (terminal only; no --json) |
 | `--context` | path | none | C declarations to compile with the source (e.g. 'rebrew export context' output); the result records the context hash it was earned under |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--instructions` | flag | `False` | With --json, add the instruction-level comparison of a rebuild that is not EXACT: both listings, their alignment rows and operand spans (single function only) |
 | `--object-evidence` | flag | `False` | Include compiled function and relocation digests in JSON |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
 | `--source-targets` | flag | `False` | Repeat this command for every target bound to the given source file. Unbound targets are skipped. Excludes --target and --all-targets. |
+| `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 With `--source-targets`, SOURCE must be an existing path relative to the current
 directory (or absolute). Target bindings are preflighted before compilation;
@@ -598,13 +606,10 @@ Output prefixes for unambiguous parsing:
 | `--context` | path | none | C declarations to compile with every source (e.g. 'rebrew export context' output); each result records the context hash it was earned under |
 | `--experimental-unshare` | flag | `False` | Experimental Linux namespace runner for 32-bit MSVC/Wine; no Docker fallback |
 | `--output` / `-o` | path | none | Write the JSON report to a file (explicit export; the --compare baseline lives in .rebrew/ and needs no flag) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--instructions` | flag | `False` | With --json, add to each function compiled in this run whose rebuild is not EXACT its instruction-level comparison (as rebrew test --instructions) |
-| `--json` | flag | `False` | Output results as JSON |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
 | `--source-targets` | flag | `False` | Repeat this command for every target bound to the given source file. Unbound targets are skipped. Excludes --target and --all-targets. |
+| `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 `--data` and `--whole-binary` run image-only checks and do not compile
 functions. Add `--functions` to run the function pipeline too; bare `verify`,
@@ -651,9 +656,7 @@ skeleton warns with the real extent and suggests `rebrew binary asm show --size 
 | `--xrefs` | flag | `False` | Fetch cross-references from Ghidra and embed in skeleton |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
 | `--output` / `-o` | path | none | Output file path. Excludes --batch |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 Complete decompiler bodies have no GA population size limit. The shared C gate
 checks syntax, one definition, identity, declarations, directives, pragmas and
@@ -702,10 +705,7 @@ health is `rebrew doctor`'s job, not lint's.
 | `--pedantic` | flag | `False` | Warn on functions that have not been renamed yet to a meaningful name |
 | `FILES` | path… | none | Specific files to check (defaults to all *.c in project) |
 | `--summary` | flag | `False` | Print status/origin breakdown |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew decompile`
 
@@ -747,8 +747,7 @@ where `applied` lists `{var, struct, offsets}`.
 | `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c |
 | `--output` / `-o` | path | `None` | Write C to this file in text mode (default: stdout); JSON mode prints the result instead |
 | `--named` | flag | `False` | Apply known struct names to the output |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diff`
 
@@ -786,9 +785,7 @@ against a `sub`, a missing tail) keep it, reported as `kept: true`.
 | `--format` / `-f` | terminal / csv | `terminal` | Output format: terminal, csv (mutually exclusive with --json) |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--watch` | flag | `False` | Watch the seed source and re-diff on every change (terminal only; no --json) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew init`
 
@@ -809,9 +806,8 @@ before compiling. `--link-tools-from` can link a vendored host tree into
 | `--refresh-agents` | flag | `False` | Rewrite the generated scaffold (AGENTS.md, PRINCIPLES.md, .agents/skills/) from rebrew-project.toml and exit; `--dry-run` previews drift without writing or pruning |
 | `--check` | flag | `False` | Report generated-scaffold drift (AGENTS.md, PRINCIPLES.md, .agents/skills/) against the packaged sources instead of writing; exit 1 when any file differs |
 | `--wizard` / `--no-wizard` | flag | `True` | Run the interactive onboarding wizard (TTY only, off under --json).  Only parameters not passed on the CLI are prompted |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | `main` | Target name for the initial binary |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew intake`
 
@@ -839,9 +835,8 @@ See [repeat discovery](ONBOARDING.md#repeat-discovery).
 | --- | --- | --- | --- |
 | `BINARY` | path | required | Path to the target binary (copied into original/) |
 | `--toolchain` | str | none | Compiler profile (default: auto-detected) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Target name (default: binary stem) |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew status`
 
@@ -952,9 +947,7 @@ Unavailable byte measurements are omitted or null; they are not measured zeroes.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew todo`
 
@@ -1024,9 +1017,7 @@ every named symbol. An unknown data spelling is unchecked in both.
 | `--fields` | str | none | Comma-separated JSON item fields; envelope fields are always included |
 | `--category` / `-c` | str | none | Filter by category (fix-delta, start-function, compile-error, ...) |
 | `--stats` / `-s` | flag | `False` | Show coverage stats header |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew doctor`
 
@@ -1062,8 +1053,7 @@ untouched. For an image-less (host-only plugin) profile it also rewrites
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew schema`
 
@@ -1117,11 +1107,11 @@ metadata or the verify cache, or a `STUB` with nonempty `BLOCKER` or nonzero
 `BLOCKER_DELTA`. `--all` selects stored NEAR_MATCHING/SIZE_MISMATCH candidates
 with known sizes; it does not select blocker-documented STUBs.
 
-On success, updates the eligible function's `STATUS` to `PROVEN`. On failure (timeout, path explosion, or Z3 finds a distinguishing input), status remains unchanged. When Z3 finds a distinguishing input, the message includes a concrete counterexample (register/memory values from the model). `SIZE_MISMATCH` is accepted so functions whose compiled size differs structurally can still be proven semantically equivalent: the proof is what makes them PROVEN.
+On success, updates the eligible function's `STATUS` to `PROVEN`. On failure (timeout, path explosion, or Z3 finds a distinguishing input), status remains unchanged. When Z3 finds a distinguishing input, the message includes a concrete counterexample (register/memory values from the model). `SIZE_MISMATCH` is accepted so functions whose compiled size differs structurally can still be proven semantically equivalent: the proof makes them PROVEN.
 
 **64-bit returns**: Functions that return `long long`, `__int64`, `int64_t`, or `uint64_t` use the EDX:EAX register pair for their return value. `rebrew prove` auto-detects this from the C function signature and enables EDX comparison automatically: no flag needed. Pass `--check-edx` explicitly to force EDX checking even when the heuristic does not trigger.
 
-**Memory side effects**: By default only return registers (EAX, optionally EDX) are compared. Functions that write to globals or output-pointer arguments can therefore pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
+**Memory side effects**: By default only return registers (EAX, optionally EDX) are compared. Functions that write to globals or output-pointer arguments can thus pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
 
 `--start-offset` and `--end-offset` slice one function. A slice that proves
 equivalent is reported (`slice`, `action: "none"`) and writes no STATUS:
@@ -1145,9 +1135,7 @@ exits 2. These rejections happen before symbolic execution.
 | `--watch-va` | str (repeatable) | none | Also compare 4 bytes of memory at this VA (hex, repeatable; adds to prove_constraints.watched_vas) |
 | `--stub-thunks` | flag | `False` | Stub every absolute thunk address the compiled blob references via DIR32 (including thunks LIEF did not list as imports), seeding both sides' IAT slots so indirect thunk calls terminate instead of dead-ending the CFG at address 0 |
 | `--watch` | flag | `False` | Watch the source file and re-prove on every change (terminal only; no --json) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew recommend`
 
@@ -1177,9 +1165,7 @@ lane fails with status 2.
 | `--category` / `-c` | tu / hygiene / next | none | Filter lanes: tu, hygiene, next |
 | `--min-confidence` | float | `0.0` | Skip TU clusters below this confidence |
 | `--apply` | flag | `False` | Auto-fix safe lanes (lint, link-order, orphans, twins). Records children that exit 0. Exits with the highest child status. Twins merge passes --force |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Source
 
@@ -1228,9 +1214,8 @@ reviewed input digest with `--expected-digest`; ambiguous definitions are refuse
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILE...` | path… | required | Source files with existing canonical bindings |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--expected-digest` | str | none | Reviewed preview input digest; required to apply |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source units`
 
@@ -1242,8 +1227,7 @@ Unauthenticated jump prefixes and section-linear references cannot claim owners.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source findings`
 
@@ -1281,10 +1265,9 @@ ordinary readers never fall back to the retired store.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--expected-digest` | str | none | Reviewed preview input digest; required to apply |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select the configured target's metadata root |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source register`
 
@@ -1305,9 +1288,7 @@ See [source addresses](ANNOTATIONS.md).
 | --- | --- | --- | --- |
 | `SOURCE` | path | none | Source to register (default: configured sources and headers) |
 | `--support` | str | none | Record a reason for a support file without a native address |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source rename`
 
@@ -1433,9 +1414,7 @@ twins remain separate; `--all-modules` retains its wider meaning.
 | `--pending-owner` | str, repeatable | none | Reviewed prospective target identity for `FILE=MODULE.0xVA`, paired with a selected `--reference-owner` |
 | `--expected-digest` | str | none | Digest from a reviewed preview; required when applying explicit reference owners or selected data rows or scaffolds |
 | `--comments` | flag | `False` | Also rewrite whole-word occurrences inside comments |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 For data renames, preview with `--dry-run --json` to obtain an `input_digest`.
 Additional data rows and scaffolds must be selected again when applying with that
@@ -1527,9 +1506,8 @@ plan `line`, its `arguments` and either the change list of
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `PLAN_FILE` | path | required | Text file: the arguments of one `rebrew source rename` per line |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select a [project target](#selection-flags) for lines without their own |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source binding`
 
@@ -1551,9 +1529,8 @@ already applied. Destination verdicts are earned separately.
 | `PLAN_FILE` | path | required | JSON array of reviewed replacement rows |
 | `--reason` | str | required | Reviewed evidence |
 | `--expected-digest` | str | none | Apply a reviewed preview |
-| `--dry-run` | flag | False | Preview changes without writing |
-| `--json` | flag | False | Output results as JSON |
 | `--target` / `-t` | str | none | Select the destination target |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 
 ### `rebrew source binding retire`
@@ -1583,9 +1560,7 @@ rebrew source binding retire 0x401000 --reason proof --dry-run --json
 | `--reason` | str | required | Reviewed evidence explaining the incorrect binding |
 | `--counterpart` | str | none | Existing native counterpart; its binding/verdict is preserved |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source binding rebind`
 
@@ -1637,9 +1612,7 @@ rebrew source binding rebind 0x401000 src/f.c --reason proof --dry-run
 | `--reason` | str | required | Reviewed native evidence supporting this binding |
 | `--retarget-references` | flag | `False` | Retarget owned references and remove an unowned single-body file |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source organize`
 
@@ -1722,9 +1695,7 @@ writer. Use `rebrew diagnose config` to inspect the effective flags.
 | --- | --- | --- | --- |
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |
 | `--va` | str | none | Disambiguate VA in a multi-function file (hex) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source fix`
 
@@ -1755,10 +1726,8 @@ shipping a fix that does not compile.
 | --- | --- | --- | --- |
 | `SOURCE_FILE` | path | required | Path to the pseudo-C file to fix |
 | `--compile-check` | flag | `False` | Compile the fixed source; on failure, banner the error into the output and exit nonzero |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--output` / `-o` | path | none | Write the fixed source to this path (default: raw.c.fixed.c for raw.c) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source inline-strings`
 
@@ -1816,9 +1785,7 @@ re-run `rebrew verify --data` and record the literal's `??_C@` symbol with
 | `--token-prefix` | str | `s_` | Placeholder token prefix (s_<hint>_<ADDR>) |
 | `--inline-only` | flag | `False` | Replace string uses without materializing new global definitions |
 | `--named` | flag | `False` | Inline each file's own char <prefix>x[] = "..." definitions instead (no binary) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source document-unmatched`
 
@@ -1835,9 +1802,7 @@ the whole intake.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--backfill-blockers` | flag | `False` | Write a BLOCKER for every existing STUB function that lacks one (the lint W005 class: stubs documented before document-unmatched existed), and record available SIZE metadata so the stub stays testable |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source graph`
 
@@ -1856,8 +1821,7 @@ Generate a function dependency graph from reversed `.c` files.
 | `--max-pointer-stride` | int | `4` | Maximum byte stride between pointer slots when scanning tables (--include-dispatch) |
 | `--from-binary` | flag | `False` | Build call edges from the target binary's xrefs instead of the reversed C sources. 16-bit NE support is included. The source graph is empty for stub-only projects |
 | `--output` / `-o` | path | none | Output file (default: stdout); excludes --cu-map |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source security`
 
@@ -1900,8 +1864,7 @@ call can be safe in context.
 | --- | --- | --- | --- |
 | `DIRECTORY` | path | none | C source tree (default: the project's reversed sources) |
 | `--min-severity` | str | `low` | Minimum severity to report (high, medium, or low) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source split`
 
@@ -1923,9 +1886,7 @@ With `--va`, extract a **single function** into its own file (into a subdirector
 | `--occurrence` | int | none | 1-based C definition to pick when a VA has several definitions; requires `--va`. Definitions inside a preprocessor conditional stay refused |
 | `--force` | flag | `False` | Overwrite existing output files; also skips the --va extraction prompt. Without it, stdin must be a terminal; a piped answer does not approve |
 | `--output` / `-o` | path | none | Output directory |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source merge`
 
@@ -1960,9 +1921,7 @@ wants the hoisted, conflict-resolving merge instead.
 | `--accept-include` | str (repeatable) | none | Accept a reviewed unresolved include header name reported by the include closure check; bare header names or relative include paths only, no absolute paths and no `..`; accepted names are sorted into the reviewed input digest and reported as `accepted_unresolved_includes` plus `tolerated_unresolved_includes` in the JSON payload; without this option unresolved includes still refuse |
 | `--expected-digest` | sha256 | none | Require the digest from the reviewed preview |
 | `--output` / `-o` | path | required | Output merged source file |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source import-related`
 
@@ -1974,7 +1933,7 @@ candidates. Both targets must be 32-bit x86.
 
 `--global-search` adds candidates independently of link order to the same
 report. It considers remaining spans within the size window and reports pairs
-whose mnemonic scores are best in both directions and clear the score and gap
+whose mnemonic scores are best both ways and clear the score and gap
 thresholds. Verify candidate identities separately.
 
 `rebrew source import-related [OPTIONS]`
@@ -2015,9 +1974,7 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs |
 | `--require-resolved` | flag | `False` | Record an import only when every relocation operand binds in the destination; otherwise report it as skipped-unresolved and write nothing |
 | `--candidates-only` | flag | `False` | Report only destination functions with a match: the per-function 'no match' rows for the whole inventory are hidden (use with --dry-run to answer 'is this code already reversed in another target, and where?') |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source import-splat`
 
@@ -2085,8 +2042,7 @@ importer cannot read fails loudly instead of half-importing.
 | `CONFIG` | path | required | Path to the splat YAML config |
 | `--force` | flag | `False` | Replace metadata entries that conflict with the splat config |
 | `--apply` | flag | `False` | Apply the plan (default: dry run, nothing is written) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source rehome`
 
@@ -2107,9 +2063,7 @@ Documented original-assembly evidence follows each move. A move it cannot follow
 | `SPECS` | str… | none | Function VA and its new file; :NAME binds the row to that definition |
 | `--from` | path | none | Retarget every row naming this old source path; requires --to; excludes positional specs |
 | `--to` | path | none | New source path; requires --from; excludes positional specs |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source drop-dead-casts`
 
@@ -2143,9 +2097,8 @@ Build outputs from the script remain available for inspection.
 | `--verify` | flag | False | Require unchanged native measurements when applying |
 | `--link-check` | path | none | Run a project executable during verified apply |
 | `--image-headers` | flag | False | Read SDK headers from local compiler images |
-| `--dry-run` | flag | False | Preview changes without writing |
 | `--expected-digest` | str | none | Apply a reviewed preview |
-| `--json` | flag | False | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 
 ### `rebrew source simplify`
@@ -2185,12 +2138,11 @@ prove that the original value stays available until the read.
 | `--check` | flag | False | Exit 1 when simplifications are found |
 | `--link-check` | path | none | Run a project executable during verified apply |
 | `--image-headers` | flag | False | Read SDK headers from the local compiler images |
-| `--dry-run` | flag | False | Preview changes without writing |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--constant` | str | none | Review only these integer replacements (repeatable LINE:COLUMN=NAME) |
 | `--array-bound` | str | none | Review fixed-array bounds (repeatable LINE:COLUMN=ARRAY) |
 | `--copies` | flag | False | Report single-read local copies without editing |
-| `--json` | flag | False | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source check-readability`
 
@@ -2232,9 +2184,8 @@ the affected functions. An optional project executable selected with
 | `PROPOSAL` | path | required | Clang-Tidy YAML or a unified patch |
 | `--strip` | int | 1 | Strip this many path components from a patch |
 | `--link-check` | path | none | Run a project linked-image check during apply |
-| `--dry-run` | flag | False | Preview changes without writing |
 | `--expected-digest` | str | none | Apply a reviewed preview |
-| `--json` | flag | False | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source check-symbol-rewrites`
 
@@ -2254,8 +2205,7 @@ item. `--allow-unvalidated` still fails when a verified check fails.
 | `--base` | str | `HEAD` | Git revision to compile and compare |
 | `--file` | path (repeatable) | none | C source to check |
 | `--allow-unvalidated` | flag | `False` | Allow review items when every completed check passes |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source symbolize`
 
@@ -2278,9 +2228,7 @@ Re-test the file afterwards (`rebrew test <file>`). A symbol can change register
 | `--kind` | str | `data` | Rewrite data addresses, code addresses or import calls |
 | `--skip` | str (repeatable) | `[]` | Leave this function's body unchanged (repeatable) |
 | `--declare` | str (repeatable) | `[]` | Append 'extern char NAME[];' to the first top-level extern line (repeatable) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew source document-assembly`
 
@@ -2325,9 +2273,7 @@ Functions that already have a VA may still document provenance with their own
 | `--symbol` | str | required | C identifier of the definition, including inline helpers |
 | `--evidence` | str | none | Positive evidence of original assembly; a byte match alone is insufficient; excludes --clear |
 | `--clear` | flag | `False` | Remove this definition's evidence for the selected target; excludes --evidence |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### Shared multi-version sources (`src/shared` + per-target defines)
 
@@ -2403,10 +2349,8 @@ With `--count` it prints how many compiles the search can make at most (`{"candi
 | `--watch` | flag | `False` | Watch the seed source and re-run the GA on every change (terminal only; no --json) |
 | `--output` / `-o` | path | `output/ga_runs` | Directory for search results |
 | `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match batch`
 
@@ -2444,10 +2388,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--timeout-min` | int | `30` | Per-function GA timeout (minutes) |
 | `--seed-solved` / `--no-seed-solved` | flag | `True` | Seed GA population from similar solved functions |
 | `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew match flags`
 
@@ -2473,8 +2414,7 @@ rebrew match flags src/game/f.c --tier quick --json
 | `--tier` | quick / targeted / normal / thorough / full | `targeted` | Flag sweep tier: quick, targeted, normal, thorough, or full |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match toolchains`
 
@@ -2501,8 +2441,7 @@ rebrew match toolchains src/game/f.c --toolchains msvc-6.0,msvc-7.0 --json
 | `--exclude-toolchains` | str | `""` | Comma-separated profiles or version prefixes to exclude |
 | `--ignore-lint` | flag | `False` | Continue even if source binding lint errors exist |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match history`
 
@@ -2517,8 +2456,7 @@ rebrew match history --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match solutions`
 
@@ -2539,8 +2477,7 @@ Read-only except `--backup` (writes a copy) and `--restore` (replaces the GA log
 | `--best` | flag | `False` | Show best-known GA score per function (run history) |
 | `--backup` | path | none | Copy the irreplaceable GA log to this directory and verify the copy |
 | `--restore` | path | none | Install a backup file made with --backup as the GA log (current log preserved) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match partitions`
 
@@ -2567,9 +2504,7 @@ tree is modified: the search only reads.
 | `--passes` | int | `3` | Search passes over the partition |
 | `--max-compiles` | int range (≥ 1) | none | Cap on TU compilations (at least 1) |
 | `--audit` | path | none | Write the JSON audit log to FILE |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match climb`
 
@@ -2606,9 +2541,7 @@ copy under `.rebrew/climb/` and the original source stays untouched.
 | `--cflags` | str | none | Compiler flags (default: resolved metadata or project config) |
 | `--passes` | int | `1` | Sweeps of adjacent statement swaps |
 | `--objective` | positional / aligned | `positional` | Scoring: 'positional' matches bytes in place (test's count); 'aligned' counts aligned instructions (near_diag), which is honest when the object's byte stream is out of step with the target's |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew match qualifiers`
 
@@ -2638,9 +2571,7 @@ file errors before any source edit; it cannot reuse the first function's identit
 | `--symbol` | str | none | COFF symbol (default: from metadata) |
 | `--rounds` | int | `4` | Sweep rounds (stops early on convergence) |
 | `--jobs` / `-j` | int | none | Parallel jobs (default: project.jobs, or 4) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Diagnose
 
@@ -2691,8 +2622,7 @@ static-CRT / vendored-zlib LIBRARY functions. Exits 1 when the summaries differ,
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SEED_C` | str | required | Source file, symbol name, or VA (hex) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose drift`
 
@@ -2733,8 +2663,7 @@ rebrew diagnose drift --va 0x10002770 --size 2115 --json src/…/CrashDump.c
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
 | `--cflags` | str | none | Compiler flags (default: resolved metadata or project config) |
 | `--toolchain` | str | none | Override toolchain profile |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose config`
 
@@ -2759,8 +2688,7 @@ Pass a file, directory (every source under it), symbol name, or hex VA.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE_ARG` | str | required | Source file, directory, symbol name, or hex VA (0x…) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose probe`
 
@@ -2785,8 +2713,7 @@ measurement inputs.
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
 | `--cflags` | str | none | Compiler flags (default: resolved metadata or project config) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose near`
 
@@ -2836,9 +2763,7 @@ aborting the batch).
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
 | `--fix-blocker` | flag | `False` | Write the verdict as BLOCKER metadata for the function (skipped on a match) |
 | `--catalog` | flag | `False` | Print the symptom index (delta category → suggestion → GA mutations); with `--json`, returns it as `{"catalog": <markdown>}` |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew diagnose gap`
 
@@ -2865,8 +2790,7 @@ before compiling; another function's identity is never used as a fallback.
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Window in bytes (default: real body) |
 | `--cflags` | str | none | Compiler flags (default: resolved metadata or project config) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Binary
 
@@ -2921,8 +2845,7 @@ reference's bytes, so bytes a shorter build lacks count as unmatched.
 | --- | --- | --- | --- |
 | `--built` | path | required | Built image to compare |
 | `--reference` | path | none | Reference image (default: the target's binary) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary ne-compare`
 
@@ -2949,8 +2872,7 @@ still follows full-file equality.
 | `--original` | path | none | Reference (default: configured target) |
 | `--window` | int range (≥ 1) | target `content_window`, `32` with `--original` | Minimum full content window |
 | `--range` | str (repeatable) | none | Reference SEG:OFFSET:SIZE with a one-based segment |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary forms`
 
@@ -2971,8 +2893,7 @@ ordinals and flags on additional resources.
 | --- | --- | --- | --- |
 | `BINARY` | path | none | NE executable or standalone form stream |
 | `--pack-res` | path | none | Write verified form streams as a Win16 .RES |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary switches`
 
@@ -3001,8 +2922,7 @@ pass): one line per function with dispatch/case counts and the exact
 | `VA` | str | none | Function VA in hex (omit with --all) |
 | `--window` | int | `512` | Disassembly window size |
 | `--all` | flag | `False` | Every function-list entry in the selected target. Does not select other targets. |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary functions`
 
@@ -3049,8 +2969,7 @@ of pagination.
 | `--offset` | int | `0` | Skip this many functions before listing |
 | `--limit` | int | none | Maximum functions to list (0 = none; omitted = unlimited) |
 | `--fields` | str | none | Comma-separated JSON item fields (`va`, `size`, `name`); envelope fields are always included |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary unpack-lzexe`
 
@@ -3109,8 +3028,7 @@ a rebuild.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary pe`
 
@@ -3193,8 +3111,7 @@ A missing binary exits `EXIT_ERROR` (2).
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary crypto`
 
@@ -3227,8 +3144,7 @@ statically linked library leaves tables whether or not they are used.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary strings`
 
@@ -3254,8 +3170,7 @@ rebrew -o json binary strings --limit 20 --fields va,text
 | `--offset` | int | `0` | Skip this many filtered strings before listing |
 | `--limit` | int | none | Maximum strings to list (0 = none; omitted = unlimited) |
 | `--fields` | str | none | Comma-separated JSON fields |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary xrefs`
 
@@ -3312,8 +3227,7 @@ decoded instruction. Register calls in x86-64 images are not resolved.
 | `BINARY` | path | none | Binary path (default: project target) |
 | `--kind` | str (repeatable) | none | Only show this ref kind (repeatable) |
 | `--calls-from` | int | `0` | Instead of refs TO va, inventory calls FROM the function at va, for this many bytes (resolves register-cached imports) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary function`
 
@@ -3324,8 +3238,7 @@ Per-function recon dossier: callers, callees, strings, imports, globals.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `VA` | str | required | Function address in hex (0x prefix optional) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary analyze`
 
@@ -3351,8 +3264,7 @@ intelligence step on a binary you haven't onboarded yet.
 | `--function` | str | none | Drill into one function (hex VA): callers, callees, strings, imports |
 | `--output` / `-o` | path | none | Write a Markdown report to this path (mutually exclusive with --json) |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary relocs`
 
@@ -3396,8 +3308,7 @@ missing.
 | `--link-map` | path | none | MSVC link map of --built for symbol names (default: the built image's .map beside it) |
 | `--pairs` | str | none | START:END hex VA range: pair reference and built operands at shared sites whose reference target is inside it |
 | `--limit` | int | `50` | Max sites printed per list (0 = none; JSON lists all) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary asm`
 
@@ -3521,9 +3432,7 @@ and stdout is empty.
 | `--inline-c` | flag | `False` | (nasm) Output an exact-bytes naked C skeleton: raw _emit/.byte emission behind the REBREW_ALLOW_NAKED fence + a plain-C fallback. A written file records identity in rebrew-functions.toml; source = naked is stored only in metadata |
 | `--base-va` | str | `0` | (nasm) Base VA for --bin files |
 | `--output` / `-o` | path | none | Output file (default: stdout) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary asm batch`
 
@@ -3559,9 +3468,7 @@ rebrew binary asm batch --json
 | `--verify` | flag | `False` | (nasm) Verify round-trip: assemble and compare. Exit 1 on a byte or size mismatch. Exit 2 when NASM is missing or produces no bytes |
 | `--inline-c` | flag | `False` | (nasm) Output an exact-bytes naked C skeleton: raw _emit/.byte emission behind the REBREW_ALLOW_NAKED fence + a plain-C fallback. Each written file records identity in rebrew-functions.toml; source = naked is stored only in metadata |
 | `--output` / `-o` | path | none | Output directory for batch assembly |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary pdb`
 
@@ -3607,8 +3514,7 @@ rebrew binary pdb import-cflags original/game.exe --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | required | Path to the binary whose sibling .pdb to read |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary imports`
 
@@ -3649,8 +3555,7 @@ This physical table position does not establish linker load order or ownership.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary imports mark`
 
@@ -3666,10 +3571,8 @@ rebrew binary imports mark --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | none | Binary path (default: project target) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--rebind-retired` | flag | `False` | Replace a retired source claim with the LIBRARY import identity |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary extract`
 
@@ -3696,8 +3599,7 @@ List un-reversed candidates.
 | `--binary` | path | none | Path to DLL/EXE (default: from config) |
 | `--min-size` | int | `8` | Minimum function size |
 | `--max-size` | int | `50000` | Maximum function size |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary extract show`
 
@@ -3714,9 +3616,7 @@ Extract and disassemble a single VA.
 | `VA` | str | required | VA (hex) to extract and disassemble |
 | `--size` | int range (≥ 1) | none | Override catalog-recorded size for this extraction |
 | `--binary` | path | none | Path to DLL/EXE (default: from config) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary extract batch`
 
@@ -3732,9 +3632,7 @@ if any selected function fails, the command exits 1 after writing its report.
 | `--binary` | path | none | Path to DLL/EXE (default: from config) |
 | `--min-size` | int | `8` | Minimum function size |
 | `--max-size` | int | `50000` | Maximum function size |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary resource`
 
@@ -3787,8 +3685,7 @@ then use `rebrew binary repair-extents` for selected rows.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binary repair-extents`
 
@@ -3849,12 +3746,10 @@ and verdicts are unchanged.
 | `--reason` | str | required | Reviewed native boundary evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
 | `--add-missing` | flag | `False` | Explicitly admit reviewed functions absent from the inventory |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--merge` | str (repeatable) | none | Absorb a following inventory row: --merge 0xHEAD=0xTAIL (repeatable, in order) |
 | `--retire` | str (repeatable) | none | Retire a reviewed erroneous inventory row (repeatable; requires preview digest) |
 | `--sync-rows` | flag | `False` | Also set the matching function row SIZE to the reviewed extent |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Metadata
 
@@ -3895,10 +3790,9 @@ stay in place. Repeat with `--expected-digest HASH` to apply under the TOML lock
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--module` | str (repeatable) | none | Modules to separate explicitly |
-| `--dry-run` | flag | False | Preview changes without writing |
 | `--expected-digest` | str | none | Apply a reviewed preview |
-| `--json` | flag | False | Output results as JSON |
 | `--target` / `-t` | str | none | Select the project target |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 
 ### `rebrew metadata reconcile`
@@ -3910,9 +3804,7 @@ Catch up recovered metadata replicas and report unavailable destinations.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata migrate`
 
@@ -3927,10 +3819,8 @@ either side since the preview. Previews create no files.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BACKEND` | `toml` / `sqlite` / `pgsql` | required | Destination backend: toml, sqlite or pgsql |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata backup`
 
@@ -3958,8 +3848,7 @@ when the project configuration and GA log are present.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--dir` | path | required | Directory to copy the active metadata backend's stores (with GA log and BinSync baselines) into |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata restore`
 
@@ -3978,8 +3867,7 @@ the replicas end equal and a later reconcile does not undo the restore.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--file` | path | required | Backup made with 'rebrew metadata backup' |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Data
 
@@ -4061,9 +3949,7 @@ rebrew data list --json
 | `--link-map` | path | none | MSVC link map for library data owners (default: raw_link's .map) |
 | `--conflicts` | flag | `False` | Show only globals with type conflicts |
 | `--summary` | flag | `False` | Show section-level summary only |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 `--all-targets` reports every target independently in configured order, using its
 own raw link map. An explicit `--link-map` cannot be used with the sweep.
@@ -4138,9 +4024,7 @@ rebrew data set --type 0x401000=int --dry-run --json
 | `--kind` | str (repeatable) | `[]` | Set a global's kind: 0xVA=GLOBAL&#124;DATA&#124;VTABLE&#124;STRING (repeatable) |
 | `--note` | str (repeatable) | `[]` | Set a global's free-text note: 0xVA=TEXT (repeatable); keeps its verdict |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data move`
 
@@ -4165,9 +4049,7 @@ rebrew data move 0x10035400 0x10035408 --dry-run --json
 | --- | --- | --- | --- |
 | `OLD_VA` | str | required | Address of the row to move (hex) |
 | `NEW_VA` | str | required | Address it moves to (hex) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data mark-literals`
 
@@ -4192,9 +4074,7 @@ rebrew data mark-literals --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--link-map` | path | none | MSVC link map of a reference-aligned build (default: raw_link's .map) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data audit-literals`
 
@@ -4215,8 +4095,7 @@ raw-link placement nor storage ownership. This opt-in audit does not change STAT
 | `--va` | str | required | VA in hex (e.g. 0x10009310) |
 | `--symbol` | str | required | Exact defined object function symbol |
 | `--size` | int | required | Complete native function extent in bytes |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data pair`
 
@@ -4274,9 +4153,7 @@ rebrew data pair 0x402320 0x401e50 --from a.exe -t b.exe --dry-run --json
 | `--size` | int | none | Body size in bytes (default: the --from function row) |
 | `--rewrite` | path | none | Shared C source: replace raw --from address casts with the names |
 | `--name-unnamed` | flag | `False` | Create a g_<--from address> row in both targets for pairs named on neither side, sized from the instructions' access width |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data dispatch`
 
@@ -4294,8 +4171,7 @@ rebrew data dispatch --json
 | `--link-map` | path | none | Accepted but not read here; only `data list` loads library owners (passing it prints a warning) |
 | `--min-table-len` | int | `3` | Minimum number of entries to qualify as a dispatch table |
 | `--max-pointer-stride` | int | `4` | Maximum byte stride between pointer slots when scanning for tables |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data bss`
 
@@ -4311,8 +4187,7 @@ rebrew data bss --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--link-map` | path | none | Accepted but not read here; only `data list` loads library owners (passing it prints a warning) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data fix-bss`
 
@@ -4328,9 +4203,7 @@ rebrew data fix-bss --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--link-map` | path | none | Accepted but not read here; only `data list` loads library owners (passing it prints a warning) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data header`
 
@@ -4347,9 +4220,7 @@ rebrew data header --output include/rebrew_globals.h --dry-run
 | --- | --- | --- | --- |
 | `--force` | flag | `False` | Overwrite an existing generated header |
 | `--output` / `-o` | path | none | Header output file (default: {reversed_dir}/rebrew_globals.h) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data annotate`
 
@@ -4364,9 +4235,7 @@ rebrew data annotate --dry-run --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data layout`
 
@@ -4397,8 +4266,7 @@ rebrew data layout audit --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--section` | str | `.data` | Section to audit (.data or .rdata) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data layout fill`
 
@@ -4414,9 +4282,7 @@ rebrew data layout fill --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--bss-only` | flag | `False` | Only BSS pads; skip initialized-region pads |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data layout own`
 
@@ -4432,9 +4298,7 @@ rebrew data layout own --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--stub-file` | path | none | Stub TU whose placeholders to own (default src/link_stubs.c) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data layout fix-ownership`
 
@@ -4449,9 +4313,7 @@ rebrew data layout fix-ownership --dry-run --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew data layout converge`
 
@@ -4467,9 +4329,7 @@ rebrew data layout converge --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--rounds` | int | `1` | Measure/adjust rounds in this invocation. The built binary is not re-linked between them, so an extra round re-measures the same build; rebuild and re-run for a new fixed point |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Types
 
@@ -4513,8 +4373,7 @@ rebrew types check --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--compile` | flag | `False` | Recompile managed sizeof/offsetof assertions |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew types contracts`
 
@@ -4538,9 +4397,7 @@ Use it to review include order and declaration removal.
 | --- | --- | --- | --- |
 | `--name` | str | none | Audit one C name; defaults to every declaration |
 | `--image-headers` | flag | `False` | Resolve SDK headers from the admitted compiler images |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
-| `--all-targets` | flag | `False` | Repeat this command for every configured target. Does not change which items each target selects. Excludes --target. |
+| `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew types reconcile`
 
@@ -4605,11 +4462,10 @@ rebrew types reconcile queue src/api.h --prototype 'int queue(int id)' --image-h
 | `HEADER` | path | required | Existing canonical subsystem header |
 | `--prototype` | str | required | Complete reviewed C prototype |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--image-headers` | flag | `False` | Resolve SDK headers from the admitted compiler images |
 | `--verify` | flag | `False` | Require unchanged native measurements when applying |
 | `--link-check` | path | none | Run a project executable during verified apply |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew types bind`
 
@@ -4642,9 +4498,7 @@ native extent from sizeof.
 | `--extent` | str | `allocation` | Native extent kind: allocation or stride |
 | `--field` | str (repeatable) | `[]` | Compiler-check member=offset (repeatable; no bitfields) |
 | `--cflags` | str | none | Compile flags; defaults to target flags |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew types migrate-context`
 
@@ -4666,9 +4520,7 @@ checkout that recorded the evidence, then commit the store.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew types apply`
 
@@ -4689,9 +4541,7 @@ rebrew types apply 0x401000 --param 0 --type int --dry-run
 | `TARGET_IDENT` | str | required | Source file, symbol name, or VA (hex) |
 | `--param` | int | required | 0-based parameter index |
 | `--type` | str | required | New parameter type spelling |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew types recover`
 
@@ -4742,9 +4592,7 @@ or a Ghidra MCP endpoint.  For guild-rebrew-style projects this is the
 | `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c |
 | `--limit` | int | none | Cap functions decompiled (default: unlimited; 0 = none) |
 | `--output` / `-o` | path | none | Append recovered definitions to this header; required with --dry-run |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Build
 
@@ -4784,7 +4632,7 @@ Use `rebrew build <operation> --help` for exact arguments and examples.
 | `rebrew build link-order` | Enforce VA-ordered sources into CMakeLists.txt SOURCES (drift gate). |
 | `rebrew build check-exports` | Verify the recompiled binary's export table matches the original target. |
 | `rebrew build round-trip` | Rebuild matched functions in a copy of the target PE or ELF image and check byte equality. |
-| `rebrew build residue` | Measure linked byte-identity residue after postlink fixers. |
+| `rebrew build residue` | Compare input and postlink image bytes with the reference. |
 | `rebrew build layout-map` | Dump reference-side layout measurements (sections, gaps, IAT, exports). |
 | `rebrew build check-tu-data` | Flag linked objects whose .data/.rdata breaks the MSVC6 one-TU shape. |
 
@@ -4844,9 +4692,7 @@ gate drift with `--check`. Data decoration is explicitly supplied.
 | `--data-prefix` | str | `""` | Explicit native decoration prefix for selected data definitions |
 | `--check` | flag | `False` | Fail when the response file differs; requires --output |
 | `--output` / `-o` | path | none | Response file to write |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build delphi`
 
@@ -4869,26 +4715,17 @@ by the same invocation. JSON reports the actual compiler arguments.
 | `--units` | path | none | Replace the image's RTL/VCL unit directory |
 | `--work-dir` | path | none | Retain fresh compilation directories below this path |
 | `--output` / `-o` | path | none | Executable output (default: the target's bin_dir) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build postlink`
 
 `rebrew build postlink [OPTIONS] BUILT [REFERENCE]`
 
-Normalize a built binary's layout onto a reference binary (post-link
-fixes): import table, data sections, and PE metadata convergence, in
-place by default (`--output` to write elsewhere, `--dry-run` to preview
-the fixer reports without writing).  For byte-identical
-rebuild verification where the linker layout differs from the original.
-The CLI preserves the built `.reloc` raw offset; a full reference header copy
-requires matching section names, RVAs, and raw offsets. Remaining layout
-differences can prevent whole-file byte identity. Regenerate old four-column
-`calls.txt` packages with `rebrew build layout --target <t>`: unknown call
-opcodes do not validate alignment or authorize target rewrites. A header
-size or offset that runs past the file it describes is an error exit that
-leaves the built file unchanged. See [Postlink](POSTLINK.md) for the package
-columns, the size checks and the skipped-rewrite report.
+Normalize PE imports, data, and headers using a reference image or layout package.
+Postlink writes in place by default. Use `--output` for a separate copy or
+`--dry-run` to preview changes. Postlink refuses changed writes to any
+configured `raw_link`, including an explicit output path.
+See [Postlink](POSTLINK.md) for fixer preconditions and layout limits.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -4897,8 +4734,7 @@ columns, the size checks and the skipped-rewrite report.
 | `--layout` | path | none | Text-only layout package directory (layout/<target>/) from 'rebrew build layout'. Reconstruct the reference from metadata instead of a reference binary |
 | `--fix` | str | `all` | Comma-separated fixers: all, imports, data, pe-metadata |
 | `--output` / `-o` | path | none | Write the result here instead of in place |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew build layout`
 
@@ -4915,7 +4751,7 @@ block for `rebrew-project.toml`; `--layout-config` prints the
 `layout/<target>/rebrew-layout.toml`; `--data-gap HEX` also emits
 `crt_region/data_restore.c`; `--dry-run` previews the file list without
 writing; `--json` emits a machine-readable manifest.  A target whose `.reloc`
-raw data runs past the end of the file is refused: postlink would zero-fill
+raw data runs past EOF is refused: postlink would zero-fill
 bytes the file does not have.
 
 | Argument or option | Type | Default | Meaning |
@@ -4924,9 +4760,7 @@ bytes the file does not have.
 | `--link-config` | flag | `False` | Print the derived [link] toml block for rebrew-project.toml |
 | `--layout-config` | flag | `False` | Print standalone layout TOML for layout/<target>/rebrew-layout.toml |
 | `--data-gap` | str | none | Also emit crt_region/data_restore.c: the reference's raw .data bytes [<raw-size>:raw_end] (hex, e.g. 0x3000). Copies reference scaffolding; does not check native data ownership or relocate pointers |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build cmake-toolchain`
 
@@ -4953,8 +4787,7 @@ as a CMake argument list; `${CMAKE_AR}` alone names the executable.
 | --- | --- | --- | --- |
 | `--toolchain` | str | none | Toolchain profile (default: project profile, or msvc-6.0 outside a project) |
 | `--output` / `-o` | path | `cmake` | Output dir for the toolchain file |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew build driver`
 
@@ -5067,9 +4900,7 @@ option retains source-wide properties for existing single-target builds.
 | `--sources-file` | path | none | Restrict to this build source list: one project-relative path per line. Emits resolved metadata flags or project defaults for every listed source, including files without bindings |
 | `--cmake-target` | str | none | CMake build target receiving these flags. Required when targets share sources in one build tree; include the table after declaring that target |
 | `--output` / `-o` | path | `build/rebrew-cflags.cmake` | CMake include to write |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build cmake-sources`
 
@@ -5087,9 +4918,7 @@ files. Pairs with `rebrew build cmake-flags` (per-file CFLAGS) and
 | --- | --- | --- | --- |
 | `--var` | str | `REBREW_SOURCES` | CMake variable to set with the source list |
 | `--output` / `-o` | path | `build/rebrew-sources.cmake` | CMake include to write |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check`
 
@@ -5140,8 +4969,7 @@ drops files absent from the original.
 | `--first-va-file` | path | none | Read `FILE=0xVA` lines (one per line, `#` comments allowed) for files without bound functions; a conflicting VA is refused |
 | `--exclude` | str (repeatable) | `[]` | File basenames absent from the original (repeatable) |
 | `--module` | str | `""` | Metadata module to order by (e.g. SERVER) for multi-target sources |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build calibrate-bss`
 
@@ -5164,9 +4992,7 @@ the build left no such object.
 | `--max-iters` | int | `8` | Max calibration iterations |
 | `--compile-cmd` | str | `rebrew build driver cl --` | Command to recompile the stub TU |
 | `--cflags` | str | `/O2 /Gd` | Flags for the stub compile |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build link-stubs`
 
@@ -5189,8 +5015,7 @@ it or pass another `--output`.
 | --- | --- | --- | --- |
 | `--data-metadata` | path | `rebrew-data.toml` | Data metadata toml path |
 | `--output` / `-o` | path | `src/link_stubs.c` | Output TU path |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew build symbol-stubs`
 
@@ -5264,11 +5089,10 @@ restoring, the next run puts back that file and the `.off` TU before building.
 | `--module` | str | none | Target module whose data rows decide read-only placement (default: every module; a name writable in any stays writable) |
 | `--reference` | path | none | Reference image whose sections classify each data row VA (default: the row's stored section) |
 | `--output` / `-o` | path | `src/symbol_stubs.c` | Output TU path |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--update-symbol` | str (repeatable) | none | Update a definition or add a reviewed function from specials (repeatable) |
 | `--update-data-symbol` | str (repeatable) | none | Append a zero-init data definition from the managed data row (repeatable) |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check-data-placement`
 
@@ -5299,8 +5123,7 @@ the culprit while the symbol rows show the victims. Terminal mode prints a
 | `--cut` | str | none | VA of a .data cut. Score size shifts of the bytes after it |
 | `--shift-step` | int | `8` | Bytes between candidate size shifts |
 | `--shifts` | int | `4` | Candidate shifts to try on each side of zero |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check-text-placement`
 
@@ -5331,8 +5154,7 @@ its extent is unknown. The audit is diagnostic and does not change the exit code
 | `--offset` | int | `0` | Skip this many misplaced or missing functions before listing |
 | `--list-correct` | flag | `False` | Include the functions already at their expected VA in the `--json` payload as `correct_list` |
 | `--rounding` | flag | `False` | Report functions whose linked extent is shorter than the reference rounding, as `rounding` in the `--json` payload |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build sweep-link-flags`
 
@@ -5351,8 +5173,7 @@ from `build/CMakeFiles/*/link.txt` when present, or passed as
 | `--link-cmd` | str | none | Link command template with {options} and {out} placeholders (default: auto-discover build/CMakeFiles/*/link.txt) |
 | `--cwd` | path | none | Working directory for the link command (default: the build dir) |
 | `--keep` | flag | `False` | Keep scratch DLLs in the temp dir |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build link-order`
 
@@ -5372,9 +5193,7 @@ its listed order.
 | --- | --- | --- | --- |
 | `--check` | flag | `False` | Exit 1 if SOURCES drifts from VA order; excludes --apply |
 | `--apply` | flag | `False` | Rewrite the SOURCES block in VA order; excludes --check |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check-exports`
 
@@ -5393,8 +5212,7 @@ entry point was accidentally renamed: before it becomes a runtime failure.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `RECOMP_BINARY` | path | required | Path to the recompiled DLL/EXE (built from your sources) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build round-trip`
 
@@ -5493,31 +5311,31 @@ See [CI.md](CI.md) for workspace CI recipes (`verify --compare`,
 | `--fix-headers` | flag | `False` | Patch the reasm copy's PE header (linker/OS/subsystem versions, TSAWARE, stack, timestamp, checksum) to match the original. Values from [link] in rebrew-project.toml, falling back to the original's own fields |
 | `--allow-naked` | flag | `False` | Define REBREW_ALLOW_NAKED so fenced naked functions use their __declspec(naked) + __asm exact-byte branch in this round-trip build; comparison commands keep the idiomatic C fallback unless explicit CFLAGS define it |
 | `--output` / `-o` | path | none | Write the rebuilt image here (default: `<binary>.reasm` next to the target) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build residue`
 
 `rebrew build residue [OPTIONS] [BUILT]`
 
-Apply postlink fixers to BUILT (default `build/<target>`) and report the remaining byte residue:
-per-section diffs plus per-function attribution of the `.text` bytes
-`verify` still reports as not byte-matched. `--new-baseline` writes the
-report as JSON (adopt as baseline); `--baseline` adds per-function
-deltas vs a previous report after the absolute figures. A layout package
-that does not load, or a fixer that refuses the image or the package, ends
-the run with exit 2 (`postlink fixer <name> failed: ...`) and no report: the
-residue of a part-fixed image measures neither the link nor its postlink
-output.
+Compare the input PE with the reference. When a layout package exists, also
+compare the image after applying its fixers in memory. An invalid package or
+failed fixer exits 2 before writing a report.
+
+In JSON, `stage` identifies the top-level summary, including per-function
+`.text` differences. `measurements.input` and, when available,
+`measurements.postlink` each contain `sections` and `whole_file_equal`.
+The latter includes headers and trailing bytes. Each `fixers` entry records
+its statistics and `section_changes`.
+
+`--baseline` compares reports from the same stage. Older reports without
+`stage` remain readable and yield `delta_vs_baseline.baseline_stage: null`.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BUILT` | path | none | Built image to measure (default: build/<target>) |
 | `--baseline` | path | none | Baseline JSON file: also print per-function deltas vs it |
 | `--new-baseline` | path | none | Write this run's report as JSON to PATH (adopt as baseline) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build layout-map`
 
@@ -5539,8 +5357,7 @@ manifest including per-gap rows.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--output` / `-o` | path | none | Write text-map files (sections.txt, gaps.txt, iat.txt, exports.txt) into DIR |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check-tu-data`
 
@@ -5569,8 +5386,7 @@ cannot be read. `--link-map` defaults to the active target's
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--link-map` | path | none | MSVC link map of the build (default: build/<target>.map) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Coverage
 
@@ -5672,8 +5488,7 @@ at decomp.dev/manage/new.
 | --- | --- | --- | --- |
 | `--decomp-dev` | path | none | Write an objdiff-format report.json for decomp.dev (path to report.json) |
 | `--output` / `-o` | path | none | Output directory (default: <output_dir>/report) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew coverage export`
 
@@ -5710,9 +5525,8 @@ idempotent and preserve current STATUS, verification, identity, and provenance.
 | --- | --- | --- | --- |
 | `--snapshots` | path | required | Directory containing portable coverage snapshots |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Import one target's snapshot (default: every readable snapshot) |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew coverage serve`
 
@@ -5757,7 +5571,7 @@ library code included, and the terminal prints that figure as `Identified spans`
 `registry` is the inventory size.  The coverage
 document `rebrew coverage export --output snapshots/` writes stores the same globals: this target's
 catalog plus annotated globals whose data module is visible to the target (the
-active module and modules that belong to no other target).
+active module and modules belonging to no other target).
 
 Explicit data extents between functions appear under `EMBEDDED_DATA`. The code account includes the bytes that match at the same address in the configured raw link.
 
@@ -5773,9 +5587,8 @@ coverage document.
 | `--export-ghidra-labels` | flag | `False` | Generate ghidra_data_labels.json from detected tables |
 | `--fix-sizes` | flag | `False` | Update stored SIZE to canonical sizes (requires --force with --json or when stdin is not a terminal) |
 | `--force` | flag | `False` | Skip the --fix-sizes confirmation prompt. Without it, stdin must be a terminal; a piped answer does not approve |
-| `--json` | flag | `False` | Output results as JSON |
 | `--root` | path | none | Project root directory (default: auto-detected from rebrew-project.toml). |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Local field exchange and Ghidra
 
@@ -5832,9 +5645,7 @@ rebrew sync push --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--state-dir` | path | none | BinSync state directory (default: configured binsync_state_dir) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew sync pull`
 
@@ -5862,9 +5673,7 @@ rebrew sync pull --dry-run --json
 | `--create-missing` | flag | `False` | Create STUB files for catalog-known BinSync functions with no local source |
 | `--create-functions` | flag | `False` | Create the imported functions in Ghidra through the configured `ghidra_backend` (ReVa MCP or ghidra-cli); a clean MCP setup failure falls back to ghidra-cli |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew sync summary`
 
@@ -5880,8 +5689,7 @@ rebrew sync summary --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--state-dir` | path | none | BinSync state directory (default: configured binsync_state_dir) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew sync watch`
 
@@ -5921,9 +5729,7 @@ rebrew sync create-functions --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew sync bookmarks`
 
@@ -5944,9 +5750,7 @@ rebrew sync bookmarks --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew sync pull-data`
 
@@ -5965,9 +5769,7 @@ rebrew sync pull-data --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--endpoint` | str | `http://localhost:8080/mcp/message` | ReVa MCP endpoint URL |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## BinSync collaboration
 
@@ -6026,9 +5828,7 @@ an interrupted init wrote or staged are its own, so a rerun completes it.
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to initialize |
 | `--user` | str | none | BinSync user rebrew writes as (branch binsync/<user>; default: targets.<name>.binsync_user, the user 'rebrew binsync init' recorded, else rebrew) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync diff`
 
@@ -6046,8 +5846,7 @@ preview before an import.
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to compare |
 | `--module` | str | none | Only this module (e.g. SERVER) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync overlay`
 
@@ -6080,9 +5879,7 @@ are already written. Use `--dry-run` to preview before writing.
 | `--min-gap` | float | `5.0` | Best match must beat the runner-up by at least this |
 | `--fields` | str | `name,prototype,note,stack_vars,comments,types` | Select only these categories: name, prototype, note, stack_vars, comments, types (structs/enums/typedefs), global (opt-in) |
 | `--module` | str | none | Only overlay metadata in this module (e.g. SERVER) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync push`
 
@@ -6098,9 +5895,7 @@ Export the project into rebrew's own BinSync branch and commit it.
 | `--git-push` | flag | `False` | Push the root and current branches to the remote |
 | `--remote` | str | `origin` | Git remote for --git-push |
 | `--user` | str | none | BinSync user rebrew writes as (default: targets.<name>.binsync_user, the user 'rebrew binsync init' recorded, else rebrew) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync pull`
 
@@ -6122,9 +5917,7 @@ state directory is fast-forwarded and imported from its working tree.
 | `--create-missing` | flag | `False` | Create STUB files for catalog-known BinSync functions with no local source |
 | `--remote` | str | `origin` | Git remote to fetch user branches from |
 | `--user` | str | none | BinSync user rebrew writes as (default: targets.<name>.binsync_user, the user 'rebrew binsync init' recorded, else rebrew) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync summary`
 
@@ -6138,8 +5931,7 @@ as writing (`non_idempotent`), not `read_only`. See [BinSync preview behavior](B
 | --- | --- | --- | --- |
 | `STATE_DIR` | path | required | BinSync state directory to preview |
 | `--module` | str | none | Only this module (e.g. SERVER) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync export`
 
@@ -6168,9 +5960,7 @@ identities and a row name that is not a C identifier (exported as
 | `--git` | flag | `False` | Stage and commit the state directory with git |
 | `--clean` | flag | `False` | Remove orphan function TOMLs no longer in the catalog or metadata. Refused with `--module`; skipped (`clean_skipped` in JSON) when the catalog scan fails |
 | `--user` | str | none | BinSync user to write as (default: targets.<name>.binsync_user, the user 'rebrew binsync init' recorded, else rebrew) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew binsync import`
 
@@ -6188,9 +5978,7 @@ them as STUB files.
 | `--accept-binsync` | flag | `False` | Accept BinSync names for all conflicts |
 | `--accept-local` | flag | `False` | Keep local names for all conflicts (records provenance) |
 | `--create-missing` | flag | `False` | Create STUB files for catalog-known BinSync functions with no local source |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Export
 
@@ -6249,8 +6037,7 @@ and under `pe_collisions` in `--json`.
 | `--references` | flag | `False` | Write the CSV symbols dump with a referenced_by column; excludes --csv |
 | `--pe-symbols` | flag | `False` | Include symbols named from the target PE's data directories |
 | `--output` / `-o` | path | `symbol_addrs.csv` | Output path |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew export pdb`
 
@@ -6298,8 +6085,7 @@ line numbers, and MSVC RTTI class names.
 | `--pe-symbols` | flag | `False` | Include symbols named from the target PE's data directories |
 | `--unmatched` | flag | `False` | Write a PDB with zero identifiers when the target has no CodeView record |
 | `--output` / `-o` | path | none | Output path (default: the PDB file name the target's debug record names) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew export context`
 
@@ -6317,8 +6103,7 @@ it from a stub TU.
 | --- | --- | --- | --- |
 | `--sources-only` | flag | `False` | Include only reversed sources, not library headers |
 | `--output` / `-o` | path | `ctx.c` | Output context file path |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew export objdiff`
 
@@ -6339,8 +6124,7 @@ resolution as `rebrew test`/`verify`.
 | --- | --- | --- | --- |
 | `--target-dir` | path | `build/objdiff/target` | Where synthesized target objects are written |
 | `--output` / `-o` | path | `objdiff.json` | Output objdiff config path |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew export decompme`
 
@@ -6378,7 +6162,7 @@ or previewing.
 Retained exports keep the ledger in the worker workspace and mix a
 scope into the digest: target, binary and source snapshot, plus organization,
 project and user when attribution is supplied. Replay after snapshot cleanup
-therefore reuses the scratch without crossing projects. The internal environment
+thus reuses the scratch without crossing projects. The internal environment
 overrides are listed in [CONFIG.md](CONFIG.md#environment-variables).
 
 | Argument or option | Type | Default | Meaning |
@@ -6395,9 +6179,7 @@ overrides are listed in [CONFIG.md](CONFIG.md#environment-variables).
 | `--context-sha256` | str | none | Refuse unless the context has this SHA-256 |
 | `--api` | str | none | API base URL (default: REBREW_DECOMPME_API, then https://decomp.me) |
 | `--reupload` | flag | `False` | Create a new scratch even if this payload was uploaded before |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Library
 
@@ -6454,9 +6236,7 @@ Review the link map and compare the complete object separately.
 | `SOURCE` | path | required | Project source file compiled for this function |
 | `--symbol` | str | required | Native object symbol to compare |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library adopt`
 
@@ -6484,10 +6264,8 @@ refuses the write. A vendored-object match is refused; use
 | `VA` | str | required | Native VA proved library code (FUNCTION/STUB claim, wrong LIBRARY identity, or no row) |
 | `--reason` | str | required | Reviewed evidence naming the unique match |
 | `--expected-digest` | str | none | Require the digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--symbol` | str | none | Reviewed native symbol when the bytes match several byte-identical archive aliases; the stored identity is the symbol alone |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library review-native`
 
@@ -6516,9 +6294,7 @@ ownership are independent; no source provider, STATUS or verification is changed
 | `--symbol` | str | required | Exact native object symbol to establish |
 | `--reason` | str | required | Reviewed identity evidence |
 | `--expected-digest` | str | none | Require the input digest from a reviewed preview |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library headers`
 
@@ -6529,9 +6305,8 @@ whose rows were removed is left as an empty inventory for project review.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILES` | path | required | One or more project-local inventory headers |
-| `--dry-run` | flag | False | Preview changes without writing |
-| `--json` | flag | False | Output results as JSON |
 | `--target` / `-t` | str | none | Select the project target |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 
 ### `rebrew library show`
@@ -6573,8 +6348,7 @@ Writes `rebrew-libraries.toml` in the selected directory. Explicit
 | `--cflags` | str | none | Compiler flags, e.g. /O2 /Gd /MT |
 | `--preset` | str | none | Known-library preset, e.g. msvcrt-static; excludes --library |
 | `--library` | str | none | Library name (drives presets); excludes --preset |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew library remove`
 
@@ -6586,8 +6360,7 @@ the remaining settings, including any enclosing library override.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `DIRECTORY` | path | `.` | Library directory (removes rebrew-libraries.toml here) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew library crt-match`
 
@@ -6603,9 +6376,7 @@ Compare library-attributed functions with configured CRT reference sources.
 | `--all` | flag | `False` | Every LIBRARY metadata entry in the selected target. Does not select other targets. |
 | `--fix-source` | flag | `False` | Record library source provenance in metadata |
 | `--index` | flag | `False` | Show CRT source index without matching |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library match`
 
@@ -6654,8 +6425,7 @@ graph proof or evidence of the actual linked provider. It writes no metadata.
 | `--va` | str | none | Check a single VA (hex) instead of every reversed function. |
 | `--allow` | path | none | File of VAs known library code, one hex VA per line (# comments) |
 | `--resolve-callees` | flag | `False` | With --va, check candidates against complete native direct callees; report unresolved edges |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library presence`
 
@@ -6678,8 +6448,7 @@ shared inline copies and masked wrappers can appear elsewhere.
 | `--binary` | path | none | Image to search (default: the target's reference binary) |
 | `--min-ratio` | float | `0.85` | Fixed-byte ratio a body needs to count as present |
 | `--min-fixed` | int | `48` | Minimum fixed bytes a body must have to be tested |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library scan-signatures`
 
@@ -6736,8 +6505,7 @@ offsets that start no function, and some of their names were wrong.
 | `--va` | str | none | Check a single function VA (hex) instead of the whole .text |
 | `--show-ambiguous` | flag | `False` | Report ambiguous matches (offsets with >3 candidate names) as well |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library init-signatures`
 
@@ -6772,8 +6540,7 @@ architecture, and one without a recorded architecture only with
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--matched-only` | flag | `False` | Copy only signatures for the detected CRT linkage plus WinAPI imports |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library identify`
 
@@ -6793,10 +6560,8 @@ the recondb checkout, so a project needs no `init-signatures` to be identified.
 | `--module` | str | none | Default module for names no backend classified (default: first configured library_modules, else MSVCRT) |
 | `--build-sigs` | flag | `False` | Generate flirt_sigs/*.pat from the toolchain's .lib files first, then identify with them |
 | `--lib-dir` | path | none | Toolchain .lib directory for --build-sigs (default: toolchain/msvc/6.0-win32/source/VC98/Lib or the first tools/*/Lib found) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
 | `--with-unknown-arch` | flag | `False` | Also load signature files whose architecture is not stated; on a test program they added 5,525 matches, 2 of them right; their candidates are not written |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library signatures`
 
@@ -6865,8 +6630,7 @@ build\intel\mt_obj\initctyp.obj
 | `--member` / `-m` | str (repeatable) | none | Only this member (full archive name or basename, repeatable) |
 | `--refs` | str | none | List the members with an undefined reference to SYMBOL; excludes --defines |
 | `--defines` | str | none | List the members that define SYMBOL (section, absolute, COMMON, alias, import); excludes --refs |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew library vendor`
 
@@ -6977,8 +6741,7 @@ Detect which compiler/toolchain built a binary; check profile alignment.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `BINARY` | path | required | Path to the target binary (PE/NE/ELF/Mach-O) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew toolchain pull`
 
@@ -7097,8 +6860,7 @@ selects the project's compiler profile.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Configuration
 
@@ -7132,8 +6894,7 @@ Show the current config, or a specific key.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `KEY` | str | none | Dot-separated key to show, e.g. 'compiler.cflags' |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg effective`
 
@@ -7158,8 +6919,7 @@ report the very error it exists to diagnose.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg raw`
 
@@ -7198,8 +6958,7 @@ Other edits remain available to repair broken profiles or partial configurations
 | --- | --- | --- | --- |
 | `KEY` | str | required | Dot-separated key, e.g. 'compiler.cflags' or 'targets.mygame.arch' |
 | `VALUE` | str | required | Value to set |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg target`
 
@@ -7266,8 +7025,7 @@ rebrew cfg target add CLIENT --binary original/client.dll --dry-run
 | `--source-ext` | str | none | Source file extension (e.g. .c, .cpp). Auto-detected from binary if omitted |
 | `--copy` / `--no-copy` | flag | `True` | Copy binary into original/ |
 | `--force` | flag | `False` | Skip binary existence check; write stanza with default format/arch |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg target remove`
 
@@ -7284,8 +7042,7 @@ rebrew cfg target remove my-game --dry-run --json
 | --- | --- | --- | --- |
 | `NAME` | str | required | Target name to remove |
 | `--force` | flag | `False` | Skip confirmation prompt. Without it, stdin must be a terminal; a piped answer does not approve |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg target set-compiler`
 
@@ -7309,8 +7066,7 @@ rebrew cfg target set-compiler SERVER msvc-6.0 --dry-run
 | --- | --- | --- | --- |
 | `TARGET` | str | required | Target name (e.g. 'mygame') |
 | `PROFILE` | str | required | Compiler profile to set (e.g. 'msvc-6.0', 'gcc-14.2.0'; run 'rebrew toolchain list' for all) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg module`
 
@@ -7339,9 +7095,7 @@ rebrew cfg module add GAME --dry-run
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `MODULE` | str | required | Module name to add (e.g. 'ZLIB') |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg module remove`
 
@@ -7358,9 +7112,7 @@ rebrew cfg module remove GAME --dry-run
 | --- | --- | --- | --- |
 | `MODULE` | str | required | Module name to remove |
 | `--force` | flag | `False` | Skip confirmation prompt. Without it, stdin must be a terminal; a piped answer does not approve |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg module set-cflags`
 
@@ -7377,9 +7129,8 @@ rebrew cfg module set-cflags --dry-run -- GAME /O2
 | --- | --- | --- | --- |
 | `MODULE` | str | required | Module/preset name (e.g. 'ZLIB', 'GAME') |
 | `FLAGS` | str | required | Compiler flags string (e.g. '/O3') |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Target name (sets per-target preset). Omit to set global preset |
+| `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg detect-crt`
 
@@ -7406,8 +7157,7 @@ rebrew cfg detect-crt show --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew cfg detect-crt apply`
 
@@ -7422,9 +7172,7 @@ rebrew cfg detect-crt apply --dry-run --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Blocker
 
@@ -7465,9 +7213,7 @@ Set BLOCKER (and optional BLOCKER_DELTA) for a function.
 | `BLOCKER` | str | required | BLOCKER text to write |
 | `--delta` | str | none | BLOCKER_DELTA as integer (decimal or 0x hex) |
 | `--va` | str | none | Disambiguate VA in a multi-function file (hex) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew blocker clear`
 
@@ -7479,9 +7225,7 @@ Clear BLOCKER and BLOCKER_DELTA for a function.
 | --- | --- | --- | --- |
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |
 | `--va` | str | none | Disambiguate VA in a multi-function file (hex) |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew blocker show`
 
@@ -7493,8 +7237,7 @@ Show BLOCKER metadata for a function.
 | --- | --- | --- | --- |
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |
 | `--va` | str | none | Disambiguate VA in a multi-function file (hex) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Orphans
 
@@ -7529,8 +7272,7 @@ rebrew orphans list --json
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew orphans prune`
 
@@ -7546,9 +7288,7 @@ rebrew orphans prune --dry-run --json
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--include-matched` | flag | `False` | Also prune orphans claiming EXACT/RELOC/PROVEN or VERIFIED data |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew orphans drop`
 
@@ -7566,9 +7306,7 @@ rebrew orphans drop 0x401000 --dry-run --json
 | `FUNCTION` | str | required | Source file, symbol name, or VA (hex) |
 | `--va` | str | none | Disambiguate VA in a multi-function file (hex) |
 | `--support` | flag | `False` | Drop FILE's support-file purpose for the target's module |
-| `--dry-run` | flag | `False` | Preview changes without writing |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Cache
 
@@ -8349,8 +8087,7 @@ required import would make these modes fail on a plain install.
 | `--min-run` | int | `4` | Shortest common instruction run --submatch reports |
 | `--cluster` | flag | `False` | Group the functions of THIS target whose normalized instruction sequence is identical (exact duplicates; cross-project or near-duplicate clustering is the resembl project's job) |
 | `--min-cluster-size` | int | `2` | Smallest group --cluster reports |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew similarity binary`
 
@@ -8384,8 +8121,7 @@ from a configured target.  Same-arch binaries only.
 | `--other-list` | path | none | Function inventory for the other binary (function_structure.json); excludes --other-target |
 | `--other-target` | str | none | Use a configured target instead of OTHER_BINARY and --other-list |
 | `--limit` | int | `10` | Maximum lowest-scoring functions to list (0 = no rows) |
-| `--json` | flag | `False` | Output results as JSON |
-| `--target` / `-t` | str | none | Select a [project target](#selection-flags) |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ## Contributor tools
 

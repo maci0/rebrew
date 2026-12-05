@@ -7,7 +7,7 @@
 
 All routine tools already mount under `rebrew` through the component graph
 (ADR 014), but packaging also installed 68 duplicate `rebrew-*` executables.
-They cluttered PATH and created a second registration list to maintain.
+They cluttered PATH and required a second registration list.
 
 ## Decision
 

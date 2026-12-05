@@ -1,6 +1,6 @@
 # Toolchain family identification
 
-Decide the compiler family before FLIRT / catalog: it drives the whole pipeline.
+Identify the compiler family before FLIRT / catalog. Later stages depend on it.
 
 ## Quick signals
 

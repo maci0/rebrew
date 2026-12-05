@@ -446,7 +446,7 @@ def check_crt_linkage(cfg: ProjectConfig) -> CheckResult:
 
     try:
         info = detect_toolchain(binary)
-    except Exception as exc:  # a broken detector must not kill the doctor
+    except Exception as exc:  # doctor must survive detector failure
         return CheckResult(name="CRT linkage", status=SKIP, message=f"detection failed: {exc}")
     base_cflags = getattr(cfg, "base_cflags", "") or ""
     if info.crt_linkage == "static" and not info.base_cflags:
@@ -626,7 +626,7 @@ def check_opt_level(cfg: ProjectConfig, *, exclude_ranges_fn: Any = None) -> Che
     try:
         excluded = exclude_ranges_fn(cfg) if exclude_ranges_fn is not None else []
         info = detect_toolchain(binary, exclude_ranges=excluded)
-    except Exception as exc:  # a broken detector must not kill the doctor
+    except Exception as exc:  # doctor must survive detector failure
         return CheckResult(
             name="Optimization level", status=SKIP, message=f"detection failed: {exc}"
         )

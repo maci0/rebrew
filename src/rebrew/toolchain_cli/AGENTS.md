@@ -11,7 +11,7 @@ Host-side CLI (`rebrew toolchain`) and helpers for toolchain discovery, vendorin
 | `smoke.py` | `SMOKE_GOLDEN` table, target inspection, container smoke execution, masked SHA-256 hashing, and `docker_build()` |
 | `updates.py` | Codeload URL pattern matching, `STATUS_*` constants, GitHub auth headers, and `live_commit_sha()` |
 
-Externals (the only packages this one may import): `cli`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_data`, `config`, `formats.coff`, `toolchain_detect`, `utils`, `wibo`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `cli`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_data`, `config`, `formats.coff`, `toolchain_detect`, `utils`, `wibo`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

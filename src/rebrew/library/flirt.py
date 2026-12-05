@@ -45,16 +45,15 @@ lazy from rebrew.utils import (
 
 _MAX_FUNC_SCAN = 4096
 _MIN_MATCH_WINDOW = 32
-#: Bytes of a probe that, all zero, make a hit zero fill: only a signature whose
-#: fixed lead bytes there are all zero can match (fragments of library members
-#: cut wrongly, D3-data8-050), so such a hit is skipped and counted.  16, not
-#: the 32-byte lead: a released all-zero lead of 16 bytes (`COPYLZFILE`)
-#: matched at a zero run's end, where 32 bytes reach into code (D3-data8-065).
-#: Measured: of the real function starts of two linked MSC 6.0 programs, 1
-#: begins with 8 zero bytes and none with 12 or more; of 49,347 x86 patterns
-#: in recondb's regenerated OMF tree, 6 leads begin with 4 zero bytes and only
-#: the all-zero lead with 8 or more.  A degenerate lead shorter than 16 bytes
-#: still matches at a zero run's end.
+#: Skip and count hits whose first 16 probe bytes are zero. Only signatures with all-zero fixed
+#: lead bytes can match there, e.g. wrongly cut library-member fragments (D3-data8-050). A
+#: 32-byte probe missed released 16-byte all-zero lead `COPYLZFILE` at a zero run's end because
+#: it reached into code (D3-data8-065). Degenerate leads shorter than 16 can still match at that
+#: boundary.
+#:
+#: Across two linked MSC 6.0 programs, one real function began with 8 zero bytes, none with 12
+#: or more. Of 49,347 regenerated recondb OMF x86 patterns, 6 leads began with 4 zero bytes.
+#: Only the all-zero lead began with 8 or more.
 _ZERO_LEAD_BYTES = 16
 _ZERO_LEAD = bytes(_ZERO_LEAD_BYTES)
 _FUNC_ALIGNMENT = 16
@@ -933,7 +932,7 @@ def find_func_size(code_data: bytes, offset: int, arch: str = "x86_32", endian: 
             operands = str(insn.op_str)
             done = int(insn.address) - offset + int(insn.size)
             if arch.startswith("mips"):
-                # Return jumps carry a delay slot that belongs to the function.
+                # Return jumps carry a delay slot belonging to the function.
                 if mnemonic == "jr" and "$ra" in operands:
                     return min(done + 4, max_scan)
                 if mnemonic in ("j", "jr"):

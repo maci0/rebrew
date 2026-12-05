@@ -59,8 +59,7 @@ const until = async (predicate) => {
 	assert.ok(predicate(), "the dashboard reached the expected state");
 };
 
-// A real <select> takes the first option's value when its markup is assigned;
-// the stub does not, so seed it the way the browser would.
+// Seed the stub with the first option, as browsers do on markup assignment.
 document.getElementById("target").value = "t";
 
 await loadApp([]);
@@ -80,8 +79,8 @@ assert.equal(
 	"the append request is in flight",
 );
 
-// Reload must not wait for the old page: its bootstrap already carries the
-// first page.  When that old request finishes, it must not extend the new page.
+// Reload already bootstraps the first page. Never wait for the old request or append its
+// response to the new page.
 await el("reload").onclick();
 assert.equal(bootCalls, 2, "reload fetched a fresh bootstrap");
 assert.match(el("rows").innerHTML, /first/, "the fresh first page is visible");

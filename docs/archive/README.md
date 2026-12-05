@@ -1,7 +1,7 @@
 # Archived documents
 
-Dated records kept for provenance. They describe the state when written, not
-current behavior; the [documentation index](../README.md) lists current docs.
+These dated records preserve historical behavior and provenance. See the
+[documentation index](../README.md) for current behavior.
 
 | Document | Record | Current home |
 |----------|--------|--------------|

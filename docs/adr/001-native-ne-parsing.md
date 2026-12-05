@@ -7,8 +7,7 @@
 
 ## Context
 
-rebrew's target space includes 1990s Windows 3.x games and apps, many of
-which are 16-bit NE executables (MZ stub + `NE` header): Borland Delphi 1.0
+Rebrew targets 1990s Windows 3.x games and apps, many in 16-bit NE format (MZ stub + `NE` header): Borland Delphi 1.0
 apps, Turbo Pascal for Windows, and 16-bit MSVC builds.  The PE/ELF/Mach-O
 pipeline (LIEF) cannot parse them, rizin cannot analyze NE well enough for
 function discovery, and the old behavior was to reject the format outright

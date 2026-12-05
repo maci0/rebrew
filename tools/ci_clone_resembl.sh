@@ -28,10 +28,8 @@ ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"
 want_sha="${RESEMBL_SHA:?RESEMBL_SHA is required (the commit RESEMBL_REF must resolve to)}"
 dest="${1:-../resembl}"
 
-# Same policy as tools/ci_apt_install.sh, which states the same two values.
-# A job that dies on the first transient codeload error retries nothing, and
-# the apt helper's docstring points here for the mirror, so the two must not
-# drift apart silently.
+# Keep both retry values in sync with tools/ci_apt_install.sh so a single
+# transient codeload failure cannot fail the job.
 MAX_ATTEMPTS=3
 RETRY_BASE_DELAY_SECONDS=5
 
@@ -50,10 +48,8 @@ case "${dest}" in
     ;;
 esac
 
-# A host without git fails every attempt identically, so the loop burns its
-# backoff and exits with "git clone resembl failed after 3 attempts": a mirror
-# diagnosis for what is a missing binary.  Name it before the loop, the way
-# tools/ci_apt_install.sh names a missing apt-get.
+# Preflight git like apt-get in tools/ci_apt_install.sh. Retrying a missing git
+# wastes backoff and misreports "git clone resembl failed after 3 attempts".
 if ! command -v git >/dev/null 2>&1; then
   echo "ERROR: git not on PATH, so ${RESEMBL_REF} cannot be cloned into ${dest}" >&2
   echo "Run 'make setup' after installing git, or clone the sibling checkout by hand." >&2
@@ -78,9 +74,8 @@ git_safe=(
   -c filter.lfs.required=false
 )
 
-# Each attempt clones into this sibling of dest, never into dest itself: a run
-# that exhausts its retries must not leave a local mirror without the checkout
-# it already had.  Same parent directory, so the accepted clone is a rename.
+# Clone into a sibling so exhausted retries preserve dest and an accepted
+# checkout can be renamed into place.
 staging="$(dirname -- "${dest}")/.resembl.clone.$$"
 
 git_config_tmp=""

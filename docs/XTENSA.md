@@ -1,8 +1,7 @@
 # Xtensa ELF targets
 
 Use `format = "elf"` and `arch = "xtensa"` for little-endian ELF32 Xtensa
-firmware. Header detection recognizes `EM_XTENSA`; pointer width is four bytes.
-The current implementation deliberately rejects big-endian objects.
+firmware. Header detection recognizes `EM_XTENSA`. Pointers are four bytes. Rebrew rejects big-endian objects.
 
 Register the compiler with a TOML file in `REBREW_TOOLCHAIN_OVERLAY_DIR`:
 

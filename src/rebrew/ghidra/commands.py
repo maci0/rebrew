@@ -210,7 +210,7 @@ def pull_data(
     then queries data type info for each (get-data), and writes a header file
     with extern declarations.
     """
-    import httpx  # deferred: ~46 ms of startup for non-Ghidra commands
+    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     out_file = cfg.reversed_dir / "rebrew_globals.h"
 

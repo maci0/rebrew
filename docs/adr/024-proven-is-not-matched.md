@@ -13,8 +13,7 @@ Rebrew counted PROVEN with EXACT and RELOC in `MATCHED_STATUSES`, so status,
 todo, report, catalog, coverage export and verify's `passed` all treated it as done
 work.  `rebrew verify` also overlaid metadata PROVEN onto its byte results
 (turning a NEAR_MATCHING compile into a pass), and the promotion gate refused
-to demote PROVEN except to EXACT/RELOC.  A byte-identical goal read those
-numbers as progress that the linked binary does not have, and `rebrew todo`
+to demote PROVEN except to EXACT/RELOC.  Those counts overstated byte-identical progress in the linked binary, and `rebrew todo`
 hid PROVEN functions that still needed work.
 
 ## Decision

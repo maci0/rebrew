@@ -1,16 +1,15 @@
 # Contributing to Rebrew
 
-Start with the bootstrap below. Use [AGENTS.md](AGENTS.md) for repository
+Bootstrap first. See [AGENTS.md](AGENTS.md) for repository
 rules, [Development](docs/DEVELOPMENT.md) for coding and test conventions,
 and [Architecture](docs/ARCHITECTURE.md) for the module map and data flow.
 
 ## Bootstrap (clean clone)
 
-Run `make doctor` to check host tools and get a fix for each missing item.
-On a clean clone, it reports `make clone-resembl` and `make setup` as setup
-steps. It exits nonzero for missing required host tools. Version drift and
-missing optional tools produce `CHECK` lines. Each Make target still checks
-its own prerequisites. uv selects Python from `.python-version`.
+`make doctor` lists missing host tools and fixes. On a clean clone it recommends
+`make clone-resembl` and `make setup`. Missing required tools cause a nonzero exit.
+Version drift and missing optional tools produce `CHECK` lines. Each Make target
+checks its own prerequisites. uv selects Python from `.python-version`.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
@@ -51,8 +50,8 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 See [`NOTICE`](NOTICE) for the license terms of dependencies installed by
 `make setup` and [`LICENSE`](LICENSE) for Rebrew's own source.
 
-Use the locked contributor environment for type checks and the full test
-suite. A bare `uv sync` omits the extras and similarity group the gates need.
+Type checks and the full suite require the locked contributor environment. Bare
+`uv sync` omits required extras and the similarity group.
 
 ## Adding a dependency
 
@@ -63,7 +62,7 @@ reached the lock fails several commands later instead of at the edit.
 `--dev <pkg>` adds it to the contributor dependency group.
 `--group similarity <pkg>` adds it to the similarity group.
 
-One step is not automatable, and the gate for it runs in `make test`:
+Manually record each license for `make test`:
 `tools/licenses.py` records, per `name==version`, the license string the
 pinned artifact declares in its own METADATA (`License-Expression`, else
 `License`, else the first `Classifier: License ::`).  Record it verbatim; a
@@ -104,7 +103,7 @@ Python SDK examples belong in [PYTHON_API.md](docs/PYTHON_API.md), not the READM
 
 ## Versioning and releases
 
-Rebrew is 6.x. The required release bump depends on which contract changes.
+Rebrew is 6.x. Minimum release bumps follow.
 
 | Change | Minimum version bump |
 | --- | --- |
@@ -143,8 +142,7 @@ between releases. For a format change, also bump the relevant format version
      --title "Rebrew ${version}" --notes-file release-notes.md
    ```
 
-Fix a published mistake with a new patch release and leave the existing tag
-and assets available for reference. See [package CI](docs/CI.md#package-ci-this-repo)
+Correct published mistakes in a new patch release. Keep the original tag and assets available. See [package CI](docs/CI.md#package-ci-this-repo)
 for artifact and reproducibility checks.
 
 ## Before submitting

@@ -1,206 +1,110 @@
 # Post-Link Layout Normalization (`rebrew build postlink`)
 
-`rebrew build postlink` normalizes selected PE regions against a reference
-after linking. Whole-file differences can remain. Linkers (MSVC6's
-`LINK.EXE` in particular) are **not source-order-preserving assemblers for
-every section**: several parts of the output layout are determined by the
-linker's internal hash-driven processing, so a recompilation whose *content*
-is correct can still differ from the original build in *placement*. The fixers
-normalize placement and copy reference data/header regions as described
-below; resulting byte equality alone does not prove source recovery.
+MSVC6 can place identical imports and data at different addresses from the reference.
+Postlink normalizes selected PE regions using reference bytes. Verify source
+recovery against the raw linker output.
 
-```
-rebrew build postlink <built.dll> <reference.dll> [--fix imports,data] [--output out.dll]
-rebrew build postlink <built.dll> --layout layout/<target> [--fix ...]
+```sh
+rebrew build postlink build/raw.dll reference.dll --output build/normalized.dll
+rebrew build postlink build/raw.dll --layout layout/server --output build/normalized.dll
 ```
 
-Fixers run in dependency order (`imports` → `data` → `pe-metadata`); each is
-idempotent, refuses to run when its preconditions are not met, and reports
-what it changed (`--json` for machine-readable output).
+Postlink writes in place unless given `--output`. It refuses changed writes
+to a configured `raw_link`. Use `--fix` to select fixers, `--dry-run` to preview
+them, and `--json` for per-fixer reports. Fixers are idempotent and run in the
+order below.
 
-Both inputs are untrusted files, so a header size or offset is checked against
-the file it describes before a fixer writes or allocates from it: a built
-section's raw data must lie inside the built image, the IAT and import
-directory RVAs must map inside it, the reference's SizeOfHeaders must fit in
-it, and the reference's `.reloc` raw data must lie inside the reference file.
-A failed check is an error exit and the built file is left unchanged.  A layout
-package has no reference file, so its `.reloc` zero fill stops at the 512 MiB
-binary size limit.
+Postlink checks section extents, import addresses, reference header size, and
+reference relocation bytes before writing. A failed check leaves the output
+untouched. A layout package limits `.reloc` zero fill to 512 MiB.
 
-The layout package is generated plain text. Regenerate it with
-`rebrew build layout` instead of editing it by hand. The loader validates it as
-untrusted input: every field must have its type, section geometry, RVAs, the
-export stamp and operand values must fit a dword, call prefixes, suffixes and
-import ordinals a word, offsets must not be negative, `header.hex` must be a
-whole PE32 header block, and `rebrew-layout.toml` must list as many sections as
-that header declares.  At run time the `data` fixer skips an operand row whose
-dword lies past the end of the built image (`data_operands_past_image` counts
-them), and `pe-metadata` copies the export-directory stamp only when all 8 bytes
-lie inside the built image, reporting the skip otherwise.
+## Reference layout package
 
-## The reference: text-only layout metadata
-
-The fixers never need the original DLL (or any binary snapshot): they
-reconstruct the reference from a **text-only layout package** written by
-`rebrew build layout` into `layout/<target>/` and committed to git:
-
-- `rebrew-layout.toml`: structured metadata (image base, sections with raw
-  pointers, exports, imports with their reference IAT-slot VAs, export
-  directory stamp);
-- `header.hex`, `iat.hex`, `prefix.hex`, `bookkeeping.hex`, `data.hex`,
-  `reloc.hex`: hex dumps of exactly the linker-stamped regions the fixers
-  copy or check (the `prefix` is checked for drift, never copied);
-- `operands.txt`: sparse `.text`-relative operand offsets and reference values;
-- `calls.txt`: five hexadecimal columns per call/jump site:
-  `offset rel32 prefix2 suffix2 opcode`. The offset identifies the rel32
-  operand; the two-byte prefix and suffix exclude it and its opcode. The opcode
-  is `0xe8` (call) or `0xe9` (jump) and must match before the site validates or
-  its target is rewritten.
-
-The text package supplies the reference regions needed for normalization.
+Generate and commit `layout/<target>/` with `rebrew build layout --target <target>`.
 Passing the reference DLL directly derives the same metadata in memory.
-Regenerate the package whenever the original changes
-(`rebrew build layout --target <t>`).
 
-Older four-column `calls.txt` rows remain readable, but their unknown opcodes
-cannot validate call-map alignment or authorize target rewrites. They can make
-the alignment gate refuse a run; skipped rewrites appear in the data fixer's
-`call_targets_skipped` count when it runs. Regenerate the package from the
-reference with `rebrew build layout --target <t>` before using it with the new
-opcode checks. Writing a loaded package with unknown call opcodes is refused.
+| File | Contents |
+| --- | --- |
+| `rebrew-layout.toml` | Image base, sections and raw offsets, exports, imports and IAT slot VAs, export directory stamp |
+| `header.hex`, `iat.hex`, `bookkeeping.hex`, `data.hex`, `reloc.hex` | Reference bytes used by the fixers |
+| `prefix.hex` | Expected import prefix, checked for drift |
+| `operands.txt` | Sparse `.text` offsets and reference operand values |
+| `calls.txt` | Five hex fields per site: `offset rel32 prefix2 suffix2 opcode`. The offset locates the rel32 operand. The two-byte contexts flank the instruction. The opcode must match: `e8` for call, `e9` for jump. |
 
----
+Regenerate the package when the reference changes. The loader checks field
+types, offsets, dword-sized geometry, addresses and operand values, and
+word-sized call contexts and import ordinals. The complete PE32 header in
+`header.hex` must declare the section count in `rebrew-layout.toml`.
+
+Regenerate older four-column `calls.txt` files. Rows without opcodes cannot
+validate alignment or authorize rewrites, and the package writer rejects them.
+If the alignment gate passes, `call_targets_skipped` counts skipped rewrites.
 
 ## The three fixers
 
 ### 1. `imports`: import-layer placement
 
-The MSVC6 linker assigns IAT slots and places the import descriptors, OFT
-arrays, hint/name records and DLL-name strings in a hash-driven order that
-rarely matches the original build's.  For an **identical import set** every
-byte of that region is derived from the set (only its order is
-linker-determined) so the fixer:
-
-1. verifies the import set matches the reference (DLLs + entries, sorted so
-   the comparison is order-insensitive; converging the IAT slot order is
-   exactly this fixer's job), refusing otherwise;
-2. rewrites `.text` operands that reference moved IAT slots (`call dword ptr
-   [__imp_X]` addresses) to the reference's slot addresses;
-3. verifies the `.rdata` prefix between the IAT and the import directory
-   already matches the reference (a drift here means a *content* problem, not
-   placement);
-4. copies the IAT arrays and the import bookkeeping region verbatim.
-
-This is the correct way to handle the "IAT order looks random" symptom; do
-**not** fight it with `/OPT:REF` (which discards `/include`-only imports) or
-by reordering objects.
+MSVC6 orders import records by hash. The fixer checks that both images
+import the same DLLs and entries, rewrites operands pointing to moved IAT
+slots, checks the `.rdata` prefix, then copies the reference IAT and import
+bookkeeping. Reordering objects cannot force IAT order. `/OPT:REF` can
+discard imports retained only by `/include`.
 
 ### 2. `data`: data operands, `.data`, `.reloc`
 
-The linker's `.data` COMDAT order is also hash-driven (not source-orderable),
-and the built `.text`'s absolute data operands point at *our* global
-addresses while the reference's point at *its* layout.  The fixer:
+MSVC6 can place data COMDATs in a different order from the reference. The fixer:
 
-1. checks the built `.text` at offsets recorded in `operands.txt` and rewrites
-   eligible absolute data operands to their reference values. The layout
-   generator scans every byte offset to find potentially unaligned operands.
-   The rewrite range covers the full `.data` VirtualSize, including BSS;
-2. rewrites `E8`/`E9` relative call/jump targets where the local byte-context
-   check passes. This check is a layout heuristic, not proof that the target
-   change preserves behavior;
-3. trims the extra `.text` tail the build carries beyond the reference's
-   content end (import thunks pulled by `/include`, `link_stubs` placeholders,
-   dead-stripped-in-the-original init code) and fixes `.text` VirtualSize;
-4. grows `.data` to the reference's raw size and copies it, and replaces
-   `.reloc` at the built file's existing raw offset. The CLI preserves that
-   offset and does not trim the file to the reference's section end, so a
-   remaining raw-layout difference can prevent whole-file byte identity.
-
-The `.data` fixer copies reference bytes; it does not prove that source
-reconstructed them. It has the same limitation as an `_emit` dump. For strict
-decompilation, gate it behind an explicit verification-build flag.
+1. Rewrites eligible absolute `.text` operands using `operands.txt`. The layout
+   generator scans every byte offset for unaligned operands. Addresses can
+   fall anywhere in the virtual `.data` extent, including BSS.
+   `data_operands_past_image` counts operand dwords beyond the image.
+2. Rewrites relative calls and jumps whose opcode and surrounding bytes match.
+   Check callee identity independently before relying on the rewritten target.
+3. Trims excess `.text`, including trailing import thunks and link stubs,
+   and adjusts its virtual size.
+4. Grows the built `.data` section and copies the reference bytes into it, then replaces `.reloc` at its existing
+   raw offset. The output can extend beyond the reference's last section.
 
 ### 3. `pe-metadata`: toolchain-stamped headers
 
-The MSVC6 link step stamps the DOS stub (Rich header, `e_lfanew`),
-`TimeDateStamp`, an empty CheckSum, a too-small `.data` VirtualSize (BSS
-placeholders are emitted as `char[1]`), a `.reloc` VA that predates the BSS
-growth, and `SizeOfImage`. Once the section layout has converged (same
-names, RVAs, and raw file offsets), the fixer copies the reference's full
-header block (COFF `Characteristics`, optional header, and section table)
-verbatim. Otherwise it copies only the timestamp and checksum in that step,
-preserving the built section pointers. The DOS-stub and export-stamp steps
-still run. The CheckSum is **copied**,
-never recomputed: it covers the whole image, and a built `.text` that still
-differs would never produce the reference's value.
+When section names, RVAs, and raw offsets agree, the fixer copies the
+reference header block, including the optional header and section table.
+Otherwise it preserves the built section pointers and copies the timestamp
+and checksum. In both cases it normalizes the DOS stub and copies the export
+stamp when all eight bytes fit. The report flags a skipped stamp.
 
----
-
-## Generalized techniques
-
-These insights came out of matching a real MSVC6-built `server.dll` and are
-reusable across any decompilation that hits the same wall:
-
-- **Hash-driven placement diagnostic.**  When the layout differs despite
-  identical inputs, check for COMDAT/hash ordering (import records, `.data`)
-  *before* assuming a source problem.  The signature is a region whose
-  content is identical to the reference's but whose order differs.
-- **`.data` raw vs VirtualSize.**  BSS globals live beyond the raw size: the
-  operand-rewrite ranges must cover the full VirtualSize, or references into
-  the BSS tail are silently missed.
-- **Context-matched rel32 rewrite.** A local byte-context check reduces
-  wrong-offset rewrites; it does not establish callee identity or equivalent
-  control flow. Review the raw link and reconstruction evidence before
-  treating a rewritten target as a placement-only difference.
-- **The debug-directory trap.**  A `/debug` link emits an extra 0x1c-byte
-  debug directory at the start of `.rdata` that shifts *everything* after it.
-  Link the byte-identity artifact without `/debug` to avoid the extra directory.
-
----
+A checksum copied from the reference can match even when code differs.
+Compare the complete files to check identity. If a debug build shifts
+`.rdata`, check for the extra 0x1c-byte debug directory MSVC6 emits with
+`/debug`.
 
 ## Integration
 
-`rebrew build postlink` is designed to run as a post-link step, e.g. a CMake
-`POST_BUILD` command: against the committed text layout package, so the
-build needs neither the original DLL nor any binary blob:
+Use the committed layout package in a CMake post-build step.
 
 ```cmake
 add_custom_command(TARGET server_dll POST_BUILD
   COMMAND rebrew build postlink "$<TARGET_FILE:server_dll>"
           --layout "${PROJECT_SOURCE_DIR}/layout/server"
+          --output "$<TARGET_FILE_DIR:server_dll>/server-normalized.dll"
   VERBATIM)
 ```
 
-It writes in place by default (use `--output` for a copy).  Each fixer is
-idempotent and cheap, so running it on every link is fine.
+Set `raw_link` to the linker output. To measure both stages without writing
+a copy, run [`rebrew build residue`](CLI.md#rebrew-build-residue) on that file.
 
-## Reproducing the original layout end to end
+## Check the raw layout
 
-Postlink fixes placement the linker stamps, but the link itself must already
-be close: objects in original order, functions at their reference VAs, TU
-splits matching the original build. Use the following checks and search:
-
-1. `rebrew build layout-map`: measures the reference (section geometry, .text
-   gap/alignment histograms, .reloc density, IAT slot order, exports,
-   toolchain guess). The diagnostic starting point when layout diverges.
-2. `rebrew build link-order [--apply] [--check]`: enforce VA-ordered sources
-   into `CMakeLists.txt` SOURCES (`--check` is the CI drift gate). MSVC6
-   LINK emits objects in command-line order, so this fixes function order
-   for non-`/Gy` links.
-3. `rebrew build check-text-placement`: verify built .text function VAs against the
-   metadata VAs before postlink. You can also use `rebrew verify --text`, which
-   exits 1 for missing or misplaced functions and includes their count in
-   the JSON report's `text` block.
-4. `rebrew match partitions`: deterministic TU-partition search over
-   `cu-map` clusters (merge adjacent clusters sharing call/string
-   evidence, split at large non-padding gaps; accept on matched bytes).
-   The move when per-file flags cannot close a gap because the original
-   was an amalgamated TU (MSVC6 has no `/GL`, so cross-TU inlining in the
-   original means merged source).
-
-Pipeline order: `build layout-map` (measure) → `build link-order` (order) →
-`build check-text-placement` (check) → `match partitions` (search TU splits) →
-`build postlink` (normalize stamps).
+1. `rebrew build layout-map` reports reference section geometry, alignment,
+   relocations, IAT order, exports, and toolchain evidence.
+2. `rebrew build link-order --check` checks CMake source order against function
+   VAs. Use `--apply` to reorder. MSVC6 links non-`/Gy` functions in object order.
+3. `rebrew build check-text-placement` compares linked function VAs with
+   metadata. `rebrew verify --text` exits 1 for missing or misplaced functions.
+4. If per-file flags cannot explain the code, `rebrew match partitions` tests
+   translation-unit boundaries using call and string evidence, gaps, and
+   matched bytes. MSVC6 lacks `/GL`; apparent cross-file inlining can indicate
+   a shared translation unit.
 
 ## See also
 

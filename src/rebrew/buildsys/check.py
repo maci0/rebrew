@@ -705,11 +705,9 @@ def check(
     build_text = build_make.read_text(encoding="utf-8", errors="replace")
     root = project_root if project_root is not None else build_dir.parent
 
-    # A source the build compiles but the tree no longer has means the build
-    # system describes a tree that does not exist -- a rename or delete since the
-    # last configure.  Checked before the flags, because it makes every flag
-    # comparison below meaningless: the stale objects are not in `recorded` and
-    # so are skipped rather than flagged.
+    # A source renamed or deleted since configure leaves stale build rules.
+    # Check before comparing flags: missing objects are absent from `recorded`,
+    # so the flag check would silently skip them.
     def _resolves(src: str) -> bool:
         path = Path(src)
         return (path if path.is_absolute() else root / path).exists()
@@ -893,9 +891,8 @@ def check(
     }
 
 
-#: The module docstring is design notes, not help: it is RST, and Rich would
-#: render its double backticks and emphasis markers literally.  A one-line help
-#: plus an ``Examples:`` epilog is what the rest of the CLI shows.
+#: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
+#: literally.  Match the CLI with one help line and an ``Examples:`` epilog.
 app = typer.Typer(
     add_completion=False,
     help="Check that build/ still holds what CMake generated (hand-edit drift).",

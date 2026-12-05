@@ -451,19 +451,14 @@ _MODRM_OFFSET_MASK = 0xC0
 #: Opcode classes whose register field lives in the opcode byte itself.
 _OPCODE_MASK = 0xF8
 
-#: The mask plan is a pure function of the code bytes, but the verify and
-#: flag-sweep hot paths re-mask the SAME target once per candidate (only the
-#: candidate side changes).  The detail-mode disassembly that produced the
-#: offsets was ~35 % of ``diff_functions``, and every ``CsInsn`` it built cost
-#: capstone a ctypes marshaling pass.  Memoizing the plan by code bytes turns
-#: the repeated target side into a dict hit.
+#: Verify and flag sweeps change only the candidate but re-mask the target for each comparison.
+#: Cache the mask plan by code bytes: detail-mode disassembly took ~35 % of ``diff_functions``,
+#: with a capstone ctypes marshaling pass per ``CsInsn``. Repeated targets now need only a dict
+#: lookup.
 #:
-#: The bound is on retained BYTES, not entries: each entry holds the function
-#: body as its key plus a four-int tuple per instruction, so a cap of N
-#: entries made the real limit the heap — 64 plan entries over large
-#: functions is tens of megabytes, and a ``match batch`` over a project of
-#: big functions pinned all of it until exit.  Same discipline as
-#: ``rebrew.verify.hash._SOURCE_MEMO``.
+#: Bound retained bytes as in ``rebrew.verify.hash._SOURCE_MEMO``. Each entry retains its
+#: function body key plus a four-int tuple per instruction. Even 64 entries for large functions pinned
+#: tens of megabytes until ``match batch`` exited.
 _REG_MASK_PLAN_MAX_BYTES = 8 * BYTES_PER_MIB
 #: Charged per retained plan entry on top of the code bytes: the four-tuple
 #: plus the int objects capstone allocates for its fields.  An estimate, not a
@@ -527,8 +522,7 @@ def _register_mask_plan(
             _register_mask_plans_bytes -= len(stale[0]) + _REG_MASK_PLAN_TUPLE_BYTES * len(stale)
         _register_mask_plans[key] = result
         _register_mask_plans_bytes += cost
-        # The newest entry survives even when it alone exceeds the budget, so
-        # one oversized function is still memoized for the sweep that asked.
+        # Keep the newest function for this sweep even if it alone exceeds the budget.
         while (
             _register_mask_plans_bytes > _REG_MASK_PLAN_MAX_BYTES and len(_register_mask_plans) > 1
         ):
@@ -600,7 +594,7 @@ def score_candidate(
             prologue_bonus=prologue_bonus,
         )
 
-    import numpy as np  # deferred: ~60 ms of startup for non-GA commands
+    import numpy as np  # Defer to save ~60 ms on non-GA startup.
 
     if min_len > 0:
         t_arr = np.frombuffer(target_bytes[:min_len], dtype=np.uint8)

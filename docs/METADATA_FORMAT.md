@@ -1,8 +1,7 @@
 # Rebrew Metadata Format
 
-Canonical function and data state uses logical metadata documents (function
-format 3 and data format 2). With the default TOML backend, they live under
-`cfg.metadata_dir`. See [backend selection](METADATA.md#storage-api-and-backend-selection)
+Canonical metadata uses function format 3 and data format 2. The default TOML
+backend stores these logical documents under `cfg.metadata_dir`. See [backend selection](METADATA.md#storage-api-and-backend-selection)
 for SQLite and PostgreSQL. Optional source anchors use ADDRESS comments by
 default. See [source addresses](ANNOTATIONS.md) for syntax and configuration.
 Ordinary readers reject old inline blocks and older metadata formats. The explicit

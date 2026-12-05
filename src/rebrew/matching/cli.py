@@ -459,7 +459,7 @@ def execute_search(
     # --mutation-focus: bias GA mutation selection toward a near-diag category.
     # "auto" reads the function's BLOCKER metadata (written by
     # rebrew diagnose near --fix-blocker) to derive the category; with no verdict blocker
-    # it falls back to classifying the CURRENT implementation live (see
+    # it classifies the current implementation live (see
     # live_mutation_weights).
     mutation_weights: dict[str, float] | None = None
     if mutation_focus:
@@ -500,9 +500,9 @@ def execute_search(
         seed_path = Path(seed_c).resolve()
 
         def _retest() -> None:
-            # Re-run the full single-function match path; --watch must not nest.
-            # Forward every CLI param — an omitted one leaks as a truthy
-            # OptionInfo on direct main() re-entry (see docs/DEVELOPMENT.md).
+            # Re-run the full single-function match path; --watch must not nest. Forward every
+            # CLI param: direct main() re-entry receives a truthy OptionInfo for each omission
+            # (docs/DEVELOPMENT.md).
             execute_search(
                 seed_c=seed_c,
                 cl=cl,

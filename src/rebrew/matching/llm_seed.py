@@ -603,7 +603,7 @@ def llm_config(cfg: Any) -> dict[str, str] | None:
     # that pinned [llm] max_requests / max_tokens / timeout run on the
     # defaults while `rebrew cfg effective` reported the pinned numbers.  With
     # no config loaded the calls still fall through to the env parse, so a
-    # hand-built cfg missing the fields is validated the same way as before.
+    # hand-built cfg missing the fields is validated as before.
     _publish_budget(cfg)
     _max_requests()
     _max_tokens()
