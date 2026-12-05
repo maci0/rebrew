@@ -5738,13 +5738,15 @@ for filters, pagination, error responses, and logging.
 The `--summary` progress lines (byte-matched functions, per-status counts,
 library identified, and the code account when the section size is known) are
 `rebrew status`'s own figures, including the caption
-`Matched functions, identified libraries, matching embedded data, and alignment padding.`  `identified_bytes` / `identified_pct` in
+`Matched functions, identified libraries, and alignment padding.`  `identified_bytes` / `identified_pct` in
 `--json` are the `.text` bytes claimed by any bound function, stubs and
 library code included, and the terminal prints that figure as `Identified spans`.
 `registry` is the inventory size.  The coverage
 document `rebrew coverage export --output snapshots/` writes stores the same globals: this target's
 catalog plus annotated globals whose data module is visible to the target (the
 active module and modules that belong to no other target).
+
+Explicit data extents between functions appear under `EMBEDDED_DATA`. The code account includes the bytes that match at the same address in the configured raw link.
 
 By default, the catalog reports without writing. `--export-ghidra-labels`
 writes `ghidra_data_labels.json`, and `--fix-sizes` grows undersized stored

@@ -82,9 +82,7 @@ def _status_binding(name: str, default: Any, *, alias: str | None = None) -> Any
 
 
 #: What the code-account percentage counts. Status, todo, and catalog print this.
-CODE_ACCOUNT_CAPTION = (
-    "Matched functions, identified libraries, matching embedded data, and alignment padding."
-)
+CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
 
 DATA_SECTION_ORDER = (".data", ".rdata", ".bss")
 
@@ -158,8 +156,8 @@ class StatusReport:
     #: Alignment-fill bytes in .text gaps and native tails; non-fill gaps are
     #: listed in unattributed_ranges. None when the binary could not be read.
     padding_bytes: int | None = None
-    embedded_data_bytes: int = 0
-    embedded_data_matched_bytes: int = 0
+    embedded_data_bytes: int = field(default=0, init=False)
+    embedded_data_matched_bytes: int = field(default=0, init=False)
     unattributed_ranges: list[tuple[int, int]] = field(default_factory=list)
     # Alignment fill found inside those tails; counted as padding.
     tail_padding_bytes: int = 0

@@ -2477,10 +2477,7 @@ class TestAccounting:
         _render_terminal(report)
         out = buf.getvalue()
         assert "…" not in out
-        assert (
-            "Matched functions, identified libraries, matching embedded data, and alignment padding."
-            in out
-        )
+        assert "Matched functions, identified libraries, and alignment padding." in out
         assert any(
             line.replace("│", "").split() == [".data", "212", "184", "0", "396"]
             for line in out.splitlines()
