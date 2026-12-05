@@ -280,6 +280,14 @@
 - `rebrew library identify` and op `rebrew.identify_library` skip a signature file python-flirt parses but cannot compile (a signature with an empty pattern) and list it in `unreadable_signatures`, as they do for a file they cannot parse. The compile panic is a `BaseException` that passed identify's `except Exception`, so one such file in a project's `flirt_sigs/` answered 500 `engine-error` and lost every candidate of the run. (D-engines10-2003)
 - A FLIRT scan (`rebrew library identify`, `rebrew binary analyze`, op `rebrew.identify_library`) no longer reads a signature file that a signature directory's `index.json` names outside that directory. A project's own `flirt_sigs/index.json` keys were joined to the directory unchecked, so a key such as `../../../<other project>/flirt_sigs/x.pat` matched another project's file against the caller's binary, and `unreadable_signatures` told a missing path from a present one. An index with such a key is now refused like an unreadable index: the scan logs a warning and reports no FLIRT candidates. (D-engines10-2002)
 
+## [6.105.2] - 2026-12-05
+
+### Fixed
+
+- Live and exported coverage grids give explicitly sized data between functions
+  in the text section its own named cell. Adjacent function sizes and alignment
+  fill retain their boundaries.
+
 ## [6.105.1] - 2026-12-05
 
 ### Fixed
