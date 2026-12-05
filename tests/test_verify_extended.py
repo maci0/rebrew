@@ -1006,6 +1006,54 @@ class TestVerifyCli:
         assert report["data"]["matched"] == 1
         assert ("section_copied_warning" in report["data"]) is (acknowledgement == "none")
 
+    @pytest.mark.parametrize("mode", ["--no-promote", "--dry-run"])
+    @pytest.mark.parametrize("acknowledgement", ["flag", "configured"])
+    def test_data_measurement_does_not_write_verdicts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, acknowledgement: str
+    ) -> None:
+        from bin_util import append_pe_section, make_pe
+
+        from rebrew.formats.binary_loader import load_binary
+        from rebrew.metadata.data import get_data_entry, set_data_fields_batch
+        from rebrew.verify.cli import app
+
+        cfg = _cfg(tmp_path)
+        image = append_pe_section(make_pe(b"\xc3"), ".data", b"abcdefgh")
+        cfg.target_binary.write_bytes(image)
+        section = load_binary(cfg.target_binary).sections[".data"]
+        built = bytearray(image)
+        built[section.file_offset] ^= 1
+        built_path = tmp_path / "built.dll"
+        built_path.write_bytes(built)
+        set_data_fields_batch(
+            tmp_path,
+            [
+                {
+                    "module": "SERVER",
+                    "va": section.va,
+                    "fields": {
+                        "name": "value",
+                        "size": 4,
+                        "section": ".data",
+                        "status": "VERIFIED",
+                    },
+                }
+            ],
+        )
+        before = get_data_entry(tmp_path, section.va, "SERVER")
+        args = ["--data", "--json", "--built", str(built_path), mode]
+        if acknowledgement == "flag":
+            args.append("--raw-link")
+        else:
+            cfg.raw_link = built_path
+        self._patch_flow(monkeypatch, cfg, passed=0)
+
+        result = CliRunner().invoke(app, args)
+
+        assert result.exit_code == EXIT_MISMATCH, result.output
+        assert cli_payload(result)["data"]["results"][0]["status"] == "DRIFT"
+        assert get_data_entry(tmp_path, section.va, "SERVER") == before
+
     @pytest.mark.parametrize(
         "acknowledgement",
         [

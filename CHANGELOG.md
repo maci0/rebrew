@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- `verify --data --no-promote` no longer writes data verdicts when the built image is a raw link.
+
 ## [6.108.0] - 2026-12-06
 
 ### Changed

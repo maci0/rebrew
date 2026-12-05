@@ -1342,7 +1342,7 @@ def main(
             )
         if _dsec and not raw_link:
             data_report["section_copied_warning"] = _dsec
-        if not dry_run:
+        if not (dry_run or no_promote):
             from rebrew.metadata.data import (
                 DATA_STATUS_UNCHECKED,
                 load_data_metadata,
