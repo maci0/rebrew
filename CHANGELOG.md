@@ -1,5 +1,15 @@
 ## [Unreleased]
 
+## [6.105.1] - 2026-12-05
+
+### Fixed
+
+- `rebrew status` reports explicitly sized data in gaps between functions in
+  `.text` as `EMBEDDED_DATA`. Its code account credits the bytes that match at
+  their addresses in the configured raw link. Function and padding counts keep
+  their own extents. JSON includes `embedded_data_bytes` and
+  `embedded_data_matched_bytes`.
+
 ## [6.105.0] - 2026-12-04
 
 ### Added

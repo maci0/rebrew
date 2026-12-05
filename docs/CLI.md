@@ -5738,7 +5738,7 @@ for filters, pagination, error responses, and logging.
 The `--summary` progress lines (byte-matched functions, per-status counts,
 library identified, and the code account when the section size is known) are
 `rebrew status`'s own figures, including the caption
-`Matched functions, identified libraries, and alignment padding.`  `identified_bytes` / `identified_pct` in
+`Matched functions, identified libraries, matching embedded data, and alignment padding.`  `identified_bytes` / `identified_pct` in
 `--json` are the `.text` bytes claimed by any bound function, stubs and
 library code included, and the terminal prints that figure as `Identified spans`.
 `registry` is the inventory size.  The coverage

@@ -58,7 +58,9 @@ LETTER_STATUSES = (
     ("STUB", "S", STATUS_COLORS["STUB"]),
 )
 
-_DEFAULT_CODE_ACCOUNT_CAPTION = "Matched functions, identified libraries, and alignment padding."
+_DEFAULT_CODE_ACCOUNT_CAPTION = (
+    "Matched functions, identified libraries, matching embedded data, and alignment padding."
+)
 
 
 def _default_code_account_headline(pct: float, accounted: int, total: int) -> str:
