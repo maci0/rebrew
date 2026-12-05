@@ -4383,6 +4383,14 @@ Replay: the command returns `violations: 0` with one row. That row has an empty
 `dsyms`, a populated `bsyms`, `min_addr` 0, `max_addr` 0 and empty `flags`.
 `unowned` is populated and `duplicate_owned` is empty.
 
+Follow-up (2026-12-06): target selection now fails closed, but still searches
+only `build/CMakeFiles`. Guild's active client objects live under
+`build/clients/CMakeFiles`, while `build/CMakeFiles` contains server targets.
+`rebrew data layout audit --target Europa1400Gold_TL.exe --json` reports
+`unresolved CMake link output`. Accept an explicit CMake binary directory or
+resolve the selected image's build tree, and use `link_objects_in` to inspect
+only its linked objects. The same selection applies to Gold.
+
 ## data layout converge measures an image it did not link (2026-11-03)
 
 `rebrew data layout converge --dry-run --json` returns
