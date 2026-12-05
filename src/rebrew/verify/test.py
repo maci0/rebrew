@@ -132,7 +132,13 @@ def _cmake_pin_for(source: str | Path, cfg: ProjectConfig) -> tuple[str | None, 
     Returns ``(toolchain, flags)`` from ``flags.make``, both empty/None when
     the file is not pinned or there is no configured build tree.
     """
-    build_dir = Path(getattr(cfg, "build_dir", "build"))
+    raw_build = getattr(cfg, "build_dir", "build")
+    build_dir = Path(raw_build)
+    raw_link = getattr(cfg, "raw_link", None)
+    if raw_build == "build" and raw_link:
+        link_dir = Path(raw_link).parent
+        if link_dir != Path(".") and link_dir != build_dir:
+            build_dir = link_dir
     try:
         from rebrew.buildsys.check import per_file_pin
     except ImportError:

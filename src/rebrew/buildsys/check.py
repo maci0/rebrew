@@ -128,7 +128,14 @@ def _extract_pin(tokens: Iterable[str]) -> tuple[str | None, str]:
         (tok.split(":", 1)[1] for tok in toks if tok.startswith("/REBREW_TOOLCHAIN:")),
         None,
     )
-    flags = " ".join(t for t in toks if not t.startswith(("/REBREW_TOOLCHAIN", "/F", "/Y", "/Z")))
+    flags = " ".join(
+        t
+        for t in toks
+        if t not in ("/D", "-D", "/U", "-U", "/I", "-I")
+        and not t.startswith(
+            ("/REBREW_TOOLCHAIN", "/F", "/Y", "/Z", "/D", "-D", "/U", "-U", "/I", "-I")
+        )
+    )
     return toolchain, flags
 
 
