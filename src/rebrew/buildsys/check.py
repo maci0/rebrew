@@ -491,10 +491,8 @@ def per_file_pin(
     if flags_make is None:
         return None, ""
     recorded = _recorded_in_order(flags_make.read_text(encoding="utf-8", errors="replace"))
-    # The recorded key embeds the source's relative path, e.g.
-    # ``CMakeFiles/dir/src/a/one.c.obj`` for ``src/a/one.c``.  Match the object
-    # whose basename is ``<source-name>.obj`` (source NAME, not stem, because
-    # ``one.c`` -> ``one.c.obj``).
+    # Keys embed relative source paths, e.g. ``CMakeFiles/dir/src/a/one.c.obj``
+    # for ``src/a/one.c``. Match by basename, retaining the source extension.
     want = source_path.name + ".obj"
     for obj, tokens in recorded.items():
         if Path(obj).name != want:

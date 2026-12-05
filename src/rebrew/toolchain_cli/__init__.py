@@ -563,7 +563,7 @@ def vendor_cmd(
             raise
         _abort_incomplete_vendor(extract_dir, f"vendor {name} failed: {exc}", json_mode=json_output)
 
-    # The restructures below move children one at a time, so an OSError part
+    # The restructures below move children one by one, so an OSError part
     # way through leaves the tree split between two layouts.  The completeness
     # probe only looks for the compiler, so the next run would report
     # "Already present" over a tree the image cannot build.  Abort instead.

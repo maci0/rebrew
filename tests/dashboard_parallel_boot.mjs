@@ -24,7 +24,7 @@ globalThis.fetch = (path) => {
 	else if (path.startsWith("/api/functions"))
 		body = { functions: [], count: 0, total: 0 };
 	else if (path.startsWith("/api/globals")) body = { globals: [], total: 0 };
-	// Hold every follow-up response until all have been requested.
+	// Hold follow-up responses until every request arrives.
 	return new Promise((resolve) =>
 		held.push(() => resolve({ ok: true, json: async () => body })),
 	);

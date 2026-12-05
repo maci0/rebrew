@@ -141,8 +141,8 @@ class ProjectConfig:
     project_name: str = ""
     default_jobs: int = DEFAULT_PROJECT_JOBS  # see DEFAULT_PROJECT_JOBS
     output_dir: Path = field(default_factory=lambda: Path())
-    # Image the linker wrote, before postlink copies reference bytes.
-    # None: status scores only build/<target>.
+    # Linker output before postlink copies reference bytes.
+    # None: score only build/<target>.
     raw_link: Path | None = None
 
     # --- compiler ---

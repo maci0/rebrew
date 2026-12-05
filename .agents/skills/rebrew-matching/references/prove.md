@@ -1,8 +1,8 @@
 # Prove (symbolic equivalence): details
 
-Use for structural diffs blocking EXACT/RELOC. Single-function mode accepts
-NEAR_MATCHING/SIZE_MISMATCH or a STUB with nonempty BLOCKER or nonzero
-BLOCKER_DELTA. Classify first, then prove.
+Classify structural diffs blocking EXACT/RELOC before proving.
+Single-function mode accepts NEAR_MATCHING/SIZE_MISMATCH or a STUB with
+nonempty BLOCKER or nonzero BLOCKER_DELTA.
 
 ```bash
 rebrew diagnose near src/bench/<file>.c --json    # classify: register/equivalent/reloc/structural
@@ -20,9 +20,8 @@ rebrew prove my_func --suggest-watch --json
 rebrew prove my_func --watch-va 0x10123456 --json
 ```
 
-A `REGISTER (N% of delta)` diagnosis suggests trying proof on the selected
-function. If a loop yields "no terminal states", retry with
-`--loop-bound 50 --timeout 120`. Batch mode (`rebrew prove --all`) excludes
+Try proof after `REGISTER (N% of delta)`. For a loop with "no terminal states",
+retry with `--loop-bound 50 --timeout 120`. `rebrew prove --all` excludes
 `--start-offset` and `--end-offset`. `--ceiling` and `--max-delta` require
 `--all` and exclude each other. `rebrew prove src/bench/<file>.c --watch`
 rejects `--json`. Selection rules are in `rebrew-workflow`.

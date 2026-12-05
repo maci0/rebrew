@@ -12,9 +12,9 @@ Measurements of Rebrew hot paths, retained optimizations, and rejected experimen
 
 ## Whole-repository review of 6.99.0
 
-Baseline `c3b9b936`, with the following paths exercised or inspected. Sample
-sizes come from repository fixtures and prior local runs. Project size
-distribution, device mix, traffic, and production cache hit rates are unknown.
+Baseline `c3b9b936`. Paths were exercised or inspected. Sample sizes come from
+fixtures and prior local runs. Project size distribution, device mix, traffic
+and production cache hit rates are unknown.
 
 | Surface | Entry points and scale |
 | --- | --- |

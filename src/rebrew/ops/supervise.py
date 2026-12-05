@@ -145,7 +145,7 @@ POLL_SECONDS = 0.5
 CHILD_STOP_SECONDS = 2
 
 
-#: The rebrew commands one call of an op runs beside its child, one at a time
+#: The rebrew commands one call of an op runs beside its child, one by one
 #: (``run_rebrew``): ``none`` or ``one``.  A command's jobs are threads in it, not more
 #: commands.  Published per supervised op in the dispatch schema as ``commands``.
 type Commands = Literal["none", "one"]

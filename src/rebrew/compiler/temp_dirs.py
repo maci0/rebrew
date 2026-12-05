@@ -183,10 +183,8 @@ def sweep_stale_temp_dirs(
     # exceeds age_s) while a backward step future-dates touched.  Neither is
     # trustworthy on its own: require the wall-clock age to exceed age_s by
     # more than the plausible step, and never sweep a tree whose newest mtime
-    # is in the future relative to *now* (that tree was written under a
-    # clock that has since moved backward, so its age is understated, not
-    # overstated — deleting it would be safe only if it were truly idle, which
-    # a future mtime contradicts).
+    # is in the future. A backward clock step understates that tree's age,
+    # and a future mtime rules out the idle time needed for deletion.
     _CLOCK_STEP_TOLERANCE_S = 3600.0
     removed: list[Path] = []
     try:

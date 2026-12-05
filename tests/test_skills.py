@@ -292,7 +292,7 @@ class TestSkillNameNormalization:
         monkeypatch.setenv(REBREW_SKILLS_DIR_ENV, str(tmp_path))
         # NFD spelling on the command line, NFC in the file: the same file.
         # ``is not None`` would also pass if a packaged skill of another name
-        # were returned, or if only one of the two spellings resolved.
+        # were returned, or if only one of two spellings resolved.
         expected = tmp_path / "cafe-skill" / "SKILL.md"
         assert _find_skill("cafe\u0301-skill") == expected
         assert _find_skill("caf\u00e9-skill") == expected

@@ -563,12 +563,11 @@ static int finish(pid_t pid) {
     ;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
-/* Run the profile's process once (the session start, which must exit 0), then
- * serve requests until end of file on channel. A request is the JSON object
- * {"args": [...], "cwd": "/..."} with two descriptors for stdout and stderr;
- * it runs with the profile's environment, and the reply is its int32 exit
- * status (128 + signal number when killed). A malformed request ends the
- * session with status 125. */
+/* Start the profile's process once. It must exit 0. Serve until channel EOF.
+ * Requests carry {"args": [...], "cwd": "/..."} and stdout/stderr descriptors.
+ * Run with the profile's environment and reply with int32 exit status
+ * (128 + signal number when killed). A malformed request ends the session
+ * with status 125. */
 static void serve(json_object *cfg, int channel) {
   json_object *p = field(cfg, "process");
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));
@@ -688,8 +687,8 @@ static int init_child(void *opaque) {
   exec_process(c->cfg);
   return 125;
 }
-/* The calling thread may exit mid-session. Use peer closure instead of a
- * parent death signal to kill namespace init. */
+/* Kill namespace init on peer closure. A parent death signal can fire
+ * when the calling thread exits mid-session. */
 static int wait_serving(pid_t pid, int channel) {
   int pidfd = syscall(SYS_pidfd_open, pid, 0);
   if (pidfd < 0)

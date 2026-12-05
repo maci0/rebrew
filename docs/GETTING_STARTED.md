@@ -1,10 +1,9 @@
 # Getting started
 
-Start with one function from your binary. Rebrew compiles your C with the
-selected profile and compares the output against the original bytes.
-`test` and `verify` record STATUS in project metadata. Use the CLI to update
-`rebrew-functions.toml` and `rebrew-data.toml`. Keep STATUS out of C source.
-See [metadata ownership](METADATA.md).
+Start with one function. Rebrew compiles C with the selected profile and
+compares it against the original bytes. `test` and `verify` record STATUS in
+metadata. Update `rebrew-functions.toml` and `rebrew-data.toml` through the CLI.
+Never write STATUS in C. See [metadata ownership](METADATA.md).
 
 ## Prerequisites
 
@@ -31,7 +30,7 @@ rebrew intake /path/to/game.exe
 
 `intake` suggests a compiler profile, copies the binary into `original/`,
 builds a function inventory, and generates stubs for unmatched functions it can
-document. The summary reports how many functions it discovered and documented.
+document. The summary counts discovered and documented functions.
 If you know the compiler, pass `--toolchain <profile>`. See
 [onboarding](ONBOARDING.md) for manual setup and discovery errors.
 

@@ -1,7 +1,7 @@
 # Documentation style
 
 Give each contract one reference. Guides show workflows and link to flags,
-schemas, and edge cases. Find topics in the [documentation index](README.md).
+schemas and edge cases. See the [documentation index](README.md).
 
 ## One home per fact
 
@@ -42,6 +42,5 @@ uv run --frozen pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py te
 uv run --frozen pytest -q tests/test_skills_sync.py tests/test_render_skills.py tests/test_skill_commands_validate.py tests/test_validate_skill_commands.py tests/test_init.py
 ```
 
-The command validator checks command paths and registered flags through
-`--help`. Verify argument values, write behavior, and result semantics against
-implementation or focused tests.
+The validator checks command paths and registered flags via `--help`. Verify
+argument values, writes and results against implementation or focused tests.

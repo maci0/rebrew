@@ -1511,7 +1511,7 @@ class TestCiPins:
         assert ok.returncode == 0, ok.stdout + ok.stderr
         assert "dist provenance OK" in ok.stdout
 
-        # One byte appended to the wheel: the key is still present, the value
+        # One byte appended to the wheel: the key remains, the value
         # no longer describes the file, which is what the old grep missed.
         with wheel.open("ab") as handle:
             handle.write(b"x")

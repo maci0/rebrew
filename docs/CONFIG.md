@@ -2,11 +2,10 @@
 
 Project commands read target and toolchain settings from `rebrew-project.toml`.
 
-Start with the commented configuration in [`rebrew-project.toml.example`](../rebrew-project.toml.example).
-Copy it to `rebrew-project.toml`.
-The loader warns about unknown top-level, project, target, compiler, and linker keys.
-It rejects unknown keys in strict sections such as `[metadata]` and
-`address_comments`, and rejects the retired `marker` key.
+Copy the commented [`rebrew-project.toml.example`](../rebrew-project.toml.example)
+to `rebrew-project.toml`. Unknown top-level, project, target, compiler and
+linker keys warn. Unknown keys in strict sections such as `[metadata]` and
+`address_comments` fail. The retired `marker` key also fails.
 
 - [Target settings and defaults](#what-the-config-loader-provides)
 - [Compiler](#compiler-configuration), [linker](#linker-settings-link), and [cache](#compile-cache-backend)
@@ -15,8 +14,8 @@ It rejects unknown keys in strict sections such as `[metadata]` and
 
 ## `rebrew-project.toml` (Project Root)
 
-Multiple targets are supported in `rebrew-project.toml`.
-Tools use `[project].default_target` unless `--target <name>` is passed.
+`rebrew-project.toml` supports multiple targets. `--target <name>` overrides
+`[project].default_target`.
 
 ```toml
 [project]
@@ -58,10 +57,9 @@ libs = "toolchain/msvc/6.0-win32/source/VC98/Lib"
 
 ## Metadata storage
 
-`[metadata].backend` selects one storage backend for the managed documents.
-TOML is the default. SQLite and PostgreSQL are also available. Use ordered
-`read_backends` and `write_backends` for replication. A setting change alone
-does not transfer existing metadata. See [backend selection](METADATA.md#storage-api-and-backend-selection)
+`[metadata].backend` selects TOML (default), SQLite or PostgreSQL for managed
+documents. For replication, order `read_backends` and `write_backends`.
+Changing the setting leaves existing metadata in place. See [backend selection](METADATA.md#storage-api-and-backend-selection)
 for the supported combinations, migrations, and backups.
 
 ## What the Config Loader Provides

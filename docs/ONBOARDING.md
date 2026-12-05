@@ -1,7 +1,7 @@
 # Project setup and troubleshooting
 
-For onboarding and a first match, see [Getting started](GETTING_STARTED.md).
-Use this guide for setup choices and common errors.
+Choose a setup path or diagnose common errors here. For onboarding and a first
+match, see [Getting started](GETTING_STARTED.md).
 
 ## Choose a setup command
 
@@ -26,19 +26,17 @@ root, rerun intake with the copied binary, for example
 name and filename suffix, intake overwrites the reference copy before discovery
 runs. The replacement stays on disk if discovery fails. Intake preserves edited
 source files.
-After writing the inventory, intake can remove untouched generated stubs
-and their metadata rows for functions that disappeared. If the previous
-inventory was unreadable or the new one is shorter, it keeps those stubs
-and rows. The new inventory is already on disk in either case.
+After saving the inventory, intake can remove untouched generated stubs and
+rows for vanished functions. It keeps them if the prior inventory was
+unreadable or the new inventory is shorter.
 For custom paths, use [manual discovery](#manual-discovery).
 
 ### Interactive wizard
 
-With terminal input, `rebrew init` prompts for the binary, compiler profile,
-target name, and shell completions that you left unspecified. It looks in
-`original/` and the current directory for binaries and uses compiler detection
-to suggest a profile. Review the settings at the confirmation prompt. After
-creating the scaffold, the wizard can offer to build a missing compiler image.
+With terminal input, `rebrew init` prompts for unspecified binary, compiler
+profile, target name and shell completions. It searches `original/` and the
+current directory for binaries and suggests a detected profile. Review the
+confirmation prompt. After scaffolding, it can offer to build a missing image.
 
 Use `--no-wizard` or `--json` to skip prompts. Non-interactive input also skips
 the wizard. See [init options](CLI.md#rebrew-init).

@@ -1,7 +1,7 @@
 # Rebrew ideas: features the guild-rebrew effort needed but lacked
 
-This ledger records proposals, shipped fixes, and evidence from the
-Guild `server.dll` byte-matching campaign. Entries with dates and status notes give their disposition. Use the [CLI reference](CLI.md) for executable commands.
+Proposals, shipped fixes and evidence from Guild `server.dll` byte matching.
+Dates and statuses record dispositions. Commands appear in the [CLI reference](CLI.md).
 
 - [October 24 follow-up audit](#october-24-follow-up-audit) summarizes the
   confirmed fixes and open library-provider work as of that pass.
@@ -27,6 +27,15 @@ Guild `server.dll` byte-matching campaign. Entries with dates and status notes g
 - Research and project-specific experiments retain their existing disposition
   in the earlier consolidation audit; an old unchecked box is not evidence that
   its feature is missing.
+
+## Shared CMake driver files for multiple profiles (2026-12-06)
+
+Generating the SP5 and SP5 Processor Pack toolchains into one directory used
+to duplicate the Windows setup and the compiler, linker, and librarian rules.
+The generator now emits shared driver files and keeps the profile name and
+compiler version in each entry point. Guild uses both profiles in one checkout.
+
+Replay with `uv run --frozen pytest tests/test_cmake_tc.py -k generated_toolchain`.
 
 ## Inventory retirement and enclosing replacements — implemented (2026-10-24)
 
@@ -296,7 +305,7 @@ workflow failures without an additional authority or storage system.
 - [ ] **Serialized link-test queue.**
   Pain: agents cannot link-test (measurement serialised); object-metric
   ranking mispredicts; coordinator bottleneck. Feature: `rebrew linktest
-  --queue` accepting candidate files, running one at a time, reporting
+  --queue` accepting candidate files, running one by one, reporting
   deltas. Evidence: workflow-traps §1.
 - [ ] **Agent file-ownership guard.**
   Pain: fan-out without ownership check broke two rounds. Feature: `rebrew

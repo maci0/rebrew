@@ -1150,8 +1150,8 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         for directory, tree in trees
         for source in tree
     }
-    # A collection write replaces its main file and drop-ins one at a time;
-    # take restore's locks, in its order, so the copy sees whole collections.
+    # Collection writes replace the main file and drop-ins sequentially.
+    # Lock in restore order to copy whole collections.
     with contextlib.ExitStack() as locks:
         locks.enter_context(file_transaction(root, _PROJECT_CONFIG_NAME))
         for store in sorted(collections):

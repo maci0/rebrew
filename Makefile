@@ -1117,21 +1117,15 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # import-cycle and import-layering hooks that the CI pre-commit job also
 # runs).  For full hook parity (hygiene + skills validate) also run
 # `make check` before a PR.
-# `all` runs gen-skills-check too: the CI test job runs make coverage (which
-# covers test_skills_sync.py) and the pre-commit job runs test_skills_sync.py
-# through the pytest hook only on push, so a local `make all` without it
-# could miss a stale .agents/skills/ that passes every gate above.
+# `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
+# coverage, and the pre-commit pytest hook covers it only on push.
 all: format-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
-# Full local verification: single runnable step mirroring every CI gate
-# (all non-mutating gates + pre-commit hook parity + reproducible build +
-# wheel smoke install + SBOM).  ``sbom`` runs last on purpose: ``make build``
-# clears dist/*.cdx.json, and ``sdist-check`` depends on ``build``, so an
-# earlier sbom leaves dist/ with no BOM for the same reason CI had to move its
-# step.  ``smoke-wheel`` runs after ``sdist-check`` so it installs the same
-# wheel the sdist comparison already accepted, and ``verify-dist`` runs after
-# both because it reads the bytes those two leave in dist/ and the manifest
-# ``build`` recorded for them.
+# Mirror CI locally: non-mutating gates, hook parity, reproducible build,
+# wheel smoke install and SBOM. ``sdist-check`` depends on ``build``, which
+# clears dist/*.cdx.json. Run ``sbom`` last, as in CI. ``smoke-wheel`` installs
+# the accepted wheel after ``sdist-check``. ``verify-dist`` then checks dist/
+# against the manifest from ``build``.
 pr-check: all check build sdist-check smoke-wheel build-repro verify-dist sbom
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).

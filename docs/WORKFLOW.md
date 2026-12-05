@@ -33,18 +33,17 @@ includes a `command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
-Open the source file listed by `todo`. If the function has no source, generate
-a skeleton using its virtual address. The examples below use `0x00401000`.
+Open the source listed by `todo`. If absent, generate a skeleton by VA, such as
+`0x00401000`.
 
 ```bash
 rebrew skeleton 0x00401000
 ```
 
-Choose any options before creating the skeleton. Add `--decomp --decompiler ghidra`
-to include decompilation from a configured Ghidra backend, `--xrefs` for
-cross-references, or `--append existing_file.c` to put the definition in an
-existing source file. Rebrew records the binding and prints the source path
-and test command. See [skeleton options](CLI.md#rebrew-skeleton).
+Set options before creating the skeleton. Use `--decomp --decompiler ghidra`
+for configured Ghidra output, `--xrefs` for cross-references or
+`--append existing_file.c` to add the definition to existing source. Rebrew
+records the binding and prints the source path and test command. See [skeleton options](CLI.md#rebrew-skeleton).
 
 ### 3. Get the decompilation
 
@@ -65,8 +64,7 @@ See [library attribution](GETTING_STARTED.md#5-check-library-attribution).
 
 ### 4. Implement the function
 
-Implement the function in the dialect your compiler supports. For MSVC 6, use
-C89 and refer to the [compiler-specific patterns](CODEGEN_PATTERNS.md).
+Use the compiler’s dialect. For MSVC 6, use C89 and the [matching patterns](CODEGEN_PATTERNS.md).
 
 ### 5. Test the match
 
@@ -79,10 +77,9 @@ move to the next function. For a mismatch, inspect the diff. If compilation
 or symbol extraction fails, check the compiler output or the source binding.
 See [match types](MATCH_TYPES.md) for verdict rules.
 
-`--dry-run` (single-function) compiles and prints the would-be STATUS change
-without writing: useful to preview a promotion or a `--force-status` demotion
-before applying it. `test --all --dry-run` lists batch candidates without
-compiling.
+For one function, `--dry-run` compiles and previews STATUS promotion or
+`--force-status` demotion without writing. `test --all --dry-run` lists
+batch candidates without compiling.
 
 ### 6. Inspect byte mismatches
 

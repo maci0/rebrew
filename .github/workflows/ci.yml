@@ -20,16 +20,13 @@ concurrency:
   # commit's verified wheel, sdist, SBOM, and buildinfo.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# uv / Python / resembl pins and the shared setup steps live in one place:
-# .github/actions/uv-env/action.yml (used by both workflows).
-# Third-party Actions are commit-SHA pinned (mutable tags can be retargeted);
-# Dependabot's github-actions group refreshes the SHAs weekly.
+# Both workflows share uv, Python, resembl and setup in .github/actions/uv-env/action.yml.
+# Pin third-party Actions by commit SHA to prevent tag retargeting.
+# Dependabot's github-actions group updates the SHAs weekly.
 env:
-  # typer renders every --help with ANSI codes whenever GITHUB_ACTIONS is set
-  # (it treats the GitHub log renderer as a color terminal), which splits
-  # option names across escape sequences and breaks every assertion on help
-  # text: the help-listing tests, the SKILL.md validator, and the
-  # cli-contract grep.  This is typer's own switch for turning that off.
+  # Disable Typer's ANSI --help output under GITHUB_ACTIONS. Typer treats
+  # the log renderer as a color terminal and splits option names with ANSI
+  # escapes, breaking help tests, the SKILL.md validator and cli-contract grep.
   _TYPER_FORCE_DISABLE_TERMINAL: "1"
   # GH_TOKEN is NOT workflow-wide: map secrets.GITHUB_TOKEN only onto the
   # resembl-clone steps below so pytest/ruff/mypy never see the token.

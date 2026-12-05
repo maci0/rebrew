@@ -1,21 +1,19 @@
 # Metadata & Derived-State Architecture (the "store tiers")
 
-Choose storage under [backend selection](#storage-api-and-backend-selection).
-Preserve metadata with [backup and restore](#backup-and-restore). See [field ownership](#who-owns-which-fact) for authoritative
-writers and [store formats](#store-formats) for on-disk artifacts.
+[Choose a backend](#storage-api-and-backend-selection) and [back up metadata](#backup-and-restore).
+See [field owners](#who-owns-which-fact) and [on-disk formats](#store-formats).
 
 ## Storage API and backend selection
 
-The four managed stores below use `rebrew.metadata.storage.metadata_store(path)`.
+`rebrew.metadata.storage.metadata_store(path)` serves all four managed stores.
 Its `MetadataStore` protocol owns persistence, discovery, fingerprints, review
-snapshots and transactions. Domain APIs still own validation, identities,
-provenance and earned verdicts. Call `rebrew.metadata.functions`,
+snapshots and transactions. Domain APIs own validation, identities, provenance
+and earned verdicts. Write through `rebrew.metadata.functions`,
 `rebrew.metadata.data`, `rebrew.metadata.source_provenance`, `rebrew.c_syntax.type_metadata`
-or the library API when changing records. A storage handle stays bound to its
-backend; domain write locks select storage again after acquiring the project
-configuration lock.
+or the library API. Handles stay bound to their backend. Domain writers
+reselect storage after locking project configuration.
 
-TOML remains the default. Experimental SQLite is enabled per project:
+TOML is the default. Enable experimental SQLite per project.
 
 ```bash
 rebrew metadata migrate sqlite --dry-run --json
@@ -33,8 +31,7 @@ The report lists inactive destination documents that will be removed because
 they are absent from the active source. Source files remain available after a
 transfer. Before overwriting an inactive local store, migration saves its
 pre-image as `.before-transfer` and rotates older copies when their bytes differ.
-A failed transfer leaves the source selected. Retry to replace any
-incomplete inactive destination.
+After a failed transfer, the source stays selected. Retry to replace the incomplete inactive destination.
 
 SQLite uses the canonical project-root `rebrew-metadata.sqlite3` database,
 protected by its `.lock` sidecar and mode 0444 at rest. A read that finds a

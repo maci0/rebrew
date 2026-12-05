@@ -227,7 +227,7 @@ registry refresh alone does not remount the CLI.
 ### Add a CLI plugin
 
 Ordinary command authors use `CliComponent` through package entry points;
-they do not need to implement a custom service component. A package can
+they need not implement a custom service component. A package can
 publish a callable named `hello` as follows:
 
 ```toml

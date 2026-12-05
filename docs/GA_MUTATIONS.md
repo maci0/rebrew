@@ -398,7 +398,7 @@ linger invisible in the preamble.  File-level pragmas (`pack`, `warning`,
 - `#pragma function(...)`: the intrinsic inverse; rare in matching
   practice, and `remove_intrinsic` covers the frequent direction.
 
-**Toolchain note**: MSVC 6 accepts all of the above.  mingw-16.2.0 (posix)
+**Toolchain note**: MSVC 6 accepts all the above.  mingw-16.2.0 (posix)
 ignores them with a warning. The GA does not filter them by flag style, so on
 posix targets they can still be selected and spend attempts and compiles
 without changing codegen.

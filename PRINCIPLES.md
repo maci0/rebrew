@@ -2,13 +2,12 @@
 
 ## 1. Idempotency First
 
-Commands must safely repeat on unchanged inputs. Identical writes preserve
-content and timestamps. Retries must preserve evidence.
+Safely repeat commands on unchanged inputs. Preserve content and timestamps on
+identical writes and evidence on retries.
 
 ## 2. Config-Driven Execution
 
-Resolve project inputs from `rebrew-project.toml`. CLI overrides must remain
-explicit and reproducible.
+Read project inputs from `rebrew-project.toml`. Keep CLI overrides explicit and reproducible.
 
 ## 3. Composability and Modularity
 
@@ -35,8 +34,8 @@ adopting a source, declaration or compiler change.
 
 ## 7. Reuse Verified Evidence
 
-Start with well-supported, tractable work. Feed verified names, types, calls and
-library identities back into the canonical catalog.
+Start with tractable work backed by evidence. Record verified names, types, calls
+and library identities in the canonical catalog.
 
 ## 8. Bi-Directional Synchronization
 
@@ -96,4 +95,4 @@ separate. Never hand-edit managed stores or put STATUS in C.
 
 Source rewrites use atomic replacement. Local TOML and SQLite stores use
 locked writes and return to mode `0444`. PostgreSQL uses database permissions.
-Atomicity covers each published file or store. Coordinate multi-file operations separately.
+Atomicity is per published file or store. Coordinate multi-file operations separately.

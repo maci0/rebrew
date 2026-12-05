@@ -299,15 +299,14 @@ function in the file is tested.  A resolved size and any explicit `--cflags`,
 `rebrew diff` / `rebrew diagnose near` can resolve them later without re-supplying
 them, and `rebrew verify` recompiles with the flags that produced the match.
 
-`test` reads CMake pins from the build tree containing the configured `raw_link`,
-or from the project's `build/` tree. In multi-target projects, the File API
-codemodel must associate the source with the selected output (`raw_link` or
-`build/<target>`). To request it, create an empty `.cmake/api/v1/query/codemodel-v2`
-in the build directory and rerun CMake configure. Without an unambiguous pin,
-`test` uses the selected target's normal compiler settings. Single-target projects
-also accept `compile_commands.json` and legacy `flags.make` custom options.
-A pin supplies an unset compiler or flags. A promoting `--cflags` write fails
-when a CMake pin would override it.
+`test` reads CMake pins from the configured `raw_link` build tree or the
+project's `build/` tree. For multiple targets, the File API codemodel must
+tie the source to `raw_link` or `build/<target>`. To request it, create an empty
+`.cmake/api/v1/query/codemodel-v2` in the build directory and rerun CMake
+configure. Single-target projects also accept `compile_commands.json` and
+legacy `flags.make` custom options. Unambiguous pins supply unset compiler
+or flags. Otherwise use target settings. A promoting `--cflags` write fails
+if a CMake pin would override it.
 
 `rebrew test --all` rejects `--cflags`, `--toolchain`, `--size`, `--va`,
 `--symbol`, `--target-bin`, `--force-status`, `--fix-sizes`, `--linked`, and

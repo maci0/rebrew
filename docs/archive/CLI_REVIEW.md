@@ -233,7 +233,7 @@ generators, tests, and migration notes together.
   and prove for semantic equivalence. Document that test --all reuses verify's
   engine but forces recompilation. Their different behavior is useful.
 - Prefer shared compilation and selection below the CLI for probe/diff/drift/
-  gap/near analysis; a single enormous command is not required to share code.
+  gap/near analysis; a single enormous command need not share code.
 
 ## Complete route review
 

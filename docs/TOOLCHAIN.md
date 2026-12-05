@@ -211,7 +211,7 @@ The same key under `[targets.<name>.compiler]` overrides the project choice.
 An explicit value wins over `REBREW_CONTAINER_RUNTIME`. Omitting it preserves
 that environment setting, whose default is Docker. `runner` is the separate
 compiler-loader setting; it does not select a container backend. Image build and
-pull commands continue to use `REBREW_CONTAINER_RUNTIME`; set that variable to
+pull commands keep using `REBREW_CONTAINER_RUNTIME`; set that variable to
 `podman` when preparing images for Podman execution. CMake build drivers honor
 the project-level `compiler.execution_backend` for CL, LINK and LIB as well.
 CMake commands carry a profile pin rather than a Rebrew target identity, so

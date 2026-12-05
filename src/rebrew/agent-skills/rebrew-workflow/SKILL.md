@@ -15,33 +15,30 @@ license: MIT
 
 Work loop: `todo` → library check → native review → C → `test`/`diff` → `verify`/lint. Switch to matching when byte improvements stall.
 
-Invoke tools as `rebrew <command>`. Names such as `rebrew-workflow` identify
-skills, not executables. Build tools also use the umbrella: CMake invokes
-`rebrew build driver <cl|link|lib> -- <arguments>` and objdiff invokes
-`rebrew build objdiff-driver <target> <base-object>`. Compiler flags follow `--` so
-they pass through unchanged.
+`rebrew <command>` invokes the CLI. `rebrew-workflow` names a skill only.
+CMake uses `rebrew build driver <cl|link|lib> -- <arguments>`, and objdiff uses
+`rebrew build objdiff-driver <target> <base-object>`. Pass compiler flags
+after `--` to forward them unchanged.
 
-Project workflow commands find `rebrew-project.toml` by walking up from the
-working directory. Binary inspection subcommands can also accept a binary
-path. Use `--json` (`Output results as JSON`). `--dry-run` means `Preview
+Project commands search upward from the working directory for
+`rebrew-project.toml`. Binary inspection can also take a binary path. Use `--json` (`Output results as JSON`). `--dry-run` means `Preview
 changes without writing`. Watch loops reject `--json`; use a one-shot run.
 Run `rebrew <command> --help` before combining flags.
 
-`--all` is every eligible item in the selected target. It does not select
-other targets. In a multi-target project pass `--target NAME`; the default
-target is used otherwise. `--all-targets` repeats the command for every
-configured target and does not change item selection. It excludes `--target`.
-`--source-targets` repeats the command for targets bound to one source file.
-It excludes `--target` and `--all-targets`. `rebrew verify` covers every
+`--all` selects every eligible item in the selected target only. Override the
+default target with `--target NAME`. `--all-targets` repeats the same item
+selection across all configured targets and excludes `--target`.
+`--source-targets` repeats across targets bound to one source file and excludes
+`--target` and `--all-targets`. `rebrew verify` covers every
 function in the selected target and reuses cached results. `--no-cache`
 rechecks them without saved verdicts; compiler objects may be cached.
 `rebrew source rename --shared-definition` selects one shared definition.
 `--all-modules` also selects independent definitions with the old name.
 Applying `rebrew cache clear`, `rebrew cfg target remove`, `rebrew cfg module remove`,
 `rebrew coverage catalog --fix-sizes`, `rebrew source merge`, or `rebrew source split`
-requires terminal stdin for confirmation unless you pass `--force`. Applying
-with `--json` also requires `--force`, even with a terminal. A piped answer cannot
-confirm an operation. Where offered, `--dry-run --json` previews without `--force`.
+requires terminal stdin for confirmation or `--force`. Applying with
+`--json` always requires `--force`. Piped answers cannot confirm. Where offered,
+`--dry-run --json` previews without `--force`.
 See [annotation format](references/annotation-format.md) for address anchors.
 
 For SIZE_MISMATCH alignment fields, see the diff analysis section of `rebrew-matching`.

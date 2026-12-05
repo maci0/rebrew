@@ -570,8 +570,8 @@ class TomlStore:
     """Managed TOML document with optional ownership-preserving drop-ins."""
 
     name = "toml"
-    #: ``read()`` clones every member before calling ``validate`` on the final view,
-    #: so ``load_metadata_doc`` does not need to clone the validated rows a second time.
+    #: ``read()`` clones every member before ``validate`` sees the final view.
+    #: ``load_metadata_doc`` can reuse those validated rows.
     detaches_validated_rows = True
 
     def __init__(self, path: Path, root: Path) -> None:

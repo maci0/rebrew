@@ -498,9 +498,8 @@ def headers_hash(cfg: ProjectConfig) -> str:
     h = hashlib.sha256()
     for hfile, rel, _fingerprint_name, _stat in entries:
         try:
-            # surrogateescape: a header filename is not required to be valid
-            # UTF-8 (a cp1252 name is legal on Linux), and it arrives here as
-            # a lone surrogate that a strict encode cannot hash.
+            # Linux accepts non-UTF-8 filenames (e.g. cp1252). Strict UTF-8
+            # encoding cannot hash the lone surrogates they produce.
             h.update(rel.encode("utf-8", errors="surrogateescape"))
             h.update(b"\x00")  # separator to prevent path/content collision
             h.update(hfile.read_bytes())
