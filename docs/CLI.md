@@ -5759,6 +5759,8 @@ document `rebrew coverage export --output snapshots/` writes stores the same glo
 catalog plus annotated globals whose data module is visible to the target (the
 active module and modules that belong to no other target).
 
+Explicit data extents between functions appear under `EMBEDDED_DATA`. The code account includes the bytes that match at the same address in the configured raw link.
+
 By default, the catalog reports without writing. `--export-ghidra-labels`
 writes `ghidra_data_labels.json`, and `--fix-sizes` grows undersized stored
 extents. Use `rebrew coverage export --output snapshots/` for a portable

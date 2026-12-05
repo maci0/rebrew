@@ -375,6 +375,7 @@ def render_terminal(report: StatusReport) -> None:
                 report.status_bytes.get("LIBRARY", 0) if report.library_identified else None,
             ),
             ("UNVERIFIED_TAIL", "", report.status_bytes.get("UNVERIFIED_TAIL")),
+            ("EMBEDDED_DATA", "", report.embedded_data_bytes or None),
             ("PADDING", "", report.padding_bytes),
             ("NO_FUNCTION", "", report.unattributed_bytes),
         ):
@@ -408,6 +409,12 @@ def render_terminal(report: StatusReport) -> None:
             f"{decompiled}/{report.total_functions} functions decompiled"
             f"  [dim]({report.naked_matched} naked reconstructions, {report.naked_bytes:,}B"
             " byte-exact but not decompiled; implement the C bodies)[/dim]"
+        )
+
+    if report.embedded_data_bytes:
+        summary_lines.append(
+            f"Embedded data  {report.embedded_data_matched_bytes:,}/{report.embedded_data_bytes:,}B"
+            " match at their raw-link addresses"
         )
 
     # Repeat the gap only when the status table is not already a byte ledger.

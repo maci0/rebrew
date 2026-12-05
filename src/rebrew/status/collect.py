@@ -156,6 +156,8 @@ class StatusReport:
     #: Alignment-fill bytes in .text gaps and native tails; non-fill gaps are
     #: listed in unattributed_ranges. None when the binary could not be read.
     padding_bytes: int | None = None
+    embedded_data_bytes: int = field(default=0, init=False)
+    embedded_data_matched_bytes: int = field(default=0, init=False)
     unattributed_ranges: list[tuple[int, int]] = field(default_factory=list)
     # Alignment fill found inside those tails; counted as padding.
     tail_padding_bytes: int = 0
@@ -283,7 +285,7 @@ class StatusReport:
     @property
     def accounted_text_bytes(self) -> int:
         """Matched function bytes, library bytes credited by the active coverage mode, and alignment fill."""
-        return self.matched_bytes + (self.padding_bytes or 0)
+        return self.matched_bytes + (self.padding_bytes or 0) + self.embedded_data_matched_bytes
 
     @property
     def byte_coverage_pct(self) -> float:
@@ -291,8 +293,7 @@ class StatusReport:
 
         Library bytes credited by the active coverage mode count with the
         matched functions. ``CC``, ``NOP``, and zero bytes sitting between
-        those functions are alignment, so they count too. Bytes that belong to
-        no function stay outside the percentage.
+        those functions are alignment, so they count too. Declared embedded data counts only where it matches a configured raw link.
         """
         if self.total_text_bytes == 0:
             return 0.0
@@ -369,6 +370,8 @@ class StatusReport:
             d["byte_coverage_pct"] = self.byte_coverage_pct
             d["unmatched_bytes"] = self.unmatched_bytes
             d["padding_bytes"] = self.padding_bytes
+            d["embedded_data_bytes"] = self.embedded_data_bytes
+            d["embedded_data_matched_bytes"] = self.embedded_data_matched_bytes
             d["unattributed_bytes"] = self.unattributed_bytes
             d["status_bytes"] = self.status_bytes
             d["accounted_text_bytes"] = self.accounted_text_bytes
@@ -899,6 +902,38 @@ def _text_gap_ranges(
         padding += sec_padding
         ranges += sec_ranges
     return padding, ranges
+
+
+def _matching_embedded_bytes(
+    cfg: ProjectConfig, reference: BinaryInfo, ranges: list[tuple[int, int]]
+) -> int:
+    """Only credit embedded data reproduced at its reference VA in the configured raw link."""
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+
+    raw_link = getattr(cfg, "raw_link", None)
+    if not ranges or raw_link is None:
+        return 0
+    raw_path = Path(raw_link)
+    if not raw_path.is_absolute():
+        raw_path = cfg.root / raw_path
+    try:
+        if raw_path.samefile(cfg.target_binary):
+            return 0
+        built = load_binary(raw_path)
+    except OSError, ValueError:
+        return 0
+    section = built.sections.get(".text")
+    if section is None:
+        return 0
+    matched = 0
+    for lo, hi in ranges:
+        if not section.va <= lo < hi <= section.va + min(section.size, section.raw_size):
+            continue
+        expected = extract_bytes_at_va(reference, lo, hi - lo, trim_padding=False)
+        actual = extract_bytes_at_va(built, lo, hi - lo, trim_padding=False)
+        if expected is not None and actual is not None and len(actual) == len(expected) == hi - lo:
+            matched += sum(a == b for a, b in zip(expected, actual, strict=True))
+    return matched
 
 
 def _split_tail_fill(
@@ -1490,18 +1525,6 @@ def collect_status(
             report.library_bytes += derived
 
     report.unmatched_bytes = unmatched_bytes
-    gaps = _text_gap_ranges(cfg, spans)
-    if gaps is not None:
-        report.padding_bytes = gaps[0] + report.tail_padding_bytes
-        report.unattributed_ranges = gaps[1]
-        # Any virtual tail with no file bytes remains unaccounted for.
-        report.unattributed_bytes = (
-            report.total_text_bytes
-            - matched_bytes
-            - unmatched_bytes
-            - report.padding_bytes
-            - (report.library_bytes - report.library_verified_bytes)
-        )
     report.verify_overrides = verify_overrides
     report.verify_missing_size = verify_missing_size
     report.effective_matches = effective_matches
@@ -1520,9 +1543,20 @@ def collect_status(
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
     copied = _status_binding("postlink_copied_ranges", postlink_copied_ranges)(cfg)
+    embedded: list[tuple[int, int]] = []
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if not module_visible_to_target(module, cfg):
             continue
+        if (
+            trusted is None
+            and text_section is not None
+            and fields.get("section") == ".text"
+            and fields.get("storage_kind") in {"span", "object", "literal"}
+        ):
+            extent = fields.get("size")
+            end = text_section.va + min(text_section.size, text_section.raw_size)
+            if isinstance(extent, int) and text_section.va <= va < va + extent <= end:
+                embedded.append((va, va + extent))
         if not fields.get("name"):
             continue
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
@@ -1545,6 +1579,27 @@ def collect_status(
         counts[bucket] += 1
         if size > 0:
             data_spans[bucket].append((va, va + size))
+    if embedded and loaded is not None:
+        claimed = merge_claimed([(va, va + size) for va, size in spans])
+        pieces = [
+            piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
+        ]
+        report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
+        report.embedded_data_matched_bytes = _matching_embedded_bytes(cfg, loaded[1], pieces)
+        spans.extend((lo, hi - lo) for lo, hi in pieces)
+    gaps = _text_gap_ranges(cfg, spans)
+    if gaps is not None:
+        report.padding_bytes = gaps[0] + report.tail_padding_bytes
+        report.unattributed_ranges = gaps[1]
+        # Any virtual tail with no file bytes remains unaccounted for.
+        report.unattributed_bytes = (
+            report.total_text_bytes
+            - matched_bytes
+            - unmatched_bytes
+            - report.padding_bytes
+            - report.embedded_data_bytes
+            - (report.library_bytes - report.library_verified_bytes)
+        )
     ranges = _status_binding(
         "initialized_data_ranges", initialized_data_ranges, alias="_initialized_data_ranges"
     )(cfg)

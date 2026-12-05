@@ -2249,6 +2249,29 @@ class TestAccounting:
         assert sum(report.status_bytes.values()) + report.padding_bytes == report.total_text_bytes
         assert report.to_dict()["accounted_text_bytes"] == 28
 
+    @pytest.mark.parametrize(("built_text", "matched"), [(None, 0), (b"AB", 1), (b"A0", 2)])
+    def test_embedded_data_in_a_function_gap(
+        self, tmp_path: Path, built_text: bytes | None, matched: int
+    ) -> None:
+        from bin_util import make_pe
+
+        from rebrew.metadata.data import set_data_field
+
+        cfg = _make_cfg(tmp_path, raw_link=tmp_path / "built.exe")
+        cfg.target_binary.write_bytes(make_pe(b"\xc3A0\x90"))
+        if built_text is not None:
+            cfg.raw_link.write_bytes(make_pe(b"\xc3" + built_text + b"\x90"))
+        for field, value in (("section", ".text"), ("size", 3), ("storage_kind", "span")):
+            set_data_field(tmp_path, 0x401000, field, value, "TEST")
+        rows = {0x401000: {"status": "EXACT", "size": "1"}}
+        report = collect_status(cfg, data=([], rows, {}))  # type: ignore[arg-type]
+        assert report.embedded_data_bytes == 2
+        assert report.embedded_data_matched_bytes == matched
+        assert report.accounted_text_bytes == 2 + matched
+        assert report.matched_bytes == report.padding_bytes == 1
+        assert report.unattributed_bytes == 0
+        assert report.unattributed_ranges == []
+
     def test_ne_gaps_span_every_code_segment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:

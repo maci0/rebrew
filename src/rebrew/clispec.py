@@ -193,6 +193,8 @@ _STATUS_OUTPUT = {
         },
         "status": {"type": "object", "additionalProperties": {"type": "integer"}},
         "data": {"type": "object"},
+        "embedded_data_bytes": {"type": "integer"},
+        "embedded_data_matched_bytes": {"type": "integer"},
         "padding_bytes": {"type": ["integer", "null"]},
         "unattributed_bytes": {"type": ["integer", "null"]},
         "unattributed_ranges": {
