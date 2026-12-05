@@ -38,13 +38,10 @@ It syncs STATUS (SKIP preserved, PROVEN replaced by the byte result).
 EXACT/RELOC clears BLOCKER unless the source still has `__asm`, `_asm`, or `__emit`
 (kept; lint W020). Exit 1 if any function fails. `passed` counts EXACT/RELOC only.
 
-After a link that is byte-identical to the reference (`cmp` equal, or
-`verify --whole-binary` match on the raw link), run
-`rebrew verify --text --raw-link --built <raw link>`: every RELOC function the
-image places at its VA with identical bytes becomes linked EXACT, and
-`text.linked.kept_reloc` names the rest with a reason. Without the raw-link
-acknowledgement it counts them and writes nothing. A rebuilt image with
-different bytes returns them to RELOC on the next verify; re-run the promotion.
+Run `rebrew verify --text --built <raw-image> --raw-link` to promote RELOC
+functions whose bytes match at their reference VAs. A configured `raw_link` acknowledges the raw image. `text.linked.kept_reloc` explains skipped
+promotions. Reverify after relinking.
+
 `rebrew lint` exits 1 on errors. Record link-only file purposes with
 `rebrew source register <file> --support "<reason>"`; the purpose lives in
 `rebrew-functions.toml` under `[source.files]`.
@@ -54,10 +51,10 @@ function scan, compiler runner, or function cache/baseline writes. Add
 `--functions` for combined checks; `--text` and explicit source scopes retain
 function verification. JSON reports `functions_checked` separately.
 
-`verify --data` reports comparisons but suppresses all stored data verdict and
-evidence writes unless `--raw-link` acknowledges the built image, or configured
-`raw_link` selects it. Existing stored verdicts remain unchanged without that
-acknowledgment. Compare the raw link to avoid counting postlink-copied bytes.
+`verify --data` writes data verdicts only for an acknowledged raw link.
+For a PE with a layout package, use `rebrew build residue <raw-image> --json`
+to compare whole-file equality before and after postlink. Inspect each fixer's
+`section_changes` to trace a difference.
 
 Select experimental unshare with `rebrew verify --experimental-unshare` or
 set `[compiler] execution_backend = "unshare"`. Ordinary invocations use a

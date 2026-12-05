@@ -1,6 +1,6 @@
 # Cross-Tool Name Normalization
 
-Reverse engineering tools each generate their own default names for auto-discovered functions.
+Each reverse engineering tool generates default names for discovered functions.
 Rebrew joins discoveries by **virtual address (VA)** and retains tool-specific names
 for cross-referencing. Name conversion depends on the ingestion or source-generation path.
 

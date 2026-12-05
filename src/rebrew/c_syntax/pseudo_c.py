@@ -74,7 +74,7 @@ def _sub_outside_literals(
 
 #: A leading ``*`` before a call statement or a function declarator ending its
 #: line (``* FUN_00401000(...);``, a Ghidra cast idiom).  Only that form: a line
-#: that starts with a dereference (``*param_1 = 0;``, ``*f(x) = 1;``) or a
+#: starting with a dereference (``*param_1 = 0;``, ``*f(x) = 1;``) or a
 #: comment line (`` * text``) keeps its star.
 _LEADING_STAR_RE = re.compile(
     r"^([ \t]*)\*(?=[ \t]*[A-Za-z_]\w*[ \t]*\([^\n]*\)[ \t]*[;{][ \t]*$)", re.MULTILINE

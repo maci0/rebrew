@@ -4,8 +4,8 @@
 - **Date**: 2026-05 (updated 2026-10)
 - **Owner**: rebrew team
 
-**Feature name:** Global Data Inventory & Relocation Hygiene
-**One-line value:** Explain global references, storage ownership, dispatch tables,
+**Feature:** Global Data Inventory & Relocation Hygiene
+**Value:** Explain global references, storage ownership, dispatch tables,
 and linked layout with the same target configuration as function matching.
 
 ## Problem and Users

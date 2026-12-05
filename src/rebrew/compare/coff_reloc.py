@@ -1353,7 +1353,7 @@ def smart_reloc_compare(
         invalid_relocs = sorted(set(invalid_relocs) | ambiguous_offsets)
     # Vectorized comparison: build a boolean relocation mask and use NumPy
     # for the byte-level match instead of a Python-level per-byte loop.
-    import numpy as np  # deferred: ~60 ms of startup for non-compile commands
+    import numpy as np  # Defer to save ~60 ms on non-compile startup.
 
     reloc_mask = np.zeros(min_len, dtype=bool)
     for r in valid_relocs:

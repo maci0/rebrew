@@ -355,7 +355,7 @@ class TestContentNegotiation:
         if encoding is None:
             assert out == body
             return
-        # The body is only ever handed back compressed, never re-encoded into
+        # The body is only handed back compressed, never re-encoded into
         # a coding the client did not ask for.
         assert encoding == _negotiate_encoding(header)
         if encoding == "zstd":

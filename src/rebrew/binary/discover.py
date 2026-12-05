@@ -701,7 +701,7 @@ def _function_start(info: Any, va: int) -> int | None:
             # argument there, and a function whose first act is to read its
             # parameter opens with it: cm_ExSetAttribute, cm_ExCreateCitizen,
             # cm_ChkSetGebBesitzer and cm_DispatchProduction all do.  Like `a1` it
-            # is only consulted right after a `ret`, which is what keeps a
+            # is only consulted right after a `ret`, which keeps a
             # mid-function instance harmless.
             b"\x8b\x44\x24\x04",
             b"\x8b\x4c\x24\x04",
@@ -720,7 +720,7 @@ def _function_start(info: Any, va: int) -> int | None:
     # opening for a function that saves a callee-saved register and then takes
     # its first argument, e.g. cm_ExSetAttribute's `57 8b7c2408` (push edi; mov
     # edi, [esp+8]).  Generated rather than listed because the register varies;
-    # the SIB byte 0x24 is what makes it `[esp+disp]`.
+    # the SIB byte 0x24 makes it `[esp+disp]`.
     if (
         len(body) >= 4
         and 0x50 <= body[0] <= 0x57  # push eax..edi

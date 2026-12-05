@@ -231,4 +231,4 @@ verified negative) at both opt levels; smoke `msvc-11.0/t.obj`.  Census:
 `f2 0f 58`=1, `f2 0f 59`=1, `f3 0f
 58`=1 at /O2; vs 0 for every other MSVC object.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

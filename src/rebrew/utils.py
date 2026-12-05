@@ -147,7 +147,7 @@ def portable_path_parts(path: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-#: Mode :func:`atomic_write_text` creates its temp file with, and therefore
+#: Mode :func:`atomic_write_text` creates its temp file with, and thus
 #: installs at the target path.  Owner read/write only for a non-secret file
 #: rebrew owns; a writer holding a credential passes something tighter.
 _DEFAULT_FILE_MODE = 0o644

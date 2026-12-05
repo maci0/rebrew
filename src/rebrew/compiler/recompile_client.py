@@ -190,16 +190,14 @@ class _AnswerRule:
 #: row of its own names.
 _ANY_CODE = "*"
 
-#: Every answer of recompile's compile and artifact routes, keyed by route, HTTP
-#: status and code: the error body's ``code``, or for a compile's 200 its
-#: ``error_code`` (``None`` for ``status: "ok"``).  The costs are rule 4 of the
-#: client rules (recompile 14.0.1 ``docs/API.md``), the next steps rules 3, 5 and 7,
-#: read so that they hold against every release a deployment may run, 12.0.0 to
-#: 14.x: an answer settles a key as free only where every one of them says the key
-#: was not billed.  A row read more cautiously than 14.0.1's table names the
-#: release that needs it.  An answer no row names is read by its status: a 5xx
-#: may have been billed and is final, anything else says nothing of the key and is
-#: final.
+#: recompile compile/artifact responses key on route, HTTP status and body ``code``. For compile
+#: 200 use ``error_code`` (``None`` for ``status: "ok"``). Costs follow client rule 4 and next
+#: steps follow rules 3, 5 and 7 (recompile 14.0.1 ``docs/API.md``). Mark a key free only if
+#: every supported release (12.0.0 to 14.x) agrees it was unbilled. Rows stricter than 14.0.1
+#: name the release requiring caution.
+#:
+#: Unlisted responses are final. A 5xx may have been billed. Other statuses say nothing about
+#: the key.
 _ANSWERS: Mapping[tuple[_Route, int, str | None], _AnswerRule] = MappingProxyType(
     {
         # The compile ran: an object to download, or the compiler's rejection.

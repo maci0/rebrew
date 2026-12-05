@@ -17,8 +17,8 @@ assert.equal(
 	"the fall-back assertions need the America/New_York zone",
 );
 
-// Zone-less forms are UTC instants, same as an explicit Z.  A space or a
-// lowercase "t" is still local to Date.parse unless a Z is appended.
+// Treat zone-less forms as UTC, like explicit Z. Date.parse treats a space or lowercase "t"
+// as local unless Z is appended.
 assert.equal(
 	formatWhen("2026-09-26T15:04:05"),
 	formatWhen("2026-09-26T15:04:05Z"),

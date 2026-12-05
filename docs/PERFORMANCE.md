@@ -860,7 +860,7 @@ real function boundaries. CFG runs used 31 samples after five warm-ups.
 cProfile attributed 11.78 of 19.63 ms to self time in `cfg_similarity` on
 the large input. Changing greedy selection alone reached 5.64 ms wall p50.
 For signature search, lightweight decoding alone reached 4.38 ms wall p50.
-Reusing the parsed binary for the duration of one scan removed the remaining
+Reusing the parsed binary throughout one scan removed the remaining
 path lookups. Output digests matched for both signature workloads. All fields
 matched the previous implementation on 200 seeded pairs of unequal, repeated
 and disjoint instruction sequences as well as on the fixed graph workloads.
@@ -1717,7 +1717,7 @@ Rejected:
 - collection (29.9 G instructions, 2.9 CPU-s per worker): pytest's own work per
   item; every test module's top-level code together is under 1 s;
 - shorter op deadlines in `TestOpDeadlines` (about 3 s of sleeping): the
-  remaining margin is what keeps them deterministic on a loaded host.
+  remaining margin keeps them deterministic on a loaded host.
 
 ### Fixture waits (2026-11-27)
 
@@ -2985,7 +2985,7 @@ shell and buys the whole icon request back on every load after the first. The
 linked-favicon checkpoint recorded 12157 zstd / 12785 gzip against the 13600 B budget, so
 gzip has 815 B of room. One shell-trimming idea is a negative result worth
 recording: deduplicating near-identical JavaScript *raised* the compressed
-size by 340 B even though it removed 262 raw ones, because the copies were
+size by 340 B although it removed 262 raw ones, because the copies were
 what gzip matched.
 
 First page default is 100 rows (Show more still 500). On 2000 synthetic

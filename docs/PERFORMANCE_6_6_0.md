@@ -1,7 +1,6 @@
 # Fifty independent hot-path load reviews: 6.6.0
 
-These are fifty fresh reviews of complete callable paths, not fifty inner-loop
-candidate checks. Each uses its own deterministic fixture, three load sizes or
+Fifty new reviews measured complete callable paths beyond individual inner-loop checks. Each uses its own deterministic fixture, three load sizes or
 workload shapes, at least five CPU/wall timing samples, output assertions and
 hashes, and a separately instrumented cumulative-time profile. The fixed
 baseline is `c232a833` (the preliminary tuning changes were already applied).

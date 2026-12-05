@@ -362,7 +362,7 @@ def _re_cached_project(binary: Path, tool: str, root: Path) -> str | None:
         try:
             # Analyze outside the lock: ``aaa`` can take minutes, and holding
             # the lock would stall every other binary's decompile for the
-            # duration.  The singleflight claim above is what keeps two callers
+            # duration.  The singleflight claim above keeps two callers
             # off ``aaa``; the double-check below still guards a dir published
             # while this one was starting.
             proj_dir = _re_init_project(binary, tool, root)
@@ -735,7 +735,7 @@ def fetch_ghidra(
 
     Requires a running ReVa MCP server connected to Ghidra.
     """
-    import httpx  # deferred: ~46 ms of startup for non-MCP commands
+    import httpx  # Defer to save ~46 ms on non-MCP startup.
 
     _sync_mod = importlib.import_module("rebrew.ghidra")
     _fetch_raw = _sync_mod.fetch_mcp_tool_raw

@@ -1,9 +1,8 @@
 # Rebrew Architecture
 
-Rebrew joins C source to native function identities, compiles with the
-selected profile, and compares the result against the target binary. The
-verifier records byte verdicts and the matcher uses comparison scores to
-search for better candidates.
+Rebrew binds C source to native functions, compiles it with the selected profile,
+and compares the output against the target binary. The verifier records byte
+verdicts. Comparison scores guide the search for better candidates.
 
 ## Ecosystem
 

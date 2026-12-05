@@ -492,7 +492,7 @@ class TestSecondarySuggestionBoundary:
     def test_below_25_percent_no_hint(self) -> None:
         from rebrew.compare.near_analysis import _verdict
 
-        # register is 20% (2/10) → below the threshold, no hint.
+        # register is 20% (2/10) → below threshold, no hint.
         counts = {"match": 0, "register": 2, "equivalent": 0, "reloc": 0, "structural": 8}
         _, suggestion = _verdict(counts, 10)
         assert "Also:" not in suggestion

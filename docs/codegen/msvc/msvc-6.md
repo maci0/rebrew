@@ -258,4 +258,4 @@ corpus: rt63, rt7, skifree32, tcmd (VC 6.0); rep string ops, frame
 prologues, `mov edi,edi` counts, magic constants, `/O1`-style wrappers
 in explorer-adjacent builds.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

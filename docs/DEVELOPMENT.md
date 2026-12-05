@@ -1,7 +1,6 @@
 # Rebrew Development Notes
 
-Practical knowledge for contributing to rebrew.  For conventions and layout
-see [`AGENTS.md`](../AGENTS.md); for the CLI surface see [`CLI.md`](CLI.md).
+For contributor conventions and layout see [`AGENTS.md`](../AGENTS.md); for the CLI surface see [`CLI.md`](CLI.md).
 
 ## Python and dependency baseline
 

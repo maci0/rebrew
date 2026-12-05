@@ -1,6 +1,6 @@
 # CLI migration: domains and explicit operations
 
-The October 2026 CLI reorganization is a breaking change with no old-path aliases.
+The October 2026 CLI reorganization broke old paths and provides no aliases.
 [ADR 028](adr/028-cli-domains-and-explicit-operations.md) records the decision;
 [CLI.md](CLI.md) documents the current command surface.
 

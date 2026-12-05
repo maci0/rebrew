@@ -629,7 +629,7 @@ class TestCiPins:
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("tar -xzf")
         assert 'have="$("${bin_dir}/vnu" --version' in text
-        # Idempotent: a warm cache must not re-download, which is what makes
+        # Idempotent: a warm cache must not re-download, which makes
         # the actions/cache step in ci.yml worth having.
         assert "Already installed and matching the pin" in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
@@ -711,7 +711,7 @@ class TestCiPins:
         # version after, so a mismatch never leaves a usable install behind.
         assert text.index('got="$(sha256_of') < text.index("chmod +x")
         assert 'have="$("${staging}/biome" --version' in text
-        # Idempotent: a warm cache must not re-download, which is what makes
+        # Idempotent: a warm cache must not re-download, which makes
         # the actions/cache step in ci.yml worth having.
         assert "Already installed and matching the pin" in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
@@ -921,7 +921,7 @@ class TestCiPins:
         assert "tools/normalize_sdist.py" in build_inputs
         assert ".python-version" in build_inputs
         # The manifest records uv-lock-sha256 and the SBOM inventories the same
-        # lock, so a lock edit changes what dist/ claims even though the
+        # lock, so a lock edit changes what dist/ claims although the
         # archives themselves come from build-constraints.txt.
         assert "uv.lock" in build_inputs
         # The sdist ships the top-level docs and license files, and the wheel
@@ -1008,7 +1008,7 @@ class TestCiPins:
         assert "dist/rebrew.buildinfo:" in text, (
             "dist/rebrew.buildinfo needs a rule that rebuilds it when it is missing or stale"
         )
-        # `build` must still clean dist/ itself; that is what makes the file
+        # `build` must still clean dist/ itself; that makes the file
         # rule above the right trigger.
         build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# CycloneDX", 1)[0]
         assert "dist/*.cdx.json" in build
@@ -1173,7 +1173,7 @@ class TestCiPins:
         assert 'diffoscope "$$f" "$(BUILD_REPRO_DIR)/$$f" >&2 || true' in branch
         # The copy builds into its own dist/, so the counterpart path is the
         # scratch tree prefixed to the same relative path. Stripping dist/
-        # points diffoscope at a file that does not exist.
+        # points diffoscope at a file that is absent.
         assert "${f#dist/}" not in branch
         # diffoscope's exit status is not the gate's verdict; the mismatch is,
         # so a diffoscope failure must not mask it or hide it.
@@ -1641,7 +1641,7 @@ class TestCiPins:
             # 180, not 60: this spawns a second `uv run` + pytest, so a cold
             # interpreter, an unfrozen uv cache, or a loaded runner (the outer
             # suite runs this alongside the other subprocess tests) can push it
-            # past a minute even though it finishes in seconds when warm. The
+            # past a minute although it finishes in seconds when warm. The
             # old budget turned that into a TimeoutExpired that reads as a
             # FORCE_COLOR regression instead of a slow machine.
             timeout=180,

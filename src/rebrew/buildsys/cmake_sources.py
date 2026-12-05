@@ -38,8 +38,8 @@ lazy from rebrew.utils import (
 )
 lazy from rebrew.workspace.config import config_path
 
-#: The module docstring is design notes, not help: it is RST, and Rich would
-#: render its double backticks and emphasis markers literally.
+#: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
+#: literally.
 app = typer.Typer(
     add_completion=False,
     help="Emit the per-target source list a CMake build must compile.",

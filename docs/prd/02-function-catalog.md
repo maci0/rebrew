@@ -4,8 +4,8 @@
 - **Date**: 2026-05 (updated 2026-10)
 - **Owner**: rebrew team
 
-**Feature name:** Function Catalog & Triage
-**One-line value:** Build a complete, queryable inventory of every function in
+**Feature:** Function Catalog & Triage
+**Value:** Build a complete, queryable inventory of every function in
 the target binary (covered, uncovered, library, stub) so the user always
 knows what's left to reverse and where the easy wins are.
 
@@ -63,7 +63,7 @@ Function identity and state live in `rebrew-functions.toml`; `status`,
   generation lives in PRD 03.
 - `rebrew library scan-signatures` is signature-driven; it does not infer arguments or types.
 - CRT matching identifies *which* CRT source likely produced a function; it
-  doesn't compile or verify the candidate. That belongs to PRD 03/05.
+  doesn't compile or verify the candidate. Belonging to PRD 03/05.
 
 ## Functional Requirements
 

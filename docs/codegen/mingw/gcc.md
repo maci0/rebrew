@@ -278,4 +278,4 @@ probe3 (`out3/gccpe_O2.o`) for the i64/`shld`/`__divdi3`/`fld tbyte`/
 cmov/`2e`-nop findings; corpus: cpubench, test_sse2 (MinGW 16;
 `0f 1f`=278/308, `f3 c3`=1, SSE2 FP, magic division present).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

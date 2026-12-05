@@ -14,7 +14,7 @@
 ## Context
 
 ADR 015 kept `gcc-14.2.0`, `mingw-16.2.0`, `clang-18.1.8` and `watcom-2.0-win16` as native specs (PATH or
-vendored binary, no image), and recorded the blockers for making them
+vendored binary, no image), and documented blockers to making them
 image-backed:
 
 - `recompile-toolchains` had no build source for the replacement images and

@@ -5,7 +5,7 @@
 
 ## Context
 
-Managed metadata has four domain owners (functions, data, types and
+Four domains own managed metadata (functions, data, types and
 libraries; source evidence and purposes live under `[source]` in the format-3
 `rebrew-functions.toml`, per ADR-033), while readers, file watchers and review
 guards have also depended on physical TOML paths. Supporting another persistence

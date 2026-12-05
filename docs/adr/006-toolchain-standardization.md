@@ -14,7 +14,7 @@
 
 ## Context
 
-rebrew's byte-matching needs the *actual* compiler that built a target.
+Byte matching requires the compiler that built the target.
 Each toolchain brought its own runner glue: wine for MSVC, a DOSBox
 sandbox for DCC (Delphi 1.0), native PATH for MinGW, plus finicky
 installers (the Open Watcom self-extractor SIGFPEs on modern glibc; MSVC

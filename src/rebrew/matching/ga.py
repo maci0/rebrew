@@ -55,18 +55,13 @@ log = logging.getLogger(__name__)
 #: are serialized by a ``flock`` on a ``.lock`` sidecar (see ``_write_pair``).
 _COLLECT_PAIRS_LOCK = threading.Lock()
 
-#: Parsed ``--collect-pairs`` fingerprints per path, so a ``match batch``
-#: run pays the corpus parse once per process instead of once per stub.
-#: One entry per path: a collect run appends continuously, so keeping every
-#: stat generation of the same corpus would grow with the stub count.
-#: Bounded across paths — each entry holds every fingerprint of a corpus that
-#: grows by one per stub, so a batch over many projects (or a long-lived
-#: process) would otherwise retain all of them until exit.  Eviction is FIFO
-#: on insertion order, matching the other per-path memos in the tree.
-#: The stat fingerprint is ``(mtime_ns, size, inode, ctime_ns)``: the inode is
-#: what catches a corpus replaced by rename-over at the same size inside one
-#: mtime tick, and change time catches an in-place rewrite that restores the
-#: old mtime.
+#: Cache parsed ``--collect-pairs`` fingerprints per path. A ``match batch`` process parses each
+#: corpus once across stubs. Keep just its latest stat generation: collect appends a fingerprint
+#: per stub. Bound paths too, or multi-project batches and long-lived processes retain every
+#: corpus until exit. Evict FIFO by insertion order like the other per-path memos.
+#:
+#: Fingerprint ``(mtime_ns, size, inode, ctime_ns)``. Inode detects same-size rename-over within
+#: one mtime tick. Change time detects in-place rewrites restoring the old mtime.
 _PAIR_KEYS_MEMO: dict[str, tuple[int, int, int, int, frozenset[str]]] = {}
 _PAIR_KEYS_MEMO_MAX = 8
 _PAIR_KEYS_MEMO_LOCK = threading.Lock()
@@ -714,9 +709,8 @@ class BinaryMatchingGA:
         # The memo stores results with ``obj_bytes`` stripped (see
         # ``_compute_fitness``) to bound RSS, so a memo hit carries no code
         # bytes.  A consumer that needs them must pass ``use_memo=False``:
-        # the call then skips the memo in both directions and rebuilds the
-        # result, which still hits the shared compile cache on disk, so it
-        # costs a lookup rather than a compile.
+        # this skips memo reads and writes. Rebuilding the result still hits the
+        # shared on-disk compile cache, so it costs one lookup.
         src_hash = self._cache_key(src)
         if use_memo:
             with self._memo_lock:

@@ -7,8 +7,7 @@ const body = { id: "body" };
 const elements = installDom(
 	(id) => {
 		const el = stubElement(id, { hidden: true });
-		// A real <select> takes the first option's value when its markup is
-		// assigned; the stub does not, so seed it the way the browser would.
+		// Seed the stub with the first option, as browsers do on markup assignment.
 		if (id === "target") el.value = "a";
 		return el;
 	},
@@ -49,7 +48,7 @@ globalThis.fetch = async (path) => {
 };
 
 const { setView } = await loadApp(["setView"]);
-// The client boots itself at the end of the module; wait for that run.
+// Wait for the client to boot at module end.
 for (let i = 0; i < 50 && elements.get("reload").hidden; i++) {
 	await new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -105,8 +104,7 @@ assert.deepEqual(
 	"restoring replaces the entry Back moved to instead of stacking a copy of it",
 );
 
-// Back must also restore the filters, including removing a filter that was
-// selected after the earlier history entry was written.
+// Back must restore saved filters and remove any selected after that history entry.
 el("status").value = "EXACT";
 el("module").value = "GAME";
 globalThis.location.hash = "#target=a&q=Win";

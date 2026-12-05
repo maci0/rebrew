@@ -1,8 +1,7 @@
 # Documentation style
 
-Give each contract one reference. Use a guide to show the workflow, then link
-to the reference for flags, schemas, or edge cases. The
-[documentation index](README.md) helps readers find each topic.
+Give each contract one reference. Guides show workflows and link to flags,
+schemas, and edge cases. Find topics in the [documentation index](README.md).
 
 ## One home per fact
 
@@ -17,12 +16,10 @@ to the reference for flags, schemas, or edge cases. The
 
 ## Writing rules
 
-- Lead with the task or contract. Give the reader the command, file, field,
-  or result they need.
+- Lead with the task or contract and its command, file, field, or result.
 - Use exact spellings for command names, options, fields, and paths. Mark
   placeholders and show the prerequisites for runnable examples.
-- Link to the reference instead of repeating a table of flags or lint codes.
-  Keep a short explanation in a guide if the reader needs it for the next step.
+- Link to flag and lint-code tables. Explain only what the next step requires.
 - Keep published changelog entries and historical ADRs as dated records.
   Label proposed commands and historical examples where readers might try
   them against the current CLI.
@@ -36,7 +33,7 @@ to root `PRINCIPLES.md`. `docs/PRINCIPLES.md` points to the packaged source. In 
 project, `rebrew init --check` reports drift and `--refresh-agents` refreshes
 the scaffold.
 
-Validate references with the existing gates:
+Validate references:
 
 ```bash
 make gen-skills-check

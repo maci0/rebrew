@@ -6,7 +6,7 @@
 ## Context
 
 Original assembly receipts can describe inline helpers without native addresses.
-Support translation units also need target-scoped purposes without invented VAs.
+Support units need target-scoped purposes without invented VAs.
 Their separate source store duplicates the function store's ownership, locking
 and atomic publication boundary. Ordinary function/data comments already have
 canonical fields and need no second copy.

@@ -147,4 +147,4 @@ PDB module scan of a real Zig-built program (`.zig-cache` paths);
 codegen bytes are recorded in [codegen_corpus.json](../../../src/rebrew/codegen_corpus.json). Matching caveat documented in
 [TOOLCHAIN.md](../../TOOLCHAIN.md).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

@@ -4,8 +4,8 @@
 - **Date**: 2026-05 (updated 2026-10)
 - **Owner**: rebrew team
 
-**Feature name:** Agent-Facing Workflow Skills
-**One-line value:** Ship opinionated, task-scoped playbooks that let an
+**Feature:** Agent-Facing Workflow Skills
+**Value:** Ship opinionated, task-scoped playbooks that let an
 LLM agent drive Rebrew end-to-end without re-deriving "how to use the
 tool" each turn.
 

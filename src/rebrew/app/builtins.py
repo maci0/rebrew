@@ -356,7 +356,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         CliComponent(
             name="residue",
             module="rebrew.buildsys.residue",
-            help="Measure linked byte-identity residue after postlink fixers.",
+            help="Compare input and postlink image bytes with the reference.",
             panel="",
         ),
         CliComponent(

@@ -14,8 +14,7 @@ original implementation hard-coded two Borland assumptions:
 
 Both are false for MSVC 16-bit NE binaries (e.g. the original 1991
 SkiFree): segments start directly with code, and the entry function opens
-`push ds / pop ax / nop / inc bp / push bp / mov bp, sp`.  The result was
-a misaligned sweep that chopped the segment entry function and produced
+`push ds / pop ax / nop / inc bp / push bp / mov bp, sp`.  The misaligned sweep cut the segment entry function and produced
 233 garbage functions on ski16.exe.
 
 ## Decision

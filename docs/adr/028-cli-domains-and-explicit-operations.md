@@ -5,8 +5,7 @@
 
 ## Context
 
-The CLI had 103 root entries. Related operations were scattered, several commands
-selected unrelated readers and writers through mode flags, and BinSync exposed
+The CLI had 103 root entries. Related operations were scattered, several commands mixed unrelated reads and writes behind mode flags, and BinSync exposed
 both grouped and flat paths for identical callbacks. Documentation and generated
 build callers need one discoverable, accurate command surface.
 

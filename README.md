@@ -4,20 +4,17 @@
 
 # Rebrew
 
-Rebrew is a decompilation workbench for binary-matching game reversing. Write
-C, compile it with the target's compiler, and compare the output against the
-original binary one function at a time.
+Rebrew is a decompilation workbench for binary-matching game reversing. Compile C with the target's compiler and compare each function against the original binary.
 
-The `rebrew` CLI handles function discovery, byte diffs, flag sweeps and genetic
-search, library identification, and progress tracking. It also supports data
-layout checks, Ghidra and BinSync, and symbol exports. See the
+The `rebrew` CLI supports function discovery, byte diffs, flag sweeps, genetic search,
+library identification, progress tracking, data layout checks, Ghidra, BinSync,
+and symbol exports. See the
 [documentation index](https://github.com/maci0/rebrew/blob/main/docs/README.md).
 
 ## Quick Start
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use
-Python 3.15+. For the standard local setup, use Linux x86_64 with Docker or
-Podman. Installation builds the `python-flirt` dependency and requires Rust
+Python 3.15+. Standard local setup uses Linux x86_64 with Docker or Podman. Installation builds the `python-flirt` dependency and requires Rust
 (`cargo` and `rustc`). See [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
 
 Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases)
@@ -27,13 +24,13 @@ and install it from the download directory:
 uv tool install ./rebrew-*.whl
 ```
 
-To install from the source repository instead:
+Or install from source:
 
 ```bash
 uv tool install git+https://github.com/maci0/rebrew.git
 ```
 
-From an empty project directory, onboard your binary and run the setup checks:
+Onboard and check your binary from an empty project directory:
 
 ```bash
 rebrew intake /path/to/game.exe
@@ -41,8 +38,7 @@ rebrew doctor
 rebrew todo
 ```
 
-A fresh setup may report a missing compiler image. Prepare the image and
-rerun `doctor` before matching. Follow the
+If setup reports a missing compiler image, prepare it and rerun `doctor` before matching. Follow the
 [first-binary walkthrough](https://github.com/maci0/rebrew/blob/main/docs/GETTING_STARTED.md)
 or use the [manual setup guide](https://github.com/maci0/rebrew/blob/main/docs/ONBOARDING.md).
 

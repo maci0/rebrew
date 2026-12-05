@@ -1,7 +1,7 @@
 # OMF object format (Open Watcom and 16-bit MSVC)
 
 Watcom `wcc386` emits **OMF** ("8086 relocatable (Microsoft)") by default.
-Every `-bt=` / `-fo=` / `owcc` combination tested produced OMF, not COFF.
+Every tested `-bt=` / `-fo=` / `owcc` combination produced OMF. None produced COFF.
 LIEF cannot parse OMF. `rebrew.matcher.parsers.parse_obj_symbol_and_relocs`
 handles it: a 16-bit MSVC object goes to `rebrew.formats.omf16`, and every
 other OMF object is converted with objconv before the COFF path. When

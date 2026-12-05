@@ -6,7 +6,7 @@ guild-rebrew campaign. Complements [PRINCIPLES.md](PRINCIPLES.md) §9–10
 [`llm_seed.py`](../src/rebrew/matching/llm_seed.py), and the guild catalogs in the
 sibling `guild-rebrew` checkout.
 
-This is not a shipped feature and not an ADR. Promote a piece of it to
+These research notes describe unshipped ideas outside the ADR process. Promote an idea to
 [IDEAS-GUILD.md](IDEAS-GUILD.md) / ROADMAP only after the experiment in
 [§6](#6-lazy-experiment-guild-rebrew-only) beats `rebrew todo` on a
 labeled slice. The stage-by-stage map in [§5](#5-end-to-end-decomp-map)

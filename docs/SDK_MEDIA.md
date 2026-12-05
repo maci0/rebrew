@@ -1,7 +1,6 @@
 # SDK Media Provenance
 
-Where to obtain DirectX and Windows Platform SDK media for byte-matching
-projects, with verifiable provenance.  An SDK header tree is a compile
+Obtain DirectX and Windows Platform SDK media with verifiable provenance for byte matching.  An SDK header tree is a compile
 input: struct layouts, `_inline` helpers, macros, and interface vtables in
 `ddraw.h` / `d3d.h` / `d3d8.h` decide the emitted bytes, so the header
 version must match the original build.  These media are the source trees a

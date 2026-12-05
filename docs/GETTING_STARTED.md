@@ -1,7 +1,7 @@
 # Getting started
 
-Work through one function in a binary you already have. Rebrew compiles your
-C with the selected compiler profile and compares it with the original bytes.
+Start with one function from your binary. Rebrew compiles your C with the
+selected profile and compares the output against the original bytes.
 `test` and `verify` record STATUS in project metadata. Use the CLI to update
 `rebrew-functions.toml` and `rebrew-data.toml`. Keep STATUS out of C source.
 See [metadata ownership](METADATA.md).

@@ -195,4 +195,4 @@ objconv.  Division: real `div`/`idiv` in every function of both opt
 levels; `__llmul`/`__lldiv`/`__llshl` calls in the 64-bit functions;
 `fld tbyte` in `ldadd`; 18× `55 8b ec` frames.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

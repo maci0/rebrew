@@ -1273,3 +1273,34 @@ class TestForgedLayoutPackage:
         assert len(out.read_bytes()) == len(built_bytes)
         (report,) = cli_payload(result)["reports"]
         assert any("stamp not copied" in m for m in report["messages"])
+
+
+class TestRawLinkProtection:
+    def test_protects_explicit_output_even_when_input_needs_no_fixes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target="main"\n[targets.main]\nbinary="ref.dll"\n'
+            '[targets.other]\nraw_link="other.dll"\n'
+        )
+        ref = _write(tmp_path, "ref.dll", make_full_pe())
+        raw = tmp_path / "other.dll"
+        alias = tmp_path / "alias.dll"
+        alias.symlink_to(raw)
+        args = ["--json", "--fix", "pe-metadata", "-o", str(alias), str(ref), str(ref)]
+        result = runner.invoke(app, args)
+        assert result.exit_code == EXIT_ERROR
+        assert "raw_link" in cli_payload(result)["error"]
+        assert not raw.exists()
+
+        original = make_full_pe(timestamp=42)
+        raw.write_bytes(original)
+        assert runner.invoke(app, ["--dry-run", *args]).exit_code == 0
+        assert runner.invoke(app, args).exit_code == EXIT_ERROR
+        assert raw.read_bytes() == original
+        raw.write_bytes(ref.read_bytes())
+        before = raw.stat()
+        assert runner.invoke(app, args).exit_code == 0
+        assert alias.is_symlink()
+        assert raw.stat().st_mtime_ns == before.st_mtime_ns

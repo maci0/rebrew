@@ -13,7 +13,7 @@ Centralized project configuration loader (`rebrew-project.toml`), environment va
 | `address_comments.py` | `AddressCommentFormat` dialects and cached per-file comment layouts |
 | `project.py` | `ProjectConfig` dataclass, binary layout detection, and `load_config` |
 
-Externals (the only packages this one may import): `buildsys.layout_meta`, `compiler.cache`, `compiler.toolchain`, `compiler.toolchain_paths`, `compiler.toolchain_spec`, `errors`, `formats.binary_loader`, `formats.pe_headers`, `metadata.storage`, `registry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `buildsys.layout_meta`, `compiler.cache`, `compiler.toolchain`, `compiler.toolchain_paths`, `compiler.toolchain_spec`, `errors`, `formats.binary_loader`, `formats.pe_headers`, `metadata.storage`, `registry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

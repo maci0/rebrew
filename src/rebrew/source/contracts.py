@@ -178,8 +178,8 @@ def contract_contexts(
     backend = getattr(cfg, "execution_backend", "")
     from rebrew.metadata.functions import load_metadata
 
-    # One store read for the whole closure: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per source.
+    # Read the store once per closure. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     for source in sources:
         # read_source_text feeds the batch memo read_source_bindings uses, so

@@ -1148,21 +1148,15 @@ def save_verify_cache(
             "context_hash": result.get("context_hash"),
         }
 
-    # A filtered run (--skip-libraries) drops its excluded VAs from `results`,
-    # but this function rewrites the whole cache file from `results` — without
-    # carrying the excluded entries over, one `--skip-libraries` run erases the
-    # measured truth for every library function (`status`/`todo` then fall back
-    # to metadata and the next plain run recompiles them all).  Copy them from
-    # the file being replaced; a VA this run did produce always wins.
+    # Rewriting the entire cache from filtered `results` would erase measured library VAs after
+    # `--skip-libraries`. Then `status`/`todo` would fall back to metadata and the next
+    # unfiltered run would recompile every library function. Carry over excluded VAs from the
+    # replaced file. Current results always win.
     #
-    # If the prior cache exists but cannot be read (corrupt TOML, I/O error,
-    # wrong shape), refuse to overwrite: falling back to `previous = {}` and
-    # writing anyway would wipe every preserved VA with no signal.
-    #
-    # Preserve rows only from a compatible cache. The root-scoped cache can
-    # hold a sibling target's rows, and either path can hold results for an
-    # old compiler or binary. Stamping those rows with the current identity
-    # would make stale verdicts pass the cache identity check.
+    # Refuse to overwrite an unreadable prior cache (corrupt TOML, I/O error, wrong shape):
+    # silently using `previous = {}` would erase preserved VAs. Carry over only compatible rows.
+    # The root-scoped cache can contain a sibling target, and either path can contain an old
+    # compiler or binary. Restamping those rows would let stale verdicts pass identity checks.
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     with _verify_cache_write_lock(cache_path):
         if (

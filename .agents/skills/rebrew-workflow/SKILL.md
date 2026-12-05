@@ -13,7 +13,7 @@ license: MIT
 
 # Rebrew Workflow
 
-Work loop: `todo` → library check → native review → C → `test`/`diff` → `verify`/lint. Use matching when edits stop improving bytes.
+Work loop: `todo` → library check → native review → C → `test`/`diff` → `verify`/lint. Switch to matching when byte improvements stall.
 
 Invoke tools as `rebrew <command>`. Names such as `rebrew-workflow` identify
 skills, not executables. Build tools also use the umbrella: CMake invokes
@@ -78,7 +78,7 @@ function source counts do not measure matched bytes.
 - `documented`: audit-only, hidden from the default list.
 - `extract-error`: symbol missing from `.obj`; fix the row or the definition before GA.
 - `naked-reconstruction` (`source = "naked"` in function metadata): byte-exact asm, stays listed until real C matches.
-- `exact-only` (RELOC) and `postlink-mangled`: the work a build that comes straight out of the toolchain clears (EXACT instead of masked, raw-link bytes instead of postlink-rewritten ones). Once the raw link is byte-identical, `rebrew verify --text --raw-link` clears `exact-only` by recording linked EXACT.
+- `exact-only` lists RELOC functions. Run `rebrew verify --text --raw-link` on the raw image to promote functions whose bytes match at their reference VAs. `postlink-mangled` lists spans changed by postlink.
 - Any other `--category` value errors. BLOCKER text is the item's `blocker` field; there is no `blocked` category.
 
 > [!IMPORTANT]

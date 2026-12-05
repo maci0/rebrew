@@ -164,18 +164,14 @@ MATCHED_STATUSES: tuple[str, ...] = ("EXACT", "RELOC")
 # "PROVEN")`` at each site.
 EARNED_STATUSES: tuple[str, ...] = (*MATCHED_STATUSES, "PROVEN")
 
-# Machine verdicts a failing *tool* produced rather than a byte comparison:
-# the compile/extract run errored, the source file is gone, or the VA is not
-# addressable.  None of them says the source stopped matching, and all of
-# them are transient, so they may not overwrite :data:`EARNED_STATUSES` — a
-# missing compiler must not cost a reverser a byte match.  They remain the
-# honest verdict over a STUB, NEAR_MATCHING or empty status, where nothing
-# earned is at stake.  INTERNAL_ERROR is a crash in the tooling itself:
-# verify never persists it as a function status, but it appears in cached
-# verify results, so callers that read those must treat it the same way.
-# NOT_RUN is a remote compile the service never ran (it stayed unavailable
-# through the retries, or the call's deadline left no time): verify reports it
-# in its results and persists nothing.
+# Transient tool failures (compile/extract error, missing source, unaddressable VA) establish no
+# byte regression. Never overwrite :data:`EARNED_STATUSES`: a missing compiler cannot invalidate
+# a match. Report failures over STUB, NEAR_MATCHING, or empty status.
+#
+# Treat cached INTERNAL_ERROR the same way. It records a tooling crash in verify results but
+# verify never persists it as function status. Report NOT_RUN when service unavailability
+# exhausts retries or the deadline leaves no time to run a remote compile. Persist nothing for
+# NOT_RUN.
 INFRASTRUCTURE_STATUSES: tuple[str, ...] = (
     "COMPILE_ERROR",
     "EXTRACT_ERROR",

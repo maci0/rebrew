@@ -175,7 +175,7 @@ def test_far_call_evidence_uses_each_selector_landing_and_the_pointer_addend(
     from rebrew.formats.ne_analysis import NeImage, internal_far_calls
 
     # Type 2 links the first selector word to the second selector word.
-    # Type 3 uses the record addend as the offset, even though the file stores FFFF.
+    # Type 3 uses the record addend as the offset, although the file stores FFFF.
     code = b"\x01\0\x9a\x00\0\x0a\0\x9a\x02\0\xff\xff\x9a\xff\xff\0\0\xcb"
     binary = tmp_path / "calls.exe"
     binary.write_bytes(_ne(code, _records((2, 0, 5, 2, 0), (3, 0, 13, 2, 2))))

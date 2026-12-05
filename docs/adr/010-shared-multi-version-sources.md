@@ -5,8 +5,7 @@
 
 ## Context
 
-A rebrew project can hold several targets (binary versions, or a DLL+EXE
-pair), and `rebrew source import-related` (ADR-009, originally `cross-import`) propagates **identical** code
+A Rebrew project can hold multiple binary versions or a DLL+EXE pair. `rebrew source import-related` (ADR-009, originally `cross-import`) propagates **identical** code
 between them by copying the `.c` per target.  But two scenarios need the
 *same source file* to serve multiple targets, not a copy:
 

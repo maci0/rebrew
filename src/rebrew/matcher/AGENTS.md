@@ -18,7 +18,7 @@ similarity to the target, and mutates source to improve byte matches.
 
 Flag axes (`rebrew.flags` / `rebrew.flag_data`) live at the package root so the GA sweep and `rebrew.matching` share one definition.
 
-Externals (the only packages this one may import): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`; this line follows it.
+Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Data flow (GA path)
 

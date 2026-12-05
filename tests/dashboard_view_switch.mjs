@@ -62,8 +62,7 @@ globalThis.fetch = async (path) => {
 	return { ok: true, json: async () => body };
 };
 
-// A real <select> takes the first option's value when its markup is assigned;
-// the stub does not, so seed it the way the browser would.
+// Seed the stub with the first option, as browsers do on markup assignment.
 document.getElementById("target").value = "a.exe";
 
 const { start, setView } = await loadApp(["start", "setView"]);
@@ -72,10 +71,8 @@ await start();
 const el = (id) => document.getElementById(id);
 assert.match(el("rows").innerHTML, /WinMain/, "the boot page renders its rows");
 
-// Type into the Functions search, then switch views inside the 200 ms debounce
-// window. The pending debounce belongs to the view that scheduled it: firing it
-// after the switch spends a query and a full table render on a view the reader
-// has already left.
+// Switch views within the 200 ms Functions search debounce. A pending search belongs to its
+// view: firing after the switch wastes a query and a full render.
 el("q").value = "Win";
 el("q").oninput();
 setView("globals");
@@ -97,9 +94,8 @@ assert.equal(
 	"the Functions view was not queried behind the reader's back",
 );
 
-// Returning to a view whose search was canceled must apply the text still in
-// its box. Reusing the cached unfiltered rows would claim a search that never
-// ran.
+// Returning after cancellation must search the text still in the box. Cached unfiltered
+// rows misrepresent that search.
 setView("functions");
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(
@@ -130,8 +126,8 @@ assert.equal(
 assert.match(el("globals-rows").innerHTML, /g_searched/);
 assert.equal(el("gq").value, "g_");
 
-// A failed request for Globals must not blank or report an error over cached
-// History after the reader has already switched away from Globals.
+// A failed Globals request must leave cached History visible and error-free after a view
+// switch.
 setView("history");
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.match(el("history-rows").innerHTML, /WinMain/);

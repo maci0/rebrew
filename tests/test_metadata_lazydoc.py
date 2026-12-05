@@ -234,7 +234,7 @@ def _parsed_texts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.mark.parametrize(
     ("prefix", "extra", "expect"),
     [
-        # A line of a multi-line array that starts with "[" splits the record in two.
+        # A line of a multi-line array starting with "[" splits the record in two.
         ("", '\n["GAME.0x00000001"]\nvalues = [\n[1, 2],\n]\n', ("GAME.0x00000001", "values")),
         # Dotted keys before the first header define the record a later header extends.
         ('fruit.kind = "x"\n', '\n[fruit.apple]\ncolor = "red"\n', ("fruit", "kind")),

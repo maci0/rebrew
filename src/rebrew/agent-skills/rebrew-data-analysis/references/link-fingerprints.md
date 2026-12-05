@@ -75,8 +75,7 @@ this repository.
 - **ICF survivor.** LINK sorts every executable COMDAT it resolves (in
   resolution order, before `/OPT:REF`, so discarded code included) with the
   same `qsort` by section size and relocation count, and folds each identical
-  section into the first of its run. Which copy of two identical library
-  functions survives therefore depends on every executable COMDAT in the link;
+  section into the first of its run. Every executable COMDAT in the link affects which of two identical library functions can survive;
   adding discarded code or loading a member in another pass can flip it and
   move all code after it.
 - **Third-party sources are compiled whole.** A vendored library (zlib, minizip)

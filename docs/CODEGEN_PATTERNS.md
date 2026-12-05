@@ -1,8 +1,7 @@
 # MSVC6 Codegen Patterns
 
-Reference for patterns that affect byte-level output when matching against an MSVC6
-binary. Use this when `rebrew diff` shows structural mismatches (`**` lines) and you
-need to understand why your C source produces different bytes.
+Use these MSVC6 code generation patterns to explain structural byte mismatches
+(`**` lines) in `rebrew diff`.
 
 Cross-references: [MATCH_TYPES.md](MATCH_TYPES.md) explains the match status
 categories; [GA_MUTATIONS.md](GA_MUTATIONS.md) lists the mutation operators the GA

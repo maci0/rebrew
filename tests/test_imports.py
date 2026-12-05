@@ -778,7 +778,7 @@ class TestNeImports:
 
         p = _ne_with_modules(tmp_path, ["KERNEL", "GDI", "USER"])
         recs = parse_imports(p)
-        # Modules surface even though there is no classic import table
+        # Modules surface although there is no classic import table
         # (regression: MSVC-built NEs used to fabricate thousands of fake
         # ordinal imports from the non-resident name table bytes).
         assert [r["dll"] for r in recs] == ["KERNEL", "GDI", "USER"]

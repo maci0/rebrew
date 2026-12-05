@@ -343,8 +343,8 @@ def library_vas(cfg: ProjectConfig) -> set[int]:
     if reversed_dir is None:
         return set()
     modules = {preset_module_key(str(m)) for m in (getattr(cfg, "external_libs", None) or ())}
-    # One store read for the whole header walk: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per header.
+    # Read the store once per header walk. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per header.
     function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
     project_root = getattr(cfg, "root", None)
     out: set[int] = set()

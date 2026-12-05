@@ -175,7 +175,7 @@ plugin cache backends or remove the open upstream diskcache advisory.
   write outside the project, and no claim that one validator covers every
   join of the `file` field. Two checks exist, and neither runs everywhere.
   `validate_identity_file` (`src/rebrew/metadata/source_schema.py`) rejects
-  a value that starts with `/`, carries a drive letter, or contains a `..`
+  a value starting with `/`, carries a drive letter, or contains a `..`
   part. It runs when a row is written and when either compiled-source
   binder reads one (`function_providers.py` `bind_compiled_source`,
   `_bind_compiled_row`), not on every read of a hand-edited store;
@@ -263,7 +263,7 @@ plugin cache backends or remove the open upstream diskcache advisory.
 - No claim that a decomp.me upload is revocable, or that it leaves the host
   over TLS. `POST /api/scratch` has no
   idempotency key and mints a public scratch, whose slug and `claim_token`
-  exist only in the reply. A read timeout or dropped connection can therefore
+  exist only in the reply. A read timeout or dropped connection can thus
   hide a create the service already committed, leaving the uploaded function
   source, ASM, and context in a public scratch that neither the analyst nor
   `rebrew` can claim or delete. `rebrew export decompme` does not re-POST after a

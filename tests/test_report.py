@@ -612,7 +612,7 @@ class TestReportPayloadShape:
         page2 = (site / "index-p2.html").read_text(encoding="utf-8")
         assert "Showing 1–" in index or "Showing 1\u2013" in index
         # The pager names this page's addresses so the reader can pick the
-        # page that contains a VA without opening every file.
+        # page containing a VA without opening every file.
         assert "functions (0x10001000\u20130x10003f70)" in index
         assert "functions (0x10003f80\u20130x10003f90)" in page2
         assert "Next" in index

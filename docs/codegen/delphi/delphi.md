@@ -134,7 +134,7 @@ plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
   Verified in probe13.dpr (`probe13.EXE` seg0 @ 0x2).
 - **`Char < #0` is NOT constant-folded**: `c_cmp` keeps a runtime
   `cmp byte ptr [bp+4],0` (result 0/1 via the Pascal if/else shape),
-  even though Char is unsigned: contrast with Watcom, which folds
+  although Char is unsigned: contrast with Watcom, which folds
   `char < 0` to 0 for its default-unsigned char.
 
 ## Probe14: statement idioms: not applicable (Pascal)
@@ -190,4 +190,4 @@ The five user functions were located by their `push bp; mov bp,sp`
 prologues without the RTL's `push ds`; `begin..end` references retain
 them (unreferenced functions are dead-stripped by the linker).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

@@ -69,8 +69,8 @@ def _parse_c_ast_cached(source: bytes) -> ts.Tree:
             _PARSE_TREE_MEMO_BYTES -= stale[1]
         _PARSE_TREE_MEMO[source] = (tree, len(source))
         _PARSE_TREE_MEMO_BYTES += len(source)
-        # The newest entry survives even when it alone exceeds the budget, so
-        # one oversized body is still memoized for the next mutation attempt.
+        # Keep the newest body for the next mutation attempt even if it alone exceeds the
+        # budget.
         while len(_PARSE_TREE_MEMO) > 1 and _PARSE_TREE_MEMO_BYTES > _PARSE_TREE_MAX_BYTES:
             _, evicted = _PARSE_TREE_MEMO.popitem(last=False)
             _PARSE_TREE_MEMO_BYTES -= evicted[1]

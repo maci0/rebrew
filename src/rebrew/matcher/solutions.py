@@ -776,7 +776,7 @@ def _append_durable(path: Path, line: str) -> None:
         os.close(fd)
     if not existed:
         # A file created but not yet linked into a synced directory can be
-        # dropped by a crash even though its own bytes were fsynced.  The open
+        # dropped by a crash although its own bytes were fsynced.  The open
         # is inside the suppress too: a directory that cannot be opened
         # O_RDONLY (some container overlay mounts) must not turn a durable win
         # into an exception from the caller.

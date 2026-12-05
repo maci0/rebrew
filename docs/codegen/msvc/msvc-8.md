@@ -235,4 +235,4 @@ Probe `/O1`/`/O2` via `rebrew/msvc:8.0-win32` (`msvc800_{O1,O2}.obj`);
 smoke `msvc-8.0/t.obj`, `msvc-8.0-sp1/t.obj`.  `/GS` cookie pattern
 reproduced in `bigstack` at /O2.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

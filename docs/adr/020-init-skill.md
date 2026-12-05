@@ -19,8 +19,8 @@ dedicated skill.
   Covers `rebrew init` flag selection (including `--guess-compiler` and
   when to override it), target naming, `.agents/skills/` rendering check,
   `doctor` as the done-gate, and handoff to `rebrew-intake`.
-- The skill is prose + commands only (like the other five): no code.
-  Validated by `tools/validate_skill_commands.py` like the rest.
+- Like the other five, the skill contains only prose and commands.
+  `tools/validate_skill_commands.py` validates all six.
 
 ## Consequences
 

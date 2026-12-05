@@ -1,8 +1,7 @@
 # Architecture Decision Records (ADR)
 
-Decision records for rebrew's architecture.  Each ADR captures a
-significant design choice: the context that forced it, the decision
-itself, and the consequences (including trade-offs accepted).
+Each ADR records a significant architectural decision, the context that required
+it, its consequences, and accepted trade-offs.
 
 ## Convention
 

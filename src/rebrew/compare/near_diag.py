@@ -242,8 +242,8 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
     tm = target_module(cfg)
     metadata_dir = cfg.metadata_dir
     project_root = getattr(cfg, "root", None)
-    # One store read for the whole walk: read_source_bindings otherwise
-    # re-resolves and re-fingerprints it once per source.
+    # Read the store once per walk. Otherwise read_source_bindings repeats
+    # resolution and fingerprinting per source.
     function_entries = load_metadata(metadata_dir, deepcopy=False)
     candidates: list[tuple[Path, Any]] = []
     all_annos: list[Any] = []
@@ -257,7 +257,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
                 project_root=project_root,
                 function_entries=function_entries,
             )
-        except Exception as exc:  # one bad file must not kill the batch
+        except Exception as exc:  # continue the batch on file failure
             skipped_files.append(f"{src.name}: {exc}")
             continue
         all_annos.extend(annos)

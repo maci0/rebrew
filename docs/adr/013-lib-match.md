@@ -43,7 +43,7 @@ Add `rebrew lib-match`, a command that:
   make a link succeed) cannot quietly redefine what "library code" means.
   Both the image tag and the in-image `Lib` path come from the toolchain
   registry, so a service pack that moves its tree cannot leave the check
-  pointing at a directory that does not exist,
+  pointing at a directory that is absent,
 - can index objects the build produces from a source-vendored subtree: a
   library vendored as source (built from a `references/` tree) never ships a
   `.LIB`, so its objects are read from the build database

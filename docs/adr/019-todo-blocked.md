@@ -8,7 +8,7 @@
 ## Context
 
 Functions carrying a `BLOCKER` (structural mismatch, GA ceiling, naked body,
-non-target) surface inside `improve-match` mixed with plain near-misses:
+non-target) appear alongside plain near-misses in `improve-match`:
 their mutations list is parsed from the blocker text, but there is no way to
 list *just* the blocked set ("what is stuck and why"). Triage on a large
 project needs the blocked view first: it names the work that flag sweeps and

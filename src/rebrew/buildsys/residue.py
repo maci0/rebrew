@@ -73,7 +73,7 @@ _EPILOG = (
 
 
 app = typer.Typer(
-    help="Measure linked byte-identity residue after postlink fixers.",
+    help="Compare input and postlink image bytes with the reference.",
     rich_markup_mode="rich",
     epilog=_EPILOG,
 )
@@ -104,19 +104,13 @@ def _sections(raw: bytes) -> dict[str, tuple[int, int, int, int]]:
     return out
 
 
-def residue_report(
-    built: bytes, reference: bytes, bad: list[tuple[int, int, str]], image_base: int
-) -> dict[str, Any]:
-    """Section diffs plus per-function attribution of remaining .text bytes.
-
-    Both images must carry a ``.text`` section; a missing one means there is
-    nothing to attribute, so this raises :class:`ResidueError` rather than
-    reporting a zero residue for an image that was never compared.
-    """
-    sr, sp = _sections(reference), _sections(built)
-    for label, table in (("reference", sr), ("built", sp)):
-        if ".text" not in table:
-            raise ResidueError(f"{label} image has no .text section")
+def _section_diffs(
+    built: bytes,
+    reference: bytes,
+    sp: dict[str, tuple[int, int, int, int]],
+    sr: dict[str, tuple[int, int, int, int]],
+) -> dict[str, dict[str, Any]]:
+    """Compare overlapping section contents and report each side’s raw extent."""
     sections: dict[str, dict[str, Any]] = {}
     for name in sorted(set(sr) | set(sp)):
         if name not in sr or name not in sp:
@@ -130,6 +124,22 @@ def residue_report(
         diff = int(np.count_nonzero(ref_arr != built_arr))
         sections[name] = {"ref_raw": rs_r, "built_raw": rs_p, "differing": diff, "span": span}
 
+    return sections
+
+
+def residue_report(
+    built: bytes, reference: bytes, bad: list[tuple[int, int, str]], image_base: int
+) -> dict[str, Any]:
+    """Section diffs plus per-function attribution of remaining .text bytes.
+
+    Both images must carry a ``.text`` section; a missing one means there is
+    nothing to attribute, so this raises :class:`ResidueError` rather than
+    reporting a zero residue for an image that was never compared.
+    """
+    sr, sp = _sections(reference), _sections(built)
+    for label, table in (("reference", sr), ("built", sp)):
+        if ".text" not in table:
+            raise ResidueError(f"{label} image has no .text section")
     # The bound is the section's *raw* size, not its virtual size: the indices
     # below read from ``pointer_to_raw_data``, and a virtual tail larger than
     # ``SizeOfRawData`` (a BSS-style .text) would otherwise compare the next
@@ -186,7 +196,7 @@ def residue_report(
         "inside_nonmatching": len(diffs) - outside,
         "outside": outside,
         "nonmatching_count": len(bad),
-        "sections": sections,
+        "sections": _section_diffs(built, reference, sp, sr),
         "functions": funcs,
     }
 
@@ -223,8 +233,8 @@ def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _load_baseline(path: Path) -> tuple[int | None, dict[str, int]]:
-    """``(text_differing, {function name: bytes})`` from a ``--new-baseline`` report.
+def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
+    """Read text residue, per-function counts and measurement stage from a saved report.
 
     The file is user-supplied, so anything but the report's own shape raises
     :class:`ResidueError` naming *path* and the offending field: unreadable or
@@ -258,7 +268,10 @@ def _load_baseline(path: Path) -> tuple[int | None, dict[str, int]]:
                 "name and integer bytes"
             )
         functions[row["name"]] = row["bytes"]
-    return text_differing, functions
+    stage = old.get("stage")
+    if "stage" in old and stage not in ("input", "postlink"):
+        raise ResidueError(f"baseline {path}: stage must be input or postlink")
+    return text_differing, functions, stage
 
 
 def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
@@ -307,7 +320,7 @@ def main(
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
-    """Report remaining byte differences after applying any available postlink layout."""
+    """Measure input and postlink byte differences against the reference image."""
     import json
 
     cfg = require_config(target=target, json_mode=json_output)
@@ -317,10 +330,11 @@ def main(
     # Read before anything runs or --new-baseline writes, so a bad file fails
     # first and the same path names the previous report.
     old_text: int | None = None
+    old_stage = None
     old_map: dict[str, int] = {}
     if baseline:
         try:
-            old_text, old_map = _load_baseline(Path(baseline))
+            old_text, old_map, old_stage = _load_baseline(Path(baseline))
         except ResidueError as exc:
             error_exit(str(exc), json_mode=json_output)
 
@@ -356,7 +370,9 @@ def main(
         note = layout_map_gate_note(cover)
         if note:
             console.print(note)
-    patched = bytearray(info_b.data)
+    original = bytes(info_b.data)
+    patched = bytearray(original)
+    fixers = []
     if meta is not None:
         for name in FIXER_ORDER:
             before = bytes(patched)
@@ -367,7 +383,24 @@ def main(
             except ValueError as exc:
                 # A part-fixed image is neither the link nor the postlink output.
                 error_exit(f"postlink fixer {name} failed: {exc}", json_mode=json_output)
-            console.print(f"{name:11s} changed={before != bytes(patched)} {report.stats}")
+            report.changed = before != patched
+            result = report.as_dict()
+            changed_sections = {}
+            if report.changed:
+                after = bytes(patched)
+                changes = _section_diffs(after, before, _sections(after), _sections(before))
+                changed_sections = {
+                    section: row
+                    for section, row in changes.items()
+                    if row.get("status") or row["differing"] or row["ref_raw"] != row["built_raw"]
+                }
+            result["section_changes"] = changed_sections
+            fixers.append(result)
+            sections_note = ", ".join(untrusted_ident(sec) for sec in changed_sections)
+            console.print(
+                f"{name:11s} changed={report.changed} {report.stats}"
+                + (f" sections={sections_note}" if sections_note else "")
+            )
 
     reference = Path(cfg.target_binary).read_bytes()
     image_base = getattr(cfg, "image_base", 0)
@@ -376,10 +409,26 @@ def main(
         if ".text" not in sr:
             raise ResidueError("reference image has no .text section")
         bad = _nonmatching_from_cache(cfg, image_base, sr[".text"][0])
-        summary = residue_report(bytes(patched), reference, bad, image_base)
+        stage = "postlink" if meta is not None else "input"
+        final = bytes(patched) if meta is not None else original
+        summary = residue_report(final, reference, bad, image_base)
+        measurements = {
+            stage: {"whole_file_equal": final == reference, "sections": summary["sections"]}
+        }
+        if meta is not None:
+            measurements["input"] = {
+                "whole_file_equal": original == reference,
+                "sections": _section_diffs(original, reference, _sections(original), sr),
+            }
+        summary.update(stage=stage, measurements=measurements, fixers=fixers)
     except ResidueError as exc:
         error_exit(str(exc), json_mode=json_output)
 
+    if old_stage is not None and old_stage != stage:
+        error_exit(
+            f"baseline measures {old_stage}, but this run measures {stage}",
+            json_mode=json_output,
+        )
     if new_baseline:
         atomic_write_text(Path(new_baseline), json.dumps(summary, indent=2), encoding="utf-8")
         console.print(f"baseline written ({untrusted_ident(new_baseline)})")
@@ -396,6 +445,7 @@ def main(
             if old_map.get(name, 0) != new_map.get(name, 0)
         ]
         summary["delta_vs_baseline"] = {
+            "baseline_stage": old_stage,
             "text_before": old_text,
             "text_after": summary["text_differing"],
             "text_delta": summary["text_differing"] - (old_text or 0),
@@ -405,6 +455,10 @@ def main(
     if json_output:
         json_print(summary)
         return
+    for label in ("input", "postlink"):
+        if label in measurements:
+            equal = measurements[label]["whole_file_equal"]
+            console.print(f"{label} whole file: {'equal' if equal else 'different'}")
     console.print(
         f".text differing {summary['text_differing']:#x} of {summary['text_size']:#x} "
         f"({summary['text_percent']:.2f}%)"
@@ -413,9 +467,12 @@ def main(
         if s.get("status") == "missing-on-one-side":
             console.print(f"{untrusted_ident(sec):9s} MISSING on one side")
         else:
+            input_section = measurements["input"]["sections"].get(sec, {})
+            before = input_section.get("differing")
+            change = f" (input {before:#x})" if stage == "postlink" and before is not None else ""
             console.print(
                 f"{untrusted_ident(sec):9s} raw {s['ref_raw']:#7x}/{s['built_raw']:#7x}  "
-                f"differing {s['differing']:#7x}"
+                f"differing {s['differing']:#7x}{change}"
             )
     console.print(f"\n{'function':40s} {'bytes':>6s} {'1st diff':>10s}")
     for f in summary["functions"]:
@@ -425,6 +482,8 @@ def main(
             )
     if "delta_vs_baseline" in summary:
         d = summary["delta_vs_baseline"]
+        if old_stage is None:
+            console.print("Legacy baseline: measurement stage unknown")
         console.print(f"\n.text {d['text_before']} -> {d['text_after']} ({d['text_delta']:+d})")
         for row in d["functions"]:
             console.print(

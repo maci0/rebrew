@@ -1,6 +1,6 @@
 # Ten hotpath microbenchmarks
 
-Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with the retained changes. Imports and fixture creation are outside the timers. Each workload checks results against generated expectations or a pinned digest; cache state and dimensions accompany every report.
+Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with the retained changes. Timings exclude imports and fixture creation. Each workload checks results against generated expectations or a pinned digest; cache state and dimensions accompany every report.
 
 The primary clock is `process_time_ns`; `perf_counter_ns` wall samples are also retained. Each script warms once, then records nine samples. Final runs were sequential in before/after/after/before order (18 CPU samples per revision per workload), with BLAS limited to one thread. [Raw reports, medians and candidate source hashes](PERFORMANCE_TEN_HOTPATHS.json) preserve the measurements.
 

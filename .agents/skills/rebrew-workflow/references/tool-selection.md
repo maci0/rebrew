@@ -1,7 +1,6 @@
 # Choose Tools Before Adding Project Scripts
 
-Read the relevant `--help` (or `-h`) from the installed Rebrew version, down to
-the operation: `rebrew <domain> <operation> -h`. Project/Output/Global options
+Read the installed version’s `--help` (or `-h`) for the specific operation: `rebrew <domain> <operation> -h`. Project/Output/Global options
 panels separate target/root selection, output/previews, and verbosity/version. Command names and
 options in old notebooks may have changed; run the current command rather than
 copying the old implementation. `rebrew skills list --json` identifies packaged

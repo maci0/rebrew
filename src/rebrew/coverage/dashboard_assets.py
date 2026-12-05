@@ -1168,24 +1168,17 @@ BOOT_GUARD_JS = (
     "});"
 )
 
-#: The shell.  The selected card and tab are marked with a ``box-shadow``
-#: ring rather than a thicker border: a border that grows the box re-lays out
-#: every card and tab after the selected one, which on a wrapped tab strip
-#: moves the control the reader is aiming at.  Weight marks the selection too,
-#: so it survives a forced-colors palette (WCAG 1.4.1).  Notes on the shell's
-#: rules belong here, not in the ``<style>`` block, which ships on the cold
-#: flight.
+#: Mark the selected shell card and tab with a ``box-shadow`` ring. A thicker border shifts
+#: subsequent cards and tabs, moving a pointer target on a wrapped strip. Font weight also
+#: signals selection in forced colors (WCAG 1.4.1). Keep rule explanations here: the ``<style>``
+#: block ships on the cold flight.
 #:
-#: The author rule ``[hidden] { display: none !important }`` takes precedence
-#: over the shell's normal flex layout rules. Hidden filters and tabs therefore
-#: stay out of the layout and keyboard tab order until the client reveals them.
-#:
-#: The reset has to fit the cold flight, so ``overflow-wrap: anywhere`` moved
-#: onto the shared ``th, td`` rule to pay for it: it is inert on ``th``, which is
-#: nowrap, so the ``td`` rule it replaced bought nothing.  The other reclaim
-#: tried here, folding the two ``.views button.active`` rules together, is not
-#: safe -- it demotes the selected card's status mark from 700 to 600, because
-#: the per-mark ``font-weight`` then outranks the inherited one.
+#: ``[hidden] { display: none !important }`` overrides flex so hidden filters and tabs stay
+#: outside layout and keyboard order until revealed. To fit this reset in the cold flight, share
+#: ``overflow-wrap: anywhere`` on ``th, td``. It is inert on nowrap ``th``, making a separate
+#: ``td`` rule redundant. Keep both ``.views button.active`` rules: merging them lets the
+#: per-mark ``font-weight`` override inheritance, reducing the selected card's status mark from
+#: 700 to 600.
 INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>

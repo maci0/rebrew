@@ -67,7 +67,7 @@ def capture(match_or_captures: Any, name: str) -> Any:
     return captures.get(name)
 
 
-# Max attempts to find a valid mutation before giving up and returning source unchanged.
+# Return unchanged source after this many unsuccessful mutation attempts.
 MUTATION_ATTEMPTS = 10
 
 # Pre-compiled regex for ret_false label removal (used in GA hot path).

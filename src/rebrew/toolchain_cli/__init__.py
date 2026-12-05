@@ -808,7 +808,7 @@ def build_cmd(
     image = spec.image  # narrowed local — mypy does not narrow into the closure
     # ``family`` and the image tag come from the toolchain registry, which a
     # plugin or an overlay dir can define.  Both become directories in the
-    # toolchains repo, and the directory that holds a Dockerfile becomes the
+    # toolchains repo, and the directory holding a Dockerfile becomes the
     # docker build context, so a separator or a dot segment would build from
     # outside the repo.
     for component, label in ((spec.family, "family"), (verarch, "image tag")):

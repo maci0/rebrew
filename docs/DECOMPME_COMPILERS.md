@@ -1,7 +1,6 @@
 # decomp.me compiler fleet
 
-This guide maps the decomp.me compiler fleet to Rebrew profiles and records
-code generation probes.
+Rebrew profiles and code generation probes for the decomp.me compiler fleet.
 Companion to [codegen/RULES.md](codegen/RULES.md) (rules J2 and A2 cite this
 fleet) and to the per-version files. Captured 2026-08-24 from the decompme
 GitHub org, then probed (rules catalog rounds 26 and 27).

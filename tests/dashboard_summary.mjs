@@ -22,7 +22,7 @@ installDom(
 			this.innerHTML += html;
 		},
 	}),
-	// Focus is not modeled here; report it as held so restoreFocus is a no-op.
+	// Report focus held so restoreFocus is a no-op in this stub.
 	{ activeElement: {} },
 );
 const pending = [];
@@ -151,8 +151,7 @@ pending.shift().reject(new Error("Connection lost"));
 await failedRequest;
 assert.equal(element("summary").hidden, true);
 assert.equal(element("cards").innerHTML, "");
-// A failed summary must not leave the two selects disabled with no option
-// left: a permanently greyed control with nothing to pick is a dead end.
+// A failed summary must not leave both selects disabled without options.
 assert.equal(element("status").disabled, false);
 assert.equal(element("module").disabled, false);
 assert.equal(element("dashboard-error").hidden, false);
@@ -182,7 +181,7 @@ await new Promise((resolve) => setImmediate(resolve));
 assert.equal(element("results").hidden, true);
 assert.equal(element("empty-state").hidden, true);
 assert.equal(element("show-more-wrap").hidden, true);
-// Show more is gone, so the paging hint that points at it goes with it.
+// Hide the paging hint with Show more.
 assert.equal(element("results-hint").hidden, true);
 assert.equal(element("dashboard-error").hidden, false);
 assert.match(element("dashboard-error").textContent, /Retry functions/);
@@ -434,10 +433,9 @@ assert.doesNotMatch(
 	/status-\(first change\)/,
 );
 
-// A status card filters the Functions view only.  On Globals the Status select
-// is hidden and the rows are not filtered, so no card may read as pressed
-// there; a summary that arrives while Globals is on screen must paint the
-// same way, or the highlight claims a filter the table is not applying.
+// Status cards filter only Functions. In Globals the Status select is hidden and rows are
+// unfiltered. No card may appear pressed, even if a summary arrives while Globals is
+// active.
 setView("globals");
 element("status").value = "EXACT";
 renderSummary(summary("EXACT"));
@@ -446,9 +444,8 @@ setView("functions");
 renderSummary(summary("EXACT"));
 assert.match(element("cards").innerHTML, /aria-pressed='true'/);
 
-// "any" means no status filter.  UNKNOWN is a real filter value, not the
-// selected state for an empty Status select; highlighting it here would claim
-// the table is filtered when every status is still visible.
+// "any" means unfiltered. UNKNOWN is a real filter: never highlight it for an empty Status
+// select showing all statuses.
 const withUnknown = {
 	function_stats: { total: 2, by_status: { EXACT: 1, UNKNOWN: 1 } },
 	coverage_pct: 50,

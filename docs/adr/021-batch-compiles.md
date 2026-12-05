@@ -5,7 +5,7 @@
 
 ## Context
 
-Every `compile_to_obj` pays a full `docker run` (measured 2.0s for one
+Each `compile_to_obj` starts a separate `docker run` (measured 2.0s for one
 mingw file, of which the compile itself is ms). A 20-function verify pays
 ~40s of container startups; batching all 20 into one invocation measured
 2.95s: a 13× win. The per-function model made sense when compiles were

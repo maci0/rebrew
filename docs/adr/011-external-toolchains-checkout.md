@@ -9,7 +9,7 @@
 
 ## Context
 
-ADR-006 established in-repo `toolchain/<family>/<version>-<arch>/Dockerfile`
+ADR-006 designated in-repo `toolchain/<family>/<version>-<arch>/Dockerfile`
 as the canonical build specs, with the 16-bit media tarballs and vendored
 host trees committed next to them.  Three problems grew out of that:
 

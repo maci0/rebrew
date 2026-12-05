@@ -11,7 +11,7 @@ Heuristic compiler-family, era, CRT-linkage, and codegen-signal detection for ta
 | `diec.py` | Detect It Easy (`diec`) discovery, execution, and version-hint backend |
 | `codegen.py` | Byte/string/MZ/PDB/PE-metadata scanning and codegen fingerprint helpers |
 
-Externals (the only packages this one may import): `compiler.toolchain`, `formats.binary_loader`, `formats.import_table`, `formats.lzexe`, `formats.ne_loader`, `formats.pdb`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `compiler.toolchain`, `formats.binary_loader`, `formats.import_table`, `formats.lzexe`, `formats.ne_loader`, `formats.pdb`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

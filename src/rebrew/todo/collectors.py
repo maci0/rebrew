@@ -411,16 +411,14 @@ def collect_active_functions(
             elif blocker:
                 desc += f" — Blocked: {blocker[:60]}"
                 if calc_delta <= 4:
-                    # VA form (not the reversed_dir-relative filename): commands
-                    # stay runnable from the project root — rebrew diff resolves
-                    # the VA to its source via resolve_source_arg.
+                    # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
+                    # resolve_source_arg from the project root.
                     cmd = f"rebrew diff 0x{va:08x}"
                 else:
                     cmd = f"rebrew match flags 0x{va:08x}"
             elif calc_delta <= 4:
-                # VA form (not the reversed_dir-relative filename): commands
-                # stay runnable from the project root — rebrew diff resolves
-                # the VA to its source via resolve_source_arg.
+                # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
+                # resolve_source_arg from the project root.
                 cmd = f"rebrew diff 0x{va:08x}"
             else:
                 cmd = f"rebrew match flags 0x{va:08x}"
@@ -443,9 +441,8 @@ def collect_active_functions(
                     if mutations:
                         desc += f" [try: {', '.join(mutations[:3])}]"
 
-            # VA form (not the reversed_dir-relative filename): commands
-            # stay runnable from the project root — rebrew diff resolves
-            # the VA to its source via resolve_source_arg.
+            # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
+            # resolve_source_arg from the project root.
             cmd = f"rebrew diff 0x{va:08x}"
 
         items.append(

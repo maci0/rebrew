@@ -490,6 +490,44 @@ class TestCommandWiring:
         (root / "layout").mkdir()
         write_pkg(root / "layout", reference, "game")
 
+    def test_residue_tracks_input_and_reference_data_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from test_postlink import make_full_pe
+        from typer.testing import CliRunner
+
+        from rebrew.buildsys.residue import app
+
+        ref = make_full_pe(data=b"A")
+        self._residue_project(tmp_path, ref, make_full_pe(data=b"B"))
+        monkeypatch.chdir(tmp_path)
+        runner = CliRunner()
+        result = runner.invoke(app, ["--json", "--new-baseline", "baseline.json"])
+        assert result.exit_code == 0, result.output
+        report = cli_payload(result)
+        assert report["stage"] == "postlink"
+        stages = report["measurements"]
+        assert stages["input"]["whole_file_equal"] is False
+        assert stages["input"]["sections"][".data"]["differing"] == 1
+        assert stages["postlink"]["whole_file_equal"] is True
+        assert stages["postlink"]["sections"][".data"]["differing"] == 0
+        data = next(f for f in report["fixers"] if f["fixer"] == "data")
+        assert data["section_changes"][".data"]["differing"] == 1
+
+        (tmp_path / "layout").rename(tmp_path / "unused")
+        (tmp_path / "build/game").write_bytes(ref + b"overlay")
+        result = runner.invoke(app, ["--json"])
+        assert result.exit_code == 0, result.output
+        report = cli_payload(result)
+        assert report["stage"] == "input"
+        assert report["fixers"] == []
+        (measurement,) = report["measurements"].values()
+        assert measurement["whole_file_equal"] is False
+        assert all(s["differing"] == 0 for s in measurement["sections"].values())
+        result = runner.invoke(app, ["--json", "--baseline", "baseline.json"])
+        assert result.exit_code == 2
+        assert "baseline measures postlink" in cli_payload(result)["error"]
+
     def test_residue_reports_a_refused_fixer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

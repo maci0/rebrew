@@ -575,9 +575,9 @@ class IdentifyLibraryReply(TypedDict):
     written: int
     #: distinct code addresses where a FLIRT hit was skipped as zero fill (an all-zero lead)
     skipped_zero_fill: int
-    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    #: sibling-pattern hits repeating a name matched within the preceding 32 bytes
     skipped_same_name_overlap: int
-    #: signature files whose architecture the index does not state, left out by default
+    #: signature files with no indexed architecture, excluded by default
     skipped_unknown_architecture: int
     candidates: list[LibraryCandidate]
     unreadable_signatures: list[str]
@@ -948,11 +948,11 @@ class FlirtSignatureMatch(TypedDict):
 
 class FlirtSection(TypedDict):
     signature_count: int
-    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
+    #: unreported zero-fill hits (first 16 probe bytes all zero)
     skipped_zero_fill: int
-    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    #: sibling-pattern hits repeating a name matched within the preceding 32 bytes
     skipped_same_name_overlap: int
-    #: signature files whose architecture the index does not state, left out by default
+    #: signature files with no indexed architecture, excluded by default
     skipped_unknown_architecture: int
     matches: list[FlirtSignatureMatch]
 
@@ -1198,9 +1198,9 @@ class ReferenceFlirtReply(TypedDict):
     min_size: int
     match_count: int
     skipped_ambiguous: int
-    #: hits whose first 16 probe bytes are all zero (zero fill), not reported
+    #: unreported zero-fill hits (first 16 probe bytes all zero)
     skipped_zero_fill: int
-    #: matches of a name a match within the 32 bytes before already carries (a sibling pattern)
+    #: sibling-pattern hits repeating a name matched within the preceding 32 bytes
     skipped_same_name_overlap: int
     matches: list[FlirtMatch]
     ambiguous_matches: list[FlirtAmbiguousMatch]

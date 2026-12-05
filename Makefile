@@ -748,7 +748,7 @@ clean:
 # *from the sdist it just made*, so the shipped wheel and `make sdist-check`'s
 # wheel share an input and a MANIFEST.in prune that dropped a runtime file
 # removed it from both, leaving that gate green on a wheel missing the file it
-# exists to catch.  Building the wheel from the source tree is what makes the
+# exists to catch.  Building the wheel from the source tree makes the
 # two member lists independent, and sdist-check can fail again.
 # The manifest is written to a sibling temp file and moved into place.  It is
 # the file target sdist-check / smoke-wheel / build-repro depend on, so a
@@ -956,7 +956,7 @@ build-repro: dist/rebrew.buildinfo
 # the recorded digests against freshly computed ones, and `pr-check` runs it.
 #
 # Read-only: it hashes what is in dist/ and the two input files, and writes
-# nothing.  The `require-dist` prerequisite is what keeps that true: a
+# nothing.  The `require-dist` prerequisite keeps that true: a
 # `dist/rebrew.buildinfo` file prerequisite would rebuild dist/ whenever a
 # source file is newer than the manifest, and `build` opens by deleting
 # dist/*.whl and dist/*.tar.gz.  The release flow (CONTRIBUTING.md) unpacks
@@ -1148,9 +1148,8 @@ gen-dispatch-schema: ensure-uv
 	uv run --frozen python tools/gen_dispatch_schema.py
 
 # Regenerate rendered agent skills from src/rebrew/agent-skills/ (target bench).
-# tools/render_skills.py owns the render so the substitution is deterministic
-# and its failure names a file; a `cp -r` + `sed -i` pipeline depended on GNU
-# sed, on find's traversal order, and on nothing failing in between.
+# tools/render_skills.py substitutes deterministically and names failing files.
+# The old `cp -r` + `sed -i` pipeline depended on GNU sed, find order, and every step succeeding.
 gen-skills: ensure-uv
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/render_skills.py
 

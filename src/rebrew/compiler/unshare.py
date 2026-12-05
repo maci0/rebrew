@@ -185,7 +185,7 @@ def _helper(root: Path) -> Path:
     # Read the current toolchain provenance up front: the cached helper is
     # only reusable when both the compiler identity and the epoch it was
     # built with still match.  Comparing the recorded values in the hit
-    # path (instead of merely recording them) is what makes a toolchain
+    # path (instead of merely recording them) makes a toolchain
     # upgrade rebuild instead of reusing a stale helper.
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "0")
     if not epoch.isdigit():
@@ -266,7 +266,7 @@ def _helper(root: Path) -> Path:
                 # the ELF contents, which differ between machines only when a
                 # prefix map or a toolchain revision differs, and the digest
                 # recorded below already identifies this exact output.  A
-                # build-id therefore only varies the binary it indexes.
+                # build-id thus only varies the binary it indexes.
                 "-Wl,--build-id=none",
                 "-s",
                 str(_SOURCE),

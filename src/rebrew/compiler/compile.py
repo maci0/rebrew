@@ -654,18 +654,15 @@ def _docker_include_rewrite(
     return out, mounts
 
 
-# name → (resolved_path, mtime_ns, size, inode, ctime_ns, toolchain_id).
-# Re-stat on each call so a mid-process compiler upgrade (same PATH name, new
-# bytes) does not keep serving objects keyed under the old content digest.
-# Content is re-hashed when path, mtime, size, inode, or change time changes.
-# Inode catches a same-size rename-over of the compiler binary in one mtime
-# tick; change time catches an in-place rewrite that restores the old mtime.
-# Guarded: verify -j N / GA workers call ``_native_toolchain_id`` concurrently
-# while building cache keys; the eviction path is a multi-step mutation.
-# A missing or unreadable binary is not stored: that is not an identity.
+# name → (resolved_path, mtime_ns, size, inode, ctime_ns, toolchain_id). Re-stat every call: a
+# compiler upgrade under the same PATH name must not serve objects keyed by old bytes. Rehash on
+# any path, mtime, size, inode, or change-time change. Inode detects same-size rename-over in
+# one mtime tick. Change time detects in-place rewrites restoring the old mtime. Resolved paths
+# distinguish same-basename compilers in different toolchain trees. Never cache missing or
+# unreadable binaries as identities.
 #
-# Key by resolved path so binaries with the same basename in different
-# toolchain trees keep distinct cache identities.
+# Guard multi-step eviction: verify -j N / GA workers call ``_native_toolchain_id`` concurrently
+# to build cache keys.
 _native_binary_cache: dict[str, tuple[str, int, int, int, int, str]] = {}
 _NATIVE_BINARY_CACHE_MAX = 32
 _NATIVE_BINARY_CACHE_LOCK = threading.Lock()

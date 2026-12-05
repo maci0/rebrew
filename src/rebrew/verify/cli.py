@@ -1108,7 +1108,7 @@ def main(
     # .obj/.o (MSVC 1.x, Borland 2.0/3.1, Watcom wcc, or a plugin that
     # declares the same).  Delphi 1.0 is bits=16 but emits a linked NE
     # (.exe), so it is not this loop.  A 32/64-bit profile short-circuits
-    # too, avoiding guaranteed compile failures for the entire target.
+    # too, avoiding guaranteed compile failures for the whole target.
     from rebrew.formats.binary_loader import is_ne
 
     if check_functions and getattr(cfg, "target_binary", None) and is_ne(cfg.target_binary):

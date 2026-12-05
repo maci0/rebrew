@@ -637,19 +637,14 @@ _PROJECT_CONFIG_NAME = "rebrew-project.toml"
 BACKUP_MANIFEST_FILENAME = "rebrew-backup.manifest.json"
 BACKUP_MANIFEST_VERSION = 1
 
-#: Durable state under ``.rebrew/`` that git never sees (``.rebrew/`` is
-#: gitignored) and that no regenerating command reproduces.  The GA log
-#: holds win fingerprints a re-run cannot reproduce, and the BinSync
-#: baselines hold the three-way reconciliation sidecars.  The metadata
-#: backup bundle carries both so one off-tree backup covers the whole
-#: project; the GA log also keeps its own ``rebrew match solutions
-#: --backup`` spelling.  The decomp.me upload ledger holds claim tokens
-#: whose loss re-uploads scratches already claimed on decomp.me; it is
-#: durable for the same reason (90-day dedup window) and rides in the
-#: same bundle.  The ledger is a single JSON object (not JSONL) and holds
-#: credentials, so backups must keep it owner-only (0600): the writer in
-#: ``rebrew.decompme.record_upload`` seals it 0600, and a 0444 bundle copy
-#: would both broaden its exposure and strand the next in-place update.
+#: Back up nonregenerable, gitignored ``.rebrew/`` state in one off-tree metadata bundle: GA win
+#: fingerprints, BinSync three-way reconciliation sidecars, and decomp.me upload claim tokens.
+#: The GA log also supports ``rebrew match solutions --backup``. Losing tokens re-uploads
+#: already claimed scratches within the 90-day dedup window.
+#:
+#: The credential-bearing upload ledger is one JSON object, never JSONL. Preserve its owner-only
+#: 0600 mode from ``rebrew.decompme.record_upload``: a 0444 backup exposes tokens and blocks the
+#: next in-place update.
 _GA_RUNS_REL = Path(".rebrew") / "ga_runs.jsonl"
 _SYNC_DIR_REL = Path(".rebrew") / "sync"
 _UPLOADS_REL = Path(".rebrew") / "decompme-uploads.json"

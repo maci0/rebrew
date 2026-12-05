@@ -1,6 +1,6 @@
 # Codegen Patterns: per-compiler-version reference
 
-Byte-level compiler reference for developers identifying and matching native code.
+Identify and match native code by compiler fingerprints.
 
 One file per compiler major version covers prologues, register conventions, integer division, FPU, loops,
 string ops, padding, stack probes; how adjacent major versions differ, and

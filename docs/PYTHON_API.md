@@ -2,8 +2,7 @@
 
 Install as a dependency (`uv add git+https://github.com/maci0/rebrew.git` or
 `pip install` from the same URL). Import from the owning submodule.
-Selected entry points, such as `load_config`, are also available from
-`rebrew` and load on first use.
+Selected entry points, including `load_config`, also load on first use from `rebrew`.
 
 ## Configuration, toolchains, and byte comparison
 

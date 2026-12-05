@@ -174,4 +174,4 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 Probe `/O1`/`/O2` via `rebrew/msvc:9.0-win32` (`msvc900_{O1,O2}.obj`);
 smoke `msvc-9.0/t.obj`.  `/GS` + unrolling reproduced at /O2.
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

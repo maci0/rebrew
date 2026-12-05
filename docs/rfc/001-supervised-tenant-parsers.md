@@ -75,7 +75,7 @@ Measured on the 6.96.1 tree (2026-12-01, CPU time, on a development host):
 - importing `rebrew.ops` once: 75 ms CPU, 27 MiB;
 - a fork and exit of a process that holds that import: 0.52 ms CPU.
 
-A fork server therefore adds about half a millisecond of CPU per call plus the
+A fork server thus adds about half a millisecond of CPU per call plus the
 reply's copy through a pipe (replies are at most `MAX_REPLY_BYTES`, 64 MiB).
 Not measured: copy-on-write faults of a child that touches much of the
 parent's heap, and the cost of re-opening per-process caches (the inventory
@@ -153,7 +153,7 @@ serve` runs it at startup and refuses to start without the
 preload (`ops call` answers one op, and checks at that call). In any other process, the first supervised call runs it, and a server
 something else started answers every supervised call 500 `engine-error`, with
 the reason logged once. Rebrew's own code starts no process pool; the libraries
-it calls were not all checked, and the probe is what makes that safe either way.
+it calls were not all checked, and the probe makes that safe either way.
 
 A child sets `RLIMIT_CPU` (with one second of grace before the kernel's
 `SIGKILL`) and `RLIMIT_AS` from the op's `Ceilings`. It then answers through

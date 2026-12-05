@@ -5,9 +5,8 @@ compiles a function across the configured profile's flag grid and reports the
 best-matching variant. The MSVC6 grid below is tiered by coverage against
 runtime; its two largest tiers are sampled (see below).
 
-Tier definitions live in `src/rebrew/flag_data.py`: the
-`MSVC_SWEEP_TIERS` dict maps a tier name to a list of flag-axis IDs from
-`MSVC6_FLAGS`.  Each axis is either a `FlagSet` (one listed flag or none) or a `Checkbox`
+In `src/rebrew/flag_data.py`, `MSVC_SWEEP_TIERS` maps each tier name to a list
+of `MSVC6_FLAGS` axis IDs.  Each axis is either a `FlagSet` (one listed flag or none) or a `Checkbox`
 (on/off). A `FlagSet` with N listed flags contributes N + 1 choices, including
 the empty choice; total combinations multiply.
 

@@ -98,8 +98,7 @@ def _collect_annotations(cfg: ProjectConfig) -> list[SourceBinding]:
     metadata_dir = cfg.metadata_dir
     target = target_module(cfg)
     project_root = getattr(cfg, "root", None)
-    # One read-only load for the walk: read_source_bindings otherwise
-    # re-fingerprints the same store once per source file.
+    # Load once read-only. Otherwise read_source_bindings fingerprints the same store per file.
     from rebrew.metadata.functions import load_metadata
 
     function_entries = (
@@ -320,7 +319,7 @@ def _safe_section(compute: Any, default: Any) -> Any:
     """Run a dossier section computation, degrading to *default* on failure."""
     try:
         return compute()
-    except Exception:  # a failing section must not kill the dossier
+    except Exception:  # dossier must survive section failure
         logger.debug("dossier section failed (degraded to default)", exc_info=True)
         return default
 

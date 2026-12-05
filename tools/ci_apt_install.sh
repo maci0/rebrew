@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
-# Install host packages in a CI job, retrying transient apt mirror failures.
-#
-# One helper for every apt step (nasm for assembly tests, patch for vendoring,
-# build-essential for python-flirt, pkg-config and libjson-c-dev for native
-# runner tests, default-jdk for vnu, shellcheck and yamllint for pre-commit,
-# and jq for nightly drift checks). Retry transient mirror failures.
-# Retries match tools/ci_clone_resembl.sh.
+# Install missing CI host tools and native capabilities without an apt round trip
+# when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
+# Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
+# pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck
+# and yamllint (pre-commit), jq (nightly drift checks).
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
-# Available tools and native development capabilities are left alone (a runner
-# image that ships them needs no apt round trip). Exits 1 when update/install
-# fails after MAX_ATTEMPTS tries, or a required capability stays unavailable.
+# Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.
 set -euo pipefail
 
 MAX_ATTEMPTS=3
@@ -21,29 +17,23 @@ if [[ $# -eq 0 ]]; then
   exit 2
 fi
 
-# Name the missing prerequisite instead of retrying it.  A runner without
-# apt-get fails every `retry` call identically, so the loop burns its backoff
-# and exits with "apt-get update failed after 3 attempts", which reads as a
-# dead mirror rather than a host that cannot install at all.  Same preflight
-# shape as the Makefile's ensure-uv / ensure-nasm.
+# Preflight apt-get like Makefile ensure-uv / ensure-nasm. Retrying a missing tool
+# wastes backoff and misreports a mirror failure: "apt-get update failed after 3 attempts".
 if ! command -v apt-get >/dev/null 2>&1; then
   echo "ERROR: apt-get not on PATH, so $* cannot be installed" >&2
   echo "This helper is for Debian/Ubuntu runners (CI pins ubuntu-24.04)." >&2
   exit 1
 fi
 
-# Likewise for the privilege escalation the non-root path needs: `sudo -n`
-# fails rather than prompting, but the message would be sudo's, not ours.
+# Report missing sudo directly for non-root users before invoking `sudo -n`.
 if [[ "${EUID}" -ne 0 ]] && ! command -v sudo >/dev/null 2>&1; then
   echo "ERROR: not root and no sudo on PATH, so apt-get cannot be run as root" >&2
   echo "Run this as root, or on a runner whose user has passwordless sudo." >&2
   exit 1
 fi
 
-# GitHub runners call this as a non-root user; a local container may not.
-# `sudo -n`: there is no TTY in CI, so a runner whose sudo wants a password
-# blocks on the prompt until the job timeout instead of reporting why.  -n
-# turns that into an immediate failure the retry loop cannot paper over.
+# GitHub runners are non-root; local containers may be root. With no CI TTY,
+# `sudo -n` fails immediately when a password prompt would hang until timeout.
 run_root() {
   if [[ "${EUID}" -eq 0 ]]; then
     "$@"
@@ -108,10 +98,8 @@ retry "apt-get update" run_root apt-get update -qq
 retry "apt-get install ${missing[*]}" run_root env DEBIAN_FRONTEND=noninteractive \
   apt-get install -y --no-install-recommends "${missing[@]}"
 
-# Record what was actually installed, so a rebuild that resolves different
-# package versions can be told apart from the run that shipped.  dpkg-query
-# reads the installed set; a package apt installed but dpkg does not report
-# fails the helper rather than shipping an unrecorded tool.
+# Record installed versions with dpkg-query to distinguish rebuilds. Fail if apt
+# installed a package dpkg cannot report: every shipped tool needs a record.
 # shellcheck disable=SC2016,SC2310
 if command -v dpkg-query >/dev/null 2>&1; then
   run_root dpkg-query -W -f='${Package}=${Version}\n' "${missing[@]}" || {

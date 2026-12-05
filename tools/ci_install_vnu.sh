@@ -30,11 +30,8 @@ if [[ -x "${bin_dir}/vnu" ]]; then
   rm -rf -- "${dest}"
 fi
 
-# Name a missing prerequisite instead of retrying it: every attempt fails
-# identically without curl, tar or java, and the loop would report a mirror
-# diagnosis for a host that cannot fetch at all.  Same preflight shape as
-# tools/ci_apt_install.sh's apt-get check and the git check in
-# tools/ci_clone_resembl.sh.
+# Preflight curl, tar or java like apt-get in tools/ci_apt_install.sh and git in
+# tools/ci_clone_resembl.sh. A missing tool would exhaust retries and mimic a mirror failure.
 for tool in curl tar java; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "ERROR: ${tool} not on PATH, so vnu cannot be installed" >&2

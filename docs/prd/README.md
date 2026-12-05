@@ -1,8 +1,7 @@
 # Rebrew Product Requirements Documents
 
-These records describe subsystem requirements and their implementation
-status. Use each PRD's status line to interpret examples and open items.
-The PRDs cover the core reversing loop. PRD 09 is partial because divergent
+These PRDs cover the core reversing loop. Each status line gives the
+implementation context for its requirements, examples, and open items. PRD 09 is partial because divergent
 Git merge remains open. For current commands and options, see the
 [CLI reference](../CLI.md) or
 `rebrew --help`.

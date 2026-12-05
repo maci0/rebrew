@@ -114,7 +114,7 @@ for (const [key, expected] of [
 	current = expected;
 }
 
-// Roving tabindex: exactly one tab is in the tab order at a time.
+// Roving tabindex puts exactly one tab in the tab order.
 press(tabs[3], "Home");
 assert.deepEqual(
 	tabs.map((t) => t.tabIndex),
@@ -125,7 +125,7 @@ assert.deepEqual(
 	["true", "false", "false", "false"],
 );
 
-// A key the widget does not own is left to the browser.
+// Let the browser handle unowned keys.
 current = "functions";
 assert.equal(
 	press(tabs[VIEWS.indexOf(current)], "a"),

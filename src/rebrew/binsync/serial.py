@@ -79,7 +79,7 @@ def declib_available() -> bool:
     try:
         return importlib.util.find_spec("declib") is not None
     except ImportError, ValueError:
-        # find_spec can also raise when the spec machinery is unusable.
+        # Broken spec machinery can also make find_spec raise.
         return False
 
 

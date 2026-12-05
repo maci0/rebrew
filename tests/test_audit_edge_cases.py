@@ -333,7 +333,7 @@ class TestIatRegionBuild:
         )
         (tmp_path / "x.dll").write_bytes(b"MZ" + b"\x00" * 62)  # not a real PE
         region = build_iat_region(cfg)
-        # configured stubs survive even though the PE parse fails/returns nothing
+        # configured stubs survive although the PE parse fails/returns nothing
         assert 0x1001A160 in region
         assert 0x10023840 in region
 

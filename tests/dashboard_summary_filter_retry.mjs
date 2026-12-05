@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 
 import { installStubDom, loadApp } from "./dashboard_dom.mjs";
 
-// A saved filter cannot be applied until its Status and Module options exist.
-// If that summary load fails, retrying it must reload Functions with the saved
-// filters instead of leaving the unfiltered fallback rows under restored controls.
+// Restore saved filters only after Status and Module options load. Retrying a failed
+// summary must reload Functions with those filters so the controls match the rows.
 installStubDom({
 	hash: "#target=b&status=EXACT&module=GAME&q=Win",
 	hidden: false,

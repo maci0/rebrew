@@ -280,7 +280,7 @@ def _post_mcp_tool(
     :class:`httpx.HTTPError` (for :func:`apply_commands_via_mcp`'s abort and
     retry handling); otherwise they are logged and returned as ``(None, ...)``.
     """
-    import httpx  # deferred: ~46 ms of startup for non-Ghidra commands
+    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     req_label = request_id if log_request_id is None else log_request_id
     payload = {
@@ -513,7 +513,7 @@ def init_mcp_session(client: McpHttpClient, endpoint: str) -> str:
     (``kind="network"`` or ``kind="http"``, with ``status_code`` and
     ``retryable``) instead of an ``httpx`` exception.
     """
-    import httpx  # deferred: ~46 ms of startup for non-Ghidra commands
+    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     init_payload = {
         "jsonrpc": "2.0",
@@ -561,7 +561,7 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
     405 (termination unsupported) and a transport failure here must not mask
     the caller's result or exception.  An empty id (no session) is a no-op.
     """
-    import httpx  # deferred: ~46 ms of startup for non-Ghidra commands
+    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     if not session_id:
         return
@@ -910,15 +910,14 @@ def apply_commands_via_mcp(
     ``httpx.Client`` or a stand-in with ``post`` / ``delete``.  The caller owns
     its lifetime; the function does not close it.
     """
-    import httpx  # deferred: ~46 ms of startup for non-Ghidra commands
+    import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     success = 0
     errors = 0
     total = len(commands)
     started = time.perf_counter()
-    # Every failure, keyed by op tool and reason: the console stream stops
-    # printing partway through a bulk failure, so this is the only place that
-    # still says which op class broke and how often.
+    # Count every failure by op tool and reason. Only these counts retain every failing op class
+    # and frequency when bulk console output is truncated.
     unreported: dict[str, int] = {}
 
     def _report_op_failure(tool: str, va: object, reason: object) -> None:

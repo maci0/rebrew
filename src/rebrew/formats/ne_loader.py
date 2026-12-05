@@ -97,10 +97,9 @@ class NeSegment:
 #: startup segment begins with a chain of far calls (0x9A).
 _CODE_ANCHORS = frozenset({0x55, 0xC8, 0x9A, 0xE8, 0xEB, 0xE9})
 
-#: Deep-pass bounds, used only after the near-window pass has missed:
-#: how many anchor candidates to try and how far one candidate must decode.
-#: Every candidate costs at most PROBE_DECODE_INSTRUCTIONS instructions, so
-#: a whole-segment search stays cheap on load.
+#: Only a near-window miss triggers a whole-segment search on load.
+#: Bound its cost by candidate count and required decode depth per candidate
+#: (at most PROBE_DECODE_INSTRUCTIONS instructions each).
 PROBE_MAX_CANDIDATES = 512
 PROBE_DECODE_INSTRUCTIONS = 24
 

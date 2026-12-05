@@ -120,7 +120,7 @@ class TestClassifyGap:
 
     def test_large_nonpadding(self) -> None:
         data = bytes(range(256)) * 2  # 512 bytes > 64 threshold
-        # Make sure it's not detected as padding or jump table
+        # Ensure it's not detected as padding or jump table
         assert classify_gap(data, 0x10000000, 0x10000) == "large_nonpadding"
 
     def test_custom_padding_bytes(self) -> None:

@@ -12,8 +12,7 @@
 
 ## Context
 
-ADR-006 standardized docker-first toolchain invocation, but left gaps that
-made the zoo not fully reproducible:
+ADR-006 standardized docker-first invocation. Reproducing the toolchains still faced these gaps:
 
 - **msvc-4.2 / msvc-5.0 / msvc-4.0 were host-only**: the OmniBlade decomp.me
   mirror has no 4.0/4.2/5.0 tarballs, so they had no images and no smoke

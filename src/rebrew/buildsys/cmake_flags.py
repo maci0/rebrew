@@ -54,8 +54,8 @@ lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.utils import atomic_write_text, preset_module_key
 lazy from rebrew.workspace.config import config_path
 
-#: The module docstring is design notes, not help: it is RST, and Rich would
-#: render its double backticks and emphasis markers literally.
+#: Keep RST design notes out of help: Rich displays their double backticks and emphasis markers
+#: literally.
 app = typer.Typer(
     add_completion=False,
     help="Emit the per-file CFLAGS a CMake build must compile with.",

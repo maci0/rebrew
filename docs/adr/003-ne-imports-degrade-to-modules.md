@@ -5,9 +5,7 @@
 
 ## Context
 
-The NE import-table parser assumed the classic layout: per module, a
-uint16 count followed by uint16 entries, located right after the entry
-table.  In practice:
+The NE import parser expected a uint16 count and uint16 entries per module immediately after the entry table.  In practice:
 
 - MSVC-built NEs (ski16.exe) place the **non-resident name table** where
   the classic import table should be: its first Pascal string length byte

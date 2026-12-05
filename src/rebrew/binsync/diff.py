@@ -135,8 +135,8 @@ def main(
         # prototype divergence (whitespace-normalized — formatting-only
         # differences are not divergence)
         if bs_proto and normalize_prototype(bs_proto) != normalize_prototype(local_proto):
-            # Local prototype with body stripped vs binsync header type
-            # Report even though prototype import is orthogonal to name conflicts
+            # Report local prototypes (body stripped) differing from the BinSync
+            # header type independently of name conflicts.
             divergences.append(
                 {
                     "va": f"0x{va:08x}",

@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 
 import { installDom, loadApp, stubElement } from "./dashboard_dom.mjs";
 
-// The Clear control the empty state renders exists only while that message is
-// on screen, and the re-render that answers its click destroys it.  The fake
-// ``innerHTML`` setter reproduces the browser's focus fixup: focus moves to
-// <body> when the focused element leaves the document.
+// Clicking Clear re-renders the empty state and destroys its transient control. The fake
+// ``innerHTML`` setter models browser focus moving to <body> when the focused control
+// leaves the document.
 const renderedChildren = {
 	"empty-state": ["empty-clear-fn"],
 	"globals-empty": ["empty-clear-gq"],

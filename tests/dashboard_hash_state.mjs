@@ -77,8 +77,7 @@ assert.equal(last.get("module"), "GAME");
 assert.equal(last.get("q"), "Win");
 assert.equal(last.get("gq"), "g_");
 
-// Switch targets while Globals is open. Functions should load the new target
-// when shown.
+// After switching targets in Globals, showing Functions must load the new target.
 el("target").value = "a";
 el("target").onchange();
 await new Promise((resolve) => setTimeout(resolve, 0));
@@ -90,9 +89,8 @@ assert.ok(
 	"functions reload for the new target when the tab is shown",
 );
 
-// A link whose target was removed still opens the dashboard, but its filters
-// belong to that missing target. Applying them to the fallback target would
-// silently replace the intended result set with an unrelated empty one.
+// Links to removed targets still open the dashboard. Never apply their filters to the
+// fallback target: that could silently show unrelated empty results.
 globalThis.location.hash =
 	"#target=removed&view=globals&status=EXACT&module=GAME&q=Win&gq=g_";
 el("target").value = "";

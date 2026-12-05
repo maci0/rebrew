@@ -185,8 +185,8 @@ def _import_lib_symbols(lib_path: Path) -> set[str]:
     try:
         d = lib_path.read_bytes()
     except OSError as exc:
-        # An empty set means "this LIB exports nothing", which would seed an
-        # import-ordinal table with every import undecorated.
+        # An empty set means "this LIB exports nothing" and seeds an import-ordinal table with
+        # every import undecorated.
         log.warning("cannot read import library %s: %s", lib_path, exc)
         return out
     if d[:8] != b"!<arch>\n":
@@ -257,8 +257,8 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
         log.warning("container %s timed out listing symbols; library assumed empty", name)
         return set()
     except OSError as exc:
-        # An empty set means "this LIB exports nothing", which would seed an
-        # import-ordinal table with every import undecorated.
+        # An empty set means "this LIB exports nothing" and seeds an import-ordinal table with
+        # every import undecorated.
         log.warning("cannot run container %s to list symbols: %s", name, exc)
         return set()
     except BaseException:

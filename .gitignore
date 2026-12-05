@@ -136,10 +136,8 @@ rebrew-metadata.sqlite3.lock
 /toolchain-images/**/delphi-lib/
 /toolchain-images/msvc/**/msvc152/
 
-# Vendored toolchain trees under toolchain/ stay out of git — the docker
-# build source (Dockerfiles, wrappers, the shared base) is no longer
-# vendored in-repo at all: it lives in the sibling recompile-toolchains repo
-# (see docs/TOOLCHAIN.md).  A stray dir here is never build source.
+# Ignore local toolchain/ trees. Only sibling recompile-toolchains supplies Docker
+# build sources (Dockerfiles, wrappers, shared base). See docs/TOOLCHAIN.md.
 /toolchain/
 
 # Toolchain download cache (pinned-source tarballs, re-fetched by rebrew toolchain vendor).

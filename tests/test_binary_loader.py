@@ -855,7 +855,7 @@ class TestFunctionExtentFromDisasm:
 
         # plain function → ret
         ret_text = bytes.fromhex("8b 44 24 04 c3")
-        # A path that does not exist, so the load-time early return is the
+        # A path that is absent, so the load-time early return is the
         # only thing that can produce the None. tmp_path itself is a
         # directory, and the loader would reach its parse handler for that.
         absent = tmp_path / "absent.exe"

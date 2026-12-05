@@ -137,6 +137,38 @@ class TestPromotion:
         assert counts.get("EXACT") == 1
         assert not counts.get("RELOC")
 
+    def test_postlink_preserves_configured_promotion_evidence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from test_postlink import make_full_pe
+
+        from rebrew.app.main import app
+
+        monkeypatch.chdir(tmp_path)
+        built = _project(tmp_path)
+        with (tmp_path / "rebrew-project.toml").open("a", encoding="utf-8") as config:
+            config.write('raw_link="build/server"\n')
+        _mock(monkeypatch)
+        reference = tmp_path / "server.dll"
+        reference.write_bytes(make_full_pe(code=_CODE))
+        raw = make_full_pe(code=_CODE, timestamp=42)
+        built.write_bytes(raw)
+        args = ["build", "postlink", str(built), str(reference), "--fix", "pe-metadata"]
+        runner = CliRunner()
+        denied = runner.invoke(app, args)
+        assert denied.exit_code == 2
+        assert "raw_link" in denied.output
+        normalized = tmp_path / "normalized.dll"
+        allowed = runner.invoke(app, [*args, "--output", str(normalized)])
+        assert allowed.exit_code == 0, allowed.output
+        assert built.read_bytes() == raw
+        assert normalized.read_bytes() == reference.read_bytes()
+        assert (
+            _verify(tmp_path, "--text", "--built", str(normalized))["text"]["linked"]["promoted"]
+            == 0
+        )
+        assert _verify(tmp_path, "--text", "--built", str(built))["text"]["linked"]["promoted"] == 1
+
     def test_repeat_raw_link_run_writes_one_verdict(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

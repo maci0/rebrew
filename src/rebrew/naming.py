@@ -522,9 +522,8 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     existing: dict[int, str] = {}
     metadata_dir = cfg.metadata_dir if cfg else None
     target = target_module(cfg)
-    # One read-only load for the walk: read_source_bindings and
-    # library_bindings_for_file otherwise re-fingerprint the same store once
-    # per source and once per library header.
+    # Load once read-only. Otherwise read_source_bindings and library_bindings_for_file
+    # fingerprint the same store per source and library header.
     from rebrew.metadata.bindings import binding_conflicts
     from rebrew.metadata.functions import load_metadata
 

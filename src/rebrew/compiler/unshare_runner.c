@@ -530,7 +530,7 @@ static void exec_process(json_object *cfg) {
   execve(argv[0], argv, env);
   fail("execve");
 }
-/* Largest serve request; _SESSION_REQUEST_MAX in unshare.py is the same. */
+/* Serve request limit. Keep in sync with _SESSION_REQUEST_MAX in unshare.py. */
 #define REQUEST_MAX (128 * 1024)
 static void child_fail(const char *s) {
   dprintf(2, "rebrew-unshare: %s: %s\n", s, strerror(errno));
@@ -558,7 +558,7 @@ static int finish(pid_t pid) {
   while (waitpid(pid, &status, 0) < 0)
     if (errno != EINTR)
       fail("waitpid");
-  /* This process is the namespace init: reap daemons reparented to it. */
+  /* Namespace init must reap reparented daemons. */
   while (waitpid(-1, NULL, WNOHANG) > 0)
     ;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
@@ -688,9 +688,8 @@ static int init_child(void *opaque) {
   exec_process(c->cfg);
   return 125;
 }
-/* A serving supervisor has no parent death signal: its caller may be a thread
- * that exits before the session ends. The channel stands in for it: when the
- * peer end closes, the namespace init is killed. */
+/* The calling thread may exit mid-session. Use peer closure instead of a
+ * parent death signal to kill namespace init. */
 static int wait_serving(pid_t pid, int channel) {
   int pidfd = syscall(SYS_pidfd_open, pid, 0);
   if (pidfd < 0)

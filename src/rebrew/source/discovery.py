@@ -106,7 +106,7 @@ def scan_files(directory: Path | str) -> list[Path]:
                             # every non-symlink file), but a symlinked directory
                             # is a subtree the walk declines to enter, and every
                             # consumer reads the result as the complete
-                            # inventory. Naming it is what keeps a linked
+                            # inventory. Naming it keeps a linked
                             # module from looking like an absent one.
                             if entry.is_dir():
                                 logger.warning("skipping symlinked source directory %s", entry.path)

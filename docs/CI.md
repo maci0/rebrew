@@ -1,7 +1,6 @@
 # CI integration
 
-Use the package gates when contributing to Rebrew and the workspace gates
-when verifying a project that uses it.
+Package gates check Rebrew contributions. Workspace gates verify downstream projects.
 
 ## Package CI (this repo)
 

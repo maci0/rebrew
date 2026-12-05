@@ -16,7 +16,7 @@ to be the deliverable, not the copy.
 Two blockers kept the shared path from working. `rebrew lint` E012
 rejected any address module not naming the linted target's own module, so
 a stacked `/* ADDRESS: V1 0xVA */` anchor in a file linted under V2 was an
-error, even though each target's scan/verify already filters to its own
+error, although each target's scan/verify already filters to its own
 row and the metadata keys `(module, va)` already isolate per-target STATUS.
 And `source import-related` had no way to record the shared form: it only
 knew the copy.

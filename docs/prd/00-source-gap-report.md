@@ -17,8 +17,7 @@
 > `--accept-ghidra` flags referenced below are superseded (see
 > `rebrew sync push --help` and `rebrew sync pull --help`).
 > `rebrew sync pull-data` remains a ReVa MCP command
-> (data labels → `rebrew_globals.h`). This report is a historical record,
-> kept as written.
+> (data labels → `rebrew_globals.h`). This report preserves the original audit.
 
 Generated: 2026-05-20
 

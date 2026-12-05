@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 
 import { installStubDom, loadApp } from "./dashboard_dom.mjs";
 
-// Functions loads while Globals is the active tab. Its empty state must describe
-// the restored function filters, not whichever filters belong to the visible tab.
+// While Globals is active, the Functions empty state must describe its own restored
+// filters.
 installStubDom({ hash: "#target=b&view=globals&q=Win" });
 const summary = {
 	function_stats: {

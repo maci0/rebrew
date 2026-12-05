@@ -203,6 +203,13 @@ elsewhere.
 
 ---
 
+### Check what postlink supplied
+
+Run `rebrew build residue build/raw/game.exe --target game --json` on the linker
+output. If only the postlink image matches, inspect `fixers` to see which
+operations supplied the differing bytes. Use the raw image for verification.
+See the [residue fields and baselines](CLI.md#rebrew-build-residue).
+
 ## JSON Output for Scripting and CI
 
 Use `--json` on commands that declare it. See [output and exit codes](CLI.md#exit-codes)
@@ -241,7 +248,7 @@ See [CONFIG.md](CONFIG.md) for the full `rebrew-project.toml` key reference and
 architecture presets.
 
 Tools default to `[project] default_target`, which is required: config load raises
-`ConfigKeyError` when it is missing, suggesting the first `[targets.*]` key. Use
+`ConfigKeyError` when missing, suggesting the first `[targets.*]` key. Use
 `--target` to select another:
 
 ```bash

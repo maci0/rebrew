@@ -180,4 +180,4 @@ probe3 `out16b/probe3.OBJ` (`enter`, `fld tbyte`, real `div`,
 `tg_msvc16_o1.obj`, `tg_msvc16_far.obj` (near/far models,
 `__aNchkstk`).
 
-See [Decompilation idioms](../DECOMP_IDIOMS.md) and the applicable probe 19–30 corpus records.
+See [Decompilation idioms](../DECOMP_IDIOMS.md) and applicable records for probes 19–30.

@@ -59,10 +59,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Only PyPI-installable extras belong here — their Requires-Dist lines ship in
-# the wheel METADATA.  Path/git-only deps (similarity, m2c) live under
-# [dependency-groups] so a `pip install rebrew[...]` / PyPI upload cannot
-# resolve the wrong package or reject a direct URL.
+# Extras ship as Requires-Dist in wheel METADATA and must be PyPI-installable.
+# Keep path/git-only deps (similarity, m2c) under [dependency-groups] to prevent
+# wrong-package resolution by `pip install rebrew[...]` or direct-URL rejection on PyPI upload.
 prove = [
     "angr>=10.0.7,<11",  # BSD-2-Clause; pulls pyvex (LibVEX is GPL-2.0-or-later, see NOTICE)
     "gitpython>=3.2.1,<4",  # NO direct import — transitive security pin (same pattern as idna): 3.1.58+ fixes the RCE-class advisories angr would otherwise resolve

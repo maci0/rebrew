@@ -109,7 +109,7 @@ def TestOneInput(data: bytes) -> None:
         assert isinstance(target, str) and target
     _assert_obj_results(data, list(parse_elf_obj(data)))
 
-    # Archive surface via a temp file (parse_archive takes a path).
+    # Stage the archive: parse_archive requires a path.
     fd, name = tempfile.mkstemp(suffix=".lib")
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -122,7 +122,7 @@ def TestOneInput(data: bytes) -> None:
         for mname, body in members:
             assert isinstance(mname, str) and mname
             assert isinstance(body, bytes) and (body in data or body == b"")
-            # Round-trip across the boundary: same bytes, same names.
+            # Round-trip must preserve bytes and names.
             _assert_obj_results(body, list(parse_coff_obj(body)))
     finally:
         os.unlink(name)
