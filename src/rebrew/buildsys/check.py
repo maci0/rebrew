@@ -51,6 +51,7 @@ _MAKE_INCLUDE_DEPTH_MAX = 32
 
 #: Where CMake puts the generated build system, relative to the project root.
 DEFAULT_BUILD_DIR = Path("build")
+_CMAKE_REPLY_DIR = Path(".cmake/api/v1/reply")
 
 #: Tokens CMake emits for every object that are not codegen flags and that never
 #: appear in the Custom comments.
@@ -135,7 +136,7 @@ def _extract_pin(tokens: Iterable[str]) -> tuple[str | None, str]:
     """Split a flag token list into ``(rebrew_toolchain, remaining_codegen_flags)``."""
     toks = list(tokens)
     toolchain = next(
-        (tok.split(":", 1)[1] for tok in toks if tok.startswith("/REBREW_TOOLCHAIN:")),
+        (tok.split(":", 1)[1] for tok in reversed(toks) if tok.startswith("/REBREW_TOOLCHAIN:")),
         None,
     )
     flags = " ".join(
@@ -163,15 +164,11 @@ def _load_json_file(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
-    """Parse CMake File API ``codemodel-v2`` replies under ``build_dir/.cmake/api/v1/reply``.
-
-    Returns ``{"source_root": Path | None, "sources": dict[str, set[str]], "order": list[str]}``
-    mapping each compiled source path (as written in the target reply) to the
-    flag tokens recorded in its ``compileGroup``, or ``None`` when no
-    ``codemodel-v2`` reply is present.
-    """
-    reply_dir = build_dir / ".cmake" / "api" / "v1" / "reply"
+def _cmake_source_groups(
+    build_dir: Path, artifact: Path | None = None
+) -> tuple[Path | None, dict[str, list[list[str]]]] | None:
+    """Read ordered compile groups per source, optionally scoped to a linked artifact."""
+    reply_dir = build_dir / _CMAKE_REPLY_DIR
     if not reply_dir.is_dir():
         return None
     codemodel_path: Path | None = None
@@ -213,12 +210,11 @@ def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
         if isinstance(paths_doc, dict) and isinstance(paths_doc.get("source"), str)
         else None
     )
-    sources: dict[str, set[str]] = {}
-    order: list[str] = []
+    sources: dict[str, list[list[str]]] = {}
     configs = codemodel.get("configurations")
     if not isinstance(configs, list):
         return None
-    for config in configs[:1]:
+    for config in configs if artifact is not None else configs[:1]:
         if not isinstance(config, dict):
             continue
         for target_ref in config.get("targets", []):
@@ -233,16 +229,25 @@ def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
                 continue
             if not isinstance(target_doc, dict):
                 continue
+            if artifact is not None:
+                artifacts = target_doc.get("artifacts")
+                if not isinstance(artifacts, list) or not any(
+                    isinstance(item, dict)
+                    and isinstance(item.get("path"), str)
+                    and (build_dir / item["path"]).resolve() == artifact
+                    for item in artifacts
+                ):
+                    continue
             groups = target_doc.get("compileGroups", [])
             if not isinstance(groups, list):
                 continue
-            group_tokens: list[set[str]] = []
+            group_tokens: list[list[str]] = []
             for group in groups:
-                toks: set[str] = set()
+                toks: list[str] = []
                 if isinstance(group, dict):
                     for frag in group.get("compileCommandFragments", []):
                         if isinstance(frag, dict) and isinstance(frag.get("fragment"), str):
-                            toks.update(frag["fragment"].split())
+                            toks.extend(frag["fragment"].split())
                 group_tokens.append(toks)
             for src in target_doc.get("sources", []):
                 if not isinstance(src, dict):
@@ -252,10 +257,18 @@ def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
                 if not isinstance(idx, int) or not isinstance(src_path, str):
                     continue
                 if 0 <= idx < len(group_tokens):
-                    if src_path not in sources:
-                        order.append(src_path)
-                    sources.setdefault(src_path, set()).update(group_tokens[idx])
-    return {"source_root": source_root, "sources": sources, "order": order}
+                    sources.setdefault(src_path, []).append(group_tokens[idx])
+    return source_root, sources
+
+
+def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
+    """Read source order and flag sets from a CMake File API codemodel-v2 reply."""
+    model = _cmake_source_groups(build_dir)
+    if model is None:
+        return None
+    root, groups = model
+    sources = {path: set().union(*tokens) for path, tokens in groups.items()}
+    return {"source_root": root, "sources": sources, "order": list(groups)}
 
 
 def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
@@ -412,13 +425,21 @@ def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None
 
 
 def target_file_pin(source: Path, cfg: ProjectConfig) -> tuple[str | None, str]:
-    """Read pins beside the selected raw link, or from the conventional build tree."""
+    """Require CMake output ownership when several project targets could share a source."""
     raw_link = getattr(cfg, "raw_link", None)
     build_dir = raw_link.parent if raw_link is not None else cfg.root / DEFAULT_BUILD_DIR
-    return per_file_pin(source.resolve(), build_dir)
+    artifact = None
+    if len(getattr(cfg, "all_targets", ())) > 1:
+        artifact = raw_link or build_dir / cfg.target_name
+        # Multi-config generators can place the artifact below the build tree.
+        while cfg.root in build_dir.parents and not (build_dir / _CMAKE_REPLY_DIR).is_dir():
+            build_dir = build_dir.parent
+    return per_file_pin(source.resolve(), build_dir, artifact=artifact)
 
 
-def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tuple[str | None, str]:
+def per_file_pin(
+    source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR, *, artifact: Path | None = None
+) -> tuple[str | None, str]:
     """The toolchain + flags CMake pins for one source file.
 
     Prefers CMake File API (``codemodel-v2``) and ``compile_commands.json``
@@ -434,12 +455,19 @@ def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tupl
     Returns ``(toolchain, flags)`` — both ``None``/``""`` when the file is not
     pinned (no build tree, or no recorded flags for it).  An unreadable build
     tree raises ``OSError`` instead of reporting an absent pin.
+
+    An artifact requires an agreeing File API pin from its producing target.
     """
-    api = parse_cmake_file_api(build_dir)
-    if api is not None and api["sources"]:
-        key = _exact_source_key(source_path, list(api["sources"]), api["source_root"])
+    model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
+    if model is not None and model[1]:
+        root, groups = model
+        key = _exact_source_key(source_path, list(groups), root)
         if key is not None:
-            return _extract_pin(_codegen_flags(api["sources"][key]))
+            pins = {_extract_pin(_codegen_flags(tokens)) for tokens in groups[key]}
+            if len(pins) == 1:
+                return pins.pop()
+        return None, ""
+    if artifact is not None:
         return None, ""
 
     cc = parse_compile_commands(build_dir)

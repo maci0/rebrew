@@ -456,6 +456,51 @@ def test_selected_raw_link_controls_test_and_diagnose_pins(tmp_path: Path) -> No
     assert effective == {"toolchain": "msvc-6.0", "cflags": "/O2"}
 
 
+def test_foreign_compile_command_cannot_promote_with_its_toolchain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from rebrew.app.main import app
+    from rebrew.compiler.compile import CompareResult
+    from rebrew.config import load_config
+    from rebrew.diagnose import diagnose_source
+    from rebrew.metadata.functions import get_entry
+    from rebrew.verify.hash import DEFAULT_TOOLCHAIN, compiler_config_hash
+
+    source = _pinned_project(tmp_path)
+    with (tmp_path / "rebrew-project.toml").open("a") as handle:
+        handle.write(
+            '[targets.good.compiler]\nprofile="msvc-6.0-sp5-pp"\ncflags="/Od"\n'
+            '[targets.server]\nbinary="game.exe"\nreversed_dir="src"\nraw_link="build/server.dll"\n'
+        )
+    cfg = load_config(tmp_path, target="good")
+
+    def compare(*args, **kwargs) -> CompareResult:
+        assert (kwargs["toolchain"] or args[0].compiler_profile) == "msvc-6.0-sp5-pp"
+        assert "/Od" in args[4].split() and "/O1" not in args[4].split()
+        return CompareResult(
+            matched=True,
+            status="EXACT",
+            match_percent=100,
+            delta=0,
+            obj_bytes=b"\xc3",
+            reloc_offsets=[],
+            message="EXACT",
+        )
+
+    monkeypatch.setattr("rebrew.verify.test.compile_and_compare", compare)
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(app, ["test", "0x401000", "--target", "good", "--json"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    evidence = get_entry(cfg, 0x401000, "GOOD")["verification"]
+    assert evidence["toolchain"] == DEFAULT_TOOLCHAIN
+    assert evidence["compiler_hash"] == compiler_config_hash(cfg)
+    effective = diagnose_source(cfg, source)["functions"][0]["effective"]
+    assert effective["toolchain"] == cfg.compiler_profile
+    assert "/Od" in effective["cflags"].split()
+
+
 def test_cmake_pin_ignores_a_same_named_source_of_another_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -778,6 +823,43 @@ def _file_api_tree(
 
 
 class TestCMakeFileApiAndCompileCommands:
+    def test_shared_source_pin_belongs_to_the_linked_artifact(self, tmp_path: Path) -> None:
+        import json
+
+        from rebrew.buildsys.check import target_file_pin
+        from rebrew.config import ProjectConfig
+
+        build = _file_api_tree(tmp_path, compile_commands=True)
+        reply = build / ".cmake/api/v1/reply"
+        server_file = reply / "target-server_dll.json"
+        server = json.loads(server_file.read_text())
+        server["artifacts"] = [{"path": "server.dll"}]
+        server_file.write_text(json.dumps(server))
+        flags = "/REBREW_TOOLCHAIN:msvc-6.0 /Od /REBREW_TOOLCHAIN:msvc-5.0 /O2"
+        client = {
+            "artifacts": [{"path": "Release/client.exe"}],
+            "sources": server["sources"][:1],
+            "compileGroups": [{"compileCommandFragments": [{"fragment": flags}]}],
+        }
+        (reply / "client.json").write_text(json.dumps(client))
+        model_file = reply / "codemodel-v2-abc.json"
+        model = json.loads(model_file.read_text())
+        model["configurations"].append(
+            {"name": "ReleaseClient", "targets": [{"jsonFile": "client.json"}]}
+        )
+        model_file.write_text(json.dumps(model))
+        source = tmp_path / "src/a/one.c"
+        cfg = ProjectConfig(
+            root=tmp_path, target_name="server.dll", all_targets=["server.dll", "client", "other"]
+        )
+        assert target_file_pin(source, cfg) == ("msvc-6.0-sp5-pp", "/O2 /Gd")
+        cfg.target_name = "client"
+        cfg.raw_link = build / "Release/client.exe"
+        assert target_file_pin(source, cfg) == ("msvc-5.0", "/Od /O2")
+        cfg.target_name = "other"
+        cfg.raw_link = build / "other.exe"
+        assert target_file_pin(source, cfg) == (None, "")
+
     def test_file_api_ninja_clean_and_drift(self, tmp_path: Path) -> None:
         clean = _file_api_tree(tmp_path / "clean", ninja=True)
         res = check(clean)

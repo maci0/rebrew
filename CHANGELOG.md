@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- `test <va>` and `diagnose config` ignore CMake pins from other targets sharing the same source (#74).
+
 ## [6.106.0] - 2026-12-05
 
 ### Added
