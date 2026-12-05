@@ -108,7 +108,7 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     Walks every function annotation in *source* (metadata merged), resolves
     each through the shared fallback chain, and validates the declarations.
     A file with no annotations still reports the project-default chain."""
-    from rebrew.buildsys.check import per_file_pin
+    from rebrew.buildsys.check import target_file_pin
     from rebrew.compiler.overrides import resolve_overrides_steps
 
     annos = read_source_bindings(
@@ -116,7 +116,7 @@ def diagnose_source(cfg: ProjectConfig, source: Path) -> dict[str, Any]:
     )
     # The CMake per-file pin, as `rebrew test` reads it (`verify/test.py`
     # `_cmake_pin_for`): it fills in what the metadata leaves unset.
-    pin_toolchain, pin_cflags = per_file_pin(Path(source), Path(getattr(cfg, "build_dir", "build")))
+    pin_toolchain, pin_cflags = target_file_pin(source, cfg)
 
     def resolved(va: int | None, module: str, fn_toolchain: str, fn_cflags: str) -> dict[str, Any]:
         toolchain, cflags, steps = resolve_overrides_steps(

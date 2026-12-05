@@ -430,6 +430,32 @@ def test_rebrew_test_honours_the_project_pin_from_any_directory(
     assert "/O1" in cflags.split()
 
 
+def test_selected_raw_link_controls_test_and_diagnose_pins(tmp_path: Path) -> None:
+    import json
+
+    from rebrew.config import load_config
+    from rebrew.diagnose import diagnose_source
+    from rebrew.verify.test import _cmake_pin_for
+
+    source = _pinned_project(tmp_path)
+    config = tmp_path / "rebrew-project.toml"
+    with config.open("a") as handle:
+        handle.write('raw_link="build-other/game.exe"\n')
+    cfg = load_config(tmp_path, target="good")
+    assert _cmake_pin_for(source, cfg) == (None, "")
+    build = tmp_path / "build-other"
+    build.mkdir()
+    entry = {
+        "directory": str(build),
+        "file": str(source),
+        "arguments": ["cl", "/c", "/D", "WIN32", "/REBREW_TOOLCHAIN:msvc-6.0", "/O2", str(source)],
+    }
+    (build / "compile_commands.json").write_text(json.dumps([entry]))
+    assert _cmake_pin_for(source, cfg) == ("msvc-6.0", "/O2")
+    effective = diagnose_source(cfg, source)["functions"][0]["effective"]
+    assert effective == {"toolchain": "msvc-6.0", "cflags": "/O2"}
+
+
 def test_cmake_pin_ignores_a_same_named_source_of_another_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

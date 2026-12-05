@@ -27,6 +27,7 @@ lazy from typing import Any
 import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import run_process_group
 
 log = logging.getLogger(__name__)
@@ -137,7 +138,9 @@ def _extract_pin(tokens: Iterable[str]) -> tuple[str | None, str]:
         (tok.split(":", 1)[1] for tok in toks if tok.startswith("/REBREW_TOOLCHAIN:")),
         None,
     )
-    flags = " ".join(t for t in toks if not t.startswith(("/REBREW_TOOLCHAIN", "/F", "/Y", "/Z")))
+    flags = " ".join(
+        t for t in toks if t != "/D" and not t.startswith(("/REBREW_TOOLCHAIN", "/F", "/Y", "/Z"))
+    )
     return toolchain, flags
 
 
@@ -401,6 +404,13 @@ def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None
             "message": "native objects need rebuilding (including header dependencies)",
         }
     return None
+
+
+def target_file_pin(source: Path, cfg: ProjectConfig) -> tuple[str | None, str]:
+    """Read pins beside the selected raw link, or from the conventional build tree."""
+    raw_link = getattr(cfg, "raw_link", None)
+    build_dir = raw_link.parent if raw_link is not None else cfg.root / DEFAULT_BUILD_DIR
+    return per_file_pin(source.resolve(), build_dir)
 
 
 def per_file_pin(source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR) -> tuple[str | None, str]:
@@ -963,6 +973,7 @@ __all__ = [
     "parse_recorded",
     "parse_sources",
     "per_file_pin",
+    "target_file_pin",
 ]
 
 
