@@ -1,6 +1,14 @@
 ## [Unreleased]
 
+## [6.106.0] - 2026-12-05
+
+### Added
+
+- `rebrew library identify --imports-only` identifies PE import thunks without FLIRT or CRT heuristics.
+
 ### Changed
+
+- `rebrew library adopt --symbol` accepts explicitly selected short and relocation-heavy function bodies.
 
 - `build residue` reports whole-file equality, per-section differences before and after normalization, and applied fixers.
 - **Breaking:** `rebrew.app.builtins.DOMAIN_COMPONENTS` describes both comparison stages in the help for `build residue`.
@@ -18,6 +26,8 @@
   allowlists the status drops it.
 
 ### Fixed
+
+- `rebrew test` and `rebrew diagnose config` read compile pins from the selected target's raw-link build tree.
 
 - FLIRT scans and installs on POSIX preserve literal backslashes in ReconDB filenames and reject signature paths that resolve outside their directory.
 
