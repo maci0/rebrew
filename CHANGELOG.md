@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.110.0] - 2026-12-06
+
 ### Removed
 
 - **Breaking:** Round-trip reports use schema version 2 and omit
