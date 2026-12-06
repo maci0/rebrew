@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.109.0] - 2026-12-06
+
+### Changed
+
+- Correct and condense the guides, agent skills, templates, and CLI and API
+  references. Document the nested client layout audit gap.
+
 ### Fixed
 
 - `rebrew verify --data --no-promote` reports data verdicts without recording them, even when the built image is acknowledged with `--raw-link` or matches the configured `raw_link`.
