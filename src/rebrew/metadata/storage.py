@@ -173,11 +173,6 @@ def backend_routes(raw: Any) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(reads), tuple(writes)
 
 
-def validate_backend_settings(raw: Any) -> str:
-    """Return the preferred read backend after validating all routes."""
-    return backend_routes(raw)[0][0]
-
-
 @lru_cache(maxsize=64)
 def _configured_routes(
     path: Path, fingerprint: _ConfigIdentity

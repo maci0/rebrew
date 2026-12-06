@@ -8,7 +8,7 @@ reference's VirtualSize.  This module provides the shared machinery used by
 ``rebrew build check-data-placement``):
 
 - ``link_objects`` — the link's object files in link order (objects*.rsp);
-- ``obj_data_symbols`` — a TU's .data/.bss size + owned symbol offsets;
+- ``obj_section_symbols`` lists section sizes and owned symbols;
 - ``data_symbols`` — the .data symbol map from ``rebrew-data.toml``;
 - ``owner_of`` — the most-referencing TU for a set of symbols;
 - ``fill_data`` / ``insert_definition`` — write ``_dpad_<addr>[N]`` pads into
@@ -255,16 +255,9 @@ def _obj_table(
     return parsed
 
 
-def obj_data_symbols(obj: Path) -> tuple[int, int, set[str], set[str]]:
-    """``(dsize, bsize, .data symbols, .bss symbols)`` of one object file."""
-    sizes, buckets = obj_section_symbols(obj, ".data", ".bss")
-    return sizes[".data"], sizes[".bss"], buckets[".data"], buckets[".bss"]
-
-
 def obj_section_symbols(obj: Path, *sections: str) -> tuple[dict[str, int], dict[str, set[str]]]:
     """``({section: size}, {section: symbols})`` of one object file.
 
-    Generalization of :func:`obj_data_symbols` for extra sections (``.rdata``).
     Only the requested sections are inventoried. Each symbol is the C name:
     ``__g_foo`` stays ``_g_foo`` and ``hook@@12`` is ``hook``.
     """

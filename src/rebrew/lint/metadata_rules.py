@@ -146,9 +146,6 @@ class LintResult:
             ]
         return lines
 
-    def _display_lines(self, quiet: bool = False) -> list[str]:
-        return self.display_lines(quiet)
-
     def display(self, quiet: bool = False) -> None:
         """Print errors (and optionally warnings) to the console."""
         lines = self.display_lines(quiet)

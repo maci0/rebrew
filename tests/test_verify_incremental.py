@@ -622,52 +622,40 @@ class TestCacheIdentityAgreesAcrossReaders:
         assert load_verify_cache(cfg.root / ".rebrew" / "verify_cache.toml", cfg) is None
 
 
-class TestVerifyCacheMatchesCfg:
+class TestLoadVerifyCacheIdentity:
     """The identity guard patchers (rebrew test) rely on before writing into
     the verify cache — a multi-target project must not let `test -t CLIENT`
     patch entries a `verify -t SERVER` wrote."""
 
     def test_matching_identity(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = _write_cache(cfg)
-        assert verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is not None
 
     def test_wrong_target_rejected(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = _write_cache(cfg, target="OTHER")
-        assert not verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is None
 
     def test_wrong_compiler_rejected(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = _write_cache(cfg, compiler_hash="deadbeef")
-        assert not verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is None
 
     def test_wrong_binary_id_rejected(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = _write_cache(cfg, binary_id="outdated_binary_digest")
-        assert not verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is None
 
     def test_wrong_version_rejected(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = _write_cache(cfg, version=99)
-        assert not verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is None
 
     def test_missing_cache_rejected(self, tmp_path: Path) -> None:
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = tmp_path / ".rebrew" / "verify_cache.toml"
-        assert not verify_cache_matches_cfg(cache_path, cfg)
+        assert load_verify_cache(cache_path, cfg) is None
 
 
 class TestPatchVerifyCacheEntries:
@@ -818,14 +806,12 @@ class TestPatchVerifyCacheEntries:
     @pytest.mark.parametrize("payload", [b"\xff\xfe not utf-8", b"[1, 2]"])
     def test_patch_ignores_unreadable_cache(self, tmp_path: Path, payload: bytes) -> None:
         """A non-UTF-8 or non-object cache degrades to "nothing to patch"."""
-        from rebrew.verify.cache import verify_cache_matches_cfg
-
         cfg = _make_cfg(tmp_path)
         cache_path = self._make_cache(tmp_path, cfg, status="STUB")
         cache_path.write_bytes(payload)
         self._patch(cfg, [{"va": 0x1000, "status": "RELOC", "match_count": 8, "total": 8}])
         assert cache_path.read_bytes() == payload
-        assert verify_cache_matches_cfg(cache_path, cfg) is False
+        assert load_verify_cache(cache_path, cfg) is None
 
     def test_patch_refreshes_metrics_without_status_change(self, tmp_path: Path) -> None:
         """A same-status patch still refreshes percent/delta.

@@ -1060,8 +1060,8 @@ is exceeded by the measured append. For the static report's first 250-row
 page, first contentful paint was 32 / 36 ms over 41 file navigations. It
 renders useful HTML directly, with no script required.
 
-The dashboard shell and deferred client total 53,487 B raw, 12,785 B gzip
-or 12,157 B zstd. Compressed entry assets fit the tested 13,600 B body budget
+The dashboard shell and deferred client total 53,382 B raw, 12,739 B gzip
+or 12,114 B zstd. Compressed entry assets fit the tested 13,600 B body budget
 with the header reserve. System fonts and the boot guard avoid external
 dependencies. The bootstrap response and page used 526 and 3,091 B with
 zstd on the handler fixture. Warm zstd handler time was 0.37 / 0.52 ms for

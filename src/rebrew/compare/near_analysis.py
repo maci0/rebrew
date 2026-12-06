@@ -311,13 +311,7 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
             "version's encodings, or 'rebrew prove' for PROVEN "
             "equivalence.",
         )
-    # Effective match (reccmp parity): every real delta byte is register
-    # allocation and/or encoding choice — same instructions, no structural
-    # churn, no instruction-selection swaps, no invalid relocs (reloc bytes
-    # are masked before classification).  reccmp counts this as a 100%
-    # effective match; rebrew keeps it a real (non-byte-identical)
-    # NEAR_MATCHING with a named cause.  Classification is shared with
-    # verify (rebrew.matching.semantics); encoding-only deltas are handled above.
+    # Verify shares this classification. Encoding-only deltas are handled above.
     if is_effective_match(
         structural=structural,
         register=register,
@@ -325,12 +319,8 @@ def _verdict(counts: dict[str, int], raw_total: int) -> tuple[str, str]:
     ):
         return (
             "EFFECTIVE (matches modulo register allocation)",
-            "Every differing byte is a register-allocation difference — the "
-            "same instructions, different registers.  reccmp counts this as a "
-            "100% effective match, but it is NOT byte-identical: 'rebrew "
-            "prove' can establish semantic equivalence (PROVEN), or try "
-            "register-nudging C tweaks (reorder expressions, swap loop "
-            "counters) if byte-identity is required.",
+            "Register-allocation differences remain. Run 'rebrew prove' for PROVEN, "
+            "or try reordering expressions or swapping loop counters for byte identity.",
         )
     dominant = max(
         ("register", "equivalent", "reloc", "structural", "encoding"),

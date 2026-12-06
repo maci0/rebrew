@@ -10,7 +10,7 @@ from __future__ import annotations
 import zipfile
 lazy from pathlib import Path
 
-from tools.check_sdist_wheel import diff_contents, diff_members, main, wheel_digests, wheel_members
+from tools.check_sdist_wheel import diff_contents, diff_members, main, wheel_digests
 
 
 def _wheel(path: Path, names: list[str]) -> Path:
@@ -28,7 +28,7 @@ def _wheel_of(path: Path, payload: dict[str, bytes]) -> Path:
 
 
 class TestCheckSdistWheel:
-    def test_identical_member_sets_pass(self, tmp_path: Path, capsys: object) -> None:
+    def test_identical_member_sets_pass(self, tmp_path: Path) -> None:
         names = ["rebrew/__init__.py", "rebrew-1.0.dist-info/RECORD"]
         shipped = _wheel(tmp_path / "shipped.whl", names)
         from_sdist = _wheel(tmp_path / "from_sdist.whl", names)
@@ -39,23 +39,27 @@ class TestCheckSdistWheel:
         directory entries on some build paths and not others."""
         shipped = _wheel(tmp_path / "a.whl", ["rebrew/__init__.py", "rebrew/"])
         from_sdist = _wheel(tmp_path / "b.whl", ["rebrew/__init__.py"])
-        assert wheel_members(shipped) == wheel_members(from_sdist) == {"rebrew/__init__.py"}
+        assert (
+            wheel_digests(shipped).keys()
+            == wheel_digests(from_sdist).keys()
+            == {"rebrew/__init__.py"}
+        )
 
     def test_file_dropped_by_the_sdist_fails(self, tmp_path: Path) -> None:
         shipped = _wheel(tmp_path / "a.whl", ["rebrew/__init__.py", "rebrew/AGENTS.md.template"])
         from_sdist = _wheel(tmp_path / "b.whl", ["rebrew/__init__.py"])
         assert main(["check_sdist_wheel.py", str(shipped), str(from_sdist)]) == 1
-        problems = diff_members(wheel_members(shipped), wheel_members(from_sdist))
+        problems = diff_members(set(wheel_digests(shipped)), set(wheel_digests(from_sdist)))
         assert problems == ["missing from the sdist-built wheel: rebrew/AGENTS.md.template"]
 
     def test_extra_sdist_member_fails(self, tmp_path: Path) -> None:
         shipped = _wheel(tmp_path / "a.whl", ["rebrew/__init__.py"])
         from_sdist = _wheel(tmp_path / "b.whl", ["rebrew/__init__.py", "rebrew/stale.py"])
         assert main(["check_sdist_wheel.py", str(shipped), str(from_sdist)]) == 1
-        problems = diff_members(wheel_members(shipped), wheel_members(from_sdist))
+        problems = diff_members(set(wheel_digests(shipped)), set(wheel_digests(from_sdist)))
         assert problems == ["only in the sdist-built wheel: rebrew/stale.py"]
 
-    def test_stale_member_content_fails(self, tmp_path: Path, capsys: object) -> None:
+    def test_stale_member_content_fails(self, tmp_path: Path) -> None:
         """A member that ships in both wheels with different bytes is drift.
 
         Name-only comparison passed when the sdist carried a stale copy of a
@@ -79,7 +83,7 @@ class TestCheckSdistWheel:
     def test_missing_wheel_is_an_error_not_a_pass(self, tmp_path: Path) -> None:
         shipped = _wheel(tmp_path / "a.whl", ["rebrew/__init__.py"])
         try:
-            wheel_members(tmp_path / "absent.whl")
+            wheel_digests(tmp_path / "absent.whl")
         except FileNotFoundError as exc:
             assert "absent.whl" in str(exc)
         else:

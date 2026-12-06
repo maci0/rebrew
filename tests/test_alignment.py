@@ -10,9 +10,6 @@ from rapidfuzz.distance import LCSseq
 
 from rebrew.compare.alignment import (
     AlignedMatcher,
-    WindowHashes,
-    earliest_window,
-    earliest_window_scalar,
     measure_alignment,
     record_alignment,
 )
@@ -59,25 +56,11 @@ class TestAlignment:
         assert measure_alignment(SimpleNamespace(), b"\x0f", b"\x0f", 0)["similarity"] == 0
 
 
-# Few distinct tokens, so windows repeat and the earliest-match tie-breaks decide.
+# Few distinct tokens force repeated instructions.
 _TOKENS = st.lists(st.integers(min_value=1, max_value=4), max_size=64)
 
 
-class TestArrayWindowSearch:
-    @settings(max_examples=400, deadline=None)
-    @given(_TOKENS, _TOKENS, st.data())
-    def test_the_array_search_answers_what_the_scalar_scan_answers(
-        self, left: list[int], right: list[int], data: st.DataObject
-    ) -> None:
-        alo = data.draw(st.integers(0, len(left)))
-        ahi = data.draw(st.integers(alo, len(left)))
-        blo = data.draw(st.integers(0, len(right)))
-        bhi = data.draw(st.integers(blo, len(right)))
-        width = data.draw(st.integers(0, max(ahi - alo, bhi - blo) + 1))
-        assert earliest_window(
-            left, right, WindowHashes(left), WindowHashes(right), (alo, ahi, blo, bhi), width
-        ) == earliest_window_scalar(left, right, alo, ahi, blo, bhi, width)
-
+class TestAlignedMatcher:
     @settings(max_examples=300, deadline=None)
     @given(_TOKENS, _TOKENS)
     def test_the_blocks_are_optimal_lcs(self, left: list[int], right: list[int]) -> None:

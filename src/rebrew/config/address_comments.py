@@ -222,12 +222,6 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
     )
 
 
-def cached_address_comment_layout(root: Path) -> AddressCommentLayout:
-    """Layout for *root*, reused while ``rebrew-project.toml`` is unchanged."""
-    path = root / "rebrew-project.toml"
-    return _layout_at(root, path, path.stat())
-
-
 def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
     stamp = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     hit = PROJECT_LAYOUT.get(path)

@@ -142,42 +142,6 @@ def _parse_annotations(
     return stubs
 
 
-def parse_stub_info(
-    filepath: Path,
-    ignored: set[str] | None = None,
-    metadata_dir: Path | None = None,
-    min_va: int = 0x1000,
-    min_size: int = 0,
-) -> list[StubInfo]:
-    """Extract STUB annotation fields from a reversed .c file."""
-    return _parse_annotations(
-        filepath,
-        status_filter={"STUB"},
-        ignored=ignored,
-        metadata_dir=metadata_dir,
-        min_va=min_va,
-        min_size=min_size,
-    )
-
-
-def parse_matching_all(
-    filepath: Path,
-    ignored: set[str] | None = None,
-    metadata_dir: Path | None = None,
-    min_va: int = 0x1000,
-    min_size: int = 0,
-) -> list[StubInfo]:
-    """Extract all NEAR_MATCHING annotations (no delta filter)."""
-    return _parse_annotations(
-        filepath,
-        status_filter={"NEAR_MATCHING"},
-        ignored=ignored,
-        metadata_dir=metadata_dir,
-        min_va=min_va,
-        min_size=min_size,
-    )
-
-
 def _collect_with_dedup(
     reversed_dir: Path,
     cfg: ProjectConfig | None,

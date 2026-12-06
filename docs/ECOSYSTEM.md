@@ -15,7 +15,6 @@ flowchart LR
     RES["Resembl scoring core"] --> RB
     RB --> OUT["Comparison results + coverage documents"]
     RB <-->|"state directory"| BS["BinSync-aware tools"]
-    RB -->|"recompiled sources"| RC["reccmp comparison workflow"]
 ```
 
 ## Components
@@ -68,20 +67,10 @@ similarity surfaces.
 
 ### reccmp
 
-[reccmp](https://github.com/isledecomp/reccmp) is the binary recompilation
-comparison framework from the LEGO Island decomp community: the de-facto
-standard toolset for Windows binary-matching decomp projects. It is
-an independent project. Rebrew uses dedicated
-canonical metadata (functions format 3; data format 2) and optional ADDRESS-only source anchors. It does not read
-reccmp marker blocks; a reccmp checkout needs its own compatible identities.
-
-| Boundary | How rebrew interoperates |
-|---|---|
-| Source identities | Rebrew stores qualified `MODULE.0xVA` rows in managed metadata. Optional ADDRESS comments bind C declarations. Normal reads reject legacy marker blocks. `rebrew source consolidate` migrates reviewed format-2 Rebrew metadata. |
-| Related commands | `rebrew build check-exports` = `verexp`, `rebrew diagnose stack` = `stackcmp` (adapted; frames derived from disassembly on both sides instead of a recomp PDB, so it works for MSVC 6.0 whose PDBs `llvm-pdbutil` cannot read), `rebrew lint` = `decomplint`-inspired, `rebrew verify --skip-libraries` = reccmp `--nolib` |
-| Match semantics | Verify reports `effective_match` for eligible register-only differences and preserves the byte verdict and percentage. `rebrew diagnose near` reports this shape as `EFFECTIVE`. |
-| Adapted modules | The four adaptations from reccmp's MIT-licensed source are pinned-sequence diffing, the jump-swap instruction-equivalence check in `near_analysis`, vtordisp detection, and float-constant detection. See [RECCMP_ADAPTATIONS.md](RECCMP_ADAPTATIONS.md). |
-| Recomp build | `rebrew build round-trip` splices matched functions into a reference copy. With `--allow-naked`, `fenced_naked` reports a `count` and the `vas` of functions whose sources a separate recomp build must compile with `-DREBREW_ALLOW_NAKED=1`. |
+Rebrew reads managed metadata and optional ADDRESS anchors. Reccmp marker
+blocks fail lint E024, and Rebrew no longer exports the Reccmp CSV. Use
+`rebrew source consolidate` for reviewed format-2 Rebrew metadata. See
+[the source adaptations](RECCMP_ADAPTATIONS.md) for their provenance.
 
 ### BinSync
 
@@ -115,7 +104,6 @@ Full details: [BINSYNC_INTEGRATION.md](BINSYNC_INTEGRATION.md).
 flowchart LR
     subgraph RBS["Rebrew project"]
         ANN["source bindings + metadata<br/>(rebrew-functions.toml,<br/>rebrew-data.toml)"]
-        SRC["C source trees"]
         CAT["catalog + coverage data"]
     end
 
@@ -127,11 +115,6 @@ flowchart LR
         DEC["BinSync-aware decompilers<br/>IDA · Binary Ninja · Ghidra"]
     end
 
-    subgraph RC["reccmp interop loop"]
-        CMPTOOL["reccmp tooling<br/>verexp · stackcmp · decomplint"]
-        RECOMP["reccmp recomp build"]
-    end
-
     ANN --> EXP
     EXP -->|"writes state"| STATE
     STATE -->|"plugins import"| DEC
@@ -141,7 +124,6 @@ flowchart LR
     ANN --> DIFF
     CAT --> DIFF
     STATE --> DIFF
-    SRC --> RECOMP --> CMPTOOL
 ```
 
 Compiler runtimes and external tools are documented in
@@ -155,7 +137,6 @@ Compiler runtimes and external tools are documented in
 | Coverage | Rebrew's [coverage document format](COVERAGE_DOCUMENT.md) |
 | Similarity | Resembl's scoring core, independent of its database stack |
 | Collaboration | BinSync state-directory artifacts |
-| Comparison | Recompiled sources and comparison outputs. reccmp identities remain separate. |
 
 ## Further reading
 

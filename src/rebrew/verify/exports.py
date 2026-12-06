@@ -1,7 +1,7 @@
 """Compare the sets of named PE exports in the original and recompiled images.
 
-Like reccmp ``verexp``, compare names. A missing or added name fails the
-check (exit ``EXIT_MISMATCH``). Addresses and unnamed exports are ignored.
+A missing or added name fails the check (exit ``EXIT_MISMATCH``).
+Addresses and unnamed exports are ignored.
 
 Usage:
     rebrew build check-exports path/to/recomp.dll

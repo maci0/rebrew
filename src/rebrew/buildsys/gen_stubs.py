@@ -459,9 +459,7 @@ def _parse_declaration_node(
     # Plain function prototype (including pointer-returning functions like ``char * __cdecl f(...)``).
     if declares_function(declarator):
         fn_decl = declarator
-        outer_stars = ""
         while fn_decl is not None and fn_decl.type == "pointer_declarator":
-            outer_stars += "*"
             fn_decl = fn_decl.child_by_field_name("declarator")
         if fn_decl is None or fn_decl.type != "function_declarator":
             return None

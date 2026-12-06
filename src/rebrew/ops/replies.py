@@ -426,13 +426,6 @@ class SpliceMismatch(TypedDict):
     detail: str | None
 
 
-class FencedNaked(TypedDict):
-    """Naked functions the round trip fenced off, and their VAs."""
-
-    count: int
-    vas: list[str]
-
-
 class HeaderParity(TypedDict):
     """One PE header field of the original and the rebuilt image."""
 
@@ -522,7 +515,6 @@ class TargetReportReply(TypedDict, total=False):
     spliced: int
     skipped_proven: int
     skipped_other: int
-    fenced_naked: FencedNaked
     skipped_catalog: list[SpliceMismatch]
     mismatches: list[SpliceMismatch]
     reason_counts: dict[str, int]

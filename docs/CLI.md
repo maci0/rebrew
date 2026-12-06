@@ -522,12 +522,8 @@ local compile and for a row served from the verify cache. A cache write retains
 the target binary identity measured by the comparison; replacing the target
 before the write drops that row rather than blessing it under the new image.
 
-A function that fails to byte-match whose source is fenced behind
-`#ifdef REBREW_ALLOW_NAKED` is reported with an explanatory note: the
-comparison build compiles the `#else` fallback, so byte-identity requires a
-`REBREW_ALLOW_NAKED` build (`rebrew build round-trip --allow-naked`; for reccmp,
-build the recomp binary with `-DREBREW_ALLOW_NAKED=1`); the mismatch is the
-build matrix, not the decompilation.
+When a function with a `REBREW_ALLOW_NAKED` fence differs, verify points to
+`rebrew build round-trip --allow-naked` to check the assembly branch.
 
 Verification records accepted STATUS changes in `rebrew-functions.toml` by
 default. Use `--no-promote` to measure without updating the managed function
@@ -2676,12 +2672,9 @@ Use `rebrew diagnose <operation> --help` for exact arguments and examples.
 
 `rebrew diagnose stack [OPTIONS] SEED_C`
 
-Compare the stack frame of a compiled function against the target: reccmp's
-`stackcmp` adapted to rebrew's architecture.  reccmp reads local-variable
-records from the recomp PDB (cvdump, VC7+ PDBs); rebrew derives the frame
-from **disassembly on both sides** (target bytes vs compiled `.obj`) for x86
-16-, 32- and 64-bit targets, including MSVC 6.0 whose classic PDBs
-`llvm-pdbutil` cannot read. The analyzer uses x86 stack/register conventions;
+Compare stack frames from disassembly of the target bytes and compiled object.
+This supports x86 16-, 32-, and 64-bit targets, including MSVC 6.0 without its
+PDB. The analyzer uses x86 stack and register conventions, so
 do not use its results to assess ARM, MIPS, PPC, SH or Xtensa frames. Compared:
 
 - `frame_size`: peak tracked stack depth in a linear disassembly walk
@@ -2807,10 +2800,10 @@ allocation), `encoding` (same instruction and registers, different opcode),
 `mov` or a mirrored conditional jump), `reloc` (relocation-masked site), or
 `structural` (different layout/block order). The `equivalent` label requires
 semantic review: it does not establish equal operands, memory effects, or a
-flipped `cmp` operand order. When the *entire* delta is register allocation the
-verdict is `EFFECTIVE` (reccmp's 100% effective-match case): the same
-instructions with different registers, not byte-identical, so `rebrew prove`
-(PROVEN) or register-nudging C tweaks are the paths forward. The verdict
+flipped `cmp` operand order. Register-allocation differences yield
+`EFFECTIVE` when there are no structural or instruction-selection deltas.
+Use `rebrew prove` to establish PROVEN or adjust register allocation in C
+to match the bytes. The verdict
 suggests whether the delta is likely solvable via C-level changes, and lists
 the GA mutation operators most likely to fix the dominant category.  JSON
 output also carries a `frame` field: the stack-frame comparison (see
@@ -2818,7 +2811,7 @@ output also carries a `frame` field: the stack-frame comparison (see
 `first_mismatch` field; the earliest differing instruction with its
 category and both sides' text (dtk `dol diff`-style decisive diagnosis:
 fix the first mismatch and the rest usually follows).  The alignment is
-pinned (reccmp-adapted): instructions whose raw encoding is byte-identical
+pinned: instructions whose raw encoding is byte-identical
 and unique on both sides act as anchors, so structural churn in one block
 cannot scramble the classification of later blocks.  See
 [RECCMP_ADAPTATIONS.md](RECCMP_ADAPTATIONS.md).
@@ -5061,7 +5054,7 @@ refused, and prints the restore command.
 
 Order source files by each file's lowest original function VA: MSVC6 LINK
 keeps object order and (without /Gy) doesn't reorder functions, so this
-reproduces the original `.text`/`.data` layout (fixes reccmp "0 aligned").
+helps reproduce the original `.text` and `.data` layout.
 `--first-va` supplies explicit positions for library files; `--exclude`
 drops files absent from the original.
 
@@ -5203,13 +5196,13 @@ restoring, the next run puts back that file and the `.off` TU before building.
 
 Post-edit check: walk the link's object files (objdump, link order), compute
 each symbol's current `.data` VA, and compare against the data metadata.
-Misplaced symbols mean the object order or a TU's layout drifted (the reccmp
-"0 aligned" symptom); exits 1 when any symbol is misplaced. Run inside a
+Misplaced symbols indicate object-order or translation-unit layout drift.
+The command exits 1 when any symbol is misplaced. Run inside a
 project: `--built` defaults to the active target's `build/<target>`, and a
 missing or unreadable `rebrew-project.toml` is a usage error rather than a
 guessed binary name.
 
-Output also carries reccmp `roadmap`-style placement statistics: per-object
+The report includes per-object
 drift tallies (`symbols`, `misplaced`, `mean_delta`) for every linked object
 that misplaced at least one symbol, worst mean delta first; one drifted TU
 shifts everything after it by the same delta, so the object rows point at
@@ -5304,10 +5297,8 @@ its listed order.
 
 `rebrew build check-exports RECOMP_BINARY [--json] [--target NAME]`
 
-Verify that the recompiled binary (your build output) exports the same API
-surface as the project target: the reccmp `verexp` equivalent.  Compares
-export *names* only; addresses are ignored because the recompiled layout
-legitimately differs.  Reports `missing` (in the original, absent from the
+Compare the export names in the recompiled binary and the project target.
+Addresses may differ. Reports `missing` (in the original, absent from the
 recomp build) and `added` (recomp-only) and exits `EXIT_MISMATCH` (1) when
 the sets differ.  Catches a missing/renamed export early: e.g. a DLL whose
 entry point was accidentally renamed: before it becomes a runtime failure.
@@ -5361,19 +5352,12 @@ verification. By default `rebrew test`/`verify`/`match` compile the fallback
 CFLAGS such as `rebrew test --cflags /DREBREW_ALLOW_NAKED` select the naked
 branch for a comparison build. Naked is never a GA mutation.
 
-The JSON report's `fenced_naked` field (`count` + `vas`) lists the fenced
-functions selected for an `--allow-naked` run (before compilation, so failed or
-skipped ones stay listed; empty without the flag): the checklist for a
-reccmp run: the recomp binary reccmp compares must be built with
-`-DREBREW_ALLOW_NAKED=1` for those sources too, otherwise reccmp diffs the
-empty `#else` fallback and reports the functions at ~0%.
-
 Catches relocation-application bugs and padding regressions that per-function
 `rebrew verify` cannot expose: it applies relocations and compares actual
 bytes, so a call to the wrong function (which `verify` masks as a reloc)
 fails here. PROVEN functions are deliberately skipped.
 
-Report fields (JSON): `schema_version`, `match`, `spliced`, `skipped_proven`,
+JSON report fields include `schema_version` (2), `match`, `spliced`, `skipped_proven`,
 `skipped_other`, `skipped_catalog` (unresolved symbols; informational by default),
 `mismatches` (compile drift / oversize / catalog resolution drift; fail),
 `byte_coverage` (`text_size`, `spliced_bytes`, `proven_bytes`, `passthrough_*`).

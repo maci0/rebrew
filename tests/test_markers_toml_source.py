@@ -159,5 +159,5 @@ class TestEffectiveMatchClassifier:
         assert not is_effective_match(structural=0, register=0)
 
     def test_shared_note_text(self) -> None:
-        assert "reccmp counts this as 100%" in EFFECTIVE_MATCH_NOTE
+        assert "Byte differences remain" in EFFECTIVE_MATCH_NOTE
         assert "'rebrew prove'" in EFFECTIVE_MATCH_NOTE

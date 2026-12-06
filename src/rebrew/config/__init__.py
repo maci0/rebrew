@@ -55,9 +55,6 @@ from rebrew.config.address_comments import (
     address_comments_for_file as address_comments_for_file,
 )
 from rebrew.config.address_comments import (
-    cached_address_comment_layout as cached_address_comment_layout,
-)
-from rebrew.config.address_comments import (
     check_address_comment_pattern as check_address_comment_pattern,
 )
 from rebrew.config.address_comments import (
@@ -414,33 +411,6 @@ from rebrew.config.schema import (
 )
 from rebrew.config.schema import (
     PROJECT_TABLE_SECTIONS as PROJECT_TABLE_SECTIONS,
-)
-from rebrew.config.schema import (
-    AddressCommentsStruct as AddressCommentsStruct,
-)
-from rebrew.config.schema import (
-    CacheSectionStruct as CacheSectionStruct,
-)
-from rebrew.config.schema import (
-    CompilerSectionStruct as CompilerSectionStruct,
-)
-from rebrew.config.schema import (
-    LinkSectionStruct as LinkSectionStruct,
-)
-from rebrew.config.schema import (
-    LintSectionStruct as LintSectionStruct,
-)
-from rebrew.config.schema import (
-    LlmSectionStruct as LlmSectionStruct,
-)
-from rebrew.config.schema import (
-    ProjectDocumentStruct as ProjectDocumentStruct,
-)
-from rebrew.config.schema import (
-    ProjectSectionStruct as ProjectSectionStruct,
-)
-from rebrew.config.schema import (
-    TargetSectionStruct as TargetSectionStruct,
 )
 from rebrew.config.schema import (
     as_bool as as_bool,

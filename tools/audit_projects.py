@@ -78,9 +78,6 @@ def check_metadata(meta: Path) -> list[str]:
     except Exception as e:  # toml syntax / schema
         return [f"load_metadata failed: {e}"]
     for key, v in entries.items():
-        if not isinstance(v, dict):
-            issues.append(f"{key}: not a table")
-            continue
         status = v.get("status")
         if status is not None and status not in KNOWN_STATUSES:
             issues.append(f"{key}: unknown status {status!r}")
@@ -91,15 +88,11 @@ def check_metadata(meta: Path) -> list[str]:
 
 
 def check_data_metadata(meta: Path) -> list[str]:
-    issues: list[str] = []
     try:
-        entries = load_data_metadata(meta.parent)
+        load_data_metadata(meta.parent)
     except Exception as e:
         return [f"load_data_metadata failed: {e}"]
-    for key, v in entries.items():
-        if not isinstance(v, dict):
-            issues.append(f"{key}: not a table")
-    return issues
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

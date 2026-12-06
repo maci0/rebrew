@@ -36,17 +36,8 @@ lazy from pathlib import Path
 _IGNORED_DIR_SUFFIX = "/"
 
 
-def wheel_members(path: Path) -> set[str]:
-    """Names of the payload files in *path*, ignoring directory entries."""
-    return set(wheel_digests(path))
-
-
 def wheel_digests(path: Path) -> dict[str, str]:
-    """sha256 of every payload file in *path*, keyed by member name.
-
-    Directory entries carry no payload and appear or vanish with the build
-    path, so they are excluded here as well as from :func:`wheel_members`.
-    """
+    """SHA-256 of each payload file in *path*, keyed by member name."""
     if not path.is_file():
         raise FileNotFoundError(f"no such wheel: {path}")
     with zipfile.ZipFile(path) as zf:

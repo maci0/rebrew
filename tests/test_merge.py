@@ -497,22 +497,6 @@ class TestMergeBasic:
         assert row["file"] == "merged.c"
         assert "STATUS:" not in out.read_text()
 
-    def test_block_metadata_extracts_marker(self) -> None:
-        from rebrew.source.merge import block_metadata
-
-        meta = block_metadata(
-            SourceFixture(
-                "/* ADDRESS: SERVER 0x10001000 */\nint f(void) {}\n",
-                {"SERVER.0x10001000": {"kind": "FUNCTION"}},
-            )
-        )
-        assert meta == {"module": "SERVER", "va": 0x10001000}
-
-    def test_block_metadata_no_marker_returns_none(self) -> None:
-        from rebrew.source.merge import block_metadata
-
-        assert block_metadata("int f(void) {}\n") is None
-
     def test_merge_preambles_dedups_and_collapses_blanks(self) -> None:
         from rebrew.source.merge import merge_preambles
 
@@ -891,19 +875,6 @@ class TestMergeShared:
         assert result.exit_code != 0
         assert "cm_Other" in result.output
         assert not out.exists()
-
-    def test_normalize_body_ignores_markers_and_size(self) -> None:
-        from rebrew.source.merge import normalize_body
-
-        a = SourceFixture(
-            "/* ADDRESS: SERVER 0x1000 */\n\nint f(void){return 1;}\n",
-            {"SERVER.0x1000": {"kind": "FUNCTION", "size": 11}},
-        )
-        b = SourceFixture(
-            "/* ADDRESS: GOLDTL 0x2000 */\nint f(void){return 1;}\n",
-            {"GOLDTL.0x2000": {"kind": "FUNCTION"}},
-        )
-        assert normalize_body(a) == normalize_body(b)
 
 
 class TestMergeSameVaAcrossModules:

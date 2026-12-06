@@ -326,8 +326,7 @@ def recommend_shared_twins(
 ) -> list[Recommendation]:
     """Advise ``rebrew source merge --shared`` per twin group.
 
-    *groups* are file lists with identical normalized bodies (grouped by
-    :func:`rebrew.source.merge.normalize_body`); singletons never arrive here.
+    Each group holds files with identical function bodies.
     """
     recs = []
     for i, files in enumerate(groups):

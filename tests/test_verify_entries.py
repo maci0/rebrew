@@ -1089,7 +1089,7 @@ def test_scope_entries_skip_libraries_drops_header_attributed_functions(tmp_path
         SourceBinding(va=0x2000, name="crt", filepath="b.c", module="T", kind="FUNCTION"),
     ]
     scoped, total, *_rest, library_excluded, _keys = scope_entries(
-        entries, (0, 0, [], [], 0), ([], []), nolib=True, cfg=cfg
+        entries, (0, 0, [], [], 0), ([], []), skip_libraries=True, cfg=cfg
     )
     assert [e.va for e in scoped] == [0x1000]
     assert total == 1

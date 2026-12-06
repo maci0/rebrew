@@ -130,7 +130,7 @@ def main(
 
     here: dict[str, int] = {}
     tot = 0
-    # Per-object drift tallies (reccmp `roadmap`-style placement statistics):
+    # Per-object drift tallies:
     # which linked object contributes how many misplaced .data symbols and
     # how far off the whole object sits — one drifted TU shifts everything
     # after it by the same delta.
@@ -233,7 +233,7 @@ def main(
                 mark = "  <-- current" if row["shift"] == 0 else ""
                 console.print(f"    shift {row['shift']:+d}  {row['matches']} matches{mark}")
         if drifted:
-            console.print("  [dim]placement drift by object (roadmap-style):[/dim]")
+            console.print("  [dim]placement drift by object:[/dim]")
             for stats in drifted[:limit]:
                 console.print(
                     f"    {untrusted_ident(Path(stats['object']).name):32} "

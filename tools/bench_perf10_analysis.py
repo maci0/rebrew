@@ -121,7 +121,6 @@ def bench_depgraph_build() -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _TYPES = ["char", "short", "int", "double"]
-_WIDTH = {"char": 1, "short": 2, "int": 4, "double": 8}
 
 
 def _make_header(path: Path, rng: random.Random) -> None:

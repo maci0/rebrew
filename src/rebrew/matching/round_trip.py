@@ -533,23 +533,6 @@ def _make_resolver(
     return resolve_va
 
 
-def _source_is_naked_fenced(path: str | Path) -> bool:
-    """True when *path* guards its body behind ``#ifdef REBREW_ALLOW_NAKED``.
-
-    The fenced sources are exactly the functions that need the define for
-    byte-identity; round-trip reports them so the reccmp recomp build can be
-    checked against the same list (those sources must also be compiled with
-    ``-DREBREW_ALLOW_NAKED=1``).
-    """
-    try:
-        from rebrew.utils import read_source_text
-
-        text = read_source_text(Path(path))[0]
-    except OSError:
-        return False
-    return "#ifdef REBREW_ALLOW_NAKED" in text
-
-
 def _target_binary_format(cfg: Any) -> str:
     """Return the configured or sniffed target container format (e.g. ``"elf"``, ``"pe"``)."""
     fmt = str(getattr(cfg, "binary_format", "") or getattr(cfg, "format", "") or "").lower()
@@ -621,17 +604,10 @@ def _run_round_trip(
     # REBREW_ALLOW_NAKED define selects the `__declspec(naked)` + __asm
     # branch of fenced sources (exact bytes) instead of the idiomatic C
     # fallback.  It is NEVER added by test/verify/match — only here.
-    fenced_naked_vas: list[str] = []
     if allow_naked:
         define = "-DREBREW_ALLOW_NAKED" if cfg.posix_style else "/DREBREW_ALLOW_NAKED"
         for fn in splice_set:
             fn.cflags.append(define)
-            # The fenced functions are exactly the ones that require the
-            # define for byte-identity — report them so the reccmp recomp
-            # build matrix can be checked against this list (those sources
-            # must be compiled with -DREBREW_ALLOW_NAKED=1 too).
-            if _source_is_naked_fenced(fn.path):
-                fenced_naked_vas.append(f"0x{fn.va:08x}")
 
     funcs_by_va, data_by_name = _load_catalogs(cfg)
 
@@ -849,7 +825,7 @@ def _run_round_trip(
         reason_counts[reason_label] = reason_counts.get(reason_label, 0) + 1
 
     report = {
-        "schema_version": 1,
+        "schema_version": 2,
         "target": cfg.target_name,
         "binary": str(cfg.target_binary),
         "arch": getattr(cfg, "arch", ""),
@@ -861,10 +837,6 @@ def _run_round_trip(
         "spliced": len(spliced_vas),
         "skipped_proven": len(proven_set),
         "skipped_other": other_count,
-        "fenced_naked": {
-            "count": len(fenced_naked_vas),
-            "vas": fenced_naked_vas,
-        },
         "skipped_catalog": skipped_catalog,
         "mismatches": mismatches,
         "reason_counts": reason_counts,
@@ -1050,9 +1022,6 @@ def _render_rich(report: dict[str, Any]) -> None:
         stats_parts.append(f"[yellow]catalog gaps: {n_catalog}[/yellow]")
     if n_mismatch:
         stats_parts.append(f"[red]mismatches: {n_mismatch}[/red]")
-    fenced = (report.get("fenced_naked") or {}).get("count", 0)
-    if fenced:
-        stats_parts.append(f"[magenta]naked fenced: {fenced}[/magenta]")
     reason_counts = report.get("reason_counts", {}) or {}
     if reason_counts:
         reason_breakdown = ", ".join(f"{k}: {v}" for k, v in sorted(reason_counts.items()))

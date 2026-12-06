@@ -1,6 +1,5 @@
 """Coordinated metadata and source-file edits with failure rollback."""
 
-import contextvars
 from contextlib import ExitStack, contextmanager
 lazy import hashlib
 lazy import json
@@ -159,31 +158,6 @@ class CoordinatedStage(dict[Path, Path]):
             raise
 
 
-_ACTIVE_STAGE: contextvars.ContextVar[tuple[Path, CoordinatedStage] | None] = (
-    contextvars.ContextVar("rebrew_active_source_stage", default=None)
-)
-
-
-def require_staged_source_move(directory: Path, old: str, new: str) -> None:
-    """Require an active byte-preserving old-to-new staged source move."""
-    active = _ACTIVE_STAGE.get()
-    if active is None or active[0] != directory.resolve():
-        raise ValueError("type rehome requires an active coordinated source move")
-    stage = active[1]
-    source, destination = (directory / old).absolute(), (directory / new).absolute()
-    if (
-        source not in stage
-        or destination in stage
-        or destination not in stage.stage_paths
-        or destination not in stage.published
-        or source.exists()
-        or source.is_symlink()
-        or not stage.is_unchanged_publication(destination)
-        or stage[source].read_bytes() != destination.read_bytes()
-    ):
-        raise ValueError("type rehome requires the selected byte-preserving source move")
-
-
 @contextmanager
 def coordinated_transaction(
     directory: Path,
@@ -332,11 +306,7 @@ def coordinated_transaction(
                         raise FileExistsError(
                             f"source reappeared during staging; edit preserved: {path}"
                         )
-                active_token = _ACTIVE_STAGE.set((directory, staged))
-                try:
-                    yield staged
-                finally:
-                    _ACTIVE_STAGE.reset(active_token)
+                yield staged
                 if validate_after is not None:
                     validate_after()
                 for path, backup in staged.items():

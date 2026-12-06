@@ -24,7 +24,6 @@ class TestSequenceMatcherWithPins:
         m = SequenceMatcherWithPins("abXcd", "abYcd", [(1, 1), (3, 3)])
         tags = [op.tag for op in m.get_opcodes()]
         assert tags == ["equal", "equal", "replace", "equal"]
-        assert m.ratio() == pytest.approx(0.8)
 
     def test_no_pins_equals_plain_diff(self) -> None:
         import difflib

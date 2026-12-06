@@ -448,8 +448,6 @@ class TestBatchOutDirResolution:
         ):
             captured["out_dir"] = out_dir
             return {"verify_exit": 0}
-            # batch() pops verify_exit from this dict. Absence means exit 0.
-            return {}
 
         monkeypatch.setattr("rebrew.binary.asm.require_config", fake_require_config)
         monkeypatch.setattr("rebrew.binary.asm.batch_extract_nasm", fake_batch)

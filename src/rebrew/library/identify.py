@@ -491,7 +491,6 @@ def _flirt_candidates(
     *,
     include_unknown_architecture: bool = False,
     unknown_architecture: list[str] | None = None,
-    imports_only: bool = False,
 ) -> list[LibCandidate]:
     """FLIRT hits over the project's signature roots, the files a scan selects.
 

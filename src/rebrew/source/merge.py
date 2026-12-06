@@ -331,20 +331,6 @@ def consolidate_declarations(text: str, *, syntax: Any = None) -> tuple[str, Ext
     return out, report
 
 
-def normalize_body(block: str, *, syntax: Any = None) -> str:
-    """The same C body across targets, excluding only its address anchors."""
-    removed = {a.line for a in parse_address_anchors(block, syntax=syntax)}
-    return "\n".join(
-        line.rstrip() for i, line in enumerate(split_source_lines(block), 1) if i not in removed
-    ).strip()
-
-
-def block_metadata(block: str, *, syntax: Any = None) -> dict[str, Any] | None:
-    """The first address group in a declaration-bound block."""
-    anchors = parse_address_anchors(block, syntax=syntax)
-    return {"module": anchors[0].module, "va": anchors[0].va} if anchors else None
-
-
 def merge_preambles(preambles: list[str]) -> str:
     """Merge preambles with include-line dedup and collapsed blank lines.
 

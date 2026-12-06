@@ -157,6 +157,12 @@ class TestSurfaceGate:
         for module, names in added.items():
             for name in names:
                 leaves.setdefault(_leaf(name), set()).add(module)
+        removed_types = {
+            f"{module}.{name}"
+            for module, names in removed.items()
+            for name, descriptor in names.items()
+            if descriptor[0].startswith("class ")
+        }
         unnamed = [
             symbol
             for symbol, module in sorted(broken.items())
@@ -166,6 +172,7 @@ class TestSurfaceGate:
                 module,
                 _destination(leaves, symbol),
                 module_emptied=not current.get(module),
+                owner_removed=symbol.rpartition(".")[0] in removed_types,
             )
         ]
         assert unnamed == [], f"**Breaking:** entries do not name {unnamed}"
@@ -195,6 +202,7 @@ def _named(
     module: str,
     moved_to: str | None = None,
     module_emptied: bool = True,
+    owner_removed: bool = False,
 ) -> bool:
     """A note names a symbol by its qualified path or by the part readers type.
 
@@ -229,6 +237,10 @@ def _named(
         for part in (*_spellings(symbol), f"rebrew.{symbol}", f"rebrew.{symbol}()")
     ):
         return True
+    if owner_removed and moved_to is None:
+        owner = symbol.rpartition(".")[0]
+        if _named(notes, owner, module, module_emptied=False):
+            return True
     named_module = moved_to if moved_to is not None else module
     if moved_to is None and not module_emptied:
         return False
@@ -261,6 +273,21 @@ class TestNoteNaming:
 
     def test_qualified_path_names_the_symbol(self) -> None:
         assert _named("`ProjectConfig.to_dict` is gone", "config.ProjectConfig.to_dict", "config")
+
+    @pytest.mark.parametrize("owner_removed", [True, False])
+    def test_type_name_covers_members_only_when_the_type_is_removed(
+        self, owner_removed: bool
+    ) -> None:
+        assert (
+            _named(
+                "removed `ProjectConfig`",
+                "config.ProjectConfig.to_dict",
+                "config",
+                module_emptied=False,
+                owner_removed=owner_removed,
+            )
+            is owner_removed
+        )
 
     @pytest.mark.parametrize("suffix", ["", "()"])
     def test_package_qualified_path_names_the_symbol(self, suffix: str) -> None:

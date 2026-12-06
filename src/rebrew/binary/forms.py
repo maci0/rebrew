@@ -23,11 +23,6 @@ app = typer.Typer(
 )
 
 
-def form_report(binary: Path) -> dict[str, Any]:
-    """Return decoded forms, event-name evidence and round-trip failures."""
-    return _report(binary, binary.read_bytes())
-
-
 def _report(binary: Path, data: bytes) -> dict[str, Any]:
     forms, errors = scan_forms(data)
     return {

@@ -735,23 +735,6 @@ def cache_identity_matches(raw: dict[str, Any], cfg: ProjectConfig) -> bool:
     return True
 
 
-def verify_cache_matches_cfg(cache_path: Path, cfg: ProjectConfig) -> bool:
-    """Read the cache and test its identity with :func:`cache_identity_matches`.
-
-    This is an unlocked probe. Use :func:`patch_verify_cache_entries` for
-    writes, which rechecks identity under the verify-cache write lock.
-    """
-    if cache_path == cache_path_for(cfg):
-        cache_path = cache_path_for(cfg, for_read=True)
-    if not cache_path.exists():
-        return False
-    try:
-        data = _read_cache_document(cache_path)
-    except OSError, ValueError:
-        return False
-    return cache_identity_matches(data, cfg)
-
-
 def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]) -> None:
     """Apply verify-cache patches with ONE read + ONE write, guarded.
 

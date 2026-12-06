@@ -274,14 +274,11 @@ class TestAnalyzeVerdict:
         assert "register" in result["suggestion"].lower()
 
     def test_register_only_is_effective(self) -> None:
-        """A delta that is ENTIRELY register allocation is reccmp's 100%
-        effective match — the verdict must name it (not byte-identical, but
-        the cause is register allocation, and the register mutations are the
-        actionable list)."""
+        """Name the register-allocation delta and suggest register mutations."""
         result = nd.analyze(MOV_EAX_EBX + RET, MOV_EAX_ECX + RET, None, 0x1000)
         assert result["verdict"].startswith("EFFECTIVE")
-        assert "register-allocation" in result["suggestion"]
-        assert "not byte-identical" in result["suggestion"].lower()
+        assert "register-allocation" in result["suggestion"].lower()
+        assert "'rebrew prove'" in result["suggestion"]
         assert "mut_reorder_register_vars" in result["mutations"]
 
     def test_register_dominant_mixed_is_not_effective(self) -> None:

@@ -1592,9 +1592,7 @@ def _write_target_metadata(plan: ImportPlan, root: Path) -> bool:
         "target": plan.target,
         "image_base": plan.image_base,
         "link_options": [],
-        "sections": [
-            section.as_dict() for section in plan.sections if isinstance(section, SectionMeta)
-        ],
+        "sections": [section.as_dict() for section in plan.sections],
         "exports": [],
         "imports": [],
         "export_stamp": [0, 0],
@@ -1965,7 +1963,7 @@ def _plan_payload(plan: ImportPlan, result: dict[str, Any], *, written: bool) ->
         },
         "layout": {
             "image_base": plan.image_base,
-            "sections": [s.as_dict() for s in plan.sections if isinstance(s, SectionMeta)],
+            "sections": [section.as_dict() for section in plan.sections],
         },
         "annotations": [
             {
@@ -2015,8 +2013,6 @@ def _render(plan: ImportPlan, result: dict[str, Any], *, written: bool) -> None:
         for col in ("section", "rva", "virtual", "raw", "raw ptr"):
             table.add_column(col)
         for section in plan.sections:
-            if not isinstance(section, SectionMeta):
-                continue
             table.add_row(
                 untrusted_ident(section.name),
                 f"0x{section.va:X}",

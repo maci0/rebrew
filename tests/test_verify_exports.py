@@ -1,4 +1,4 @@
-"""Tests for rebrew.verify.exports: export-table verification (reccmp verexp equivalent)."""
+"""Tests for named export verification."""
 
 from pathlib import Path
 from types import SimpleNamespace

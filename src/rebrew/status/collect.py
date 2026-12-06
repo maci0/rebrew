@@ -687,9 +687,8 @@ def load_verify_details(
 ) -> dict[int, tuple[str, bool]]:
     """Load per-VA ``(status, effective_match)`` from the verify cache.
 
-    *effective_match* marks functions whose entire delta is register
-    allocation (reccmp's 100% effective-match case) — candidates worth
-    proving even though bytes differ.  *raw* is the already-validated
+    *effective_match* marks register-allocation differences that may be worth
+    proving. *raw* is the already-validated
     document when the caller has one.
     """
     from rebrew.metadata.document import canonical_va_key

@@ -585,17 +585,14 @@ class BinaryMatchingGA:
 
         set_target_range(*(_find_function_range(src, self.symbol) or (None, None)))
         try:
-            out = mutate_code(
+            new_src, mut_name = mutate_code(
                 src, self.rng, mutation_weights=self.mutation_weights, track_mutation=True
             )
         finally:
             set_target_range(None, None)
-        if isinstance(out, tuple):
-            new_src, mut_name = out
-            if mut_name:
-                self.applied_mutations.add(mut_name)
-            return new_src
-        return out
+        if mut_name:
+            self.applied_mutations.add(mut_name)
+        return new_src
 
     def _random_walk(self, base: str, low: int, high: int) -> str:
         """Mutate *base* ``rng.randint(low, high)`` times."""

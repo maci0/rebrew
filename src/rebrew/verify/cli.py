@@ -191,11 +191,8 @@ def _fenced_naked_note_cached(
     if "#ifdef REBREW_ALLOW_NAKED" not in text:
         return ""
     return (
-        "source is fenced naked (#ifdef REBREW_ALLOW_NAKED): the comparison "
-        "build compiles the #else fallback, which cannot byte-match — "
-        "byte-identity requires a REBREW_ALLOW_NAKED build "
-        "(`rebrew build round-trip --allow-naked`; for reccmp, build the recomp "
-        "binary with -DREBREW_ALLOW_NAKED=1)"
+        "source is fenced naked (#ifdef REBREW_ALLOW_NAKED). "
+        "Use `rebrew build round-trip --allow-naked` to check the assembly branch."
     )
 
 
@@ -203,12 +200,7 @@ def _fenced_naked_note(cfile: Path) -> str:
     """Return an explanatory note when *cfile* guards its body behind the
     ``REBREW_ALLOW_NAKED`` fence.
 
-    A fenced naked source compiles its ``#else`` fallback in the comparison
-    build — for byte-identity the ``#ifdef`` branch must be active.  When
-    such a function fails to byte-match, the bare mismatch hides the real
-    cause (the build lacks the define), so name it: the caller can then use
-    ``rebrew build round-trip --allow-naked`` (or build the reccmp recomp binary
-    with ``-DREBREW_ALLOW_NAKED=1``) instead of chasing a phantom source bug.
+    Direct the caller to the round-trip build that enables the assembly branch.
     """
     try:
         st = cfile.stat()
@@ -849,7 +841,7 @@ def main(
         "--watch",
         help=WATCH_TREE_HELP,
     ),
-    nolib: bool = typer.Option(
+    skip_libraries: bool = typer.Option(
         False,
         "--skip-libraries",
         help="Exclude library-origin functions from verification. "
@@ -1012,7 +1004,7 @@ def main(
             origin=origin,
             no_promote=no_promote,
             watch=False,
-            nolib=nolib,
+            skip_libraries=skip_libraries,
             prune_orphans=prune_orphans,
             data=data,
             functions=functions,
@@ -1168,7 +1160,7 @@ def main(
                 json_output=json_output,
                 dry_run=dry_run,
                 fix_sizes=fix_sizes,
-                nolib=nolib,
+                skip_libraries=skip_libraries,
                 prune_orphans=prune_orphans,
                 data=data,
                 functions=functions,
@@ -1589,7 +1581,7 @@ def main(
             batch_dir=batch_dir,
             origin_filter=origin,
             batch_file=file,
-            nolib=nolib,
+            skip_libraries=skip_libraries,
             no_promote=no_promote,
             context=compile_context,
             instructions=instructions,
@@ -1655,7 +1647,7 @@ def main(
         fix_sizes=fix_sizes,
         orphans_pruned=orphans_pruned,
         functions_checked=check_functions,
-        scoped=bool(file or batch_dir or origin or nolib),
+        scoped=bool(file or batch_dir or origin or skip_libraries),
     )
 
 
@@ -1747,7 +1739,7 @@ def run_batch(
     batch_dir: str | None = None,
     origin_filter: str | None = None,
     batch_file: str | None = None,
-    nolib: bool = False,
+    skip_libraries: bool = False,
     no_promote: bool = False,
     context: CompileContext | None = None,
     instructions: bool = False,
@@ -1798,7 +1790,7 @@ def run_batch(
         unique_entries,
         (passed, failed, fail_details, results, cached_count),
         (size_divergences, missing_sizes),
-        nolib=nolib,
+        skip_libraries=skip_libraries,
         batch_dir=batch_dir,
         origin_filter=origin_filter,
         batch_file=batch_file,
@@ -2445,7 +2437,7 @@ def scope_entries(
     cached: tuple[int, int, list[tuple[SourceBinding, str]], list[dict[str, Any]], int],
     size_audits: tuple[list[dict[str, Any]], list[dict[str, Any]]],
     *,
-    nolib: bool = False,
+    skip_libraries: bool = False,
     batch_dir: str | None = None,
     origin_filter: str | None = None,
     batch_file: str | None = None,
@@ -2482,11 +2474,8 @@ def scope_entries(
     library_excluded = 0
     excluded_keys: set[str] = set()
     all_keys = {f"0x{e.va:08x}" for e in unique_entries}
-    # --skip-libraries (reccmp equivalent): drop LIBRARY-marked functions entirely —
-    # from the work list, the cached results already counted, and the size
-    # audit — so the gate reflects game code only.  Excluded functions are
-    # neither compiled nor counted, exactly like reccmp's --skip-libraries filter.
-    if nolib:
+    # Exclude library functions from compilation, cached results, and size audits.
+    if skip_libraries:
         lib_vas = _library_vas(cfg, unique_entries) & {e.va for e in unique_entries}
         if lib_vas:
             unique_entries = [e for e in unique_entries if e.va not in lib_vas]
@@ -2559,7 +2548,7 @@ def scope_entries(
         if not json_output:
             scope = (
                 f"--skip-libraries excluded {library_excluded}"
-                if nolib and library_excluded
+                if skip_libraries and library_excluded
                 else f"scoped to {len(unique_entries)}"
             )
             console.print(f"[dim]{scope} function(s)[/dim]")

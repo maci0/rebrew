@@ -286,9 +286,7 @@ class TestVerifyEntryBranches:
         return verify_mod.verify_entry(_ann(0x1000, size=8), cfg)  # type: ignore[arg-type]
 
     def test_effective_match_note(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A NEAR_MATCHING whose ENTIRE delta is register allocation is a
-        reccmp-style effective match — the message must name it (not
-        byte-identical, but the cause is register allocation)."""
+        """Report effective matches when register allocation explains the delta."""
         result = self._verify_with_diff(
             tmp_path,
             monkeypatch,
@@ -1314,9 +1312,7 @@ class TestVerifyCli:
     def test_skip_libraries_excludes_library_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--skip-libraries (the reccmp --nolib equivalent) must drop LIBRARY-marked
-        functions from the work list, the cached results, and the exit gate —
-        gate on game code only."""
+        """Exclude library functions from the work list, cache totals, and exit gate."""
         from rebrew.verify.cli import app
 
         cfg = _cfg(tmp_path)

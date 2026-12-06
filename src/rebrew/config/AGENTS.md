@@ -9,7 +9,7 @@ Centralized project configuration loader (`rebrew-project.toml`), environment va
 | `__init__.py` | Public configuration API re-exports and `__all__` |
 | `constants.py` | Constants, `ConfigWarning`, `ARCH_PRESETS`, `LinkConfig`, and known key sets |
 | `env.py` | `REBREW_*` env knob validators, URL safety checks, and LLM budgets |
-| `schema.py` | `msgspec.Struct` section schemas, field parsers, and TOML table checks |
+| `schema.py` | TOML field parsers and table checks |
 | `address_comments.py` | `AddressCommentFormat` dialects and cached per-file comment layouts |
 | `project.py` | `ProjectConfig` dataclass, binary layout detection, and `load_config` |
 

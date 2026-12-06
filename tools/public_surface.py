@@ -624,8 +624,6 @@ Removed = dict[str, dict[str, tuple[str, ...]]]
 Changed = dict[str, dict[str, tuple[tuple[str, ...], tuple[str, ...]]]]
 Added = dict[str, dict[str, tuple[str, ...]]]
 
-_RETURN = "-> "
-
 #: Suffix a parameter annotation gains when it is widened to admit ``None``.
 _OPTIONAL = " | None"
 

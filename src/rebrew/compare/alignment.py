@@ -8,7 +8,6 @@ from typing import Any, override
 lazy from collections.abc import Callable, Sequence
 
 lazy import capstone
-lazy import numpy as np
 lazy from rapidfuzz.distance import LCSseq
 
 lazy from rebrew.binary.analysis import Insn
@@ -51,126 +50,6 @@ def instruction_texts(cfg: ProjectConfig, target_bytes: bytes, section_va: int) 
         getattr(cfg, "capstone_mode", "CS_MODE_32"),
     )
     return [normalize_instruction(i) for i in insns]
-
-
-# Rolling-hash base for the aligned-instruction matcher.  64-bit, odd, and
-# verified against the tokens themselves, so a collision cannot change a block.
-_ALIGN_HASH_BASE = 911382323
-_ALIGN_HASH_MASK = (1 << 64) - 1
-
-
-def _align_window_hashes(
-    ids: Sequence[int], start: int, end: int, width: int
-) -> tuple[list[int], int]:
-    """Hash of every ``ids[i:i+width]`` for ``i`` in ``start .. end-width``.
-
-    The second value is the number of token positions the rolling hash reads.
-    """
-    count = end - width - start + 1
-    if width <= 0 or count <= 0:
-        return [], 0
-    base = _ALIGN_HASH_BASE
-    mask = _ALIGN_HASH_MASK
-    high = pow(base, width - 1, mask + 1)
-    digest = 0
-    for token in ids[start : start + width]:
-        digest = (digest * base + token) & mask
-    hashes = [digest]
-    for index in range(start + width, end):
-        digest = (digest - ids[index - width] * high) & mask
-        digest = (digest * base + ids[index]) & mask
-        hashes.append(digest)
-    return hashes, end - start
-
-
-class WindowHashes:
-    """Prefix hashes of one token sequence, so every window hash of a range is one array step.
-
-    ``windows(start, end, width)`` equals :func:`_align_window_hashes`'s rolling
-    hashes: ``prefix[i + width] - prefix[i] * base**width`` modulo 2**64, which
-    ``uint64`` arithmetic wraps to.
-    """
-
-    def __init__(self, ids: Sequence[int]) -> None:
-        prefix = [0]
-        digest = 0
-        for token in ids:
-            digest = (digest * _ALIGN_HASH_BASE + token) & _ALIGN_HASH_MASK
-            prefix.append(digest)
-        self.prefix = np.array(prefix, dtype=np.uint64)
-
-    def windows(self, start: int, end: int, width: int) -> np.ndarray[Any, Any]:
-        """Hash of every ``ids[i:i+width]`` for ``i`` in ``start .. end-width``."""
-        power = np.uint64(pow(_ALIGN_HASH_BASE, width, _ALIGN_HASH_MASK + 1))
-        return self.prefix[start + width : end + 1] - self.prefix[start : end - width + 1] * power
-
-
-def earliest_window(
-    left: Sequence[int],
-    right: Sequence[int],
-    left_hashes: WindowHashes,
-    right_hashes: WindowHashes,
-    span: tuple[int, int, int, int],
-    width: int,
-) -> tuple[tuple[int, int, int] | None, int]:
-    """:func:`earliest_window_scalar`'s answer and count, from array hashes.
-
-    The right windows are ranked by hash (a stable sort keeps equal hashes in
-    address order), each left window finds its run of equal hashes by binary
-    search, and the candidates are verified in the scalar scan's order.
-    """
-    alo, ahi, blo, bhi = span
-    if width <= 0 or bhi - blo < width:
-        return None, 0
-    visits = bhi - blo
-    if ahi - alo < width:
-        return None, visits
-    visits += ahi - alo
-    right_h = right_hashes.windows(blo, bhi, width)
-    left_h = left_hashes.windows(alo, ahi, width)
-    order = np.argsort(right_h, kind="stable")
-    ranked = right_h[order]
-    first = np.searchsorted(ranked, left_h, "left")
-    last = np.searchsorted(ranked, left_h, "right")
-    for offset in np.flatnonzero(last > first).tolist():
-        origin = alo + offset
-        for index in order[first[offset] : last[offset]].tolist():
-            start = blo + index
-            visits += width
-            if left[origin : origin + width] == right[start : start + width]:
-                return (origin, start, width), visits
-    return None, visits
-
-
-def earliest_window_scalar(
-    left: Sequence[int],
-    right: Sequence[int],
-    alo: int,
-    ahi: int,
-    blo: int,
-    bhi: int,
-    width: int,
-) -> tuple[tuple[int, int, int] | None, int]:
-    """Earliest ``width`` match, or None, and the token positions read.
-
-    The scalar twin of :func:`earliest_window`, which the alignment runs; the
-    differential tests hold the two to the same answer.
-    """
-    right_hashes, visits = _align_window_hashes(right, blo, bhi, width)
-    if not right_hashes:
-        return None, visits
-    places: dict[int, list[int]] = {}
-    for offset, digest in enumerate(right_hashes):
-        places.setdefault(digest, []).append(blo + offset)
-    left_hashes, spent = _align_window_hashes(left, alo, ahi, width)
-    visits += spent
-    for offset, digest in enumerate(left_hashes):
-        origin = alo + offset
-        for start in places.get(digest, ()):
-            if left[origin : origin + width] == right[start : start + width]:
-                return (origin, start, width), visits + width
-            visits += width
-    return None, visits
 
 
 class AlignedMatcher(SequenceMatcher[str]):

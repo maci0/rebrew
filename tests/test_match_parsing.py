@@ -7,7 +7,6 @@ from source_util import SourceFixture, write_source
 from rebrew.matching.batch import (
     find_all_stubs,
     find_near_miss,
-    parse_stub_info,
 )
 
 
@@ -47,7 +46,7 @@ def _stub_file(tmp_path: Path, va: int = 0x10001000, status: str = "STUB", size:
 class TestParseStubInfo:
     def test_basic_stub(self, tmp_path: Path) -> None:
         f = _stub_file(tmp_path)
-        stubs = parse_stub_info(f)
+        stubs = find_all_stubs(f.parent)
         assert len(stubs) == 1
         assert stubs[0].status == "STUB"
         assert stubs[0].va == "0x10001000"
@@ -55,20 +54,20 @@ class TestParseStubInfo:
 
     def test_non_stub_excluded(self, tmp_path: Path) -> None:
         f = _stub_file(tmp_path, status="EXACT")
-        assert parse_stub_info(f) == []
+        assert find_all_stubs(f.parent) == []
 
     def test_ignored_symbol(self, tmp_path: Path) -> None:
         f = _stub_file(tmp_path)
-        assert parse_stub_info(f, ignored={"func"}) == []
-        assert parse_stub_info(f, ignored={"_func"}) == []
+        assert find_all_stubs(f.parent, ignored={"func"}) == []
+        assert find_all_stubs(f.parent, ignored={"_func"}) == []
 
     def test_tiny_size_excluded(self, tmp_path: Path) -> None:
         f = _stub_file(tmp_path, size=4)  # < 10
-        assert parse_stub_info(f) == []
+        assert find_all_stubs(f.parent) == []
 
     def test_low_va_excluded(self, tmp_path: Path) -> None:
         f = _stub_file(tmp_path, va=0x500)
-        assert parse_stub_info(f) == []
+        assert find_all_stubs(f.parent) == []
 
 
 class TestParseMatchingAll:
@@ -83,7 +82,7 @@ class TestParseMatchingAll:
         row through every delta filter and display a false perfect match.
         """
         from rebrew.limits import NO_DELTA
-        from rebrew.matching.batch import parse_matching_all
+        from rebrew.matching.batch import find_all_matching
 
         f = _write_stub(
             tmp_path,
@@ -94,7 +93,7 @@ class TestParseMatchingAll:
             ),
         )
         _write_meta(tmp_path, 0x10001000, "NEAR_MATCHING")
-        all_stubs = parse_matching_all(f)
+        all_stubs = find_all_matching(f.parent)
         assert len(all_stubs) == 1
         assert all_stubs[0].delta == NO_DELTA
         assert all_stubs[0].delta != 0

@@ -76,8 +76,8 @@ async function get(path, signal) {
     let detail = "";
     try {
       detail = (await r.json()).error || "";
-    } catch (error) {
-      detail = "";  // Non-JSON body (proxy page): the status code alone is all we have.
+    } catch {
+      // A non-JSON body leaves only the status code.
     }
     throw new Error("server returned " + r.status + (detail ? ", " + detail : ""));
   }
@@ -120,7 +120,7 @@ function formatWhen(value) {
       timeZoneName: "short",
     });
     return whenFormat.format(parsed);
-  } catch (error) {
+  } catch {
     return String(value);
   }
 }

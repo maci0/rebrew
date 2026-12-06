@@ -369,11 +369,6 @@ class SqliteStore:
         ).fetchone()
         return row is not None
 
-    def documents_named(self, name: str) -> tuple[tuple[str, str], ...] | None:
-        """Return each matching document's path and digest, or None without a database."""
-        with self._reader() as (connection, _, _):
-            return None if connection is None else self._read_named_digests(connection, name)
-
     def provisioned_documents_named(self, name: str) -> _NamedDocuments | None:
         """Hash every document named *name*, or return None for an unprovisioned database.
 

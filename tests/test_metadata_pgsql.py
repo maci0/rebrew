@@ -14,7 +14,7 @@ from rebrew.config import load_config
 from rebrew.metadata.functions import get_entry, update_field
 from rebrew.metadata.pgsql import PgsqlStore
 from rebrew.metadata.sqlite import MetadataStorageError
-from rebrew.metadata.storage import metadata_store, metadata_write_lock, validate_backend_settings
+from rebrew.metadata.storage import backend_routes, metadata_store, metadata_write_lock
 from rebrew.metadata_transfer import migrate_metadata
 
 _DSN = os.environ.get("REBREW_TEST_PGSQL_DSN")
@@ -68,15 +68,12 @@ class TestPgsqlConfig:
     )
     def test_invalid_settings(self, settings: dict[str, str | bool] | None) -> None:
         with pytest.raises(ValueError, match="metadata.pgsql"):
-            validate_backend_settings({"backend": "pgsql", "pgsql": settings})
+            backend_routes({"backend": "pgsql", "pgsql": settings})
 
     def test_connection_can_be_configured_before_migration(self) -> None:
-        assert (
-            validate_backend_settings(
-                {"backend": "toml", "pgsql": {"dsn": "service=rebrew", "project": "game"}}
-            )
-            == "toml"
-        )
+        assert backend_routes(
+            {"backend": "toml", "pgsql": {"dsn": "service=rebrew", "project": "game"}}
+        ) == (("toml",), ("toml",))
 
     def test_driver_is_optional_and_error_has_install_hint(
         self, monkeypatch: pytest.MonkeyPatch

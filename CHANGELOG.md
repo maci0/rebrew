@@ -1,5 +1,39 @@
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** Round-trip reports use schema version 2 and omit
+  `fenced_naked` and its `FencedNaked` type. Refresh dispatch clients against
+  the new `DISPATCH_SCHEMA_SHA256`. `--allow-naked` selects the assembly branch.
+- **Breaking:** `SequenceMatcherWithPins.get_opcodes()` returns ranges only.
+  Slice the original sequences for the lines. `SequenceMatcherWithPins.ratio`
+  is gone. Use `AlignedMatcher` for alignment after removal of `WindowHashes`,
+  `earliest_window`, and `earliest_window_scalar`.
+- **Breaking:** Python callers of `verify.cli.main`, `run_batch`, and
+  `scope_entries` use `skip_libraries=` in place of `nolib=`. Verify's
+  `EFFECTIVE_MATCH_NOTE` drops the Reccmp comparison.
+- **Breaking:** Use `rebrew binary forms` in place of `form_report`,
+  `obj_section_symbols` in place of `obj_data_symbols`, and `load_verify_cache`
+  in place of `verify_cache_matches_cfg`. Use `find_all_stubs` and
+  `find_all_matching` instead of `parse_stub_info` and `parse_matching_all`.
+- **Breaking:** Removed `require_staged_source_move`, `documents_named`,
+  `validate_backend_settings`, `block_metadata`, and `normalize_body`.
+  Use coordinated source transactions, `named_documents_token`, `backend_routes`,
+  and the source merge commands for those workflows.
+- **Breaking:** `load_config` supersedes the unused `AddressCommentsStruct`,
+  `CacheSectionStruct`, `CompilerSectionStruct`, `LinkSectionStruct`,
+  `LintSectionStruct`, `LlmSectionStruct`, `ProjectDocumentStruct`,
+  `ProjectSectionStruct`, and `TargetSectionStruct` types. Import
+  `DEFAULT_CONTENT_WINDOW` from `rebrew.config`. Use `address_comments_for_file`
+  in place of `cached_address_comment_layout`.
+- **Breaking:** Removed the unused `TARGET_IMPORT_NAME` constant. The NE
+  relocation kind for named imports is still `2`.
+
+### Changed
+
+- **Breaking:** Dashboard `APP_JS` drops unused exception bindings. Fetch the
+  content-hashed asset URL from the shell when bundling the client.
+
 ## [6.109.0] - 2026-12-06
 
 ### Changed

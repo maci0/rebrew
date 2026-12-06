@@ -2722,12 +2722,12 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12157), ("gzip", None)],
+        [("zstd", 12114), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
     ) -> None:
-        """The module docstring and ``docs/PERFORMANCE.md`` quote these totals.
+        """Check the current entry sizes in ``docs/PERFORMANCE.md``.
 
         The packaged zstd checkpoint is exact. Gzip uses the host's zlib,
         whose compressed size can change without any asset edits; its portable
@@ -2760,8 +2760,7 @@ class TestEncodingNegotiation:
         assert wire == expected_body, (
             f"entry assets now {wire} B {accept}, not the documented {expected_body} B; "
             f"slack against the {_ENTRY_WIRE_BUDGET_BYTES} B budget is "
-            f"{_ENTRY_WIRE_BUDGET_BYTES - wire} B. Update the dashboard module docstring "
-            "and docs/PERFORMANCE.md to match."
+            f"{_ENTRY_WIRE_BUDGET_BYTES - wire} B. Update docs/PERFORMANCE.md to match."
         )
 
     def test_entry_assets_carry_no_vendor_or_superseded_css(self) -> None:

@@ -2106,29 +2106,18 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
 
     written: list[FileChange] = []
     current: Path | None = None
-    moved = False
     try:
         for change in plan.files:
             current = change.path
             atomic_write_text(change.path, change.new_text, encoding=change.encoding)
             written.append(change)
-        if plan.move is not None:
-            current = plan.move[0]
-            plan.move[0].rename(plan.move[1])
-            moved = True
         current = Path(metadata_dir) / SOURCE_PROVENANCE_FILENAME
         rename_source_provenance(
             metadata_dir,
             provenance_edits,
             symbol_rename=symbol_rename,
-            move=plan.move,
         )
     except (OSError, UnicodeEncodeError, ValueError) as exc:
-        if moved and plan.move is not None:
-            try:
-                plan.move[1].rename(plan.move[0])
-            except OSError:
-                logger.exception("could not restore %s after a failed rename", plan.move[0])
         for change in reversed(written):
             try:
                 atomic_write_text(change.path, change.old_text, encoding=change.encoding)

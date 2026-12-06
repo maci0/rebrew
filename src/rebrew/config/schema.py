@@ -1,4 +1,4 @@
-"""TOML section schemas (msgspec.Struct) and field validation helpers."""
+"""TOML field parsing and validation."""
 
 from __future__ import annotations
 
@@ -12,10 +12,7 @@ lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Mapping
 
-lazy import msgspec
-
 from rebrew.config.constants import (
-    DEFAULT_CONTENT_WINDOW,
     FUNCTION_STRUCTURE_JSON,
     config_warn,
 )
@@ -29,129 +26,6 @@ lazy from rebrew.utils import (
     try_parse_int,
 )
 lazy from rebrew.workspace.config import config_path
-
-
-class AddressCommentsStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``address_comments`` tables."""
-
-    style: str = "c89"
-    regex: str = ""
-    template: str = ""
-
-
-class LintSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[project.lint]``."""
-
-    naming_convention: str = "none"
-    brace_style: str = "none"
-    indent_style: str = "none"
-    max_line_length: int = 200
-
-
-class LinkSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[link]``."""
-
-    file_align: int | None = None
-    stack_reserve: int | None = None
-    stack_commit: int | None = None
-    tsaware: bool | None = None
-    linker_version: str | None = None
-    os_version: str | None = None
-    subsystem_version: str | None = None
-    timestamp: int | None = None
-
-
-class LlmSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[llm]``."""
-
-    endpoint: str = ""
-    api_key: str = ""
-    model: str = ""
-    max_requests: int | str = ""
-    max_tokens: int | str = ""
-    timeout: int | str = ""
-
-
-class CacheSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[cache]``."""
-
-    backend: str = ""
-    size_limit_mib: int = 0
-
-
-class CompilerSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[compiler]`` and ``[targets.<name>.compiler]``."""
-
-    command: str = "wine CL.EXE"
-    runner: str = ""
-    execution_backend: str = ""
-    includes: str = ""
-    libs: str = ""
-    cflags: str = ""
-    profile: str = "msvc-6.0"
-    base_cflags: str = "/nologo /c /MT"
-    timeout: int = 60
-    recompile_url: str = ""
-    recompile_emit_assembly: bool = False
-    recompile_retries: int = 2
-    recompile_concurrency: int = 2
-    cflags_presets: dict[str, str] = msgspec.field(default_factory=dict)
-
-
-class ProjectSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[project]``."""
-
-    name: str = ""
-    jobs: int = 4
-    output_dir: str = "output"
-    default_target: str = ""
-    shared_dir: str = "src/shared"
-    lint: dict[str, Any] = msgspec.field(default_factory=dict)
-    address_comments: dict[str, Any] = msgspec.field(default_factory=dict)
-
-
-class TargetSectionStruct(msgspec.Struct, kw_only=True):
-    """Schema for ``[targets.<name>]``."""
-
-    binary: str = ""
-    arch: str = "x86_32"
-    format: str = "pe"
-    module: str = ""
-    reversed_dir: str = ""
-    bin_dir: str = ""
-    source_ext: str = ".c"
-    ghidra_program_path: str = ""
-    ghidra_backend: str = ""
-    binsync_state_dir: str = ""
-    binsync_user: str = ""
-    inventory_file: str = ""
-    raw_link: str = ""
-    check_known_bindings: bool = False
-    content_window: int = DEFAULT_CONTENT_WINDOW
-    defines: list[str] = msgspec.field(default_factory=list)
-    r2_bogus_vas: list[Any] = msgspec.field(default_factory=list)
-    iat_thunks: list[Any] = msgspec.field(default_factory=list)
-    dll_exports: dict[str, str] = msgspec.field(default_factory=dict)
-    ignored_symbols: list[str] = msgspec.field(default_factory=list)
-    library_modules: list[str] = msgspec.field(default_factory=list)
-    external_libs: dict[str, str] = msgspec.field(default_factory=dict)
-    external_ranges: list[str] = msgspec.field(default_factory=list)
-    crt_sources: dict[str, str] = msgspec.field(default_factory=dict)
-    origins: list[str] = msgspec.field(default_factory=list)
-    compiler: dict[str, Any] = msgspec.field(default_factory=dict)
-    address_comments: dict[str, Any] = msgspec.field(default_factory=dict)
-
-
-class ProjectDocumentStruct(msgspec.Struct, kw_only=True):
-    """Top-level ``rebrew-project.toml`` document structure."""
-
-    project: dict[str, Any] = msgspec.field(default_factory=dict)
-    targets: dict[str, dict[str, Any]] = msgspec.field(default_factory=dict)
-    compiler: dict[str, Any] = msgspec.field(default_factory=dict)
-    link: dict[str, Any] = msgspec.field(default_factory=dict)
-    llm: dict[str, Any] = msgspec.field(default_factory=dict)
-    cache: dict[str, Any] = msgspec.field(default_factory=dict)
-    metadata: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
 def read_toml_doc(path: Path) -> dict[str, Any]:

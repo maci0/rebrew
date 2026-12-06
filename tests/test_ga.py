@@ -13,13 +13,11 @@ from source_util import write_source, write_store_fixture
 from rebrew.matching.batch import (
     find_all_matching,
     find_all_stubs,
-    parse_matching_all,
-    parse_stub_info,
     update_cflags_annotation,
 )
 
 # -------------------------------------------------------------------------
-# parse_stub_info
+# Stub discovery
 # -------------------------------------------------------------------------
 
 
@@ -53,37 +51,37 @@ class TestParseStubInfo:
 
     def test_parses_stub(self, tmp_path: Path) -> None:
         f = self._make_stub_file(tmp_path)
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert len(result) == 1
         assert result[0].va == "0x10001000"
         assert result[0].symbol == "_my_func"
 
     def test_skips_non_stub(self, tmp_path: Path) -> None:
         f = self._make_stub_file(tmp_path, status="EXACT")
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert result == []
 
     def test_skips_skip_status(self, tmp_path: Path) -> None:
         f = self._make_stub_file(tmp_path, status="SKIP")
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert result == []
 
     def test_skips_ignored_symbols(self, tmp_path: Path) -> None:
         f = self._make_stub_file(tmp_path, symbol="_asm_func")
-        result = parse_stub_info(f, ignored={"_asm_func"})
+        result = find_all_stubs(f.parent, ignored={"_asm_func"})
         assert result == []
 
     def test_skips_tiny_functions(self, tmp_path: Path) -> None:
         f = self._make_stub_file(tmp_path, size=2)
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert result == []
 
     def test_min_size_reaches_small_functions(self, tmp_path: Path) -> None:
         """An explicit --min-size below the default floor must reach a genuine
         5-9 byte function (the floor used to be hardcoded at 10)."""
         f = self._make_stub_file(tmp_path, size=6)
-        assert parse_stub_info(f) == []  # default floor still applies
-        result = parse_stub_info(f, min_size=6)
+        assert find_all_stubs(f.parent) == []  # default floor still applies
+        result = find_all_stubs(f.parent, min_size=6)
         assert len(result) == 1
         assert result[0].size == 6
 
@@ -95,14 +93,14 @@ class TestParseStubInfo:
         write_store_fixture(
             meta, meta.read_text(encoding="utf-8") + 'toolchain = "msvc-5.0"\n', encoding="utf-8"
         )
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert len(result) == 1
         assert result[0].toolchain == "msvc-5.0"
 
     def test_no_annotations(self, tmp_path: Path) -> None:
         f = tmp_path / "bad.c"
         f.write_text("int main() { return 0; }\n", encoding="utf-8")
-        result = parse_stub_info(f)
+        result = find_all_stubs(f.parent)
         assert result == []
 
 
@@ -198,7 +196,7 @@ class TestFindAllStubs:
 
 
 # -------------------------------------------------------------------------
-# parse_matching_all (batch flag sweep discovery)
+# Batch flag-sweep discovery
 # -------------------------------------------------------------------------
 
 
@@ -238,40 +236,40 @@ class TestParseMatchingAll:
 
     def test_accepts_matching_without_blocker(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncA", 0x10001000, "NEAR_MATCHING")
-        result = parse_matching_all(tmp_path / "FuncA.c")
+        result = find_all_matching(tmp_path)
         assert len(result) == 1
         assert result[0].va == "0x10001000"
         assert result[0].delta == 9999
 
     def test_accepts_matching_with_blocker(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncB", 0x10002000, "NEAR_MATCHING", "3B diff")
-        result = parse_matching_all(tmp_path / "FuncB.c")
+        result = find_all_matching(tmp_path)
         assert len(result) == 1
         assert result[0].delta == 3
 
     def test_rejects_stub(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncC", 0x10003000, "STUB")
-        result = parse_matching_all(tmp_path / "FuncC.c")
+        result = find_all_matching(tmp_path)
         assert result == []
 
     def test_rejects_exact(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncD", 0x10004000, "EXACT")
-        result = parse_matching_all(tmp_path / "FuncD.c")
+        result = find_all_matching(tmp_path)
         assert result == []
 
     def test_rejects_skip(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncE", 0x10005000, "NEAR_MATCHING", skip=True)
-        result = parse_matching_all(tmp_path / "FuncE.c")
+        result = find_all_matching(tmp_path)
         assert result == []
 
     def test_rejects_ignored(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncF", 0x10006000, "NEAR_MATCHING")
-        result = parse_matching_all(tmp_path / "FuncF.c", ignored={"_FuncF"})
+        result = find_all_matching(tmp_path, ignored={"_FuncF"})
         assert result == []
 
     def test_preserves_cflags(self, tmp_path: Path) -> None:
         self._make_c(tmp_path, "FuncG", 0x10007000, "NEAR_MATCHING", cflags="/O1 /Gz")
-        result = parse_matching_all(tmp_path / "FuncG.c")
+        result = find_all_matching(tmp_path)
         assert len(result) == 1
         assert result[0].cflags == "/O1 /Gz"
 
@@ -471,15 +469,6 @@ class TestStubMetadataDir:
             ignored_symbols=[],
         )
         return reversed_dir, f, cfg
-
-    def test_parse_with_explicit_metadata_dir(self, tmp_path: Path) -> None:
-        _, f, cfg = self._make(tmp_path)
-        # Legacy default (filepath.parent) misses the size -> no stub.
-        assert parse_stub_info(f) == []
-        # Correct metadata dir finds it.
-        stubs = parse_stub_info(f, metadata_dir=cfg.metadata_dir)
-        assert len(stubs) == 1
-        assert stubs[0].size == 64
 
     def test_find_all_stubs_uses_cfg_metadata_dir(self, tmp_path: Path) -> None:
         reversed_dir, _, cfg = self._make(tmp_path)

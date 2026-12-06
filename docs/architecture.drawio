@@ -25,9 +25,6 @@
         <mxCell id="binsync" value="BinSync state-directory interoperability" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
           <mxGeometry x="700" y="220" width="320" height="60" as="geometry" />
         </mxCell>
-        <mxCell id="reccmp" value="reccmp comparison workflow" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1">
-          <mxGeometry x="700" y="340" width="320" height="60" as="geometry" />
-        </mxCell>
         <mxCell id="edge-0" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;" edge="1" parent="1" source="res" target="rebrew">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
@@ -41,9 +38,6 @@
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="edge-4" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=block;endArrow=block;" edge="1" parent="1" source="rebrew" target="binsync">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="edge-5" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.8;entryX=0;entryY=0.5;endArrow=block;" edge="1" parent="1" source="rebrew" target="reccmp">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>
@@ -704,7 +698,7 @@
         <mxCell id="l2" value="&lt;b&gt;link helpers&lt;/b&gt;&lt;br&gt;build link-stubs  BSS TU&lt;br&gt;build symbol-stubs  unresolved symbols&lt;br&gt;&amp;lt;t&amp;gt;.def  export ordinals&lt;br&gt;build sweep-link-flags  LINK.EXE flags" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="580" y="548" width="240" height="104" as="geometry"/>
         </mxCell>
-        <mxCell id="l3" value="&lt;b&gt;rebrew build round-trip&lt;/b&gt;&lt;br&gt;splice matched funcs into PE&lt;br&gt;--fix-headers uses [link]&lt;br&gt;naked-fenced sources for reccmp" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="l3" value="&lt;b&gt;rebrew build round-trip&lt;/b&gt;&lt;br&gt;splice matched funcs into PE&lt;br&gt;--fix-headers uses [link]&lt;br&gt;--allow-naked enables fenced assembly" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="850" y="548" width="250" height="104" as="geometry"/>
         </mxCell>
         <mxCell id="l4" value="&lt;b&gt;rebrew build postlink&lt;/b&gt;&lt;br&gt;built.dll vs layout/ (or ref)&lt;br&gt;--fix imports | data | pe-metadata | all&lt;br&gt;order: imports → data → pe-metadata" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">

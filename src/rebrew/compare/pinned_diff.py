@@ -16,7 +16,7 @@ a structural difference in one block from shifting the alignment of later blocks
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 lazy import difflib
 lazy import itertools
 lazy from collections.abc import Iterable, Sequence
@@ -24,19 +24,13 @@ lazy from collections.abc import Iterable, Sequence
 
 @dataclass
 class DiffOpcode:
-    """Same shape as ``difflib`` opcodes, plus per-side line lists.
-
-    ``tag`` is one of ``replace`` / ``delete`` / ``insert`` / ``equal``;
-    ``a`` / ``b`` carry the actual lines so callers need not re-slice.
-    """
+    """A difflib opcode with index ranges into both inputs."""
 
     tag: str
     a_start: int
     a_end: int
     b_start: int
     b_end: int
-    a: list[str] = field(default_factory=list)
-    b: list[str] = field(default_factory=list)
 
 
 class SequenceMatcherWithPins:
@@ -45,8 +39,7 @@ class SequenceMatcherWithPins:
     Pins must be monotonically non-decreasing on both sides and index into
     ``a`` and ``b``.  Invalid pins (out of range) are silently dropped, as
     in reccmp.  Each consecutive pin pair bounds an island that is diffed
-    with a plain ``difflib.SequenceMatcher``; the weighted match ratio sums
-    the islands' ratios weighted by island size.
+    with a plain ``difflib.SequenceMatcher``.
     """
 
     def __init__(
@@ -66,16 +59,11 @@ class SequenceMatcherWithPins:
         pins = list(itertools.chain([(0, 0)], valid_pins, [(len(self.a), len(self.b))]))
 
         self._opcodes: list[DiffOpcode] = []
-        total_lines = 0
-        weighted_ratio = 0.0
-
         for (a0, b0), (a1, b1) in itertools.pairwise(pins):
             if a0 > a1 or b0 > b1:
                 raise ValueError(f"Pins are not monotonous: {pinned_lines}")
             a_block = self.a[a0:a1]
             b_block = self.b[b0:b1]
-            block_lines = len(a_block) + len(b_block)
-
             diff = difflib.SequenceMatcher(None, a_block, b_block, autojunk=False)
             for tag, ia0, ia1, ib0, ib1 in diff.get_opcodes():
                 self._opcodes.append(
@@ -85,19 +73,9 @@ class SequenceMatcherWithPins:
                         a0 + ia1,
                         b0 + ib0,
                         b0 + ib1,
-                        a_block[ia0:ia1],
-                        b_block[ib0:ib1],
                     )
                 )
-            total_lines += block_lines
-            weighted_ratio += diff.ratio() * block_lines
-
-        self._ratio = weighted_ratio / total_lines if total_lines else 1.0
 
     def get_opcodes(self) -> list[DiffOpcode]:
         """The pin-partitioned opcodes (difflib-compatible shape)."""
         return self._opcodes
-
-    def ratio(self) -> float:
-        """Size-weighted mean of the per-island match ratios."""
-        return self._ratio

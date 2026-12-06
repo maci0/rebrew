@@ -304,8 +304,7 @@ def test_migrated_library_sources_keep_target_scope(tmp_path: Path, metadata_in_
         }
 
 
-@pytest.mark.parametrize("purpose_module", [None, "SERVER", "CLIENT"])
-def test_shared_helper_outside_metadata_root(tmp_path: Path, purpose_module: str | None) -> None:
+def test_shared_helper_outside_metadata_root(tmp_path: Path) -> None:
     """Unbound shared helpers need not be descendants of the metadata directory."""
     from rebrew.metadata.functions import record_function_identity
 

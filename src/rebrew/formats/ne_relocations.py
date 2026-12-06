@@ -43,7 +43,6 @@ SOURCE_OFFSET = 5
 #: What it resolves to (the low two bits of a record's flags).
 TARGET_INTERNAL = 0
 TARGET_IMPORT_ORDINAL = 1
-TARGET_IMPORT_NAME = 2
 TARGET_OS_FIXUP = 3
 TARGET_MASK = 3
 ADDITIVE_FLAG = 4
@@ -202,6 +201,7 @@ class _Builder:
         if fixup.flags & TARGET_MASK == TARGET_IMPORT_ORDINAL:
             what = str(fixup.target2)
         else:
+            # Kind 2 indexes the imported-name table.
             at = self.imported_names + fixup.target2
             length = self.data[at] if at < len(self.data) else 0
             what = self.data[at + 1 : at + 1 + length].decode("latin-1")

@@ -1,9 +1,6 @@
 # Reccmp Adaptations
 
-Rebrew reimplements reccmp's toolset natively (see [ECOSYSTEM.md](ECOSYSTEM.md)).
-Four source adaptations fill gaps without a reccmp dependency: three modules and
-the jump-swap check in `near_analysis`. Each carries its attribution
-(MIT License, © reccmp contributors).
+Rebrew includes four adaptations from reccmp (MIT License, © reccmp contributors).
 
 | Module | Adapted from | What it adds |
 |---|---|---|
@@ -25,13 +22,12 @@ mismatch cannot scramble the alignment of surrounding known-good spans.
 from rebrew.compare.pinned_diff import SequenceMatcherWithPins
 
 m = SequenceMatcherWithPins(target_mnemonics, compiled_mnemonics, pinned_lines=[(4, 4), (12, 11)])
-for op in m.get_opcodes():  # DiffOpcode(tag, a_start, a_end, b_start, b_end, a, b)
+for op in m.get_opcodes():  # DiffOpcode(tag, a_start, a_end, b_start, b_end)
     ...
 ```
 
 - Invalid (out-of-range) pins are dropped; non-monotonic pins raise
   `ValueError`.
-- `ratio()` is the size-weighted mean of the island ratios.
 - There is no difflib-style opcode-grouping helper here: renderers trim long
   `equal` runs to *n* lines of context themselves.
 

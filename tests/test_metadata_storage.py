@@ -355,7 +355,7 @@ class TestReadingSession:
         _project(tmp_path, "sqlite")
         store = metadata_store(tmp_path / LIBRARY_METADATA_FILE)
         assert isinstance(store, SqliteStore)
-        assert store.documents_named(LIBRARY_METADATA_FILE) is None
+        assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) is None
         store.write({"cflags": "/O1"}, "test")
         scans: list[str] = []
         open_reader = SqliteStore._open_reader
@@ -403,7 +403,6 @@ class TestReadingSession:
             assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) == uncommitted
             store.remove()
             assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) is None
-            assert store.documents_named(LIBRARY_METADATA_FILE) == ()
 
     def test_named_document_token_sees_wal_commits_without_a_database_stat_change(
         self, tmp_path: Path

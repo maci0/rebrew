@@ -6,11 +6,10 @@ instruction-selection deltas. Verify and near analysis share this predicate.
 
 from __future__ import annotations
 
-#: Shared explanation appended to verify messages and diagnose-near suggestions.
+#: Explanation appended to verify messages.
 EFFECTIVE_MATCH_NOTE = (
-    "effective match: differs only in register allocation — not "
-    "byte-identical; reccmp counts this as 100% (run 'rebrew prove' for "
-    "PROVEN, or register-nudging C tweaks for byte-identity)"
+    "effective match modulo register allocation. Byte differences remain. "
+    "Run 'rebrew prove' for PROVEN or adjust register allocation in C to match the bytes."
 )
 
 

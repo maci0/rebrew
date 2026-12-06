@@ -82,7 +82,7 @@ def _store(draw: st.DrawFn) -> dict[tuple[str, int], dict[str, Any]]:
     }
 
 
-def _load(path: Path, tmp_root: Path, name: str) -> dict[tuple[str, int], dict[str, Any]]:
+def _load(path: Path, name: str) -> dict[tuple[str, int], dict[str, Any]]:
     cache: MetadataDocCache = {}
     return load_metadata_doc(path, cache, name, deepcopy=False)
 
@@ -161,7 +161,7 @@ class TestDocumentReader:
             else:
                 path.write_bytes(text.encode("utf-8", "surrogatepass"))
             try:
-                loaded = _load(path, tmp_path, "metadata")
+                loaded = _load(path, "metadata")
             except ValueError, UnicodeError:
                 return
             for module, va in loaded:
@@ -186,7 +186,7 @@ class TestDocumentReader:
             write_store_fixture(
                 path, tomlkit.dumps(build_metadata_doc(safe, _CANONICAL_ORDER, version=version))
             )
-            loaded = _load(path, tmp_path, "metadata")
+            loaded = _load(path, "metadata")
             assert set(loaded) == set(store)
             for key, entry in loaded.items():
                 assert entry == safe[key]
@@ -205,13 +205,13 @@ class TestDocumentReader:
         text = tomlkit.dumps(build_metadata_doc(store, _CANONICAL_ORDER, version=version))
         assert "\x1b" not in text
         write_store_fixture(path, text)
-        assert _load(path, tmp_path, "metadata") == store
+        assert _load(path, "metadata") == store
 
     def test_raw_control_character_key_fails_loudly(self, tmp_path: Path) -> None:
         path = tmp_path / "rebrew-functions.toml"
         write_store_fixture(path, '["SRV\x1b.0x24000"]\nSTATUS = "EXACT"\n')
         with pytest.raises(ValueError):
-            _load(path, tmp_path, "metadata")
+            _load(path, "metadata")
 
     def test_key_index_matches_the_linear_scan(self) -> None:
         @given(modules=st.lists(_named_modules, min_size=1, max_size=4), va=_vas)

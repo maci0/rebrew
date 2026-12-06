@@ -1,11 +1,7 @@
 """stack_analysis.py — compare the stack frame of a compiled function against the target.
 
-reccmp ``stackcmp`` adapted to rebrew's architecture.  reccmp reads
-local-variable records from the recomp PDB (cvdump, VC7+ PDBs); rebrew
-compiles per-function objects and has no recomp PDB in its pipeline, so the
-frame is derived from **disassembly on both sides** — the target bytes and
-the compiled ``.obj``, for x86 16/32/64-bit code including MSVC 6.0
-(whose classic PDBs ``llvm-pdbutil`` cannot read anyway).
+Derive both frames from disassembly of the target bytes and compiled object.
+This supports x86 16-, 32-, and 64-bit code, including MSVC 6.0 without its PDB.
 
 Compared:
 

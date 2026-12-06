@@ -1077,13 +1077,13 @@ def test_converge_layout_missing_output_names_target(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_obj_data_symbols_raises_on_bad_object(tmp_path: Path) -> None:
-    from rebrew.data.layout import obj_data_symbols
+def test_obj_section_symbols_raises_on_bad_object(tmp_path: Path) -> None:
+    from rebrew.data.layout import obj_section_symbols
 
     bad = tmp_path / "bad.obj"
     bad.write_text("this is not an object file\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="failed to parse"):
-        obj_data_symbols(bad)
+        obj_section_symbols(bad, ".data", ".bss")
 
 
 def test_audit_layout_records_objdump_error(tmp_path: Path) -> None:
@@ -1633,18 +1633,6 @@ class TestObjSectionSymbols:
         assert buckets[".data"] == {"g_data"}
         assert buckets[".bss"] == {"g_bss"}
         assert buckets[".rdata"] == {"g_const"}
-
-    def test_legacy_wrapper_unchanged(self, tmp_path: Path) -> None:
-        from rebrew.data.layout import obj_data_symbols
-
-        obj = tmp_path / "f.obj"
-        obj.write_bytes(
-            _make_multi_section_coff(
-                [(".data", 0x10, False), (".bss", 0x04, True)],
-                [("_g_data", 1, 0)],
-            )
-        )
-        assert obj_data_symbols(obj) == (0x10, 0x04, {"g_data"}, set())
 
     def test_decorated_data_symbols_stay_distinct(self, tmp_path: Path) -> None:
         """``lstrip("_")`` stored ``__g_foo`` and ``_g_foo`` as ``g_foo``.
