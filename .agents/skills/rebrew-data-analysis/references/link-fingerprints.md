@@ -5,10 +5,9 @@ in the import address table, the hint/name table, `.reloc` size, or the order of
 library-member `.bss`/`.data`.
 
 A game or engine is often built from source files shared between several
-binaries (client and server, editor and runtime). VC6 `/O2` implies `/Gy`, so
-`/OPT:REF` discards every function the target never calls. Discarded code is
-gone from `.text`, but LINK made several decisions before it discarded it, and
-those decisions stay in the output:
+binaries (client and server, editor and runtime). VC6 `/O2` implies `/Gy`.
+In the measured link, `/OPT:REF` discarded unreferenced function COMDATs.
+Decisions LINK made before discarding the code still affect the output:
 
 | Effect of a discarded function | Where it shows |
 |---|---|
@@ -50,8 +49,9 @@ this repository.
   are missing.
 - **The Rich header counts inputs.** Each `@comp.id` record counts linked
   objects per tool and build: game objects (C compiler), library C members,
-  weak-alias objects, import members. Comparing the reference's counts with the
-  build's gives the exact number of missing objects, members, and imports.
+  weak-alias objects, import members. For comparable builds using the measured
+  toolchain, the counts show the net input difference by category. The
+  difference counts missing inputs exactly when the rebuild adds none in that category.
 - **Inverting the IAT.** Because the sort compares only the DLL name, the slot
   permutation depends only on the DLL-key sequence of the array, not on which
   entries are dropped. Model the array as blocks (each DLL's live imports in
@@ -109,7 +109,7 @@ this repository.
    missing or extra sites, all functions sit at their reference VAs, and the
    remaining differences are IAT slots, hint/name order, or `.reloc` size.
 2. Compare the Rich header records of the reference and the build to count the
-   missing inputs.
+   net input differences by tool and build.
 3. Compare hint/name order per DLL with the reference to see which imports load
    early or late; a misplaced one names the archive member that should have
    loaded at that point (`rebrew library inspect <lib> --refs __imp__<Name>@<N>`).

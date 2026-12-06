@@ -53,8 +53,8 @@ prover that promotes NEAR_MATCHING → PROVEN.
 
 - The GA is not an LLM; mutations are deterministic AST/text transforms
   drawn from the `matcher/mutator.py` library.
-- The flag sweep is bounded to flag presets defined in `rebrew.flag_data`;
-  it does not invent flags (non-MSVC axes exist: watcom opt/codegen/pack).
+- The flag sweep uses registered flag presets. Non-MSVC presets cover
+  Watcom (optimization, codegen, packing), Borland and GCC-style profiles.
 - `rebrew prove` runs only on an already-admitted lane: NEAR_MATCHING or
   SIZE_MISMATCH (from the metadata STATUS, or from a cached verify verdict when
   the metadata lags), a blocker-documented STUB, or a `GA_CEILING`-documented
@@ -73,10 +73,8 @@ prover that promotes NEAR_MATCHING → PROVEN.
   from source + config.
 - `--compare-obj` / `--no-compare-obj` toggles between fast object
   comparison and full link.
-- `--seed-file PATH` injects additional seed sources (mutations from
-  already-solved functions); ignored when `--no-seeds` is also passed.
-- `--no-seeds` disables cross-function seeding and takes precedence over
-  `--seed-file`.
+- `--seed-file PATH` injects seed sources from already-solved functions.
+  `--no-seeds` disables cross-function seeding and takes precedence.
 - Writes `output/ga_runs/` (default) with the best candidate (`best.c`) and
   per-symbol resume checkpoints (`checkpoints/<symbol>.json`).
 - On a win, appends the cflags solution and the run/score record to
@@ -98,8 +96,9 @@ prover that promotes NEAR_MATCHING → PROVEN.
 - `--improve` runs on every NEAR_MATCHING function (no delta threshold).
 - `--near-miss` runs only on NEAR_MATCHING with delta ≤ `--threshold`
   (default 10 bytes).
-- `--algorithm flags` runs the flag sweep instead of GA on NEAR_MATCHING set;
-  `--fix-cflags` writes wins back to `rebrew-functions.toml`.
+- `--algorithm flags` sweeps all eligible NEAR_MATCHING functions. It
+  ignores `--near-miss` and `--threshold`.
+  `--fix-cflags` writes validated wins to `rebrew-functions.toml`.
 - `--jobs JOBS` parallelism, `--dry-run` previews changes without running.
 
 ### `rebrew prove`
@@ -110,14 +109,16 @@ prover that promotes NEAR_MATCHING → PROVEN.
   `GA_CEILING`-documented function (the register- or encoding-only set the GA
   gave up on). When the metadata STATUS differs, a cached verify verdict of
   NEAR_MATCHING/SIZE_MISMATCH is overlaid, so a lagging STATUS is not refused.
-  RELOC/EXACT already match byte-for-byte; promoting those to PROVEN is
-  rejected.
+  EXACT and RELOC are already byte-match verdicts and are ineligible
+  for promotion to PROVEN.
 - Extracts target bytes from the DLL and compiles the C source.
-- Refuses promotion when post-compile bytes already match (that is RELOC).
-- Loads both blobs into angr; uses claripy/Z3 to compare the selected return
-  registers and explicitly watched memory across all modeled return paths.
-  Integer returns compare AL, AX, EAX or EDX:EAX according to width. Void functions skip return registers and require at
-  least one watched VA; each watched address compares four bytes. See the
+- An already-matching object can record `EXACT` or `RELOC` before proof.
+- Symbolic proof requires x86-32. Rebrew loads both blobs into angr and
+  uses claripy/Z3 to compare the selected return registers and explicitly
+  watched memory across all modeled return paths. Integer returns compare
+  AL, AX, EAX or EDX:EAX according to width. Void functions skip return
+  registers and require at least one watched VA. Each watched address
+  compares four bytes. See the
   [proof contract](../CLI.md#rebrew-prove).
 - `--timeout N` (default 60 s) and `--loop-bound N` (default 10) govern
   the search.
@@ -137,9 +138,8 @@ prover that promotes NEAR_MATCHING → PROVEN.
 ### Story 1: Closing a 4-byte near-miss
 
 1. `rebrew test foo.c` says NEAR_MATCHING delta=4.
-2. `rebrew diff foo.c --mismatches-only --register-aware` reports two `**`
-   lines, classified as
-   "register allocation".
+2. `rebrew diff foo.c --register-aware` reports two `RR` lines with
+   register encoding differences.
 3. `rebrew match flags foo.c --tier targeted` cycles register
    allocation flags and reports `/O1 /Gd` produces EXACT.
 4. `rebrew cfg module set-cflags GAME "/O1 /Gd" --target main` (or a per-function CFLAGS
@@ -196,7 +196,8 @@ structured results.
 rebrew match run src/main/function.c --generations 200 --pop-size 96 --seed 42
 rebrew match flags src/main/function.c --tier targeted
 rebrew match toolchains src/main/function.c --toolchains msvc-6.0,msvc-6.0-sp6 --flags
-rebrew match batch --algorithm flags --near-miss --threshold 10 --dry-run --json
+rebrew match batch --algorithm flags --dry-run --json
+rebrew match batch --algorithm ga --near-miss --threshold 10 --dry-run --json
 rebrew match history --json
 rebrew prove src/main/function.c --timeout 60 --json
 ```
@@ -208,12 +209,12 @@ subsequent byte comparison determines byte-match status independently.
 
 - Flag sweep `--tier targeted` resolves >50% of small (≤10 B) deltas on a
   representative MSVC6 project.
-- GA `-g 200 -p 96` produces a EXACT/RELOC match on >25% of STUB
+- GA `-g 200 -p 96` produces an EXACT/RELOC match on >25% of STUB
   functions with a non-trivial seed in under 30 minutes wall-clock per
   function on a 16-core box.
-- `rebrew prove --all` clears the NEAR_MATCHING backlog of any function
-  whose only remaining diff is register allocation (within timeout
-  budget).
+- `rebrew prove --all` records semantic evidence for eligible functions
+  whose only remaining difference is register allocation, within the proof
+  model and timeout budget.
 - Cross-function solution seeding (`--seed-file`) reduces median
   generations-to-match for similar functions versus a cold GA run.
 

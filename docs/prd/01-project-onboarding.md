@@ -18,10 +18,7 @@ users repeatedly fail during their first hour because:
 - They start with no `rebrew-project.toml` and have to author one by hand.
 - They have multiple binaries (DLL + EXE) and the relationship between "target",
   "binary", and "module" is unclear.
-- The period-correct toolchain is a docker image: every Windows/DOS compiler
-  executes image-backed (Docker by default; Podman or experimental unshare via
-  `compiler.execution_backend`, ADR-032; wine runs inside the image; there is
-  no host wine/wibo fallback), and a missing image, a profile that contradicts
+- A missing compiler image, a profile that contradicts
   the detected compiler family, or wrong flags surface deep inside a compile
   far from the cause.
 - TOML edits get clobbered (formatting, comments, indentation) when scripted.
@@ -53,14 +50,14 @@ commands that round-trip TOML.
 - Doctor command that validates:
   - The configuration file parses.
   - The target binary exists, loads, and has a known format/arch.
-  - The compiler is ready: the profile's image is built (execution is
-    image-backed for every shipped profile per ADR-008, ADR-016 and ADR-032;
-    Docker is the default backend, Podman/unshare are opt-in; native
-    binaries run only for image-less plugin toolchains).
+  - The configured backend can use the profile's image. Docker is the
+    default. See [compile backends](../TOOLCHAIN.md#compile-backends) for
+    opt-in backends and image-less plugin toolchains.
   - Include and lib paths exist (docker-backed profiles get them from the image).
   - The function list (`function_structure.json` / Ghidra JSON) is parseable.
-    FUNCTION/STUB annotation staleness is not checked here; `rebrew lint` rule
-    W028 owns it.
+    Doctor also warns when a source address anchor disagrees with its
+    metadata record. Lint W028 checks whether a FUNCTION/STUB binding's
+    address still identifies a function start in the inventory.
   - `reversed_dir` exists, plus metadata TOMLs, FLIRT signatures, and Ghidra
     sync setup.
 - A scriptable `rebrew cfg` subcommand suite that reads and writes TOML safely
@@ -114,6 +111,9 @@ commands that round-trip TOML.
   scripts into `completions/`; `--link-tools-from PATH` symlinks the profile's
   vendored tree from a master toolchain directory.
 - `--json` emits a structured result of what was created.
+- `--refresh-agents` updates generated project guidance.
+  `--refresh-agents --check` reports drift and `--refresh-agents --dry-run`
+  previews the refresh.
 
 ### `rebrew intake`
 
@@ -132,22 +132,20 @@ commands that round-trip TOML.
 - For the chosen target (`--target`, defaulting to the project default target)
   runs a checklist: config validity, target binary existence + loadability +
   known arch/format, toolchain alignment (detected family vs profile), CRT
-  linkage + optimization fingerprint (MSVC), docker image presence for
-  shipped profiles (the image IS the compiler), runner, include/lib paths,
+  linkage + optimization fingerprint (MSVC), image availability in the
+  selected runtime (a missing image warns), runner, include/lib paths,
   function list presence, source files, bin dir, metadata TOMLs, FLIRT
-  signatures, Ghidra sync setup, and optional prove tools. Per-function checks
-  (markers, VAs, metadata fields, cflags redundancy, stale annotations as
-  lint rule W028) are `rebrew lint`, not doctor.
+  signatures, Ghidra sync setup, and optional prove tools. Function-binding
+  disagreements are reported separately from lint diagnostics such as W028.
 - Exits non-zero on any failure (CI gate).
 - `--json` mode emits the full check list with per-check `status` + `message`.
-- Host runner installation is a separate `rebrew toolchain install-wibo`
-  operation. Shipped profiles remain image-backed (Docker default; Podman or
-  experimental unshare via `compiler.execution_backend`).
 
 ### `rebrew cfg`
 
 - `target list` enumerates `[targets.*]` entries with binary + arch.
 - `show [KEY]` prints the parsed config, or one value if a dotted key is given.
+- `effective` shows the selected target's resolved settings after defaults
+  and environment overrides.
 - `raw [--format json|toml]` dumps the whole file (default `json`), with
   values under secret keys redacted.
 - `path` prints the absolute path to the discovered `rebrew-project.toml`.
@@ -165,7 +163,9 @@ commands that round-trip TOML.
   scopes it to that target's `[targets.<name>.compiler.cflags_presets]` (omitted
   → global `[compiler.cflags_presets]`).
 - `target set-compiler TARGET PROFILE` sets the per-target compiler profile
-  (`targets.<name>.compiler`; the per-target override from the init template).
+  (`targets.<name>.compiler.profile`) and replaces `command`, `includes`,
+  and `libs` from the named preset. Use `cfg set targets.<name>.compiler.profile`
+  to edit just the profile field.
 - `detect-crt show` previews detected MSVC CRT source directories;
   `detect-crt apply` registers missing paths through the locked config writer.
 
@@ -180,7 +180,8 @@ commands that round-trip TOML.
    image with `rebrew toolchain build <profile>`.
 3. `rebrew-project.toml`, `AGENTS.md`, `src/mygame/`, `bin/mygame/` appear.
 4. User runs `rebrew doctor` and sees green checkmarks for compiler + binary.
-5. They run `rebrew binary extract list` to find their first function to reverse.
+5. They run `rebrew binary functions --output src/mygame/function_structure.json`
+   to write the inventory, then `rebrew binary extract list` to choose a function.
 
 ### Story 2: Adding a second target
 
@@ -229,9 +230,6 @@ Configuration writes round-trip through `tomlkit` and preserve comments and form
 
 - `init` always seeds the same `AGENTS.md` template from `src/rebrew/AGENTS.md.template`;
   it cannot be customised per-project at creation time.
-- Toolchain acquisition is image-based: `rebrew toolchain build
-  <profile>` builds the profile's image from the sibling recompile-toolchains
-  checkout.
 - `doctor` checks FLIRT signature availability (parses every
   `.pat`/`.sig` in `flirt_sigs/`); CRT source mirror discovery lives in
   `rebrew cfg detect-crt apply`.
@@ -239,6 +237,3 @@ Configuration writes round-trip through `tomlkit` and preserve comments and form
   if the binary is later replaced with a different arch, the stanza is stale
   (manual `cfg set targets.<name>.format/arch`, or `--force` for a binary that
   is not yet present).
-- Per-target compiler overrides use `rebrew cfg target set-compiler
-  TARGET PROFILE` (or `cfg set targets.<name>.compiler.profile`) to override
-  the shared `[compiler]` section per target.

@@ -7,8 +7,10 @@ Start with `quick`/`targeted`. Escalate only if needed.
 
 Use `--tier thorough`, `--tier full`, or multi-hour `match batch` GA/sweep batches
 only within an explicitly authorized time/scope. Do not request it again
-when the session already provides that authorization. Prefer `--dry-run` / `match history`
-first. `thorough`/`full` product counts are huge; the engine stride-samples to a
+when the session already provides that authorization. Preview a batch with
+`rebrew match batch --dry-run` and check `rebrew match history` first.
+For a single flag or toolchain sweep, `--count` estimates compiles without running them.
+`thorough` and `full` product counts are huge. The engine stride-samples to a
 ~100k combo bound (see [flag sweep tiers](https://github.com/maci0/rebrew/blob/main/docs/FLAG_SWEEP_TIERS.md)).
 
 ## Single-function sweep
@@ -22,13 +24,13 @@ rebrew match flags src/<target>/<file>.c --tier thorough # requires authorized l
 rebrew match flags src/<target>/<file>.c --tier full # requires authorized long-run scope
 ```
 
-| Tier | Combinations (product) | When to use |
+| Tier | MSVC 6.0 combinations before sampling | When to use |
 |------|-------------|-------------|
 | `quick` | 192 | First pass on a new STUB |
 | `targeted` | 1,152 | Default; when `quick` is close |
 | `normal` | 5,376 | General-purpose |
-| `thorough` | 258,048 | After `normal` still near: Authorized long run |
-| `full` | 6,193,152 | Last resort: Authorized long run (engine auto-samples; no `--sample` flag) |
+| `thorough` | 258,048 | After `normal` still leaves a near miss. Automatically sampled, requires authorized scope |
+| `full` | 6,193,152 | Last resort. Automatically sampled, requires authorized scope. No `--sample` flag |
 
 When the profile itself is the unknown, compare profiles before any flag sweep:
 `rebrew match toolchains src/<target>/<file>.c --toolchains msvc-6.0,msvc-7.0 --json`
@@ -44,7 +46,7 @@ or `/O1` by hand before a blind sweep; heuristics:
 
 ```bash
 rebrew match batch --algorithm flags # batch: all NEAR_MATCHING
-rebrew match batch --algorithm flags --fix-cflags # auto-update CFLAGS on hit
+rebrew match batch --algorithm flags --fix-cflags # update CFLAGS after validating winning flags
 rebrew match batch --algorithm flags-then-ga # sweep, then GA with best flags
 rebrew match batch --algorithm flags-then-ga --skip-recent 24 # skip recent GA runs
 rebrew match batch --near-miss
@@ -52,7 +54,7 @@ rebrew match batch --improve
 rebrew match batch --threshold 8
 rebrew match batch --max-stubs 10
 rebrew match batch --min-size 32 --max-size 512
-rebrew match batch --filter "MyClass::"
+rebrew match batch --filter "render" # source-path substring
 rebrew match batch --timeout-min 5
 rebrew match batch --dry-run
 rebrew match history --json
@@ -64,5 +66,5 @@ Check `rebrew match history` before long batches. `--skip-recent N` skips
 functions with a GA record in the last N hours. `rebrew match batch --resume`
 continues an interrupted GA from its per-function checkpoint. `--seed-solved`
 is on by default (`--no-seed-solved` to disable). Prefer `rebrew match climb`
-/ `rebrew match qualifiers` (single-function, SKILL.md §4 Structural Similarity Metric) over another GA
+/ `rebrew match qualifiers` ([single-function searches](../SKILL.md#statement-order-and-qualifiers)) over another GA
 pass when `rebrew diagnose near` reports order or qualifier residue.

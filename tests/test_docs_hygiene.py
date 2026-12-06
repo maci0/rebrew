@@ -307,7 +307,7 @@ def test_architecture_diagram_format_pointer_resolves() -> None:
 
 
 def test_architecture_diagram_cli_routes_resolve() -> None:
-    """Every ``rebrew`` command path drawn in the architecture resolves."""
+    """Resolve diagram command paths before reading leaf arguments or prose."""
     import html
     import re
 
@@ -330,14 +330,14 @@ def test_architecture_diagram_cli_routes_resolve() -> None:
         if match is None:
             continue
         command: Command = root
-        depth = 0
         for token in match.group(1).split():
-            if not isinstance(command, TyperGroup) or token not in command.commands:
+            if not isinstance(command, TyperGroup):
                 break
-            command = command.commands[token]
-            depth += 1
-        if depth == 0:
-            unresolved.append(match.group(0))
+            child = command.commands.get(token)
+            if child is None:
+                unresolved.append(match.group(0))
+                break
+            command = child
     assert not unresolved, f"architecture diagram names unknown CLI routes: {unresolved}"
 
 

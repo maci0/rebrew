@@ -23,10 +23,9 @@ SkiFree): segments start directly with code, and the entry function opens
   only when `data[off] == segment_index and data[off+1] == 0` is the
   2-byte marker + name string skipped.  `probe_is_code` takes the segment
   index to make this check.
-- For markerless (MSVC-style) segments, force a candidate at the segment
-  start: the first bytes of a code segment are always a real function
-  (entry point / LibMain / WinMain-adjacent startup), even without a
-  recognizable prolog.
+- For markerless (MSVC-style) code segments, force a candidate at the
+  segment start even without a recognizable prolog. This recovers entry
+  points and startup code such as LibMain or WinMain-adjacent code.
 - Borland segments must NOT get the forced-start candidate: their content
   after the name string can be a far-call fixup table, and the real
   function only starts at its own prolog (holiday.exe regresses to a
@@ -39,5 +38,4 @@ SkiFree): segments start directly with code, and the entry function opens
   enumerated correctly from one sweep.
 - The sweep remains heuristic (prolog-anchored); non-prolog functions in
   the middle of a segment are still missed, same as before.
-- `has_borland_marker` doubles as the toolchain-detection signal
-  (ADR-005).
+- `has_borland_marker` also informs [toolchain detection](005-toolchain-detection.md).

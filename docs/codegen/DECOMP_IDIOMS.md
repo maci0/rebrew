@@ -99,8 +99,8 @@ era).
 
 | Idiom | C shape | VC 6.0 /O2 signature | Look for |
 |---|---|---|---|
-| Index-lea `p[i*7]` | `p[i * 7]` | `8b 44 24 08 8b 54 24 04 8d 0c c5 00 00 00 00 2b c8 8b 04 8a` (`lea ecx,[eax*8]; sub ecx,eax`) | **×8−1 lea decomposition in all versions except 7.0/7.1 (`imul ecx,eax,7` `6b c0 07`)**: the imul-by-7 marks a 7.0/7.1 build |
-| Index-lea `p[i*24]` | `p[i * 24]` | `8b 44 24 08 8b 4c 24 04 8d 04 40 c1 e0 05 8b 04 08` (`lea eax,[eax+eax*2]; shl eax,5`) | lea*3 + shl5 (6.0-9.0); 10.0/11.0 use lea*3+`add`+×8-SIB; 5.0 double-scales (`lea*3; shl 3` + ×4 SIB); **/O1 2.0/8.0/11.0 use `imul reg,reg,<byte offset>`** |
+| Index-lea `p[i*7]` | `p[i * 7]` | `8b 44 24 08 8b 54 24 04 8d 0c c5 00 00 00 00 2b c8 8b 04 8a` (`lea ecx,[eax*8]; sub ecx,eax`) | Most tested versions use ×8−1 via LEA. VC 5.0 uses `mov; shl 3; sub`. VC 7.0/7.1 use **`imul eax,eax,0x1c` (`6b c0 1c`)** for seven four-byte elements |
+| Index-lea `p[i*24]` | `p[i * 24]` | `8b 44 24 08 8b 4c 24 04 8d 04 40 c1 e0 05 8b 04 08` (`lea eax,[eax+eax*2]; shl eax,5`) | lea*3 + shl5 (6.0–11.0); the separate `p[i*12]` case uses lea*3+`add`+×8-SIB in 10.0/11.0; 5.0 double-scales (`lea*3; shl 3` + ×4 SIB); **/O1 2.0/8.0/11.0 use `imul reg,reg,<byte offset>`** |
 | Division `/60` magic | `x / 60` | `b8 89 88 88 88 f7 e9 03 d1 c1 fa 05` (mov 0x88888889; imul; add; sar 5) | `0x88888889` = signed /60 (5.0+); `/24` unsigned = `0xaaaaaaab` `mul`+`shr 4`: **the magic constant fingerprints the divisor**; real `idiv` in 2.0/4.1 and at /O1 |
 | Branchless if-conversion | `if (x==1) return 0xc; return 8;` | `8a 44 24 04 fe c8 f6 d8 1b c0 24 fc 83 c0 0c` (`dec al; neg al; sbb eax,eax; and al,0xfc; add eax,0xc`) | **5.0/6.0 turn constant-return ifs into the sbb trick**; 7.0+ `sete`+`lea`; 11.0 `cmov`.  **Steering: `r=8; if (x==1) r=0xc; return r;` keeps the branch** (2.0-10.0) |
 | Arg-slot reuse | an out-local fitting the dead arg2 slot | `56 8b 74 24 08 8d 44 24 08 50 56 e8 …` (`lea eax,[esp+8]` for `&out`, no `sub esp`) | **5.0/6.0 reuse the dead param slot (no frame)**; 7.0+ `push ecx` frame; a `sub esp,8` frame in the reference suggests a different compiler/context |
@@ -113,7 +113,7 @@ era).
 | Word zero-extend `*p` (ushort) | `return *p;` on `unsigned short*` | `8b 4c 24 04 33 c0 66 8b 01` (`xor eax,eax; mov ax,[ecx]`) | **4.1–6.0 the `xor;mov r16` form; 7.0+ `movzx` (`0f b7 00`); 2.0 `and eax,0xffff`**: the 16-bit twin of the C4 char eras; the doc's MSVC6 form is in the guild binary (2×) |
 | Word param mask | `unsigned short a + b` | `8b 44 24 04 8b 4c 24 08 25 ff ff 00 00 81 e1 ff ff 00 00 03 c1` | `and reg,0xffff` pairs in 2.0–6.0; `movzx` pair from 7.0 |
 | Size dispatch `switch(size){1,2,4}` | the 3-way size copy | `8b 44 24 0c 48 74 31 48 74 1a 83 e8 02 74 03 33 c0 …` (`dec; jz; dec; jz; sub 2; jz`) | **dec-chain, never a jump table**: 5.0–7.1/10.0/11.0 `48 74`; 8.0/9.0 `83 e8 01` sub-chain; 2.0/4.1 `cmp`-chain |
-| In-place memory and | `*p &= m;` (short) | `8b 44 24 04 66 8b 4c 24 08 66 21 08` (`and word ptr [eax],ax`) | **memory-operand `and word [mem],reg` in EVERY version**: the size2 in-place form is uniform |
+| In-place memory and | `*p &= m;` (short) | `8b 44 24 04 66 8b 4c 24 08 66 21 08` (`and word ptr [eax],cx`) | **memory-operand `and word [mem],reg` in EVERY version**: the size2 in-place form is uniform |
 | Word compare chain | `*cmd == 0x2a \|\| *cmd == 0x116` | `8b 44 24 04 66 8b 00 66 3d 2a 00 74 09 66 3d 16 01 74 03 …` | 2.0–7.1 raw word load + 16-bit `cmp ax,imm`; **8.0+ `movzx` + `cmp ax`** |
 | Byte or-mask store | `*p \|= ~base[0x20];` | 8.0: `8a 48 20 8b 44 24 04 f6 d1 08 08 0f be 00` (memory-operand `or byte [eax],cl`) | **8.0+ memory-operand byte or; 5.0–7.1 byte-register round-trip** (`mov dl,[p]; or dl,cl; mov [p],dl`) |
 | In-place double add | `*x += *y;` | `8b 44 24 04 8b 4c 24 08 dd 00 dc 01 dd 18` (`fld [x]; fadd [y]; fstp [x]`) | 5.0–10.0 fld/fadd/fstp (load order varies by era); **11.0 SSE `movsd; addsd; movsd`** |
@@ -124,7 +124,7 @@ era).
 |---|---|---|---|
 | Nonnegative clamp `(x<=0)?0:x` | the ternary clamp | `8b 44 24 04 33 c9 85 c0 0f 9e c1 49 23 c1` (`test; setle cl; dec ecx; and eax,ecx`) | **branchless in 5.0-7.1/9.0/10.0; 2.0/4.1 branchy (`test; jg; xor`); 8.0 `setle; sub ecx,1`; 11.0 `cmovle`**: clamps are everywhere (guild 1×, sndrec32 1×) |
 | ×589 multiply | `x * 589` | `8b 4c 24 04 8d 04 49 c1 e0 04 03 c1 8d 04 40 8d 04 81` (5-instruction lea chain) | **2.0/4.1 four-lea chain; 5.0/6.0 five-instruction lea chain; 7.0+ single `imul eax,eax,0x24d`**: the imul-vs-lea-chain split fingerprints the era |
-| Byte-arg raw push | `callee(v, s->a, s->b)` with `unsigned char b` | `8b 44 24 04 8a 48 04 8b 10 8b 44 24 08 51 52 50 …` (`mov al,[ecx+4]; push eax`; raw, no extension) | **2.0–6.0 push the raw byte slot; 7.0/7.1 zero-extend (`xor;mov cl`); 8.0+ `movzx`**: the doc's "raw push is unreproducible" claim only holds under register pressure |
+| Byte-arg raw push | `callee(v, s->a, s->b)` with `unsigned char b` | `8b 44 24 04 8a 48 04 8b 10 8b 44 24 08 51 52 50 …` (`mov cl,[eax+4]; push ecx`; raw, no extension) | **2.0–6.0 push the raw byte slot; 7.0/7.1 zero-extend (`xor;mov cl`); 8.0+ `movzx`**: the doc's "raw push is unreproducible" claim only holds under register pressure |
 | Byte+dword sum | `*(uchar*)(r+0xc) + *(int*)(a+0x13)` | `8b 4c 24 04 8b 54 24 08 33 c0 8a 41 0c 8b 4a 4c 03 c1` (byte loaded first) | the byte loads FIRST in every version (movzx + memory-add from 7.0) |
 
 ## Finding 45 primitives (probe26)
@@ -148,7 +148,7 @@ era).
 | Idiom | C shape | VC 6.0 /O2 signature | Look for |
 |---|---|---|---|
 | FP-const add | `a + 1.0` | `dd 44 24 04 dc 05 00 00 00 00` (`fld [a]; fadd qword [+1.0]`) | **VC 5.0 is the odd one out: `fsub qword [−1.0]` (`dc 25`) with the NEGATED constant in .rdata**; a 5.0-only marker; 2.0/4.x `fld1`+fadd; 6.0-10.0 fadd; 11.0 SSE |
-| `<= 0` vs `< 1` | `x <= 0` vs `x < 1` | `85 c9 0f 9e c0` (test; setle, 2B test) vs `83 f9 01 0f 9c c0` (cmp 1; setl, 3B cmp) | **5.0-7.1: the exact-constant form is 1 byte shorter**; steerable from C (write `<= 0`, not `< 1`) |
+| `<= 0` vs `< 1` | `x <= 0` vs `x < 1` | `85 c9 0f 9e c0` (test; setle, 2B test) vs `83 f9 01 0f 9c c0` (cmp 1; setl, 3B cmp) | **5.0-7.1: the zero-test form is 1 byte shorter**; steerable from C (write `<= 0`, not `< 1`) |
 | Return-width | `short f() { return 5; }` | 2.0-8.0: `66 b8 05 00` (`mov ax,5`, 4B); 9.0+: `b8 05 00 00 00` (`mov eax,5`, 5B) | **short-return width changes at 9.0** (char returns `mov al,N` in every version) |
 | `x == -1` compare | `if (x==-1) return -1;` | `83 f9 ff 0f 95 c0 48` (`cmp; setne al; dec eax`) | **5.0-11.0 setne then subtract one (both the if-form and `(x!=-1)-1`)**; VC 8.0 uses `sub eax,1`, the others `dec eax`; 2.0/4.1 use the inc/sbb family. The two spellings have identical bytes in the probe |
 
@@ -166,16 +166,15 @@ as corpus validation negatives, not claims of absence elsewhere.
 These are recorded results from `idiom_sweep.py`, an external script
 absent from this checkout. The entries follow probe number through
 Probe28, then list the later commercial Watcom Probe26-r rerun and
-Probes 29 and 30.
+Probes 29 and 30. Short shared prefixes can inflate hit counts, such as
+the `8b 44 24 08 8b 4c 24 04` prefix shared by `array2d` and `lerp`.
+Read these counts as candidate occurrences of a shape.
 
 - Present in the wild: `array2d` (guild 33-49×/EXE, 8 win2k binaries),
   `lerp` (33-49×, 8 win2k), `bit_pack` (34-41×, 5 win2k),
   `ll_walk` (6-12× guild), `in_bounds` (5-6× guild), `dist_sq`
   (2-12× guild, pinball), `cmd_dispatch` (pinball 4×), `sign`
   (guild 1×, sndrec32), `skip_ws` (mspaint 1×).
-- Context note: short signatures (`array2d`/`lerp` share a common
-  `8b 44 24 08 8b 4c 24 04` prefix) inflate hit counts; treat hits as
-  "the shape class appears", not exact-function matches.
 - Probe21 additions: `center` (guild 29-53×/EXE + 8 win2k), `fptable`
   (guild 34-41× + 5 win2k), `aabb_x` (guild 5-7× + 4 win2k),
   `bswap16`/`endian32` (guild 4-5×) all appear in the wild; the
@@ -196,7 +195,7 @@ Probes 29 and 30.
 - Probe23 additions: `argslot` (the 5.0/6.0 dead-arg-slot reuse, guild
   1-3×), `idx7` (the lea-×8−1 index form, guild 9-21×), `idx3/5/12/24`
   + `lea_load` (guild 33-49×; shared prefix with the array2d/lerp
-  family, counts inflated), `scan_rot` (byte-scan loop, guild 29-53×),
+  family), `scan_rot` (byte-scan loop, guild 29-53×),
   `udiv24` (the `0xaaaaaaab` /24 magic; guild 5-7× + server.dll 2×)
   and `zeropush` (guild 34-41×) all hit.  **Negatives**: `ifconv1`
   (the sbb-trick exact bytes), `div60`, `bytecmp1/2`, `addfold`,
@@ -209,14 +208,13 @@ Probes 29 and 30.
   chain, guild 2× + server.dll 1×), `fadd_ip2` (float add, guild
   1-4×) all hit; the `bmask1/2`, `fadd_ip`, `fstore`, `idx_chain` and
   `wze_add` signatures share the common `8b 44 24 04`-family prefix
-  (counts inflated, 29-53×).  **Negatives**: `sz_disp` (the dec-chain
+  (29-53×).  **Negatives**: `sz_disp` (the dec-chain
   exact bytes), `wand`, `bmask3` and the field-store fold do not appear
   byte-exact in the scanned set; recorded as validation negatives.
 - Probe25 additions: `clamp_le0`/`clamp_lt0`/`clamp_gt0` (the branchless
   setle clamp; guild 1× + sndrec32 1×), `mul589`/`mul589u` (the
   5.0/6.0 lea-chain form; guild 2×), `sum_load` (byte-first sum;
-  guild 11-18× + server.dll 1×) and `bpush`/`bpush2` (34-41×, shared
-  prefix inflated) all hit.  **Negatives**: `bpush3` (the memory-source
+  guild 11-18× + server.dll 1×) and `bpush`/`bpush2` (34-41×, shared prefix) all hit.  **Negatives**: `bpush3` (the memory-source
   raw-byte push exact bytes) and the 7.0+ `imul` ×589 form do not
   appear byte-exact in the scanned set; recorded as validation
   negatives.
@@ -245,11 +243,11 @@ Probes 29 and 30.
   `div10`, `udiv10`, `fmul`, `idx7`, `callit`) swept against the same
   27 MSVC-built win2k/guild binaries → **0 hits** (expected; these
   are cross-toolchain negatives; the Watcom forms, incl. the
-  `bb 0a…f7 fb` ebx-divisor / `f7 f9` ecx-divisor magic-division
+  `bb 0a…f7 fb` EBX-divisor / `f7 f9` ECX-divisor hardware-division
   shapes and `01 d0 c3` add, do not appear in MSVC-compiled code).
-  The two shared-eras exceptions (Open Watcom 2.0 × 11.0 `udiv10_`,
-  Open Watcom 2.0 × 10.x `idx7_`) are internal to the Watcom family
-  and equally absent from the MSVC binaries.  The `msvc6.5pp` /
+  The only exact match outside the commercial Watcom set is the
+  Watcom 11.0 `udiv10_` match with Open Watcom 2.0. Both are absent
+  from the scanned MSVC binaries.  The `msvc6.5pp` /
   `msvc8.0p` rows are verified negatives (byte-identical to stock
   SP5 / 8.0) and add no new signatures to sweep.
 - Probe29 additions (round 29; new decomp shapes across four
@@ -266,13 +264,13 @@ Probes 29 and 30.
   `xorpd` fp_neg, `mulsd` fp_mul2, `cmovl/g` min/max) are expected
   **absent** (no binary is 11.0-built); the era markers are for
   fingerprinting binaries, not for presence; the long-lived forms
-  (magic-division tails, `fld; call __ftol`, x87 `fchs`) match the
+  (magic-division tails, `fld; jmp __ftol`, x87 `fchs`) match the
   MSVC-built binaries' own codegen families.  Cross-toolchain
   uniqueness on the expanded corpus: **595 probe29 byte-groups appear
   in exactly one toolchain** (the per-version era markers C35-C41 /
   D12-D16 / E24-E25 / F51 / G7 + every non-Microsoft toolchain's own
   forms; bcc32's ebp-framed `/O2`, Watcom's real-idiv + `ret 8` FP
-  cleanup, mingw-16.2.0's cmov min/max, zig's ebp + cmov, TC/MSVC-16's
+  cleanup, MinGW GCC 16.1's cmov min/max, zig's ebp + cmov, TC/MSVC-16's
   16-bit forms).  **SP scan**: 3777 SP rows compared, 28 mismatches;
   the known 7.0-sp1 set grows by 4 probe29 shapes (`div7_`, `div12_`,
   `div1000_` magic-tail register-role swap, `fpcmp_eq0` operand

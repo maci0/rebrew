@@ -1,19 +1,14 @@
-"""layout_map.py — reference-side binary measurement dump.
+"""Measure the reference binary's layout.
 
-The byte-identity build reads the reference binary through ``rebrew build
-layout`` (scaffolding) and ``rebrew build postlink`` (fixers), but nothing dumps the reference's
-own measurable layout in one place.  This command emits that manifest:
-section-table geometry, the ``.text`` function-start alignment histogram,
-inter-function gap classes, ``.reloc`` HIGHLOW density per 4K page, IAT slot
-order, export rows, the Rich-header toolchain guess, and the linker version
-plus key header flags.
+The manifest includes section geometry, the ``.text`` function-start
+alignment histogram, inter-function gap classes, ``.reloc`` HIGHLOW
+density per 4K page, IAT slot order, export rows, the Rich-header toolchain
+guess, linker version and key header flags.
 
-By default, print a human summary to stderr. Use ``--json`` for the
-machine-readable manifest. ``--output DIR`` additionally
-writes the committed text-map files (``sections.txt``, ``gaps.txt``,
-``iat.txt``, ``exports.txt``) under ``DIR`` — conventionally
-``layout/<target>/text-map/`` — mirroring the ``rebrew build layout`` package style
-(``#`` comment headers, hex values, never hand-edited).
+The default prints a human summary to stderr. ``--json`` emits the manifest.
+``--output DIR`` also writes ``sections.txt``, ``gaps.txt``, ``iat.txt`` and
+``exports.txt`` in the text style of the layout package (``#`` comment
+headers and hex values). The usual destination is ``layout/<target>/text-map/``.
 
 Usage::
 

@@ -17,9 +17,8 @@ function discovery, and the old behavior was to reject the format outright
 
 `load_binary` parses NE natively via `rebrew.ne_loader`:
 
-- MZ `e_lfanew` locates the NE header (must be **sought to**, not assumed
-  within the MZ stub; the MSVC 16-bit linker places it at 0x400, Borland
-  at 0x40).
+- Seek to the MZ `e_lfanew` offset before reading the NE header. The MSVC
+  16-bit linker places it at 0x400, while Borland places it at 0x40.
 - Segment table, resident-name table (exports), module reference +
   imported names tables (imports), and the entry table are parsed.
 - Segments map to `BinaryInfo` sections with synthetic flat VAs
@@ -28,7 +27,7 @@ function discovery, and the old behavior was to reject the format outright
   without special-casing beyond the `x86_16` arch preset.
 - `is_ne(path)` gates the NE path ahead of LIEF; the signature is read at
   `e_lfanew` (a fixed 0x104-byte stub read missed MSVC binaries whose NE
-  header sits at 0x400; see ADR-002 for the symptom).
+  header sits at 0x400).
 
 ## Consequences
 
@@ -37,11 +36,12 @@ function discovery, and the old behavior was to reject the format outright
 - The synthetic flat-VA scheme means per-segment addressing is encoded in
   the VA; tools that assume a single linear image (PE relocs, IAT slots)
   degrade gracefully rather than misparse.
-- Byte matching for 16-bit targets is **implemented** (not future work):
-  the `msvc-1.52` profile compiles C89 to 16-bit OMF inside the
-  `rebrew/msvc:1.52-win16` image (DOSBox in-image; execution is docker-only
-  per ADR-008), the built-in `omf16` parser decodes both OMF dialects
-  (objconv crashes on them), and `test`/`verify`/`match --flag-sweep-only`
-  run on NE targets. For current commands, see [16-bit Windows NE](../TOOLCHAIN.md#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching).
-  Delphi's Borland ABI
-  remains unmatchable: those functions are documented as blockers.
+- Byte matching for 16-bit targets shipped with the `msvc-1.52` profile.
+  It compiles C89 to 16-bit OMF using DOSBox inside the
+  `rebrew/msvc:1.52-win16` image. The built-in `omf16` parser decodes both
+  OMF dialects (objconv crashes on them). The commands at the time were
+  `test`, `verify` and `match --flag-sweep-only`. Execution was Docker-only
+  under [ADR-008](008-docker-only-execution.md). See [ADR-032](032-experimental-unshare.md)
+  for backend selection and [16-bit Windows NE](../TOOLCHAIN.md#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching)
+  for current commands. Delphi's Borland ABI remains unmatchable in this
+  workflow, so those functions are documented as blockers.

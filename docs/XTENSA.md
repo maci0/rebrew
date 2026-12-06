@@ -26,22 +26,24 @@ LIEF parses the ELF layout and symbols but does not currently preserve Xtensa
 relocation types. Rebrew decodes standard ELF32 RELA entries from the section
 contents LIEF exposes, retaining explicit addends and section-local references.
 
-The typed compile/compare path applies `R_XTENSA_32` and `R_XTENSA_SLOT0_OP`
-for standard 24-bit `CALL0/4/8/12`, `L32R`, and `J` instructions. It checks
-bounds, alignment, address range, opcode/register bits, and neighboring bytes.
+The built-in resolver writes a four-byte little-endian address for
+`R_XTENSA_32`. It also applies `R_XTENSA_SLOT0_OP` to standard 24-bit
+`CALL0/4/8/12`, `L32R`, and `J` instructions. It checks bounds, alignment,
+and address range, and preserves the opcode and register bits.
 External symbols need catalog bindings; section-local references use the
 function's native VA. None of these operands receives a four-byte mask.
 A successful comparison returns the resolved bytes and earns `EXACT` only
-when every function byte agrees. Literal-pool contents remain separate data
-that must also be reconstructed and compared for whole-image equality.
+when every function byte agrees, including bytes next to the operands.
+Literal-pool contents are separate data and must also be reconstructed and
+compared for whole-image equality.
 
 ## Core-aware XCC backend
 
-With an image-backed `xt-xcc` profile, compile/compare invokes that image's
-`xt-ld` at the requested function VA. The admitted compiler image ID is also
-the linker image ID. The real core linker resolves bundled/TIE instruction
-operands and performs its normal relaxation. Input literals and code retain
-their reference output-section affinity. Expanded calls use typed address
+With an image-backed `xt-xcc` profile and typed Xtensa relocations,
+compile/compare invokes the image's `xt-ld` at the requested function VA. The
+admitted compiler image ID is also the linker image ID. The core linker
+resolves bundled/TIE operands and performs its normal relaxation. Input
+literals and code retain their reference output-section affinity. Expanded calls use typed address
 anchors for external functions; these carry no recovered callee implementation
 and their bytes are never returned as reconstructed code. Every linked external
 symbol is checked against its supplied binding after relaxation. Rebrew returns and compares the
@@ -54,8 +56,9 @@ the symbol-binding map. Undefined symbols need their native symbol VAs. Missing,
 contradictory, overflowing or overlapping placements fail rather than inventing
 layout. Whole-image reconstruction still owns data contents and section order.
 
-`rebrew binary asm show` and the shared byte-disassembly API use the image's
-`xt-objdump`, covering core-specific bundled/TIE instructions without Capstone.
+`rebrew binary asm show` and the shared decoder require an image-backed
+`xt-xcc` profile and use its `xt-objdump` for core-specific bundled/TIE
+instructions.
 The image view preserves the original ELF instruction/property metadata. Raw
 byte views cannot infer literal pools or padding boundaries. Decoder output is
 checked for complete coverage and exact agreement with the supplied bytes.
@@ -64,10 +67,11 @@ The pure relocation API continues to handle standard 24-bit operands without a
 compiler image. Unknown forms fail explicitly there. The legacy offset-only
 parser refuses relocated Xtensa functions: clients that cannot supply native
 placement/bindings must use the typed compile/compare path, not four-byte masks.
-Big-endian Xtensa objects remain outside this little-endian firmware backend.
-Hex disassembly is supported. NASM/inline-C and CFG export reject Xtensa explicitly;
-XCC 14.04 ignores the naked-function attribute, so emitting a supposed byte-exact
-inline-C stub would add a prologue and epilogue. Recover plain C instead.
+
+`rebrew binary asm show <va> --format hex` prints decoded instructions. NASM,
+inline-C, and CFG export reject Xtensa. XCC 14.04 ignores the naked-function
+attribute, so an inline-C stub would add a prologue and epilogue. Recover
+plain C instead.
 
 ## Validation
 

@@ -53,21 +53,11 @@ METADATA_FILENAME = "rebrew-functions.toml"
 
 @contextlib.contextmanager
 def project_toml_lock(root: Path | str) -> Iterator[Path]:
-    """Hold the ``rebrew-project.toml`` read-modify-write lock; yield its path.
+    """Hold the ``rebrew-project.toml`` read-modify-write lock and yield its path.
 
-    The project document is a store like any other, and its writers edit one
-    key each: ``rebrew cfg target add`` adds a ``[targets]`` table, a splat
-    import patches ``[targets.<name>].arch``, ``lint --fix`` drops a redundant
-    ``cflags_presets`` entry.  Each parses the whole document, mutates its own
-    keys, and writes the file back.  Two of those interleaving (an import in one
-    terminal while ``lint --fix`` runs in another) each publish a document that
-    is the other's parse plus their own edit, so one side's change is gone with
-    no error and no trace.
-
-    Same lock as ``rebrew-functions.toml`` and ``rebrew-data.toml`` — a
-    per-filename re-entrant thread lock plus a ``.lock`` flock sidecar — so a
-    second *process* waits instead of winning.  Every writer takes this around
-    the whole read, the edit, and the write, not around the write alone.
+    Hold it across the entire read, edit and write so concurrent config edits
+    retain each other's changes. The project config uses TOML file locking
+    regardless of the managed metadata backend.
     """
     root_path = Path(root)
     with metadata_write_lock(root_path, CONFIG_NAME):
@@ -369,14 +359,11 @@ def arch_is_big_endian(arch: str) -> bool:
 
 
 def arch_byte_order(arch: str, endian: str = "") -> str:
-    """``struct`` byte-order prefix for *arch*'s data section.
+    """Return the ``struct`` byte-order prefix for target data.
 
-    *endian* is the image's own byte order (``BinaryInfo.endian``: ``"big"``,
-    ``"little"``, or ``""`` when the header does not say).  It wins whenever it
-    is set, so a little-endian MIPS build reads little-endian instead of
-    inheriting the arch default, exactly as
-    :func:`rebrew.formats.binary_loader.endian_mode_bits` does for the instruction
-    stream.  An empty *endian* falls back to :func:`arch_is_big_endian`.
+    ``BinaryInfo.endian`` overrides the architecture default when it is
+    ``"big"`` or ``"little"``. For example, little-endian MIPS uses ``"<"``.
+    Any other value, including ``""``, falls back to :func:`arch_is_big_endian`.
     """
     if endian == "big":
         return ">"

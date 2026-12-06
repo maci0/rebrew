@@ -1,14 +1,15 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (2026-11-30), built in stages; stages (a) to (d) are in this tree
-- **Date**: 2026-12-01
+- **Status**: Accepted (2026-11-30).
+  Stages [(a)](#fork-server-stage-a), [(b)](#stage-b) and [(d)](#stage-d)
+  shipped in this checkout. [(c)](#stage-c) is partial.
+- **Date**: 2026-12-01 (proposal recorded)
 
 ## Problem
 
-`rebrew ops serve` answers 28 of its 47 ops in the worker process itself
-(`Op(..., IN_PROCESS_TIMEOUT_SECONDS)` in `src/rebrew/ops/__init__.py`), and
-the interruptible ops still parse uploaded files in process before their child
-command starts. One worker process serves every tenant of an engine. In
+The original proposal counted 28 of 47 `rebrew ops serve` operations
+running in the worker. Other operations still parsed uploads in the worker
+before starting a child command. One worker process serves every tenant of an engine. In
 process, `timeout_seconds` is only how long a caller waits: nothing stops the
 work (`Op` docstring), a regex or a C extension holds the GIL, and memory is
 the pod's, so one request can stall or kill every other tenant's calls.
@@ -37,6 +38,11 @@ The rebrew pod's memory limit is 4 GiB.
 
 ## Proposal
 
+The proposal below records the original design. The shipped worker returns
+504 `deadline-exceeded` for elapsed wall time and 422 `resource-limit` for a
+child that hits its CPU ceiling. The resident-memory estimate also changed
+during [stage (d)](#stage-d).
+
 Run each op that parses tenant data in a supervised child process with three
 ceilings, and keep the worker process free of tenant parsing.
 
@@ -52,7 +58,8 @@ ceilings, and keep the worker process free of tenant parsing.
     `deadline-exceeded`, as it does for child commands today;
   - CPU time: `RLIMIT_CPU` set in the child before the handler runs, a
     multiple of the op's measured CPU time on the largest real inputs; the
-    kernel's `SIGXCPU` ends the call as `deadline-exceeded`;
+    proposal originally assigned `deadline-exceeded` to `SIGXCPU`. The
+    shipped classification is `resource-limit`;
   - address space: `RLIMIT_AS` set in the child, sized per op from measured
     peaks with room (most in-process ops stay under 256 MiB; analysis and
     decompilation need more). An allocation past it raises `MemoryError` in
@@ -113,7 +120,7 @@ cannot write back to the parent.
 
 ## Decision (2026-11-30)
 
-Accepted, to be built in four stages, each gated and landed on its own:
+The accepted plan called for four independently gated stages:
 (a) the mechanism with `rebrew.skeleton`; (b) the ops of the defects in the
 evidence table; (c) every other op that parses tenant data; (d) the ceilings
 published per op in the dispatch schema, measured on the corpus's largest real
@@ -233,15 +240,17 @@ provisional until stage (d).
 
 ## Stage (c)
 
-The six compiling ops and `rebrew.call_references`' scan run supervised
+The six compiling ops and the `rebrew.call_references` scan run supervised
 (`COMPILE_CEILINGS`: one hour of CPU and 8 GiB of address space, which the
 commands and local toolchains inherit; `CALL_REFERENCES_CEILINGS`), both
-provisional until stage (d).
+initially provisional until stage (d). The registry still runs other parsers
+in process. Moving those parsers and enforcing decision item 3 by default
+remain open.
 
 - **The scan cache.** `rebrew ops serve` keeps `call_references` answers in
   its `CallScans` (`WorkerConfig.call_scans`), keyed by project root and the
   binary's sha256 and held as JSON, bounded by `CALL_SCANS_MAX_ENTRIES` and
-  `CALL_SCANS_MAX_BYTES` (D-engines8-039). The worker hashes the binary; only
+  `CALL_SCANS_MAX_BYTES`. The worker hashes the binary; only
   the scan, which parses it, runs in a child, and a child gets no cache.
 - **The ledger.** The worker makes the call's remote compile ledger and hands
   it to the child, which counts its own compiles and hands it to its
@@ -282,10 +291,13 @@ Measured on the largest inputs at hand: `tcmd1100x32.exe` (5.6 MB PE), the recon
   6.0 compiled under 3.5 GiB and did not under 3 GiB, at 121 MiB resident
   (`LOCAL_COMPILE_ADDRESS_SPACE_BYTES`; `serve` refuses to start below it when it
   compiles locally). Ceilings cannot be summed against a pod's memory limit; the
-  measured peaks can.
+  measured peaks inform sizing. The dispatch schema's resident-memory
+  estimate includes the worker, fork server, supervised children and their
+  applicable commands and local compiler processes. Its inputs include
+  `--concurrency` and `--max-jobs`.
 - **Who dies.** Every supervised child sets `oom_score_adj` to 1000: when the pod
   runs out of memory the kernel kills a child, which the worker answers
   `resource-limit`, not the worker.
 - **The largest peak.** `identify_library` read every signature file into one
-  matcher: 10,080 MiB over the full x86 set. It compiles them in batches of 8 MiB
-  now (D-engines8-043), at 1,033 MiB, with the same identifications.
+  matcher: 10,080 MiB over the full x86 set. It now compiles them in batches
+  of 8 MiB, at 1,033 MiB, with the same identifications.

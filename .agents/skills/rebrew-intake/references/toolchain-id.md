@@ -4,19 +4,20 @@ Identify the compiler family before FLIRT / catalog. Later stages depend on it.
 
 ## Quick signals
 
-- `file <binary>` + sections: `.buildid`, GNU-style `0f 1f` multi-byte nops, and
-  `mov eax, N; call ___chkstk_ms` → **MinGW GCC**, not MSVC.
+- `file <binary>` + sections: `.buildid`, GNU-style `0f 1f` multi-byte NOPs, and
+  `mov eax, N; call ___chkstk_ms` are signals for **MinGW GCC**.
 - Imports: MSVC static-CRT imports KERNEL32 broadly (`GetCommandLineA`, `HeapCreate`, …).
-  Standalone MinGW imports a handful (`ExitProcess`, `GetStdHandle`, `WriteFile`, …)
-  and FLIRT finds zero MSVC CRT matches.
+  A standalone MinGW binary may import only a handful (`ExitProcess`,
+  `GetStdHandle`, `WriteFile`, …). Use imports and FLIRT hits alongside other evidence.
 - Prefer `rebrew init --guess-compiler` / `rebrew intake`; override with `--toolchain`
   when headers lie or you know the exact SP-level profile.
 
 ## MinGW
 
 `rebrew init --toolchain mingw-16.2.0`. `rebrew binary functions`
-runs both rizin `aaa` and `aa; aap` and merges them; `aaa` is known to mis-merge
-on this toolchain, so check merged function boundaries. Byte-exact matching
+runs rizin `aaa` and `aa; aap` and merges their results with a Capstone sweep,
+available native records and configured discoverer plugins. `aaa` can merge
+separate functions on this toolchain, so check the boundaries. Byte-exact matching
 needs the author's exact GCC version; old builds often match structurally only
 (document semantic decomp + blocker for the byte delta).
 
@@ -33,7 +34,7 @@ libcmt signatures). SP-level profiles matter (`msvc-6.0` vs `msvc-6.0-sp6` vs
 For LZEXE run `rebrew binary unpack-lzexe <binary>` first; PKLITE has no built-in unpacker.
 Profiles: `borland-3.1` (Turbo C++ 3.1), `borland-2.0` (Turbo C 2.0, C89-strict
 `/* */` comments), `watcom-2.0-win16`. `rebrew binary functions` runs the packaged
-16-bit MZ sweep.
+16-bit MZ sweep. Turbo C and C++ DOS output uses MZ.
 
 ## Windows 3.x NE
 
@@ -42,7 +43,6 @@ Profiles: `borland-3.1` (Turbo C++ 3.1), `borland-2.0` (Turbo C 2.0, C89-strict
 MSVC-style NE byte-matches with `msvc-1.52` (DOSBox CL.EXE → OMF via `rebrew.formats.omf16`).
 Delphi 1 produces a whole NE program. Use the `delphi-1.0` profile with
 `rebrew build delphi` and `rebrew binary ne-compare` for that comparison.
-Turbo C and C++ DOS output uses MZ.
 
 ## Optional plugin host runner
 

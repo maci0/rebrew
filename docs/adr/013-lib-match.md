@@ -3,7 +3,9 @@
 - **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md)
 - **Date**: 2026-09
 
-> [ADR 028](028-cli-domains-and-explicit-operations.md) moved the command to `rebrew library match`. The current `--va` path requires a native extent from inventory or metadata.
+> [ADR 028](028-cli-domains-and-explicit-operations.md) moved the command to
+> `rebrew library match`. [ADR 030](030-address-only-source.md) moved
+> inline source provenance into metadata.
 
 ## Context
 
@@ -60,9 +62,11 @@ Add `rebrew lib-match`, a command that:
 - requires each candidate to be at least half fixed bytes, so a body that is
   mostly relocation slots (a pointer table such as `__sys_errlist`) cannot
   trivially "match" anything,
-- supports `--va` for a single-function verdict (for use before starting
-  work). With no recorded SIZE, a library body that matches a prefix of the
-  read window still counts: the window can run into the next function.
+- supports `--va` for a single-function verdict before starting work.
+  At acceptance, a library body could match a prefix of the read window
+  without a recorded SIZE, since the window could run into the next
+  function. The current check requires a native extent from inventory or
+  metadata and compares the complete extent.
   `--allow FILE` names VAs known to be library code but kept for link
   reasons, and `--json` emits structured matches. Exit status 0 = clean,
   1 = a reversed function matches a library, 2 = config/library error, so
@@ -70,12 +74,12 @@ Add `rebrew lib-match`, a command that:
 
 The archive parsing reuses `gen_flirt_pat.parse_archive` /
 `parse_coff_obj`; no third parser is introduced. Archives come from
-explicit `--lib`, `--stock-lib`, or `--compile-commands`. When those
-flags are omitted, the command reads `targets.<name>.external_libs`
-(path specs as `--lib`, bare archive names as `--stock-lib`) and
-`build/compile_commands.json` when that file exists. It does not scan
-the tree for archives the project did not name, and it errors when that
-set is empty.
+explicit `--lib` or `--stock-lib`, otherwise from
+`targets.<name>.external_libs` (path specs as `--lib`, bare archive names
+as `--stock-lib`). With neither archive flag, an existing
+`build/compile_commands.json` supplies vendored objects by default.
+`--compile-commands` selects an explicit build database in either case.
+The command errors when the resulting archive and object set is empty.
 
 ## Consequences
 
@@ -87,10 +91,6 @@ set is empty.
   leaves the question open.
 - The archive index cost is per-`.lib` load, amortised across all VAs in a
   scan; single-`--va` checks pay the same one-time index.
-- `--lib`/`--stock-lib` are optional. With neither flag the command uses
-  the target's `external_libs` and a present `build/compile_commands.json`.
-  It still errors when nothing was named, so it cannot run with an empty
-  comparison set.
 - The toolchain image is the source of truth for a stock archive and for the
   `Lib` path that holds it; both derive from the registry rather than a
   hardcoded path, which is the failure this replaced.

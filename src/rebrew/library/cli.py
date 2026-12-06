@@ -7,9 +7,8 @@ at the library root; every tool (verify/test/match/prove) resolves it by
 walking up from each function's directory, so the whole library compiles
 with the declared toolchain + flags without per-function metadata.
 
-Known shipped libraries can be declared by name (``--preset``) — rebrew
-knows the standard build settings (e.g. ``msvcrt-static`` = the MSVC
-shipped CRT: /MT /O2 /Gd) and fills the missing fields.
+Use ``--preset`` to fill missing fields from known library settings.
+The ``msvcrt-static`` preset uses ``msvc-6.0`` with ``/O2 /Gd /MT``.
 """
 
 from __future__ import annotations

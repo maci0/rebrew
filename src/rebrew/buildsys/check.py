@@ -272,11 +272,11 @@ def parse_cmake_file_api(build_dir: Path) -> dict[str, Any] | None:
 
 
 def parse_compile_commands(build_dir: Path) -> list[dict[str, Any]] | None:
-    """Parse ``build_dir/compile_commands.json`` into normalized entries.
+    """Read ``build_dir/compile_commands.json`` into normalized entries.
 
-    Each returned entry has ``file``, ``directory``, ``output`` (possibly ``""``),
-    and ``tokens`` (the split compile command arguments).  Returns ``None`` when
-    ``compile_commands.json`` does not exist.
+    Each entry has ``file``, ``directory``, ``output`` (possibly ``""``), and
+    ``tokens``. Return ``None`` for an absent or unreadable file, invalid
+    JSON, or a root that is not a list. Skip entries without a string ``file``.
     """
     cc_path = build_dir / "compile_commands.json"
     if not cc_path.is_file():
@@ -440,23 +440,17 @@ def target_file_pin(source: Path, cfg: ProjectConfig) -> tuple[str | None, str]:
 def per_file_pin(
     source_path: Path, build_dir: Path = DEFAULT_BUILD_DIR, *, artifact: Path | None = None
 ) -> tuple[str | None, str]:
-    """The toolchain + flags CMake pins for one source file.
+    """Resolve the toolchain pin and code-generation flags for one source file.
 
-    Prefers CMake File API (``codemodel-v2``) and ``compile_commands.json``
-    when present (supporting Ninja and modern CMake generators), falling back
-    to the generated ``flags.make`` ``Custom options`` / ``Custom flags``
-    comments for legacy Makefile trees.  ``/REBREW_TOOLCHAIN:...`` is the
-    per-file toolchain pin, the rest is the per-file ``COMPILE_FLAGS`` —
-    exactly what the real link compiles the file with, so ``test``/``verify``
-    can honour it when the metadata is silent.  The File API and
-    ``compile_commands.json`` entries match only the same source path, never
-    another directory's file of the same name.
+    Use the first available of the CMake File API (``codemodel-v2``) and
+    ``compile_commands.json``. Both match the exact source path. With *artifact*,
+    require agreement among the producing target's File API records and skip
+    the fallback readers. With neither modern source of records, match the
+    legacy ``flags.make`` ``Custom options`` or ``Custom flags`` by basename.
 
-    Returns ``(toolchain, flags)`` — both ``None``/``""`` when the file is not
-    pinned (no build tree, or no recorded flags for it).  An unreadable build
-    tree raises ``OSError`` instead of reporting an absent pin.
-
-    An artifact requires an agreeing File API pin from its producing target.
+    Return ``(toolchain, flags)`` after extracting ``/REBREW_TOOLCHAIN:...``.
+    An absent pin is ``(None, "")``. An unreadable legacy build tree can
+    raise ``OSError``.
     """
     model = _cmake_source_groups(build_dir, artifact.resolve() if artifact else None)
     if model is not None and model[1]:
@@ -957,7 +951,7 @@ def main(
     objects: bool = typer.Option(
         False,
         "--objects",
-        help="Query host Make for object/header freshness; use only trusted build files",
+        help="Check object and header freshness with Make or Ninja. Use only trusted build files.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:

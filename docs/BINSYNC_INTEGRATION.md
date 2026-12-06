@@ -98,6 +98,10 @@ rebrew binsync overlay ./binsync_state       # apply related-target evidence
   the local baseline. It leaves the Git refs, state files, and project
   metadata untouched.
 
+`init`, `push`, and `pull` accept `--user NAME` using the precedence above.
+`pull` also accepts `--create-missing`, `--accept-binsync`, and `--accept-local`
+with the same meanings as raw import.
+
 State files stay writable (mode 0644). BinSync's `State.dump` rewrites every
 artifact on the same working tree, so a read-only file fails its commit with
 `PermissionError`; an export restores mode 0644 on existing read-only files. rebrew's own stores (`rebrew-functions.toml`,
@@ -189,11 +193,9 @@ Export merges two sources: bound source records
 (`rebrew.catalog.loaders.scan_reversed_dir`, the authoritative
 names/sizes/prototypes) plus the **project file / catalog**
 (`src/<target>/function_structure.json` → `rebrew.catalog.registry.build_function_registry`,
-canonical sizes) for functions that have not yet been reversed.  This keeps
-BinSync in sync with your binary's full function list and offsets, not just the
-reversed subset.  Catalog-only functions are exported with no `STATUS`/`CFLAGS`
-and no `GHIDRA` comment; import surfaces them as `proposed_missing` until created
-with `--create-missing`.
+canonical sizes) for eligible unbound functions. Catalog-only export skips
+IAT thunks, entries inside bound functions, and entries without a positive
+`canonical_size`. Catalog-only rows also omit the `GHIDRA` comment.
 
 ### What Gets Exported
 
@@ -215,8 +217,7 @@ with `--create-missing`.
 
 ### Rebrew Metadata Comment Format
 
-`STATUS` is comparison-earned; CFLAGS are local compiler inputs. Neither is exported.  Notes, the
-Ghidra-synced name, and per-instruction comments all travel as declib
+Notes, the Ghidra-synced name, and per-instruction comments travel as declib
 `Comment` artifacts in `comments.toml`, keyed by address and tagged with the
 owning function's `func_addr`:
 
@@ -229,8 +230,7 @@ comment = "[rebrew:note] Matches original exactly"
 decompiled = false
 ```
 
-(`va + 1` for the note, `va + 2` for a differing Ghidra name; the comment
-prefix distinguishes provenance from a real instruction comment.)
+The comment prefix distinguishes provenance from an instruction comment.
 
 ### Function TOML Layout
 
@@ -325,24 +325,18 @@ repeated and target-conditional definitions are not hoisted into a global type;
 a conventional outer header guard is accepted. These refusals preserve existing
 remote artifacts and their shared baseline. A function's `struct` metadata alone does not create a zero-size placeholder.
 
-This remains a source layout model for 32-bit MSVC, not compiler layout proof.
-It does not preprocess target branches or follow includes to recover aliases
-and inherited packing; compiler-context-aware export is tracked in
-`docs/IDEAS-GUILD.md`.
+The 32-bit MSVC source layout model omits target preprocessing and does not
+follow includes to recover aliases or inherited packing.
 
 Export also warns (JSON `warnings`) when one VA has two selected source
 identities or a row's name is not a C identifier.
 
 ### Enums and typedefs
 
-Enums and standalone typedefs omit conflicting, private and conditional names.
-An enum with an unparseable explicit value is omitted in full; its later values
-are not guessed from the known prefix. Existing remote types remain preserved.
-
-Enums and standalone typedefs are name-keyed like structs and collected from
-the same header/shared/source scan via tree-sitter.  Each is a **single**
-file (matching upstream BinSync, which dumps many enums/typedefs per file);
-an empty collection writes nothing:
+The same tree-sitter scan collects name-keyed enums and standalone typedefs.
+It omits conflicting, private, and conditional names, as well as any enum
+with an unparseable explicit value. Existing remote types remain preserved.
+Like upstream BinSync, export writes one file per nonempty collection:
 
 ```toml
 # enums.toml
@@ -369,6 +363,28 @@ enum/typedef definitions into the local `binsync_types.h`. Remote-only changes
 to an existing, unambiguous definition update it through the C AST; concurrent
 edits are conflicts. Related-target overlays add unknown definitions and
 preserve known ones.
+
+### Export Examples
+
+```bash
+# Export to a directory
+rebrew binsync export ./binsync_state
+
+# Export one module only
+rebrew binsync export ./binsync_state --module SERVER
+
+# Export + git commit the state
+rebrew binsync export ./binsync_state --git
+
+# Export for a specific target (multi-target project)
+rebrew binsync export ./binsync_state --target server
+
+# Preview without writing (dry-run)
+rebrew binsync export ./binsync_state --dry-run
+
+# Machine-readable summary
+rebrew binsync export ./binsync_state --json
+```
 
 ---
 
@@ -399,9 +415,8 @@ and applies changes back into rebrew metadata/source:
   integer, skips the whole global.
 - **Notes / comments**: declib `Comment` artifacts in `comments.toml`:
   `[rebrew:note]`/`[rebrew:ghidra]` prefixes become rebrew `note`/`ghidra`
-  metadata; every other comment lands in the function's `comments` metadata
-  keyed by hex address. Comments remain metadata-only, including addresses
-  inside the owning function's range.
+  metadata. See [per-address comments](#per-address-comments) for instruction
+  comments.
 - **Locals**: declib `Function.stack_vars` → the function's `locals` metadata
   (`[<module>.<va>.locals]`, offset-keyed `{name, type, size}`).
 - **Structs / enums / typedefs**: declib `Struct`, `Enum`, and `Typedef`
@@ -442,11 +457,13 @@ CONFLICT 0x10001000: local=_OldName vs binsync=_NewName
 - `--accept-binsync`: accept remote field values on conflicts.
 - `--accept-local`: keep local field values; record an alternate function name as GHIDRA.
 
-`--module FILTER` restricts to one module; `--dry-run`/`--json` work as elsewhere.  For BinSync
-functions with no local annotation but present in the catalog, import proposes a new STUB
-(`proposed_missing`); pass `--create-missing` to materialize it (see `--create-missing` in the flag table).
+`--module FILTER` restricts to one module. Use `--dry-run` to preview and
+`--json` for machine-readable output.
 
 ### Examples
+
+For a catalog-known VA with no local binding, a meaningful incoming name is
+eligible for `proposed_missing`. Pass `--create-missing` to materialize a `STUB`.
 
 ```bash
 # Preview what would be imported
@@ -466,8 +483,8 @@ rebrew binsync import ./binsync_state --dry-run --json | jq .
 
 ## Overlay: `rebrew binsync overlay <state-dir>`
 
-Transfers BinSync names, prototypes, and notes from a **related target** onto
-structurally-matched functions of the target the command runs against. Two
+Transfers BinSync names, prototypes, notes, stack variables, comments, and
+types from a **related target**. Globals are opt-in. Two
 binaries in one project (a DLL+EXE pair sharing a static lib, or two versions)
 hold the same code at different VAs; this command pairs them by structural
 signature (no compilation needed) and overlays the fields the source target
@@ -527,16 +544,16 @@ rebrew binsync overlay ./state --fields global
 
 ## Diff: `rebrew binsync diff <state-dir>`
 
-Read-only divergence report between the local project (reversed annotations +
-catalog) and a BinSync state directory. Never writes; exits `1` when any
-divergence exists (CI-friendly). Same filtering semantics as
-`rebrew binsync import --dry-run`.
+Compare local bindings and catalog with a BinSync state directory. This
+read-only check needs function or global artifacts. For types-only or
+comments-only state, use `rebrew binsync import --dry-run`. Diff exits `1`
+for divergence, blocked reconciliation, or deletions requiring resolution.
 
 - **Names**: generic-vs-meaningful and meaningful↔meaningful conflicts
 - **Prototypes**: BinSync `[header].type` vs local prototype (whitespace-normalized)
 - **Globals**: `global_vars.toml` labels missing or renamed locally
-- **New in BinSync**: catalog-known functions present in BinSync but not yet
-  reversed locally (the same population import surfaces as `proposed_missing`)
+- **New in BinSync**: catalog-known functions with meaningful incoming names
+  and no local binding, also reported by import as `proposed_missing`
 - **Types, locals, comments, and deletions**: shared field rules identify incoming, outgoing, and conflicting changes
 - **Freshness**: manifest schema/input/artifact digests and canonical origin/verification freshness in JSON `health`
 
@@ -550,9 +567,10 @@ rebrew binsync diff ./state --module SERVER    # one module only
 
 ## Common Flags
 
-`rebrew binsync export`, `rebrew binsync import`, and `rebrew binsync diff` share the standard
-rebrew surface (`rebrew binsync diff` is read-only: no `--dry-run` or `--accept-*`;
-it exits `1` on divergence). `rebrew binsync overlay` supports its own source and match filters, along with the same `--target`/`--module`/`--dry-run`/`--json` flags:
+This table covers `rebrew binsync export`, `import`, `diff`, and `overlay`.
+`diff` is read-only and takes `--target`, `--module`, and `--json`. For
+`init`, `push`, and `pull` options, see the
+[Git-backed commands](#umbrella-rebrew-binsync-pushpullsummaryinitdiffoverlay).
 
 | Flag | Effect |
 |---|---|
@@ -567,28 +585,6 @@ it exits `1` on divergence). `rebrew binsync overlay` supports its own source an
 | `--min-score`, `--min-gap` (overlay only) | Require a minimum structural score and lead over the runner-up (defaults 95 and 5) |
 | `--create-missing` (import only) | Create STUB files for catalog-known BinSync functions with no local annotation |
 | `--accept-binsync`, `--accept-local` (import, overlay) | Resolve field conflicts using BinSync or local values |
-
-### Export Examples
-
-```bash
-# Export to a directory
-rebrew binsync export ./binsync_state
-
-# Export one module only
-rebrew binsync export ./binsync_state --module SERVER
-
-# Export + git commit the state
-rebrew binsync export ./binsync_state --git
-
-# Export for a specific target (multi-target project)
-rebrew binsync export ./binsync_state --target server
-
-# Preview without writing (dry-run)
-rebrew binsync export ./binsync_state --dry-run
-
-# Machine-readable summary
-rebrew binsync export ./binsync_state --json
-```
 
 ---
 
@@ -607,7 +603,7 @@ graph TD
     Push --> Relay[external BinSync plugin relays into Ghidra]
     Sync --> Pull[rebrew sync pull --state-dir D]
     Pull --> Names[names + prototypes + structs + globals + notes]
-    Pull --> Create[--create-functions chains structural function creation]
+    Pull --> Create[--create-missing --create-functions creates local stubs and Ghidra functions]
     Sync --> Struct[create-functions · bookmarks · pull-data]
     Struct --> MCP[ReVa MCP, or ghidra-cli for create-functions and bookmarks]
     Names --> Conflict{conflict?}
@@ -622,7 +618,7 @@ graph TD
 | Export fields to a BinSync state dir | Local → file | `rebrew sync push --state-dir D` |
 | Import a BinSync state dir into rebrew | File → Local | `rebrew sync pull --state-dir D` |
 | Import structs / notes / global types+sizes | File → Local | `rebrew sync pull` (structs → `binsync_types.h`, notes → metadata, global type/size → `rebrew-data.toml`) |
-| Create missing functions in Ghidra | Local → Ghidra | `rebrew sync pull --create-functions` (create op over imported VAs, through the configured `ghidra_backend`) |
+| Create missing functions in Ghidra | Local → Ghidra | `rebrew sync create-functions` for discovered functions, or `rebrew sync pull --create-missing --create-functions` for newly created local stubs. Both use the configured `ghidra_backend`. |
 | Status bookmarks | Local → Ghidra | `rebrew sync bookmarks` (category `rebrew`, status in the comment) |
 | Custom MCP endpoint URL | n/a | `--endpoint URL` |
 | Summary / dry-run preview | n/a | `rebrew sync summary`, `rebrew sync pull --dry-run` |
@@ -647,7 +643,8 @@ graph TD
   prototype.
 - **Catalog-only functions**: `rebrew binsync diff` health lists their `name`
   and `size` as pending push, because its local view holds annotations only.
-  A BinSync name for one is a conflict until `--create-missing` creates a STUB.
+  A meaningful incoming name can appear in `new_in_binsync`. Import proposes
+  it in `proposed_missing` until `--create-missing` creates a `STUB`.
 - **Struct layouts** with unknown members, conflicting definitions or unresolved
   scope are omitted from outgoing state (see [Structs](#structs)); existing
   remote layouts and shared history are preserved.

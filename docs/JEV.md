@@ -14,9 +14,9 @@ is the research; §6 is the only thing to run.
 
 ## 1. What Jev is
 
-[Jev](https://docs.typesafe.ai/introduction.md) is TypeSafe AI's first
-**System One** model. It is a typed decision function, not a chat or
-codegen model:
+In the September 2026 capture, TypeSafe AI described
+[Jev](https://docs.typesafe.ai/introduction.md) as its first **System One**
+model, a typed decision function.
 
 - **In:** a `state` (string, JSON object, or array of text) plus one or
   more typed *questions*.
@@ -125,7 +125,7 @@ exist. Jev sits *on top of* their JSON, in a guild script or later in
 
 ### 3.1 Next-tool Choice
 
-After `rebrew test --json` + `rebrew diagnose near --json` + blocker text,
+After `rebrew test --no-promote --json` + `rebrew diagnose near --json` + blocker text,
 one Choice names the next command. `reagent` already has this enum:
 `skip` / `ga_only` / `llm_then_ga` / `llm_only` / `flag_sweep_first`.
 Do not re-derive it in markdown.
@@ -134,8 +134,8 @@ State = function JSON (VA, size, STATUS, delta, diagnose near category,
 blocker, SIZE, CFLAGS) + first ~2k of the `.c` header + a
 `rebrew diff --json` summary. Not the binary.
 
-Confidence-gate ([pattern](https://docs.typesafe.ai/patterns/confidence-routing.md)):
-high confidence → run that tool. Low → current `rebrew todo` ROI.
+Use the [confidence routing pattern](https://docs.typesafe.ai/patterns/confidence-routing.md)
+with the [experiment threshold and fallback](#6-lazy-experiment-guild-rebrew-only).
 
 Companion questions in the same call (almost free):
 
@@ -272,9 +272,10 @@ cookbooks + 4 patterns + smart-home demo + agent skill):
 ### 5.1 Init / intake (once per target)
 
 `rebrew init` → `rebrew doctor` → `rebrew library scan-signatures` →
-`rebrew library crt-match` → `rebrew coverage catalog` → `rebrew coverage export --output snapshots/`
-→ first `rebrew todo`. Almost all of this is already
-deterministic (`--guess-compiler`, FLIRT, CRT).
+`rebrew library crt-match` → `rebrew coverage catalog` → first `rebrew todo`.
+Use `rebrew coverage export --output snapshots/` when you need an offline
+coverage document. Almost all of this is already deterministic
+(`--guess-compiler`, FLIRT, CRT).
 
 **Jev earns a call only on leftovers:**
 
@@ -366,9 +367,10 @@ Jev after those JSON blobs, only when the byte class is ambiguous
   prompt-injection-shaped "ignore the catalog". `rebrew similarity function`
   / `binary function` chunks are the corpus; BM25/`similarity function` is the
   shortlist; Jev re-ranks (their legal re-rank: top-1 5% → 18%).
-- **Consistency**. If origin / blocker / family labels flip across
-  repeats, treat as low confidence and fall back to `todo`. Pin
-  `jev-1.13.0`.
+- **Consistency**. Treat origin, blocker or family labels that flip
+  across repeats as low confidence. Use the fallback and version pin
+  in the [routing contract](#512-shared-envelope) and
+  [experiment](#6-lazy-experiment-guild-rebrew-only).
 
 Skip Jev when `diagnose near` already says `register` / `encoding` /
 `reloc`. The mutation table and `rebrew prove` own those.
@@ -759,17 +761,22 @@ questions = pack_for(mode) // always many, one request
 **Action table** (code, not Jev):
 
 ```
-if answer.confidence < T_act: follow rebrew todo / human
-elif noul > T_yes or choice in AUTO:
-    run mapped CLI (source rename, blocker set, decompile, source import-related, …)
-elif choice == skip/ceiling/human or noul in (T_no, T_yes):
-    record and stop
+Choice / Score:
+    If confidence < T_act, use rebrew todo or ask a human.
+    For a confident Choice in AUTO, run the mapped CLI command
+    (source rename, blocker set, decompile, source import-related, …).
+    For Choice skip/ceiling/human, record and stop.
+    Use Score for triage.
+Noul:
+    If noul > T_yes, allow the mapped action.
+    If T_no < noul <= T_yes, record the uncertain answer and stop.
+    If noul <= T_no, record a negative answer and stop.
 ```
 
 Pin `jev-1.13.0`. Log `(va, mode, question, choice, confidence,
-todo_command, action_taken)`. Thresholds start conservative
-(`T_act ≈ 0.7`, `T_yes ≈ 0.8`) and only move after the labeled
-week in §6.
+todo_command, action_taken)` for Choice routing and retain `noul` for
+Noul answers. Thresholds start conservative (`T_act ≈ 0.7`, `T_yes ≈ 0.8`)
+and only move after the labeled week in §6.
 
 Token budget: keep `state` under ~8k tokens. Truncate `.c`.
 **No raw asm / hex / residue integers as the thing Jev must
@@ -1027,8 +1034,8 @@ One script. No rebrew package change. No new CLI.
 1. `rebrew todo --json` + per-item `diagnose near --json` + blocker.
 2. One `system_one` call, many questions (next-tool + pattern family +
    the Noul prefilters in [§3.1](#31-next-tool-choice)–[§3.2](#32-do-not-spend-an-llm-on-junk)).
-3. If `next.confidence` is at or above a threshold, print that command.
-   Else print the current todo command.
+3. If `next_tool.confidence` is at or above a threshold, print the command
+   mapped from that Choice. Otherwise, print the current todo command.
 4. Log disagreement vs `diagnose near` / `todo` for a week on a labeled
    slice of NEAR_MATCHING.
 

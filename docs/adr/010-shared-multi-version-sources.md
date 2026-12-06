@@ -36,9 +36,10 @@ into the metadata store.)
    the next C definition, and every other fact (STATUS, SIZE, flags,
    provenance) lives in metadata, not in the comment.  Each target's
    binding read (`read_source_bindings`, filtered by `target_name`) sees
-   only its own `MODULE.0xVA` row.  The stored `filepath` is relative to
-   the target's `reversed_dir` (`../shared/f.c`), which resolves back to the
-   shared file for compile/verify without touching the resolution code.
+   only its own `MODULE.0xVA` row. The binding's `filepath` is relative to
+   the scan root (e.g. `../shared/f.c`). Compile and verify resolve that
+   path back to the shared source. For an ordinary source binding, the
+   persisted `file` is relative to the metadata root.
    Metadata lives in the shared `rebrew-functions.toml` under per-target
    keys, so each target tracks its own status for the same source.
 2. **`[targets.<name>] defines = ["V2"]`**: per-target compile-time defines,
@@ -70,8 +71,7 @@ into the metadata store.)
   the secondary target (or handled by `source import-related`'s copy flow; see
   [ADR-022](022-shared-single-file-imports.md) for automated `source import-related --shared`
   import and lint support).
-- **Contract notes**: `shared_dir` defaults to `src/shared` for NEW
-  projects; existing projects that happen to have a `src/shared` directory
-  will start scanning it (documented; disable with `shared_dir = ""`).
+- **Contract notes**: existing projects with a `src/shared` directory
+  also start scanning it under the default.
   Shared files use the same address-anchor and metadata format as
   per-target files; no format changes.

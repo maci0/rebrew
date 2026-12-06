@@ -23,7 +23,8 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 
 - **The package exports no public names.** `__init__` is a module docstring plus an empty `__all__`; import submodules by name (`rebrew.binsync.export`, …).
 - **Shared state operations.** The umbrella delegates export to `export.export_state`
-  and pull to `importer.import_from_repo`. Summary previews both directions.
+  and pull to `importer.import_from_repo`. Summary previews both directions
+  and can seed missing peer-baseline fields from values Rebrew already shared.
   The direct `export` and `import` commands expose their own options.
   Change state behavior in the owning module.
 - **State readers are shared, not re-derived.** `importer.py` and `diff.py` read through `state.py`; a new reader extends `state.py` instead of opening the dir a second way. The same rule covers the `dict[str, object]` an `export_state` / `import_state` call returns: `export.py` and `importer.py` narrow it through `result_count` / `result_rows` / `result_paths`, never a `cast`.
@@ -33,8 +34,8 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 - **Git runs through `git.py` only.** Every invocation goes through `run_git`, which passes an argv list from `git_argv` (no shell), neutralizes the repo-local settings that execute a program (`core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `gpg.program`, `protocol.ext.allow`), and kills the whole process group on timeout so an `ssh` transport does not outlive the call. A new git call bypasses that helper only if it can name why. `run_git`'s default `timeout` (`_GIT_TIMEOUT`) is sized for a local probe; an invocation that contacts a remote (`push`, `pull`, `fetch`) passes `GIT_NETWORK_TIMEOUT`.
 - **One field schema, one reconciliation policy.** `SYNC_FIELD_RULES` defines
   native field direction/ownership. `state.py` owns baseline and freshness
-  helpers; callers reuse them. The baseline advances only equal fields after
-  successful writes, never previews or failed applications. Remote removals
+  helpers; callers reuse them. Only equal fields advance after successful
+  writes. Previews and failed applications leave reconciled fields intact. Remote removals
   require explicit resolution; push must not silently resurrect them.
 - **Canonical source and provenance.** Prototype imports update the C signature
   through `rebrew.c_syntax.parser`. Type edits use `rebrew.c_syntax.struct_parser`. No PROTOTYPE comments.

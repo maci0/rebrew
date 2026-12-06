@@ -242,10 +242,12 @@ def _layout_at(root: Path, path: Path, st: stat_result) -> AddressCommentLayout:
 def address_comments_for_file(
     filepath: Path, *, module: str | None = None, project_root: Path | None = None
 ) -> AddressCommentFormat:
-    """Read source-comment settings for metadata APIs that have a path, not a config.
+    """Resolve source-comment settings for a path without loading a binary or toolchain.
 
-    Shared files must have compatible target dialects. This reads configuration
-    only: source discovery must not load the reference binary or a toolchain.
+    An explicit *module* selects matching targets. Otherwise the file's source
+    root, including the shared root, determines the applicable targets.
+    Conflicting formats raise ``ConfigError``. Use the project format when no
+    target matches and the built-in format when no project config is available.
     """
     from rebrew.workspace.config import walk_up_to_root
 

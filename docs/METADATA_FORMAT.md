@@ -54,15 +54,18 @@ existing fields and verdicts intact. `record_function_identity` and
 `record_function_rows` are the Python identity writers. `update_field`,
 `remove_field` and batch forms edit ordinary state. STATUS writes go only through
 `update_source_status` / `update_statuses_batch`. Byte-match STATUS is earned
-only by comparison; `prove` writes semantic `PROVEN`, while intake, BinSync
-`--create-missing`, and splat import scaffold `STUB`. EXACT and RELOC are byte
-matches; PROVEN is overwritten by the next byte comparison. Parked SKIP and
-unfinished STUB retain their documented writer rules.
+by comparison. Whole-function `prove` records `EXACT` or `RELOC` for an
+already-matching object, or `PROVEN` after symbolic equivalence.
+`diagnose near --fix-blocker` can record `NEAR_MATCHING`. Intake,
+`rebrew source document-unmatched`, `rebrew binsync import --create-missing`,
+and `rebrew source import-splat` scaffold `STUB`. `EXACT` and `RELOC` are
+byte matches. The next accepted byte verdict replaces `PROVEN`. Parked
+`SKIP` and unfinished `STUB` retain their documented writer rules.
 
 `similarity` is an optional numeric percentage in `[0, 100]`, including zero.
 Only the locked test/verify verdict writer sets it, copying
 `verification.similarity` when it accepts the comparison. Generic setters and
-removers refuse this field. A subsequent accepted comparison without a score
+removers refuse this field. An accepted status write without a verification score
 clears it; retiring or replacing a source binding clears the current score while
 retaining it in binding history. Source, header, compiler, size and flag changes
 make the score stale; live readers omit stale measurements until reverified.

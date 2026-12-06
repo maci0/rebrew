@@ -34,8 +34,9 @@ has not been imported. Retiring exports preserves configured inventory files.
 
 Local views follow canonical inputs without a generated store. Shared accounting
 and normalization prevent the two dashboards from inventing separate answers.
-Cold live reads do more analysis than parsing a prebuilt document, so dependency
-tracking, caching and measured rejecting controls are part of the contract.
+Cold live reads do more analysis than parsing a prebuilt document. The reader
+caches views by input fingerprint, checks the inputs again before publication,
+and reports a target failure if its inputs changed during the read.
 
 Offline exports remain useful for sharing and disconnected browsing, and are
 read-only in Recoverage. Refresh generates no files; backup/restore operate only

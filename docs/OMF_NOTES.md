@@ -3,25 +3,30 @@
 Watcom `wcc386` emits **OMF** ("8086 relocatable (Microsoft)") by default.
 Every tested `-bt=` / `-fo=` / `owcc` combination produced OMF. None produced COFF.
 LIEF cannot parse OMF. `rebrew.matcher.parsers.parse_obj_symbol_and_relocs`
-handles it: a 16-bit MSVC object goes to `rebrew.formats.omf16`, and every
-other OMF object is converted with objconv before the COFF path. When
-`tools/objconv/objconv` is present, Rebrew prefers that fixed build (16-bit
-relocation methods and COMDAT-to-COFF sections); the directory is gitignored
-and not shipped, so a wheel install falls back to a PATH `objconv`. Stock
+checks for a framed `0xA0` or `0xC2` record after identifying an OMF input.
+This selects the built-in `rebrew.formats.omf16` parser for supported Turbo C,
+Watcom and MSVC objects. If the record check fails or the parser cannot
+extract the requested symbol, objconv converts the object for the COFF path.
+
+Rebrew prefers `tools/objconv/objconv` when present. That fixed build
+handles 16-bit relocation methods and COMDAT-to-COFF sections. The
+gitignored directory is absent from the wheel, which falls back to PATH. Stock
 objconv 2.52 crashes with "buffer overflow detected: terminated" on MSVC
 1.52 objects and on the `/O` dialect below.
 
 ## Current parser contract
 
-Record lengths use the full unsigned 16-bit little-endian word, including the
-checksum byte. The high bit is part of the length, not a checksum flag. A
-truncated high-bit record cannot be mistaken for a shorter complete record.
+The record walker uses the full unsigned 16-bit little-endian length,
+including the checksum byte. The walker treats the high bit as part of
+the length, so a truncated high-bit record cannot be read as a shorter
+complete record.
 This does not promise rejection of every malformed tail after code was parsed.
 
-`rebrew.formats.omf16.code_relocs(code, start, end, use32=False)` infers slots
+`rebrew.formats.omf16.code_relocs(code, start, end, *, use32=False)` infers slots
 from decoded instructions in a USE16 or USE32 segment. Pass the segment's
-USE32 flag as `use32`. Each key is the first operand byte relative to the
-start of `code[start:end]`. Near calls and jumps use `rel16` or `rel32`,
+USE32 flag as `use32`. Capstone is required. If handle construction fails,
+the function returns no slots. Each key is the first operand byte relative
+to the start of `code[start:end]`. Near calls and jumps use `rel16` or `rel32`,
 and absolute memory uses `disp16` or `disp32`. Their widths are two and
 four bytes, respectively. Far pointers use `far16` (four bytes) or
 `far32` (six bytes), including the selector. Encoded size overrides decide
@@ -68,9 +73,10 @@ underscore (`f_`, `callg_`). `parse_obj_symbol_and_relocs` returns `callg_`
 as `68 04 00 00 00 e8 .. .. .. .. e8 .. .. .. .. 03 05 .. .. .. .. c3` with
 relocs `{6: __CHK, 11: f_, 17: _g}`.
 
-Detection of "this is OMF" is the first record type in `0x80..0xA0` plus a
-plausible length (`matcher/parsers.py`). A 16-bit MSVC object matches that
-prefix too, so the 16-bit parser runs first.
+The outer OMF format check in `matcher/parsers.py` accepts a first record
+type in `0x80..0xA0` and a length in `1..0x4000` after applying `& 0x7FFF`.
+That mask is only for prefix classification. The record walker uses the full
+length described above.
 
 ## 16-bit MSVC 1.52, unoptimized
 
@@ -97,10 +103,9 @@ the second function in the stream. Symbols match across `_add` / `add` /
 `add_`, and a Borland Pascal uppercase spelling (`F` for `f`).
 
 The minimal parser does not decode FIXUPP or BAKPAT. It derives `rel16` slots
-from decoded `e8` / `e9` instructions, including local jumps. If Capstone cannot
-initialize, `code_relocs` returns no slots. In the fixture, `_add` gets slots 7
-and 18, and `_main` gets 7, 20 and 26. The parser labels each `rel16`; it does
-not recover `__aNchkstk` by name.
+from decoded `e8` / `e9` instructions, including local jumps. In the fixture,
+`_add` gets slots 7 and 18. `_main` gets 7, 20 and 26. The parser labels
+each `rel16` without recovering the `__aNchkstk` symbol name.
 
 Turbo C and 16-bit Watcom fixtures end `0xA0` LEDATA with a valid checksum
 (record sum, type and length included, is 0 mod 256). The unoptimized MSVC
@@ -147,9 +152,7 @@ is code record `i`. Statics in `0xCA` precede the `0x96` publics.
 well-framed prefix. Relocs follow the decoded-instruction contract above. The
 `/O` fixtures exercise absolute `disp16` operands (`a0`-`a3` moffs, and modrm
 `mod=00 rm=110` such as `add ax,[global]` / `push [global]`) and the far
-`9a` / `ea` slots. Capstone in 16-bit mode locates each displacement. If handle
-construction fails, `code_relocs` returns no slots; the Capstone import itself
-is required. Verified:
+`9a` / `ea` slots. Capstone in 16-bit mode locates each displacement. Verified:
 `_f` (near) = `{1: disp16}`, `_callg` (near) = `{1: rel16, 5: disp16}`,
 `_callg` (far) = `{1: far16, 7: disp16}`.
 

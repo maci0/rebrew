@@ -5813,25 +5813,17 @@ module = "SERVER"
         walk(spec)
 
     def test_every_route_declares_a_500(self) -> None:
-        """The handler guard wraps every route, so no route is 500-free.
-
-        A route with no declared 500 leaves a generated client with no
-        branch for a server-side failure, and a client that treats it as
-        an unlisted status either drops the body or reports success.
-        """
+        """Every route declares a GET error envelope and a bodyless HEAD 500."""
         responses = _spec()["components"]["responses"]
         for path, item in _spec()["paths"].items():
-            for method in ("get", "head"):
-                ref = item[method]["responses"]["500"]["$ref"]
-                name = ref.rsplit("/", 1)[-1]
-                # ``DatabaseError`` is the only 500 response there is now:
-                # the SQLite ``CorruptStats`` route answer is gone with the
-                # stored aggregate it read.
-                assert name == "DatabaseError", (path, method, name)
-                assert (
-                    responses[name]["content"]["application/json"]["schema"]["$ref"]
-                    == "#/components/schemas/Error"
-                ), (path, method, name)
+            get = item["get"]["responses"]["500"]["$ref"].rsplit("/", 1)[-1]
+            head = item["head"]["responses"]["500"]["$ref"].rsplit("/", 1)[-1]
+            assert (
+                responses[get]["content"]["application/json"]["schema"]["$ref"]
+                == "#/components/schemas/Error"
+            ), path
+            assert "content" not in responses[head], path
+            assert responses[get]["headers"] == responses[head]["headers"], path
 
     def test_documented_4xx_name_every_code_the_route_answers(self, dashboard: Dashboard) -> None:
         """A status the server answers two ways must document both codes.

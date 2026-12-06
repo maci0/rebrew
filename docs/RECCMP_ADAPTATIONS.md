@@ -35,10 +35,10 @@ for op in m.get_opcodes():  # DiffOpcode(tag, a_start, a_end, b_start, b_end, a,
 - There is no difflib-style opcode-grouping helper here: renderers trim long
   `equal` runs to *n* lines of context themselves.
 
-**near-diag integration.** `align_and_classify` computes `_auto_pins`:
-instructions whose raw encoding is byte-identical AND unique on both sides
-are pins, because register or encoding churn elsewhere cannot produce such
-a landmark. The pin-partitioned opcodes feed the per-pair classifier
+**near-diag integration.** `align_and_classify` uses `_auto_pins` to find
+instructions with byte-identical encodings that occur once on each side.
+It drops crossing candidates so the remaining pins advance in order on
+both sides. The pin-partitioned opcodes feed the per-pair classifier
 (`match` / `register` / `encoding` / `equivalent` /
 `reloc` / `structural`).
 
@@ -80,11 +80,12 @@ as the `vtordisp` section (VA, target, disp, addend, size).
 
 ## float_const: float constant pool
 
-x87 instructions with an absolute memory operand (`D8`-`DF` opcode space,
-`mod=00` forms) can reference constants instead of variables. Capstone
-(x86-32) walks each code region, so a copy of those bytes inside another
-instruction's immediate is not a reference. A pointer is kept when it lands
-in a read-only data region and (optionally) sits at a relocation site.
+Capstone (x86-32) walks each code region. `find_float_consts` recognizes an
+allowlist of x87 loads, arithmetic and comparisons with absolute 32-bit
+displacements (`D8`/`DC` arithmetic and comparisons, `D9`/`DD` loads).
+The entire 4- or 8-byte value must fit inside one read-only span. When
+`reloc_sites` is supplied, the displacement operand must begin at one of
+those VAs. Short reads are skipped.
 
 ```python
 from rebrew.c_syntax.float_const import find_float_consts
@@ -93,9 +94,10 @@ consts = find_float_consts(
     code_regions,  # [(va, bytes)] per executable section
     const_regions,  # [(start_va, end_va)] read-only spans
     read_at,  # (va, size) -> bytes over the image
-    reloc_sites=None,  # optional set of reloc VAs; filters immediates
+    reloc_sites=None,  # optional set of relocation VAs
+    byte_order="<",  # struct byte-order prefix for constant data
 )
-# -> FloatConstant(address, size=4|8, value)
+# Yields FloatConstant(address, size=4|8, value).
 ```
 
 Complements `rebrew source inline-strings` (strings, not floats) for data

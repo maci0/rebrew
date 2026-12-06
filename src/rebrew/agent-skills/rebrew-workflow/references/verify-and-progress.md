@@ -16,12 +16,12 @@ rebrew lint --fix                       # drop W029-redundant cflags, backfill k
 rebrew lint --fix --dry-run
 rebrew lint --summary
 rebrew lint --quiet                     # errors only
-rebrew orphans list # metadata rows whose source file is missing
-rebrew orphans prune --dry-run # preview prune (EXACT/RELOC/PROVEN held back)
+rebrew orphans list # find orphaned rows using source and inventory evidence
+rebrew orphans prune --dry-run # preview prune while holding back earned results
 rebrew verify --prune-orphans --dry-run # preview the same prune inside a verify pass
 rebrew verify --prune-orphans           # deletes orphan blocks; --dry-run / --no-promote only counts
 rebrew orphans drop 0x<VA> --dry-run # preview one VA's block (functions + data)
-rebrew orphans drop 0x<VA> # delete only when this removal is explicitly authorized; no undo
+rebrew orphans drop 0x<VA> # can delete a bound row. Apply only with explicit authorization, as there is no undo.
 rebrew types check # struct layouts vs decompiler evidence
 rebrew types apply <file> --param N --type T
 rebrew verify --data --built build/<target>
@@ -31,7 +31,7 @@ rebrew build check-text-placement --built build/<target>
 rebrew build check-data-placement --built build/<target>
 ```
 
-`rebrew verify` checks every function in the selected target and reuses cached
+`rebrew verify` checks eligible function bindings in the selected scope and reuses cached
 results. `--no-cache` bypasses saved verification results; compiled objects
 may still be reused.
 It syncs STATUS (SKIP preserved, PROVEN replaced by the byte result).
@@ -39,12 +39,18 @@ EXACT/RELOC clears BLOCKER unless the source still has `__asm`, `_asm`, or `__em
 (kept; lint W020). Exit 1 if any function fails. `passed` counts EXACT/RELOC only.
 
 Run `rebrew verify --text --built <raw-image> --raw-link` to promote RELOC
-functions whose bytes match at their reference VAs. A configured `raw_link` acknowledges the raw image. `text.linked.kept_reloc` explains skipped
-promotions. Reverify after relinking.
+functions whose bytes match at their reference VAs. `--raw-link` acknowledges
+the raw image. The configured `raw_link` is acknowledged automatically when
+used, including when passed as `--built`. `text.linked.kept_reloc` explains
+skipped promotions. Reverify after relinking.
 
 `rebrew lint` exits 1 on errors. Record link-only file purposes with
 `rebrew source register <file> --support "<reason>"`; the purpose lives in
 `rebrew-functions.toml` under `[source.files]`.
+
+Orphan checks also report missing support files. Prune holds back `EXACT`,
+`RELOC`, `PROVEN`, and `VERIFIED` data unless `--include-matched` is passed
+to `rebrew orphans prune`. Automatic pruning preserves history-bearing rows.
 
 `verify --data` and `verify --whole-binary` inspect existing images without a
 function scan, compiler runner, or function cache/baseline writes. Add
@@ -53,8 +59,8 @@ function verification. JSON reports `functions_checked` separately.
 
 `verify --data` writes data verdicts only for an acknowledged raw link.
 For a PE with a layout package, use `rebrew build residue <raw-image> --json`
-to compare whole-file equality before and after postlink. Inspect each fixer's
-`section_changes` to trace a difference.
+to compare whole-file equality before and after postlink. Inspect `.data` in
+each fixer's `section_changes` to trace reference-supplied data.
 
 Select experimental unshare with `rebrew verify --experimental-unshare` or
 set `[compiler] execution_backend = "unshare"`. Ordinary invocations use a
@@ -96,9 +102,11 @@ agreement with the reference, whole file and per section. `informative` counts
 only positions where the reference byte is non-zero, so zero padding cannot
 inflate it. A high score still leaves placement to `verify --data` and section
 structure to `verify --whole-binary`.
-`rebrew verify --compare` diffs against the selected baseline (`.rebrew/verify_baseline.toml`,
-or its per-target file under `.rebrew/targets/`; exit 1 on regression). First run
-warns and skips the diff.
+`rebrew verify --compare` diffs against the selected baseline (`.rebrew/verify_baseline.toml`
+or its per-target file under `.rebrew/targets/`). A missing baseline skips the
+diff and warns. A full plain run can advance the baseline. A failed `--compare`
+exits 1 on regression and preserves the baseline, and a scoped run leaves the
+whole-project baseline alone.
 
 Local dashboards read canonical project metadata, inventory and binaries directly.
 Run `rebrew coverage serve` (or `recoverage serve` inside a Recoverage
@@ -106,17 +114,13 @@ checkout) inside the project; there is no `db_dir` setting or prerequisite
 export. Optional portable snapshots are generated
 with `rebrew coverage export --output snapshots/`; serve them with
 `rebrew coverage serve --snapshots snapshots/` or set
-`RECOVERAGE_SNAPSHOTS` for Recoverage. Comparison writers record durable status
-transitions in function metadata. Preview and run
+`RECOVERAGE_SNAPSHOTS` for Recoverage. Comparison writers append transitions to
+`STATUS_HISTORY` atomically. Generic field setters cannot edit it, and automatic
+source cleanup preserves identities carrying this history. Preview and run
 `rebrew coverage import-history --snapshots db/ --dry-run` before retiring older
 exports, then repeat without `--dry-run`. Keep inventory JSON if configured there.
 Ordinary edit stamps, external origins and verification evidence remain separate
 canonical facts; deleting derived views never deletes them.
-
-`STATUS_HISTORY` is comparison evidence: accepted verdict transitions record it
-atomically. Generic metadata setters cannot edit it. Import older portable events
-with `coverage import-history` before retiring exports; automatic source cleanup
-preserves identities carrying this history.
 
 ## Library origin and the build provider
 

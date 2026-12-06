@@ -5,22 +5,21 @@ LLVM code generation, which differs from MinGW GCC in several shapes.
 These differences identify compiler-family behavior; they do not establish
 a fingerprint unique to Zig among LLVM frontends.
 
-**Profiles:** `mingw-16.2.0` (structural matching only; LLVM vs GCC codegen
-means byte-exact matching is not expected).
+**Structural comparison profile:** `mingw-16.2.0` (GCC).
+The probe results below cover Zig 0.16.0.
 
 ## What is verified
 
 - Same external markers as MinGW GCC: `.buildid` section (GNU ld),
-  `0f 1f` GNU nops, few/no CRT imports.  A Zig build looks like a
-  MinGW build to every byte-level detector.
-- The **only** discriminator is a sibling PDB whose module list
-  contains `.zig-cache` paths (via `llvm-pdbutil`): verified in
-  rebrew's PDB backend (a real Zig PDB produced the marker).
+  `0f 1f` GNU nops, few/no CRT imports.
+- A real Zig PDB verified `.zig-cache` module paths as a detection signal
+  via `llvm-pdbutil`. Rebrew also checks parsed toolchain identity,
+  `.zig-cache` in build flags, and Zig in compiler strings.
 
 ## Register conventions / Loops / Switch
 
 - LLVM x86-32 codegen: standard cdecl, `ebx/esi/edi` callee-saved;
-  none of it Zig-distinctive vs MinGW.  Probe results below cover Zig 0.16.0; other Zig versions are unverified.
+  shared with MinGW.
 
 ## Integer division
 
@@ -38,9 +37,8 @@ means byte-exact matching is not expected).
 
 ## 100% unique to this version
 
-- **None verified.**  No byte-level Zig marker exists in the tested
-  toolchain set; the `.zig-cache` PDB path is a *metadata* marker,
-  not codegen.
+- The probes establish the LLVM-family patterns listed below. The
+  sibling PDB provides the verified Zig-specific metadata signal.
 
 ## Version deltas
 
@@ -53,19 +51,14 @@ means byte-exact matching is not expected).
 (different register allocation, `55 89 e5` frame prologues, `0f 1f`
 nops) but shares every probe13 family shape; libcall strlen, signed
 `char` (`shr al,7` in `c_cmp`), `movzx` for unsigned-char sums,
-EAX:EDX 8-byte struct returns.  No zig-vs-gcc byte marker exists in
-the probe13 set; the "indistinguishable from MinGW GCC" claim is
-re-verified.
+EAX:EDX 8-byte struct returns.
 
 ## Probe14 re-verification: first byte-level divergences, still not Zig markers
 
 `probe14.c` (zig 0.16.0, -O2): 64-byte memcpy inlines as
 eight 8-byte `movsd` SSE loads/stores (`f2 0f 10 … f2 0f 11 …`) where MinGW
-GCC emits a register-block; the first verified byte-level divergence
-in the corpus probes.  It is an LLVM codegen style, not a Zig marker
-(any LLVM-front-end PE build shows it), so the "no Zig-specific
-codegen fingerprint" claim stands, sharpened to: *divergences exist
-and are LLVM-family traits, not Zig identifiers*.  Zig also uses
+GCC emits a register-block copy. Probe14 shows a difference in copy
+strategy beyond the register and frame differences in Probe13. Zig also uses
 `cmov` for `a ? 7 : 13` (shared with VC 11.0), `shld` for 64-bit
 shifts (shared with MSVC 7.0+/GCC/bcc32), and `inc eax` (`40`) for
 `g_counter++` (like non-8.0 MSVC, unlike GCC's `83 c0 01`).
@@ -96,35 +89,29 @@ zig-vs-gcc byte marker in either dimension.
 
 - **Probe22 (Zig/LLVM)**: C24 negation via `cmove` (`0f 44 c1`); switch preamble `movzx`-based (`0f b6 08; 83 c1 fd; 83 f9 66`); flags use dword `test` (`f7 c2`); no AH-slot ops.  See RULES.md F15/C24.
 
-
 ## Probe23: Findings 23-36 shapes (round 20)
 
 - **Probe23 (Zig/LLVM)**: branchless if-conversion via `cmov`-family; FPU clamp via SSE `comisd`; idx via lea; LLVM traits.  See RULES.md F19/F22.
-
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
 - **Probe24 (Zig/LLVM)**: word zero-extend movzx; in-place float add via SSE; LLVM traits.  See RULES.md C29/D9.
 
-
 ## Probe25: Finding 44 primitives (round 22)
 
 - **Probe25 (Zig/LLVM)**: clamp via cmov-family; LLVM traits.  See RULES.md C30.
-
 
 ## Probe26: Finding 45 early-return placement (round 23)
 
 - **Probe26 (Zig/LLVM)**: early returns inline; LLVM traits.  See RULES.md F25.
 
-
 ## Probe27: Findings 46-50 primitives (round 24)
 
 - **Probe27 (Zig/LLVM)**: fail paths merge; LLVM traits.  See RULES.md F25.
 
-
 ## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
 
-- **Probe28 (Zig/LLVM)**: FP const via SSE; rotates via LLVM's rol; LLVM traits.  See RULES.md D10/D11.
+- **Probe28 (Zig/LLVM)**: FP const via SSE; the rotation shapes use a left shift or scaled LEA, an arithmetic right shift and OR. No `rol` occurs in `rot3`, `rot8`, or `rot16`.  See RULES.md D10/D11.
 
 ## Probe29: round-29 markers (Zig 0.16)
 

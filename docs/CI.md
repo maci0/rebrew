@@ -4,10 +4,11 @@ Package gates check Rebrew contributions. Workspace gates verify downstream proj
 
 ## Package CI (this repo)
 
-[CI](../.github/workflows/ci.yml) runs lint, tests, hook parity, package
-checks, and CLI contract checks on Ubuntu 24.04. Python jobs use the
-patch pinned in `.python-version`. The test job fetches full Git history
-and tags for release-contract tests.
+[CI](../.github/workflows/ci.yml) runs lint, tests, platform checks, hook
+parity, package checks, and CLI contract checks on Ubuntu 24.04. The platform
+matrix also runs on macOS and Windows. Python jobs use the patch pinned in
+`.python-version`. The test job fetches full Git history and tags for
+release-contract tests.
 
 ### Dependencies and host tools
 
@@ -21,10 +22,10 @@ outage.
 | Job | Dependency install |
 | --- | --- |
 | Lint and test | `uv sync --locked --all-extras --group similarity`, with a dedicated uv cache for the all-extras build |
-| Pre-commit and CLI contract | `uv sync --locked`, with the sibling checkout present for resolution |
+| Platforms, pre-commit and CLI contract | `uv sync --locked`, with the sibling checkout present for resolution |
 | Package | `make smoke-wheel` uses `uv sync --frozen --no-dev --no-default-groups --no-install-project` in `.venv-pkg`, then installs the wheel with `--no-deps`. This job skips the sibling clone. |
 
-Each workflow `uv sync` (both workflows) and `make setup` run through
+Workflow `uv sync` and `make setup` run through
 [`tools/ci_uv_sync.sh`](../tools/ci_uv_sync.sh), which retries a failed sync
 twice, after 5 s and 10 s: now and then uv reads a release-URL wheel as the
 storage's XHTML error page and fails without retrying. The lock's
@@ -33,8 +34,8 @@ hashes reject wrong bytes on every attempt.
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
 for the python-flirt sdist build. The test job adds `default-jdk` for vnu and
-`nasm patch build-essential pkg-config libjson-c-dev` for assembly, vendor,
-and native runner tests. Its disposable runner enables unprivileged user
+`nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
+native runner tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. Rebrew leaves host policy changes
 to the operator on local machines.
 
@@ -89,7 +90,7 @@ sibling clone and drift check. It reports drift for manual review.
 
 Branch protection on `main` must require every job in `ci.yml`; a rule that
 lists a subset leaves the rest advisory. GitHub names the checks after the job
-id, with the `test` matrix expanded per entry, so the required contexts are
+ID, expanding each matrix entry into its own check. The required contexts are
 `lint`, `test (3.15.2)`, `platforms (ubuntu-24.04)`, `platforms (macos-latest)`,
 `platforms (windows-latest)`, `pre-commit`, `package`, and `cli-contract`.
 
@@ -97,13 +98,14 @@ id, with the `test` matrix expanded per entry, so the required contexts are
 |-----|------|
 | `lint` | ruff, ruff format, mypy, `uv audit` |
 | `test` | the full suite on Python 3.15.2 with the coverage floor, fixture freshness, idempotency sweep, and W3C validation |
-| `platforms` | on Linux, macOS and Windows: every rebrew module imports, and `rebrew ops serve` starts and answers its release op and a supervised op, or refuses that op with the 501 `supervision-unavailable` detail this host's startup probe gives, and prints the probe's report (`tests/test_platforms.py`) |
+| `platforms` | On Linux, macOS, and Windows, every Rebrew module imports and `rebrew ops serve` answers its release op. The test prints the startup probe report and checks successful supervision or a 501 `supervision-unavailable` refusal with the probe's detail (`tests/test_platforms.py`). |
 | `pre-commit` | hook parity, including shellcheck, yamllint and biome |
 | `package` | reproducible build, wheel smoke test, sdist member and payload comparison, SBOM, and provenance attestations |
 | `cli-contract` | public help, schema and CLI output contracts |
 
-`tests/test_ci_pins.py` compares this table against the job ids `ci.yml`
-defines. Update branch protection when a job is added, renamed, or removed.
+`tests/test_ci_pins.py` checks the table's job IDs against `ci.yml`. Update
+the expanded context names above and in branch protection when matrix entries
+change. Update branch protection when a job is added, renamed, or removed.
 A job added to `ci.yml` becomes required only when named by the rule. An
 old required check that the workflow no longer reports blocks pull requests.
 
@@ -120,8 +122,8 @@ rebrew verify --compare --json
 
 # End-to-end splice check. Default: fail only on hard mismatches.
 # --strict-catalog also fails when any splice-set entry lands in
-# skipped_catalog (unresolved symbol, size mismatch, ...). No separate
-# zero-splice rule.
+# skipped_catalog (e.g. unresolved_symbol). Size mismatches already fail.
+# No separate minimum splice count.
 rebrew build round-trip --strict-catalog --json
 ```
 
@@ -134,7 +136,7 @@ With a missing or incompatible baseline, any failed function fails the run.
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | Mismatch / regression / catalog failure (`--strict-catalog`) |
+| 1 | Mismatch, regression, or strict catalog failure. A function-level `NOT_RUN` can fail the verify gate. |
 | 2 | Config / infrastructure error |
 
 ### When to use `--strict-catalog`

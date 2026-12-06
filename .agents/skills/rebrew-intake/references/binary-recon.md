@@ -1,6 +1,7 @@
-# Optional binary recon (fingerprint / PE / crypto / source security)
+# Optional binary recon
 
-Optional after doctor: check identity or threat surface before triage.
+Use the dossier, fingerprints, PE metadata, strings, crypto scan, or source
+security scan before FLIRT and catalog triage.
 
 ## Binary dossier
 
@@ -22,8 +23,9 @@ rebrew binary fingerprints original/<filename>    # fingerprint a specific binar
 
 Returns streamed digests (md5/sha1/sha256/sha512, SHA-3 family, crc32), imphash,
 export hash, Rich-header hash, and per-section entropy. Cheap build-identity
-checks: `imphash`, `export_hash`, `rich_header_hash`; `format` / `arch` confirm
-the toolchain family intake assumes.
+checks include `imphash`, `export_hash`, and `rich_header_hash`. `format` and
+`arch` identify the executable format and instruction set. Use
+`rebrew toolchain detect` to assess the compiler family.
 
 ## PE metadata
 

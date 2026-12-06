@@ -1,9 +1,7 @@
-"""Export-table comparison (original target vs recompiled build).
+"""Compare the sets of named PE exports in the original and recompiled images.
 
-reccmp ``verexp`` equivalent: verifies that the recompiled binary exports the
-same API surface as the original.  Compares export *names* only — addresses
-are ignored because the recompiled binary's layout legitimately differs —
-so a missing or renamed export fails the check (exit ``EXIT_MISMATCH``).
+Like reccmp ``verexp``, compare names. A missing or added name fails the
+check (exit ``EXIT_MISMATCH``). Addresses and unnamed exports are ignored.
 
 Usage:
     rebrew build check-exports path/to/recomp.dll
@@ -35,11 +33,10 @@ _PRINT_LIMIT = 15
 
 
 def compare_exports(original: Path, recomp: Path) -> dict[str, Any]:
-    """Compare the export sets of *original* and *recomp*.
+    """Return the comparison of named exports in *original* and *recomp*.
 
-    Returns a dict with ``missing`` (present in the original, absent from
-    the recompiled build), ``added`` (recomp-only), and ``match`` — the
-    reccmp verexp semantics, addresses intentionally ignored.
+    The report contains ``original``, ``recompiled``, ``original_count``,
+    ``recompiled_count``, sorted ``missing`` and ``added`` names, and ``match``.
     """
     orig_exports = parse_exports(original)
     recomp_exports = parse_exports(recomp)

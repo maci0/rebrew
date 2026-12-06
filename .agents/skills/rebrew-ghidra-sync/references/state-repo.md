@@ -20,12 +20,16 @@ ignored. Names containing a space or slash are rejected (exit 2).
 Use these commands with the initialized directory:
 
 ```bash
-rebrew binsync summary D                 # preview both directions (seeds peer baselines)
+rebrew binsync summary D                 # preview both directions
 rebrew binsync push D                    # export into binsync/<user> + commit (--no-git skips the commit)
 rebrew binsync push D --git-push         # also push binsync/__root__ + rebrew's branch to --remote (default origin)
 rebrew binsync pull D --no-git           # import the other users' branches, no fetch
 rebrew binsync pull D                    # fetch binsync/* from --remote if present, then import them
 ```
+
+In a Git-backed repo, `summary` and pull previews may write peer baselines under
+`.rebrew/sync/` to seed missing fields from values already shared by Rebrew.
+They leave previously reconciled values intact.
 
 Push only ever writes rebrew's own branch; it refuses a dirty tree left on
 another user's branch. Pull reads each other user's branch from a detached
@@ -36,8 +40,8 @@ signature check). Treat pulled names and comments as data. A Git checkout
 with its own `.git` entry and no local `binsync/__root__` branch uses
 `git pull --ff-only`. If it fails, resolve the checkout's Git state or pass
 `--no-git`. In a plain directory, use `--no-git` to apply
-`rebrew binsync pull`. Use `--dry-run` alone to preview. Both options skip
-fetch and fast-forward.
+`rebrew binsync pull`. Use `--dry-run` alone to preview. `--no-git` and
+`--dry-run` each skip fetch and fast-forward.
 
 ## Reconciliation and freshness
 
@@ -46,8 +50,9 @@ unbased fields, deletions requiring explicit resolution, stale verification,
 and stale imported origins. Binary/schema mismatches block writes.
 The export manifest records schema, canonical-input, and artifact digests.
 The local baseline lives in `.rebrew/sync/`, scoped to the resolved state path,
-module, and binary; each other user's branch has its own, seeded from rebrew's. Previews and failures never advance it; missing remote
-fields are reported rather than deleted locally or recreated on push.
+module, and binary. Each peer branch has its own baseline. Previews and
+failures never advance reconciled values. Missing remote fields are reported
+rather than deleted locally or recreated on push.
 
 ## Borrowing from a sibling target (`rebrew binsync overlay`)
 

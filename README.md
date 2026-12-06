@@ -14,10 +14,17 @@ symbol exports. See the
 ## Quick Start
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and use
-Python 3.15+. Standard local setup uses Linux x86_64 with Docker or Podman. Installation builds the `python-flirt` dependency and requires Rust
-(`cargo` and `rustc`). See [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
+Python 3.15+. The standard local setup uses Linux x86_64 with Docker. To use
+Podman, set `REBREW_CONTAINER_RUNTIME=podman` in the environment that runs Rebrew. See
+[toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
 
-In the download directory, install the wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).
+Rebrew defaults to building `python-flirt` from source, which needs Rust
+(`cargo` and `rustc`). On qualified CPython 3.15 hosts (Linux glibc, macOS ARM64,
+Windows AMD64), a fixed-platform uv project can verify and pin a native wheel in
+`tool.uv.override-dependencies`. See the
+[binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
+
+Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases), then install it from that directory.
 
 ```bash
 uv tool install ./rebrew-*.whl
@@ -37,7 +44,7 @@ rebrew doctor
 rebrew todo
 ```
 
-If setup reports a missing compiler image, prepare it and rerun `doctor` before matching. Follow the
+If `rebrew doctor` reports a missing compiler image, prepare it and rerun the check before matching. Follow the
 [first-binary walkthrough](https://github.com/maci0/rebrew/blob/main/docs/GETTING_STARTED.md)
 or use the [manual setup guide](https://github.com/maci0/rebrew/blob/main/docs/ONBOARDING.md).
 
@@ -50,7 +57,7 @@ the full path for a downloaded wheel.
 uv tool install --reinstall "rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl"
 ```
 
-From Git.
+To reinstall from Git, run the same command with the Git URL.
 
 ```bash
 uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'
@@ -60,16 +67,13 @@ Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. On a
 platform without a JPype wheel for Python 3.15, BinSync's JPype dependency builds
 from source and needs a JDK, Apache Ant, and C build tools. See [BinSync setup](https://github.com/maci0/rebrew/blob/main/docs/BINSYNC_INTEGRATION.md).
 
+Install `rebrew[pgsql]` and system `libpq` for the
+[PostgreSQL metadata backend](https://github.com/maci0/rebrew/blob/main/docs/METADATA.md#postgresql).
+
 ## Development
 
 Follow the [contributor bootstrap](https://github.com/maci0/rebrew/blob/main/CONTRIBUTING.md#bootstrap-clean-clone)
-for the pinned sibling `resembl` checkout (`v5.4.2`) and host tools. `make help` lists contributor targets.
-
-Rebrew distributes wheels and source archives through GitHub Releases. The
-maintained `python-flirt` binding also publishes native wheels for qualified
-CPython 3.15 hosts (Linux glibc, macOS ARM64, Windows AMD64). A fixed-platform
-project managed by uv can pin a release wheel in `tool.uv.override-dependencies`
-after verifying its hash. See the [binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
+for host tools and the sibling `resembl` checkout (tag `v5.4.2`). `make help` lists contributor targets.
 
 ## License
 

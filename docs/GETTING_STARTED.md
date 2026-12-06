@@ -28,7 +28,7 @@ cd game-decomp
 rebrew intake /path/to/game.exe
 ```
 
-`intake` suggests a compiler profile, copies the binary into `original/`,
+`intake` selects a compiler profile, copies the binary into `original/`,
 builds a function inventory, and generates stubs for unmatched functions it can
 document. The summary counts discovered and documented functions.
 If you know the compiler, pass `--toolchain <profile>`. See
@@ -59,9 +59,9 @@ rebrew todo
 ```
 
 `status` reports file agreement, accounted executable bytes, and stored data
-verdicts with separate denominators. `todo` ranks actions by affected byte
-extent and estimated effort. For your first match, pick a small function whose
-disassembly you understand. See [status and queue accounting](CLI.md#rebrew-status).
+verdicts with separate denominators. `todo` ranks actions by priority tier,
+affected bytes, then `roi_score`. Address setup items first. For your first
+match, pick a small function whose disassembly you understand. See [status and queue accounting](CLI.md#rebrew-status).
 
 ### 5. Check library attribution
 
@@ -81,13 +81,17 @@ compare the function against it. See the [library commands](CLI.md#rebrew-librar
 ### 6. Match a function
 
 Open the source path from `rebrew todo`. For a function without source, run
-`rebrew skeleton` with its virtual address (VA). For example, use
-`rebrew skeleton 0x00401000` and open the path it reports. Replace the stub
-with C based on the disassembly, then test it. Substitute your function's
-address and file path in these commands:
+`rebrew skeleton` with its virtual address (VA) and open the reported path. Replace the stub
+with C based on the disassembly. Substitute your function's address and path.
 
 ```bash
+rebrew skeleton 0x00401000  # if source is missing
 rebrew binary asm show 0x00401000
+```
+
+After editing the C, test the match.
+
+```bash
 rebrew test src/game/fcn_00401000.c
 ```
 
@@ -97,6 +101,7 @@ rebrew test src/game/fcn_00401000.c
 | `NEAR_MATCHING` | Use `rebrew diff <file>` and `rebrew diagnose near <file>` to find byte and instruction differences. |
 | `STUB` or `SIZE_MISMATCH` | Recheck the control flow and compare the compiled and original lengths. |
 | `COMPILE_ERROR` or `NOT_RUN` | Read the diagnostics. Use `rebrew doctor` to check the configured compiler and runtime. |
+| `EXTRACT_ERROR` | Use the diagnostic to check the VA, size, and bound symbol. |
 
 Edit and test again. If the remaining difference looks like a compiler option,
 try `rebrew match flags <file>`. To search for source variants, use
@@ -109,6 +114,5 @@ try `rebrew match flags <file>`. To search for source variants, use
 rebrew verify
 ```
 
-`verify` checks the target's functions and reuses verdicts whose inputs are
-unchanged. Use `--no-cache` to recheck them and `--compare` to detect regressions
-against the saved baseline. See [CI examples](CI.md#project--workspace-ci).
+`verify` checks eligible source bindings and separately reports the function count from the discovery inventory. `--no-cache` bypasses saved verdicts while allowing compiled-object
+reuse. `--compare` checks for regressions against the saved baseline. See [CI examples](CI.md#project--workspace-ci).

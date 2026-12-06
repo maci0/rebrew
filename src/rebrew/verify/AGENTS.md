@@ -1,13 +1,13 @@
 # AGENTS.md: verify/
 
-Batch verification (`rebrew verify`), single-function compile-and-compare (`rebrew test`), verification cache and input hashing, export checks, and placement checks.
+Batch verification (`rebrew verify`), compile-and-compare (`rebrew test`), verification cache and input hashing, export checks, and placement checks.
 
 ## Modules
 
 | Module | Role |
 |--------|------|
-| `cli.py` | `rebrew verify` batch verification engine and CLI |
-| `test.py` | `rebrew test` single-function/file verification CLI |
+| `cli.py` | `rebrew verify` target-wide or source-scoped verification |
+| `test.py` | `rebrew test` function/file verification or `--all` batch |
 | `cache.py` | Incremental verify cache and `--compare` baseline I/O |
 | `hash.py` | Source, compiler-config, and header-closure fingerprinting |
 | `exports.py` | Export-table verification (`rebrew build check-exports`) |

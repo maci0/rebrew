@@ -12,10 +12,10 @@ int tick(void) { return 1; }
 extern const unsigned char lookup[256];
 ```
 
-Each anchor identifies exactly the next C declaration. Stack one line per target
-when targets share the declaration. Blank lines and comments may intervene;
-preprocessor directives and other code may not. Multiple declarators on one line
-are ambiguous and rejected. An extern is a declaration, never a storage owner.
+Each full-line anchor identifies the next C declaration, which must resolve to
+exactly one declarator or definition. Stack one line per target when targets
+share the declaration. Only blank lines and comments may intervene. An extern
+declares a symbol without establishing storage ownership.
 Generated C uses C89-safe block comments. Strings and function-body comments do
 not establish identities.
 
@@ -26,7 +26,8 @@ it scans configured sources and headers. `--support "reason"` with one source
 records its target-scoped support purpose in `rebrew-functions.toml` under `[source.files]`.
 
 Sources without addresses remain supported through stored `file`, `symbol`,
-`name`, and `kind` identities. Library inventories without a C declaration are
+`name`, and `kind` identities. `kind` is the sole identity field for classification.
+Library inventories without a C declaration are
 metadata-only. No fake definitions or storage are needed for inventory rows.
 
 ## Managed stores
@@ -37,7 +38,7 @@ Functions require `format = 3`; data requires `format = 2`. Both retain qualifie
 readers reject older schemas and inline metadata blocks, including during
 registration. Explicitly preview `rebrew source consolidate --dry-run --json`,
 then apply with the returned `--expected-digest` to fold format-2 function/source
-stores into the current function store. `kind` is the sole identity field for classification.
+stores into the current function store.
 
 Illustrative managed output (use the CLI or locked owner APIs to edit):
 

@@ -11,10 +11,10 @@ The matched columns refer to byte-match credit.
 | Status | Byte match | Set by | Counts in coverage |
 |--------|-----------|--------|-------------------|
 | No stored verdict | n/a | Coverage presents this as `UNKNOWN` | No |
-| `STUB` | Placeholder or comparison below threshold | `intake`, `source document-unmatched`, `test`, or `verify` | No |
-| `NEAR_MATCHING` | ≥60% | `rebrew test` / `rebrew verify` | No matched-function credit |
-| `RELOC` | 100% (masked) | `rebrew test` / `rebrew verify` | Yes |
-| `EXACT` | 100% (raw object, or raw linked image) | `rebrew test` / `rebrew verify`; linked EXACT via `rebrew verify --text --raw-link` | Yes |
+| `STUB` | Placeholder or comparison below threshold | [Scaffold writers](#stub), `test`, or `verify` | No |
+| `NEAR_MATCHING` | [≥60% positional agreement](#how-rebrew-test-classifies-results) in byte classification | `test`, `verify`, `diagnose near --fix-blocker` | No matched-function credit |
+| `RELOC` | 100% (masked) | `test`, `verify`, or the byte check in `prove` | Yes |
+| `EXACT` | 100% (raw object, or raw linked image) | `test`, `verify`, or the byte check in `prove`. Linked EXACT needs `verify --text` and a raw link. | Yes |
 | `PROVEN` | Semantic (bytes differ) | `rebrew prove` | No (shown separately) |
 | `SKIP` | N/A | Parked in managed metadata | No byte-match credit |
 
@@ -41,8 +41,11 @@ rebrew skeleton 0x10008880  # generate the source and record its identity
 
 ## STUB
 
-`intake` and `source document-unmatched` seed `STUB` for generated placeholders. `test` and `verify`
-return it for comparable bodies below 60% similarity, including regressions.
+`rebrew intake`, `rebrew source document-unmatched`,
+`rebrew binsync import --create-missing`, and `rebrew source import-splat`
+seed `STUB` for generated placeholders. `test` and `verify` return it
+for comparable bodies below the [byte-agreement threshold](#how-rebrew-test-classifies-results),
+including regressions.
 A body of at most 8 bytes also returns `STUB` when the target is at least
 12 bytes and more than twice as large. The metadata writer preserves a
 stored `STUB` against `SIZE_MISMATCH` and `MISSING_SIZE`.
@@ -61,12 +64,14 @@ a wrong calling convention, or a different algorithm.
 
 ## NEAR_MATCHING
 
-The compiled output is ≥ 60% byte-similar to the target. That percentage does
-not prove equivalent behavior. It can have structural differences
-that persist after relocation masking: different register allocation, different loop
-structure, different branch ordering.
+The byte classifier uses the [positional agreement threshold](#how-rebrew-test-classifies-results).
+A near match can still differ in register allocation, loop structure, or
+branch ordering. Byte agreement alone does not prove equivalent behavior.
 
-`rebrew diagnose near --fix-blocker` auto-classifies the difference type and writes it to the metadata:
+`rebrew diagnose near --fix-blocker` classifies the mismatch and records a
+blocker. It can mark the function `NEAR_MATCHING` under the
+[status write guards](METADATA.md#who-owns-which-fact). It leaves
+`blocker_delta` unchanged.
 
 ```toml
 ["SERVER.0x10008880"]
@@ -100,8 +105,9 @@ Output:  50 e8 00 00 00 00 8b f8 83 c4 04 a1 00 00 00 00
          == == ~~ ~~ ~~ ~~ == == == == == == ~~ ~~ ~~ ~~
 ```
 
-This is the **typical best result** for functions that call other functions or reference
-globals. Counts as complete in the project coverage metrics.
+This is a common object-level result for functions with external calls or
+global references. It earns byte-match credit, and
+[linked EXACT](#linked-exact) can verify the resolved bytes.
 
 ```toml
 ["SERVER.0x10008880"]
@@ -122,14 +128,15 @@ Output:  53 8b 5c 24 08 56 57 8b 43 10 50 e8 f0 83 00 00
          == == == == == == == == == == == == == == == ==
 ```
 
-Rare in practice for functions with external calls (since call offsets are
-linker-dependent). Common for leaf functions with no calls or global refs.
+Object-level EXACT is common for leaf functions with no calls or global
+references. External calls often need linker-resolved offsets.
 
 ### Linked EXACT
 
 A RELOC function earns EXACT when the raw link places its unmasked reference
-bytes at the reference VA. Use `rebrew verify --text --raw-link` on the raw image.
-Verification records `linked_image` and `linked_image_hash`. A later object
+bytes at the reference VA. Run `rebrew verify --text` with a configured
+`raw_link`, or acknowledge an explicitly selected raw image with
+`rebrew verify --text --raw-link --built PATH`. Verification records `linked_image` and `linked_image_hash`. A later object
 RELOC retains EXACT while the compile inputs and image hash match.
 See [verification](CLI.md#rebrew-verify) and [postlink output](POSTLINK.md#integration).
 
@@ -143,7 +150,9 @@ size = 31
 
 ## PROVEN
 
-A whole-function `rebrew prove` comparison records `PROVEN` when Z3 finds
+When the preliminary whole-function byte comparison already matches,
+`rebrew prove` can record `EXACT` or `RELOC` without symbolic execution.
+A whole-function symbolic proof records `PROVEN` when Z3 finds
 no difference in the selected returns and watched memory for all modeled
 return paths. Argument constraints and call models limit this claim. A timeout,
 cut-off loop, unresolved path or unsupported signature prevents promotion.
@@ -204,9 +213,10 @@ After compiling and extracting the candidate symbol, Rebrew compares it
 against the original function. An accepted match is `EXACT` if no relocation
 mask is needed and `RELOC` if relocation bytes are masked. Different lengths
 usually produce `SIZE_MISMATCH`, with the stub exception described above.
-For remaining mismatches, positional byte agreement of 60% or more produces
-`NEAR_MATCHING`. A lower percentage produces `STUB`. Instruction similarity is
-a separate diagnostic score.
+For remaining mismatches, the classifier divides the matching positions
+by the target byte count, treating accepted relocation bytes as matching.
+At least 60% yields `NEAR_MATCHING`. A lower percentage yields `STUB`.
+Instruction similarity is a separate diagnostic score.
 
 ## Relocation Masking Details
 
@@ -237,8 +247,8 @@ records. Byte offsets start at the opcode, after any legacy prefixes.
 | Accumulator `mov` to or from `[moffs32]` | `A0`–`A3` | bytes 1-4 | Absolute address of a global variable |
 | `cmp [abs32], imm8` | `83 3D` | bytes 2-5 | Address of global in comparison |
 | Conditional jumps near | `0F 8x` | bytes 2-5 | 32-bit relative offsets in Jcc instructions |
-| `push imm32` | `68` | bytes 1-4 | Only when value looks like an address (> 0x10000000) |
-| `mov reg, imm32` | `B8`-`BF` | bytes 1-4 | Only when the value exceeds `0x10000000` |
+| `push imm32` | `68` | bytes 1-4 | Only when the immediate exceeds `0x10000000` |
+| `mov reg, imm32` | `B8`-`BF` | bytes 1-4 | Only when the immediate exceeds `0x10000000` |
 | `mov reg, [abs32]` | `8B 05/0D/15/1D/25/2D/35/3D` | bytes 2-5 | Global variable loads |
 | `mov [abs32], reg` | `89 05/0D/15/1D/25/2D/35/3D` | bytes 2-5 | Global variable stores |
 | `call/jmp dword ptr [abs32]` | `FF 15/25` | bytes 2-5 | Indirect call/jump through an absolute memory slot |

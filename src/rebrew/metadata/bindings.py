@@ -32,9 +32,12 @@ logger = logging.getLogger(__name__)
 
 
 class SourceRefusal(RebrewError, ValueError):
-    """A source the person can correct: a metadata word in a comment, an unreadable,
-    ambiguous or conflicting address anchor, or an anchor whose stored record binds
-    another file.  Its message names the file and line."""
+    """Report source input that needs a contributor correction.
+
+    Examples include forbidden metadata in a comment, an unreadable, ambiguous
+    or conflicting address anchor, or a stored record bound to another file.
+    The message names the file and line.
+    """
 
 
 class BindingConflictError(RebrewError, ValueError):
@@ -129,8 +132,11 @@ def reuse_source_bindings() -> Iterator[None]:
 
 
 def recorded_binding_conflicts() -> frozenset[tuple[str, int]]:
-    """The records every open :func:`binding_conflicts` collector saw: skipped, or refused
-    inside :func:`strict_bindings`."""
+    """Return the records seen by all open :func:`binding_conflicts` collectors.
+
+    Collectors include skipped records and records refused by
+    :func:`strict_bindings`.
+    """
     collectors = _BINDING_CONFLICTS.get()
     return frozenset(collectors[0]) if collectors else frozenset()
 
@@ -1171,14 +1177,18 @@ def iter_source_bindings(
     least one binding.  The shared batch-mode loader over
     :func:`read_source_bindings`.
 
-    :param sources: List of paths returned by :func:`rebrew.source.discovery.iter_sources`.
-    :param target:  Optional module string passed through to
-        ``read_source_bindings`` (use :func:`rebrew.config.target_module` to obtain it).
-    :param metadata_dir: Parent of ``reversed_dir`` where ``rebrew-functions.toml``
-        lives.  When ``None``, metadata is not merged: only ADDRESS anchors are
-        parsed, and the resulting binding carries no stored fields.
-    :param inventory_only: Read stored identities without source prototypes or
-        anchor validation. Only files absent from both stores are parsed.
+    Args:
+        sources: Paths from :func:`rebrew.source.discovery.iter_sources`.
+        target: Module passed to ``read_source_bindings``. Use
+            :func:`rebrew.config.target_module` to obtain it.
+        metadata_dir: Metadata root (``cfg.metadata_dir``). With ``None``,
+            parse ADDRESS anchors without merging stored fields.
+        project_root: Project root for compiled-library identities. If omitted,
+            derive it from the metadata root.
+        base_dir: Base used to display source paths in returned bindings.
+        inventory_only: Read stored identities without source prototypes or
+            anchor validation. Parse sources absent from both stores.
+        function_entries: Optional preloaded function store, keyed by module and VA.
     """
     from rebrew.metadata.functions import resolve_metadata_dir
 
@@ -1275,18 +1285,15 @@ def iter_source_bindings(
 def read_function_fields(
     source_path: str | Path, metadata_dir: Path | None = None
 ) -> dict[str, str]:
-    """Extract annotation metadata as a flat dict.
+    """Project a source file's first binding into an uppercase-keyed field mapping.
 
-    Delegates to the canonical ``read_source_bindings`` parser so that every tool
-    agrees on what the annotations say, then reshapes the result into the
-    ``{KEY: value}`` dict format that callers expect. Kind entries map to
-    the VA string only (for example ``{"FUNCTION": "0x10001a60"}``).
+    Use :func:`read_source_bindings` for resolution. The kind key maps to the
+    VA string, for example ``{"FUNCTION": "0x10001a60"}``. Return ``{}`` when
+    the file has no binding.
 
     Args:
-        source_path: Path to the ``.c`` source file.
-        metadata_dir: Directory containing ``rebrew-functions.toml``.
-            When ``None``, metadata merging is skipped.
-
+        source_path: Path to the source file.
+        metadata_dir: Metadata root. ``None`` leaves out stored fields.
     """
     annos = read_source_bindings(Path(source_path), metadata_dir=metadata_dir)
     anno = annos[0] if annos else None
@@ -1323,7 +1330,7 @@ def read_function_fields(
 
 
 def span_contains_factory(spans: list[tuple[int, int]]) -> Callable[[int], bool]:
-    """Build a bisect predicate over sorted ``(start, end)`` spans.
+    """Sort ``(start, end)`` spans and build a membership predicate.
 
     Shared by the todo recommender and the BinSync exporter: heuristic
     discovery emits switch arms and split bodies as pseudo-functions, so a

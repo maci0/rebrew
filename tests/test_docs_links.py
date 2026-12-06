@@ -1,7 +1,8 @@
 """Relative markdown link gate.
 
 Every ``[label](target)`` link in the rule files and ``docs/`` that names a
-repository file resolves relative to the document containing it. A link into a
+repository file resolves relative to the document containing it. The project
+template resolves from the generated project root. A link into a
 sibling checkout (``../guild-rebrew/...``) or an external URL is out of scope;
 a link into this tree that no longer exists is drift, because it is how a
 reader finds the evidence behind a claim.
@@ -13,6 +14,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+PROJECT_TEMPLATE = ROOT / "src" / "rebrew" / "AGENTS.md.template"
 _LINK = re.compile(r"(?<!!)\[([^\]\[]*)\]\(([^)\s]+)\)")
 _CODE_SPAN = re.compile(r"`[^`]*`")
 
@@ -31,7 +33,7 @@ def _doc_files() -> list[Path]:
         *sorted((ROOT / "docs").rglob("*.md")),
         *(ROOT / name for name in RULE_FILES),
         *sorted((ROOT / "src" / "rebrew").rglob("*.md")),
-        ROOT / "src" / "rebrew" / "AGENTS.md.template",
+        PROJECT_TEMPLATE,
     ]
 
 
@@ -42,13 +44,14 @@ def _strip_code_spans(line: str) -> str:
 
 
 def _repository_links(path: Path) -> list[tuple[int, str, Path]]:
+    base = ROOT if path == PROJECT_TEMPLATE else path.parent
     found: list[tuple[int, str, Path]] = []
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         for label, target in _LINK.findall(_strip_code_spans(line)):
             bare = target.split("#", 1)[0]
             if not bare or bare.startswith(("http", "mailto:", "<")) or "://" in bare:
                 continue
-            resolved = (path.parent / bare).resolve()
+            resolved = (base / bare).resolve()
             if ROOT not in resolved.parents:
                 continue
             found.append((lineno, label or bare, resolved))

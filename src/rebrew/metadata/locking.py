@@ -38,19 +38,15 @@ def project_transaction(root: Path, filename: str) -> Iterator[None]:
 
 @contextlib.contextmanager
 def file_transaction(directory: Path, filename: str) -> Iterator[None]:
-    """Thread + cross-process lock around a metadata read-modify-write.
+    """Hold thread and cross-process locks during a file-backed transaction.
 
-    Shared by ``metadata/functions.py`` (``rebrew-functions.toml``) and
-    ``metadata/data.py`` (``rebrew-data.toml``).  The thread lock serializes
-    in-process writers (``rebrew verify --jobs``, GA batch promotion); an
-    advisory ``flock`` on a ``.lock`` sidecar serializes *concurrent
-    processes* (e.g. ``rebrew verify --watch`` in one terminal while
-    ``rebrew test`` promotes in another — without it, interleaved
-    read-modify-writes silently drop one process's STATUS promotion).
+    File-backed stores, project configuration and coordinated edits use this
+    lock. Each filename has a thread lock. An advisory ``.lock`` sidecar
+    serializes writers across processes, using ``flock`` on Unix and
+    ``msvcrt.locking`` on Windows.
 
-    Reentrant within one thread: a nested acquisition on the same filename
-    yields without re-``flock``ing (the flock is held until the outermost
-    exit), so a compound critical section can call helpers that lock again.
+    Reentrancy is per resolved path within a thread. A nested acquisition
+    for the same path shares the sidecar lock until the outermost exit.
     """
     path = (directory / filename).resolve()
     # Reject directory-traversal filenames (e.g. "../../etc/passwd") — the

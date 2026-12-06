@@ -1,10 +1,11 @@
 # Project tooling consolidation
 
-Migration decisions and counts from the Guild, Holidaydecomp, and
-`rebrew-test-projects` checkouts at audit time. See [Guild findings](IDEAS-GUILD.md) for follow-up work. The audit used sibling `rebrew`, `recoverage`, and
-`recompile-toolchains` checkouts under `relumea/repos`. See the
-[contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone) for setup. Project-specific reconstruction facts and independent
-acceptance checks stay with their projects. Reusable operations belong here.
+The October 2026 audit covered Guild, Holidaydecomp, and `rebrew-test-projects`
+using sibling `rebrew`, `recoverage`, and `recompile-toolchains` checkouts under
+`relumea/repos`. The ledger also records Guild's 6.97.1 migration in December.
+Project-specific reconstruction facts and acceptance checks stay with their
+projects. Reusable operations belong in Rebrew. See [Guild findings](IDEAS-GUILD.md)
+for follow-up work.
 
 ## Audit and migration ledger
 
@@ -24,12 +25,12 @@ acceptance checks stay with their projects. Reusable operations belong here.
 | Run reachability, arity and switch experiments | Holiday `reach_*`, `arity_probe.py`, `switch_sweep.py`, `byte_match.py` | Migrate compiler/parser dependencies; retain experiment policy and measured receipts |
 | Audit generated documents and reconstruction | Holiday `audit_*`, `converge.py`, `verify.sh`, `progress.sh` | Retain project-specific acceptance and generation orchestration |
 | Generate linker game anchors | Guild `scripts/gen_game_includes.py` | Implemented `build anchors`; exact 251-function/34-data response-file parity; old generator retired |
-| Force native import ordering | Guild `scripts/gen_import_includes.py` | Retained local load-order recipe; public import API exposes hint/name RVA (released since v5.4.0); caller patch proven byte-identical |
-| Emit exact BSS layout | Guild `scripts/gen_bss_layout.py` | Audit against existing data/header/layout tools; preserve game/CRT allocation ownership |
+| Force native import ordering | Guild `scripts/gen_import_includes.py` | Retained local load-order recipe. Rebrew 5.4.0 exposed `hint_name_rva`. Caller patch was byte-identical. |
+| Emit exact BSS layout | Guild `scripts/gen_bss_layout.py` | Retained in the project. Use Rebrew's ownership and span APIs for general layout work. Stock CRT objects keep established ownership. |
 | Read native link/archive timestamps | Guild `scripts/native_timestamps.py` | CMake consumes `binary pe` JSON; independent configure passes; old parser retired |
 | Gate and summarize project objectives | Guild `gate.sh`, `verify_objective.py`, `update_state_table.py` | Retain independent acceptance and project-specific orchestration |
 | Bind installed packages and checkout paths | Editable installs and legacy tool links in all projects | Verified canonical editable origins; installed canonical Recoverage+Rebrew; repaired Docker settings and removed 23 obsolete links across 44 projects |
-| Keep workflow guidance current | AGENTS template, packaged skills, generated project copies | Updated packaged source/template and regenerated all 46 projects; every scaffold check passes with local rules preserved |
+| Keep workflow guidance current | AGENTS template, packaged skills, generated project copies | Updated packaged sources and regenerated all 46 projects. All scaffold checks passed with local rules preserved. |
 
 ## Guild tooling shipped in 6.97.1
 
@@ -80,26 +81,23 @@ agreement, native operand proof, and a linked provider.
 
 ## Validation and scope
 
-An independent Guild CMake configure/build produces all 286,720 reference bytes
-exactly. The final Holiday Docker build/map preserves its existing 482,560-byte
-program exactly, and all 23 form streams/text reproduce exactly. Native import
-anchors are unchanged after the LIEF/ordinal repair. Six installed/project
-interpreters import the canonical Rebrew checkout; both Recoverage interpreters
-import the canonical sibling. All 46 generated scaffolds pass drift checks.
+In October 2026, an independent Guild CMake build reproduced all 286,720
+reference bytes. The final Holiday Docker build and map preserved the 482,560-byte
+program. Native import anchors survived the LIEF/ordinal repair. Six installed
+or project interpreters imported the canonical Rebrew checkout. Both Recoverage
+interpreters imported the canonical sibling.
 
-Holiday's parent project passes 416 Python tests; its broader `make check` fails
+Holiday's parent project passed 416 Python tests; its broader `make check` failed
 at the unrelated GELD.HIS web smoke assertion (251×251 versus expected 128×192).
 No game-data repair is included in this tooling consolidation. Historical
 content-overlap receipts retain the former counter's scope; current reports
 count complete matching-window spans, including the tail, once per byte.
 
 The project-only BSS generator truncates overlapping metadata rows into a
-server-specific storage recipe. Existing ownership/span APIs are the supported
-general model; this algorithm is not lifted and its emitted storage is not
-changed here. Stock CRT objects remain the storage owners where established.
+server-specific storage recipe. The audit left its emitted storage intact.
 
-At the time of this audit, Rebrew validation passed 11,891 tests (42
+Rebrew validation passed 11,891 tests (42
 optional/integration skips) at 88% coverage, plus lint, types, cycles/layering, CLI contracts and fixture drift.
 Wheel/sdist equivalence, isolated wheel smoke, distribution provenance and the
-116-component SBOM pass. Release validation rebuilds both distributions from a clean HEAD at a different
-path, timezone and file mode before the verified CI artifacts are published.
+116-component SBOM passed. For the current release checks, see
+[`make build-repro` and package CI](CI.md#package-ci-this-repo).

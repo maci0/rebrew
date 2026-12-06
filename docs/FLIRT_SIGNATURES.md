@@ -23,8 +23,9 @@ the import name is still `flirt`.
 
 Both formats are loaded transparently by `rebrew library scan-signatures`.
 A compressed `.sig` body inflates to at most 64 MiB (`MAX_SIG_INFLATED_BYTES`);
-a larger one is refused as a file python-flirt cannot read. The largest of the
-3,165 compressed files in ReconDB inflates to about 41 MiB.
+a larger one is refused as a file python-flirt cannot read. The largest of
+3,165 compressed files in the measured ReconDB collection inflated to about
+41 MiB.
 
 ## Obtaining Pre-made Signatures
 
@@ -51,14 +52,20 @@ and libraries:
 
 | Repository | URL | Coverage |
 |------------|-----|----------|
-| **Maktm/FLIRTDB** | [github.com/Maktm/FLIRTDB](https://github.com/Maktm/FLIRTDB) | MSVC, Borland, MinGW, Lua, etc. No VC6-named signature files in its tree (filename search of all 596 paths at commit `c0889810`, `gh api repos/Maktm/FLIRTDB/git/trees/c0889810e6ec8aea58d9793fbfd3518f6126b8c9?recursive=1`, 2026-11-13); build VC6 signatures from the matching `.lib` with `rebrew library signatures` |
+| **Maktm/FLIRTDB** | [github.com/Maktm/FLIRTDB](https://github.com/Maktm/FLIRTDB) | MSVC, Borland, MinGW, and Lua. The inspected revision had no VC6-named signature files. |
 | **push0ebp/sig-database** | [github.com/push0ebp/sig-database](https://github.com/push0ebp/sig-database) | Broad MSVC coverage (VC12+) |
 | **Mandiant/siglib** | [github.com/mandiant/siglib](https://github.com/mandiant/siglib) | FLARE team sigs, strong on malware-adjacent CRTs |
 
+On 2026-11-13, a filename search of all 596 paths at `c0889810` found no
+VC6-named signature files. The query was
+`gh api 'repos/Maktm/FLIRTDB/git/trees/c0889810e6ec8aea58d9793fbfd3518f6126b8c9?recursive=1'`.
+For VC6, build signatures from the matching `.lib` with `rebrew library signatures`.
+
 **Quick start: scan a signature checkout:**
 
-Run inside your Rebrew project. FLIRTDB groups signatures by library and OS,
-such as `cmt/windows`; it has no top-level `vc6/` directory.
+Run inside your Rebrew project. The inspected FLIRTDB revision grouped
+signatures by library and OS, such as `cmt/windows`, with no top-level
+`vc6/` directory.
 
 ```bash
 mkdir -p .scratch
@@ -90,11 +97,12 @@ for MSVC that can be converted to `.pat` (see below).
 
 ## Creating Your Own Signatures
 
-### Method 1: From a COFF `.lib` Archive (recommended)
+<a id="method-1-from-a-coff-lib-archive-recommended"></a>
 
-This is the primary method for MSVC targets. If you have the original static
-library (`.lib`) that was linked into the binary, you can generate a `.pat`
-file directly. Rebrew includes `rebrew.library.gen_flirt_pat` for this purpose.
+### Method 1: From a Static Library Archive (recommended)
+
+`rebrew library signatures` generates `.pat` files from COFF `.lib` and ELF
+`.a` archives. These examples use original MSVC libraries.
 
 **Usage:**
 
@@ -106,16 +114,16 @@ rebrew library signatures toolchain/msvc/6.0-win32/source/VC98/Lib/LIBCMT.LIB \
 
 **How it works:**
 
-1. Reads the archive's parseable COFF object members
-2. Finds the function symbols in each object. On i386 a symbol starts a
-   function when it is external, called, or not reached from the code before
-   it by fall-through, an in-place jump or a jump table; the others (the
-   internal labels of a hand-written routine such as MSVC's `memcpy`) are
-   labels of their function (`rebrew.library.gen_flirt_pat.parse_coff_obj`)
-3. Reads the function's code bytes and COFF relocations
-4. Emits retained `.pat` lines with relocation bytes masked as `..` and each
-   label after the name as a local name, `:0064@ LeadUpVec`, as IDA's sigmake
-   writes them
+1. Reads parseable COFF or ELF object members.
+2. On i386 COFF, a symbol starts a function if it is external, called, or
+   unreachable from preceding code by fall-through, in-place jump, or jump
+   table. Other symbols are local labels, as in MSVC's hand-written `memcpy`.
+   ELF uses `GLOBAL` and `WEAK` function symbols with positive sizes and
+   takes their extents from the symbol table.
+3. Reads each function's bytes and relocations.
+4. Emits retained `.pat` lines with relocation bytes masked as `..`. For
+   COFF functions with local labels, it appends entries such as
+   `:0064@ LeadUpVec`, as IDA's sigmake does.
 
 Not every function produces a signature. Functions shorter than four bytes are
 omitted, identical output lines are deduplicated, and weak patterns are dropped:
@@ -129,17 +137,14 @@ routines as functions of their own and is rebuilt, not kept beside new ones.
 `rebrew.library.gen_flirt_pat.is_weak_signature(line)` applies the weak-pattern test to
 one `.pat` line, for tools that filter patterns from other generators.
 
-A retained `.pat` line looks like this:
+A generated `.pat` line for a synthetic `_inflate_init` example:
 
 ```
-558BEC83EC0C56578B7D0C85FF0F84........8B750883C604 40 A1B2 0064 :0000 _inflate_init
+558BEC83EC0C56578B7D0C85FF0F84........8B750883C6048B4D0C33C09090 40 30CA 0064 :0000 _inflate_init
 ```
 
-Each line contains:
-- **Leading bytes** (up to 32) with relocations masked as `..`
-- **CRC length + CRC16** of bytes after the leading portion
-- **Total function size**
-- **Symbol name**
+See [hand-crafted `.pat` patterns](#method-3-hand-crafted-pat-patterns) for
+the field layout and CRC rules.
 
 **Common libraries to generate patterns for:**
 
@@ -214,7 +219,7 @@ For individual functions you want to tag (e.g., a custom allocator you've
 identified), you can write a `.pat` entry by hand:
 
 ```
-558BEC6AFF68........64A10000000050 00 0000 0080 :0000 _my_custom_alloc
+558BEC6AFF68........64A100000000506489250000000083EC105356578BF1 00 0000 0080 :0000 _my_custom_alloc
 ```
 
 **Format of a `.pat` line:**
@@ -301,42 +306,44 @@ library identification backends, then apply after reviewing the evidence.
 For a stricter check against a known archive, use
 `rebrew library match --lib <archive> --va <VA>`.
 
-A hit whose first 16 bytes are all zero is zero fill, not a function: only a
-signature whose fixed bytes there are all zero can match, as fragments of
-wrongly cut library members do. `scan-signatures`, `rebrew library identify`
-and `rebrew binary analyze` skip such hits and count them as
-`skipped_zero_fill` in their JSON output. python-flirt does not expose a
-signature's bytes, so rebrew also skips a zero-lead signature whose CRC span is
-not zero, where the backend's matcher, which drops a hit only when every byte
-the signature compared is zero, would report it. The window is 16 bytes, not the
-32-byte lead, because a released all-zero lead of 16 bytes (`COPYLZFILE`) matched
-where a zero run ends; measured, no real function start of two linked MSC 6.0
-programs begins with 12 or more zero bytes (one with 8), and of 49,347 x86
-patterns in recondb's regenerated OMF tree only the all-zero lead begins with 8
-or more. A degenerate lead shorter than 16 bytes still matches at the end of a
-zero run; the signature's lead length, which the binding does not expose, would
-close that too.
+**Zero fill.** `rebrew library scan-signatures`, `rebrew library identify`, and
+`rebrew binary analyze` skip hits starting with 16 zero bytes and count them
+as `skipped_zero_fill` in JSON. The rule also catches hits with a nonzero CRC
+span. The backend alone drops a hit only when every compared byte is zero.
 
-A match of several names (recondb merges same-pattern members into one record,
-its names in byte order) is a set of candidates, not a name: every reply lists
-them in `names` with an empty `name`, and `rebrew library identify` leaves the
-function unnamed. The order is the record's, not a ranking.
+The 16-byte `COPYLZFILE` lead matched where a zero run ends. Among function
+starts in two linked MSC 6.0 programs, none began with 12 or more zero bytes
+and one began with eight. Among 49,347 x86 patterns in recondb's regenerated
+OMF tree, only the all-zero lead started with at least eight. Shorter zero
+leads can still match because the binding exposes no lead length.
 
-Signature files whose architecture recondb's index does not state (`arch` absent or empty) are not loaded for any target. `--with-unknown-arch` (`include_unknown_architecture` for `rebrew.identify_library`) loads them, and every match they give names its file in `signature_file` with `architecture_not_stated: true`; `rebrew library identify` never writes a library entry from one. Read the cost before turning it on: on a linked MSC 6.0 test program, recondb's 238 such files added 5,525 marked matches, of which 2 named a real function rightly; without them the scan named 135 functions, all at their real starts.
+**Candidate names.** Each `scan-signatures` match has `names`. Real names
+are deduplicated and sorted, with `?` last when present. `--show-ambiguous`
+reports hits above the candidate-count limit in `ambiguous_matches`. Candidate
+order carries no ranking, and `rebrew library identify` leaves ambiguous
+functions unnamed.
 
-A collection that ships one pattern per memory model can name one function
-twice a few bytes apart (the compact-model `__setargv` matches 4 bytes into the
-large-model one). A match that carries a name an earlier match already carries,
-and starts within that match's 32-byte lead, is the same function: it is
-skipped and counted as `skipped_same_name_overlap` beside `skipped_zero_fill`.
-Differently named matches that overlap are all reported.
+**Unstated architecture.** Rebrew skips files whose ReconDB `arch` is absent
+or empty by default. To load them, use `--with-unknown-arch`, or
+`include_unknown_architecture` on the `rebrew.identify_library` op or in
+`rebrew.library.identify.identify_libraries`. Those matches report
+`signature_file` and `architecture_not_stated: true`. `rebrew library identify`
+keeps them as evidence and writes no library entries from them.
 
-Not built: dropping any match that starts inside another reported match's
-extent. The extent would have to be the bytes the earlier signature compared,
-and python-flirt does not expose a signature's length; rebrew's decoded
-function size and the 32-byte lead both cover real neighbouring functions (in
-two linked MSC 6.0 programs, real library starts lie 1 and 3 bytes apart).
-Exposing the length in the binding would be the fuller answer.
+In a scan of a linked MSC 6.0 test program, 238 such files added 5,525 marked
+matches, of which two correctly named real functions. Without those files, the
+scan named 135 functions, all at their real starts.
+
+**Overlapping hits.** The scanner skips a hit inside an earlier hit's 32-byte
+lead when the two share a candidate name. It counts these hits as
+`skipped_same_name_overlap`. For example, the compact-model `__setargv`
+pattern matched 4 bytes into the large-model one. Hits without a shared name
+are still reported if they pass the other filters.
+
+General overlap filtering would need the length of the earlier signature's
+comparison, which python-flirt does not expose. Rebrew's decoded function
+size and the 32-byte lead can cover neighboring real functions. In two
+linked MSC 6.0 programs, real library starts were 1 and 3 bytes apart.
 
 ### Directory Layout
 

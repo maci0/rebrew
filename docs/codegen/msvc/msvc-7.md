@@ -9,7 +9,8 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Prologue & frame pointer
 
-- `/O2`: no frame pointer, args `[esp+4]`+, as before.
+- Simple `/O2` probes omit the frame pointer and use `[esp+4]` onwards
+  for arguments. Probe7 `_seh1` and `_seh2` keep the frame.
 - Unoptimized: `55 8b ec`.
 
 ## Argument passing
@@ -128,23 +129,28 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 - **VC 7.0 SP1 has 32 differing rows with RTM counterparts in the current
   corpus.** The early-probe differences described here are not the complete
   set; VC 8.0 SP1 also differs on probe17 `_alloc_flags`. See the
-  [current corpus comparison](../README.md#machine-readable-corpus-codegen_corpusjson).  (a) The `==`/`!=` FP
+  [current corpus comparison](../README.md#machine-readable-corpus-codegen_corpusjson).
+
+- The `==`/`!=` FP
   family is structurally different: `fcmp2` (`a==b`), `fc5`
   (`a!=0.0`), `fc8` (`a!=b`), `fc9` (`a==0.0`) all switch from the
   two-load `fucompp` (`da e9`) to the single memory-operand
-  `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes shorter).  (b) The FP-loop
+  `fcomp [mem]` (`dc 5c 24 0c`, 2 bytes shorter).
+- The FP-loop
   functions `fs1`/`fs2`/`fs3`/`ff1` and the char-array `cb16` differ
   in register allocation (edx↔ecx swaps, same sizes): scheduling
-  fixes, not structural.  (c) The stack-probe functions
-  `sp1024`…`sp8192` differ in scheduling/layout.  (d) The FP-libcall
+  fixes.
+- The stack-probe functions
+  `sp1024`…`sp8192` differ in scheduling/layout.
+- The FP-libcall
   marshalling `_fl`/`_cl` in probe10 differs.
-  (e) **probe14's `_s64_ret` (64-byte struct return) differs in stack
+- **Probe14's `_s64_ret` (64-byte struct return) differs in stack
   offsets (`[esp+0x48]` vs `[esp+0x50]`, same size).**
-  The corpus also records differences in probe18 `_scan_recipe`, the two
+- The corpus also records differences in probe18 `_scan_recipe`, the two
   probe22 constant-memset functions, probe23 `_div24`/`_div60`, four
   probe29 functions and five probe30 functions. These bring the 18
   differences through probe14 to 32. The matched `/O1` rows are identical.
-  The fucompp style is shared by 7.1 (RTM+SP1) and 10.0 (RTM+SP1);
+- The fucompp style is shared by 7.1 (RTM+SP1) and 10.0 (RTM+SP1);
   the fcomp style by 2.0–6.0, 8.0 and 9.0, so the RTM↔SP1 flip is a
   genuine SP-level fingerprint: `da e9` = 7.0 RTM, `dc 5c 24 0c` =
   7.0 SP1.
@@ -209,7 +215,7 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (7.0)**: **idx7 uses `imul ecx,eax,7` (`6b c0 07`); the 7.x marker**; SIB index-addressing begins (`cmp word [ecx+eax*2],0`); if-conversion via `sete`+`lea`; `argslot` switches to the `push ecx` frame; FPU clamp `fcomp`+`test ah,5`; SP1 differs on `_div24` and `_div60`.  See RULES.md C27/E15/E16/F19/J1.
+- **Probe23 (7.0)**: **idx7 uses `imul eax,eax,0x1c` (`6b c0 1c`); the 7.x marker**; SIB index-addressing begins (`cmp word [ecx+eax*2],0`); if-conversion via `sete`+`lea`; `argslot` switches to the `push ecx` frame; FPU clamp `fcomp`+`test ah,5`; SP1 differs on `_div24` and `_div60`.  See RULES.md C27/E15/E16/F19/J1.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
@@ -219,7 +225,7 @@ reciprocal division shifts `edx` before moving the result to `eax`.
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (7.0)**: clamp branchless setle+neg; **×589 becomes `imul 0x24d`**; byte-arg zero-extend (`xor;mov cl`); tail-call byte-arg wrappers (`e9`).  See RULES.md C30/C31/E21.
+- **Probe25 (7.0)**: branchless clamp via `setle cl; dec ecx; and eax,ecx`; **×589 becomes `imul 0x24d`**; byte-arg zero-extend (`xor;mov cl`); tail-call byte-arg wrappers (`e9`).  See RULES.md C30/C31/E21.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)

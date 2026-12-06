@@ -2,8 +2,10 @@
 
 One-function-per-file is the default. Split when a file mixes CFLAGS, merge
 when functions share a translation unit (file statics or file-scope globals).
-Preview every write with `--dry-run`. Only `layout-map` and `graph` lack that
-option. Both are read-only.
+Preview source mutations with `--dry-run`. The `source organize` subcommands
+`review`, `check`, and `guards` are read-only, as is `build layout-map`. These
+commands take no `--dry-run`.
+`source graph` normally writes to stdout. `--output` writes a file.
 
 ## Review every target before moving source
 
@@ -44,10 +46,8 @@ establish guard evaluation, compatible headers or a safe merged TU.
 
 ## Split / merge / rename
 
-Without `--force`, applying a split or merge requires terminal stdin for
-confirmation. Applying with `--json` also requires `--force`, even with a
-terminal. A piped answer cannot confirm the operation. Use `--dry-run --json`
-to preview without `--force`.
+Use `--dry-run --json` to preview split or merge without `--force`. See
+[apply confirmation](../SKILL.md#apply-confirmation) before applying.
 
 ```bash
 rebrew source split src/<target>/multi.c [--dry-run] [--va 0x...]
@@ -127,12 +127,12 @@ rebrew recommend --json                   # all lanes: TU layout + hygiene + nex
 - After a rename run `rebrew test --all`; after `--data` or `--type` also run
   `rebrew verify --data`, since a changed name or type clears the row's verdict.
 
-## Review reference ownership
-
 For many renames, write one `rebrew source rename` argument list per line to a
 file and run `rebrew source rename-batch FILE --json`. One process reads the
 sources once, a refused line is reported and the rest still run, and each line
 sees the lines before it.
+
+## Review reference ownership
 
 For independent definitions in the same target, review every reference in a file
 and preview `source rename MODULE.0xVA NEW --shared-definition --reference-owner
@@ -163,7 +163,8 @@ rebrew source graph --cu-map --json            # infer compilation unit boundari
 
 `--cu-map` clusters functions into inferred translation units from gap
 analysis plus call-graph signals; high-confidence clusters are the merge
-candidates. `rebrew-intake` runs the same pass during onboarding.
+candidates. The `rebrew-intake` skill includes this as a manual triage step
+after `rebrew intake`.
 
 ## Retire bindings and repair native extents
 

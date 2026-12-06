@@ -1,15 +1,15 @@
 # MSVC 7.1: codegen patterns
 
-MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  The last pure
-x87 MSVC of the .NET era; codegen-identical to 7.0 for the probe.
+MSVC 7.1 (VS .NET 2003, CL 13.10.3077; SP1 = 13.10.6030).  The baseline probes use x87 and match VC 7.0 RTM.
 
 **Profiles:** `msvc-7.1`, `msvc-7.1-sp1`; Rich builds 3077
 (RTM), 6030 (SP1); linker 7.10.
 
 ## Prologue & frame pointer
 
-- `/O2`: no frame pointer; args `[esp+4]`+.  Unoptimized: `55 8b ec`
-  (smoke `msvc-7.1/t.obj`).
+- Simple `/O2` probes omit the frame pointer and use `[esp+4]` onwards
+  for arguments. Probe7 `_seh1` and `_seh2` keep the frame, as does the
+  unoptimized smoke object `msvc-7.1/t.obj` (`55 8b ec`).
 
 ## Argument passing
 
@@ -57,7 +57,7 @@ x87 MSVC of the .NET era; codegen-identical to 7.0 for the probe.
 
 ## 100% unique to this version
 
-- **None proven.**  7.1 is codegen-indistinguishable from 7.0 for
+- **None proven.**  7.1 is codegen-indistinguishable from 7.0 RTM for
   probes 1–5 (same object sizes: 473B /O2; same nops, tails,
   wrappers; `fcmp2` keeps the `fucompp` style; see
   [msvc-7.md](msvc-7.md) for the 7.0-SP1 flip).  Identity via Rich
@@ -67,7 +67,8 @@ x87 MSVC of the .NET era; codegen-identical to 7.0 for the probe.
 
 ## Version deltas
 
-- From VC 7.0: nothing verified in codegen.
+- VC 7.0 RTM matches the available comparable rows. The VC 7.0 SP1
+  differences are recorded in the [7.0 dossier](msvc-7.md#service-packs).
 - To VC 8.0: /GS security cookies arrive (default-on for buffer
   functions); `lea esp,[esp]` counts drop slightly in the probe (8.0:
   2 vs 7.x: 3).
@@ -129,7 +130,7 @@ feature (SP spot-check).  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (7.1)**: mirrors 7.0 (imul-by-7 idx, SIB index addressing, sete+lea); SP1 byte-identical.  See RULES.md C27/E15.
+- **Probe23 (7.1)**: mirrors 7.0 (`idx7` uses `imul eax,eax,0x1c` for seven four-byte elements, SIB index addressing, sete+lea); SP1 byte-identical.  See RULES.md C27/E15.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)

@@ -19,17 +19,17 @@ In an existing project, the target must already be configured.
 
 ### Repeat discovery
 
-**Back up any reviewed inventory first.** A successful discovery replaces
-`function_structure.json` in the target's `reversed_dir`. From the project
-root, rerun intake with the copied binary, for example
-`rebrew intake original/demo.exe`. If a different binary has the same target
-name and filename suffix, intake overwrites the reference copy before discovery
-runs. The replacement stays on disk if discovery fails. Intake preserves edited
-source files.
-After saving the inventory, intake can remove untouched generated stubs and
-rows for vanished functions. It keeps them if the prior inventory was
-unreadable or the new inventory is shorter.
-For custom paths, use [manual discovery](#manual-discovery).
+**Back up reviewed inventory first.** From the project root, rerun intake
+with the copied binary, for example `rebrew intake original/demo.exe`.
+
+- With the same target name and filename suffix, intake copies a different
+  binary over the reference before discovery. The copy remains if discovery fails.
+- Successful discovery replaces `reversed_dir/function_structure.json`.
+  For a custom `inventory_file` or shared source root, use
+  [manual discovery](#manual-discovery).
+- Intake preserves edited sources. After saving inventory, it may prune
+  untouched stubs and rows for vanished functions, unless the prior inventory
+  was unreadable or the new one is shorter.
 
 ### Interactive wizard
 
@@ -50,7 +50,7 @@ when the relevant checks pass.
 | Symptom | What to check |
 | --- | --- |
 | `binary not found` from `intake` | Pass the path to a binary you have. |
-| `no functions discovered` | Install `rizin` or configure a compatible `rebrew.discoverers` plugin. The scaffold remains available for another attempt. |
+| `no functions discovered` | For PE, ELF, or Mach-O, check `rizin`. For NE and DOS MZ, confirm the binary format. These use built-in discovery. A compatible `rebrew.discoverers` plugin can supply discovery. The scaffold remains available for retry. |
 | Missing compiler image | Pull the profile image or build it from the toolchain source checkout. See [compile backends](TOOLCHAIN.md#compile-backends). |
 | `Toolchain alignment` fails | Check which compiler built the binary. Preview a target preset with `rebrew cfg target set-compiler <target> <profile> --dry-run`. To change the project default, set `compiler.profile` and review existing flags, include paths, and library paths. See [compiler overrides](CONFIG.md#per-target-compiler-overrides). |
 | Host include or library path is absent | For an image-backed profile, check paths inside the image. A host compiler plugin uses host paths. |
@@ -75,8 +75,12 @@ rebrew binary functions --target game --output src/game/function_structure.json
 rebrew doctor --target game
 ```
 
-For rediscovery, write to a new path such as `discovery-review.json` and
-compare it with the reviewed inventory before replacing it.
+For rediscovery, write to a new path such as `discovery-review.json`. Compare
+it with the reviewed inventory. Keep the existing `extent_history` on retained
+rows when reconciling new entries. For verified extent corrections, use
+[`binary preview-extents`](CLI.md#rebrew-binary-preview-extents) and
+[`binary repair-extents`](CLI.md#rebrew-binary-repair-extents) to preserve
+existing history and record the new evidence.
 
 For third-party discovery, write a JSON array of objects with integer `va`
 and `size` fields and a string `name`. The default inventory is

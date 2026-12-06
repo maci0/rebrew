@@ -6,10 +6,7 @@ and compare the unpatched image. In ``.text``, assign differences to spans
 beginning at unmatched functions and report leftover bytes separately.
 Section totals still expose differences outside ``.text``.
 
-Generalized from guild-rebrew's ``scripts/postlink_residual.py`` +
-``scripts/residue_diff.py`` + ``scripts/linktest.sh`` (MSVC6/x86-32
-campaign).  Layout package, binary paths, and image base resolve from the
-project config — no hardcoded ``build/split_poc.dll`` or ``0x10000000``.
+Resolve the layout package, binary paths and image base from project config.
 """
 
 from __future__ import annotations
@@ -275,11 +272,11 @@ def _load_baseline(path: Path) -> tuple[int | None, dict[str, int], str | None]:
 
 
 def layout_map_gate_note(cover: tuple[int, int, int, int]) -> str | None:
-    """Warning text for a ``map_coverage`` result, or None when it passes.
+    """Return a warning for insufficient or unmeasured layout-map coverage.
 
-    *cover* is ``(operands_ok, operands_total, calls_ok, calls_total)``.  A
-    A total of zero means the layout package has no map entries, so the
-    alignment check reports coverage as unmeasured.
+    *cover* is ``(operands_ok, operands_total, calls_ok, calls_total)``.
+    A zero total means no map entries were available. Return ``None`` for
+    a nonempty map whose combined coverage meets the threshold.
     """
     from rebrew.buildsys.postlink import MIN_LAYOUT_MAP_COVERAGE
 

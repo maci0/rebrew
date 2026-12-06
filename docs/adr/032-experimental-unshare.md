@@ -3,7 +3,10 @@
 - **Status**: Accepted. Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands).
 - **Date**: 2026-10
 
-> The later `rebrew build warm-sessions` workflow can reuse a persistent Wine server for eligible compiles.
+> [Warm sessions](../TOOLCHAIN.md#warm-wine-sessions-for-cmake-builds) let
+> `rebrew build warm-sessions` reuse a persistent Wine server for eligible
+> CMake compiles. See [compile backends](../TOOLCHAIN.md#compile-backends)
+> for current backend selection.
 
 ## Context
 
@@ -35,5 +38,6 @@ Unrecoverable process/host kills can leave disk scratch for the existing stale
 sweep. Exported image/helper caches persist intentionally.
 
 This helper is not a full OCI runtime or a Docker security peer: it provides no
-seccomp policy or cgroup resource limits. Persistent Wine workers and linked
-comparison remain unsupported. Image build/pull use the existing frontend knob.
+seccomp policy or cgroup resource limits. At acceptance, the helper supported
+neither persistent Wine workers nor linked comparison. Linked comparison
+remains unsupported. Image build/pull use the existing frontend knob.

@@ -3,8 +3,9 @@
 Fifty further independent hot-path reviews (051–100) covered 187 synthetic
 load/cache/shape cases against v6.6.0 (`6b78453d`). Each review includes a
 runnable benchmark, raw CPU/wall samples, output checks and a separate profile.
-The supplemental experiment archive preserves that baseline evidence. This release fixes both correctness findings and implements all five profiled
-performance follow-ups. Speedup claims required more than a profile.
+The [6.7.0 review archive](https://github.com/maci0/rebrew/releases/download/v6.7.0/rebrew-6.7.0-reviews-051-100.tar.gz)
+preserves the baseline evidence. This release fixes both correctness findings
+and implements all five profiled performance follow-ups.
 
 ## Correctness
 
@@ -48,7 +49,9 @@ function uses once per source while preserving file-scope references and
 per-build source freshness. The catalog admission check only excludes byte
 strings lacking relative jump opcodes; Capstone remains the authority. Tests
 compare the filter against Capstone for jump classes, prefixes and randomized
-bytes. The branch-heavy disjoint fixture showed about 4% overhead.
+bytes. A separate disjoint branch-heavy fixture for review 063 showed
+about 4% overhead. The dense branch-heavy result is the 1,584 → 1,585 ms
+row above.
 
 The project-root cache now evicts the least recently used entry and is bounded
 at 256 directories. Configuration backend edits/removal/recreation and cache
@@ -64,12 +67,13 @@ identity checks still prevent stale results when object IDs are reused.
 
 ## Scope and reproduction
 
-The original review archive and supplemental fix measurements contain the
-scripts, raw samples, hashes, profiles and per-review omissions. Set
-`REBREW_BENCH_BASELINE` to the checkout being measured and
-`REBREW_BENCH_PYTHON` to its configured Python 3.15 contributor interpreter.
-Run the scripts on private generated fixtures, never an active user project.
-Some supplemental microbenchmarks state their own invocation in their README.
+See the README files in the review archive and the
+[6.7.0 performance evidence](https://github.com/maci0/rebrew/releases/download/v6.7.0/rebrew-6.7.0-performance-evidence.tar.gz)
+for review scripts, fix measurements, raw samples, hashes, profiles and
+per-review omissions. The scripts read `REBREW_BENCH_BASELINE`
+for the checkout being measured and `REBREW_BENCH_PYTHON` for its configured
+Python 3.15 contributor interpreter. Run them on private generated fixtures.
+Some supplemental microbenchmarks give a separate invocation in their README.
 
 The other review profiles did not establish further safe, measured changes.
 Required parsing, locking and freshness checks remain. Cold storage, actual

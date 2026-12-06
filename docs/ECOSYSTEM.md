@@ -50,8 +50,8 @@ Integration with rebrew is at the package level: the `similarity` dependency
 group selects the `resembl` checkout and its optional `code_similarity` helper.
 Rebrew's `test` / `verify` do not call that helper; they populate
 `CompareResult.similarity` through normalized instruction alignment. Missing
-Resembl thus does not leave verification unscored. The neighbouring
-`diff_lines` is unmatched-only. resembl itself has no rebrew dependency and
+Resembl thus does not leave verification unscored. Verify populates
+`diff_lines` only for unmatched functions. resembl has no Rebrew dependency and
 keeps its own database.
 
 Boundary with rebrew's own matchers: `resembl` owns the *persisted corpus and
@@ -78,10 +78,10 @@ reccmp marker blocks; a reccmp checkout needs its own compatible identities.
 | Boundary | How rebrew interoperates |
 |---|---|
 | Source identities | Rebrew stores qualified `MODULE.0xVA` rows in managed metadata. Optional ADDRESS comments bind C declarations. Normal reads reject legacy marker blocks. `rebrew source consolidate` migrates reviewed format-2 Rebrew metadata. |
-| Tool equivalents | rebrew reimplements reccmp's toolset natively: `rebrew build check-exports` = `verexp`, `rebrew diagnose stack` = `stackcmp` (adapted; frames derived from disassembly on both sides instead of a recomp PDB, so it works for MSVC 6.0 whose PDBs `llvm-pdbutil` cannot read), `rebrew lint` = `decomplint`-inspired, `rebrew verify --skip-libraries` = reccmp `--nolib` |
+| Related commands | `rebrew build check-exports` = `verexp`, `rebrew diagnose stack` = `stackcmp` (adapted; frames derived from disassembly on both sides instead of a recomp PDB, so it works for MSVC 6.0 whose PDBs `llvm-pdbutil` cannot read), `rebrew lint` = `decomplint`-inspired, `rebrew verify --skip-libraries` = reccmp `--nolib` |
 | Match semantics | Verify reports `effective_match` for eligible register-only differences and preserves the byte verdict and percentage. `rebrew diagnose near` reports this shape as `EFFECTIVE`. |
-| Adapted modules | Beyond the tool equivalents, four adaptations from reccmp's source (MIT) remain: pinned-sequence diffing, the jump-swap instruction-equivalence check (in `near_analysis`), and vtordisp/float-const detection; see [RECCMP_ADAPTATIONS.md](RECCMP_ADAPTATIONS.md) |
-| Recomp build | rebrew sources build into a reccmp-style recomp binary: `rebrew build round-trip` splices matched functions back into the PE. With `--allow-naked`, its `fenced_naked` report lists the sources the reccmp build must compile with `-DREBREW_ALLOW_NAKED=1` |
+| Adapted modules | The four adaptations from reccmp's MIT-licensed source are pinned-sequence diffing, the jump-swap instruction-equivalence check in `near_analysis`, vtordisp detection, and float-constant detection. See [RECCMP_ADAPTATIONS.md](RECCMP_ADAPTATIONS.md). |
+| Recomp build | `rebrew build round-trip` splices matched functions into a reference copy. With `--allow-naked`, `fenced_naked` reports a `count` and the `vas` of functions whose sources a separate recomp build must compile with `-DREBREW_ALLOW_NAKED=1`. |
 
 ### BinSync
 
@@ -93,28 +93,15 @@ locals, and comments between analysts and tools. rebrew bridges to it at the
 [declib](https://github.com/binsync/declib) (BinSync's artifact layer, the
 `binsync` extra):
 
-- `rebrew binsync init <state-dir>` creates the git envelope upstream
-  requires: the `binsync/__root__` root commit (`.gitignore` +
-  `binary_hash`) and a `binsync/<user>` branch.
-- `rebrew binsync export <outdir>` writes a BinSync state directory: declib
-  `Function` artifacts (one per function, reversed + catalog-only with
-  canonical sizes; header, stack vars, and comments included),
-  `global_vars.toml`, `structs/`, `enums.toml`, `typedefs.toml`, and
-  `metadata.toml`. STATUS is comparison-earned and CFLAGS are local compiler inputs; neither is exported.
-- `rebrew binsync import <state-dir>` is the inverse: it reads a state
-  directory produced by any BinSync-aware decompiler and applies names,
-  prototypes, globals, stack vars, comments, and type definitions back into
-  rebrew, with the same conflict resolution as `rebrew sync pull`
-  (`--accept-binsync` / `--accept-local`, `--module`, `--dry-run`,
-  `--create-missing`).
-- `rebrew binsync overlay <state-dir>` maps a related target's BinSync data
-  onto structurally matched functions of this target (the same code at
-  different VAs): names, prototypes, notes, stack variables, comments, and types by default. Add `global`
-  to `--fields` to include globals. Stack-variable frame offsets stay unchanged;
-  only comment addresses shift with the function.
-- `rebrew binsync diff <state-dir>` is a read-only divergence report (exit
-  1 on any divergence, JSON output) for previewing imports and guarding
-  sync drift in CI.
+- `rebrew binsync init <state-dir>` creates `binsync/__root__` and a user
+  branch. Use `push` and `pull` to exchange Git-backed state with collaborators
+  and `summary` to preview both directions.
+- `rebrew binsync export <outdir>` and `rebrew binsync import <state-dir>`
+  exchange local state files directly. `rebrew binsync diff <state-dir>`
+  reports divergence for read-only review and CI.
+- `rebrew binsync overlay <state-dir>` transfers fields between related
+  targets by structural match. Stack offsets stay unchanged, and comment
+  addresses shift with the matched function.
 
 BinSync is the *team/tool* boundary, complementary to the Ghidra structural
 bridge (`rebrew sync create-functions`, `bookmarks` and `pull-data`; ReVa MCP,
@@ -157,10 +144,6 @@ flowchart LR
     SRC --> RECOMP --> CMPTOOL
 ```
 
-Both interop loops in one view: the BinSync collaboration cycle
-(export → decompilers → import back, with `rebrew binsync diff` guarding drift)
-and the reccmp format interop (sources into the recomp build).
-
 Compiler runtimes and external tools are documented in
 [TOOLCHAIN.md](TOOLCHAIN.md).
 
@@ -172,7 +155,7 @@ Compiler runtimes and external tools are documented in
 | Coverage | Rebrew's [coverage document format](COVERAGE_DOCUMENT.md) |
 | Similarity | Resembl's scoring core, independent of its database stack |
 | Collaboration | BinSync state-directory artifacts |
-| Comparison | Recompiled sources and comparison outputs; Reccmp identities remain separate |
+| Comparison | Recompiled sources and comparison outputs. reccmp identities remain separate. |
 
 ## Further reading
 

@@ -17,11 +17,11 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
 
 ## Argument passing: the era fingerprint
 
-- **Modern GCC (≥ ~8)**: args stored with `mov dword ptr [esp+N],
-  imm` / reloaded from `[esp+N]` (accumulate-outgoing-args); **old
-  GCC**: `push`es args right-to-left.  rebrew's `_gcc_era_hint`
-  counts `c7 04 24`/`89 04 24` (modern) vs `6a` push-immediates
-  (old) to name the era.
+- The measured GCC 16.1 stages arguments with `mov dword ptr
+  [esp+N],imm` and reloads from `[esp+N]` (accumulate-outgoing-args).
+  Rebrew passes counts of `c7 04 24`/`89 04 24` stores and `6a` pushes
+  to `gcc_era_hint`. It reports an argument-staging style. See the
+  [evidence limits](#compiler-family-markers) for the pre-8 comparison.
 
 ## Register conventions
 
@@ -87,9 +87,7 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
   Verified present in real MinGW binaries (cpubench, test_sse2: 1
   each), absent in MSVC binaries (win2k-*, rt63, tcmd: 0).  A weak
   MinGW signal when `.buildid` is missing.
-- **`8d 74 26 00` (`lea esi,[esi]`) 3-byte nop**: GCC uses the SAME
-  bytes as MSVC 6.0's 3-byte nop.  Never count it as MSVC-exclusive
-  evidence.
+- **`8d 74 26 00` (`lea esi,[esi]`) four-byte nop**: GCC and MSVC 6.0 use the same encoding.
 - **CS-prefixed 8-byte nop `2e 8d b4 26 00 00 00 00`**: GCC 16 pads
   with the `2e`-prefixed form at /O2//O3 (MSVC's 8-byte nop is the
   unprefixed `8d b4 26 00 00 00 00`).  Verified in the probe3 O2/O3
@@ -129,23 +127,17 @@ structurally.  Recorded with native **GCC 16.1** at `/O1`/`/O2`.
 - **80-bit `long double`** (`fld tbyte`, `db`): shared with Borland;
   the MSVC/Watcom `fld qword` side is the discriminator.
 - **CS-prefixed 8-byte nop** (`2e 8d b4 26 …`) at /O2//O3.
-- Not unique per GCC *version*: GCC 16.1's own output is what was
-  verified; the era split (pre-8 push vs 8+ `[esp]` args) is the only
-  verified version-level discriminator, and it separates eras, not
-  exact versions.  **An older MinGW GCC was not obtainable in this
-  environment** (only 16.1 is installed; no older i686-w64-mingw32
-  package available offline): the pre-8 era claims rest on the
-  documented push-arg convention, not on a controlled compile.
-  Exact-GCC-version matching is not achievable by codegen
-  fingerprinting alone (documented in TOOLCHAIN.md).
+- The pre-8 comparison uses the documented right-to-left push
+  convention. Only GCC 16.1 was available for a controlled compile
+  (older i686-w64-mingw32 packages were unavailable offline). Report
+  this as an era hint, with the measured native GCC distinct from the
+  `mingw-16.2.0` comparison profile. See [TOOLCHAIN.md](../../TOOLCHAIN.md).
 
 ## Version deltas (era scale)
 
-- Pre-8 vs 8+: push-arg → `[esp]`-store arg passing; chkstk
-  convention changes; scheduling.  **Verified gap:** no older GCC was
-  available to reproduce the pre-8 side (see above).  Old MinGW
-  binaries match only structurally: document the semantic decomp and
-  blocker the byte delta.
+- The documented era differences include argument staging, stack-probe
+  convention and scheduling. For older MinGW binaries, record the
+  structural match and the byte delta separately.
 
 ## Probe12: static-helper inlining: verified negative (not a discriminator)
 
@@ -159,7 +151,7 @@ The GCC rerun used `i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
 
 - **strlen/memcmp/strcmp are NOT inlined**: all four probe13
   functions emit a tail-call or stack-arg call to the libc entry
-  (`e9 00 00 00 00` PLT form) at -O1/-O2; the MSVC `repne scasb` /
+  (the PE/COFF tail jump uses `e9 rel32` with an object relocation) at -O1/-O2; the MSVC `repne scasb` /
   `repe cmpsb` intrinsic forms have no GCC counterpart here.
 - **signed `char`**: `c_cmp` (`a < 0`) shifts the sign bit
   (`0f b6 44 24 04 c0 e8 07`), unlike Watcom's unsigned fold.
@@ -221,31 +213,25 @@ The GCC rerun used `i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
 
 - **Probe22 (MinGW GCC)**: GCC emits the AH-slot ops for `*player` flags (`or ah,0x30` = `80 cc 30`; family trait, not MSVC-exclusive); C24 negation uses `cmovne` (`0f 45 c2`); the 36B memset is not inline (libcall staging).  See RULES.md F15/C24.
 
-
 ## Probe23: Findings 23-36 shapes (round 20)
 
 - **Probe23 (MinGW GCC)**: idx via `lea`-family with GCC's register order; `/60` and `/24` use inline reciprocal multiplication at `-O2` (`0x88888889` and `0x2aaaaaab` for signed division); the SIB/if-conversion forms differ from MSVC.  See RULES.md C27/F19.
-
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
 - **Probe24 (MinGW GCC)**: word zero-extend via `movzx`-family; size-dispatch as compare chain; in-place and via memory operand; LLVM/GCC traits recorded in the corpus.  See RULES.md C29/F24.
 
-
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (MinGW GCC)**: clamp via cmov-family; ×589 via `imul`-or-lea per GCC version; recorded in the corpus.  See RULES.md C30/C31.
-
+- **Probe25 (MinGW GCC)**: clamp via cmov-family; GCC 16.1 uses `imul eax,dword ptr [esp+4],0x24d` for ×589 (`69 44 24 04 4d 02 00 00`).  See RULES.md C30/C31.
 
 ## Probe26: Finding 45 early-return placement (round 23)
 
 - **Probe26 (MinGW GCC)**: early returns inline; recorded in the corpus.  See RULES.md F25.
 
-
 ## Probe27: Findings 46-50 primitives (round 24)
 
 - **Probe27 (MinGW GCC)**: fail paths merge; memory-operand `or`, recorded in the corpus.  See RULES.md F25/C32.
-
 
 ## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
 
@@ -254,9 +240,9 @@ The GCC rerun used `i686-w64-mingw32-gcc` (`out12_gcc/probe12_{O1,O2}.obj`).
 ## Probe29: round-29 markers (MinGW GCC 16.1)
 
 - **The GCC 16.1 probe emits `cmov` for min/max at /O2** (`39 d0 0f 4c c2` /
-  `0f 4f`; shared with 11.0, unlike every other MSVC version), the
-  branchless `test; jns; neg`-free abs via `test; setl; neg; cmovs`
-  (`85 d2 0f 9f c0 c1 ea 1f 29 d0`-family), magic division with its
+  `0f 4f`; shared with 11.0, unlike every other MSVC version), branchless `abs_i` via `mov eax,edx; neg eax; cmovs eax,edx`
+  (`89 d0 f7 d8 0f 48 c2`). The separate `sgn_i` uses
+  `85 d2 0f 9f c0 c1 ea 1f 29 d0`. The probe also records magic division with its
   own tails (`b8 93 24 49 92 f7 e9 8d 04 0a c1 f9 1f`), `lea`-based
   arg folding for fastcall (`8d 04 11 03 44 24 04 … c2 08 00`;
   matching the 8.0+ MSVC form), `0f 1f` nop padding everywhere.  The

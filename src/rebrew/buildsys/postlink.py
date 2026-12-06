@@ -760,17 +760,11 @@ def map_coverage(
 ) -> tuple[int, int, int, int]:
     """Return ``(operands_ok, operands_total, calls_ok, calls_total)``.
 
-    An operand entry validates when the slot already holds the reference value
-    or a pointer into the reference's .rdata/.data span; a call entry validates
-    when it already holds the reference value or sits on an E8/E9 with the
-    recorded two-byte context on either side.  Both are the conditions the
-    ``data`` fixer itself patches under.
-
-    Raises ``ValueError`` (never ``KeyError``) when the built image or the
-    layout package lacks a section the score is computed against: both inputs
-    are forgeable — a truncated/corrupted section table, or a hand-edited
-    ``rebrew-layout.toml`` — and every other failure in this module surfaces
-    as ``ValueError`` so a CLI caller can catch one type.
+    An operand qualifies if it already has the reference value or points
+    into the mapped ``.rdata`` or ``.data`` span. A call or jump must have the
+    recorded opcode and either the reference displacement or the recorded
+    two-byte context on both sides. A missing built ``.text`` or reference
+    ``.rdata`` or ``.data`` section raises ``ValueError``.
     """
     text = _built_section(info_b, ".text")
     rdata = _meta_section(meta, ".rdata")
@@ -815,13 +809,12 @@ def map_coverage(
 
 
 def check_text_alignment(built: bytes, meta: LayoutMetadata, info_b: BinaryInfo) -> None:
-    """Raise ``ValueError`` when the built .text is not position-aligned.
+    """Require sufficient position-alignment coverage for offset-based fixers.
 
-    The ``data`` and ``pe-metadata`` fixers patch by .text-relative offset, so
-    they are only meaningful when the link put every function at the reference's
-    VA.  Failing here is the difference between a loud build break and a binary
-    that looks converged (section table, imports, header fields all copied from
-    the reference) while most of its code sits at the wrong offsets.
+    Apply ``MIN_LAYOUT_MAP_COVERAGE`` to the combined sparse operand and call
+    maps. Raise ``ValueError`` when the fraction of valid entries is below
+    the threshold. An empty map leaves alignment unmeasured. A passing score
+    checks the mapped positions only.
     """
     op_ok, op_total, call_ok, call_total = map_coverage(built, meta, info_b)
     total = op_total + call_total

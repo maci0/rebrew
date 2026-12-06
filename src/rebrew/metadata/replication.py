@@ -606,6 +606,7 @@ class RoutedStore:
         self.location = self.store(self.name, self.key).location
 
     def store(self, name: str, key: str) -> MetadataStore:
+        """Resolve the logical document *key* on backend *name*."""
         factory = self.factories[name]
         if key in (self.key, STATE_PATH) and factory in (SqliteStore, TomlStore):
             # These handles contain paths only. Each probe still reads the current fingerprint.
@@ -617,6 +618,7 @@ class RoutedStore:
         return factory(self.root / key, self.root)
 
     def state(self, name: str) -> MetadataStore:
+        """Resolve the replication state document for backend *name*."""
         return self.store(name, STATE_PATH)
 
     def _read_from[T](
@@ -799,7 +801,10 @@ class RoutedStore:
         dry_run: bool = False,
         validate: Callable[[Path, dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
-        """Repair available replicas; leave unavailable destinations durably queued."""
+        """Repair available replicas and durably queue unavailable destinations.
+
+        With ``dry_run=True``, inspect and report reconciliation without publishing.
+        """
         if dry_run:
             session = _Session(self)
             session.validator = validate
@@ -828,7 +833,11 @@ class RoutedStore:
         return {"items": items, "total": len(items), "dry_run": dry_run}
 
     def adopt(self, source: str) -> None:
-        """Publish *source* backend's documents to every other replica, replacing what they hold."""
+        """Make backend *source* authoritative for the replica set.
+
+        A document missing on *source* is adopted as a deletion. Existing content
+        on other replicas is replaced by the selected state.
+        """
         with self.transaction():
             _ACTIVE.sessions[self.root].adopt(source)
 

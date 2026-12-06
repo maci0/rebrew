@@ -2,12 +2,11 @@
 
 - **Status**: Amended by [ADR-007](007-complete-containerization-reproducibility.md)
   (pinned-source unification), [ADR-008](008-docker-only-execution.md)
-  (docker-only; the host fallback described below no longer exists for
-  Windows/DOS toolchains), [ADR-011](011-external-toolchains-checkout.md)
+  (removed the Windows/DOS host fallback), [ADR-011](011-external-toolchains-checkout.md)
   (build specs moved out of this repo to the sibling recompile-toolchains
   checkout), [ADR-016](016-image-backed-native-profiles.md)
-  (remaining native-PATH profiles became image-backed).  Read this ADR
-  for the model's origin; 007/008/011/016 for its current shape.
+  (remaining native-PATH profiles became image-backed). An image-less
+  plugin can still exec a vendored or PATH binary.
 - **Date**: 2026-08
 
 > The toolchain registry and DOSBox helper now live in `rebrew.compiler.toolchain` and `rebrew.compiler.dosbox`.
@@ -32,12 +31,8 @@ finicky installer; build once, share).
 
 - `rebrew.toolchain` holds a `ToolchainSpec` registry (`name`, image tag,
   host binary, image entry shim, flag style, object extension, vendored
-  host path) and a runner that picks backend in order: **docker image
-  present → vendored host path → PATH binary**.  *(The docker→host
-  fallback was removed for every Windows/DOS toolchain by ADR-008;
-  ADR-016 made the remaining native-PATH profiles image-backed too;
-  every shipped profile compiles through its docker image; only a plugin
-  toolchain without an `image` still execs a vendored/PATH binary.)*
+  host path). The original runner picked its backend in order:
+  **docker image present → vendored host path → PATH binary**.
 - `rebrew toolchain list/status/pull/build/vendor/smoke` exposes the
   registry.
 - `toolchain/<family>/<version>-<arch>/Dockerfile` are the
@@ -69,10 +64,9 @@ finicky installer; build once, share).
 - New compilers are added as a spec + a Dockerfile, not new runner glue.
 - A toolchain can be shared/pinned via its image tag: reproducible
   matching across machines (the eventual goal for CI and the corpus).
-- Host fallback keeps existing vendored toolchains working without docker.
-  *(Superseded: Windows/DOS by ADR-008; remaining native-PATH profiles by
-  ADR-016; every shipped profile is image-backed; vendored trees remain
-  as the image build source, see ADR-007/011.)*
+- The original host fallback kept existing vendored toolchains working
+  without Docker. Vendored trees remained available as build inputs after
+  the fallback was retired.
 - Watcom/32-bit OMF objects are converted to COFF via the vendored
   **objconv** and parsed by LIEF: 32-bit OMF byte matching is enabled.
   The vendored objconv carries the 16-bit OMF fix from the objconv fork

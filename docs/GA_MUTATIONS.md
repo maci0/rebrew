@@ -1,7 +1,7 @@
 # GA Mutation Engine Reference
 
 The genetic algorithm (GA) explores MSVC6 code generation with
-**128 C source mutation operators**.  Each mutation transforms syntactically valid
+**128 built-in C source mutation operators**.  Each mutation transforms syntactically valid
 C89 source into a candidate. The GA compiles the candidate with the configured
 backend and scores its function bytes against the target.
 
@@ -18,7 +18,7 @@ multi-statement patterns that predate the query migration.
 
 ```
 Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
-                  ├─ Pick random mutation from ALL_MUTATIONS (128 operators)
+                  ├─ Pick random mutation from ALL_MUTATIONS (128 built-ins plus extensions)
                   ├─ Apply AST-level transform to source text
                   ├─ Reject obvious syntax errors (quick_validate)
                   └─ Return (mutated_source, mutation_name) or (source, "none")
@@ -45,7 +45,7 @@ Source (.c) ──→ mutate_code(source, rng, track_mutation=True)
 
 - **Population**: Pool of candidates (default 64) evolved over generations
 - **Selection**: The top `elitism` distinct candidates carry over unchanged, and a child already in the next generation is dropped; parents are drawn by tournament (best of 3) from the whole scored population, so breeding is not bottlenecked on the elite
-- **Mutation**: One random mutation per child (35% chance of 2–3 chained mutations); the per-child rate rises 0.05 per generation without a new best, up to +0.25 and never past 0.95
+- **Mutation**: A selected child receives [one or more mutations](#multi-mutation). The per-child rate rises 0.05 per generation without a new best, up to +0.25 and never past 0.95
 - **Crossover**: Line-level: a prefix of one parent joined to a suffix of the other at a cut where their lines align (`difflib`), so a changed line count never drops or repeats a line
 - **Scope**: Mutations query only the target function, located afresh in each source
 - **Stagnation**: After half the stagnation budget (20 generations by default) without improvement, a quarter of the population is reseeded from the seed, at most twice per run; the run stops after 40 flat generations
@@ -108,7 +108,7 @@ layout and jump threading.
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
 | `mut_swap_if_else` | Swap if/else bodies, negate condition | Reverses fall-through direction: the "likely" path changes |
-| `mut_reorder_elseif` | Swap two branches in else-if chain | Changes comparison order, affecting branch prediction hints |
+| `mut_reorder_elseif` | Swap two branches in else-if chain | Changes the order of comparisons and branch targets |
 | `mut_extract_else_body` | `if (a) { X } else { Y }` → `if (!a) { Y; return; } X` | Converts to early-exit (guard clause) pattern: eliminates a branch entirely |
 | `mut_guard_clause` | Full if/else → negated guard + fall-through | Changes which path is the "common" (no-jump) path |
 | `mut_hoist_return` | `return expr;` → `ret = expr; goto end;` | Accumulate return value in a variable + single return point: changes stack usage |
@@ -128,21 +128,20 @@ MSVC6 generates measurably different code for `while` vs `do-while` vs
 | `mut_for_to_while` | `for(init; cond; inc)` → `init; while(cond) { body; inc; }` | `for` and `while` generate different loop header placement |
 | `mut_while_to_for` | `while(cond) { body }` → `for(; cond;) { body }` | Inverse: `for` form may inline the update |
 | `mut_while_to_dowhile` | `while(c)` → `if(c) do { } while(c)` | Do-while puts the condition at the bottom: loop body is the fall-through path |
-| `mut_dowhile_to_while` | `do { } while(c)` → `while(c) { }` | Inverse: condition moves to top, changing branch direction |
-| `mut_duplicate_loop_body` | Loop body × 2 (manual unrolling) | Reduces loop overhead but changes code size: different instruction cache behavior |
+| `mut_dowhile_to_while` | `do { } while(c)` → `while(c) { }` | The entry test can skip the first iteration |
+| `mut_duplicate_loop_body` | Loop body × 2 (manual unrolling) | Adds a second body copy and changes the loop-control sequence |
 | `mut_invert_loop_direction` | `for(i=0; i<n; i++)` → `for(i=n-1; i>=0; i--)` | Reversed iteration changes comparison and the `dec`/`jns` vs `inc`/`jl` pattern |
 | `mut_remove_loop_break` | Remove `break;` from loop body | Discovered via **HandleCommDlgError**: removing `break` matches MSVC6's fall-through branch layout |
 | `mut_add_loop_break` | Insert `break;` at end of loop body | Inverse: adding `break` creates an explicit loop exit branch |
 
 ### 5. Ternary & Branch Folding
 
-The ternary operator (`? :`) produces fundamentally different code than
-`if/else` in MSVC6: it uses `sbb` tricks and conditional moves instead
-of branches.
+Changing between `? :` and `if/else` can change branch layout. MSVC6
+can use branchless arithmetic such as `sbb` for some constant selections.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
-| `mut_if_to_ternary` | `if (c) x = a; else x = b;` → `x = c ? a : b;` | Ternary uses branchless `sbb`/`cmov` patterns instead of jump-based if/else |
+| `mut_if_to_ternary` | `if (c) x = a; else x = b;` → `x = c ? a : b;` | The ternary can change branch layout or enable branchless arithmetic |
 | `mut_ternary_to_if` | `x = c ? a : b;` → `if (c) x = a; else x = b;` | Inverse: branch-based may be preferred for complex expressions |
 | `mut_if_false_to_bitand` | `if (!e) v = FALSE;` → `v &= e;` | Bitwise AND avoids a branch entirely: single `and` instruction |
 | `mut_bitand_to_if_false` | `v &= e;` → `if (!e) v = 0;` | Inverse: explicit branch may match target's codegen |
@@ -166,8 +165,8 @@ in MSVC6's codegen.
 
 ### 7. Variable Layout & Declaration Order
 
-MSVC6 allocates stack slots in **declaration order**: swapping declarations
-changes which variable gets which `[ebp-N]` offset.
+Swapping declarations can change which variable gets which `[ebp-N]`
+stack offset.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
@@ -247,7 +246,7 @@ MSVC6's register allocator has specific, exploitable behaviors around
 | `mut_remove_register_keyword` | Remove `register` from local | Let compiler choose: may use stack instead |
 | `mut_swap_register_keywords` | Swap `register` between two locals | Changes ESI vs EDI assignment: different register encoding sizes |
 | `mut_add_volatile_intermediate` | `a = expr;` → `volatile tmp = expr; a = tmp;` | Forces an intermediate stack spill, breaking register chains |
-| `mut_reorder_register_vars` | Reorder `register` variable declarations | MSVC6 assigns ESI, EDI, EBX strictly in declaration order |
+| `mut_reorder_register_vars` | Reorder `register` variable declarations | Declaration order can change the assignment of ESI, EDI, and EBX |
 | `mut_inject_dummy_registers` | Inject 1–3 dummy `register int` locals | Consumes volatile registers (eax/ecx/edx) so real variables land in ESI/EDI/EBX, changing the prologue/epilogue push/pop sequence and code layout |
 
 ### 13. Zero-Extension Patterns (MSVC6-specific)
@@ -297,7 +296,7 @@ case density, ordering, and structure.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
-| `mut_reorder_switch_cases` | Swap two `case` clauses | Case ordering affects jump table layout and branch prediction |
+| `mut_reorder_switch_cases` | Swap two `case` clauses | Case ordering can change the layout of the dispatch and case bodies |
 | `mut_switch_to_if_chain` | `switch (x) { case A: ... }` → `if (x == A) { ... }` | If-chain avoids jump table overhead for sparse switches |
 | `mut_if_chain_to_switch` | `if (x == A) ... else if (x == B)` → `switch (x) { ... }` | Inverse: switch enables jump table optimization |
 | `mut_split_switch` | Split switch into two nested switches by range | Reduces jump table size: may use binary search instead |
@@ -333,7 +332,7 @@ inversion, stack frame padding, and argument evaluation order.
 
 | Mutation | Transform | MSVC6 Rationale |
 |----------|-----------|-----------------|
-| `mut_invert_if_else` | `if (a == b) { X } else { Y }` → `if (a != b) { Y } else { X }` | Negates the comparison operator and swaps bodies. Changes `je`/`jne` branch direction, affecting fall-through path and instruction cache behavior |
+| `mut_invert_if_else` | `if (a == b) { X } else { Y }` → `if (a != b) { Y } else { X }` | Negates the comparison operator and swaps bodies. Changes `je`/`jne` branch direction, changing the fall-through path |
 | `mut_dummy_stack_vars` | Insert `volatile int __pad_N = 0;` at function top | Grows stack frame past MSVC6 alignment thresholds (4/8/12/16/20/24/32/48/64 bytes), changing prologue strategy between `push ecx`/`push edx` and `sub esp, N` |
 | `mut_extract_complex_args` | `F(g(x), a+b)` → `tmp1 = g(x); F(tmp1, a+b);` | Extracting nested calls and complex expressions from function arguments changes C evaluation order, which MSVC6 respects strictly: affects which value is in which register at the `push` sequence |
 
@@ -371,7 +370,7 @@ used in ~24k GitHub repos, a staple of MSVC decompilation):
 |----------|-----------|-----------------|
 | `mut_add_optimize_pragma` | wraps the function in `#pragma optimize("X", on\|off)` … `#pragma optimize("", on)` (X ∈ `""`, `"a"`, `"y"`, `"g"`, `"s"`, `"t"`) | `("", off)` turns **all** of a/g/s/t/y off: the classic lever that forces the unoptimized full-stack-frame layout (complete `push ebp; mov ebp,esp` prologue, every local on the stack) that many original builds exhibit.  `("a", on)` drops the aliasing assumption, which lets the scheduler move a load across a store to the same object and is the only lever for a transposed field read/write pair.  `("y", off)` keeps the frame pointer, `("g", off)` disables global opts, `("s"/"t", on)` favor size/speed.  The closing `("", on)` resets to the `/O` baseline.  The pragma must sit **outside** the function (MS requirement); the closing reset is hygiene for any following code. |
 | `mut_remove_optimize_pragma` | strips an existing `#pragma optimize(...)` wrapper | Reverts the above; the two form a toggle pair like any add/remove mutation. |
-| `mut_add_intrinsic_pragma` | inserts `#pragma intrinsic(memcmp, memcpy, memset, strcmp, strcpy, strlen, abs, labs, fabs)` before the function | With `/Oi` (included in `/O2`, `/Ox`, `/O1`) the listed library calls become **inline instructions** (`memcpy` → `rep movs`, `memset` → `rep stos`, `strlen` → `repne scasb`) a big codegen difference for string/memory-heavy functions whose original was compiled with intrinsics.  Harmless when the function calls none of them (the pragma only affects listed functions). |
+| `mut_add_intrinsic_pragma` | inserts `#pragma intrinsic(memcmp, memcpy, memset, strcmp, strcpy, strlen, abs, labs, fabs)` before the function | Enabling intrinsics with the pragma or `/Oi` lets supported calls compile to **inline instructions** (`memcpy` → `rep movs`, `memset` → `rep stos`, `strlen` → `repne scasb`) a big codegen difference for string/memory-heavy functions whose original was compiled with intrinsics.  Harmless when the function calls none of them (the pragma only affects listed functions). |
 | `mut_remove_intrinsic_pragma` | strips the `#pragma intrinsic(...)` line | `#pragma function(...)` (force calls) is the inverse lever; not mutated: remove covers the common direction. |
 | `mut_toggle_check_stack_pragma` | toggles `#pragma check_stack(off)` | Suppresses `/Gs` stack probes.  A target with a large stack frame compiled **without** probes needs the pragma; one compiled with probes does not. |
 | `mut_add_auto_inline_pragma` | wraps the function in `#pragma auto_inline(off)` … `#pragma auto_inline(on)` | `auto_inline(off)` stops MSVC from auto-inlining functions **defined after the pragma** into their callers.  In the usual single-function compile the target has no callers, so it only bites when the TU defines helper stubs the function calls (the classic DllMain shape: entry point + `sub_XXXX` shims), without it MSVC inlines the helpers into the target, with it the calls stay `call` instructions.  The closing `("on")` restores auto-inlining for any following code. |
@@ -482,15 +481,16 @@ two or three chained mutations. Otherwise it receives one.
 See the Mutations section of [`src/rebrew/matcher/AGENTS.md`](../src/rebrew/matcher/AGENTS.md#mutations).
 
 
-### Revertible-effect tracking (inverse machinery)
+## Revertible-effect tracking (inverse machinery)
 
 Beyond the operators, `matcher/mutator.py` exposes framework-level inverse support
 (`MutationLog`, `mutate_chain`) implementing the revertible-effects model of
 the Cordis paper ("A Programming Paradigm for Spatiotemporal Composability",
 §3.1): every applied mutation records its inverse (the pre-mutation source,
 captured at the point of application), inverses accumulate in reverse order
-(LIFO), and each inverse fires at most once, so `mutate_chain(src, rng)`
-followed by `log.undo_all()` restores the source **byte-identically**.
+(LIFO), and each inverse fires at most once. After `mutate_chain(src, rng)`,
+`log.undo_all()` restores the original bytes if the log holds an inverse.
+An empty log returns `None`.
 
 - `MutationLog.apply(src, rng, mutation_weights=...)`: mutate and record
   the inverse; returns `(mutated, name)`.

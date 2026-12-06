@@ -37,7 +37,9 @@ do not block offline state-directory field sync.
 
 Config lives in `rebrew-project.toml` under `[targets.<name>]`:
 
-- `ghidra_program_path`: must match the program open in Ghidra for the MCP structural ops; a mismatch prints a yellow warning.
+- `ghidra_program_path`: identifies the expected Ghidra program. The MCP probe
+  warns on a mismatch. Standalone MCP operations use the open program's path
+  if the probe returns one. Chained pull sends the path resolved before probing.
 - MCP endpoint: default `http://localhost:8080/mcp/message`, override per run with `--endpoint URL`.
 - `ghidra_backend`: `reva` (MCP, default) or `cli` (headless `ghidra-cli` subprocess); an unknown value is a config error.
 
@@ -60,7 +62,7 @@ rebrew sync push --state-dir D # export metadata fields -> state dir
 rebrew sync summary --state-dir D # preview the push (no writes)
 rebrew sync pull --state-dir D --dry-run # preview the import first
 rebrew sync pull --state-dir D # import state -> renames, C signatures, notes, globals, structs
-rebrew sync pull --state-dir D --create-functions # import, then create functions through the configured Ghidra backend
+rebrew sync pull --state-dir D --create-missing --create-functions # create local stubs and Ghidra functions
 rebrew sync pull --state-dir D --accept-binsync # accept remote values on field conflicts
 rebrew sync pull --state-dir D --accept-local # keep local values on field conflicts
 rebrew sync pull --state-dir D --create-missing # STUB files for catalog functions without local source bindings
@@ -75,10 +77,11 @@ Notes:
 - `rebrew sync watch` tracks sources, headers, metadata, config, the binary,
   and remote state. Unchanged exports preserve mtimes. The monitor writes to
   stderr and runs until stopped. Use `rebrew sync push --json` for one report.
-- **`sync pull --create-functions`** imports fields and creates functions for
-  the VAs it changed through the configured Ghidra backend.
-  `rebrew sync pull --state-dir D --create-functions --json` is one JSON
-  document.
+- **`sync pull --create-missing --create-functions`** creates local stubs and
+  adds their VAs to Ghidra through the configured backend. With `--json`, it
+  returns one document. Standalone `sync create-functions` selects discovery
+  entries absent from Ghidra's inventory with a positive canonical size and
+  excludes IAT thunks.
 
 ### Git-backed state repo and sibling overlays (`rebrew binsync`)
 
@@ -96,11 +99,12 @@ rebrew sync pull-data # Ghidra data labels -> rebrew_globals.h
 
 `rebrew sync bookmarks --dry-run --json` with zero operations still prints one
 JSON document. Apply errors on `rebrew sync create-functions`,
-`rebrew sync bookmarks`, and `rebrew sync pull --create-functions` exit 2.
+`rebrew sync bookmarks`, and `rebrew sync pull --create-missing --create-functions`
+exit 2.
 
-`sync pull-data` replaces the default globals header without prompting and groups
-labels by section, not logical ownership. Preserve an existing game/CRT header
-split before pulling and reconcile imported declarations into canonical headers.
+`sync pull-data` can replace the default globals header without prompting and
+groups labels by section. Preserve and reconcile curated game and CRT headers
+using the [header consolidation rules](../rebrew-data-analysis/references/global-ownership.md#consolidate-headers).
 Imported labels are not storage definitions or proof of a library owner; interior
 addresses remain views of their backing object. Use `rebrew-data-analysis` for
 ownership reconciliation and reverify functions after header changes.
@@ -108,7 +112,7 @@ ownership reconciliation and reverify functions after header changes.
 ## 3. Where Results Land
 
 - `functions/*.toml`, `global_vars.toml`, `structs/*.toml`: the BinSync state dir (`--state-dir`)
-- `rebrew-functions.toml`: per-function STATUS/NOTE/GHIDRA metadata (`cfg.metadata_dir`; STATUS is verify-earned; TOML files use mode 0444)
+- `rebrew-functions.toml`: per-function STATUS/NOTE/GHIDRA metadata (`cfg.metadata_dir`; TOML files use mode 0444)
 - `rebrew-data.toml`: DATA/GLOBAL name/type/size and field origins (`cfg.metadata_dir`)
 - `rebrew_globals.h`: pulled data header (`cfg.reversed_dir`, from `sync pull-data`)
 - `.c` files: renames (pull) and C signatures
@@ -118,7 +122,7 @@ ownership reconciliation and reverify functions after header changes.
 **Push -> state dir:** BinSync-native fields only: function name, addr, size,
 prototype, notes, locals, and comments; globals (`global_vars.toml`); structs,
 enums, and typedefs. Function size is push-only.
-STATUS/CFLAGS stay in `rebrew-functions.toml` (STATUS is verify-earned).
+CFLAGS stay in `rebrew-functions.toml`.
 
 **Pull from the state directory**
 
@@ -137,10 +141,6 @@ Failed writes and previews never advance it. Resolve deletions explicitly.
 For manifest digests, conflict reports, and related-target overlays, see
 [state-repo.md](references/state-repo.md).
 
-**Structural operations:** function creation (`sync create-functions`, standalone or
-chained after `sync pull`), status bookmarks (`sync bookmarks`), data labels
-(`sync pull-data`).
-
 ## 5. Safety Guarantees
 
 - **STATUS is never synced**: `rebrew test` and `rebrew verify` earn it;
@@ -155,7 +155,6 @@ chained after `sync pull`), status bookmarks (`sync bookmarks`), data labels
   conflicts without a shared baseline and fields edited on both sides.
   Resolve the reported conflicts with `--accept-binsync` or `--accept-local`.
   Push preserves incoming edits and conflicts.
-- **Dry-run support**: `--dry-run` previews push or pull before applying.
 
 ### Common failure modes & fixes
 
@@ -165,18 +164,20 @@ chained after `sync pull`), status bookmarks (`sync bookmarks`), data labels
   BinSync state dir; pass `--state-dir <dir>`.
 - **MCP unreachable for a structural op**: verify Ghidra + ReVa are running
   and the endpoint is right; field sync (state dir) works without MCP.
-- **`sync pull --create-functions` with Ghidra down**: the import succeeds; the
-  create step errors ("MCP unreachable").  Re-run `rebrew sync create-functions` once Ghidra is up.
+- **MCP unreachable after a successful chained pull**: the local import has
+  already applied when the creation step reports "MCP unreachable". Once
+  Ghidra is up, preview `rebrew sync create-functions --dry-run` and check
+  whether the standalone selection includes the missing functions before applying.
 - **New function in the state not in Ghidra**: either the BinSync Ghidra
   plugin is watching the dir, or run `rebrew sync pull --state-dir D
-  --create-functions`.
+  --create-missing --create-functions`.
 
 ## 6. Typical Round-Trip
 
 ```bash
 rebrew doctor                                   # 0. config/backend sanity
-rebrew sync pull --state-dir D --dry-run # 1. preview the import
-rebrew sync pull --state-dir D --create-functions --json # 2. apply and create functions touched by this import
+rebrew sync pull --state-dir D --create-missing --create-functions --dry-run --json # 1. preview import and creation
+rebrew sync pull --state-dir D --create-missing --create-functions --json # 2. apply and create functions for new stubs
 rebrew sync summary --state-dir D # 3. preview outgoing changes
 rebrew sync push --state-dir D # 4. export metadata fields to the state dir
 # 5. the BinSync Ghidra plugin (or a collaborator) relays the state into Ghidra

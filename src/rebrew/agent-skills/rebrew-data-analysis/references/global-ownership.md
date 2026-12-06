@@ -32,8 +32,9 @@ inventory entries look owned. Do not copy runtime bytes into game source, patch 
 `.lib`, or hide duplicates with `/FORCE:MULTIPLE`. A justified local displacement
 needs the exact symbols/member and reference evidence recorded.
 
-For an interior address, record the backing allocation and offset. A pointer field
-at `table + 0x54` is a four-byte view, not a second full table. Historical symbol
+For an interior address, record the backing allocation and offset. A 32-bit
+pointer field at `table + 0x54` is a four-byte view into the table. Use the
+target's pointer width for pointer views and record the full backing extent. Historical symbol
 spellings may be retained for a demonstrated compiler-order constraint, but they
 must have no independent storage and must be documented as views. Complete extents
 are needed for data verification; matching a prefix proves only the prefix.
@@ -80,5 +81,5 @@ archive symbols still require a unique provider in a selected archive member.
 PE import slots are linker-owned function pointers in data, not function bodies.
 Layout spans have no independent storage owner; do not add definitions to fill
 that field. Coverage documents and dashboards use the same source/header scan
-and keep owners, users and declaration sites separate. The legacy coverage-document `files` field describes
-declaration sites and must never be promoted to ownership.
+and keep owners, users and declaration sites separate. The coverage-document
+`files` field describes declaration sites and must never be promoted to ownership.

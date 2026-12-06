@@ -32,8 +32,7 @@ The parser never validated counts, so garbage silently propagated into
 - `rebrew imports` reports module-level records (dll + empty name) when a
   module has no recoverable detail, so the DLL set stays visible.
 
-Per-API Win16 imports via entry-table analysis is explicitly **future
-work**, documented as such, not approximated by guessing.
+Per-API Win16 import recovery through entry-table analysis was deferred.
 
 ## Consequences
 
@@ -42,6 +41,5 @@ work**, documented as such, not approximated by guessing.
   names table contains "KERNEL" at several offsets).
 - Analysis output is smaller but honest; a reverser can trust that an
   empty import list means "no recoverable detail", not "no imports".
-- The old garbage would have misled library-identification and name
-  recovery; that class of silent corruption is now structurally
-  impossible (out-of-range counts cannot pass).
+- Out-of-range counts can no longer produce ordinal records that mislead
+  library identification or name recovery.

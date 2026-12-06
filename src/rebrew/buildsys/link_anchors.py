@@ -27,7 +27,12 @@ app = typer.Typer(
 def anchor_symbols(
     cfg: ProjectConfig, data_sources: list[Path], symbols: list[str], data_prefix: str
 ) -> dict[str, Any]:
-    """Keep native function symbols verbatim, sorted by selected-target VA."""
+    """Build the selected target's linker response-file data.
+
+    Order non-library function symbols verbatim by VA, then append sorted
+    external data definitions from *data_sources* (with *data_prefix*) and
+    explicit *symbols*. Keep the first occurrence of each symbol.
+    """
     target_module_name = target_module(cfg)
     rows: dict[int, str] = {}
     for _path, annotations in iter_source_bindings(

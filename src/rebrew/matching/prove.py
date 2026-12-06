@@ -130,10 +130,9 @@ def _require_angr() -> None:
 def _cached_verify_status(cfg: Any, va: int) -> str | None:
     """Return the verify-cache status for *va* (identity-guarded), or None.
 
-    Mirrors status.py/todo.py's overlay: the metadata STATUS can lag the
-    measured verify result, and prove's NEAR_MATCHING gate must accept the
-    measured truth rather than refuse a function the verifier already
-    classified as nearly matching.
+    Like ``rebrew status`` and ``rebrew todo``, prefer the measured verify
+    result when metadata STATUS lags. The prover's NEAR_MATCHING gate then
+    accepts functions the verifier already classified as nearly matching.
     """
     from rebrew.verify.cache import VerifyCache, cache_identity_matches, load_verify_cache_raw
 

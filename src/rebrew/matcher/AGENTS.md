@@ -37,7 +37,10 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
 
 - **Keep precedence when splicing.** An operator that moves a captured subexpression into a tighter position (subscript base or index, operand of `+`/`*`, before `.`/`->`/`++`) takes it through `runtime.operand_bytes`, which parenthesizes anything that does not already bind as tightly as a postfix operator; wrap a generated `*(...)` in parentheses when `runtime.under_postfix(expr)`. Raw splicing turned `a[i + 1]` into `i + 1[a]` (= `i + a[1]`) and `*((char*)p + i)` into `(char*)p[i]`: valid C with a different value, so no validator catches it. Test each operator on a compound operand and under a postfix parent.
 - **Scope is per source, in bytes.** `BinaryMatchingGA._mutate` locates the target function in each source (`_find_function_range`) and sets the scope around that one `mutate_code` call; `mutate_code` shifts it past the preamble by the preamble's UTF-8 byte length. A range cached from another source, or measured in characters, drifts into sibling functions.
-- **Crossover cuts only where the parents align** (`difflib` matching blocks over body lines), so a child never drops or repeats a line; identical parents return the parent.
+- **Crossover cuts only where the parents align.** `difflib` matching blocks
+  over body lines prevent accidental drops or repeats from mismatched line
+  indexes. The child can inherit edits from either parent and must pass
+  `quick_validate`. Identical parents return the parent.
 
 ## Consumers
 
@@ -55,4 +58,26 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
 - **Timeouts**: `build_candidate_obj_only` / `flag_sweep` default 60s; `build_candidate` (compile+link) defaults to 120s. Direct subprocess timeouts return `BuildResult(ok=False)`. Image-backed path: `timeout=` seeds a synthetic cfg when none is passed; a real `cfg` uses `cfg.compile_timeout`. `flag_sweep(deadline=)`, `BinaryMatchingGA.run(deadline=)`, and `prove._run_simulation` read the budget from an injected `clock=` (default `time.monotonic`), so a replayed seed can be bounded by virtual time and land on the same number of generations or combinations.
 - **Wine stderr**: lazy `rebrew.compiler.compile.filter_wine_stderr()` (avoids import cycle).
 - **No global state**: each run owns its in-memory memo, `Random`, and temp dirs, safe to run concurrently.
-- **One seed replays a run**: randomness comes only from the `rng: random.Random` threaded through `mutate_code` and every `mut_*` operator, so no module-level `random.*` and no OS entropy beyond the unseeded run's drawn `rng_seed`. Compiles are the only nondeterministic edge, and every caller (`matching.ga`, `matching.sweep`, `compare.diff`, `compare.stack_cmp`) reaches them as `compiler.build_candidate_obj_only`; a `from ... import build_candidate_obj_only` anywhere captures the object at import time and escapes that seam, along with the `--mutation-focus auto` classification in `matching.ga.live_mutation_weights`. `run(clock=)` never falls back to the wall clock, so a budgeted replay lands on the same generations. `utc_now_iso()` in `solutions.py` is the single wall-clock read behind every stamp a run writes (`SolutionEntry.solved_at`, the `ts` `record_ga_run` appends), and the batch drivers take a `now=` seam for it, so a replayed seed produces a byte-identical `solutions.jsonl` and `ga_runs.jsonl`; a new `datetime.now` at a call site is a new leak. Record dedupe, log pruning (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`), and submission-order collection are contracts of `solutions.py` / `matching.ga`, not here. Pins: `tests/test_ga.py::TestSingleCompileSeam`, `tests/test_match.py::TestGAReplay`, `tests/test_match.py::TestGAVirtualClockReplay`, `tests/test_match.py::TestGAReplayAcrossProcesses` (two interpreters under different `PYTHONHASHSEED` values, so a set or dict iteration order leaking into RNG consumption fails there rather than in production), `tests/test_match.py::TestRunAllBatch::test_run_log_is_stamped_from_the_injected_instant`.
+- **Seed and compile replay.** Randomness comes from the `rng: random.Random`
+  passed to `mutate_code` and each `mut_*` operator. Avoid module-level
+  `random.*` and OS entropy beyond the unseeded run's `rng_seed`. Route compiles
+  in `matching.ga`, `matching.sweep`, `compare.diff`, and `compare.stack_cmp`
+  through `compiler.build_candidate_obj_only`, including `--mutation-focus auto`
+  in `matching.ga.live_mutation_weights`. Importing the function directly
+  captures it at import time and bypasses the replay seam.
+- **Budget and timestamps.** An injected `run(clock=)` determines the number of
+  generations without consulting the wall clock. `solutions.utc_now_iso()`
+  owns timestamps for `SolutionEntry.solved_at` and the `ts` written by
+  `record_ga_run`. Batch drivers accept `now=` so replay can produce the same
+  `.rebrew/ga_runs.jsonl`, which contains both run outcomes and winning
+  fingerprints. `solutions.py` and `matching.ga` own dedupe, pruning
+  (`_PRUNE_MIN_BYTES`, `_LOSS_RECORD_RETENTION`), and submission-order collection.
+- **Replay checks.** See `tests/test_ga.py::TestSingleCompileSeam` and
+  `TestGAReplay`, `TestGAVirtualClockReplay`, `TestGAReplayAcrossProcesses`, and
+  `TestRunAllBatch::test_run_log_is_stamped_from_the_injected_instant` in
+  `tests/test_match.py`. The cross-process test varies `PYTHONHASHSEED` to catch
+  iteration order affecting RNG consumption.
+- **PowerPC relocation tables.** `parsers.py` reads two tables directly
+  because LIEF 1.0 misreads them: POWERPCBE COFF types (reported as `UNKNOWN`)
+  and PowerPC Mach-O entries (big-endian bit fields and addresses offset by
+  the section's file offset).

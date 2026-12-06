@@ -43,9 +43,12 @@ linker 10.0.
 
 ## 100% unique to this version
 
+The following arithmetic and clamp examples distinguish the later era
+from earlier compilers. VC 10.0 and 11.0 share these examples.
+
 - **Memory-operand `imul` in signed-div magic**: `x/3`, `x/12`, `x/100`
   compile to `imul dword ptr [esp+4]` (`f7 6c 24 04`) with the magic
-  constant loaded straight into EAX; VC 5.0–9.0 load the divisor into a
+  constant loaded straight into EAX; VC 5.0–9.0 load the dividend into a
   register first (`mov ecx,[esp+4]; imul ecx`).  Verified in probe2:
   10.0 and 11.0 share the memory-imul form, 5.0–9.0 the register form.
 - **`iabs` via cdq**: `x<0?-x:x` compiles to `cdq; xor eax,edx; sub
@@ -129,7 +132,7 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (10.0)**: idx12/24 via `lea*3; add; ×8-SIB` (the ×8-scale trick); division magic with `imul [mem]` operand; SP1 byte-identical.  See RULES.md C27/C28.
+- **Probe23 (10.0)**: `idx12` via `lea*3; add; ×8-SIB`, and `idx24` via `lea*3; shl eax,5`; division magic with `imul [mem]` operand; SP1 byte-identical.  See RULES.md C27/C28.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
@@ -139,7 +142,7 @@ the VC 7.0+ era marker; 10.0 SP1 is identical to RTM on this feature
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (10.0)**: clamp setle+neg; `clamp_lt0` uses `sets` (`0f 98`; sign-flag preference); byte-arg movzx.  See RULES.md C30/C22.
+- **Probe25 (10.0)**: `clamp_le0` uses `setle cl; dec ecx; and eax,ecx`. `clamp_lt0` uses `sets` (`0f 98`; sign-flag preference); byte-arg movzx.  See RULES.md C30/C22.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)

@@ -18,8 +18,8 @@ for cross-referencing. Name conversion depends on the ingestion or source-genera
 | FLIRT (r2) | `flirt.` | lower | `.` | `flirt.memcpy` |
 
 > [!IMPORTANT]
-> User-assigned names (e.g. `CreateGameObject`, `_inflate`) are never auto-generated
-> prefixes and must be preserved as-is.
+> Preserve observed names such as `CreateGameObject` and `_inflate` in their
+> tool provenance fields. The placeholder rule below classifies spellings.
 
 ---
 
@@ -69,8 +69,8 @@ This design allows:
 
 | Layer | File | Key fields |
 |-------|------|------------|
-| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | `ghidra_name`, `list_name`, `detected_by`, `size_by_tool` |
-| Dashboard API | `GET /api/functions?target=` (`rebrew coverage serve`) | Read `ghidra_name` and `list_name` from the coverage document. The dashboard function response omits both. See the [dashboard API contract](dashboard-api.yaml) for routes and columns. |
+| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | Read `ghidra_name`, `list_name`, `detected_by`, and `size_by_tool` here. |
+| Dashboard API | `GET /api/functions?target=` (`rebrew coverage serve`) | The response omits `ghidra_name` and `list_name`. See the [dashboard API contract](dashboard-api.yaml). |
 
 ---
 
@@ -88,7 +88,8 @@ hex labels with their calling-convention decorations, rebrew's `fcn.<hex>`
 catalog labels and synthetic `g_<4 to 8 hex>` globals, and the dependency
 graph's `fn_0x<hex>` nodes.
 
-Other names are treated as **user-assigned**.
+Names outside the pattern are treated as meaningful. A chosen name can match
+the pattern, and a tool-generated name can fall outside it.
 
 `rebrew.naming.normalize_name()` is separate from both ingestion and C-name
 sanitization: it strips import/calling-convention decorations and folds Unicode
@@ -96,9 +97,7 @@ case for cross-source symbol matching (see `library/crt_match.py`).
 
 ### Implications
 
-- **`rebrew sync push`**: exports fields to the local BinSync state directory; a decompiler plugin relays them to Ghidra.
 - **`rebrew sync pull`**: skips generic names such as `func_XXXXXXXX` when applying incoming name changes.
-- **`sanitize_name()`** in `rebrew.naming`: rewrites Ghidra `FUN_<hex>` names to `func_<hex>` for C filenames and identifiers.
 
 ---
 
@@ -108,11 +107,14 @@ To add support for a new RE tool (e.g. IDA, Binary Ninja, angr):
 
 ### 1. Ingestion
 
-Add a parser in `catalog/loaders.py` (or a new module) that reads the tool's function list export.
-The parser must produce records with at minimum:
+Add a parser for the tool's function list in `catalog/loaders.py` or a new
+module. Discovery inventory consumes `va`, `size`, and `name`. The Ghidra
+function structure uses `tool_name` and falls back to `name`. To retain a
+separate provenance name for the new tool, carry it alongside the existing
+record fields:
 
 ```python
-{"va": int, "size": int, "<tool>_name": str}
+{"va": int, "size": int, "name": str, "<tool>_name": str}
 ```
 
 ### 2. Function Registry
@@ -124,6 +126,9 @@ registry[va]["<tool>_name"] = entry["<tool>_name"]
 registry[va]["detected_by"].append("<tool>")
 registry[va]["size_by_tool"]["<tool>"] = entry["size"]
 ```
+
+`size_by_tool` records the reported size. Extend canonical size arbitration
+explicitly if the new source should affect the chosen extent.
 
 ### 3. Name Normalization
 

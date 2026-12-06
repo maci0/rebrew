@@ -9,12 +9,10 @@ linker produced the reference bytes, which is what EXACT claims.
 ``rebrew verify --text`` with an acknowledged raw link records that as EXACT
 with linked evidence in the function's ``verification`` table: the usual
 comparison inputs plus ``linked_image`` (the image path relative to the project
-root; an image outside the root is never evidence) and ``linked_image_hash``
-(its SHA-256).  A later object
-compare of RELOC keeps EXACT only while that evidence still describes the
-comparison: same compile inputs and the same image bytes.  Any other verdict,
-an input change, or a rebuilt image with different bytes records the object
-verdict as usual.
+root) and ``linked_image_hash`` (its SHA-256). An image outside the project
+cannot supply linked evidence. A later object verdict of RELOC keeps EXACT
+while the compile inputs and linked image bytes still match the evidence.
+Otherwise ordinary STATUS promotion rules apply.
 """
 
 from __future__ import annotations
@@ -173,19 +171,18 @@ def promote_linked_exact(
     context_hash: str,
     write: bool,
 ) -> dict[str, Any]:
-    """Promote RELOC rows whose linked bytes equal the reference to EXACT.
+    """Check RELOC rows against raw-linked bytes and optionally record EXACT.
 
-    *results* are the run's report rows; *placed_vas* the annotated VAs the
-    built image places there.  A candidate is a RELOC row placed at its VA
-    whose source has not changed since *built* and whose built bytes equal the
-    reference bytes.  Source freshness uses the later of mtime and change
-    time: an in-place rewrite that restored the old mtime (``cp -p``, a
-    timestamp-preserving editor) still postdates the link and must not be
-    promoted from the older image.  With *write*, each candidate's STATUS
-    becomes EXACT with linked evidence in one locked metadata write and its
-    row is rewritten; without it the rows and the store stay unchanged.
-    Returns the report block: counts plus the rows that were not promoted,
-    with the reason.
+    *placed_vas* identifies functions placed at their reference VA. The report
+    distinguishes RELOC candidates, byte-identical rows, and actual promotions.
+    ``kept_reloc`` records reasons such as missing placement, a newer source,
+    different linked bytes or unavailable evidence. Source freshness uses the
+    later of mtime and change time so an in-place rewrite such as ``cp -p``
+    still invalidates a link older than the rewrite.
+
+    With *write*, eligible rows receive linked evidence and EXACT in one
+    locked metadata write and the report rows are updated. A preview measures
+    the same candidates without publishing promotions.
     """
     from rebrew.compiler.compile import clears_blocker
     from rebrew.compiler.overrides import resolve_compile_overrides_cached

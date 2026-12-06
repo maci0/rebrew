@@ -18,7 +18,7 @@ The sibling **recompile-toolchains** checkout holds Dockerfiles, wrappers, and 1
 
 **CMake**: `rebrew build cmake-toolchain --toolchain msvc-6.0 --output cmake/` then `cmake -B build --toolchain cmake/toolchain-msvc-6.0-docker.cmake`.
 
-**Library overrides** (`rebrew-libraries.toml`, `rebrew library set/show/list/remove`): resolve most-specific-first (per-function `TOOLCHAIN`/`CFLAGS` → nearest `rebrew-libraries.toml` (walk-up) → project default). Presets fill missing fields (e.g. `msvcrt-static` = `/O2 /Gd /MT`).
+**Library overrides** (`rebrew-libraries.toml`, `rebrew library set/show/list/remove`) resolve most-specific-first: per-function `TOOLCHAIN`/`CFLAGS`, nearest `rebrew-libraries.toml` (walk-up), per-module `cflags_presets` (CFLAGS only), then project defaults. Library presets fill missing fields (e.g. `msvcrt-static` = `/O2 /Gd /MT`).
 
 ## Build & Test Commands
 
@@ -39,7 +39,7 @@ and [test conventions](docs/DEVELOPMENT.md#test-conventions).
 - Library code raises specific exceptions; no bare `except`
 - Module-level imports are `lazy` (PEP 810) unless the module reads the name while loading (decorator, base class, default, class body, module statement) or imports it only for side effects. Tests stay eager except annotation-only stdlib imports, which ruff TC rules defer with `lazy`
 - Docstrings on every module; section separators `# ---...---`
-- Use imported libs' APIs: LIEF for new parses of formats it supports (no new header unpacker). `pe_headers`/`pe_image` patch PE bytes in place; `ne_loader` and `omf16` stay because LIEF cannot parse NE or that OMF dialect. httpx for MCP (never `urllib.request`), tree-sitter for C AST (no new regex C parsers; legacy mutation regex stays), angr only behind `[prove]`, declib only behind `[binsync]`
+- Use LIEF for new parses of supported formats. `pe_headers`/`pe_image` patch PE bytes in place. Keep `ne_loader` and `omf16` for formats LIEF cannot parse. Use httpx for MCP (never `urllib.request`) and tree-sitter for C AST. Allow legacy mutation regex and forbid new regex C parsers. Use angr only behind `[prove]`, declib behind `[binsync]`, and psycopg behind `[pgsql]`.
 
 ## Global ownership
 
@@ -54,9 +54,13 @@ for raw-link handling.
 
 Code lives in `src/rebrew/`, tests in `tests/`, and skills in `src/rebrew/agent-skills/`. Follow `src/rebrew/<package>/AGENTS.md`.
 
+## Packaging and licenses
+
 GitHub Releases ships the wheel and sdist. `make sdist-check` compares wheel members and payloads against a wheel built from the sdist. `tests/test_package_metadata.py` checks every `[project.scripts]` target imports and every third-party top-level import has a dependency floor or justified `_OPTIONAL_IMPORTS` entry.
 
 **Third-party grants**: update `tools/licenses.py` and any required `NOTICE` entry with the lock change. Follow the [dependency record rules](CONTRIBUTING.md#adding-a-dependency).
+
+## Skills and downstream scaffold
 
 For downstream projects, `rebrew init` renders root `AGENTS.md` and `PRINCIPLES.md` and installs `.agents/skills/`. User skills from `REBREW_SKILLS_DIR` override packaged skills by name. Follow the [generated documentation workflow](docs/STYLE.md#maintain-the-generated-surfaces) for source edits.
 
@@ -64,23 +68,23 @@ Load only the matching skill and needed references. A `SKILL.md` grants no autho
 
 ## CLI Conventions
 
-Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`). Never add `rebrew-<command>` scripts. Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`. Single-command modules use `@app.callback(invoke_without_command=True)` and may keep `main_entry()` for `python -m`.
+Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`). Never add `rebrew-<command>` scripts. Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
 
-- **Shared helpers** come from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. `load_config` is imported but absent from `__all__` there. Import it from `rebrew.config` only for optional loads.
-- **Param order**: `--json` before `--target`, both last. Batch tools (`verify`/`test`/`lint`/`status`/`todo`/`match batch`) place mutually exclusive `--all-targets` after `--target`.
-- **Selection flags name one axis each.** `--all` selects every eligible item in the target. `--all-targets` repeats the same item selection across every configured target. `--source-targets` repeats the command across targets bound to one source file. `verify` covers every function. `--no-cache` bypasses saved verdicts but permits compiled-object reuse. `source rename --all-modules` renames module rows, which is neither `--all` nor `--all-targets`. Share `all_items_option`, `AllTargetsOption`, and `SourceTargetsOption`.
+- **Shared helpers** come from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. For optional config only, import `load_config` from `rebrew.config`.
+- **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive.
+- **Selection flags name one axis each.** `--all` selects every eligible item in the target. `--all-targets` repeats the same item selection across every configured target. `--source-targets` repeats the command across targets bound to one source file. `verify` checks all eligible function bindings in the selected scope. `--no-cache` bypasses saved verdicts but permits compiled-object reuse. `source rename --all-modules` renames module rows, which is neither `--all` nor `--all-targets`. Share `all_items_option`, `AllTargetsOption`, and `SourceTargetsOption`.
 - **Help strings are exact**: `--json` → `"Output results as JSON"`; `--dry-run` → `"Preview changes without writing"`.
 - **Help and layout**: `--help/-h` works at every command depth. Shared target/root options use **Project options**, JSON/preview/output options **Output options**, and version/verbosity options **Global options**. Open with a concise purpose. Parent listings and command pages share mounted module help, with `CliComponent.help` as fallback.
 - **Shared options** `--version/-V`, `--verbose/-v`, `--quiet/-q` parse after the subcommand too. `add_global_options` injects them into every command except build hooks, which take caller arguments. Explicit command declarations win (`lint --quiet` stays "errors only").
 - **Output** goes through the shared `console` from `rebrew.utils` (a `Console(stderr=True)`); do not construct a per-module `Console` for normal output. A stdout `Console()` is reserved for data the user pipes (`--version`, `rebrew skills show`). Raw `print()` is for piped data.
 - **Output format**: Before a subcommand, `-o`/`--output` is `auto|text|json` and `auto` stays text; a command's own `-o` is a path. `--json` is the per-command JSON flag.
 - **JSON contract**: JSON errors are one stderr line `{"error":{"kind","message","hint"}}`. Exit 1 is a mismatch outcome, not an error kind. `rebrew schema` prints the clispec 0.3 document. Collection JSON uses `{"items","total"}`.
-- **`main_entry`** carries the docstring `"""Run the Typer CLI application."""` and calls `run_standalone(main)` (single command) or `run_cli(app)` (group). Bare `app()` breaks the 141/130/2 exit contract.
-- Register multi-command groups with `is_group=True` in `app/builtins.py`. Put concrete current-command examples in an `Examples:` section in each group `typer.Typer(...)` `epilog`.
+- **Entry point.** Single-command Typer apps use `@app.callback(invoke_without_command=True)`. Built-ins that expose an `app` require `main_entry()` for `python -m`. It carries the docstring `"""Run the Typer CLI application."""` and calls `run_standalone(main)` (single command) or `run_cli(app)` (group). Bare `app()` breaks the 141/130/2 exit contract.
+- Register multi-command groups with `is_group=True` in `app/builtins.py`. Give every command and group concrete current-command `Examples:` in its epilog. Help at every depth includes `Examples:` and `Exit codes:`.
 
 ## Test Patterns
 
-Never add `conftest.py`. Load `pytest_ansi_env` and `source_util` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None`, mock config with `SimpleNamespace`, and type config parameters as `Any`.
+Never add `conftest.py`. Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None`, mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
 Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
@@ -92,7 +96,7 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Source discovery**: `iter_sources` / `iter_library_headers` / `source_glob` from `source/discovery.py`; batch annotations via `iter_source_bindings` in `metadata/bindings.py`. When sharing a tree (`status`/`todo`), call `scan_files` once and pass `scanned=` / `tree=` through every view. `catalog` walks separately per invocation.
 - **Declarative registration**: toolchains, decompiler backends, CLI commands, mutations, flag sets, library presets, metadata backends, detectors, loaders, MSVC version tables, cache backends, discoverers via `rebrew.registry` entry-point groups (+ `REBREW_TOOLCHAIN_OVERLAY_DIR` / `REBREW_SKILLS_DIR`). Conflict policy: toolchains → `RegistryError` on duplicate; CLI plugin name clashes → warn+skip; tuning groups (`flag_sets`, `library_presets`, `msvc_versions`) extend/override; other optional groups skip broken/duplicate with a warning. `refresh_all()` for long-lived processes (CLI command groups are mounted once and not refreshed); snapshot and publish rules: [Registry snapshots](docs/DEVELOPMENT.md#registry-snapshots). Adding a component must not require editing host source
 - Use one name per function. No compatibility aliases, shims or wrappers.
-- **Imports.** `utils.py` imports only `rebrew.errors` from Rebrew (`LEAF_ALLOWED_IMPORTS` in `tools/check_layering.py`); the Typer composition layer (`rebrew.app.plugin`, `rebrew.app.builtins`, `rebrew.app.main`, `rebrew.coverage.dashboard`; `COMPOSITION_LAYER` in `tools/check_layering.py`) is a sink. Only its own modules import it at module scope. Commands attach to the umbrella inside `register()`. `make cycles-check` rejects cycles. `make layering-check` enforces direction. Subpackages may import only the externals in their own `AGENTS.md`.
+- **Imports.** Within Rebrew, `utils.py` imports only `rebrew.errors` (`LEAF_ALLOWED_IMPORTS`). Only the Typer composition modules (`rebrew.app.plugin`, `rebrew.app.builtins`, `rebrew.app.main`, `rebrew.coverage.dashboard`) may import that layer at module scope (`COMPOSITION_LAYER`). It mounts the `CliComponent` declarations in `app/builtins.py`. Library modules must never import CLI command modules at runtime. Subpackages may import only the externals listed in their own `AGENTS.md`. `make cycles-check` rejects cycles. `make layering-check` enforces direction through `tools/check_layering.py`.
 - **Underscore means module-private**: Never import another module’s `_name`. Promote it to a public name and add it to the owner’s `__all__` if defined.
 - **Managed metadata.** Keep all identity, provenance and state in format-3 `rebrew-functions.toml` (addressless evidence and purposes under `[source]`) and format-2 `rebrew-data.toml`. Write only through `rebrew.metadata.functions` / `rebrew.metadata.data`. Never hand-edit. Use `[targets.<name>].module` for target namespaces.
 - **Source anchors**: Optional `ADDRESS: MODULE 0xVA` comments bind exactly the next C definition or variable declaration; stack one per target. New source generators include anchors.

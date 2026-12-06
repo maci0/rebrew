@@ -2,7 +2,8 @@
 
 The default prints the ordered paths. Use ``--apply`` to rewrite the source
 list in ``CMakeLists.txt`` or ``--check`` to fail when it is out of order.
-The command prefers ``set(SOURCES ...)``, then uses the first
+``--dry-run`` previews the list and any drift without writing, including
+when combined with ``--apply``. The command prefers ``set(SOURCES ...)``, then uses the first
 ``add_library`` or ``add_executable`` list with source entries.
 
 Usage:
@@ -96,11 +97,11 @@ def order_sources(
     """Order *files* by first-function VA.
 
     Returns ``(ordered, excluded_names)``: known-VA files sorted by VA, then
-    unknown-VA files in path order; *excluded* files (absent from the
-    original) are dropped.  ``first_va`` and ``exclude`` match on basenames,
+    unknown-VA files in path order. Files matching *exclude* are dropped.
+    ``first_va`` and ``exclude`` match on basenames,
     so ``zlib/adler32.c=0x10001000`` matches ``src/zlib/adler32.c``.
     *target_module_name* scopes stacked shared files to one target's VA.
-    *metadata_dir* supplies function identities for migrated sources.
+    *metadata_dir* supplies stored function identities for anchored or anchorless sources.
     """
     first_by_base = {_base_key(k): v for k, v in (first_va or {}).items()}
     exclude_bases = {_base_key(e) for e in (exclude or set())}

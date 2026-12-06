@@ -533,11 +533,11 @@ _HEADERS_HASH_CACHE_MAX = 8  # one entry per distinct header-tree state
 
 
 def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, int]]:
-    """``{C name: (VA, reference size)}`` for every function row with a source.
+    """Return ``{C name: (VA, reference size)}`` for visible function bindings.
 
-    Identities come from the function store bound through ADDRESS anchors; a
-    row with no symbol falls back to the source file stem.  The size comes from
-    the row and is 0 when it records none.
+    Use the first binding encountered per C name. Bindings can come from
+    metadata with optional ADDRESS anchors. If the symbol is absent or ``?``,
+    use the source file stem. An unrecorded size is zero.
     """
     from rebrew.config import target_module
     from rebrew.metadata.bindings import iter_source_bindings
@@ -561,11 +561,10 @@ def expected_text_function_extents(cfg: ProjectConfig) -> dict[str, tuple[int, i
 
 
 def expected_text_functions(cfg: ProjectConfig) -> dict[str, int]:
-    """``{C name: VA}`` for every function row with a source.
+    """Return ``{C name: VA}`` from :func:`expected_text_function_extents`.
 
-    Shared by verify and ``build check-text-placement`` so both classify the
-    same binary.  The key is the C name, so ``__foo`` stays ``_foo`` and
-    ``hook@@12`` is ``hook``.
+    Shared by verify and ``build check-text-placement``. Keys use C names,
+    so ``__foo`` becomes ``_foo`` and ``hook@@12`` becomes ``hook``.
     """
     return {name: va for name, (va, _size) in expected_text_function_extents(cfg).items()}
 
@@ -698,19 +697,14 @@ def entry_headers_fp(
     *,
     source_bytes: bytes | None = None,
 ) -> str:
-    """Per-source header-dependency fingerprint for a verify-cache entry.
+    """Fingerprint the headers a verification entry depends on.
 
-    Resolves the source's ``#include`` closure against the same dirs the
-    compile would search (``compiler_includes``, the source's own dir, and
-    the ``/I`` dirs of the base + resolved per-function flags) and hashes the
-    reached headers via ``compiler.cache.header_dependency_hash``.  Editing a
-    header therefore re-verifies exactly the entries whose source reaches it
-    — replacing the old global ``headers_hash`` gate that re-verified
-    everything on any header change.  Returns ``""`` when the source cannot
-    be read (the entry is treated as stale).
+    Use the compiler's include search order, including the applicable shared
+    source root, include flags and forced includes. A header edit affects
+    entries that reach that header. Return ``""`` when the source cannot be
+    read, which marks the entry stale.
 
-    Pass *source_bytes* when the caller already read the file (fingerprint
-    path) so the second full-file read is skipped.
+    Pass *source_bytes* to reuse a source body the caller already read.
     """
     from rebrew.compiler.cache import (
         forced_include_fingerprint,

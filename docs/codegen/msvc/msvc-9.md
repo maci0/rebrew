@@ -64,7 +64,7 @@ MSVC 9.0 (VS 2008, CL 15.00.21022; SP1 = 15.00.30729).  First version to
 - **Service pack:** The archived VC 9.0 SP1 compiler targets Itanium
   (COFF machine `0x0200`). The toolchain manifest withdraws the x86
   profile until an x86 compiler archive is available. The packaged
-  x86 corpus contains no VC 9.0 SP1 rows.
+  x86 corpus contains no VC 9.0 SP1 rows. See the [Probe15 retraction](#probe15-function-boundaries-and-the-withdrawn-90-sp1-workaround).
 
 ## Version deltas
 
@@ -96,26 +96,20 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 - **signed setcc**: `a < b` = `cmp ecx,[esp+8]` against MEMORY
   (`8b 4c 24 04 33 c0 3b 4c 24 08 0f 9c c0`), the 8.0+ form
   (5.0–7.1 load both operands; 2.0/4.x use branch + `mov eax,1`).
-- **VC 9.0 SP1: the blocker STANDS (workaround retracted)**: a
-  staged `sched.dll` from the XP SP1 SDK cross-tools
-  let the SP1 compiler start, but the
-  objects it emits are **IA64 machine-type** (COFF machine 0x200,
-  IA64 instruction bundles; verified in the section bytes): the
-  DLL is the wrong build and the "compile" never produced x86 code.
-  The corpus generator surfaced this: the SP1 objects parse to zero
-  x86 symbols, so the earlier "byte-identical to RTM on 54 probe
-  functions" comparison was against empty parses and is **retracted**.
-  The 9.0 SP1 `/O1`/`/O2` codegen comparison remains **unverified /
-  blocked** until an x86 VS2008 SP1 compiler archive is available;
-  the RTM-vs-SP1 relationship for 9.0 is NOT part of the verified SP
-  record.
+- **VC 9.0 SP1 workaround retracted.** Staging `sched.dll` from the
+  XP SP1 SDK cross-tools let the archived SP1 compiler start. The
+  compiler itself targets Itanium and emitted IA-64 objects (COFF
+  machine `0x0200`, with IA-64 instruction bundles in the sections).
+  The corpus generator found zero x86 symbols. The earlier result
+  claiming byte identity with RTM on 54 probe functions compared empty
+  parses and was retracted. The `/O1`/`/O2` comparison needs an x86
+  VS2008 SP1 compiler archive.
 
 ## Probe16: 64-bit division: verified
 
 - **64-bit division = register-load + 4-push helper call**: the
   5.0–10.0 form; /O1 uses the compact 4× memory-push in every
-  version.  (The 9.0 SP1 comparison remains blocked; see the
-  Probe15 note above.)
+  version.
 
 ## Probe17: conventions + allocator behaviors
 
@@ -123,51 +117,51 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (9.0)**: C24 `sete`+`neg` with memory compare; signed/unsigned `-1` compares verified; 36B memset unrolled stores + GS cookie from 10.0.  (9.0 SP1 is withdrawn.)  See RULES.md C24/C25/E14/J4.
+- **Probe22 (9.0)**: C24 `sete`+`neg` with memory compare; signed/unsigned `-1` compares verified; 36B memset unrolled stores + GS cookie from 10.0.   See RULES.md C24/C25/E14/J4.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (9.0)**: mirrors 8.0 (memory compares, fcomip); SIB index loops; SP1 is withdrawn.  See RULES.md F21/F22/J4.
+- **Probe23 (9.0)**: mirrors 8.0 (memory compares and `fcom st(1)` with `fnstsw`); SIB index loops.  See RULES.md F21/F22/J4.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (9.0)**: mirrors 8.0 (movzx compares, sub-chain dispatch, memory byte ops); SP1 remains blocked.  See RULES.md F23/F24/J4.
+- **Probe24 (9.0)**: mirrors 8.0 (movzx compares, sub-chain dispatch, memory byte ops).  See RULES.md F23/F24/J4.
 
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (9.0)**: clamp setle+neg (back from 8.0's sub-1); byte-arg movzx; SP1 remains blocked.  See RULES.md C30/J4.
+- **Probe25 (9.0)**: clamp via `setle cl; dec ecx; and eax,ecx` (8.0 uses `sub ecx,1`); byte-arg movzx.  See RULES.md C30/J4.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)
 
-- **Probe26 (9.0)**: mirrors 8.0; SP1 remains blocked.  See RULES.md F25/J4.
+- **Probe26 (9.0)**: mirrors 8.0.  See RULES.md F25/J4.
 
 
 ## Probe27: Findings 46-50 primitives (round 24)
 
-- **Probe27 (9.0)**: mirrors 8.0 (memory or, sub-over-dec) + ebp frames; SP1 remains blocked.  See RULES.md C32/J4.
+- **Probe27 (9.0)**: mirrors 8.0 (memory or, sub-over-dec) + ebp frames.  See RULES.md C32/J4.
 
 
 ## Probe28: decompedia/CODEGEN_PATTERNS claims (round 25)
 
-- **Probe28 (9.0)**: **short return becomes `mov eax,N` (no truncation; the 9.0+ width marker)**; memory compares; SP1 remains blocked.  See RULES.md C34/J4.
+- **Probe28 (9.0)**: **short return becomes `mov eax,N` (no truncation; the 9.0+ width marker)**; memory compares.  See RULES.md C34/J4.
 
 ## Probe29: round-29 era markers (9.0)
 
 - **9.0 opens the full-movzx combine era** (E25): `ld24_combine` uses
   a full `movzx` chain (`0f b6 41 02 0f b6 51 01 0f b6 09`) vs the
-  partial 7.0-8.0 form; `fp_f2d` (double→float) gains the
-  `fld; fstp dword; fld dword` roundtrip (10.0-family).  Shares the
-  8.0 %10 magic, fldz jne fpcmp and memory-add fastcall.  The x86 corpus contains no 9.0 SP1 rows.  See RULES.md.
+  partial 7.0-8.0 form; `fp_f2d` (double→float) shares the
+  `fld; fstp dword; fld dword` round-trip with VC 8.0 and 10.0.  Shares the
+  8.0 %10 magic, fldz jne fpcmp and memory-add fastcall.  See RULES.md.
 
 ## Probe30: round-30 era markers (9.0)
 
 - **9.0 shares the 8.0 lines** (% magic, movzx bitfield, memory-add
   64-bit, sub-chain switch, `a*5` still __allmul; the inline shld
-  comes at 10.0, H6).  The 9.0 SP1 profile remains withdrawn.  See RULES.md.
+  comes at 10.0, H6).  See RULES.md.
 
 ## Verification
 

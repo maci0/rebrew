@@ -216,8 +216,10 @@ workflow failures without an additional authority or storage system.
 - [x] **Link-residue as first-class metric (`rebrew build residue --json`).**
   Pain: object metrics (`matched`, `aligned`) pointed the wrong way ≥6 times;
   only `scripts/linktest.sh` + `split_link.sh` + `postlink_residual.py` told
-  the truth, all out-of-tree. Feature: built-in command that relinks, applies
-  postlink, prints per-function linked delta. Evidence: measure-traps §1–2.
+  the truth, all out-of-tree. The original proposal included relinking.
+  The shipped command measures per-function linked deltas from an existing
+  built image and applies postlink fixers in memory when a layout package is
+  available. Evidence: measure-traps §1–2.
 - [ ] **Relocation-ceiling report (`rebrew test --show-ceiling`).**
   Pain: `matched` shortfall that is pure accounting (one-sided HIGHLOW,
   per-call REL32) looks like codegen work. Feature: compute ceiling from
@@ -2155,6 +2157,8 @@ europa1400gold_tl`. Existing loaders used by the audit: LIEF PE imports/exports,
 
 ## Verify a reviewed set of source files in one invocation (2026-10-17)
 
+See also the [October 18 replay](#select-a-reviewed-set-of-source-files-in-one-verify-batch-2026-10-18).
+
 Problem: a canonical placement-header change in Guild affects nine C files and
 fourteen target bindings spread across `src/`. `test` and `verify` accept one
 source file or a directory/all scan, but cannot accept this explicit file set.
@@ -2851,7 +2855,9 @@ placeholders, never recovered allocations.
 
 ## Select a reviewed set of source files in one verify batch (2026-10-18)
 
-A shared-signature/provider repair spans seven files and13 bound client contexts.
+This [follow-up to the October 17 request](#verify-a-reviewed-set-of-source-files-in-one-invocation-2026-10-17)
+records a shared-signature/provider repair spanning seven files and 13 bound
+client contexts.
 CLI verify accepts one file or a whole directory; repeatedly invoking it pays a
 full catalog scan per file. A repeatable selected-file option could scope cached
 results, size audits and STATUS writes through the same batch pipeline, rejecting
@@ -3671,11 +3677,15 @@ boundaries needs its own reviewed operation before those rows can own extents.
 
 ## .text data spans are not attributable
 
+Rebrew 6.105.1 addressed status accounting, including verified bytes in
+inventory gaps against the configured raw link. Rebrew 6.105.2 added the
+live and exported section views. See the [implementation record](#account-for-evidenced-data-inside-executable-sections).
+
 Discovery reports inline jump/dispatch tables inside `.text` as function entries. A
 project can retire the erroneous function row and classify the bytes as a `DATA`
-span, but `rebrew status` then reports the span as NO_FUNCTION: its code accounting
-only accepts function entries, and re-adding the inventory entry while removing the
-function row produces NO_SOURCE 1. Needed: an inventory entry kind (function vs
+span, but `rebrew status` reported the span as NO_FUNCTION in this replay. Its code
+accounting only accepted function entries, and re-adding the inventory entry while
+removing the function row produced NO_SOURCE 1. Needed: an inventory entry kind (function vs
 inline data/span) or status attribution for `.text` data rows, so reviewed inline
 tables can be classified without a placeholder function row.
 

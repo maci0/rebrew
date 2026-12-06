@@ -600,10 +600,10 @@ class TomlStore:
             write_metadata_collection(self.path, doc, description)
 
     def text(self) -> str | None:
-        """Exact text of a single-file store; a fragmented one is its members' texts joined.
+        """Return the collection's TOML text, or ``None`` if it has no members.
 
-        The join (:func:`_joined_text`) holds the values of the merged collection; a
-        layout it cannot join exactly is merged and rendered instead.
+        Return a single main file verbatim. Join a fragmented collection when
+        the join preserves the merged values, otherwise render the merged TOML.
         """
         paths = metadata_paths(self.path)
         if not paths:
@@ -625,7 +625,7 @@ class TomlStore:
                 atomic_write_locked(self.path, content)
 
     def provisioned(self) -> bool:
-        """Files are the storage: a missing file is an absent document."""
+        """Return true for the TOML backend, even when this collection is absent."""
         return True
 
     def exists(self) -> bool:
@@ -691,7 +691,7 @@ class TomlStore:
             yield
 
     def remove(self) -> None:
-        """Remove every fragment under the store transaction."""
+        """Remove the main file and drop-ins under the store lock, rolling back on failure."""
         with self.transaction():
             before = {member: member.read_bytes() for member in metadata_paths(self.path)}
             removed = []

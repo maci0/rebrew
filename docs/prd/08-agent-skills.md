@@ -41,11 +41,8 @@ recipes for each phase of a project.
   matching, data-analysis, ghidra sync, day-to-day workflow).
 - Each skill explicitly states when **not** to use it, pointing at the
   sibling skill instead.
-- Machine-readable commands are documented with `--json` so the agent
-  receives structured output it can parse without ambiguity. (Enforced:
-  `tools/validate_skill_commands.py` validates `--json` and `--target`
-  like any other flag, so a command example that cites a flag the command
-  does not surface fails the gate.)
+- Document machine-readable commands with `--json` where the command
+  supports it.
 
 ## Non-Goals
 
@@ -58,11 +55,12 @@ recipes for each phase of a project.
 
 ## Functional Requirements
 
+Each linked skill's `description` frontmatter is the reference for its
+selection phrases.
+
 ### `rebrew-init` (bare-directory scaffolding)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-init/SKILL.md`, the single source of truth for
-the trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-init/SKILL.md)
 
 Scope:
 
@@ -76,8 +74,7 @@ Excludes: in-project intake, day-to-day reversing, matching.
 
 ### `rebrew-workflow` (day-to-day reversing)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-workflow/SKILL.md`, the canonical trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-workflow/SKILL.md)
 
 Scope:
 
@@ -92,9 +89,7 @@ Ghidra sync.
 
 ### `rebrew-intake` (binary onboarding)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-intake/SKILL.md`, the single source of truth for
-the trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-intake/SKILL.md)
 
 Scope:
 
@@ -105,17 +100,16 @@ Scope:
   continues from there. `rebrew-init` remains the path for teaching
   `rebrew init`, profile selection, and target naming.
 - Multi-target file layout.
-- Ordered intake procedure: doctor → register CRT paths with `rebrew cfg detect-crt apply` →
-  FLIRT with `rebrew library scan-signatures` → `rebrew library crt-match` → `rebrew coverage catalog` → triage.
+- Intake order: doctor → `rebrew library scan-signatures` →
+  `rebrew cfg detect-crt show` / `apply` → `rebrew library crt-match` →
+  `rebrew coverage catalog` → triage.
 - Outputs and post-intake hand-off to other skills.
 
 Excludes: day-to-day work, deep matching, individual function reversing.
 
 ### `rebrew-matching` (deep byte matching)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-matching/SKILL.md`, the single source of truth
-for the trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-matching/SKILL.md)
 
 Scope:
 
@@ -130,9 +124,7 @@ Excludes: picking what to match, skeleton/edit, global-data debugging.
 
 ### `rebrew-data-analysis` (globals & BSS)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-data-analysis/SKILL.md`, the single source of truth for
-the trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-data-analysis/SKILL.md)
 
 Scope:
 
@@ -146,9 +138,7 @@ Excludes: function bodies, deep matching.
 
 ### `rebrew-ghidra-sync` (Ghidra ↔ rebrew)
 
-Trigger keywords: the shipped `description` frontmatter in
-`src/rebrew/agent-skills/rebrew-ghidra-sync/SKILL.md`, the single source of truth for
-the trigger list.
+[Packaged skill](../../src/rebrew/agent-skills/rebrew-ghidra-sync/SKILL.md)
 
 > Field sync uses `rebrew sync push` / `rebrew sync pull --state-dir PATH`,
 > with `--accept-binsync` / `--accept-local` on pull. ReVa MCP handles
@@ -241,14 +231,13 @@ See the current command reference for [`rebrew skills`](../CLI.md#rebrew-skills)
   `rebrew-intake` instructions.
 - An agent never edits `rebrew-functions.toml` by hand because every
   skill routes metadata writes through CLI commands.
-- Skill files stay ≤250 lines (enforced: `tests/test_skills_sync.py`
-  `MAX_SKILL_LINES`) so the agent always loads them in one fetch.
-- A regression test asserts that example commands in each SKILL.md use real
-  flags: `tools/validate_skill_commands.py` checks every `rebrew <subcommand>
-  --flag` in the SKILL.md bash blocks and inline code spans (plus
-  `references/*.md`) against live `--help` output, skipping only
-  `--help` and `--version` (`_SKIP_FLAGS`; `--json` and `--target` are
-  validated like any other flag). It runs in
+- Skill files stay ≤250 lines (`tests/test_skills_sync.py`, `MAX_SKILL_LINES`).
+- `tools/validate_skill_commands.py` checks recognized routes and long options
+  against live `--help`. It extracts command examples from bash blocks, inline
+  code spans, eligible command-table rows and Mermaid diagrams in `SKILL.md`
+  and `references/*.md`. It skips placeholder routes and the universal
+  `--help` and `--version` options (`_SKIP_FLAGS`). It checks `--json` and
+  `--target` like any other long option. It runs in
   the suite (`tests/test_skill_commands_validate.py`) and as the
   `validate-skill-commands` pre-commit hook, which runs on
   `pre-commit run --all-files` (`make check`, and the CI pre-commit job).
@@ -257,14 +246,8 @@ See the current command reference for [`rebrew skills`](../CLI.md#rebrew-skills)
 
 ## Open Questions / Known Limitations
 
-- Flag drift is auto-checked: `tools/validate_skill_commands.py` parses every
-  `rebrew <subcommand>` line in the SKILL.md bash blocks, inline code spans,
-  and `references/*.md`, then verifies each `--flag` against live `--help`.
-  It runs in the suite and in `make check` / the CI pre-commit job.
-  (Partly resolved; only `--version` and
-  `--help` are skipped, so those two can still drift; so can frontmatter
-  descriptions / trigger keywords, which are not validated against the CLI
-  surface at all.)
+- CLI example validation does not check frontmatter descriptions or
+  selection phrases.
 - The `rebrew-ghidra-sync` skill and all CLI tools share a single canonical
   default endpoint of `http://localhost:8080/mcp/message`. See the gap report for the endpoint audit.
 - `rebrew-init` ships bare-directory scaffolding for `rebrew init`

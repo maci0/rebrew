@@ -1,14 +1,13 @@
 # ADR-009: Cross-target function import (`rebrew source import-related`)
 
 - **Status**: Amended by [ADR-022](022-shared-single-file-imports.md)
-  (`--shared` stacks a marker onto one `src/shared` file instead of
-  copying; the copy import below stays the default) and
-  [ADR-024](024-proven-is-not-matched.md) (PROVEN is neither a donor nor
-  excluded as a destination) and [ADR-028](028-cli-domains-and-explicit-operations.md)
-  (command path `cross-import` becomes `source import-related`)
+  (`--shared` uses one `src/shared` file, with copy import still the default),
+  [ADR-024](024-proven-is-not-matched.md) (PROVEN is eligible as a destination
+  and excluded as a donor), [ADR-028](028-cli-domains-and-explicit-operations.md)
+  (`cross-import` became `source import-related`), and
+  [ADR-030](030-address-only-source.md) (metadata rows and optional address
+  anchors replaced the inline marker blocks in both import modes).
 - **Date**: 2026-08
-
-> [ADR 030](030-address-only-source.md) replaced these inline identity markers with dedicated metadata and optional address anchors.
 
 ## Context
 
@@ -31,12 +30,12 @@ another target and reuse the already-matched source.
 
 ## Decision
 
-Add a `rebrew source import-related` command (originally `rebrew cross-import`, renamed by ADR-028).  The target the command runs against
-is the **destination**; `--from TARGET` names the **source**.  For each
-destination function whose metadata STATUS is not EXACT/RELOC/PROVEN
-*(amended by ADR-024: PROVEN is not matched and not sticky, so a PROVEN
-destination is importable and a PROVEN source is not a donor)*, the
-best-matching source function is imported when the match is unambiguous:
+Add a `rebrew source import-related` command (originally
+`rebrew cross-import`, renamed by ADR-028). The selected target is the
+**destination**. `--from TARGET` names the **source**. At acceptance, the
+destination had to lack EXACT/RELOC/PROVEN status. Under ADR-024, EXACT and
+RELOC qualify as donors and exclude a destination. A PROVEN destination
+remains eligible. Import the best donor when the match is unambiguous:
 
 - **Matching is structural and compile-free**: both sides are
   signature-compared from their **target-binary bytes** (the source side
@@ -50,14 +49,16 @@ best-matching source function is imported when the match is unambiguous:
   the high 80s–low 90s against a sibling (92.9 on the two-PE fixture),
   while identical code scores 100 (or ~99.x for reloc-only differences).
   A wrong match below threshold is reported as skipped, never forced.
-- **Import**: the source `.c` marker line is rewritten to the destination
-  module + VA and its `SIZE` to the destination's canonical size, the file
-  is written into the destination's `reversed_dir` (replacing the
-  destination function's existing file when it has one), then the function
-  is compiled + verified against the destination binary through the shared
-  `verify_entry` + `apply_status_updates` flow.  The verification is the
-  final arbiter: an import that fails to verify keeps its source but is not
-  promoted.
+- **Original copy import**: the command rewrote the source `.c` marker
+  with the destination module and VA and set `SIZE` to the destination's
+  canonical size. It wrote the file into the destination's `reversed_dir`,
+  replacing an existing destination file, then compiled and verified it
+  through `verify_entry` and `apply_status_updates`. The original decision
+  kept unverified source without promotion.
+- **Current copy safeguards**: a failed replacement restores the existing
+  destination and reports `skipped-unverified`. An unverified new claim can
+  remain as `imported-unverified`. A verified replacement backs up the old
+  source.
 - `--dry-run` previews; `--json` emits structured results; `--va`/`--limit`
   restrict scope.
 
@@ -75,7 +76,6 @@ best-matching source function is imported when the match is unambiguous:
   targets are future work.  Only functions already matched in the source
   target are eligible: deliberately, since their sources are trusted to
   reproduce.
-- **Contract notes**: imports rewrite the `.c` marker (module/VA/SIZE);
-  the per-target config schema, metadata format, and STATUS semantics are
-  unchanged.  The destination's existing annotation file is overwritten
-  when present: users should review with `--dry-run` first.
+- **Contract at acceptance**: rewriting the `.c` marker (module/VA/SIZE)
+  left the per-target configuration, metadata format, and STATUS semantics
+  intact. Use `--dry-run` to review a planned replacement.

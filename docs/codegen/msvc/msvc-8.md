@@ -23,8 +23,7 @@ codegen change of this version.
 
 ## Register conventions
 
-- `movzx` char loads; magic + post-shift division: all as in
-  [msvc-7.md](msvc-7.md) (`0xAAAAAAAB; mul; shr edx,1`).
+- `movzx` char loads, as in [VC 7.0](msvc-7.md).
 
 ## Integer division
 
@@ -75,13 +74,13 @@ codegen change of this version.
   … fistp`) from VC 8.0 on (`0d 00 0c 00 00` = `or eax,0xC0000`); VC
   2.0–7.1 call the FP-conversion helper.  Verified in probe4
   (`d2u`/`f2u`).
-- **`sqrt` stops being inlined**: `sqrt(a)` compiles to a bare
-  `jmp __CIsqrt` (`e9` reloc) from VC 8.0 on; VC 2.0–7.1 inline
-  `fld; fsqrt` (`d9 fa`).  Verified in probe5 (`sq`).
+- **Square-root helper tail jump**: Probe5 `sq` uses `jmp __CIsqrt`
+  (`e9` reloc) in VC 8.0–10.0. VC 2.0–7.1 inline `fld; fsqrt`
+  (`d9 fa`), and VC 11.0 stages a helper call with SSE.
 - **real `fdiv` for `a/5.0`**: `a/5.0` compiles to `fdiv qword
-  [const]` (`dc 35`) from VC 8.0 on; VC 2.0–7.1 (and Watcom, bcc32)
-  use reciprocal-`fmul` (`dc 0d`); GCC uses `fdivr`.  Verified in
-  probe5 (`fdiv5`).
+  [const]` (`dc 35`) in VC 8.0–10.0. VC 2.0–7.1 (and Watcom, bcc32)
+  use reciprocal-`fmul` (`dc 0d`), GCC uses `fdivr`, and VC 11.0 uses
+  SSE2 `divsd`. Verified in Probe5 (`fdiv5`).
 - **SEH frame `push -2`**: `__try/__except` functions open the SEH
   frame with `push -2` (`6a fe`, the new handler marker) from VC 8.0
   on, interleaved with the /GS cookie; VC 2.0–7.1 use `push -1`
@@ -91,7 +90,8 @@ codegen change of this version.
   load 0.0 from `.rdata`.  Verified in probe8 (`fs1`/`fs2`/`fs3`).
 - **`/arch:SSE2` switches copies and compares to SSE**, with
   `/arch:SSE2`, VC 8.0/9.0 emit `movq xmm0,[s]; movq [d],xmm0`
-  (`f3 0f 7e`/`66 0f d6`) for 16-byte copies, `pxor xmm0,xmm0` for
+  (`f3 0f 7e`/`66 0f d6`) twice per 16-byte copy (eight bytes per
+  transfer), `pxor xmm0,xmm0` for
   16-byte memset, and `movsd; comisd; jbe` (`66 0f 2f`) for FP
   compares: the same SSE forms VC 11.0 produces by default (see
   [msvc-11.md](msvc-11.md)).  Verified in probe11 (`mc16`/`ms16`/
@@ -99,7 +99,7 @@ codegen change of this version.
 - /GS is shared by 8.0–11.0. The early probes used similar nop, cookie and
   division sequences (519B vs 551B at /O2). Later probes distinguish
   specific shapes.
-  **Service pack:** 8.0 SP1 is codegen-identical to 8.0 RTM
+- **Service pack:** 8.0 SP1 is codegen-identical to 8.0 RTM
   (probes 1–5, /O1 and /O2). This does not hold for every later probe:
   probe17 `_alloc_flags` at `/O2` differs (`lea ecx,[eax+1]` in SP1 versus
   `mov ecx,1` in RTM, 47B versus 49B). Identity via Rich build 50727 +
@@ -176,7 +176,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (8.0)**: byte-scan loops switch to MEMORY-operand compares + `add eax,1`; FPU clamp via `fcomip` (`d8 d1`); if-conversion memory-`sete`+lea; /O1 idx uses `imul` byte-offset.  See RULES.md F21/F22/C27.
+- **Probe23 (8.0)**: byte-scan loops switch to MEMORY-operand compares + `add eax,1`; FPU clamp via `fcom st(1)` (`d8 d1`), `fnstsw` and `test ah,5` on the first compare; if-conversion memory-`sete`+lea; /O1 idx uses `imul` byte-offset.  See RULES.md F21/F22/C27.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)

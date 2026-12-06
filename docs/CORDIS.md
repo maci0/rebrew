@@ -82,10 +82,12 @@ stateDiagram-v2
     [*] --> Waiting: register
     Waiting --> Applying: dependencies available
     Applying --> Active: all provisions installed
-    Applying --> Removed: failure or retirement after rollback
-    Active --> Unloading: dependency withdrawn
-    Unloading --> Waiting: inverses drained
-    Active --> Removed: retire after teardown
+    Applying --> Removed: rollback succeeds after failure or retirement
+    Applying --> Failed: rollback failure fences scope
+    Active --> Unloading: dependency withdrawn or registration retired
+    Unloading --> Waiting: dependency lost and cleanup succeeds
+    Unloading --> Removed: registration retired and cleanup succeeds
+    Unloading --> Failed: cleanup failure fences scope
     Waiting --> Removed: retire
     Removed --> [*]
 ```
@@ -126,11 +128,11 @@ the paper's isolation or interception operations.
 
 ## Failure behavior
 
-An activation that raises, including cancellation, rolls back the effects it
-already recorded. The failed registration is removed; an unrelated table
-change does not retry it. Re-register explicitly after repairing the cause.
-A reactive classification still processes healthy siblings before reporting
-failures to the caller.
+An activation that raises, including cancellation, attempts its recorded
+inverses. Successful rollback removes the registration, so an unrelated
+service change cannot retry it. The current update still processes healthy
+siblings before reporting the failure. Fix the cause and re-register
+explicitly. Failed rollback follows the cleanup failure rules below.
 
 The synchronous runtime finishes a teardown before reacting to table changes
 made by its inverses. For example, providing a new service from cleanup does
@@ -153,10 +155,10 @@ is running cannot invalidate that consumer's binding; the circular request
 raises `ComponentError`. Perform host lifecycle changes between synchronous
 activation calls.
 
-`activate(components, ctx)` is an atomic startup convenience: if registration
-or activation fails, it closes the scope it created, including successful
-siblings in that startup group. Use a retained `CoeffectScope` and `add()` for
-incremental registrations in a long-lived host.
+`activate(components, ctx)` rolls back its startup group if registration or
+activation fails. Successful rollback closes the scope and tears down any
+active siblings. A cleanup failure fences the scope. For incremental
+registration in a long-lived host, retain a `CoeffectScope` and call `add()`.
 
 Within the current activation, cleanup attempts remaining inverses even
 when one raises. Scope traversal stops before subsequent registrations
@@ -194,7 +196,7 @@ covers lifecycle, committed views, confinement, and failure behavior.
 | `scope.remove(component) -> None` | Retire the first registration with that exact component object. An absent registration has no effect. |
 | `scope.unresolved() -> list[Component]` | Return registered components without active effects. A cleanup failure may leave an entry for diagnosis. |
 | `scope.close() -> None` | Retire registrations and drain cleanup. Success is idempotent; cleanup failure fences the scope and repeated close reports `ComponentError` without retrying inverses. |
-| `activate(components, ctx) -> CoeffectScope` | Register a startup group, settling dependencies after registration. Failure closes this new scope. |
+| `activate(components, ctx) -> CoeffectScope` | Register a startup group and settle dependencies. See [failure behavior](#failure-behavior) for rollback. |
 
 Retain the component object when removal matters. Registering the same object
 twice creates two registrations; `remove()` retires one. Each activation view's
@@ -345,7 +347,7 @@ catalog remains in the [CLI reference](CLI.md#component-registration-plugins).
 | Activation reports missing declared provisions | Install every key in `provides` before returning; failure rolls back the partial activation. |
 | A saved context rejects a callback | Its activation ended. Cancel callbacks during teardown; each later activation must use its new context. |
 | Withdrawing one key removes several services | They share a component-owned provider; withdrawal retires that entire registration. |
-| A failed component never retries | Failure removes its registration. Repair the cause and call `add()` explicitly. |
+| A failed component never retries | After successful rollback, repair the cause and call `add()` again. If rollback failed, see [failure behavior](#failure-behavior) for the fenced scope. |
 | An installed CLI plugin is missing | Check the package is in Rebrew's environment, its entry-point shape is valid, and its command name does not collide. Restart the process. |
 | Teardown raises several errors | Inspect the exception group's members. The current activation drains its inverses, then the scope halts; repair failed inverses rather than relying on repeated disposal. |
 | A teardown request reports a circular lifecycle error | An inverse tried to retire its enclosing lifetime or a provider still in use. Move that request to the owner after the current lifecycle call returns. |
@@ -357,7 +359,7 @@ catalog remains in the [CLI reference](CLI.md#component-registration-plugins).
 | Reversible effects and LIFO recovery (Theorem 16) | Context and activation accumulators own inverses, forks, and nested scopes. `TestCompositionLifecycle` checks rollback and cleanup in [`test_plugin.py`](../tests/test_plugin.py). `MutationLog` restores immutable source preimages; see [mutation tracking](GA_MUTATIONS.md#revertible-effect-tracking-inverse-machinery). |
 | Declared access and total provision (Definitions 48, 55, 76) | Registration reserves `provides`; activation checks declared access and complete provision. `TestConfinedContext` checks committed bindings and expired views. |
 | Ordering and resolution coherence (Theorems 70, 71) | Transitive consumers drain before provider inverses. Partial and unloading providers cannot start new consumers. Circular teardown requests are rejected and changes made by inverses settle after teardown. Tests cover reversed order, multiple scopes, forks, callback reentrancy, and equal-valued replacement. |
-| Failure recovery (§4.4) | Partial activation rolls back, failures require explicit re-registration, and reactive failure preserves healthy siblings. The atomic `activate()` helper additionally closes its startup group on failure. |
+| Failure recovery (§4.4) | Recorded inverses roll back partial activation. See [failure behavior](#failure-behavior) for re-registration, sibling processing, and startup rollback. |
 | Replacement at integration boundaries | Registry refresh removes retired contributions and restores packaged defaults. Discovery captures a provider generation. Cache identity includes its factory. Registry, discovery, cache, and client shutdown regression tests cover these contracts. |
 
 These tests do not prove Theorem 80. Confluence requires correct inverses and
@@ -366,21 +368,15 @@ trusted code: context checks constrain the public API, rather than arbitrary
 imports, captured objects, or external mutations. Components still have to
 honor service types and ownership.
 
-The runtime is synchronous and runs on its host thread. Synchronous lifecycle calls
-must run to completion without yielding coroutines or async generators: passing
-coroutine functions or returning awaitables/async generators raises `ComponentError`.
-Returning a native coroutine closes it safely to suppress unawaited-coroutine warnings.
-Registered cleanup attempts inverses best-effort, but cannot guarantee recovery of
-unregistered external resources or state modified before inverse registration.
-Refusing a foreign awaitable does not establish that work it already started has stopped.
-When a process-local cleanup failure occurs within a `CoeffectScope`, that scope latches
-into a failed state. Subsequent managed activations, replacements, or withdrawals on the same
-scope are refused with `ComponentError`, traversal halts before subsequent registrations, and
-unconfirmed component entries and provision reservations are retained for diagnostics. Repeated
-`close()` calls on the failed scope report the failure via `ComponentError` without rerunning
-consumed inverses. External background tasks and unmanaged resources may still be active. Raw
-contexts, new scopes, and out-of-band handles remain trusted orchestration
-boundaries.
+Lifecycle calls run synchronously on the host thread. Rejecting a native
+coroutine closes it to suppress an unawaited-coroutine warning. Rejecting a
+foreign awaitable may leave already-started work running.
+
+See [failure behavior](#failure-behavior) for inverse ordering and scope
+failure. Rollback covers registered inverses. Unmanaged resources, external
+tasks, and state changed before recording an inverse may survive. Raw
+contexts, new scopes, and out-of-band handles are trusted boundaries.
+
 Isolation realms, service interception, typed event dispatch, asynchronous fibers,
 YAML loaders, configuration reconciliation, and hot module replacement are outside its API.
 The CLI composes on first access of `rebrew.app.main.app` and retains its context and

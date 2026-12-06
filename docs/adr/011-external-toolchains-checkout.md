@@ -15,8 +15,7 @@ host trees committed next to them.  Three problems grew out of that:
 
 1. **Repo weight and history**: the toolchain trees (MSVC 1.0–10.0,
    Borland, Watcom, Turbo C) and the 16-bit media tarballs are megabytes of
-   binary content pinned inside rebrew's git history, where every future
-   refactor pays for it.
+   binary content pinned inside Rebrew's Git history.
 2. **Blurred ownership**: the build files are consumed by `rebrew
    toolchain build`/`vendor`/`update`, but editing them means touching the
    rebrew repo; a contributor fixing a Dockerfile must wait on rebrew's
@@ -34,7 +33,9 @@ The docker-image build source (Dockerfiles, wrapper scripts, the shared
 (`<family>/<version>-<arch>/source`, assembled by `rebrew toolchain
 vendor`) live in the standalone **recompile-toolchains** checkout:
 `github.com/maci0/recompile-toolchains`, expected as a sibling directory,
-overridable via `REBREW_TOOLCHAINS_DIR`.
+overridable via `REBREW_TOOLCHAINS_DIR`. See the
+[contributor bootstrap](../../CONTRIBUTING.md#bootstrap-clean-clone) for the
+pinned checkout.
 
 - `rebrew.toolchain_paths.toolchains_repo()` resolves the checkout (returns a
   non-existent sentinel when absent, so registry assembly still works);
@@ -63,6 +64,6 @@ overridable via `REBREW_TOOLCHAINS_DIR`.
   and `toolchain build`/`vendor`/`update` fail with the resolution error
   until it exists.  Cross-repo drift is possible; the smoke gate and the
   layout-pinning tests in `tests/test_toolchain.py` keep the contract
-  enforced.  Execution remains docker-only for Windows/DOS toolchains
-  (ADR-008); this ADR changes where the build source lives, not how
-  toolchains run.
+  enforced. Windows/DOS toolchains used Docker only under ADR-008 at the
+  time. [ADR-032](032-experimental-unshare.md) added explicit Podman and
+  experimental unshare backends for eligible profiles.

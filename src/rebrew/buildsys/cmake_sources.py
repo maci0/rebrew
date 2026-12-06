@@ -1,11 +1,12 @@
 """Emit the per-target source list a CMake build must compile.
 
-A glob (``src/shared/*.c``) over-includes: a shared tree holds every
-target's TUs, and a target must compile only files bound to its module
-in the function/data stores or source-purpose metadata — a GOLD-only TU linked into server.dll
-is a composition break (duplicate symbols at best, foreign bytes at
-worst).  ``rebrew build cmake-sources`` partitions the tree by module and writes
-a CMake include setting ``<VAR>`` to exactly that target's files:
+``rebrew build cmake-sources`` selects sources for the configured target
+and writes a CMake include setting ``<VAR>`` to that list. It includes
+the selected module's bound files and eligible unbound helpers. A glob
+such as ``src/shared/*.c`` can also pick up files bound only to another
+target, adding foreign bytes or duplicate symbols.
+
+For example::
 
     execute_process(COMMAND ${REBREW} build cmake-sources -o ${CMAKE_BINARY_DIR}/rebrew-sources.cmake)
     include(${CMAKE_BINARY_DIR}/rebrew-sources.cmake)
@@ -13,8 +14,7 @@ a CMake include setting ``<VAR>`` to exactly that target's files:
 
 ``--var`` sets the output variable (default ``REBREW_SOURCES``). ``--target``
 selects a configured target, whose module determines binding ownership.
-The source collector also includes eligible unbound helpers. Source-purpose
-scopes, foreign anchors and retired bindings can exclude a file.
+Source-purpose scopes, foreign anchors and retired bindings can exclude a file.
 """
 
 from __future__ import annotations

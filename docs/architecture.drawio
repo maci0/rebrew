@@ -1,4 +1,4 @@
-<mxfile host="app.diagrams.net" modified="2026-09-09T00:00:00.000Z" agent="rebrew" version="22.1.16" type="device">
+<mxfile host="app.diagrams.net" agent="rebrew" version="22.1.16" type="device">
   <diagram id="ecosystem" name="1. Public ecosystem">
     <mxGraphModel page="1" pageWidth="1100" pageHeight="850">
       <root>
@@ -40,7 +40,7 @@
         <mxCell id="edge-3" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.2;entryX=0;entryY=0.5;endArrow=block;" edge="1" parent="1" source="rebrew" target="outputs">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="edge-4" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0;entryY=0.5;endArrow=block;" edge="1" parent="1" source="rebrew" target="binsync">
+        <mxCell id="edge-4" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0;entryY=0.5;startArrow=block;endArrow=block;" edge="1" parent="1" source="rebrew" target="binsync">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="edge-5" style="edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.8;entryX=0;entryY=0.5;endArrow=block;" edge="1" parent="1" source="rebrew" target="reccmp">
@@ -63,16 +63,16 @@
         <mxCell id="src-box" value="Inputs" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#f8fafc;strokeColor=#64748b;fontStyle=1;fontSize=12;fontColor=#334155;" vertex="1" parent="1">
           <mxGeometry x="40" y="64" width="300" height="420" as="geometry"/>
         </mxCell>
-        <mxCell id="cfile" value="&lt;b&gt;.c / .cpp sources&lt;/b&gt;&lt;br&gt;/* ADDRESS: MOD 0xVA */&lt;br&gt;optional address anchors; identity/state in TOML&lt;br&gt;metadata/bindings.py read_source_bindings" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef9c3;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="cfile" value="&lt;b&gt;.c / .cpp sources&lt;/b&gt;&lt;br&gt;/* ADDRESS: MOD 0xVA */&lt;br&gt;optional anchors bind C definitions&lt;br&gt;metadata/bindings.py read_source_bindings" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef9c3;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="100" width="260" height="90" as="geometry"/>
         </mxCell>
         <mxCell id="toml" value="&lt;b&gt;rebrew-project.toml&lt;/b&gt;&lt;br&gt;targets, compiler profile, paths&lt;br&gt;config/project.py → ProjectConfig" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="206" width="260" height="80" as="geometry"/>
         </mxCell>
-        <mxCell id="meta" value="&lt;b&gt;rebrew-functions.toml&lt;/b&gt;&lt;br&gt;identity, fields, origins, verification&lt;br&gt;0444; locked atomic CLI/API writes&lt;br&gt;metadata/functions.py + metadata/model.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="meta" value="&lt;b&gt;Function metadata&lt;/b&gt;&lt;br&gt;rebrew-functions.toml (TOML backend)&lt;br&gt;TOML mode 0444, locked atomic writes&lt;br&gt;metadata/functions.py + metadata/model.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="302" width="260" height="90" as="geometry"/>
         </mxCell>
-        <mxCell id="bin" value="&lt;b&gt;target binary&lt;/b&gt;&lt;br&gt;PE / ELF / Mach-O / NE&lt;br&gt;formats/binary_loader.py (LIEF) → bytes at VA" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#1e293b;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="bin" value="&lt;b&gt;target binary&lt;/b&gt;&lt;br&gt;PE / ELF / Mach-O (LIEF); NE / DOS MZ (native)&lt;br&gt;formats/binary_loader.py → bytes at VA" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#1e293b;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="408" width="260" height="56" as="geometry"/>
         </mxCell>
 
@@ -82,7 +82,7 @@
         <mxCell id="merged" value="&lt;b&gt;merged SourceBinding&lt;/b&gt;&lt;br&gt;merge_into_binding()&lt;br&gt;metadata wins for owned fields" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="110" width="280" height="70" as="geometry"/>
         </mxCell>
-        <mxCell id="diag" value="&lt;b&gt;compiler/overrides.py&lt;/b&gt;&lt;br&gt;TOOLCHAIN: function → library → project&lt;br&gt;CFLAGS: function → library → module preset → project" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="diag" value="&lt;b&gt;compiler/overrides.py&lt;/b&gt;&lt;br&gt;Resolve compiler and flags&lt;br&gt;See toolchain precedence on page 3" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#64748b;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="200" width="280" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="compile" value="&lt;b&gt;compiler/compile.py&lt;/b&gt;&lt;br&gt;compile_to_obj → compile_and_compare&lt;br&gt;configured compiler backend&lt;br&gt;extract symbol bytes + reloc slots&lt;br&gt;compare/coff_reloc.smart_reloc_compare" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=12;" vertex="1" parent="1">
@@ -91,7 +91,7 @@
         <mxCell id="cache" value="compiler/cache.py&lt;br&gt;SHA-256 keyed object cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="400" y="420" width="200" height="48" as="geometry"/>
         </mxCell>
-        <mxCell id="tcmod" value="compiler/toolchain.py&lt;br&gt;ToolchainSpec + image execution" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=10;" vertex="1" parent="1">
+        <mxCell id="tcmod" value="compiler/toolchain.py&lt;br&gt;Profile registry and image execution" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="620" y="420" width="200" height="48" as="geometry"/>
         </mxCell>
 
@@ -110,7 +110,7 @@
         <mxCell id="prove" value="&lt;b&gt;rebrew prove (optional angr)&lt;/b&gt;&lt;br&gt;Successful equivalence proof&lt;br&gt;records PROVEN" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1360" y="220" width="330" height="90" as="geometry"/>
         </mxCell>
-        <mxCell id="cat" value="&lt;b&gt;coverage catalog / export&lt;/b&gt;&lt;br&gt;catalog summarizes; export writes&lt;br&gt;coverage-&amp;lt;target&amp;gt;.toml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="cat" value="&lt;b&gt;rebrew coverage catalog&lt;/b&gt;&lt;br&gt;Summarize coverage&lt;br&gt;&lt;b&gt;rebrew coverage export --output &amp;lt;dir&amp;gt;&lt;/b&gt;&lt;br&gt;Write coverage-&amp;lt;target&amp;gt;.toml" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1010" y="340" width="320" height="80" as="geometry"/>
         </mxCell>
         <mxCell id="blocker" value="&lt;b&gt;blocker writers&lt;/b&gt;&lt;br&gt;update_field / remove_field&lt;br&gt;blocker set/clear, diff --fix-blocker,&lt;br&gt;diagnose near, source document-unmatched" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#ef4444;fontColor=#7f1d1d;align=center;fontSize=11;" vertex="1" parent="1">
@@ -163,11 +163,11 @@
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
 
-        <mxCell id="rules" value="Routing: STATUS/TOOLCHAIN/CFLAGS/BLOCKER are metadata-owned; identity and SIZE also live in dedicated metadata. Optional ADDRESS anchors bind C declarations. Origins and verification evidence stay durable. Locked TOML uses CLI/API writers. See METADATA.md. Missing similarity is None, not a fake 0." style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=12;spacingRight=12;fillColor=#fff7ed;strokeColor=#ea580c;fontColor=#7c2d12;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="rules" value="Metadata owns identity, SIZE, STATUS, TOOLCHAIN, CFLAGS and BLOCKER. ADDRESS anchors bind C definitions. CLI/API writers preserve origins and verification evidence. See METADATA.md. Missing similarity is None." style="rounded=1;whiteSpace=wrap;html=1;align=left;spacingLeft=12;spacingRight=12;fillColor=#fff7ed;strokeColor=#ea580c;fontColor=#7c2d12;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="40" y="508" width="1680" height="56" as="geometry"/>
         </mxCell>
 
-        <mxCell id="cli-row" value="CLI that drive this loop" style="text;html=1;align=left;fontSize=13;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="cli-row" value="CLI commands in this loop" style="text;html=1;align=left;fontSize=13;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="580" width="400" height="24" as="geometry"/>
         </mxCell>
         <mxCell id="c1" value="rebrew test&lt;br&gt;one function, promote STATUS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
@@ -188,7 +188,7 @@
         <mxCell id="c6" value="rebrew todo / skeleton / lint&lt;br&gt;pick, stub, gate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1140" y="612" width="220" height="56" as="geometry"/>
         </mxCell>
-        <mxCell id="c7" value="rebrew coverage catalog / export&lt;br&gt;coverage documents" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="c7" value="rebrew coverage catalog&lt;br&gt;rebrew coverage export --output &amp;lt;dir&amp;gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1380" y="612" width="220" height="56" as="geometry"/>
         </mxCell>
       </root>
@@ -204,8 +204,8 @@
         <mxCell id="tc-title" value="How rebrew uses toolchains" style="text;html=1;align=left;fontSize=18;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="700" height="32" as="geometry"/>
         </mxCell>
-        <mxCell id="tc-sub" value="One ToolchainSpec per compiler version. Image-backed compilers execute inside their configured containers." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
-          <mxGeometry x="40" y="44" width="1400" height="24" as="geometry"/>
+        <mxCell id="tc-sub" value="Toolchain profiles describe compiler versions and variants. Image-backed profiles require their configured images." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="48" width="1400" height="24" as="geometry"/>
         </mxCell>
 
         <mxCell id="src-lane" value="Configured compiler build source" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;fontStyle=1;fontSize=12;" vertex="1" parent="1">
@@ -221,17 +221,17 @@
         <mxCell id="reg-lane" value="In-process registry" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontStyle=1;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="440" y="80" width="400" height="420" as="geometry"/>
         </mxCell>
-        <mxCell id="specbox" value="&lt;b&gt;ToolchainSpec&lt;/b&gt;&lt;br&gt;image tag, compiler binary, flag style&lt;br&gt;object format (COFF / OMF16 / ELF)&lt;br&gt;bits=16 joins arch-alignment set&lt;br&gt;&lt;br&gt;Built-ins + entry points&lt;br&gt;rebrew.toolchains&lt;br&gt;+ REBREW_TOOLCHAIN_OVERLAY_DIR TOML&lt;br&gt;duplicate name = RegistryError" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="specbox" value="&lt;b&gt;ToolchainSpec&lt;/b&gt; (compiler/toolchain_spec.py)&lt;br&gt;image tag, compiler binary, flag style&lt;br&gt;object formats include COFF / OMF16 / ELF&lt;br&gt;bits=16 joins arch-alignment set&lt;br&gt;&lt;br&gt;Built-ins + entry points&lt;br&gt;rebrew.toolchains&lt;br&gt;+ REBREW_TOOLCHAIN_OVERLAY_DIR TOML&lt;br&gt;duplicate name = RegistryError" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="460" y="116" width="360" height="200" as="geometry"/>
         </mxCell>
-        <mxCell id="resolve" value="&lt;b&gt;Resolution order&lt;/b&gt;&lt;br&gt;TOOLCHAIN: function → library → project&lt;br&gt;CFLAGS: function → library → module preset → project&lt;br&gt;&lt;br&gt;library presets fill gaps&lt;br&gt;(msvcrt-static = /MT /O2 /Gd)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="resolve" value="&lt;b&gt;Resolution order&lt;/b&gt;&lt;br&gt;TOOLCHAIN: function → library → project&lt;br&gt;CFLAGS: function → library → module preset → project&lt;br&gt;&lt;br&gt;Library presets fill gaps&lt;br&gt;(msvcrt-static = /O2 /Gd /MT)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="460" y="336" width="360" height="140" as="geometry"/>
         </mxCell>
 
         <mxCell id="run-lane" value="Execution" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#fef9c3;strokeColor=#ca8a04;fontColor=#713f12;fontStyle=1;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="860" y="80" width="780" height="420" as="geometry"/>
         </mxCell>
-        <mxCell id="dock" value="&lt;b&gt;Local image-backed execution&lt;/b&gt;&lt;br&gt;Docker / Podman, or experimental unshare&lt;br&gt;no host compiler fallback for shipped profiles&lt;br&gt;wine / DOSBox / native binary is inside the image&lt;br&gt;&lt;br&gt;msvc 1.0–12.0 · borland-5.5 · watcom&lt;br&gt;borland-3.1 · msvc-1.52 · delphi-1.0 · mingw · gcc · clang" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="dock" value="&lt;b&gt;Local image-backed execution&lt;/b&gt;&lt;br&gt;Docker / Podman, or experimental unshare&lt;br&gt;Wine, DOSBox or the native compiler runs inside the image&lt;br&gt;Examples: msvc-6.0, mingw-16.2.0, delphi-1.0, agbcc&lt;br&gt;rebrew toolchain list&lt;br&gt;See TOOLCHAIN.md for setup" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="880" y="116" width="360" height="170" as="geometry"/>
         </mxCell>
         <mxCell id="nat" value="&lt;b&gt;Optional remote compiler backend&lt;/b&gt;&lt;br&gt;Configured through Rebrew compiler settings&lt;br&gt;Remote results are not cached locally." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
@@ -281,7 +281,7 @@
         <mxCell id="d4" value="&lt;b&gt;4. Per-function override&lt;/b&gt;&lt;br&gt;TOOLCHAIN / CFLAGS in metadata&lt;br&gt;flag sweep may write CFLAGS&lt;br&gt;GA uses that set as the genome" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1020" y="556" width="280" height="140" as="geometry"/>
         </mxCell>
-        <mxCell id="d5" value="&lt;b&gt;5. Compile&lt;/b&gt;&lt;br&gt;compile_to_obj&lt;br&gt;matcher/compiler.build_candidate_obj_only&lt;br&gt;same runner; image-backed skip shared cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="d5" value="&lt;b&gt;5. Compile&lt;/b&gt;&lt;br&gt;compile_to_obj&lt;br&gt;matcher/compiler.build_candidate_obj_only&lt;br&gt;Image-backed candidates skip the shared object cache" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1340" y="556" width="280" height="140" as="geometry"/>
         </mxCell>
         <mxCell id="e-d1" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#9333ea;endArrow=block;" edge="1" parent="1" source="d1" target="d2">
@@ -324,7 +324,7 @@
         <mxCell id="disc" value="&lt;b&gt;binary/discover.py&lt;/b&gt;&lt;br&gt;rebrew.discoverers plugins&lt;br&gt;(rizin / capstone / NE / MZ packaged)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="260" y="110" width="200" height="86" as="geometry"/>
         </mxCell>
-        <mxCell id="flirt" value="&lt;b&gt;library/flirt.py&lt;/b&gt;&lt;br&gt;python-flirt .sig / .pat&lt;br&gt;configured signature directories&lt;br&gt;rebrew library signatures from .lib" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fde68a;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="flirt" value="&lt;b&gt;library/flirt.py&lt;/b&gt;&lt;br&gt;python-flirt reads .sig / .pat&lt;br&gt;from configured signature directories&lt;br&gt;rebrew library scan-signatures" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fde68a;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="110" width="280" height="86" as="geometry"/>
         </mxCell>
         <mxCell id="idlib" value="&lt;b&gt;library/identify.py&lt;/b&gt;&lt;br&gt;CRT / zlib backends&lt;br&gt;library/crt_match.py source xref" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=center;fontSize=11;" vertex="1" parent="1">
@@ -336,7 +336,7 @@
         <mxCell id="libmark" value="&lt;b&gt;LIBRARY rows&lt;/b&gt;&lt;br&gt;attributed, not decompiled&lt;br&gt;source document-unmatched stubs the rest" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1340" y="110" width="250" height="86" as="geometry"/>
         </mxCell>
-        <mxCell id="skel" value="rebrew intake scaffolds STUB .c; run rebrew library scan-signatures separately for FLIRT. rebrew todo ranks what to attack next." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="skel" value="rebrew intake scaffolds STUB .c. Run rebrew library scan-signatures separately for FLIRT. Use rebrew todo to rank remaining functions." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="202" width="1530" height="42" as="geometry"/>
         </mxCell>
         <mxCell id="e-tb-d" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#ca8a04;endArrow=block;" edge="1" parent="1" source="tbin" target="disc">
@@ -401,10 +401,10 @@
         <mxCell id="e-p9" value="edit" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#ef4444;fontSize=9;dashed=1;endArrow=block;" edge="1" parent="1" source="p9" target="p4"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="1505" y="416"/><mxPoint x="595" y="416"/></Array></mxGeometry></mxCell>
 
         <!-- GA -->
-        <mxCell id="ga-lane" value="C. GA engine (rebrew match run/batch) for residue from flags and expression shape" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="ga-lane" value="C. Candidate search and genetic algorithm" style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;fontStyle=1;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="446" width="1680" height="280" as="geometry"/>
         </mxCell>
-        <mxCell id="ga-src" value="&lt;b&gt;seed .c&lt;/b&gt;&lt;br&gt;ga default: STUB&lt;br&gt;flags, --improve, --near-miss:&lt;br&gt;NEAR_MATCHING" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ga-src" value="&lt;b&gt;rebrew match batch&lt;/b&gt;&lt;br&gt;GA defaults to STUBs&lt;br&gt;--improve selects NEAR_MATCHING&lt;br&gt;--near-miss selects close NEAR_MATCHING" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="490" width="200" height="80" as="geometry"/>
         </mxCell>
         <mxCell id="mut" value="&lt;b&gt;matcher/mutator.py&lt;/b&gt;&lt;br&gt;128 mut_* ops (AST + regex)&lt;br&gt;mutate_code / crossover&lt;br&gt;entry point rebrew.mutations" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fed7aa;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
@@ -426,10 +426,10 @@
         <mxCell id="flags" value="&lt;b&gt;flag_sweep&lt;/b&gt;&lt;br&gt;MSVC_SWEEP_TIERS (+ profile tiers)&lt;br&gt;quick / targeted / normal / thorough / full&lt;br&gt;rebrew match flags SOURCE --tier targeted" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="600" width="340" height="90" as="geometry"/>
         </mxCell>
-        <mxCell id="sols" value="&lt;b&gt;matcher/solutions.py&lt;/b&gt;&lt;br&gt;cross-function cflags + mutation seeds&lt;br&gt;find_similar() warms the next run&lt;br&gt;target-scoped; --seed-file" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="sols" value="&lt;b&gt;matcher/solutions.py&lt;/b&gt;&lt;br&gt;Reuse CFLAGS and mutation seeds across functions&lt;br&gt;find_similar() prefers seeds from the same target" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="430" y="600" width="340" height="90" as="geometry"/>
         </mxCell>
-        <mxCell id="llm" value="&lt;b&gt;Seeds besides mutate&lt;/b&gt;&lt;br&gt;--seed-kuna decompiler backend&lt;br&gt;--seed-llm matching/llm_seed.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="llm" value="&lt;b&gt;rebrew match run&lt;/b&gt;&lt;br&gt;--seed-file adds a .c seed&lt;br&gt;--seed-kuna uses a decompiler seed&lt;br&gt;--seed-llm uses matching/llm_seed.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="800" y="600" width="340" height="90" as="geometry"/>
         </mxCell>
         <mxCell id="cfgged" value="&lt;b&gt;binary/cfg_ged.py&lt;/b&gt;&lt;br&gt;basic-block graph edit distance&lt;br&gt;feeds diagnose near (structural vs flag-fixable)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
@@ -476,16 +476,16 @@
         <mxCell id="cf-title" value="Config files, concerns, and who may write them" style="text;html=1;align=left;fontSize=18;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="900" height="32" as="geometry"/>
         </mxCell>
-        <mxCell id="cf-sub" value="Four tiers from METADATA.md. Canonical is the only source of non-derivable facts. Compile precedence: CLI flags &gt; per-function metadata &gt; per-library override &gt; per-module CFLAGS preset &gt; project defaults; TOOLCHAIN has no module preset." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
-          <mxGeometry x="40" y="44" width="1650" height="24" as="geometry"/>
+        <mxCell id="cf-sub" value="Four storage tiers from METADATA.md. Explicit CLI flags take precedence where available. See page 3 for compiler and flag fallback order." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="48" width="1650" height="24" as="geometry"/>
         </mxCell>
 
         <!-- T0 canonical -->
-        <mxCell id="t0" value="Tier 0  Canonical (user-owned). Identity and mutable fields live in locked metadata TOMLs; C carries definitions and optional ADDRESS anchors. Hand-edit rebrew-project.toml; use CLI/API writers for the four metadata TOMLs." style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fillColor=#fef9c3;strokeColor=#ca8a04;fontColor=#713f12;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="t0" value="Tier 0 Canonical. Hand-edit rebrew-project.toml and keep optional ADDRESS anchors in C. Use CLI/API writers for the four managed documents. Their TOML names identify them across backends." style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fillColor=#fef9c3;strokeColor=#ca8a04;fontColor=#713f12;fontStyle=1;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="40" y="80" width="1680" height="430" as="geometry"/>
         </mxCell>
 
-        <mxCell id="proj" value="&lt;b&gt;rebrew-project.toml&lt;/b&gt;  (project root; config/project.py)&lt;br&gt;Hand-edit + rebrew cfg / init / build cmake-toolchain / build layout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;fontStyle=0;" vertex="1" parent="1">
+        <mxCell id="proj" value="&lt;b&gt;rebrew-project.toml&lt;/b&gt;  (project root; config/project.py)&lt;br&gt;Hand-edit + rebrew cfg / init / build cmake-toolchain / build layout" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;verticalAlign=top;spacingTop=9;spacingLeft=10;fontSize=11;fontStyle=0;" vertex="1" parent="1">
           <mxGeometry x="60" y="120" width="800" height="370" as="geometry"/>
         </mxCell>
         <mxCell id="p-proj" value="&lt;b&gt;[project]&lt;/b&gt;&lt;br&gt;default_target · name · jobs&lt;br&gt;output_dir · shared_dir" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
@@ -498,13 +498,13 @@
           <mxGeometry x="610" y="168" width="230" height="104" as="geometry"/>
         </mxCell>
         <mxCell id="p-tcc" value="&lt;b&gt;[targets.&amp;lt;t&amp;gt;.compiler]&lt;/b&gt;&lt;br&gt;per-target profile/cflags override&lt;br&gt;unspecified keys fall back global" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="80" y="270" width="240" height="70" as="geometry"/>
+          <mxGeometry x="80" y="278" width="240" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="p-cache" value="&lt;b&gt;[cache]&lt;/b&gt;&lt;br&gt;backend = diskcache (or plugin)&lt;br&gt;keying is NOT pluggable" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="340" y="270" width="250" height="70" as="geometry"/>
+          <mxGeometry x="340" y="278" width="250" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="p-llm" value="&lt;b&gt;[llm]&lt;/b&gt;&lt;br&gt;endpoint · model · api_key&lt;br&gt;prefer env over committing the key" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
-          <mxGeometry x="610" y="270" width="230" height="70" as="geometry"/>
+          <mxGeometry x="610" y="278" width="230" height="70" as="geometry"/>
         </mxCell>
         <mxCell id="p-link" value="&lt;b&gt;[link]&lt;/b&gt;&lt;br&gt;file_align · stack_* · tsaware · timestamp&lt;br&gt;used by build round-trip --fix-headers&lt;br&gt;build layout --link-config prints it" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
           <mxGeometry x="80" y="356" width="370" height="80" as="geometry"/>
@@ -513,19 +513,25 @@
           <mxGeometry x="470" y="356" width="370" height="80" as="geometry"/>
         </mxCell>
 
-        <mxCell id="fn" value="&lt;b&gt;rebrew-functions.toml&lt;/b&gt;&lt;br&gt;cfg.metadata_dir; shared across targets&lt;br&gt;key: MODULE.0xVA&lt;br&gt;0444; never hand-edit&lt;br&gt;&lt;br&gt;identity + mutable function fields&lt;br&gt;STATUS via gated comparison writers&lt;br&gt;origins: accepted external fields&lt;br&gt;verification: inputs + measurement time&lt;br&gt;updated_by/at: ordinary edit stamp&lt;br&gt;&lt;br&gt;metadata/functions.py owns field/schema rules&lt;br&gt;See METADATA_FORMAT.md + METADATA.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="p-meta" value="&lt;b&gt;[metadata]&lt;/b&gt; backend: toml / sqlite / pgsql · read_backends / write_backends&lt;br&gt;SQLite uses rebrew-metadata.sqlite3. Local managed files use mode 0444 at rest." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fefce8;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=8;fontSize=10;" vertex="1" parent="1">
+          <mxGeometry x="80" y="444" width="760" height="40" as="geometry"/>
+        </mxCell>
+        <mxCell id="fn" value="&lt;b&gt;rebrew-functions.toml&lt;/b&gt;&lt;br&gt;cfg.metadata_dir, shared across targets&lt;br&gt;key: MODULE.0xVA&lt;br&gt;identity and mutable function fields&lt;br&gt;STATUS via gated comparison writers&lt;br&gt;origins: accepted external fields&lt;br&gt;verification: inputs and measurement time&lt;br&gt;updated_by/at: ordinary edit stamp&lt;br&gt;&lt;br&gt;metadata/functions.py owns field/schema rules&lt;br&gt;See METADATA_FORMAT.md + METADATA.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="880" y="120" width="260" height="370" as="geometry"/>
         </mxCell>
-        <mxCell id="dt" value="&lt;b&gt;rebrew-data.toml&lt;/b&gt;&lt;br&gt;same metadata_dir, no walk-up&lt;br&gt;key: MODULE.0xVA&lt;br&gt;0444; never hand-edit&lt;br&gt;&lt;br&gt;name · type · size · section · note&lt;br&gt;EXACT / VERIFIED / DISPLACED / DRIFT / UNCHECKED&lt;br&gt;origins + verification evidence&lt;br&gt;&lt;br&gt;Writers: data / verify / BinSync pull&lt;br&gt;complete known extent for verification&lt;br&gt;See METADATA_FORMAT.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1160" y="120" width="250" height="370" as="geometry"/>
+        <mxCell id="dt" value="&lt;b&gt;rebrew-data.toml&lt;/b&gt;&lt;br&gt;same metadata_dir, no walk-up&lt;br&gt;key: MODULE.0xVA&lt;br&gt;name · type · size · section · note&lt;br&gt;EXACT / VERIFIED / DISPLACED / DRIFT / UNCHECKED&lt;br&gt;origins and verification evidence&lt;br&gt;Writers: data / verify / BinSync pull&lt;br&gt;Verify the complete known extent&lt;br&gt;See METADATA_FORMAT.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1160" y="120" width="250" height="217" as="geometry"/>
         </mxCell>
-        <mxCell id="lb" value="&lt;b&gt;rebrew-libraries.toml&lt;/b&gt;&lt;br&gt;at a source subtree root&lt;br&gt;walk-up from the .c file&lt;br&gt;&lt;br&gt;toolchain + cflags for the&lt;br&gt;whole library (zlib, CRT, …)&lt;br&gt;presets fill gaps&lt;br&gt;(msvcrt-static = /MT /O2 /Gd)&lt;br&gt;&lt;br&gt;Writer: rebrew library set/remove&lt;br&gt;&lt;br&gt;&lt;b&gt;.c identity&lt;/b&gt;&lt;br&gt;optional /* ADDRESS: MODULE 0xVA */&lt;br&gt;row in rebrew-functions.toml&lt;br&gt;inline STATUS/CFLAGS → rejected (E024)&lt;br&gt;&lt;br&gt;library_*.h = LIBRARY headers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ty" value="&lt;b&gt;rebrew-types.toml&lt;/b&gt;&lt;br&gt;Stable type IDs and target layouts&lt;br&gt;Compiler-checked sizes and offsets&lt;br&gt;rebrew types bind writes reviewed evidence" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1160" y="349" width="250" height="141" as="geometry"/>
+        </mxCell>
+        <mxCell id="lb" value="&lt;b&gt;rebrew-libraries.toml&lt;/b&gt;&lt;br&gt;at a source subtree root&lt;br&gt;walk-up from the .c file&lt;br&gt;&lt;br&gt;toolchain and CFLAGS for the whole library&lt;br&gt;Presets fill missing fields (page 3)&lt;br&gt;Writers: rebrew library set/remove&lt;br&gt;&lt;br&gt;&lt;b&gt;.c identity&lt;/b&gt;&lt;br&gt;optional /* ADDRESS: MODULE 0xVA */&lt;br&gt;row in rebrew-functions.toml&lt;br&gt;inline STATUS/CFLAGS trigger E024&lt;br&gt;library_*.h = LIBRARY headers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ca8a04;fontColor=#713f12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1430" y="120" width="270" height="370" as="geometry"/>
         </mxCell>
 
         <!-- T1 derived vcs -->
-        <mxCell id="t1" value="Tier 1  Derived, VCS-intended. Generate once from the binary, commit so rebuilds do not need original/. Never hand-edit; generators are idempotent." style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;fontStyle=1;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="40" y="528" width="1680" height="170" as="geometry"/>
+        <mxCell id="t1" value="Tier 1 Derived, intended for version control. Regenerate with the owning commands and commit build inputs so rebuilds can run without original/." style="rounded=1;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingLeft=12;spacingTop=6;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;fontStyle=1;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="40" y="528" width="1390" height="170" as="geometry"/>
         </mxCell>
         <mxCell id="d1" value="&lt;b&gt;Function identity&lt;/b&gt;&lt;br&gt;function_structure.json&lt;br&gt;&amp;lt;t&amp;gt;.def&lt;br&gt;discover / catalog / exports" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="568" width="240" height="110" as="geometry"/>
@@ -539,11 +545,11 @@
         <mxCell id="d4" value="&lt;b&gt;Signatures / cmake&lt;/b&gt;&lt;br&gt;flirt_sigs/*.pat (project overlay)&lt;br&gt;cmake/toolchain-*.cmake&lt;br&gt;rebrew build cmake-toolchain&lt;br&gt;rebrew library signatures from .lib" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="880" y="568" width="260" height="110" as="geometry"/>
         </mxCell>
-        <mxCell id="d5" value="&lt;b&gt;History (not a cache)&lt;/b&gt;&lt;br&gt;.rebrew/ga_runs.jsonl&lt;br&gt;re-running GA does not&lt;br&gt;reproduce these" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1160" y="568" width="240" height="110" as="geometry"/>
+        <mxCell id="d5" value="&lt;b&gt;Recorded GA history&lt;/b&gt;&lt;br&gt;.rebrew/ga_runs.jsonl&lt;br&gt;Keep the recorded fingerprints and outcomes" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1450" y="528" width="270" height="170" as="geometry"/>
         </mxCell>
-        <mxCell id="d6" value="&lt;b&gt;Binsync export&lt;/b&gt;&lt;br&gt;functions/*.toml&lt;br&gt;global_vars.toml&lt;br&gt;structs/*.toml&lt;br&gt;0644 interchange files" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="1420" y="568" width="270" height="110" as="geometry"/>
+        <mxCell id="d6" value="&lt;b&gt;BinSync export&lt;/b&gt;&lt;br&gt;functions/*.toml&lt;br&gt;global_vars.toml&lt;br&gt;structs/*.toml&lt;br&gt;Mode 0644 interchange files" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1160" y="568" width="250" height="110" as="geometry"/>
         </mxCell>
 
         <!-- T2 derived gitignore -->
@@ -570,7 +576,7 @@
         <mxCell id="c1" value=".rebrew/compile_cache/&lt;br&gt;SHA-256 keyed objects" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="900" y="756" width="190" height="86" as="geometry"/>
         </mxCell>
-        <mxCell id="c2" value=".rebrew/verify_cache.toml&lt;br&gt;measured overlay;&lt;br&gt;PROVEN never stored here" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="c2" value="&lt;b&gt;Verify cache&lt;/b&gt;&lt;br&gt;.rebrew/verify_cache.toml&lt;br&gt;Per-target: .rebrew/targets/&amp;lt;sha256&amp;gt;/&lt;br&gt;PROVEN stays in function metadata" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1110" y="756" width="200" height="86" as="geometry"/>
         </mxCell>
         <mxCell id="c3" value=".rebrew/data-scan-roles.json&lt;br&gt;cached data roles" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#475569;align=center;fontSize=11;" vertex="1" parent="1">
@@ -590,13 +596,13 @@
         <mxCell id="e2" value="&lt;b&gt;Plugin overlays&lt;/b&gt;&lt;br&gt;REBREW_TOOLCHAIN_OVERLAY_DIR&lt;br&gt;TOML extra ToolchainSpecs&lt;br&gt;REBREW_SKILLS_DIR&lt;br&gt;community SKILL.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="330" y="926" width="250" height="110" as="geometry"/>
         </mxCell>
-        <mxCell id="e3" value="&lt;b&gt;LLM (never in argv)&lt;/b&gt;&lt;br&gt;REBREW_LLM_ENDPOINT&lt;br&gt;REBREW_LLM_API_KEY (env wins)&lt;br&gt;[llm] endpoint/model: TOML then env&lt;br&gt;Bearer header only, never logged" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="600" y="926" width="250" height="110" as="geometry"/>
+        <mxCell id="e3" value="&lt;b&gt;LLM (never in argv)&lt;/b&gt;&lt;br&gt;Endpoint/model: [llm], then environment&lt;br&gt;REBREW_LLM_ENDPOINT supplies the fallback&lt;br&gt;REBREW_LLM_API_KEY takes precedence&lt;br&gt;The key travels in the Bearer header only&lt;br&gt;A non-loopback [llm].endpoint needs opt-in to receive the env key&lt;br&gt;REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="600" y="926" width="290" height="110" as="geometry"/>
         </mxCell>
         <mxCell id="e4" value="&lt;b&gt;Remote compiler settings&lt;/b&gt;&lt;br&gt;REBREW_RECOMPILE_URL&lt;br&gt;or [compiler] recompile_url&lt;br&gt;Optional settings: see TOOLCHAIN.md" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#16a34a;fontColor=#14532d;align=center;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="870" y="926" width="250" height="110" as="geometry"/>
+          <mxGeometry x="910" y="926" width="210" height="110" as="geometry"/>
         </mxCell>
-        <mxCell id="e5" value="&lt;b&gt;Who owns which fact&lt;/b&gt;&lt;br&gt;identity: format-3 TOML rows + registry&lt;br&gt;function fields/evidence: functions.toml&lt;br&gt;global fields/evidence: data.toml&lt;br&gt;layout reference bytes: layout/&amp;lt;t&amp;gt;/" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="e5" value="&lt;b&gt;Who owns which fact&lt;/b&gt;&lt;br&gt;Function identity and evidence: rebrew-functions.toml + registry&lt;br&gt;Global identity and evidence: rebrew-data.toml&lt;br&gt;Type identities and layouts: rebrew-types.toml&lt;br&gt;Library compiler overrides: rebrew-libraries.toml&lt;br&gt;Layout reference bytes: layout/&amp;lt;t&amp;gt;/" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#bbf7d0;strokeColor=#16a34a;fontColor=#14532d;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1140" y="926" width="550" height="110" as="geometry"/>
         </mxCell>
 
@@ -613,11 +619,11 @@
         <mxCell id="0"/>
         <mxCell id="1" parent="0"/>
 
-        <mxCell id="da-title" value="Data functions: globals, BSS, dispatch tables, post-link layout" style="text;html=1;align=left;fontSize=18;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+        <mxCell id="da-title" value="Data workflow: globals, BSS, dispatch tables, post-link layout" style="text;html=1;align=left;fontSize=18;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
           <mxGeometry x="40" y="16" width="1100" height="32" as="geometry"/>
         </mxCell>
         <mxCell id="da-sub" value="Function matching is .text. Reloc diffs (~~) are usually missing globals, BSS gaps, or linker placement. rebrew data + layout/ + build postlink are the data-side workbench." style="text;html=1;align=left;fontSize=11;fontColor=#475569;" vertex="1" parent="1">
-          <mxGeometry x="40" y="44" width="1650" height="24" as="geometry"/>
+          <mxGeometry x="40" y="48" width="1650" height="24" as="geometry"/>
         </mxCell>
 
         <!-- inventory -->
@@ -737,7 +743,7 @@
         <mxCell id="m5" value="coverage document globals&lt;br&gt;section coverage for .data/.bss&lt;br&gt;separate from .text coverage" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1410" y="808" width="280" height="70" as="geometry"/>
         </mxCell>
-        <mxCell id="m-note" value="rebrew-data-analysis skill: data list → annotate → dispatch → bss / fix-bss → externs → data header → lint. Do not use it for function bodies (workflow/matching) or Ghidra field sync (ghidra-sync). types recover is a sibling path: typedefs from decompiler offset evidence, not from section bytes." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="m-note" value="See the &lt;a href=&quot;https://github.com/maci0/rebrew/blob/main/src/rebrew/agent-skills/rebrew-data-analysis/SKILL.md&quot;&gt;rebrew-data-analysis skill&lt;/a&gt; for the global and layout workflow. Use types recover to infer struct layouts from decompiler offset evidence." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#ea580c;fontColor=#7c2d12;align=left;spacingLeft=10;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="894" width="1630" height="48" as="geometry"/>
         </mxCell>
         <mxCell id="e-m0" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#ea580c;endArrow=block;" edge="1" parent="1" source="m0" target="m1"><mxGeometry relative="1" as="geometry"/></mxCell>

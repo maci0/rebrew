@@ -45,8 +45,8 @@ registered profiles. There is no alias and no fallback.
 
 - Profile, image and host directory now read consistently: `msvc-6.0` ->
   `rebrew/msvc:6.0-win32` -> `msvc/6.0-win32`.
-- The 7.0 final (`msvc-7.0`, the `7.0-win32` image) and 7.0 RTM (`msvc-7.0-rtm`)
-  are distinguishable without prose.
+- At acceptance, the names distinguished the then-current `7.0-win32`
+  image (`msvc-7.0`) from the RTM profile (`msvc-7.0-rtm`).
 - **Breaking:** every existing `rebrew-project.toml` and toolchain override
   naming a profile must be updated.  The CHANGELOG carries the full mapping.
 - Profile names appear in `rebrew-libraries.toml`, `TOOLCHAIN` metadata fields,

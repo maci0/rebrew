@@ -62,7 +62,6 @@ jobs:
         # reports phantom unused-ignore / Any-subclass errors).
         # --group similarity installs the sibling resembl path dep (not a
         # PyPI extra — see pyproject.toml [dependency-groups]).
-        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       # Gates call the Makefile targets so local `make all` and CI run the
       # same command lines (the audit ignore list lives only there).
@@ -111,7 +110,6 @@ jobs:
         run: |
           bash tools/ci_apt_install.sh default-jdk build-essential
       - name: Install dependencies
-        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       - name: Install native test prerequisites
         # apt mirrors flake under load; the helper retries update and install
@@ -177,10 +175,8 @@ jobs:
         if: matrix.python-version == '3.15.2'
         run: make idempotency-check
 
-  # Every platform a rebrew worker is installed on (Recoverage's Windows users
-  # run `recoverage ops serve`, which imports rebrew's op registry): every module
-  # imports, and `rebrew ops serve` starts and answers. The test job runs Linux
-  # only, so 6.97.0 shipped an op registry that did not import on Windows.
+  # Import every Rebrew module and check that `rebrew ops serve` answers on
+  # Linux, macOS and Windows. The full test job runs on Linux.
   platforms:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -206,10 +202,9 @@ jobs:
           PYTHONHASHSEED: "0"
         run: uv run --frozen python -m pytest tests/test_platforms.py -v -rP -p no:xdist
 
-  # Pre-commit hook parity: run the repo's own hook set (file hygiene,
-  # import-cycle and skills checks) against a clean checkout. The ruff and mypy
-  # hooks are skipped because the lint job runs the same commands, and the
-  # pytest hook is pre-push stage only, so this job duplicates neither.
+  # Run the repository's pre-commit hooks on a clean checkout. The lint job
+  # covers the skipped Ruff and mypy hooks. The test job covers pytest and
+  # idempotency-check, which are both pre-push hooks.
   pre-commit:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -223,16 +218,10 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install dependencies
-        # Default groups only, not the contributor env. The hooks this job
-        # runs are file hygiene, the SKILL.md validators, the two AST import
-        # checks (stdlib `ast`, no rebrew import), and shellcheck/yamllint;
-        # none reaches an extra. The extras exist for the mypy hook, which
-        # `SKIP` below removes because the lint job runs `make mypy`, so
-        # `uv sync --all-extras` installed the `prove` extra (angr with Claripy,
-        # pyvex: the largest tree in the lock) plus the resembl path dep for a
-        # gate this job never invokes. --locked still fails a pyproject.toml
-        # edit that never reached uv.lock, which is the point of the flag here.
-        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
+        # Install default groups. File hygiene, SKILL.md validation, AST
+        # import checks, shellcheck, yamllint and Biome need no extras.
+        # The lint job runs mypy with the prove extra. --locked still
+        # checks that pyproject.toml and uv.lock agree.
         run: bash tools/ci_uv_sync.sh --locked
       - name: Cache pre-commit hook environments
         # Remote hook repos (pre-commit-hooks) are cloned and installed on
@@ -313,14 +302,9 @@ jobs:
         with:
           clone-resembl: "false"
       - name: Build sdist and wheel
-        # Single source of truth with the local contributor path: `make build`
-        # owns locale knobs, egg-info cleanup, and dist/rebrew.buildinfo
-        # (setuptools pin parsed from pyproject.toml).  Export SOURCE_DATE_EPOCH
-        # here so the wheel-repro step below reuses the exact same epoch.
-        # `make verify-dist` re-derives the manifest's digests from the files in
-        # dist/, so a half-written buildinfo or a stray rewrite cannot ship
-        # beside artifacts it does not describe.  Do not re-inline either
-        # recipe — they have drifted before.
+        # Use the contributor targets for building and checking dist/. This
+        # step and the reproducibility step each export the commit timestamp
+        # as SOURCE_DATE_EPOCH.
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
@@ -329,41 +313,25 @@ jobs:
           make verify-dist
           ls -la dist/
       - name: Verify wheel and sdist reproducibility (second build, other path)
-        # Rebuild the same commit with `make build` from a `git archive` copy
-        # at a different path under a different TZ/locale. Extract that copy
-        # under umask 077 so its file modes differ from the first checkout
-        # (git only stores the executable bit). Both artifacts must be
-        # byte-identical: the Makefile pins own path, time, locale, and mode.
-        # The copy has no .git, so SOURCE_DATE_EPOCH must come from the env.
-        # `make build-repro` owns the recipe, like `make build` and
-        # `make smoke-wheel` own theirs: inlined here it was a check no
-        # contributor could run before pushing, and the drift risk the other
-        # two steps call out applies to it too.
+        # `make build-repro` builds a `git archive` copy at another path
+        # with different file modes, timezone and locale. The copy has no
+        # .git, so the original commit timestamp comes from the environment.
+        # Compare the wheel, sdist and CycloneDX SBOM byte for byte, plus
+        # dist/rebrew.buildinfo excluding source-commit and source-dirty.
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           export SOURCE_DATE_EPOCH
           make build-repro
       - name: Install wheel into clean venv and smoke-import
-        # `make smoke-wheel` owns the recipe, the same way `make build` owns
-        # the build above: the four commands were inlined here once and the
-        # copy drifted from the contributor path. Hermetic by construction —
-        # runtime deps come from uv.lock, then the just-built wheel is
-        # overlaid with --no-deps so a live PyPI resolve cannot drift past
-        # the audited lock (uv pip install of a wheel ignores uv.lock), and
-        # --no-default-groups --no-install-project needs no ../resembl.
-        # `require-dist`, not a buildinfo file prerequisite: the target reads
-        # dist/ as found, so it installs the wheel the step above built rather
-        # than triggering a second `build` that drops the SBOM the upload
-        # requires.
+        # Use the contributor recipe to install the existing wheel in dist/
+        # with runtime dependencies from uv.lock. The `require-dist` check
+        # keeps this step from rebuilding the artifacts it inspects.
         run: make smoke-wheel
       - name: Verify the sdist ships what the wheel ships
-        # The wheel above is smoke-installed; the sdist only gets hashed, and
-        # its file list comes from MANIFEST.in plus normalize_sdist.py's
-        # post-build rewrite rather than from package-data. A prune rule that
-        # drops a runtime file would ship a working wheel and a broken source
-        # install. Builds a wheel from the sdist through the same hash-pinned
-        # constraints `make build` uses, then diffs the member lists.
+        # Build a wheel from the sdist with the same pinned constraints and
+        # compare its members and payloads with the source-tree wheel. This
+        # catches runtime files lost through MANIFEST.in or normalization.
         run: make sdist-check
       - name: Generate CycloneDX SBOM from uv.lock
         # Offline inventory for consumers/scanners.  `make sbom` owns the
@@ -376,12 +344,9 @@ jobs:
         # from tools/licenses.py, fails the job here instead of shipping a BOM
         # that reads as clean.
         #
-        # Last build-touching step on purpose: `make build` clears dist/*.cdx.json
-        # so a bumped version cannot leave a stale BOM.  Generating the SBOM
-        # before it deleted it again, and the upload below then shipped a
-        # wheel, sdist and buildinfo with no BOM while
-        # `if-no-files-found: error` stayed green (the other three patterns
-        # matched).  `test -s` is the guard for that.
+        # Generate the final SBOM after the build gates because `make build`
+        # clears dist/*.cdx.json. `test -s` requires the SBOM itself before
+        # upload, which can otherwise succeed when its other globs match.
         run: |
           set -euo pipefail
           make sbom
@@ -399,22 +364,15 @@ jobs:
             dist/rebrew.cdx.json
           if-no-files-found: error
           retention-days: 14
-      # SLSA build provenance + Sigstore transparency-log record for the
-      # artifacts above, so consumers can verify what the package job
-      # produced rather than trusting the upload. The action is commit-SHA
-      # pinned like every other third-party action here; Dependabot's
-      # github-actions group refreshes the SHA weekly. Only the wheel and
-      # sdist are subjects of this attestation. The SBOM has its own attestation.
+      # Record SLSA build provenance and Sigstore transparency-log evidence
+      # for the wheel and sdist.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
-      # SBOM attestation: same SLSA/Sigstore record for the CycloneDX
-      # inventory, so consumers can verify the BOM names what shipped.
-      # Subject added here (not on the step above) so the wheel/sdist
-      # subjects stay exactly the two package globs.
+      # Attest the CycloneDX SBOM separately.
       - name: Attest SBOM provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -437,7 +395,6 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install package
-        # tools/ci_uv_sync.sh retries a failed download (run 46510346097).
         run: bash tools/ci_uv_sync.sh --locked
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.

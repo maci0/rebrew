@@ -33,8 +33,9 @@ reversed_dir = "src/target_name"         # Where reversed .c files live
 bin_dir = "bin/target_name"
 # source_ext = ".c"                      # Source file extension (default: ".c")
 # ghidra_program_path = ""               # Ghidra program path for ReVa MCP sync
-# origins = ["GAME", "ZLIB"]             # Recorded by `rebrew cfg target add`; informational
-# only; module filters use the stored binding modules
+# origins = ["GAME", "ZLIB"]             # Informational module list (see origins below).
+# `rebrew cfg target add` records it. `rebrew cfg module add` and
+# `rebrew cfg module remove` edit it. Filters use stored binding modules.
 # library_modules = ["MSVCRT", "ZLIB"]   # Modules recorded as LIBRARY
 # raw_link = "bin/target_name/target_name_pre.dll"  # Image as the linker emitted
 # it, before any `rebrew build postlink` fixer rewrote it. Optional; when it is set,
@@ -69,7 +70,7 @@ for the supported combinations, migrations, and backups.
 | `target_name` | Key under `[targets]` | Active target name (e.g. `"game_dll"`) |
 | `all_targets` | All keys under `[targets]` | List of all available target names |
 | `project_name` | `[project].name` | Project name (informational; defaults to `""`) |
-| `module` | `[targets.<name>].module` | Module name in `MODULE.0xVA` keys (default: target name uppercased, characters other than letters, digits, and `_` stripped) |
+| `module` | `[targets.<name>].module` | Target namespace. See [module defaults and validation](#target-module-module). |
 | `target_binary` | `[targets.<name>].binary` | Resolved path to the target executable/DLL |
 | `default_jobs` | `[project].jobs` | Default parallelism for batch commands (default `4`) |
 | `output_dir` | `[project].output_dir` | Default output directory for generated artifacts (`output`) |
@@ -83,7 +84,7 @@ for the supported combinations, migrations, and backups.
 | `shared_dir` | `[project].shared_dir` | Project-level shared-sources root (`src/shared` by default); sources here are scanned for every target. Each target's identity is a `MODULE.0xVA` row naming that file. Optional ADDRESS anchors may be stacked one per target; state is metadata-only. Empty value disables shared sources. When the whole tree is the source root (`reversed_dir` is `src` itself), the TOMLs may live inside it |
 | `metadata_dir` | Derived: the outermost existing function store from `reversed_dir` through the project root. With no store, defaults to the project root for an in-project source tree; otherwise its parent (grandparent when that parent is named `src`) | Canonical home of `rebrew-functions.toml` / `rebrew-data.toml`; the loaders do no walk-up, so callers must pass it explicitly |
 | `capstone_arch` / `capstone_mode` | Derived from `arch` and the target image header | Capstone disassembly constants. MIPS, PPC, and SH2 set `CS_MODE_BIG_ENDIAN` unless the image header is little-endian; ARM sets it only when the image is big-endian |
-| `padding_bytes` | Derived from `arch` | `(0xCC, 0x90)` for x86_32/x86_64 (see Architecture Presets) |
+| `padding_bytes` | Derived from `arch` | List of padding bytes, e.g. `[0xCC, 0x90]` for x86_32/x86_64. See [Architecture Presets](#architecture-presets). |
 | `external_libs` | `[targets.<name>].external_libs` | External `.lib` code: `module = "link-spec"` table (e.g. `LIBCMT = "LIBCMT.lib"`, `D3DX8 = "references/dxsdk8/lib/d3dx8.lib"`, `MSVCRT = ""` for identified-only).  The one flag for "not our work": rows attributed to these modules leave the progress accounting, `rebrew library match` ingests the archives by default, and `rebrew build cmake-sources` emits the non-empty specs as `REBREW_EXTERNAL_LIBS` for `target_link_libraries`; config order is link order (static archives last) |
 | `crt_sources` | `[targets.<name>].crt_sources` | Maps module names to reference source directories for CRT cross-matching |
 | `external_ranges` | `[targets.<name>].external_ranges` | Inclusive address bands (`["0x5e0000-0x64ffff"]`) the binary fills from a statically linked library rather than project sources; tools that enumerate work left skip them |
@@ -92,8 +93,10 @@ for the supported combinations, migrations, and backups.
 | `raw_link` | `[targets.<name>].raw_link` | Optional linker output used by `status` and `todo --category postlink-mangled`. Selecting this path acknowledges raw-link evidence for `verify --text` and `verify --data`. Postlink protects it from changed writes. |
 | `content_window` | `[targets.<name>].content_window` | NE content overlap window: the shortest run of reference bytes counted when found at any offset in the built image, by `rebrew status` and by `rebrew binary ne-compare` without `--original` or `--window`. A value below 1 warns and falls back; a value above 65536, the largest NE segment, refuses the project. Default `32` |
 | `source_ext` | `[targets.<name>].source_ext` | Source extension used when discovering and creating files; one extension (`".c"`, the default) or a comma-separated list (`".c,.cpp"`) for a mixed tree. A missing leading dot is added, and a value carrying a path separator is refused |
+| `check_known_bindings` | `[targets.<name>].check_known_bindings` | Reject contradictory resolved DIR32 operands. See [Known operand bindings](#known-operand-bindings). |
+| `address_comments` | `[project.address_comments]` and `[targets.<name>.address_comments]` | Address anchor parser and generator settings. See [Address comment syntax](#address-comment-syntax). |
 | `ghidra_program_path` | `[targets.<name>].ghidra_program_path` | ReVa MCP program path override |
-| `origins` | `[targets.<name>].origins` | The target's module list, managed by `rebrew cfg module add` / `rebrew cfg module remove`. Accepted as a raw key for the editor and UI only; it is not exposed on `ProjectConfig`, and source binding filters read the metadata modules, not this list |
+| `origins` | `[targets.<name>].origins` | Informational module list for the editor and UI. `rebrew cfg target add` records it. `rebrew cfg module add` and `rebrew cfg module remove` edit it. Source filters use stored binding modules. `ProjectConfig` does not expose this list. |
 | `layout` | `[targets.<name>].layout` | Raw editor metadata, not read by this loader or exposed on `ProjectConfig`; recognised so config editors preserve it. Current position-alignment packages live in `layout/<target>/rebrew-layout.toml`. `rebrew build layout --layout-config` prints that standalone document with a root `layout` table, not a block for this project config key |
 | `ghidra_backend` | `[targets.<name>].ghidra_backend` | Ghidra transport: `reva` (MCP, default) or `cli`; an unknown value is a config error |
 | `binsync_state_dir` | `[targets.<name>].binsync_state_dir` | BinSync state directory (default for `--state-dir`); a relative path is under the project root |
@@ -164,8 +167,10 @@ Use `rebrew cfg set module NAME` for the default target or
 
 `module` names the target namespace in `MODULE.0xVA` keys and
 `ADDRESS: MODULE 0xVA` comments. The default uppercases the target key
-and strips characters outside `[A-Za-z0-9_]`. A blank value uses the
-default. Values containing whitespace or `.0x` are rejected.
+and strips characters outside `[A-Za-z0-9_]` (for example, `server.dll`
+becomes `SERVERDLL`). A blank value uses the default. The loader rejects values
+containing whitespace or `.0x`, and target keys that yield an empty default
+unless you set a valid module explicitly.
 
 ### Address comment syntax
 
@@ -250,10 +255,6 @@ void __cdecl MyFunc(void) { ... }
 The shared `rebrew-functions.toml` holds identity and metadata (file, kind, STATUS, SIZE, CFLAGS, …)
 under module-prefixed keys (`SERVER.0x…`, `CLIENT.0x…`) for the corresponding VA:
 one TOML per metadata root, not one per target.
-
-| Key | Type | Default | Description |
-|-----|------|---------|-------------|
-| `module` | `string` | target key uppercased, characters other than letters, digits, and `_` stripped (e.g. `server.dll` → `SERVERDLL`) | Module name in `MODULE.0xVA` keys, and optional `ADDRESS: MODULE 0xVA` comments. Blank (or whitespace-only) uses that default. A value with whitespace, or one containing `.0x`, fails at load: the first cannot identify an address module, and the second breaks `MODULE.0xVA` metadata keys |
 
 For a project with metadata at its root, a managed row for the server
 definition would look like this:
@@ -342,7 +343,10 @@ profile = "msvc-7.0"
 | `recompile_concurrency` | `integer` | `2` | Maximum remote compiles in flight per process (minimum 1). |
 | `timeout` | `integer` | `60` | Compile subprocess timeout in seconds |
 
-See [compile backends](TOOLCHAIN.md#compile-backends) for retry, pacing, and
+A nonempty effective `recompile_url` conflicts with `unshare`, `edera`, and
+`sbx`, including a shim selected by `REBREW_CONTAINER_RUNTIME`. Set
+`REBREW_RECOMPILE_URL=""` to select local execution explicitly. See
+[compile backends](TOOLCHAIN.md#compile-backends) for retry, pacing, and
 artifact behavior, including assembly-output requests.
 
 Per-target compiler settings (`rebrew cfg target set-compiler <target> <profile>`) are
@@ -368,8 +372,9 @@ ZLIB = "/O3"
 
 Per-target presets (`rebrew cfg module set-cflags MODULE FLAGS --target <name>`, stored
 under the target's `[compiler]` sub-table) override global presets for the same
-module key. A legacy top-level `[targets.<name>.cflags_presets]` table is still
-honoured but warns at load: move it to `[targets.<name>.compiler.cflags_presets]`.
+module key. Rebrew warns about and ignores a legacy
+`[targets.<name>.cflags_presets]` table. Move it to
+`[targets.<name>.compiler.cflags_presets]`.
 Every preset collection must be a TOML table with string values; malformed tables
 or entries fail at load with the offending field path. An empty table adds no
 overrides, and an empty string remains a valid preset value.
@@ -469,21 +474,24 @@ timeout = 90                              # per-request HTTP budget, seconds (5.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `endpoint` | `string` | `""` | Base URL of the chat-completions endpoint; must be `http(s)` with a host. With an API key set, a plain `http://` endpoint is refused unless the host is loopback; `REBREW_LLM_ALLOW_PROJECT_ENDPOINT=1` does not lift that, it only decides whether a project-file endpoint may receive the env key. `REBREW_LLM_ENDPOINT` loses to this field |
-| `api_key` | `string` | `""` | Bearer token. `REBREW_LLM_API_KEY` wins whenever it is present, empty included (which clears a committed key for the run). `rebrew cfg set` refuses a non-empty value here: argv is world-readable |
-| `model` | `string` | `"gpt-4o-mini-2024-07-18"` | Requested model id. Validates spelling and rejects the exact aliases `latest` / `auto` / `default`; other identifiers need no date. Sampling remains enabled and the provider request carries no generation seed. `REBREW_LLM_MODEL` loses to this field |
-| `max_requests` | `integer` | `32` | Process-wide ceiling on LLM calls (`REBREW_LLM_MAX_REQUESTS`); `0` disables LLM calls, values above 10000 clamp with a warning |
-| `max_tokens` | `integer` | `500000` | Process-wide token accounting limit (`REBREW_LLM_MAX_TOKENS`); requests reserve an estimated prompt cost plus the completion cap before sending. Reported usage can exceed that estimate. `0` lifts the limit, values above 100000000 clamp |
-| `timeout` | `integer` | `90` | Per-request HTTP budget in seconds (`REBREW_LLM_TIMEOUT`), 5 through 1800. Failed attempts without reported usage consume an estimated token charge |
+| `endpoint` | `string` | `""` | Base URL of the chat-completions endpoint. See [URL validation](#validation). With an API key, plain HTTP requires a loopback host, including when the project endpoint is opted in. |
+| `api_key` | `string` | `""` | Optional bearer token. Prefer the process environment. `rebrew cfg set` refuses a nonempty token because it would appear in argv and shell history. |
+| `model` | `string` | `"gpt-4o-mini-2024-07-18"` | Model identifier. Invalid spellings and the exact aliases `latest`, `auto`, and `default` raise `ConfigError`. Other identifiers need no date. |
+| `max_requests` | `integer` | `32` | Process-wide request ceiling, including calls from watch mode. `0` disables calls. Values above 10000 clamp with a warning. |
+| `max_tokens` | `integer` | `500000` | Process-wide token budget. `0` lifts the limit. Values above 100000000 clamp with a warning. |
+| `timeout` | `integer` | `90` | Whole-request HTTP budget in seconds, including reading the response body. Values below 5 raise `ConfigError`. Values above 1800 clamp with a warning. A timeout yields no seeds. |
 
-Every value is validated when the project config is read, so a typo fails
-there rather than falling back to the default; `rebrew cfg effective` reports
-the resolved values (`llm_max_requests`, `llm_max_tokens`, `llm_timeout`) with
-credentials redacted.
+Each request reserves the prompt's character count divided by four plus the
+completion cap. If that estimate exceeds the remaining budget, Rebrew warns
+and continues without seeds. Reported `total_tokens` replaces the reservation
+and can exceed the limit. Rebrew charges the estimate when usage is missing or
+an attempt fails without reporting it.
 
-Setting `REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_MAX_TOKENS`, or `REBREW_LLM_TIMEOUT`
-overrides the corresponding numeric setting for one run. A blank value uses
-its built-in default. See [environment precedence](#environment-variables).
+`load_config` validates the effective endpoint, model, key and budgets.
+Request and token limits must be nonnegative integers. A key without an
+endpoint produces a warning and disables seeding. See
+[environment precedence](#environment-variables) for overrides and
+[the config editor](#config-editor-rebrew-cfg) for the resolved values.
 
 ## Lint style (`[project.lint]`)
 
@@ -517,14 +525,14 @@ the shell (or let direnv load a private, gitignored `.env`).
 | Setting | Winner |
 |---------|--------|
 | `[compiler] recompile_url` / `REBREW_RECOMPILE_URL` | Environment when present. An empty value selects the configured local execution backend. Otherwise use TOML. |
-| `[llm] endpoint` / `REBREW_LLM_ENDPOINT` | TOML, then env |
-| `[llm] api_key` / `REBREW_LLM_API_KEY` | env **when present** (even if empty; clears a committed TOML key for the run); else TOML: prefer the env var; do not commit keys |
-| `[llm] model` / `REBREW_LLM_MODEL` | TOML, then env (default `gpt-4o-mini-2024-07-18`; `latest`/`auto`/`default` and malformed ids raise an error). A response reporting a different `model` than the pin warns, since a substituted model changes both cost and the seeds the GA receives |
-| `[llm] max_requests` / `REBREW_LLM_MAX_REQUESTS` | env **when present** (empty restores the built-in default `32`, not the TOML value); else TOML, else default |
-| `[llm] max_tokens` / `REBREW_LLM_MAX_TOKENS` | env **when present** (empty restores the built-in default `500000`, not the TOML value); else TOML, else default |
-| `[llm] timeout` / `REBREW_LLM_TIMEOUT` | env **when present** (empty restores the built-in default `90`, not the TOML value); else TOML, else default |
+| `[llm] endpoint` / `REBREW_LLM_ENDPOINT` | TOML, then environment. |
+| `[llm] api_key` / `REBREW_LLM_API_KEY` | Environment when present, including an empty value to clear the key. Otherwise use TOML. |
+| `[llm] model` / `REBREW_LLM_MODEL` | TOML, then environment, then the built-in default. |
+| `[llm] max_requests` / `REBREW_LLM_MAX_REQUESTS` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
+| `[llm] max_tokens` / `REBREW_LLM_MAX_TOKENS` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
+| `[llm] timeout` / `REBREW_LLM_TIMEOUT` | Environment when present. Empty selects the built-in default. Otherwise use TOML, then the default. |
 
-Unset vs empty: for the env-wins settings above, an unset variable falls through to TOML; an empty value is intentional and overrides TOML. `rebrew cfg set` refuses non-empty secret keys (they would appear in argv/history); clear with `rebrew cfg set llm.api_key ''` or set `REBREW_LLM_API_KEY`.
+Clear a stored LLM key with `rebrew cfg set llm.api_key ''`.
 
 Within a project file, compiler settings still merge as: built-in defaults →
 `[compiler]` → `[targets.<name>.compiler]` → library/metadata overrides
@@ -533,65 +541,20 @@ by the CLI layer and win for that invocation.
 
 ### Runtime / secrets
 
-- `REBREW_LLM_ENDPOINT` / `REBREW_LLM_API_KEY` / `REBREW_LLM_MODEL`: LLM
-  seeding endpoint, key, and model identifier (`rebrew match run --seed-llm`).
-  An endpoint enables seeding when `[llm]` is unset. The key is optional, and an
-  unset model uses the default documented above. The key is sent only as a `Bearer`
-  header to the configured endpoint, never logged, and is redacted from any
-  error text a failed request logs. Prefer these env vars over
-  `[llm] api_key` in TOML. Endpoint must be an `http(s)` URL with a host;
-  with a key set it must be `https` unless the host is loopback.
-- `REBREW_LLM_ALLOW_PROJECT_ENDPOINT`: set to `1` to let an `[llm] endpoint`
-  written in `rebrew-project.toml` receive `REBREW_LLM_API_KEY`. The project
-  file outranks the environment for the endpoint, so without this a checked-out
-  project could aim the analyst's key at its own host. Loopback endpoints
-  (local ollama / vllm) need no opt-in, and a key that came from the project
-  TOML is not affected. Unset or `0` keeps the refusal. Booleans are parsed
-  strictly (`1`/`true`/`yes`/`on`, `0`/`false`/`no`/`off`); any other value is
-  a `ConfigError`, so a mistyped opt-in never reads as consent. It chooses the
-  host, not the transport: a plain `http://` project endpoint still fails the
-  https-or-loopback check with a key set, opt-in or not.
-- `REBREW_LLM_MAX_REQUESTS`: process-wide ceiling on LLM HTTP calls
-  (default `32`, or `[llm] max_requests` when the variable is unset). Stops
-  `--watch` / batch seeding from burning a paid
-  endpoint. `0` disables further calls for the process. A set-but-non-integer
-  or negative value is a `ConfigError`.
-  Values above `10000` clamp to `10000` with a warning. The resolved ceiling
-  is reported as `llm_max_requests` by `rebrew cfg effective`. A prompt this
-  process already sent is answered from an in-process cache instead of the
-  endpoint, so a `--watch` rerun that leaves the function under match
-  unchanged costs no request slot and no tokens; only non-empty answers are
-  cached, so a refusal or an outage is retried rather than remembered.
-  Whatever the requests cost, `rebrew match run --seed-llm` prints one
-  `LLM cost:` line per run carrying the model, prompt version, token
-  counts, latency, and what the spend bought (`N seed(s) kept`, plus
-  candidates the C gate rejected), so a run that bills without seeding is
-  visible as such.
-- `REBREW_LLM_MAX_TOKENS`: process-wide token accounting limit
-  (default `500000`, or `[llm] max_tokens` when the variable is unset).
-  Each request reserves the prompt's character count divided by four plus
-  its completion cap. If that estimate no longer fits, the request is refused
-  with a warning and the GA continues without seeds. Reported `total_tokens`
-  replaces the reservation; missing usage and failed attempts are charged the
-  estimate. The reservation prevents concurrent requests from reusing the same
-  headroom, but reported usage can exceed the estimate and the configured limit.
-  `0` lifts the limit for the process. A
-  set-but-non-integer or negative value is a `ConfigError`; above
-  `100000000` the value clamps with a warning. The resolved ceiling is
-  reported as `llm_max_tokens` by `rebrew cfg effective`.
-- `REBREW_LLM_TIMEOUT`: per-request HTTP budget for one LLM seeding call,
-  in seconds (default `90`, or `[llm] timeout` when the variable is unset). A
-  timed-out request yields no seeds. Raise it for a local model that needs
-  minutes for a capped completion. It bounds the whole request, not each socket read: the
-  transport timeout is rearmed per chunk, so the response body is also read
-  against a wall-clock deadline. Below `5` is a `ConfigError`; above `1800`
-  clamps to `1800` with a warning. The resolved budget is reported as
-  `llm_timeout` by `rebrew cfg effective`.
-- `REBREW_RECOMPILE_URL`: base URL of the recompile compile service
-  (e.g. `http://localhost:8000`). Same effect as `[compiler] recompile_url`;
-  when the variable is present it wins. An empty value selects the configured
-  local backend. A non-empty URL routes compiles through the service. Must be an `http(s)` URL with a
-  host (invalid values fail at load / resolve time).
+- `REBREW_LLM_ENDPOINT`, `REBREW_LLM_API_KEY`, and `REBREW_LLM_MODEL` supply
+  [LLM seeding settings](#llm-seeding-llm). Rebrew sends the key in a bearer
+  header and redacts it from logged errors.
+- `REBREW_LLM_ALLOW_PROJECT_ENDPOINT`: set to `1` to let an endpoint from the
+  project TOML receive `REBREW_LLM_API_KEY`. This opt-in protects the environment
+  key when a checkout supplies its own host. Loopback endpoints and keys from
+  TOML need no opt-in. Unset or `0` keeps the refusal. Accepted booleans are
+  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`. Other values raise
+  `ConfigError`. The [LLM URL rules](#llm-seeding-llm) still apply.
+- `REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_MAX_TOKENS`, and `REBREW_LLM_TIMEOUT`
+  override the [LLM budgets](#llm-seeding-llm).
+- `REBREW_RECOMPILE_URL`: base URL of the remote compile service
+  (e.g. `http://localhost:8000`). See [compiler settings](#compiler-keys)
+  and the precedence table above.
 - `REBREW_RECOMPILE_API_KEY`: bearer key for an authenticated recompile
   service; optional, HTTPS-only, set it in the environment and never commit it.
 - `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST`: the one in-cluster service host (ending in `.svc` or
@@ -634,6 +597,9 @@ by the CLI layer and win for that invocation.
   reaches the process environment of an image-less (native) toolchain,
   which runs on the host.
 
+- `REBREW_OPS_STRICT_REPLIES`: set to a true value by rebrew's test suite: an op whose
+  reply holds a member `rebrew.ops.replies` does not declare fails (500 `engine-error`)
+  instead of dropping it and logging a warning. Unset in a deployment.
 - `REBREW_OPS_TOKEN`: bearer token `rebrew ops serve` requires on every
   request. Provide at least 32 UTF-8 bytes after trimming whitespace. Give the backend the
   same value (`RELUMEA_DISPATCH_REBREW_TOKEN` there).
@@ -675,9 +641,6 @@ rebrew receives.
   (Dockerfiles / wrappers). Default: sibling of this install.
 - `REBREW_TOOLCHAIN_OVERLAY_DIR`: directory of extra toolchain TOML overlays
   (plugin-style profiles without editing host source).
-- `REBREW_OPS_STRICT_REPLIES`: set to a true value by rebrew's test suite: an op whose
-  reply holds a member `rebrew.ops.replies` does not declare fails (500 `engine-error`)
-  instead of dropping it and logging a warning. Unset in a deployment.
 - `REBREW_GHIDRA_MCP_ENDPOINT`: the ReVa MCP endpoint of a Ghidra the `ghidra`
   decompiler uses (an `http(s)` URL with a host and without credentials; anything
   else fails the call that reads it). Unset, `rebrew ops` offers no `ghidra`
@@ -827,8 +790,7 @@ The config loader fail-fasts on missing/invalid structure:
 - `[compiler] profile` not a registered toolchain (a silent `msvc-6.0` substitute
   would compile with the wrong toolchain; repair with `rebrew cfg target set-compiler`),
   or `ghidra_backend` not `reva` / `cli`.
-- A `module` that contains whitespace or `.0x`, or a target name that derives
-  no module and sets none. A blank `module` uses the derived default.
+- An invalid [target module](#target-module-module).
 - A `defines` entry that is not `NAME` or `NAME=value` (no whitespace).
 - A `[link]` integer outside `0..0xFFFFFFFF`, or `stack_commit` greater than
   `stack_reserve` when both are set.
@@ -838,8 +800,6 @@ It emits warnings (and applies safe defaults) if:
   per-target compiler, `[llm]`, `[cache]`, `[link]`, or `[project.lint]` tables (likely typos).
 - `[llm].api_key` is set in the TOML (prefer `REBREW_LLM_API_KEY`) or is set
   without an endpoint.
-- A legacy `[targets.<name>.cflags_presets]` table is present (wrong place;
-  still honoured; move to `[targets.<name>.compiler.cflags_presets]`).
 - `[project.lint]` enum fields are not in their known set (falls back to `none`).
 - String/bool fields have non-string/non-bool types (e.g. `recompile_emit_assembly = "false"`
   would otherwise become `True` via Python `bool()`). A bool in a `[link]`
@@ -857,17 +817,8 @@ and use a numeric port in
 1–65535 if specified. Malformed IPv6 addresses, embedded whitespace, and control
 characters are rejected. Surrounding whitespace is trimmed; empty values remain
 unset. TOML values are validated at load; environment values are validated when
-resolved, before any HTTP request. When nonblank, `REBREW_LLM_MAX_REQUESTS`
-and `REBREW_LLM_MAX_TOKENS` must be non-negative integers, and
-`REBREW_LLM_TIMEOUT` must be an integer of at least 5.
-All three are parsed by `load_config`, so a mistyped value is a `ConfigError` for
-every command that reads a project config, not a silent reset to the default;
-`rebrew cfg effective` reports the resolved values as `llm_max_requests`,
-`llm_max_tokens`, and `llm_timeout`. The endpoint URL (`[llm].endpoint` / `REBREW_LLM_ENDPOINT`), the model id, and
-the key/host pairing are validated by `load_config` too: a malformed URL or
-model id, or an API key with a non-https, non-loopback endpoint, is a
-`ConfigError` at load. An API key with no endpoint only warns and disables
-seeding.
+resolved, before any HTTP request. See [LLM seeding](#llm-seeding-llm) for
+model, key, and budget validation.
 
 `cflags` are user-facing defaults (e.g. `/O2 /Gd`). `base_cflags` are always-on
 flags prepended by the compile helpers (default `/nologo /c /MT`) and must not be
@@ -911,30 +862,17 @@ rebrew cfg effective # resolved values, api_key redacted
 rebrew cfg effective --json # + env var names, and any rejected value
 ```
 
-`cfg show` / `cfg raw` echo `rebrew-project.toml`. `cfg effective` resolves it
-the way a command does, so an env override, a default, and a rejected value are
-told apart. `llm_api_key` prints as `***`; the `env_overrides` list holds
-variable names only, never their values. Presence there is not precedence: a
-set `[llm] endpoint` / `model` still wins over the matching env var, while
-`REBREW_LLM_API_KEY` and `REBREW_RECOMPILE_URL` win over TOML.
-`llm_max_requests`, `llm_max_tokens`, and `llm_timeout` are the resolved,
-clamped `REBREW_LLM_MAX_REQUESTS` / `REBREW_LLM_MAX_TOKENS` /
-`REBREW_LLM_TIMEOUT`, so the budget a run works
-under is visible in the same dump.
+`cfg show` and `cfg raw` echo `rebrew-project.toml`. `cfg effective` shows
+resolved values, including the clamped `llm_max_requests`, `llm_max_tokens`,
+and `llm_timeout`, and redacts `llm_api_key` as `***`. `env_overrides`
+lists variable names only. See [environment precedence](#environment-variables)
+to determine which values win.
 
-`env_errors` covers every knob `env_knob_errors` parses
-(`env_knob_parsers` in `src/rebrew/config/env.py`), including the ones no command
-reads until the moment of use, which a mistyped value would otherwise report
-as a spawn failure from inside a compile,
-or (for the knobs whose consumers skip an unusable value) as silently reduced
-output: a `REBREW_PROJECTS_ROOT` that is not a directory audits nothing, and a
-`REBREW_XVFB_DISPLAY` that is not a local `:N` display
-never matches the running server, so a fresh one is spawned instead, and a
-`REBREW_TOOLCHAIN` that names no registered profile would fail the cmake
-bridge from inside a CMake build. The message is the one the code that reads
-the knob raises, so a name listed
-here is unusable for the next command that touches it. A directory knob absent
-from the environment is not an error.
+`env_errors` covers variables checked by `env_knob_errors`
+(`env_knob_parsers` in `src/rebrew/config/env.py`), including settings a command
+would only read when it needs them. For example, an unregistered
+`REBREW_TOOLCHAIN` appears here before it can fail the CMake bridge.
+An absent directory variable does not produce an error.
 
 Other knobs (`REBREW_LLM_MAX_REQUESTS`, `REBREW_LLM_MAX_TOKENS`,
 `REBREW_LLM_TIMEOUT`,

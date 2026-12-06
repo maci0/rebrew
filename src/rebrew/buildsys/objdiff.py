@@ -3,8 +3,8 @@
 objdiff (https://github.com/encounter/objdiff) is the decomp-scene's diffing
 GUI: it shows per-function byte diffs between a *target* object (from the
 original binary) and a *base* object (compiled from current source), with
-instruction-level rendering.  It fully supports x86/x86_64 COFF/ELF objects,
-so rebrew's MSVC/mingw-16.2.0 targets fit natively.
+instruction-level rendering. Rebrew can supply COFF or ELF objects, including
+x86 and x86_64 output from MSVC, MinGW (e.g. ``mingw-16.2.0``) and GCC.
 
 This module provides two entry points:
 
@@ -18,7 +18,7 @@ This module provides two entry points:
   and flags (the same resolution ``rebrew test``/``verify`` use).
 
 Target objects carry no relocations (the reference binary gives raw bytes);
-objdiff diffs them byte-wise, which is exactly the `rebrew match run` model.
+objdiff compares these raw bytes with the compiled base object's bytes.
 """
 
 from __future__ import annotations
@@ -257,9 +257,8 @@ def write_coff_object(
     ``va - min_va``) so symbol offsets mirror the original addresses.
     Relocations are omitted (target objects are raw-byte references).
 
-    *machine* defaults to i386; pass another COFF machine constant when
-    rebrew grows a non-x86 target (e.g. ``0x01C0`` ARM — the multi-arch
-    path is a parameter, not a fork).
+    *machine* defaults to i386. Target synthesis passes the configured
+    architecture's machine constant, for example ``0x01C0`` for ARM.
     """
     body, placed = _pack_placed_functions(functions)
     symbols = [(name, offset) for name, offset, _size in placed]

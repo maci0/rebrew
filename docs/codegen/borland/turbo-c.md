@@ -7,8 +7,8 @@ Turbo C 2.0 (1988) and Turbo C++ 3.1 (1992): classic 16-bit DOS game compilers (
 
 **Probe3 workaround:** the Turbo C 2.0 run used a pre-resolved,
 directive-free source variant after preprocessor errors. The wrapper invokes
-`TCC.EXE` without setting `PATH=C:\BIN`. The later Probe16 investigation
-confirmed that numeric `#if 1` works and that `#if defined(...)` fails.
+`TCC.EXE` without setting `PATH=C:\BIN`. The [Probe16 investigation](#probe16-tc-20-depth-verified) isolated
+the failing directive.
 
 ## Prologue & frame pointer
 
@@ -75,7 +75,7 @@ confirmed that numeric `#if 1` works and that `#if defined(...)` fails.
     ptr cs:[table+bx]` with the table as `dw` entries and separate
     case bodies; TC 3.1 folds the `mov bx` away and packs the cases
     tighter (verified in `sws`: 25 vs 18 instructions).
-  - **32-bit division** (`unsigned`/`long` in 16-bit mode), both call
+  - **32-bit division** (`unsigned long`/`long` in 16-bit mode), both call
     library helpers, but with different argument setup and helper
     names (TC 3.1: `call N_LUDIV@`/`N_LDIV@` with the dividend pushed
     from `[bp+4]`; TC 2.0: `mov dx,1; mov ax,<seg>; push dx` style).
@@ -142,7 +142,7 @@ MSVC-1.5x-specific (see README).
 
 ## Probe15: 16-bit compares + address forms: verified (TC 3.1)
 
-- **setcc compares the second operand in memory + branches**:
+- **Comparisons branch on the second operand in memory**:
   `a < b` = `mov ax,[bp+4]; cmp ax,[bp+6]; jge; mov ax,1` (signed
   `jge`, unsigned `jae`, wide-eq `jne`): the branch form.
 - **wide-literal sums load from memory**: `L"AB"` = `mov si,0; mov
@@ -174,39 +174,33 @@ MSVC-1.5x-specific (see README).
 
 - **Probe22 (TC 3.1)**: compiles with `-IZ:\opt\tc31\INCLUDE`; 26 records folded (objconv path).  See RULES.md E14.
 
-
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C27.
-
+TC 3.1 compiled this and the next five probes. The corpus retains
+their 16-bit records. See RULES.md C27.
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C29.
-
+For the word-operation comparison, see RULES.md C29.
 
 ## Probes 25–28: verification results
 
-- **Probe25 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C30.
-- **Probe26 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md F25.
-- **Probe27 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md C32.
-- **Probe28 (TC 3.1)**: compiled; 16-bit records folded.  See RULES.md D10.
+See RULES.md C30 (Probe25), F25 (Probe26), C32 (Probe27), and D10 (Probe28).
 
 ## Probe29: round-29 markers (TC 2.0/3.1, 16-bit)
 
 - **TC keeps the `idiv`-with-`bx` divisor on the new shapes**
   (`bb 07 00 99 f7 fb`; real division for /7 /12 /1000, mirroring
-  Watcom), `f7 e2`/`f7 ea` unsigned imul for `*5`/`*9` (TC 2.0 `mul`
-  vs 3.1 `imul`; the C16 signedness split again), FP via
+  Watcom), TC 2.0 `mul dx` (`f7 e2`) vs 3.1 `imul dx` (`f7 ea`) for
+  `*5`/`*9` (the C16 signedness split), FP via
   `fld; …; ret` with x87 staging, branchy min/max/ternary, byte ops
   via `8a` loads.  TC 2.0 vs 3.1 differ on `arr_fwd` loop staging and
-  `mul5_` imul sign: consistent with the C16 finding.  See RULES.md.
+  `mul5_` multiply signedness: consistent with the C16 finding.  See RULES.md.
 
 ## Probe30: round-30 markers (TC 2.0/3.1, 16-bit)
 
-- **TC real-idiv for the new divisors** (`bb N 99 f7 fb`), `f7 e2`/
-  `f7 ea` unsigned imul for ×11/×13 (the 2.0-mul vs 3.1-imul
-  signedness split again), byte ops via `8a` loads, branchy
+- **TC real-idiv for the new divisors** (`bb N 99 f7 fb`), TC 2.0 `mul dx` (`f7 e2`) and
+  TC 3.1 `imul dx` (`f7 ea`) for ×11/×13, byte ops via `8a` loads, branchy
   everything.  See RULES.md.
 
 ## Verification

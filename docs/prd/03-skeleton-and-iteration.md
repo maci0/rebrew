@@ -85,13 +85,13 @@ you what to attack next.
 - `--append PATH` appends the definition and its ADDRESS anchor to an existing multi-function
   `.c` file rather than creating a new one.
 - `--decomp [--decompiler auto|r2ghidra|r2dec|ghidra|kuna|m2c|angr]` embeds a
-  decompilation as a starting point; `--decomp-body` writes the decompiled C
+  decompilation as a starting point; `--decomp --decomp-body` writes the decompiled C
   as the function body (a real GA seed) instead of a comment block.
 - `--xrefs --endpoint URL` fetches cross-references from Ghidra and
   injects them as comments.
-- No volatile metadata is inlined into the `.c` file. `skeleton` itself only
-  fills a missing `SIZE` in `rebrew-functions.toml`; `STATUS`/`BLOCKER` come
-  from `rebrew blocker` and `rebrew intake`.
+- `skeleton` records identity and fills missing `SIZE` in the function
+  store. Intake can seed `STUB`. Comparisons record byte verdicts, and
+  `rebrew blocker` records blocker evidence. Keep volatile state out of C.
 
 ### `rebrew test`
 
@@ -111,15 +111,16 @@ you what to attack next.
   2=tooling error (compile failure, unextractable target bytes, VA-map scan
   failure, or a usage error).
 - On a byte match (EXACT/RELOC) the writer clears BLOCKER, except when the
-  source still contains inline asm (`__asm`, `_asm`, or `__emit`): that note
-  is what lint W020 requires on a matched function.
+  source contains inline asm (`__asm`, `_asm`, or `__emit`). W020 accepts a
+  blocker or current original-assembly evidence for the definition and target.
 
 ### `rebrew diff`
 
 - Compiles the source, compares to target, and renders a hex diff with
   marker codes (`==` identical, `~~` relocation diff, `RR` register
   encoding diff with `--register-aware`, `**` structural, `XX` invalid relocation).
-- `--mismatches-only` shows only structural diff (`**`) lines.
+- `--mismatches-only` shows structural (`**`) and invalid-relocation (`XX`)
+  lines.
 - `--register-aware` normalises register encodings.
 - `--format csv` emits CSV.
 - `--fix-blocker` writes the inferred BLOCKER/BLOCKER_DELTA to
@@ -201,8 +202,8 @@ you what to attack next.
    `src/main/sub_10003da0.c` with embedded pseudocode.
 3. User edits the body and saves.
 4. `rebrew test src/main/sub_10003da0.c` reports `NEAR_MATCHING (delta 6)`.
-5. `rebrew diff src/main/sub_10003da0.c --mismatches-only` shows three `**` lines all
-   tagged "register allocation".
+5. `rebrew diff src/main/sub_10003da0.c --register-aware` shows three `RR`
+   lines with register encoding differences.
 6. User flips `/Os` to `/O1` in CFLAGS via `rebrew cfg module set-cflags`, reruns
    `rebrew test`: STATUS promotes to EXACT.
 
@@ -245,8 +246,7 @@ See the current command reference for [`rebrew skeleton`](../CLI.md#rebrew-skele
 - STATUS updates in `rebrew-functions.toml` follow the promotion policy;
   tooling failures remain in the run report and preserve earned results.
   No out-of-band STATUS writes from the source file.
-- `rebrew lint --fix --dry-run` is safe to suggest to humans: never
-  surfaces a destructive change unless `--fix` is given without `--dry-run`.
+- `rebrew lint --fix --dry-run` reports proposed fixes without writing files.
 - `rebrew todo` orders equal-impact, equal-effort actions by VA for
   deterministic ties.
 

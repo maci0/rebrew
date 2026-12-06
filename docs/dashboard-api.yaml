@@ -8,7 +8,9 @@ info:
     `--snapshots`, it reads one exported `coverage-<target>.toml` per target.
     Routes accept GET and HEAD. An unknown path returns 404 `not_found` for
     any method. On a known path an unsupported method returns 405 with
-    `Allow: GET, HEAD`.
+    `Allow: GET, HEAD`. Routed HEAD responses carry the corresponding GET
+    headers without a body. Admission failures return 503 before the server
+    reads the request method.
 
     The server has no authentication. It binds to `127.0.0.1:8000` by
     default and checks the HTTP Host authority before routing. See the
@@ -74,11 +76,11 @@ paths:
       summary: Headers for the dashboard HTML shell.
       responses:
         "200":
-          $ref: "#/components/responses/HtmlOk"
+          $ref: "#/components/responses/AssetHeadOk"
         "304": { $ref: "#/components/responses/NotModified" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /app.js:
@@ -108,11 +110,11 @@ paths:
         - $ref: "#/components/parameters/CacheBuster"
       responses:
         "200":
-          $ref: "#/components/responses/ScriptOk"
+          $ref: "#/components/responses/AssetHeadOk"
         "304": { $ref: "#/components/responses/NotModified" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /favicon.svg:
@@ -121,11 +123,9 @@ paths:
       operationId: getFavicon
       summary: The rebrew mark.
       description: |
-        Served rather than inlined so the shell does not carry 443 B of
-        percent-encoded data URI on the cold flight.  `?v=<content hash>` is
-        served `private, max-age=31536000, immutable`, like `/app.js`; any
-        other value revalidates with `private, no-cache`.  An unrecognised
-        `v` is ignored, like any other unrecognised query parameter.
+        A separate asset keeps the initial HTML smaller. A matching
+        `?v=<content hash>` gets `private, max-age=31536000, immutable`.
+        Otherwise clients revalidate under `private, no-cache`.
       parameters:
         - $ref: "#/components/parameters/CacheBuster"
       responses:
@@ -144,11 +144,11 @@ paths:
         - $ref: "#/components/parameters/CacheBuster"
       responses:
         "200":
-          $ref: "#/components/responses/FaviconOk"
+          $ref: "#/components/responses/TimedHeadOk"
         "304": { $ref: "#/components/responses/NotModified" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/health:
@@ -185,19 +185,10 @@ paths:
       operationId: headHealth
       summary: Headers for the liveness probe.
       responses:
-        "200":
-          description: The coverage source was read.
-          headers:
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Health" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "200": { $ref: "#/components/responses/HealthHeadOk" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/targets:
@@ -233,21 +224,11 @@ paths:
       operationId: headTargets
       summary: Headers for the target list.
       responses:
-        "200":
-          description: The target list.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Targets" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/bootstrap:
@@ -288,21 +269,11 @@ paths:
       operationId: headBootstrap
       summary: Headers for the bootstrap payload.
       responses:
-        "200":
-          description: The target list and the first target's data.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Bootstrap" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/summary:
@@ -342,23 +313,13 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Target"
       responses:
-        "200":
-          description: The target's stats.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Summary" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "400": { $ref: "#/components/responses/MissingTarget" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "400": { $ref: "#/components/responses/HeadRefusal" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/functions:
@@ -408,23 +369,13 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
-        "200":
-          description: One page of function rows.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Functions" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "400": { $ref: "#/components/responses/InvalidRequest" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "400": { $ref: "#/components/responses/HeadRefusal" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/sections:
@@ -464,23 +415,13 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Target"
       responses:
-        "200":
-          description: Every section row.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Sections" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "400": { $ref: "#/components/responses/MissingTarget" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "400": { $ref: "#/components/responses/HeadRefusal" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/globals:
@@ -489,9 +430,9 @@ paths:
       operationId: getGlobals
       summary: Paged global data rows for one target, ordered by address.
       description: |
-        Ordered by address.  `q` matches the global's name and its address
-        exactly; unlike `/api/functions`, a global carries no linkage symbol,
-        so there is no second text column to match.
+        `q` matches a literal substring of the global's name or an exact
+        virtual address. See the shared `q` parameter for normalization and
+        address syntax.
       parameters:
         - $ref: "#/components/parameters/Target"
         - $ref: "#/components/parameters/Module"
@@ -528,23 +469,13 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
-        "200":
-          description: One page of global rows.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Globals" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "400": { $ref: "#/components/responses/MissingTarget" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "400": { $ref: "#/components/responses/HeadRefusal" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
   /api/history:
@@ -553,8 +484,9 @@ paths:
       operationId: getHistory
       summary: Paged status-change history for one target, newest first.
       description: |
-        `old_status` and `new_status` are `""` for a VA's first recorded
-        transition, where the document stores no value.
+        Canonical history starts when an existing status changes. In a
+        portable document, either status field may be absent. Each absent
+        field is served as `""`.
       parameters:
         - $ref: "#/components/parameters/Target"
         - $ref: "#/components/parameters/Limit"
@@ -587,23 +519,13 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Offset"
       responses:
-        "200":
-          description: One page of history rows.
-          headers:
-            ETag: { $ref: "#/components/headers/ETag" }
-            Cache-Control: { $ref: "#/components/headers/CacheControl" }
-            Vary: { $ref: "#/components/headers/Vary" }
-            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
-            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/History" }
+        "200": { $ref: "#/components/responses/TimedHeadOk" }
         "304": { $ref: "#/components/responses/NotModified" }
-        "400": { $ref: "#/components/responses/MissingTarget" }
-        "403": { $ref: "#/components/responses/HostNotAllowed" }
-        "404": { $ref: "#/components/responses/UnknownTarget" }
-        "405": { $ref: "#/components/responses/MethodNotAllowed" }
-        "500": { $ref: "#/components/responses/DatabaseError" }
+        "400": { $ref: "#/components/responses/HeadRefusal" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
         "503": { $ref: "#/components/responses/ServerBusy" }
 
 components:
@@ -688,7 +610,7 @@ components:
       in: query
       required: false
       description: |
-        The script's content hash.  The shell links the scripts at
+        The asset's content hash. The shell links `/app.js` and `/favicon.svg` at
         `?v=<content hash>`, and that exact value is the one served
         `immutable`; any other value revalidates.  A repeated parameter takes
         its first value.
@@ -1124,8 +1046,8 @@ components:
                 prefixItems:
                   - { $ref: "#/components/schemas/Va" }
                   - { type: string, description: Current function name, or "" if the row is gone. }
-                  - { type: string, description: Previous status, or "" for a VA's first transition. }
-                  - { type: string }
+                  - { type: string, description: Previous status, or "" when absent. }
+                  - { type: string, description: New status, or "" when absent. }
                   - type: string
                     description: |
                       UTC instant of the change, as an RFC 3339 timestamp with
@@ -1150,6 +1072,48 @@ components:
       pattern: '^0x[0-9a-f]{8,16}$'
 
   responses:
+    AssetHeadOk:
+      description: Headers for the selected asset.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
+    TimedHeadOk:
+      description: Headers for the selected representation.
+      headers:
+        ETag: { $ref: "#/components/headers/ETag" }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
+    HealthHeadOk:
+      description: Headers for the health probe.
+      headers:
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
+    HeadRefusal:
+      description: Request refused. See the corresponding GET status for the reason.
+      headers:
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
+    HeadMethodNotAllowed:
+      description: Request method refused.
+      headers:
+        Allow:
+          description: Allowed methods are GET and HEAD.
+          schema: { type: string }
+        Cache-Control: { $ref: "#/components/headers/CacheControl" }
+        Vary: { $ref: "#/components/headers/Vary" }
+        X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+
     HtmlOk:
       description: The shell.
       headers:
@@ -1175,6 +1139,7 @@ components:
     FaviconOk:
       description: The mark.
       headers:
+        Server-Timing: { $ref: "#/components/headers/ServerTiming" }
         ETag: { $ref: "#/components/headers/ETag" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         Vary: { $ref: "#/components/headers/Vary" }
@@ -1185,10 +1150,9 @@ components:
 
     MissingTarget:
       description: |
-        `target` is missing or blank (`missing_target`).  `/api/functions`
-        answers this status for a missing `target` as well as for a bad
-        `status`, so branch on `code` rather than on the route.
+        `target` is missing or blank (`missing_target`).
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
@@ -1202,6 +1166,7 @@ components:
         `target` (`missing_target`), so branch on `code`: `invalid_status`
         names the offending value, `missing_target` names the absent one.
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
@@ -1215,6 +1180,7 @@ components:
         server does not serve answers this same status with `not_found`
         whatever the method, since there is no resource to list methods for.
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
@@ -1260,8 +1226,9 @@ components:
         `not_found` whatever the method, since there is no resource to list
         methods for.
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Allow:
-          description: 'The methods this resource serves: `GET, HEAD`.'
+          description: Allowed methods are GET and HEAD.
           schema: { type: string }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
@@ -1277,6 +1244,7 @@ components:
         that cannot branch any finer treats every 500 alike and retries
         later; the `code` is what distinguishes them.
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Cache-Control: { $ref: "#/components/headers/CacheControl" }
         X-Request-Id: { $ref: "#/components/headers/XRequestId" }
       content:
@@ -1293,6 +1261,7 @@ components:
         wait for that.  A client that keeps retrying without waiting gets the
         same answer every time.
       headers:
+        Vary: { $ref: "#/components/headers/Vary" }
         Retry-After:
           description: 'Seconds to wait before reconnecting.'
           schema: { type: string }
@@ -1320,7 +1289,7 @@ components:
         at its `?v=` content-hash URL.
       schema: { type: string }
     Vary:
-      description: '`Accept-Encoding`; the body is served zstd or gzip.'
+      description: '`Accept-Encoding`. The body can be uncompressed, zstd, or gzip.'
       schema: { type: string }
     ServerTiming:
       description: |

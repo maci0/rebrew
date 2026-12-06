@@ -6,7 +6,7 @@ Static library identification, FLIRT signatures/patterns, CRT matching, and vend
 
 | Module | Role |
 |--------|------|
-| `cli.py` | Per-library toolchain and flag overrides in `rebrew-libraries.toml`. |
+| `cli.py` | Base `rebrew library` app, `rebrew-libraries.toml` overrides, and `headers`, `bind-source`, `adopt`, and `review-native`. |
 | `crt_match.py` | CRT source cross-reference matcher. |
 | `flirt.py` | Run FLIRT signature matching against functions in the target binary. |
 | `gen_flirt_pat.py` | Generate FLIRT .pat files from COFF .lib and ELF .a archives. |

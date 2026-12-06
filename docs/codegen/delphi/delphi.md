@@ -8,17 +8,15 @@ Delphi codegen, so doctor reports the family as unmatched for C comparison
 verified**: a Pascal probe (`probe.dpr`: `add`, `div3`, `fmul`, `fadd1`,
 `loopy`, referenced from the program body so the linker retains them)
 compiled with `DCC.EXE` through `rebrew/delphi:1.0-win16` and the NE
-output disassembled.  Findings below are from that object unless marked.
+output disassembled.  Findings are from the linked NE executable unless marked.
 
 **Profiles:** `delphi-1.0`; image `rebrew/delphi:1.0-win16` (DCC
 wrapper, DOSBox).
 
 ## Prologue & frame pointer: the stack-check call
 
-Every function opens `push bp; mov bp,sp` (`55 89 e5`), then emits a
-**stack-check far call**: `mov ax,<frame size>` (`b8 08 00`) + `lcall
-<rtl>` (`9a ff ff 00 00`); the Borland 16-bit stack-probe idiom via the
-RTL (the size is the local frame the check must cover).  Locals then
+Each probe function opens with `push bp; mov bp,sp` (`55 89 e5`),
+then makes the [RTL stack-check call](#stack-probes). Locals then
 allocate with `sub sp,N` (`83 ec 08`).  Args sit at `[bp+4]`/`[bp+6]`
 (Integer is 16-bit in Delphi 1.0): same frame shape as the 16-bit C
 compilers.
@@ -30,7 +28,7 @@ Functions end **`leave` (`c9`) + `ret N` with callee stack cleanup**
 Double).  Verified in every probe function: the near `ret N` callee-
 cleanup is the distinctive Delphi trait (Watcom also cleans in the
 callee, but with `ret N` *near* only for FP args; Delphi does it for
-plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
+plain Integer args too).  RTL functions use `retf` (`cb`) or `retf N` (`ca` plus a 16-bit immediate).
 
 ## Integer division
 
@@ -102,18 +100,17 @@ plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
 ## Stack probes
 
 - The **stack-check far call in the prologue** IS Delphi's stack
-  mechanism: every function opens `mov ax,<frame size>` (`b8 08 00`)
-  + `lcall <rtl>` (`9a ff ff 00 00`); the Borland 16-bit probe via
-  the RTL, sized to the local frame.  Distinct from Watcom's
+  mechanism in all five functions. After setting BP it loads
+  `mov ax,<frame size>` (`b8 08 00` in the example) and calls
+  `lcall <rtl>` (`9a ff ff 00 00`). The size is the local frame the
+  Borland RTL stack probe must cover.  Distinct from Watcom's
   `push N; call __CHK`, MSVC 1.5x's `mov ax,N; call __aNchkstk`
   (near call) and MinGW's `___chkstk_ms`.
 
 ## 100% unique to this version
 
-- **Stack-check far call in the prologue**: `b8 <size>; 9a` (`mov ax,
-  N; lcall`) in EVERY user function: verified in all five probe
-  functions.  Distinct from Watcom's `push N; call __CHK` and MSVC
-  1.5x's `mov ax,N; call __aNchkstk` (near call, no lcall).
+- **Stack-check far call in the prologue**: `b8 <size>; 9a` in all
+  five functions. See the [stack-probe comparison](#stack-probes).
 - **`leave; ret N` callee cleanup for Integer args**: verified
   (`c9 c2 04 00` / `c9 c2 02 00`).  Among the 16-bit compilers here,
   only Delphi cleans Integer-arg stacks in the callee with `ret N`
@@ -139,27 +136,26 @@ plain Integer args too).  RTL functions use far `retf`/`retf N` (`ca`).
 
 ## Probe14: statement idioms: not applicable (Pascal)
 
-- probe14 is a C-statement probe; the Pascal equivalents of its
-  dimensions were covered in probe2/3 (case chains, set membership,
-  for-loop induction) and probe13.dpr (packed records, Char
-  compare).  No new Delphi marker in this dimension: verified
-  negative.
+- Probe14 is a C-statement probe. The separate Pascal probes cover
+  case chains, set membership and for-loop induction (Probe2/3), and
+  packed records and Char comparisons (`probe13.dpr`).
 
 ## Probe15: function boundaries: not applicable (Pascal)
 
 - probe15's C-boundary dimensions (setcc census, wide-char literals,
   stdcall cleanup) have Pascal counterparts covered in probe2/3
   (`case` chains, `LongInt` results in dx:ax, `ret N` cleanup
-  already documented); no new marker; verified negative.
+  already documented).
 
 ## Probe16: 64-bit division + C++: not applicable (Pascal)
 
 - Delphi 1.0 has no 64-bit integer type and no C++ mode; the probe16
-  dimensions have no Pascal counterpart: verified negative.
+  C/C++ cases are inapplicable.
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 verified-negative**: the C-convention triggers (fastcall, varargs) have no Delphi 1.0 Pascal counterpart; no new marker; corpus pointer.
+- Probe17 tests C fastcall and varargs. These cases are inapplicable
+  to Delphi 1.0 Pascal.
 
 ## Probes 22–28: applicability
 

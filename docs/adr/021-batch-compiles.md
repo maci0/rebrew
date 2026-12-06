@@ -16,18 +16,23 @@ hundreds.
 
 Amended 2026-10-11: nested sources use the single-file path.
 
-- `precompile_batch(cfg, entries, ...)` / `compile_batch_objs(...)`:
+Since 2026-11-01, batches preserve include-search flags and their order when grouping
+sources. Sources with different search paths compile in separate groups.
+The `unshare` backend uses individual compiles. The include-union rule
+below records the original design.
+
+- At acceptance, `precompile_batch(cfg, entries, ...)` / `compile_batch_objs(...)`:
   group by (toolchain image, cflags), one `docker run` per group with N
   source files, default-named outputs collected per file. Grouping ignores
   `/I`; each group compiles with the union of its members' include dirs.
 - Only `posix`/`msvc` arg styles batch. dos/borland/watcom profiles, the
   recompile backend, context-merged units, and groups of one compile
   individually.
-  Nested sources also compile individually: the single-file path passes a
+- Nested sources also compile individually. The single-file path passes a
   basename, while batch staging passed a tree-relative name. VC6 can change
   register allocation with that filename alone, even when preprocessed tokens
   are identical; `__FILE__` changes too. Their objects must not share a cache key.
-  GCC: `gcc -O2 -c a.c b.c ...` in one workdir (objects land in the
+- GCC: `gcc -O2 -c a.c b.c ...` in one workdir (objects land in the
   workdir root); MSVC: `cl /c a.c b.c ...` (same). Per-file `/Fo`/`-o` is
   dropped: outputs are renamed from defaults after the run.
 - Cache hits are filtered BEFORE grouping (their files never enter a
@@ -45,9 +50,9 @@ Amended 2026-10-11: nested sources use the single-file path.
 
 ## Consequences
 
-- `rebrew verify` wall time becomes ~compiles/groups + cache hits instead
-  of ~compiles. Mixed-cflags projects degrade gracefully (one invocation
-  per distinct flag set; usually 1-3).
+- Batching reduced container startups in the measured example above.
+  Mixed-CFLAGS projects still need one invocation per eligible flag group
+  (the original estimate was usually 1-3 groups).
 - `rebrew test --all` is batched too: it routes through
   `test.emit_test_batch` → `verify.run_batch` → `run_verification`, so the
   speedup covers both commands.  The `compile_to_obj` loop that was described

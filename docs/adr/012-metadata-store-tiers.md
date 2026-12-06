@@ -51,10 +51,7 @@ what has changed since:
   `rebrew-project.toml`, and the managed metadata stores. At acceptance
   those stores were `rebrew-functions.toml`, `rebrew-data.toml` and
   `rebrew-libraries.toml`, and the `.c` files carried identity as inline
-  marker lines. Identity and state have since moved entirely into the
-  metadata stores ([ADR-030](030-address-only-source.md)); a `.c` now
-  carries optional `/* ADDRESS: MODULE 0xVA */` anchors only, and readers
-  reject inline state (lint E024) with no migration of it.
+  marker lines. The current source-binding rule appears below.
 - **Derived, VCS-intended** is generated from the binary and committed so
   a rebuild never needs `original/` around: the discovery inventory
   (`function_structure.json`, replacing the removed `functions.txt` /
@@ -72,8 +69,9 @@ what has changed since:
   compile caches, GA run checkpoints (`out_dir/checkpoints`,
   `out_dir/best.c`) and the in-memory mtime caches. There is no per-run
   GA build cache; same-run compiles memoize in memory and cross-run
-  persistence is the shared compile cache's job. Except
-  `.rebrew/ga_runs.jsonl`, the live GA history and win fingerprints
+  persistence is the shared compile cache's job.
+- **Durable GA history** lives in `.rebrew/ga_runs.jsonl`, outside the
+  delete-safe cache tier. It contains run records and win fingerprints
   (`matcher/solutions.py`; `load_solutions` derives winners from the
   log). The `.rebrew/solutions.json` store is gone.
 
@@ -88,7 +86,8 @@ Single-source rules enforced by code where cheap:
   `parse_library_metadata` keeps its own flat-table validation, but it
   reads through the same `MetadataStore` and `rebrew library set` / `rebrew library remove`
   write under `metadata_write_lock`. [ADR-034](034-metadata-storage-backends.md)
-  puts the TOML, SQLite and PostgreSQL backends behind that one store.
+  introduced the shared TOML and SQLite store interface. PostgreSQL landed
+  with [ADR-035](035-metadata-replication.md).
 - Writes to canonical stores go through the gated APIs only. STATUS goes
   strictly through `update_source_status` / `update_statuses_batch` (one
   promotion gate). `rebrew verify` and `rebrew intake` collect a run and
@@ -101,10 +100,9 @@ Single-source rules enforced by code where cheap:
   `/* ADDRESS: MODULE 0xVA */` anchor binds exactly the next C definition
   or variable declaration ([ADR-030](030-address-only-source.md)); STATUS,
   SIZE, CFLAGS, TOOLCHAIN, reconstruction kind, STRUCT/CALLERS, and
-  support purposes all live in the metadata stores. There is no inline
-  block parser, no W019 migration, and no reader for an older store
-  format. (At acceptance this rule was narrower: only the volatile keys
-  had moved, and `SIZE`/`CFLAGS`/`TOOLCHAIN` were still co-read inline.)
+  support purposes all live in the metadata stores. At acceptance only
+  the volatile keys had moved, and `SIZE`/`CFLAGS`/`TOOLCHAIN` were still
+  co-read inline.
 
 ## Consequences
 
@@ -117,10 +115,7 @@ Single-source rules enforced by code where cheap:
   parsers could disagree on edge-case files.
 - Deleted ~250 lines of dead/duplicate parsing; verify parses the
   function list once instead of twice.
-- BinSync-created stubs no longer emit inline metadata. (The W019 lint
-  that flagged it was removed with the marker parser; inline state is now
-  rejected outright as E024, per [ADR-030](030-address-only-source.md).)
-  Their state lives in metadata, not in the `.c`.
+- BinSync-created stubs record their state in metadata.
 
 **Negative**
 
@@ -130,8 +125,8 @@ Single-source rules enforced by code where cheap:
   them back out of a `.c`. Readers reject an inline state block and an older
   store format outright ([ADR-030](030-address-only-source.md)); there is no
   `lint --fix` migration of inline keys. At acceptance, `lint --fix` / W019
-  migrated any already present into `rebrew-functions.toml`; that migration
-  is gone, and a file still carrying them fails lint E024.
+  moved existing inline keys into `rebrew-functions.toml`. A file still
+  carrying them now fails lint E024.
 - The docs and ADR must be kept current when the store map changes (the
   ADR convention already requires this); [METADATA.md](../METADATA.md) is
   the living store map.
@@ -150,13 +145,12 @@ Single-source rules enforced by code where cheap:
   metadata) so `rebrew status`/`todo` serve without recompiling and
   demotions aren't masked; its overlay precedence is documented.
 
-*(Amended: the `coverage.db` tier named above is gone.  Tier 3's coverage entry
-is one clear-text document per target, `coverage-<target>.toml`, written
-wholesale by `rebrew coverage export --output <dir>` for offline use (normal
-dashboards read live metadata per [ADR-031](031-live-coverage-views.md)): no schema
-migration, no `--force` unlink, and no derived cache table between the catalog
-and a reader.  The document still stamps `version`; a previous document carrying
-any other value contributes nothing, so the stamp bounds what an older document
-may contribute rather than gating the rebuild.  The accepted trade-off above, that
-`coverage.db` was kept for its query consumer, is superseded for that reason, and
-[COVERAGE_DOCUMENT.md](../COVERAGE_DOCUMENT.md) is the living format.)*
+The intermediate coverage writer ignored previous documents with another
+`version`. [ADR-031](031-live-coverage-views.md) superseded the
+`coverage.db` trade-off with live views and optional portable exports.
+`rebrew coverage export --output <dir>` replaces complete
+`coverage-<target>.toml` files for offline use. It refuses to replace a
+malformed or foreign-version document, or one with unimported history.
+The command has no `--force` unlink or schema migration. See
+[the coverage document reference](../COVERAGE_DOCUMENT.md) for
+`rebrew coverage import-history` and the overwrite rules.

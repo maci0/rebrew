@@ -1,8 +1,7 @@
 """layout_meta.py — text-only layout metadata for byte-identical post-linking.
 
 Store the header, import, data and relocation facts that
-``rebrew build postlink`` uses to normalize a linked image. The text-only
-package supersedes the binary archive ``layout/<target>.zip``.
+``rebrew build postlink`` uses to normalize a linked image.
 
 ``layout/<target>/rebrew-layout.toml``
     Structured metadata (TOML): image base, sections (VA/virtual size/raw
@@ -249,15 +248,13 @@ def read_layout_geometry(root: Path, target: str) -> tuple[int, int, int]:
 
 
 def read_layout_header(root: Path, target: str, bin_path: Path) -> dict[str, Any] | None:
-    """Header facts from ``layout/<target>/rebrew-layout.toml`` — no LIEF.
+    """Read header facts from ``layout/<target>/rebrew-layout.toml``.
 
-    Returns ``{"image_base", "text_va", "text_size", "text_raw_offset",
-    "sections": [(name, va, vs, raw, ptr), ...]}`` with every section
-    ``va`` as an absolute VA, or ``None`` when the package is missing,
-    malformed, or **stale** (older than *bin_path*) — callers then fall
-    back to LIEF on the binary.  Reading the committed layout package
-    instead of parsing the binary removes LIEF's ~0.11 s import from
-    status/lint startup.
+    Return ``{"image_base", "text_va", "text_size", "text_raw_offset",
+    "sections": [(name, va, vs, raw, ptr), ...]}`` with absolute section VAs.
+    Return ``None`` for an unreadable binary, unreadable or malformed metadata,
+    or metadata older than the binary's ``last_change_ns``. Callers can then
+    fall back to reading the binary.
     """
     import tomllib
 

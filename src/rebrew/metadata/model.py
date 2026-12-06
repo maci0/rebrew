@@ -1,23 +1,22 @@
-"""metadata/model.py — typed facade over ``rebrew-functions.toml`` entries.
+"""Typed facade over ``rebrew-functions.toml`` entries.
 
-The raw metadata layer (:mod:`rebrew.metadata.functions`) stores entries as plain
-``dict[str, Any]`` keyed by ``(module, va)``.  Field routing bugs live in the
-gaps: callers guessing whether a key belongs in metadata or the ``.c`` file,
-writing STATUS through the wrong writer, or storing the wrong value type.
+:mod:`rebrew.metadata.functions` stores ``dict[str, Any]`` rows keyed by
+``(module, va)``. The facade exposes:
 
-This module provides a typed, validated view of one entry:
-
-* :class:`MetadataEntry.load` — read + coerce an entry into typed fields.
+* :meth:`MetadataEntry.load` reads and coerces an entry into typed fields.
 * :meth:`MetadataEntry.apply` — validate every field, route STATUS through
   the promotion gate (:func:`rebrew.metadata.functions.update_statuses_batch`) and
   write the rest in a single read-modify-write.
 * :meth:`MetadataEntry.remove` — typed removal with the STATUS guard.
 * :meth:`MetadataEntry.problems` — human-readable validation problems.
 
-Routing is enforced by construction: only keys in
-``rebrew.metadata.functions.METADATA_FIELDS`` can be written (``file``/``legacy``/
-``unknown`` keys raise :class:`MetadataValidationError`), STATUS only via the
-promotion gate, and ``size``/``blocker_delta`` are coerced to ``int``.
+The facade accepts fields in ``rebrew.metadata.functions.METADATA_FIELDS``.
+Write ``file``, ``symbol``, ``name`` and ``kind`` through
+:func:`rebrew.metadata.functions.record_function_identity` or
+:func:`rebrew.metadata.functions.record_function_rows`.
+Unsupported keys raise :class:`MetadataValidationError`. The facade routes
+STATUS through the promotion gate and coerces ``size`` and ``blocker_delta``
+to ``int``.
 """
 
 from __future__ import annotations
@@ -182,14 +181,11 @@ class MetadataEntry:
     ) -> None:
         """Validate + write *fields* for this entry.
 
-        * STATUS routes through the promotion gate
-          (:func:`rebrew.metadata.functions.update_statuses_batch`) — *force* (default
-          False) decides whether parked SKIP may be overwritten, exactly
-          like the raw writer.  Pass ``force=True`` only for explicit
-          user-intent writes.  Blockers are cleared only for byte-identical
-          statuses (EXACT/RELOC), matching ``rebrew test`` / ``rebrew verify``
-          for those verdicts; PROVEN, NEAR_MATCHING, STUB and error verdicts
-          keep them.
+        * STATUS goes through :func:`rebrew.metadata.functions.update_statuses_batch`.
+          ``force=True`` bypasses the promotion policy, including parked SKIP
+          and protected STUB transitions. The facade requests blocker cleanup
+          for EXACT and RELOC. ``rebrew test`` and ``rebrew verify`` additionally
+          check source readability and inline assembly before requesting it.
         * Every other key must be a metadata-owned field; ``size`` /
           ``blocker_delta`` are coerced to ``int``.  The non-STATUS fields go
           out with STATUS in one atomic read-modify-write, so readers cannot
@@ -202,8 +198,8 @@ class MetadataEntry:
         unknown = [k for k in fields if k.upper() not in METADATA_FIELDS]
         if unknown:
             raise MetadataValidationError(
-                f"not metadata-owned fields: {unknown} — file-only keys "
-                "belong in the .c annotation, not rebrew-functions.toml"
+                f"not metadata-owned fields: {unknown}. "
+                "Write identity fields through the function identity writers."
             )
         # Normalize key case (callers may pass "SIZE" or "size") and coerce.
         try:
@@ -247,7 +243,7 @@ class MetadataEntry:
         """Remove one metadata-owned *key*; returns True if anything changed."""
         if key.upper() not in METADATA_FIELDS:
             raise MetadataValidationError(
-                f"not a metadata-owned field: {key!r} — use the file-only "
-                "removal path for .c annotation keys"
+                f"not a metadata-owned field: {key!r}. "
+                "Manage identity fields through the function identity writers."
             )
         return remove_field(directory, self.va, key.lower(), module=self.module)

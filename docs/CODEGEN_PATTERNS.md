@@ -20,7 +20,6 @@ within the selected language mode; the rules below preserve C89 compatibility.
 **Variable declarations:**
 - Declare ALL variables at the top of each block, before any statements
 - No `for(int i=0; ...)`: declare `int i;` separately above the loop
-- No mixed declarations and code anywhere in the function body
 
 **Comments:**
 - Prefer `/* */` for C89 portability. MSVC6 also accepts `//` comments with its
@@ -76,7 +75,7 @@ disassembly with `rebrew binary asm show` or `rebrew diff` to determine which ap
 | Pattern | Effect | Solution |
 |---------|--------|----------|
 | Variable declaration order | Changes register allocation | Match Ghidra's variable order |
-| `for` vs `do-while` loops | Different loop peeling behavior | Try both |
+| `for` vs `do-while` loops | The loop form can change where the condition is tested. Probe18’s plain `do-while` has no entry test and did not peel | Match the target’s control flow. See [codegen/RULES.md](codegen/RULES.md) F7 for the context-dependent Guild case |
 | `char` vs `int` return type | `char` uses `mov al,N` (2B), `int` uses `mov eax,N` (5B) | Match target's return instruction size |
 | Store ordering | Controls parameter load scheduling | Match Ghidra's assignment order |
 | FPU operand order | `fld [a]; fmul [b]` vs `fld [b]; fmul [a]`, both mathematically equal but produce different bytes | Try swapping the source operands and compare the x87 sequence under the target flags |
@@ -89,7 +88,7 @@ disassembly with `rebrew binary asm show` or `rebrew diff` to determine which ap
 | Byte param zero-extend | `mov dl,[reg+off]` vs `xor edx,edx; mov dl,[reg+off]`: compiler decides based on register liveness | Liveness-dependent: try the measured C shapes first ([codegen/RULES.md](codegen/RULES.md) C23 and E21, the `mut_preinit_byte_load` and `mut_call_prototype_view` mutations); an unresolved gap is a limit of the shapes tried on that function |
 | `if/else` nesting order | First checked condition becomes the fallthrough path; reversing nesting changes branch targets | Match the original nesting order exactly: `if (ptr != NULL)` first, not `if (ptr == NULL) { } else` |
 | `unsigned char *` vs `char *` | Signedness affects sign or zero extension. Register liveness affects the instruction sequence | Compare the target sequence and see C23 in the [codegen rules](codegen/RULES.md) |
-| Short vs far branch encoding | Small target offsets (≤127B) use `jne rel8` (2B); larger use `je rel32` (6B): 4B diff per branch | Opposite condition with far jump is 4B larger; reorder blocks to minimize branch distance |
+| Short vs near conditional branch | `jne rel8` (2B) reaches −128 to +127 bytes from the instruction end. `jne rel32` (6B) reaches farther with the same condition | Reorder blocks to reduce branch distance |
 | `if (x == -1) return -1;` idiom | MSVC 2.0/4.1 use the `inc/sbb` family. The MSVC6 `probe28` corpus emits identical bytes for this form and `(x != -1) - 1`: 12B with `/O1`, 14B with `/O2` | Neither spelling is inherently shorter; compare the actual function and surrounding context. See [codegen/RULES.md](codegen/RULES.md) F25 |
 | `memcpy()` inlining | `memcpy()` inlines to `rep movsd/movsw/movsb`; explicit loops do NOT | Use `memcpy()` when target has `rep movs`; never hand-roll byte loops |
 | `goto` for shared error tail | `goto label;` at end of if-block controls block ordering in output | Use `goto` to merge duplicate return paths and match block layout |
@@ -120,8 +119,8 @@ Common knobs: `/O1` vs `/O2` (size vs speed), `/Gd` (cdecl), `/Oy` vs `/Oy-`
 ## SEH (Structured Exception Handling) Helpers
 
 SEH helper functions in MSVCRT are **not matchable from pure C89 source**. These
-functions manipulate the exception handling frame directly in ways that cannot be
-expressed in C.
+functions manipulate the exception handling frame directly in ways outside
+standard C89. MSVC SEH extensions can generate their own frame setup.
 
 **Identified SEH helpers (example from a typical target binary):**
 
@@ -162,15 +161,17 @@ and [parked functions](MATCH_TYPES.md#skip).
 
 These are clues to check against the runtime code and calling convention.
 
-> `rebrew todo` auto-detects functions starting with `mov eax, fs:[0]`
-> (`64 A1 00 00 00 00`) and drops them from `rebrew todo` (`detect_unmatchable` in `naming.py`).
+> The todo start-work collectors use `detect_unmatchable` in `naming.py` to
+> skip functions starting with `mov eax, fs:[0]` (`64 A1 00 00 00 00`).
+> Treat this as a heuristic. The VC 2.0 and 4.1 Probe7 `_seh1` rows show
+> the same prefix in C compiled with MSVC SEH extensions.
 
 ---
 
 ## Non-Matchable Functions
 
-> `rebrew todo` auto-detects and excludes unmatchable patterns. Use
-> `rebrew todo --category start-function` to see only new functions still worth starting.
+> Use `rebrew todo --category start-function` to list new function candidates
+> after the collector applies its heuristics.
 
 - **IAT thunks**: 6-byte `jmp [addr]` stubs, not C code
 - **ASM builtins**: `memset`, `strcmp`, `strstr`, `strchr`, `strlen`, `strncpy`,

@@ -25,11 +25,12 @@ channel. Acknowledgement and fix timing depend on maintainer availability.
 ## Security model (summary)
 
 Rebrew runs locally and processes project code, native binaries, and compiler
-and decompiler inputs. It has three HTTP listeners. `rebrew ops serve` gates
-operations, health, and metrics with a bearer token. The experimental jobs
-service requires a bearer token for jobs and binds only to loopback. Its
-liveness routes are public within that boundary. The coverage dashboard
-defaults to loopback and serves coverage to any client that can reach it.
+and decompiler inputs. Its Python CLI provides two HTTP listeners.
+`rebrew ops serve` gates operations, health, and metrics with a bearer token.
+The coverage dashboard defaults to loopback and serves coverage to reachable
+clients that pass the Host check. The separate experimental `rebrew-jobs`
+service binds only to loopback. Its job routes require a bearer token and
+its liveness routes are public within that boundary.
 See the [threat model](docs/THREAT_MODEL.md#1-attack-surface-inventory)
 for listeners, trusted inputs, and mitigations.
 
@@ -64,63 +65,52 @@ Operators control these trust boundaries.
   processes. It does not verify access by opening an X connection, so treat
   an adopted display as unauthenticated on a multi-user host.
 
-CI is a boundary of its own: `pull_request` (never `pull_request_target`),
-workflow `permissions: contents: read`, `persist-credentials: false`,
-and every third-party Action pinned by commit SHA. The one exception is the
-`package` job in `ci.yml`, which carries per-job `attestations: write` and
-`id-token: write` grants so its `actions/attest-build-provenance` step
-records SLSA build provenance for the wheel, sdist and SBOM in Sigstore's
-transparency log (`.github/workflows/ci.yml` `package:` job,
-`tests/test_ci_pins.py` `test_package_job_attests_build_provenance`). Every
-other job in both workflows stays on `contents: read` with no write grant. `secrets.GITHUB_TOKEN` is
-never workflow-level `env`: in `ci.yml` it reaches only the resembl clone
-step through the composite action's `github-token` input, and in
-`.github/workflows/toolchain-sync.yml` it reaches the resembl clone step and
-the nightly `check-updates` run. That workflow runs nightly and reports
-toolchain pin drift without applying it. There is no publish step in this
-repository: release files are attached to a GitHub release by hand from a
-`dist/` the package job verified, so a release is not attributable to a
-workflow run, and there is no package-index upload. CI signing is limited to the SLSA
-build-provenance attestation for the `package` job's wheel, sdist and SBOM
-(`dist/rebrew.cdx.json`) subjects: it records what the package job built, under the workflow's
-Sigstore identity, and is not a signature over the manually attached release
-files.
+The CI workflows run fork PR checks on `pull_request`, set
+`permissions: contents: read`, use `persist-credentials: false`, and pin
+third-party Actions by commit SHA. In `ci.yml`, `secrets.GITHUB_TOKEN`
+reaches only the Resembl clone steps through the composite action's
+`github-token` input. In `toolchain-sync.yml`, it also reaches the nightly
+`check-updates` step, which reports pin drift without applying changes.
 
-The packaged compile-cache backends refuse pickle deserialize
-(`NoPickleDisk` in `src/rebrew/compiler/cache.py`); that does not attest
-plugin cache backends or remove the open upstream diskcache advisory.
+The `package` job alone adds `attestations: write` and `id-token: write`.
+Its `actions/attest-build-provenance` steps record SLSA build provenance
+for the wheel, sdist, and `dist/rebrew.cdx.json` under the workflow's
+Sigstore identity. A maintainer attaches the verified files to a GitHub
+release by hand. The attestation identifies what CI built. Distribution
+uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release).
 
 ## Claims this policy does **not** make
 
-- No claim of authentication or authorization on `rebrew coverage serve` (default
-  bind is loopback; binding to non-loopback addresses exposes a read-only
-  HTTP API without credentials). The only gate on those routes is the Host
-  allow-list; there is no rate limit, and the 64-connection cap
-  (`_MAX_ACTIVE_CONNECTIONS` in `src/rebrew/coverage/dashboard.py`) is an availability
-  bound an allow-listed client can fill. `GET /api/health` reports the
-  configured target count to any client that clears it, and the absolute
-  coverage-directory path only when the bind is `127.0.0.1` / `localhost` /
-  `::1`; a non-loopback `--host` drops that field (`expose_paths` in
-  `src/rebrew/coverage/dashboard.py`). The flag is decided by the `--host` string, not
-  by the address the socket bound, so a `localhost` that resolves off-box
-  would still serve the path.
-- No claim that docker toolchain or cmake-bridge execution is a hardened
-  sandbox against a hostile project tree or malicious image. Local container
-  runs share `docker_hardening_args()` in
-  `src/rebrew/compiler/toolchain.py`: `--network=none` (no egress),
-  `--cap-drop=ALL`, `--security-opt=no-new-privileges`,
-  `--pids-limit=256`, `--memory=2g`, `--cpus=2`, plus `--pull=never`
-  where the call site passes `pull=True` (the cmake bridge passes
-  `pull=False`). `--read-only` is deliberately absent: toolchain images
-  write a wineprefix under `/opt/wineprefix` and `$HOME` on every
-  compile. None of that implies escape resistance. The compile path
-  passes no `--user`, so the compiler runs as the image's default user;
-  it mounts the project root read-only but can read all of it. The cmake
-  bridge mounts the project root and wineprefix read-write.
+- `rebrew coverage serve` defaults to loopback. The read-only HTTP routes
+  accept any client that reaches them and passes the Host allow-list.
+  The 64-connection cap applies before the server reads `Host`. The
+  dashboard has no rate limit. `GET /api/health` counts readable targets
+  and reports `degraded` with `failures` when some live targets fail.
+  The response includes the absolute `coverage_source` path for the
+  literal `--host` values `127.0.0.1`, `localhost` and `::1`. This is a
+  string check in `expose_paths`, so `localhost` still exposes the path
+  if it resolves off-box.
+- Treat local container toolchain images and CMake project inputs as
+  trusted. `docker_hardening_args()` sets `--network=none`,
+  `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=256`,
+  `--memory=2g` and `--cpus=2`. Compile and CMake bridge runs add
+  `--pull=never`. Stock-library and layout-grep callers pass `pull=False`.
+  The containerd shims always add `--pull=never`.
+  A profile that requests KVM passes `--device /dev/kvm` when available.
+  Experimental `edera` and `sbx` select their shim with `--runtime`
+  and use `offline-vm-seccomp.json`. `sbx` also sets `--snapshotter=erofs`.
+  Other container backends can select a registered `REBREW_OCI_RUNTIME`.
+  The helper leaves `--read-only` unset so Wine can write under
+  `/opt/wineprefix` and `$HOME`. Ordinary compiles omit `--user`, run
+  as the image's default user, and can read the full project
+  root through a read-only mount. The CMake bridge mounts the project
+  root and Wine prefix read-write. See [container controls](docs/THREAT_MODEL.md#5-mitigations-mapping).
 - No claim that "docker-only" covers toolchains registered by an entry point
   or a `REBREW_TOOLCHAIN_OVERLAY_DIR` TOML file: a spec without `image` runs
-  its `binary` on the host with the full process environment
-  (`run_toolchain` in `src/rebrew/compiler/toolchain.py`).
+  its `binary` on the host, passing only `PATH`, `HOME`, `TMPDIR`,
+  `TEMP`, and `TMP` from the environment. A configured build epoch adds
+  `SOURCE_DATE_EPOCH` and `TZ=UTC0` (`native_compiler_env` in
+  `src/rebrew/compiler/toolchain.py`).
 - No claim that optional wibo / toolchain-media downloads are attested beyond
   the in-code host allow-list and hash checks described in
   [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Wibo asset bytes are
@@ -135,12 +125,10 @@ plugin cache backends or remove the open upstream diskcache advisory.
   `pyproject.toml` comments and the changelog. In particular, diskcache's
   open pickle advisory is mitigated for packaged backends by `NoPickleDisk`,
   not by claiming the upstream advisory is fixed.
-- No claim that library helpers which invoke host DOSBox
-  (`rebrew.compiler.msvc16` / `tc16` via `rebrew.compiler.dosbox`) are covered by
-  the docker-only compile guarantee on the shipped CLI compile path.
-  There is no `pdb_cvdump` module and no `REBREW_CVDUMP` setting. PDB reads
-  on the shipped path run host `llvm-pdbutil`
-  (`rebrew.binary.pdb_info` / `rebrew.toolchain_detect`), not wine `cvdump.exe`.
+- The host DOSBox library helpers (`rebrew.compiler.msvc16`, `tc16`
+  and `delphi16` via `rebrew.compiler.dosbox`) sit outside the
+  image-backed CLI compile path. PDB reads on the shipped path use host
+  `llvm-pdbutil` (`rebrew.binary.pdb_info` / `rebrew.toolchain_detect`).
 - No claim that every shipped CLI command stays inside a container.
   `rebrew build calibrate-bss` executes the link command read from the project's
   `build/CMakeFiles/*/link.txt` and its `--compile-cmd` on the host,
@@ -171,61 +159,28 @@ plugin cache backends or remove the open upstream diskcache advisory.
   and `_unshare_run`). The bound is the project root, not a narrower build
   directory, so a regular file already inside the tree can still be read
   and rewritten into that staging directory.
-- No claim that a cloned project's metadata can make rebrew read or
-  write outside the project, and no claim that one validator covers every
-  join of the `file` field. Two checks exist, and neither runs everywhere.
-  `validate_identity_file` (`src/rebrew/metadata/source_schema.py`) rejects
-  a value starting with `/`, carries a drive letter, or contains a `..`
-  part. It runs when a row is written and when either compiled-source
-  binder reads one (`function_providers.py` `bind_compiled_source`,
-  `_bind_compiled_row`), not on every read of a hand-edited store;
-  `rebrew lint` W034 reports the rows it would refuse. `contained_path`
-  (`src/rebrew/source/discovery.py`) resolves a value under `source_roots` (`reversed_dir`, then `shared_dir`,
-  with the project `root` as the outer bound, since a shared-tree source is
-  recorded `../`-prefixed relative to `reversed_dir`) and refuses an empty
-  value, one `Path.is_absolute()` accepts, or one that resolves outside
-  every root. `rebrew verify` (`verify/cli.py` `verify_entry`, where a refused
-  entry is recorded `MISSING_FILE`), that module's cache-validity read and
-  deferred STATUS pass, the batch compile (`compiler/compile.py`
-  `precompile_batch`), the `rebrew build objdiff-driver` command
-  (`buildsys/objdiff.py`), `rebrew match partitions`, every read and write in
-  `rebrew source import-related` (`cross_import/importer.py`), and `source/rename.py`
-  `_row_source` all resolve through it. `rebrew test` does not join `file`.
-  The compiled-source fast path (`_bind_compiled_row`) does not resolve
-  the joined path or make the `is_relative_to(root)` check that
-  `bind_compiled_source` makes: after `validate_identity_file`, it trusts a
-  base lexically inside the project and falls back to
-  `bind_compiled_source` when the source or a parent directory is a
-  symlink. `contained_path`'s absolute test does not see an `X:` drive
-  spelling on POSIX, and `join_under` (`src/rebrew/utils.py`) returns one
-  unchanged on every host; `validate_identity_file` refuses that spelling
-  before either binder joins it. `source/rename_ops.py` `_Project` joins
-  `reversed_dir / filepath` with no check of its own; that `filepath` comes
-  from `bind_compiled_source`, already bounded by the project root. The
-  verify cache's patch refresh (`verify/cache.py`
-  `patch_verify_cache_entries`) resolves a cache entry's `filepath` and
-  skips the hash refresh when it lands outside `reversed_dir`.
-  BinSync overlay uses `contained_path` for source reads and
-  signature/comment targets; prototype imports update the actual C signature
-  through the AST and the importer's source-tree check. A corrupt BinSync
-  state file is never silently treated as missing or empty: `load_artifact`
-  / `load_many` in `binsync/serial.py` raise `ValueError` on
-  unreadable/unparseable input (a missing file still returns `None` / `[]`),
-  so export/import/pull fail closed instead of proceeding with empty state.
-  What this does **not** claim: the shared validator's outer bound is the
-  project `root`, so project-internal paths such as `.git/hooks/`,
-  `rebrew-project.toml`, or `.rebrew/` can pass that validator. It says
-  nothing about a project running host commands, which
-  [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) §5 covers separately.
-- No claim that `REBREW_CONTAINER_RUNTIME` is restricted to a container
-  runtime rebrew trusts. `container_runtime` (`src/rebrew/utils.py`) rejects
-  characters outside `^[a-zA-Z0-9_\-\./]+$`, any name outside
-  `docker` / `podman` / `nerdctl` when the value carries no path separator,
-  and any relative path (a value containing `/` must start with `/`, so
-  `./evil` resolving against the project cwd is refused). That is a typo
-  guard: an absolute path is spawned as the binary, so
-  `REBREW_CONTAINER_RUNTIME=/tmp/evil` remains a full redirection of every
-  container run.
+- Metadata `file` checks depend on the consumer. `validate_identity_file`
+  rejects absolute paths, drive spellings, and `..` components on write
+  and in both compiled-source binders. `rebrew lint` W034 reports those
+  invalid spellings. `contained_path` resolves selected sources under
+  `source_roots`, using the project root as the outer boundary. That
+  allows project-internal paths and shared source paths recorded relative
+  to `reversed_dir`. Verify-cache refresh separately checks the resolved
+  path against `reversed_dir`. See the [metadata path inventory](docs/THREAT_MODEL.md#project-tree--host-process)
+  for the checked consumers and the limits of each check.
+- BinSync overlay checks source, signature, and comment targets. Prototype
+  imports update the signature through the AST and apply the importer's
+  source-tree check. `load_artifact` and `load_many` in `binsync/serial.py`
+  raise `ValueError` for unreadable or unparseable state. A missing file
+  returns `None` or `[]`.
+- `container_backend` in `src/rebrew/utils.py` validates
+  `REBREW_CONTAINER_RUNTIME` with `_CONTAINER_RUNTIME_RE`
+  (`^[a-zA-Z0-9_\-\./\\:]+$`). Accepted bare names are `docker`, `podman`,
+  `nerdctl`, `edera` and `sbx`. `container_runtime` maps the last two
+  to `nerdctl`. Executable paths must be absolute, using POSIX or Windows
+  syntax. The path identifies the program to spawn, so select it from a
+  trusted location. The separate `REBREW_OCI_RUNTIME` setting names a
+  runtime registered with the frontend.
 - No claim that the project tree cannot redirect outbound traffic. A
   project's `[compiler] recompile_url` applies unless `REBREW_RECOMPILE_URL`
   is set, and its `[llm] endpoint` overrides `REBREW_LLM_ENDPOINT`, so a
@@ -277,55 +232,43 @@ plugin cache backends or remove the open upstream diskcache advisory.
   The wibo asset and metadata fetches, the toolchain media download, and the
   `GH_TOKEN`-bearing GitHub commit lookup pass `trust_env=False`, so their
   httpx calls ignore `HTTPS_PROXY`, `SSL_CERT_FILE`, and
-  `REQUESTS_CA_BUNDLE`. The recompile, decomp.me, MCP and LLM clients also pass
-  `trust_env=False` on their own clients (`compiler/compile.py`
-  `_shared_recompile_client`,
-  `compiler/recompile_client.py`, `decompiler.py`, `skeleton.py`,
-  `ghidra/client.py`, `ghidra/cli.py`, `ghidra/commands.py`), so ambient `*_proxy` is ignored there too; ops
-  `download_file` follows the worker's IP-pinning policy below. The OTLP span exporter
-  (`src/rebrew/telemetry.py`) is not an httpx client: its `urllib.request`
-  POST goes through an opener built with `ProxyHandler({})`, so ambient
-  `*_proxy` variables cannot reroute it either; `REBREW_OTLP_ENDPOINT`
-  admits plain `http`, so a non-loopback collector still receives spans
-  (trace/span ids, op names, status codes; no source or credentials) in
-  cleartext, and the endpoint is operator env, not project configuration.
-  The wibo asset is capped at
-  64 MiB (`_MAX_WIBO_DOWNLOAD_BYTES` in `src/rebrew/wibo.py`), its release
-  digest is shape-validated before the GET (exactly 64 hex, lowercased,
-  else refused, `src/rebrew/wibo.py`), the
-  release-metadata JSON at 1 MiB (`_MAX_WIBO_METADATA_BYTES` in
-  `src/rebrew/wibo.py`, declared length checked, then a running cap while
-  the body streams in, before `json` parsing), and the toolchain media at 2 GiB
-  (`MAX_PINNED_DOWNLOAD_BYTES` in `src/rebrew/toolchain_cli/vendor.py`), and the
-  GitHub commit lookup reply (`live_commit_sha`, the bare sha requested as
-  `application/vnd.github.sha`) at 1 MiB (`MAX_LIVE_SHA_BYTES` in
-  `src/rebrew/toolchain_cli/updates.py`, declared length checked, then a running
-  cap while the body streams in; anything but 40 lowercase hex is refused). These caps
-  apply while the body streams in (`read_capped_body` in
-  `src/rebrew/utils.py`), so they bound memory during the download.
-- No claim that the ops worker's presigned-URL download is SSRF-proof.
-  `download_file` in `src/rebrew/ops/staging.py` refuses a `url` that is not https, a
-  hostless URL, or a URL carrying userinfo (`parts.username or
-  parts.password`), and refuses a `url` host that resolves to a
-  non-public address: `check_download_host` resolves the hostname and
-  refuses any non-`is_global` address (IP literals checked the same way)
-  and any resolution failure. The refusal is bypassed only by the operator
-  env `REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD=1`, parsed strictly by
-  `parse_env_bool` (`src/rebrew/config/constants.py` `ALLOW_PRIVATE_DOWNLOAD_ENV`)
-  and validated at startup by `env_knob_errors`, so `0`/`false`/`no`/`off`
-  keep the refusal and a typo is a `ConfigError` rather than a silent
-  bypass; the opt-in is worker env, never request data, so a bearer holder
-  cannot grant it. `check_download_host` returns the validated public
-  address and `download_file` pins it for the fetch (IP literal, original
-  `Host` header and `sni_hostname` so TLS verifies against the DNS name),
-  so a DNS name that flips from public to private between the check and
-  the `httpx` GET cannot reach a private host. The DNS resolution itself
-  is bounded to 10 s (`DNS_TIMEOUT_SECONDS`, a daemon thread in
-  `check_download_host`) so a hung resolver cannot pin a worker slot; a
-  proxy resolving the name itself is not a bypass, because
-  `download_file` passes `trust_env=False` (ambient `*_proxy` ignored) while
-  re-applying an operator-pinned `SSL_CERT_FILE`/`SSL_CERT_DIR`
-  explicitly via `verify=`.
+  `REQUESTS_CA_BUNDLE`. The recompile, decomp.me, MCP, LLM and
+  OTLP clients also use `trust_env=False`. The OTLP exporter calls
+  `httpx.post` in `src/rebrew/telemetry.py`. See the
+  [HTTP client inventory](docs/THREAT_MODEL.md#1-attack-surface-inventory)
+  for their implementations. Ops `download_file` additionally follows
+  the worker's IP-pinning policy below.
+
+  `REBREW_OTLP_ENDPOINT` is operator environment configuration and accepts
+  plain `http`. A non-loopback HTTP collector receives spans in cleartext,
+  including trace and span IDs, operation names and status codes. Spans
+  exclude source and credentials.
+
+  The wibo asset is limited to 64 MiB (`_MAX_WIBO_DOWNLOAD_BYTES`).
+  The release digest must contain 64 hexadecimal digits and is lowercased
+  before the asset GET. Release metadata JSON is limited to 1 MiB
+  (`_MAX_WIBO_METADATA_BYTES`). GitHub commit lookups request
+  `application/vnd.github.sha`, cap replies at 1 MiB (`MAX_LIVE_SHA_BYTES`)
+  and require 40 lowercase hexadecimal digits. Wibo asset and metadata
+  downloads and commit lookups use `read_capped_body` to check the declared
+  length and enforce the limit while streaming. `download_pinned_url`
+  counts bytes while writing toolchain media to disk under the 2 GiB
+  `MAX_PINNED_DOWNLOAD_BYTES` limit.
+- The ops worker's `download_file` requires HTTPS and a host and rejects
+  nonempty userinfo. By default, `check_download_host` checks every
+  resolved address with `is_global` and checks embedded IPv4 addresses
+  where applicable. It refuses resolution errors and pins the validated
+  IP for the fetch while retaining the original `Host` header and TLS
+  server name. The request waits up to 10 seconds (`DNS_TIMEOUT_SECONDS`).
+  A timed-out resolver can continue in the background, with at most
+  32 outstanding resolvers (`DNS_RESOLUTION_LIMIT`).
+  Only the worker's environment can opt in to private downloads using
+  `REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD`, for example
+  `REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD=1`. `parse_env_bool` accepts
+  `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, and startup
+  validation rejects typos with `ConfigError`. The HTTP client uses
+  `trust_env=False` and applies operator-provided `SSL_CERT_FILE` or
+  `SSL_CERT_DIR` explicitly through `verify=`.
 
 ## Hardened behavior
 
@@ -350,13 +293,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
   operator's base and refuses input paths outside it, including paths
   that escape through a symlink. `--apply` enables writes to the project.
-- **`rebrew build check --objects` include probe.** The probe refuses when
-  `build.make` or any file it includes carries make function expansion:
-  `_MAKE_INCLUDE_RE` in `src/rebrew/buildsys/check.py` matches `-s?include`
-  (including `sinclude`), and `_probe_expansion` recurses the include graph,
-  depth-capped at 32 with cycle tracking, refusing a computed (`$`-bearing)
-  include name outright. A makefile naming its own programs without function
-  expansion remains the disclosed residual; see `docs/THREAT_MODEL.md` §5.
+- **`rebrew build check --objects` include probe.** The preflight
+  refuses recognized make function expansions, recursive recipe forms and
+  computed include names before starting the host query. It recognizes
+  `include`, `-include` and `sinclude`, tracks cycles, and caps include
+  traversal at depth 32. Use the probe only with trusted build files.
+  See the [host build boundary](docs/THREAT_MODEL.md#project-tree--host-process).
 - **No `PATH` lookup for native toolchain binaries.** Image-less
   (plugin/overlay) toolchains resolve vendored-only: `compiler/toolchain.py`
   `_resolve_binary` has no `shutil.which` fallback, and a binary name

@@ -82,12 +82,12 @@ verify_results.json
 # Windows desktop metadata
 Thumbs.db
 
-# Vendored Detect It Easy (diec) — optional; detection falls back to PATH diec
+# Optional Detect It Easy (diec) fallback when diec is absent from PATH.
 /tools/diec/
 
-# wibo — lightweight Win32 PE loader (auto-downloaded by init/doctor/CI; see
-# src/rebrew/wibo.py).  Kept out of git; re-download or build from
-# github.com/decompals/wibo.
+# Optional Win32 PE loader. Run `rebrew toolchain install-wibo` to download it.
+# `rebrew init --install-wibo` also installs it for host-only profiles.
+# Source builds are available from github.com/decompals/wibo.
 /tools/wibo
 
 # Vendored MSVC toolchain downloads (see docs/TOOLCHAIN.md).

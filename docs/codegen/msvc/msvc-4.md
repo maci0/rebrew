@@ -6,11 +6,12 @@ record differences on specific shapes. Neither corpus records VC 4.0 or 4.2.
 
 **Profiles:** `msvc-4.0` (4.0, linker 3.0), `msvc-4.1` (4.1, linker 3.10),
 `msvc-4.2` (4.2, linker 4.20).  No Rich header: the linker version names
-the version.
+the version. The codegen observations below apply to VC 4.1.
 
 ## Prologue & frame pointer
 
-- `/O2`: no frame pointer; args `[esp+4]`+ (identical to VC 2.0).
+- The simple `/O2` probes omit the frame pointer and use `[esp+4]` onwards
+  for arguments, as in VC 2.0.
 - Unoptimized: `55 8b ec` frame (smoke `msvc-4.1/t.obj`).
 
 ## Argument passing
@@ -75,8 +76,8 @@ dense jump tables.
   records codegen differences specific to the tested shapes. CRT changes
   provide separate linking evidence.
 - To VC 5.0: the big jump; magic-number division arrives, `sub edx,edx`
-  becomes `xor edx,edx`, `cmp reg,zeroreg` becomes `test reg,reg`, and
-  constant-caching hoists loop-invariant values into `ebx/ebp/esi/edi`.
+  becomes `xor edx,edx`, and `cmp reg,zeroreg` becomes `test reg,reg`.
+  For the separate Guild constant-hoisting observation, see [RULES.md](../RULES.md) B9.
 
 ## Probe12: static-helper inlining: verified negative
 
@@ -98,8 +99,9 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 - **`a == 0` uses `cmp dword ptr [esp+4],1; sbb eax,eax; neg eax`
   (`83 7c 24 04 01 1b c0 f7 d8`)**: the compare-against-1 idiom,
-  unique to the 2.0/4.x era among the probed toolchains (5.0–7.1:
-  load+`test`; 8.0+: memory compare against the zero register).
+  specific to VC 2.0/4.1 within the 32-bit MSVC probes (5.0–7.1:
+  load+`test`; 8.0+: memory compare against the zero register). MSVC 1.52
+  has the analogous 16-bit form. See [MSVC 1.x](msvc-1.md).
 - **64-byte struct returns round-trip the stack** (`83 ec 40` + field
   stores): the 2.0/4.x form of the large-struct return.
 - `g_counter++` round-trips EAX (`a1 … 40 … a3`) at /O2: same as
@@ -107,9 +109,10 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe15: setcc + stdcall: verified
 
-- **setcc uses branch + `mov eax,1`** (`a < b` = `cmp [esp+8],[esp+4]`
-  load + `b8 01 00 00 00` + `jle`-branch) the 2.0/4.x branch-form
-  (5.0+ use `setcc`).
+- **Branch-based signed comparison**: Probe15 `_s_lt` (`a < b`) uses
+  `mov eax,[esp+4]; cmp [esp+8],eax; mov eax,1; jg`, skipping
+  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`).
+  The comparable VC 5.0+ cases use `setcc`.
 - **shift counts load as BYTES**: `a << b` loads b via `mov cl,
   [esp+8]` (`8a 4c 24 08`) where 5.0+ load the full dword.
 - **stdcall args load in DIRECT order**: `std_add` = `mov eax,
@@ -118,9 +121,9 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe16: 64-bit division: verified
 
-- The corpus has no VC 2.0/4.x i64 rows for Probe16. Probe30 records
-  VC 2.0 and 4.1 64-bit conversions and arithmetic at `/O1` and `/O2`
-  (see RULES.md H5/H6).
+- The corpus has no VC 2.0/4.x i64 rows for Probe16. The later
+  [Probe30 results](#probe30-round-30-era-markers-41) cover VC 2.0
+  and 4.1 conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors
 
@@ -128,7 +131,7 @@ VC 4.1 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (4.x-era)**: mirrors 2.0's C23 mask-always + C24 sbb decomposition; `byte_dead2` is the only xor-extend `movzx`-style form (`33 c0; mov cl,[eax]`).  See RULES.md C23/C24.
+- **Probe22 (4.x-era)**: matches the C24 `sbb` decomposition. At `/O2`, `_byte_dead`, `_byte_dead2` and `_byte_live2` zero a register with `xor` before the byte load. `_byte_dead2` uses `33 c0 8b 4c 24 04 8a 01`.  See RULES.md C23/C24.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)

@@ -18,13 +18,16 @@ hid PROVEN functions that still needed work.
 
 ## Decision
 
-- "Matched" means byte-identical: `MATCHED_STATUSES = ("EXACT", "RELOC")`.
+- "Matched" means `EXACT` (identical bytes) or `RELOC` (match after
+  relocation accounting): `MATCHED_STATUSES = ("EXACT", "RELOC")`.
   PROVEN is excluded from every matched count, byte coverage figure,
   library-identified count, blocker clearing and verify's `passed`.
-- PROVEN is not sticky.  `should_promote_status` gives it no protection;
-  the verify overlay, `is_status_sticky`, `is_stale_proven` and
+- PROVEN yields to a subsequent byte verdict. The verify overlay,
+  `is_status_sticky`, `is_stale_proven` and
   `PROVEN_COMPATIBLE_STATUSES` are removed.  The next `rebrew test` /
-  `rebrew verify` records the byte result over PROVEN.  SKIP stays parked.
+  `rebrew verify` records the byte result over PROVEN. The
+  `should_promote_status` gate preserves earned statuses on tooling
+  failures or `MISSING_SIZE`. SKIP stays parked.
 - `rebrew prove` still writes PROVEN (blocker kept).  Status and todo read a
   metadata PROVEN over a cached verdict, since prove compiles after it.
 - PROVEN is shown on its own: a status row and bucket, `rebrew todo`

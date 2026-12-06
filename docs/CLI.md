@@ -102,7 +102,8 @@ In JSON mode the kind is `confirmation_required`, and those writes require
 `--force` instead of prompting.
 A compile the toolchain ran and rejected (`rebrew test`'s COMPILE ERROR) exits 2
 with kind `toolchain_rejected` and the compiler's diagnostics as the message; a
-toolchain or compile service that could not run is `NOT_RUN`, exit 2.
+toolchain or compile service that could not run yields `NOT_RUN`. `test` exits 2
+for this outcome. `verify` reports the row and its gate can exit 1.
 Continuous watch modes are terminal-only. `--watch --json` is rejected.
 `sync watch` sends its monitor output to stderr. The global `-o json` option
 selects structured errors, including `tty_required` if stdin is piped.
@@ -158,7 +159,7 @@ itself and its nested operations.
 | [`rebrew prove`](#rebrew-prove) | 1 | Prove semantic equivalence of eligible functions via symbolic execution. |
 | [`rebrew recommend`](#rebrew-recommend) | 1 | Deterministic project advice: TU layout, hygiene, next steps. |
 | [`rebrew sync`](#rebrew-sync) | 8 | Exchange metadata with Ghidra through BinSync and perform structural operations. |
-| [`rebrew data`](#rebrew-data) | 19 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
+| [`rebrew data`](#rebrew-data) | 20 | Inspect global data, edit metadata, and generate declarations and layout repairs. |
 | [`rebrew metadata`](#rebrew-metadata) | 6 | Transfer metadata storage, reconcile replicas, and back up or restore metadata. |
 | [`rebrew blocker`](#rebrew-blocker) | 4 | Record, inspect, and clear function blockers in dedicated metadata. |
 | [`rebrew orphans`](#rebrew-orphans) | 4 | List or prune metadata rows without a live source binding. |
@@ -169,7 +170,7 @@ itself and its nested operations.
 | [`rebrew library`](#rebrew-library) | 18 | Identify libraries, compare code, and manage source providers and compiler settings. |
 | [`rebrew toolchain`](#rebrew-toolchain) | 11 | Manage compiler profiles and Docker images for shipped toolchains. |
 | [`rebrew binsync`](#rebrew-binsync) | 9 | Synchronize Git-backed state or exchange raw BinSync artifacts. |
-| [`rebrew source`](#rebrew-source) | 31 | Organize, import, and inspect C sources. |
+| [`rebrew source`](#rebrew-source) | 34 | Organize, import, and inspect C sources. |
 | [`rebrew build`](#rebrew-build) | 28 | Generate build inputs and inspect linked artifacts. |
 | [`rebrew diagnose`](#rebrew-diagnose) | 7 | Explain compiler configuration and locate byte mismatches. |
 | [`rebrew binary`](#rebrew-binary) | 33 | Inspect binaries and extract functions or resources. |
@@ -278,9 +279,8 @@ size only when all common bytes match; a longer compile must also match the
 binary in the extra bytes, and a shorter one must end on an instruction boundary
 before padding-only bytes or at the disassembled function end. `verify` records
 binary-derived extents,
-and `coverage catalog` writes canonical registry sizes with confirmation
-(`--json` or a non-terminal stdin requires `--force`; a piped answer does not
-approve). `--module` filters metadata modules in batch
+and `coverage catalog` writes canonical registry sizes under the
+[confirmation rules](#exit-codes). `--module` filters metadata modules in batch
 `test`, `verify`, and `build order-sources`; it is unrelated to provenance.
 `verify --skip-libraries` excludes library-attributed rows.
 
@@ -305,12 +305,15 @@ tie the source to `raw_link` or `build/<target>`. To request it, create an empty
 `.cmake/api/v1/query/codemodel-v2` in the build directory and rerun CMake
 configure. Single-target projects also accept `compile_commands.json` and
 legacy `flags.make` custom options. Unambiguous pins supply unset compiler
-or flags. Otherwise use target settings. A promoting `--cflags` write fails
-if a CMake pin would override it.
+or flags. Without a pin, `test` uses the usual compiler resolution for the
+selected target. A promoting `--cflags` write fails if a CMake pin would override it.
 
 `rebrew test --all` rejects `--cflags`, `--toolchain`, `--size`, `--va`,
-`--symbol`, `--target-bin`, `--force-status`, `--fix-sizes`, `--linked`, and
-`--watch` (exit 2). `--dir`, `--module`, and `--jobs` require `--all`.
+`--symbol`, `--target-bin`, `--force-status`, `--fix-sizes`, `--linked`,
+`--watch`, `--instructions`, and `--object-evidence` (exit 2). `--dir`,
+`--module`, and `--jobs` require `--all`. `--object-evidence` requires `--json`
+and a source selection by path, symbol, or VA. `--all-targets` excludes
+`--watch`, `--va`, and `--target-bin`.
 
 `test --json` function results and `diff --json` summaries include
 `aligned_pairs`, `target_instructions`, `candidate_instructions`, `hunks`,
@@ -351,8 +354,9 @@ object file's symbol of each field, in byte order.
 Each side is decoded up to `max_bytes` (8192); a longer side sets `truncated`.
 `verify --json --instructions` adds the same object to every row it compiled
 in that run whose status is not `EXACT` (rows served from the verification
-cache have none; the object is never cached). On the bench-rebrew fixture
-project (123 functions, 24,484 bytes in the 122 non-`EXACT` rows) it added
+cache have none, and the object is never cached). The measurement recorded
+in commit `bb8d1461` on 2026-11-16 used the bench-rebrew fixture project
+(123 functions, 24,484 bytes in the 122 non-`EXACT` rows). The option added
 1.83 MB of JSON, about 75 bytes per function byte, and 0.14 s.
 
 Enable target `check_known_bindings` for operand diagnostics in test/verify/import;
@@ -424,8 +428,8 @@ graph TD
     Compare --> Classify{result}
     Classify -->|EXACT / RELOC| Pass[pass · byte match]
     Classify -->|NEAR_MATCHING| NM[near-match · byte verdict]
-    Classify -->|MISMATCH| Fail[fail · byte verdict]
-    Classify -->|COMPILE_ERROR / EXTRACT_ERROR| Error[tooling error · earned STATUS kept]
+    Classify -->|STUB / SIZE_MISMATCH| Fail[fail · byte verdict]
+    Classify -->|COMPILE_ERROR / EXTRACT_ERROR / NOT_RUN| Error[tooling error · earned STATUS kept]
     Pass --> Report[aggregate report<br/>--json · --output file (baseline beside the selected verify cache)]
     NM --> Report
     Fail --> Report
@@ -526,12 +530,11 @@ build the recomp binary with `-DREBREW_ALLOW_NAKED=1`); the mismatch is the
 build matrix, not the decompilation.
 
 Verification records accepted STATUS changes in `rebrew-functions.toml` by
-default. Use `--no-promote` to measure without updating function metadata. Every write tags `updated_by` with a UTC
-`updated_at` timestamp. STATUS writers include test/verify/prove/match, intake,
-BinSync stub creation, splat import, and diagnose near; lint does not write STATUS.
-PROVEN is not protected: verify records the byte result over it
-like over any other status. Compile, extraction, missing-file and invalid-VA
-failures are reported without replacing earned EXACT/RELOC/PROVEN. Parked SKIP
+default. Use `--no-promote` to measure without updating the managed function
+or data stores. Verdict writes record `updated_by` and UTC `updated_at`.
+See [metadata ownership](METADATA.md#who-owns-which-fact) for the STATUS writers.
+A byte verdict replaces PROVEN. Compile, extraction, missing-file and
+invalid-VA failures preserve earned EXACT, RELOC, and PROVEN. Parked SKIP
 stays parked, and a STUB is not replaced by a placeholder
 SIZE_MISMATCH/MISSING_SIZE. `passed`
 counts byte-matched (EXACT/RELOC) functions only.
@@ -593,15 +596,15 @@ Output prefixes for unambiguous parsing:
 | `--fix-sizes` | flag | `False` | Correct stored SIZE from the binary-derived size: stale sizes (false SIZE_MISMATCH) and missing sizes (MISSING_SIZE stubs, which rebrew test refuses) are both backfilled into metadata |
 | `--dir` | path | none | Restrict to this subdirectory of reversed_dir |
 | `--module` | str | none | Restrict to one module (e.g. GAME) |
-| `--no-promote` | flag | `False` | Measure only: write NOTHING to rebrew-functions.toml (report + cache still save) |
+| `--no-promote` | flag | `False` | Measure without updating managed function or data metadata. Reports and cache still save. |
 | `--watch` | flag | `False` | Re-verify all sources whenever any .c file changes (terminal only; no --json) |
 | `--skip-libraries` | flag | `False` | Exclude library-origin functions from verification. Game code only: source-built and statically linked library rows are left out of the compile and the count |
 | `--prune-orphans` | flag | `False` | Prune orphaned metadata rows (earned results are preserved) before verifying, same scan as `rebrew orphans prune` |
 | `--data` | flag | `False` | Byte-compare built .data/.rdata against the reference, per metadata symbol; image-only unless --functions, --text, or a source/scope selection is given |
 | `--functions` | flag | `False` | Also compile and verify functions with --data or --whole-binary (the default when neither image-only check is selected) |
-| `--built` | path | none | Built image (default: build/<target>) |
-| `--raw-link` | flag | `False` | Confirm --built is an unmodified raw link. Required for --data DRIFT writes and --text linked EXACT promotion unless --built matches configured raw_link. Postlink byte copies cannot establish these verdicts |
-| `--link-map` | path | none | MSVC link map of --built for --data and --text placement (default: the built image's .map beside it). Data symbols the map puts at their reference VA become EXACT, others DISPLACED; --text promotes only functions the map places at their VA |
+| `--built` | path | none | Built image (configured `raw_link` if set, otherwise `build/<target>`) |
+| `--raw-link` | flag | `False` | Confirm --built is an unmodified raw link. Required for --data verdict writes and --text linked EXACT promotion unless --built matches configured raw_link. Postlink byte copies cannot establish these verdicts |
+| `--link-map` | path | none | MSVC link map for the built image, defaulting to its adjacent `.map`. Data `EXACT` requires matching bytes at the reference VA. A map can establish `DISPLACED`. Without a map, `--text` uses the object walk for placement. |
 | `--text` | flag | `False` | Check .text function placement against metadata addresses (position-alignment gate). With an acknowledged raw link, a RELOC function placed at its VA whose linked bytes equal the reference becomes EXACT (linked EXACT) |
 | `--whole-binary` | flag | `False` | Compare built binary against the reference: sections, exports, imports, resources, headers; image-only unless --functions, --text, or a source/scope selection is given |
 | `--context` | path | none | C declarations to compile with every source (e.g. 'rebrew export context' output); each result records the context hash it was earned under |
@@ -1111,11 +1114,14 @@ metadata or the verify cache, or a `STUB` with nonempty `BLOCKER` or nonzero
 `BLOCKER_DELTA`. `--all` selects stored NEAR_MATCHING/SIZE_MISMATCH candidates
 with known sizes; it does not select blocker-documented STUBs.
 
-Whole-function success records `PROVEN`, including for `SIZE_MISMATCH`. Both
-executions must cover their feasible paths through modeled returns. A timeout,
-loop cutoff, unresolved exit, execution error or unsupported signature leaves
-equivalence unproven. A distinguishing input reports differing register or
-memory values. Neither outcome changes the byte verdict.
+A successful whole-function symbolic comparison can record `PROVEN`,
+including for `SIZE_MISMATCH`. Both executions must cover their feasible
+paths through modeled returns. A timeout, loop cutoff, unresolved exit,
+execution error, or unsupported signature leaves equivalence unproven.
+A distinguishing input reports differing register or memory values.
+Both outcomes preserve the stored STATUS. If the compiled object already
+matches, the preliminary whole-function byte check can record `EXACT` or
+`RELOC` before symbolic execution.
 
 String import models read bounded, initialized strings through concrete
 addresses. Supported CRT imports include `strlen`, `wcslen`, `strrchr`,
@@ -1136,7 +1142,13 @@ Pointers compare EAX. A 64-bit integer return (`long long`, `__int64`,
 `int64_t`, `uint64_t`) enables EDX automatically. `--check-edx` forces
 an EDX comparison for other non-void results.
 
-**Memory side effects**: Functions that write to globals or output-pointer arguments can thus pass even when their memory effects differ. Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]` in the function metadata to also compare the first 4 bytes at each watched address between the original and compiled executions; an address mapped on only one side counts as a difference. Void functions skip return-register comparison and require at least one watched address. Keep the watched set small (<10) to avoid Z3 blowup.
+A function can pass the return-register checks while its memory effects differ.
+Pass `--watch-va` (repeatable) or set `prove_constraints.watched_vas = [0x...]`
+in function metadata to compare the first four bytes at each watched address.
+An address mapped on only one side counts as a difference. Void functions
+require at least one watched address and skip return-register comparison.
+Keep the watched set below ten addresses to limit Z3's workload.
+
 Use `rebrew prove my_func --suggest-watch --json` to find candidate addresses,
 including for void functions. Review the global names and offsets before
 passing `--watch-va`. Unobserved writes can still occur. Suggestions never
@@ -1162,9 +1174,9 @@ exits 2. These rejections happen before symbolic execution.
 | `--end-offset` | int | `0` | End byte offset within one function (0 means the full function). Excludes --all when non-zero (exit 2) |
 | `--check-edx` | flag | `False` | Also compare EDX register (forced on when return type is 64-bit) |
 | `--watch-va` | str (repeatable) | none | Also compare 4 bytes of memory at this VA (hex, repeatable; adds to prove_constraints.watched_vas) |
-| `--suggest-watch` | flag | `False` | Report candidate four-byte watches from observed writes to known globals on each side, plus unresolved destinations. Diagnostic only. |
+| `--suggest-watch` | flag | `False` | Report candidate four-byte watches from observed writes to known globals on either side and list unresolved destinations. Diagnostic only. Supports `--all` and bypasses single-function status admission. |
 | `--stub-thunks` | flag | `False` | Stub every absolute thunk address the compiled blob references via DIR32 (including thunks LIEF did not list as imports), seeding both sides' IAT slots so indirect thunk calls terminate instead of dead-ending the CFG at address 0 |
-| `--watch` | flag | `False` | Watch the source file and re-prove on every change (terminal only; no --json) |
+| `--watch` | flag | `False` | Watch the source and re-prove on changes. Terminal only. Excludes --json and --all. |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew recommend`
@@ -1229,6 +1241,10 @@ Use `rebrew source <operation> --help` for exact arguments and examples.
 | `rebrew source import-related` | Import matched functions from another target (same code, different VAs). |
 | `rebrew source import-splat` | Seed a Rebrew project from splat YAML: names, layout, and metadata. |
 | `rebrew source rehome` | Point function and data rows at the source file that now defines them. |
+| `rebrew source drop-dead-casts` | Review redundant C casts across compiler contexts. |
+| `rebrew source simplify` | Review typed C expression simplifications. |
+| `rebrew source check-readability` | Audit changed C lines for redeclarations and raw pointer casts. |
+| `rebrew source review-fixes` | Review Clang-Tidy fixes or a unified patch before verified apply. |
 | `rebrew source check-symbol-rewrites` | Check new external symbol uses after C preprocessing and compilation. |
 | `rebrew source symbolize` | Rewrite raw (T *) 0xVA casts to the data symbols the reference relocates. |
 | `rebrew source document-assembly` | Record target-scoped original assembly evidence for a named C definition. |
@@ -1236,6 +1252,8 @@ Use `rebrew source <operation> --help` for exact arguments and examples.
 | `rebrew source organize` | Review all-target TU organization and compare complete PE raw artifacts. |
 
 ### `rebrew source anchors`
+
+`rebrew source anchors [OPTIONS] FILES...`
 
 `rebrew source anchors FILE... --dry-run --json` previews optional address
 comments for existing canonical bindings across all modules. Apply only the
@@ -1549,11 +1567,14 @@ review, including declarations and uses; it does not prove native callee identit
 
 ### `rebrew source binding rebind-batch`
 
+`rebrew source binding rebind-batch [OPTIONS] PLAN_FILE`
+
 Pass a JSON array with `va` (hex), `file`, `name`, and optional `symbol` for
 each reviewed replacement in one target. Use `--reason` to record the evidence.
 Preview with `--dry-run --json`, then apply that digest. Each row uses the
 ordinary rebind writer. Apply stops at the first refusal and reports the rows
 already applied. Destination verdicts are earned separately.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `PLAN_FILE` | path | required | JSON array of reviewed replacement rows |
@@ -1761,13 +1782,13 @@ shipping a fix that does not compile.
 
 ### `rebrew source inline-strings`
 
+`rebrew source inline-strings [OPTIONS]`
+
 For raw string pointers, run
 `rebrew source inline-strings --raw-addresses --files src/unit.c --json`.
 The preview checks that the referenced text is initialized, NUL-terminated,
 has one source use across the project and has no managed storage owner.
 Apply with the returned `--expected-digest` and remeasure all affected targets.
-
-`rebrew source inline-strings [OPTIONS]`
 
 Materialize `s_<hint>_<0xADDR>` string-literal globals from the reference
 binary: rewrites C-level uses to inline literals (never inside comments or
@@ -1955,6 +1976,8 @@ wants the hoisted, conflict-resolving merge instead.
 
 ### `rebrew source import-related`
 
+`rebrew source import-related [OPTIONS]`
+
 `--pair-evidence` reports candidates without importing. Matched shared
 callers supply operand pairs. Reviewed `--pair-anchors pairs.csv` with
 `source_va,destination_va` hex columns also bound link-order gaps.
@@ -1966,8 +1989,6 @@ report. It considers remaining spans within the size window and reports pairs
 whose mnemonic scores are best both ways and clear the score and gap
 thresholds. Verify candidate identities separately.
 
-`rebrew source import-related [OPTIONS]`
-
 `--limit 0` selects no imports; omit it to use the command
 default.
 
@@ -1978,9 +1999,11 @@ Signatures exclude trailing x86 `0x90`/`0xCC` alignment bytes only when a bounde
 
 For ambiguous pairs, `--bindiff-review` shows the top two structural donors,
 their score/gap outcome and BinDiff evidence from both call graphs. Use one
-`--va` to focus the review. Add `--source-va` to inspect a particular matched
-donor. This mode never imports a candidate. Run the ordinary import separately
-for byte verification.
+`--va` to focus the review. To inspect a particular matched donor, pass
+`--source-va` with that one `--va`. Review excludes `--shared`, `--promote`,
+`--require-resolved`, `--candidates-only`, `--limit`, `--same-va-preview`,
+`--interior-preview`, and `--pair-evidence`. Run the ordinary import separately
+to verify the candidate's bytes.
 
 The import writes pure C and records the destination `MODULE.0xVA` row, including `SIZE`. The destination's existing file for that VA is replaced. Only the matched function is emitted: a multi-function source file imports as that one function, so no co-resident functions leak into the destination tree. With `--shared` the destination row names the shared source instead: the one file then serves both targets, still verified before STATUS promotion. A source still living in the per-target tree is moved under `src/shared` first (same as `--promote`), and rows whose `file` named the old path move with it. A matched shared import deletes the destination's old stub file so the VA is claimed once (an unverified shared import leaves the stub in place). Run with `--dry-run` first to review.
 
@@ -2008,7 +2031,7 @@ A destination inventory entry can merge two functions (discovery joins them acro
 | `--interior-preview` | flag | `False` | Read-only interior-entry evidence only: report the containing inventory head (greatest function start at or below the VA), offset, head end, external call/jmp callers outside the head and prologue per `--va`, with an inputs digest. Writes nothing and records no alias |
 | `--pair-evidence` | flag | `False` | Report caller, link-order and split-body candidates without importing |
 | `--global-search` | flag | `False` | With `--pair-evidence`, also search remaining pairs without link order |
-| `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs |
+| `--pair-anchors` | path | none | CSV of reviewed source and destination address pairs. Requires --pair-evidence. |
 | `--require-resolved` | flag | `False` | Record an import only when every relocation operand binds in the destination; otherwise report it as skipped-unresolved and write nothing |
 | `--candidates-only` | flag | `False` | Report only destination functions with a match: the per-function 'no match' rows for the whole inventory are hidden (use with --dry-run to answer 'is this code already reversed in another target, and where?') |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
@@ -2104,6 +2127,8 @@ Documented original-assembly evidence follows each move. A move it cannot follow
 
 ### `rebrew source drop-dead-casts`
 
+`rebrew source drop-dead-casts [OPTIONS] SOURCE`
+
 `rebrew source drop-dead-casts FILE --dry-run --json` reviews one Windows x86 C
 translation unit with host Clang. Each configured compiler context selecting
 the file must parse. Candidates must leave the typed AST unchanged across
@@ -2130,15 +2155,17 @@ Build outputs from the script remain available for inspection.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | Project-local C translation unit |
-| `--check` | flag | False | Check for removable casts without editing |
-| `--verify` | flag | False | Require unchanged native measurements when applying |
+| `--check` | flag | `False` | Check for removable casts without editing |
+| `--verify` | flag | `False` | Require unchanged native measurements when applying |
 | `--link-check` | path | none | Run a project executable during verified apply |
-| `--image-headers` | flag | False | Read SDK headers from local compiler images |
+| `--image-headers` | flag | `False` | Read SDK headers from local compiler images |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 
 ### `rebrew source simplify`
+
+`rebrew source simplify [OPTIONS] SOURCE`
 
 `rebrew source simplify FILE --dry-run --json` reviews one translation
 unit in every configured compiler context that selects it. It removes
@@ -2172,16 +2199,18 @@ prove that the original value stays available until the read.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | path | required | Project-local C translation unit |
-| `--check` | flag | False | Exit 1 when simplifications are found |
+| `--check` | flag | `False` | Exit 1 when simplifications are found |
 | `--link-check` | path | none | Run a project executable during verified apply |
-| `--image-headers` | flag | False | Read SDK headers from the local compiler images |
+| `--image-headers` | flag | `False` | Read SDK headers from the local compiler images |
 | `--expected-digest` | str | none | Apply a reviewed preview |
 | `--constant` | str | none | Review only these integer replacements (repeatable LINE:COLUMN=NAME) |
 | `--array-bound` | str | none | Review fixed-array bounds (repeatable LINE:COLUMN=ARRAY) |
-| `--copies` | flag | False | Report single-read local copies without editing |
+| `--copies` | flag | `False` | Report single-read local copies without editing |
 | `--dry-run`, `--json` | | | [Shared options](#shared-options) |
 
 ### `rebrew source check-readability`
+
+`rebrew source check-readability [OPTIONS]`
 
 `rebrew source check-readability --base HEAD --json` reviews added and
 modified lines in changed C files at the Git worktree root. New untracked
@@ -2197,10 +2226,12 @@ Missing evidence appears under `unavailable` in JSON.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--base` | str | HEAD | Git commit to compare with the working tree |
-| `--image-headers` | flag | False | Resolve SDK headers from local compiler images |
-| `--json` | flag | False | Output results as JSON |
+| `--image-headers` | flag | `False` | Resolve SDK headers from local compiler images |
+| `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew source review-fixes`
+
+`rebrew source review-fixes [OPTIONS] PROPOSAL`
 
 `rebrew source review-fixes fixes.yaml --dry-run --json` previews a
 Clang-Tidy `--export-fixes` document. Pass `fixes.patch` to preview a
@@ -2226,6 +2257,8 @@ the affected functions. An optional project executable selected with
 
 ### `rebrew source check-symbol-rewrites`
 
+`rebrew source check-symbol-rewrites [OPTIONS]`
+
 `rebrew source check-symbol-rewrites --base HEAD --file src/unit.c --json`
 compiles the selected files before and after an edit. Omit `--file` to check
 changed C sources, and omit `--target` to check all targets that select each
@@ -2246,12 +2279,12 @@ item. `--allow-unvalidated` still fails when a verified check fails.
 
 ### `rebrew source symbolize`
 
+`rebrew source symbolize [OPTIONS] SOURCE`
+
 `--kind code` and `--kind imports` use the selected 32-bit x86 target's
 missing relocation sites and active compiler declarations. They preview
 function pointer and IAT call rewrites with `--dry-run`. The command
 leaves shadowed names and incompatible source expressions for review.
-
-`rebrew source symbolize [OPTIONS] SOURCE`
 
 Rewrite raw absolute addresses in a C source to the globals the original code named. A cast such as `*(int *) 0x10034618` can match the instruction bytes while the image lacks the base relocation the reference has at that operand. For each function whose row names the file and whose symbol the link map places in the file's object (`net.c.obj` or `net.obj`), the reference's base relocations are compared with the raw link's at the same offsets from the function start, so a build whose layout drifted still compares. A fixup the build lacks becomes a rewrite when its target lies inside a named `rebrew-data.toml` row whose native symbol (`link_symbol`, else `_` + `name`) the map defines: `&name` at the row's start, `((char *) &name + 0xOFF)` inside it. Layout spans (`storage_kind = "span"`) and import slots are never targets. Only `(T *) <integer>` casts inside that function's own body change.
 
@@ -2359,6 +2392,14 @@ rebrew match run src/game/f.c --seed 7 --json
 ```
 
 With `--count` it prints how many compiles the search can make at most (`{"candidates": N}` with `--json`) and compiles nothing: every member of every generation (`--generations` times `--pop-size`), then one for the champion's ceiling check. Extra seeds (`--seed-file`, `--seed-llm`, `--seed-kuna`) can enlarge the first generation, so `--count` refuses them.
+
+`--seed-llm` reuses nonempty answers to prompts already sent in the same
+process. A `--watch` run with an unchanged prompt uses no request slot or
+tokens. Refusals and outages are not cached. The `LLM cost:` line reports
+model, prompt version, tokens, latency, seeds kept, and candidates rejected
+by the C checks. A different model reported by the endpoint triggers a
+warning. Sampling stays enabled and the provider request carries no
+generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -2785,24 +2826,22 @@ cannot scramble the classification of later blocks.  See
 offsets are function-relative and the rebuilt instructions are unlinked.
 Memory aliasing, indirect control flow and external calls can leave origins
 unknown. A side without an aligned instruction reports why.
-`--fix-blocker` writes the verdict as `BLOCKER` metadata (skipped on a
-match), closing the classify → document loop in one command.  The written
-blocker text includes the top GA mutation operators to try next (the
-next step) ahead of the suggestion prose when the 200-char metadata
-budget is tight.  `rebrew diagnose near --catalog` prints the full symptom index
-(category → suggestion → GA mutations) live from the verdict registry.
-`--all` runs the same classification over every
-`NEAR_MATCHING` function in the selected target (mirrors `rebrew prove --all`:
-per-function compile/extract failures are recorded in the results instead of
-aborting the batch).
+`--fix-blocker` writes `BLOCKER` and requests `NEAR_MATCHING` under the
+[status write guards](METADATA.md#who-owns-which-fact). When the
+200-character limit is reached, the blocker gives the top GA mutations
+priority over suggestion prose. `rebrew diagnose near --catalog` prints the
+symptom index (category → suggestion → GA mutations) from the verdict registry.
+`--all` classifies known-size `NEAR_MATCHING` and `SIZE_MISMATCH` functions
+in the selected target. The batch records per-function compile and extraction
+failures and continues.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `SOURCE` | str | none | Source file, symbol name, or VA (hex) (omit with --all) |
-| `--all` | flag | `False` | Every NEAR_MATCHING function in the selected target. Does not select other targets. |
+| `--all` | flag | `False` | Known-size NEAR_MATCHING and SIZE_MISMATCH functions in the selected target. |
 | `--va` | str | none | Target VA in hex (default: from metadata) |
 | `--size` | int | none | Target size in bytes (default: stored SIZE) |
-| `--fix-blocker` | flag | `False` | Write the verdict as BLOCKER metadata for the function (skipped on a match) |
+| `--fix-blocker` | flag | `False` | Write BLOCKER and request NEAR_MATCHING. Skips matches, GA_CEILING blockers, and dry runs. |
 | `--explain-defs` | flag | `False` | For one x86-32/64 function, trace the first mismatch's incoming definitions and affected returns or stores on both sides. Requires `rebrew[prove]`. Excludes --all, --catalog and --fix-blocker. |
 | `--catalog` | flag | `False` | Print the symptom index (delta category → suggestion → GA mutations); with `--json`, returns it as `{"catalog": <markdown>}` |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
@@ -3448,7 +3487,7 @@ the per-function answer that determines the C signature: `__stdcall`,
 `__fastcall` this emulation, or naked asm for thiscall-with-stack-args on
 MSVC 5.0: before writing any code.  A jmp-terminated function with a real
 body (>2 insns) is a `tail call` (forwarding function); only 1-2 insn
-jmp sequences are pure `tail-call thunk`s.
+jmp sequences are pure `tail-call thunk` entries.
 
 When the function-list size is stale (the code continues past the declared
 size, e.g. a discovery entry that truncates mid-instruction), `rebrew binary asm show`
@@ -3828,11 +3867,14 @@ rebrew metadata restore --file "$backup_path"
 
 ### `rebrew metadata split-functions`
 
+`rebrew metadata split-functions [OPTIONS]`
+
 `rebrew metadata split-functions --dry-run --json` previews moving qualified
 function rows from the main TOML into module-named drop-ins. Repeat
 `--module MODULE` to name the modules that get their own files. The remaining
 rows go to `other-modules.toml`. Source evidence and existing drop-in ownership
 stay in place. Repeat with `--expected-digest HASH` to apply under the TOML lock.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--module` | str (repeatable) | none | Modules to separate explicitly |
@@ -3965,6 +4007,7 @@ Use `rebrew data <operation> --help` for exact arguments and examples.
 | --- | --- |
 | `rebrew data list` | Inventory globals and report section summaries or conflicts. |
 | `rebrew data status` | Show how many data identities have meaningful, generated, or missing names. |
+| `rebrew data resolve` | Find named allocations that cover an address and access width. |
 | `rebrew data audit-literals` | Compare complete compiler literals at operand-selected native locations. |
 | `rebrew data set` | Set one or more non-verdict metadata fields atomically. |
 | `rebrew data move` | Re-address one data row, refusing an occupied target address. |
@@ -4025,16 +4068,19 @@ rebrew data status --all-targets --json
 
 ### `rebrew data resolve`
 
+`rebrew data resolve [OPTIONS] ADDRESS...`
+
 `rebrew data resolve ADDRESS --width 4 --target TARGET --json` reports the named
 allocation candidates whose stored extents cover the complete access. Supply
 multiple addresses to look them up in the same target. Aliases and layout
 spans do not establish ownership. Overlap is reported as ambiguous. Treat
 the results as metadata evidence when reviewing address rewrites.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `ADDRESSES` | str | required | One or more hexadecimal addresses |
-| `--width` | int | 1 | Width of the whole access in bytes |
-| `--json` | flag | False | Output results as JSON |
+| `ADDRESS` | str… | required | One or more hexadecimal addresses |
+| `--width` | int | `1` | Width of the whole access in bytes |
+| `--json` | flag | `False` | Output results as JSON |
 | `--target` / `-t` | str | none | Select the target address space |
 
 
@@ -4684,6 +4730,8 @@ Use `rebrew build <operation> --help` for exact arguments and examples.
 
 ### `rebrew build compare-objects`
 
+`rebrew build compare-objects [OPTIONS] BEFORE AFTER`
+
 `rebrew build compare-objects OLD_DIR NEW_DIR --json` lists added, removed
 and changed COFF objects. It observes section data, attributes, link
 directives, public definitions and relocation targets. It ignores timestamps
@@ -4691,9 +4739,13 @@ and debug sections. Exit 1 means there were differences.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `BEFORE` | path | required | Directory of reference COFF objects |
+| `AFTER` | path | required | Directory of rebuilt COFF objects |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew build link-providers`
+
+`rebrew build link-providers [OPTIONS] LINK_MAP`
 
 `rebrew build link-providers build/game.map --symbol '_Init*' --scaffold-object abi_stubs.c.obj --json`
 reports matching symbols and their link-map providers. Repeat both options
@@ -4702,11 +4754,14 @@ patterns exit 1. Map providers express link provenance.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `LINK_MAP` | path | required | MSVC link-map file |
 | `--scaffold-object` | str (repeatable) | none | Object basename to count as scaffold |
 | `--symbol` | str (repeatable) | none | Public symbol or glob to check |
 | `--json` | flag | `False` | Output results as JSON |
 
 ### `rebrew build wine-load`
+
+`rebrew build wine-load [OPTIONS] BINARY EXPORTS...`
 
 `rebrew build wine-load build/game.dll Init Exit` uses Wine and a matching
 MinGW cross-compiler to load a PE DLL and resolve the named exports. The
@@ -4716,6 +4771,8 @@ temporary prefix, and checks each export before returning success.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `BINARY` | path | required | Trusted PE DLL to load |
+| `EXPORTS` | str… | required | One or more export names to resolve |
 | `--timeout` | int | `60` | Timeout per compiler or Wine call, in seconds |
 | `--json` | flag | `False` | Output results as JSON |
 
@@ -5461,6 +5518,8 @@ Use `rebrew coverage <operation> --help` for exact arguments and examples.
 
 ### `rebrew coverage progress-svg`
 
+`rebrew coverage progress-svg [OPTIONS] [INPUT_FILE]`
+
 `rebrew coverage progress-svg status.json --mode summary --output progress.svg`
 renders the status summary. Use `--mode map` for the address-ordered map or
 `--mode data` for separate data-byte and placement accounting. With no input
@@ -5469,6 +5528,7 @@ the status snapshot. Use `--date` for a fixed snapshot label.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `INPUT_FILE` | path | none | Status JSON file. Omit to read stdin. |
 | `--mode` | str | `summary` | Render summary, map or data |
 | `--date` | str | none | Snapshot label, defaults to the current UTC time |
 | `--output` / `-o` | path | none | SVG file, defaults to stdout |
@@ -6243,6 +6303,7 @@ source subtrees. For preset contents and compiler precedence, see
 | `rebrew library bind-source` | Bind an identified library function to a source file we compile ourselves. |
 | `rebrew library adopt` | Record a unique stock-archive match, with or without a prior FUNCTION/STUB claim. |
 | `rebrew library review-native` | Establish exact library callee identities through binary-bound strict proof. |
+| `rebrew library headers` | Refresh managed library inventory headers. |
 | `rebrew library show` | Show the effective library override for a directory (nearest rebrew-libraries.toml walking up toward the project root). |
 | `rebrew library list` | List every rebrew-libraries.toml under root (all library overrides). |
 | `rebrew library set` | Declare (or update) the per-library toolchain/flags override. |
@@ -6344,10 +6405,13 @@ ownership are independent; no source provider, STATUS or verification is changed
 
 ### `rebrew library headers`
 
+`rebrew library headers [OPTIONS] FILES...`
+
 `rebrew library headers FILE [FILE...] --dry-run --json` previews comment-only
 inventories of the LIBRARY rows that name the selected headers. Existing
 inventories keep their titles. Hand-written headers are refused. A header
 whose rows were removed is left as an empty inventory for project review.
+
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `FILES` | path | required | One or more project-local inventory headers |
@@ -7456,60 +7520,55 @@ Pretty-print the SKILL.md for the named skill.
 Answers the relumea backend's `rebrew` dispatch service. The ops, their
 request fields and their replies are the backend's contract
 (`internal/engines/rebrew` and the generated
-`contracts/dispatch/rebrew.schema.json` in the backend repository). The registered
-operations are served through both transports. A request with an unknown or missing field, or a field of the
-wrong JSON type, is refused. A refusal is
-`{"error","detail","status"}`: `invalid-request` (400; 413 when the request
-exceeds 16 MiB; also a wrapped command's `usage` error, with its message, and a
-compile recompile refused `400 invalid_attribution`: "the recompile service refused
-the attribution", nothing billed),
-`unknown-op` (404), `engine-error` (500; over HTTP a fault nothing above explains,
-a native panic among them, answers `the engine failed while answering this call`
-and the server keeps serving), `unsupported-binary-format` (422: a binary of a
-format rebrew does not read, or a PE, ELF, Mach-O, MZ or NE file that is truncated or
-malformed (an NE segment table that overlaps itself, a PE optional-header magic
-that is neither PE32 nor PE32+) on `pe_info`, `analyze`, `strings` and
-`crypto_scan`; the detail
-names the file, not its path), `malformed-signatures` (422,
-`rebrew.reference_flirt`: the uploaded `.sig` or `.pat` is not one python-flirt
-reads, does not compile into a matcher, or has a compressed body that inflates past 64 MiB), `remote-compile-headers` (422, see below), `toolchain-rejected` (422: the toolchain
-ran and rejected the source; the detail is `COMPILE_ERROR: ` and its diagnostics,
-one per line, and there is no verdict), `invalid-project-config` (400: also
-`rebrew.retained_source_operation` over a function record its source's anchor disagrees with, see
-`rebrew doctor`; and see
-`rebrew.project_targets`), `project-import-refused` (422, see
-`rebrew.import_archive` below), `compile-not-run` (503, `rebrew.apply_candidate`:
-the remote compile service never ran the compile, so nothing was applied; `serve`
-adds `Retry-After` when the service named one), `compiler-not-offered` (400, every
-compiling op: the compiler the compile names is withdrawn from the registry, and the
-detail gives the reason of rebrew's registry, or a fixed sentence when the service's
-registry withdrew it, or the remote compile service has not installed it; nothing
-was compiled or billed, a retry is refused the same, so choose another compiler, see
-[TOOLCHAIN.md](TOOLCHAIN.md#compile-backends); `verify_target` and `build` check the
-project's compiler before anything runs, and a source whose own toolchain override
-names such a compiler reads `NOT_RUN` with the reason in its row),
-`decompiler-not-offered` (400, `rebrew.decompile`, `rebrew.decompile_snapshot` and
-`rebrew.structs`, before any work: the decompiler the request names is not installed
-on this engine or no Ghidra endpoint is configured, the detail a fixed sentence such
-as `decompiler 'ghidra' is not offered here: no Ghidra endpoint is configured`; `auto`,
-which picks among the available backends it probes (`r2ghidra`, `r2dec`, `kuna`), is
-refused `no decompiler 'auto' probes is offered here` when none is; choose a backend
-`rebrew.vocabulary` lists `available`), `decompiler-unreachable` (503 with
-`Retry-After: 30`: the configured Ghidra endpoint did not answer, before or during
-the decompile; the transport error goes to the worker log, bounded),
-`no-decompilation` (422, the same three ops: the decompiler ran, or every backend
-`auto` tried, and produced no code for the address, `decompiler 'auto' produced no
-code for 0x401000`, or for any function `rebrew.structs` selected; the same request
-is answered the same),
-`candidate-not-one-function` (400),
-`candidate-address-comment` (400) and `candidate-name-taken` (409, see `apply_candidate`
-below), `deadline-exceeded` (504, see the deadlines below), `resource-limit` (422, a supervised op's ceiling, see the deadlines below), or, from `serve` only, `worker-busy` (503) and `caller-gone` (499,
-written to a caller that has already closed). An engine failure no refusal
-above explains answers `<op> failed while <step>: <cause>` (`<op> failed: <cause>`
-outside a named step, such as staging the retained snapshot or checking the
-sources for a remote compile) and logs its traceback on stderr. In every detail
-a URL reads `<url>` and an absolute path is named relative to the project, the
-retained snapshot, the workspace or the filestore, or by its file name.
+`contracts/dispatch/rebrew.schema.json` in the backend repository).
+Both transports serve the registered operations. The worker rejects requests
+with missing fields, unknown fields, or incorrect JSON types. Refusal replies carry
+`{"error","detail","status"}`.
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `invalid-request` | 400, 413 | Invalid fields, a wrapped command's `usage` error with its message, or a request over 16 MiB (413). If the recompile service refuses the attribution with `400 invalid_attribution`, the detail is "the recompile service refused the attribution" and nothing is billed. |
+| `unknown-op` | 404 | The worker does not serve the requested operation. |
+| `engine-error` | 500 | Unclassified failure. Over HTTP, a fault such as a native panic returns `the engine failed while answering this call` and the server keeps serving. |
+| `unsupported-binary-format` | 422 | On `pe_info`, `analyze`, `strings`, and `crypto_scan`, an unsupported format or truncated or malformed PE, ELF, Mach-O, MZ, or NE file. Examples include overlapping NE segment tables and PE optional-header magic other than PE32 or PE32+. The detail identifies the file by name. |
+| `malformed-signatures` | 422 | `rebrew.reference_flirt` rejects an uploaded `.sig` or `.pat` that python-flirt cannot read or compile into a matcher, or whose compressed body inflates past 64 MiB. |
+| `remote-compile-headers` | 422 | Remote compilation cannot use the required headers. See the operation details below. |
+| `toolchain-rejected` | 422 | The compiler ran and rejected the source. The detail starts with `COMPILE_ERROR: ` and includes each line of compiler diagnostics. There is no verdict. |
+| `invalid-project-config` | 400 | Invalid project settings, including a retained source operation whose function record disagrees with its source anchor. See `rebrew doctor` and `rebrew.project_targets`. |
+| `project-import-refused` | 422 | The archive import was refused. See `rebrew.import_archive` below. |
+| `compile-not-run` | 503 | For `rebrew.apply_candidate`, the remote service never ran the compile, so nothing was applied. `serve` adds `Retry-After` when the service supplies it. |
+| `compiler-not-offered` | 400 | The selected compiler is withdrawn locally or withdrawn or missing on the remote service. See compiler handling below. |
+| `decompiler-not-offered` | 400 | `rebrew.decompile`, `rebrew.decompile_snapshot`, or `rebrew.structs` cannot select the requested backend. See decompiler handling below. |
+| `decompiler-unreachable` | 503 | The configured Ghidra endpoint did not answer before or during decompilation. The response carries `Retry-After: 30`, and the worker logs a bounded transport error. |
+| `no-decompilation` | 422 | The same three ops ran a decompiler or exhausted the backends tried by `auto` without producing code. The detail can say `decompiler 'auto' produced no code for 0x401000`, or name a function selected by `rebrew.structs`. Retrying the same request returns the same refusal. |
+| `candidate-not-one-function` | 400 | See `rebrew.apply_candidate` below. |
+| `candidate-address-comment` | 400 | See `rebrew.apply_candidate` below. |
+| `candidate-name-taken` | 409 | See `rebrew.apply_candidate` below. |
+| `deadline-exceeded` | 504 | The operation reached its deadline. |
+| `resource-limit` | 422 | A supervised operation reached its resource ceiling. |
+| `worker-busy` | 503 | `serve` refused admission. |
+| `caller-gone` | 499 | `serve` writes this for a caller that already closed the connection. |
+
+For `compiler-not-offered`, the detail gives the local registry's withdrawal
+reason or a fixed message for a remote registry refusal. Nothing is compiled
+or billed. Choose another compiler, since a retry returns the same refusal.
+`verify_target` and `build` check the project compiler before running. A source
+with an unavailable per-function toolchain appears as `NOT_RUN` with its
+reason. See [compile backends](TOOLCHAIN.md#compile-backends).
+
+For `decompiler-not-offered`, the worker refuses before any work if the backend
+is missing or Ghidra has no configured endpoint. Example detail:
+`decompiler 'ghidra' is not offered here: no Ghidra endpoint is configured`.
+`auto` probes `r2ghidra`, `r2dec`, and `kuna` and returns
+`no decompiler 'auto' probes is offered here` if none is available.
+Choose a backend listed as `available` by `rebrew.vocabulary`.
+
+An engine failure without a more specific refusal answers
+`<op> failed while <step>: <cause>`, or `<op> failed: <cause>` outside a
+named step, and logs its traceback on stderr. For example, a step can stage
+the retained snapshot or check the sources for remote compilation. Refusal
+details replace URLs with `<url>` and show absolute paths relative to the
+project, retained snapshot, workspace, or filestore, or by file name.
 
 Binaries are referenced, never sent:
 
@@ -7581,9 +7640,37 @@ forked from the worker's fork server, under its own CPU-time and address-space
 ceilings, and the worker kills the child at the deadline. A child that meets a
 ceiling, or ends by a signal, answers 422 `resource-limit` with the ceiling
 named; the same input meets it again, so it is not retryable. A compiling
-op's `resource-limit` carries `remote_compile` and counts every recompile call in flight at the kill as unsettled. Supervised ops
-need what the worker proved at startup (one probe child of the fork server sets each CPU and address-space ceiling the ops declare and reads it back, is refused a mapping of each address-space ceiling's size under it (a CPU ceiling is proved as set and read back and is not proved enforced), and raises its OOM score where the kernel has `/proc/self/oom_score_adj`; an op that runs commands, `commands: one`, also needs the worker to find and stop a call's processes through `/proc` and pidfds, which only Linux has; where something is missing the op answers 501 `supervision-unavailable` naming it, the worker logs it at startup, and the other ops are served. Supervised ops need a Linux worker today. Measured by the `platforms` CI jobs on 2026-12-01: Linux (`ubuntu-24.04`) proves every ceiling and the sweep; macOS (`macos-latest`) sets every CPU ceiling, but its `setrlimit` refuses every address-space ceiling from 512 MiB to 8 GiB with `EINVAL` and it has no `/proc` for the sweep, so every supervised op answers 501 there; Windows (`windows-latest`) has no `resource` limits and no `forkserver` start method, so nothing is probed and every supervised op answers 501) and the process's `multiprocessing` fork server started with the supervisor's preload: `rebrew ops serve` starts it at startup and refuses to start without it, and refuses to start when it compiles locally (`REBREW_RECOMPILE_URL` unset or empty) under a compiling ceiling below the 3.5 GiB of address space a local wine toolchain needs, and when `REBREW_CONTAINER_RUNTIME` names `sbx` or `edera` while `REBREW_RECOMPILE_URL` is set, and a supervised call in a process where something else started it first answers 500 `engine-error` (logged once). The other ops work in the worker process, which nothing
-stops; their `timeout_seconds` is how long to wait for them.
+op's `resource-limit` carries `remote_compile` and counts every recompile call in flight at the kill as unsettled.
+
+Supervised ops require a Linux worker and the supervisor's preload in the
+process's `multiprocessing` fork server. At startup, one fork-server child sets
+and reads back each declared CPU and address-space ceiling, checks that a
+mapping of each address-space ceiling's size is refused under that limit,
+and raises its OOM score where the kernel provides `/proc/self/oom_score_adj`.
+The CPU probe checks that the limit can be configured. Ops declaring
+`commands: one` also require the worker to find and stop the call's processes
+through `/proc` and pidfds. If a prerequisite is missing, the worker logs it at
+startup and the affected op returns 501 `supervision-unavailable` with the reason.
+The other ops remain available.
+
+The `platforms` CI jobs measured the following on 2026-12-01.
+
+- Linux (`ubuntu-24.04`) passed every ceiling probe and the process sweep.
+- macOS (`macos-latest`) set every CPU ceiling. `setrlimit` returned `EINVAL`
+  for each address-space ceiling from 512 MiB to 8 GiB, and the process sweep
+  required `/proc`. Every supervised op returned 501.
+- Windows (`windows-latest`) had no `resource` limits or `forkserver` start
+  method. The worker skipped the probes and every supervised op returned 501.
+
+`rebrew ops serve` starts the preloaded fork server at startup and refuses to
+start without it. It also refuses local compilation
+(`REBREW_RECOMPILE_URL` unset or empty) when the compiling ceiling is below the
+3.5 GiB of address space a local Wine toolchain needs. A nonempty
+`REBREW_RECOMPILE_URL` conflicts with `REBREW_CONTAINER_RUNTIME` set to
+`sbx` or `edera`. A supervised call in a
+process where something else started the fork server first returns
+500 `engine-error` and logs the fault once. Unsupervised ops run in the
+worker process. Their `timeout_seconds` bounds how long the caller waits.
 
 | Ops | `timeout_seconds` | `interruptible` |
 | --- | --- | --- |

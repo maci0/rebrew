@@ -10,10 +10,14 @@ For MSVC 6 instruction patterns and SEH helpers, see
 flowchart LR
     Pick["Pick a function (todo)"] --> Library{"Library code?"}
     Library -->|Candidate| Review["Review attribution"]
-    Library -->|Game code| Source["Open source or generate a skeleton"]
+    Review -->|Game code| Source["Open source or generate a skeleton"]
+    Review -->|Library code| Pick
+    Library -->|Game code| Source
     Source --> Edit["Edit C using disassembly"]
     Edit --> Test{"Compare bytes (test)"}
-    Test -->|EXACT / RELOC| Verify["Lint and verify"]
+    Test -->|EXACT / RELOC| Next{"More functions?"}
+    Next -->|Yes| Pick
+    Next -->|No| Verify["Verify and lint"]
     Test -->|Mismatch| Diff["Inspect diff or search for a match"]
     Diff --> Edit
     Test -->|Build error| Edit
@@ -33,14 +37,15 @@ includes a `command`. See [queue ordering](CLI.md#rebrew-todo).
 
 ### 2. Open the source or generate a skeleton
 
-Open the source listed by `todo`. If absent, generate a skeleton by VA, such as
+Review [library attribution](GETTING_STARTED.md#5-check-library-attribution)
+before editing a library candidate. Open the source listed by `todo`. If absent, generate a skeleton by VA, such as
 `0x00401000`.
 
 ```bash
 rebrew skeleton 0x00401000
 ```
 
-Set options before creating the skeleton. Use `--decomp --decompiler ghidra`
+Use `--decomp --decompiler ghidra`
 for configured Ghidra output, `--xrefs` for cross-references or
 `--append existing_file.c` to add the definition to existing source. Rebrew
 records the binding and prints the source path and test command. See [skeleton options](CLI.md#rebrew-skeleton).
@@ -59,9 +64,6 @@ Without Ghidra, use the built-in disassembler.
 rebrew binary asm show 0x00401000
 ```
 
-For possible library functions, preview attribution before rewriting them.
-See [library attribution](GETTING_STARTED.md#5-check-library-attribution).
-
 ### 4. Implement the function
 
 Use the compiler’s dialect. For MSVC 6, use C89 and the [matching patterns](CODEGEN_PATTERNS.md).
@@ -77,9 +79,11 @@ move to the next function. For a mismatch, inspect the diff. If compilation
 or symbol extraction fails, check the compiler output or the source binding.
 See [match types](MATCH_TYPES.md) for verdict rules.
 
-For one function, `--dry-run` compiles and previews STATUS promotion or
-`--force-status` demotion without writing. `test --all --dry-run` lists
-batch candidates without compiling.
+For one function, `--dry-run` compiles and previews metadata changes without
+writing them. It can still populate the compile cache. Add `--force-status`
+to preview replacing a protected status. `test --all --dry-run` lists candidates
+without compiling. Use `rebrew test --no-promote <file>` to measure without
+updating verdicts.
 
 ### 6. Inspect byte mismatches
 
@@ -89,8 +93,7 @@ rebrew diff src/target_name/my_func.c
 # Show structural differences and invalid relocation rows
 rebrew diff --mismatches-only src/target_name/my_func.c
 
-# VA form works too: resolves to the source file and selects the stored function identity
-# whose VA matches (multi-function files: NOT the first function).
+# Select the stored binding by VA.
 rebrew diff 0x10009310
 ```
 
@@ -125,15 +128,15 @@ rebrew match batch --near-miss --threshold 5
 
 ### 8. Update metadata
 
-Use `rebrew test --no-promote <file>` to compare without writing a verdict.
-When you add or move address anchors, preview their registration with
-`rebrew source register --dry-run`, then apply. See
+Preview new bindings with `rebrew source register FILE --dry-run`, then apply.
+Omit `FILE` to scan configured sources and headers. After moving a registered
+definition, update its stored file with [`source rehome`](CLI.md#rebrew-source-rehome). See
 [source bindings and metadata](#source-addresses-and-metadata).
 
 For NEAR_MATCHING functions, auto-classify and write the BLOCKER:
 
 ```bash
-rebrew diff --fix-blocker src/target_name/my_func.c   # auto-classified
+rebrew diff --fix-blocker src/target_name/my_func.c
 rebrew diagnose near --fix-blocker src/target_name/my_func.c
 ```
 
@@ -191,16 +194,14 @@ rebrew lint              # check for source bindings, metadata, and project conv
 rebrew coverage catalog --summary # view overall RE progress and stats
 ```
 
-**Data identity:** each global allocation has one qualified `MODULE.0xVA` row
-in `rebrew-data.toml`; its source-binding identity is `file` plus `kind` plus
-`name`. Assigning conflicting owners or addresses across files fires lint
-**E013** (duplicate VA) and **W021** (duplicate name). Keep the row on the
-symbol's home (for example `globals.c`) and leave plain `extern` declarations
-elsewhere.
+Each global allocation has one `MODULE.0xVA` row in `rebrew-data.toml`.
+Its source binding uses `file`, `kind`, and `name`. In one module, **E013**
+flags a duplicate VA when both data bindings define storage. **W021** flags
+the same global name across files at different addresses or with two initialized
+definitions. Keep the row in the owning file, such as `globals.c`, and use plain
+`extern` declarations elsewhere.
 
----
-
-### Check what postlink supplied
+## Check what postlink supplied
 
 Run `rebrew build residue build/raw/game.exe --target game --json` on the linker
 output. If only the postlink image matches, inspect `fixers` to see which
@@ -213,8 +214,14 @@ Use `--json` on commands that declare it. See [output and exit codes](CLI.md#exi
 for stdout and stderr behavior.
 
 ```bash
-# Test a function and parse results with jq
+# Keep a failed comparison from being masked by jq.
+set -o pipefail
+
+# Single-function JSON has a top-level status.
 rebrew test src/target_name/my_func.c --json | jq '.status'
+
+# Select one binding in a multi-function file.
+rebrew test src/target_name/multi.c --va 0x10003da0 --json | jq '.status'
 
 # Get progress stats as JSON
 rebrew todo --stats --json | jq '.coverage.pct_matched'
@@ -244,9 +251,8 @@ compiler overrides. Global `[compiler]` settings are inherited unless overridden
 See [CONFIG.md](CONFIG.md) for the full `rebrew-project.toml` key reference and
 architecture presets.
 
-Tools default to `[project] default_target`, which is required: config load raises
-`ConfigKeyError` when missing, suggesting the first `[targets.*]` key. Use
-`--target` to select another:
+Set `[project] default_target` for commands run without `--target`. Use
+`--target` to select another target.
 
 ```bash
 rebrew test --target game_alt src/game_alt/my_func.c
@@ -259,7 +265,13 @@ Keep one C definition under the shared source directory and bind each target
 to it at its own VA. Targets can use different preprocessor defines and
 compiler flags. See the [shared-source example](CONFIG.md#shared-source-across-targets).
 
-### Review source rewrites and build artifacts
+Before importing candidate twins, review
+`rebrew source import-related --from TARGET --pair-evidence`. Optionally pass
+a reviewed CSV to `--pair-anchors` with the header `source_va,destination_va`.
+
+## Review source rewrites and build artifacts
+
+### Source rewrites
 
 For 32-bit x86 code addresses and import calls, preview with
 `rebrew source symbolize FILE --kind code --dry-run` or select
@@ -267,20 +279,27 @@ For 32-bit x86 code addresses and import calls, preview with
 command uses missing relocations and compiler-visible declarations.
 For raw string casts, preview with
 `rebrew source inline-strings --raw-addresses --files FILE --json` and
-apply with the returned digest. Audit the edited translation unit against its
-baseline with `rebrew source check-symbol-rewrites --base HEAD --file FILE`,
+apply with `--expected-digest` set to the returned `input_digest`. Audit the
+edited translation unit with `rebrew source check-symbol-rewrites --base HEAD --file FILE`,
 then remeasure each affected target.
 
-Use `rebrew source import-related --from TARGET --pair-evidence` to
-review candidate twins before importing. Reviewed `--pair-anchors` CSVs use
-`source_va,destination_va` columns. Use `rebrew binary preview-extents` for
-extent differences backed by stored byte verdicts. Review item boundaries
-before preparing a digest-guarded `rebrew binary repair-extents` edit.
+### Inventory extents
+
+Use `rebrew binary preview-extents` for differences backed by stored byte
+verdicts. Preview reviewed boundaries with
+`rebrew binary repair-extents 0xVA=SIZE --reason TEXT --dry-run --json`.
+Apply the same repair with the preview's `--expected-digest`.
+
+### Build artifacts
 
 Compare COFF objects with `rebrew build compare-objects OLD NEW`, inspect
 MSVC map providers with `rebrew build link-providers MAP`, and use
 `rebrew build wine-load DLL Init Exit` to check exports on a trusted DLL.
-Wine runs DLL initialization. For a portable progress graphic, feed
+Wine runs DLL initialization.
+
+### Progress graphics
+
+For a portable progress graphic, feed
 `rebrew status --all-targets --json` into
 `rebrew coverage progress-svg --mode summary`. Select `map` for the
 function map or `data` for data verification. Map mode reads live project

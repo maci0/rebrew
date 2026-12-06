@@ -31,10 +31,11 @@ and user-overridden skills.
 | Review fixed-array bounds or local copies | `rebrew source simplify FILE --array-bound LINE:COLUMN=ARRAY --dry-run --json` or `rebrew source simplify FILE --copies --json` |
 | Review Clang-Tidy YAML or a Coccinelle patch | `rebrew source review-fixes PROPOSAL --dry-run --json`; applying requires native verification |
 | Review the allocation behind a data operand | `rebrew data resolve ADDRESS --width N --json` |
-| Find related functions independently of link order | `rebrew source import-related --from TARGET --pair-evidence --global-search` |
+| Review related-target pairs | `rebrew source import-related --from TARGET --pair-evidence`. Use `rebrew source import-related --from TARGET --pair-evidence --global-search` for link-order-independent search |
 | Bind reviewed replacement definitions in one edition | `rebrew source binding rebind-batch PLAN --reason EVIDENCE --dry-run` |
 | Repartition function TOML or refresh a library inventory | `rebrew metadata split-functions --dry-run`, `rebrew library headers FILE --dry-run` |
-| Review related-target pairs and inventory extents | `rebrew source import-related --pair-evidence`, `rebrew binary preview-extents` |
+| Review native inventory extents against stored byte verdicts | `rebrew binary preview-extents` |
+| Review a larger function extent | `rebrew verify --fix-sizes` checks the extended native window. `rebrew coverage catalog --fix-sizes` grows managed extents from the catalog |
 | Source ordering, linked placement and TU data | `rebrew build order-sources`, `rebrew build link-order`, `rebrew build check-text-placement`, `rebrew build check-data-placement`, `rebrew build check-tu-data` |
 | Compare build objects, inspect providers or load a DLL | `rebrew build compare-objects`, `rebrew build link-providers`, `rebrew build wine-load` |
 | Render status as an SVG | `rebrew coverage progress-svg` |
@@ -103,15 +104,11 @@ Enable `check_known_bindings = true` per target for test/verify and
 `rebrew source import-related` when resolved native DIR32 operands must agree.
 Read `relocation_bindings` conflicts
 and unresolved entries; the policy preserves unresolved/IAT handling and does
-not turn masked agreement into complete proof. Fix-sizes rechecks the extended
-native window before changing the managed extent.
+not turn masked agreement into complete proof.
 
-Use `rebrew source rename MODULE.0xVA NEW --shared-definition --dry-run --json`
-to rename all rows bound to one source definition while preserving independent
-twins. `--all-modules` deliberately has wider scope. Ambiguous users still need
-explicit binding.
-
-See [file organization](file-organization.md) for reviewed renames.
+See [file organization](file-organization.md) for `--shared-definition` and
+`--all-modules`, reviewed reference ownership, native identity retirement,
+inventory boundary repairs, and all-target organization reviews.
 
 ## Concurrent work
 
@@ -119,6 +116,3 @@ For concurrent work, agree on explicit ownership of source/header/layout edits.
 Metadata locks protect store writes, not simultaneous C edits or links in one
 build directory. Give measurements separate build directories or one linker
 writer, and stage only named, reviewed paths.
-
-See [file organization](file-organization.md) for native identity retirement,
-inventory boundary repairs, and all-target organization reviews.

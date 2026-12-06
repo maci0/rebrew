@@ -6,8 +6,8 @@ to be hand-built per project.  This command derives that scaffolding
 directly from the original binary, so a project can generate the layout
 template when needed instead of reverse-engineering it later.
 
-What it emits (source scaffolding in the target's ``reversed_dir`` unless
-overridden; the layout package in ``layout/<target>/`` under the project root):
+Source scaffolding goes in the target's ``reversed_dir``. The layout package
+goes in ``layout/<target>/`` under the project root.
 
   ``<target>.def``
       EXPORTS table with the original's ordinals (``name @ ordinal``).
@@ -325,7 +325,7 @@ def _resolve_imports(imports: list[PeImport], lib_symbols: set[str]) -> list[dic
 
 
 def gen_def(target: str, exports: list[dict[str, Any]]) -> str:
-    """Render the `.def` export block: LIBRARY name + one EXPORTS line per ordinal."""
+    """Render the ``.def`` block with LIBRARY name and one EXPORTS line per ordinal."""
     lines = [f"LIBRARY {target.rsplit('.', 1)[0]}", "EXPORTS"]
     for ex in exports:
         name = pe_name_token(ex["name"]) or f"ORDINAL_{ex['ordinal']}"
@@ -336,7 +336,11 @@ def gen_def(target: str, exports: list[dict[str, Any]]) -> str:
 def gen_crt_imports(
     target_module_name: str, imports: list[dict[str, Any]], iat_va: int | None
 ) -> str:
-    """Retain imports with /include directives listed in reference IAT order."""
+    """Render import-retention directives in reference IAT order.
+
+    Emit active ``/include`` directives for resolved include symbols and
+    comments for names or ordinals with no resolved include symbol.
+    """
     lines = [
         (
             f"/* IAT {target_module_name} 0x{iat_va:x} */"
@@ -439,9 +443,9 @@ def fmt_layout_toml(
 def gen_data_restore(
     data: bytes, target_module_name: str, raw_start: int, *, syntax: Any = None
 ) -> str:
-    """The ``.data`` gap TU: the reference's raw ``.data`` bytes ``[raw_start : raw_end]``.
+    """Render a TU from reference ``.data`` bytes ``[raw_start : raw_end]``.
 
-    This copies a caller-selected range; it does not inspect project objects
+    ``raw_end`` is the section's raw size. The copy does not inspect project objects
     or establish that they lack those bytes. The blob can duplicate native
     contributions and preserves reference pointer values without relocations.
     """

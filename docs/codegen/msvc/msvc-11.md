@@ -1,7 +1,8 @@
 # MSVC 11.0: codegen patterns
 
 MSVC 11.0 (VS 2012, CL 17.00.50522).  The newest preserved MSVC; the
-first to emit **SSE2 FP instructions** in the probe. This is one of the
+first to emit **SSE2 FP instructions** by default in these probes
+(x86 `/arch:SSE2`). This is one of the
 markers for VC 11.0 in the tested fleet.
 
 **Profiles:** `msvc-11.0`; Rich build 50522; linker 11.0.
@@ -126,9 +127,8 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
   c1 e0 03 2b 44 24 04 1b 54 24 08`): VC 10.0/11.0 both inline;
   5.0–9.0 call `__allmul`.
 - **`g_counter++` round-trips EAX even at /O1** (`a1 … 40 … a3`):
-  11.0 is the ONLY version that keeps the EAX round-trip at /O1
-  (4.1–10.0 use the memory-form `inc dword ptr [g]` (`ff 05`) at
-  /O1; 2.0 also round-trips).
+  VC 2.0 and 11.0 keep the EAX round-trip in Probe14 at `/O1`.
+  VC 4.1–10.0 use the memory-form `inc dword ptr [g]` (`ff 05`).
 - **zero-compare**: memory compare against the zero register
   (`33 c0 39 44 24 04 0f 94 c0`), the 8.0+ form.
 - **64-byte memcpy = `rep movsd`**: shared by every MSVC version.
@@ -155,7 +155,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
   24 10 ff 74 24 10 e8`): VC 11.0 is the ONLY version using the
   memory-push form at /O2 (5.0–10.0 register-load + 4-push; every
   version uses the memory-push at /O1).  The 11.0 push-from-memory
-  trait, now in its third dimension (i64 div, vtable args).
+  trait appears in this i64 division and in vtable-call argument staging.
 - **C++ `new int[n]` adds a CHECKED array-size multiply**: `mov
   edx,4; mul edx; seto cl; neg ecx; or ecx,eax` (the overflow-guard
   before the `operator new[]` call); `new int`/`delete` stay
@@ -173,7 +173,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (11.0)**: branchless if-conversion becomes `cmov` (`0f 44 c1`; the r= form too); FPU clamp via SSE `comisd`; idx via lea×8−1/×8-SIB; division magic `imul [mem]` + memory-push staging.  See RULES.md F19/F22/C27.
+- **Probe23 (11.0)**: branchless if-conversion becomes `cmov` (`0f 44 c1`; the r= form too); FPU clamp via SSE `comisd`; `idx7` via LEA ×8−1, `idx12` via ×8 SIB, and `idx24` via LEA and shift; division magic `imul [mem]` + memory-push staging.  See RULES.md F19/F22/C27.
 
 
 ## Probe24: Findings 37-43 primitives (round 21)
@@ -183,7 +183,7 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (11.0)**: clamp becomes `cmovle`/`cmovns`; ×589 imul; byte-arg movzx + memory-push args.  See RULES.md C30/C31.
+- **Probe25 (11.0)**: `clamp_le0` uses `cmovle` and `clamp_lt0` uses `cmovs` (`0f 48 c1`); ×589 imul; byte-arg movzx + memory-push args.  See RULES.md C30/C31.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)
@@ -202,13 +202,13 @@ the VC 7.0+ era marker.  Verified in probe12 (`f1`/`f2`/`fl`).
 
 ## Probe29: round-29 era markers (11.0)
 
-- **11.0 is the SSE2 boundary on the new shapes: every FP shape flips
-  to SSE**: `(int)d` → `cvttsd2si eax,[esp+4]` (`f2 0f 2c`, D12);
+- **VC 11.0 uses SSE2 for several Probe29 FP shapes**: `(int)d` → `cvttsd2si eax,[esp+4]` (`f2 0f 2c`, D12);
   `d<0.0` → `xorps; comisd; seta` (`0f 57 c0 33 c0 66 0f 2f 44 24 04
   0f 97 c0`, D14); `-d` → `movsd; xorpd [sign-const]; movsd` (D15);
   `d*2.0` → `mulsd [const]` (D16); min/max → **`cmovl`/`cmovg`; the
   only version with conditional moves** (`0f 4c`/`0f 4f`, C39).
-  Integer side: `div7_` `mul dword [esp+4]` from memory (C37);
+  Integer side: `div7_` uses signed `imul dword ptr [esp+4]`
+  (`f7 6c 24 04`, C37);
   `udiv7_` lea-tail; `mod10_` stages via esi (`56 8b 74 24 08`);
   `s16_ret` register staging; `cvt_i2d` stays x87 roundtrip
   (`fild; fstp; fld`; D13).  See RULES.md.

@@ -14,23 +14,22 @@ license: MIT
 
 Onboard a binary, then identify libraries, catalog functions, and triage.
 
-Use `rebrew-init` for scaffolding alone and `rebrew-workflow` for an
-already-onboarded target.
-
 ## Set up the target
 
 For a new project, run from the intended project root and pass the existing
 binary directly. Pin the toolchain if you know it.
 
 ```bash
-rebrew intake <path-to-binary>
 rebrew intake <path-to-binary> --toolchain <profile> --dry-run
+rebrew intake <path-to-binary>
 ```
 
-Intake copies the binary into `original/`, discovers functions, and scaffolds
-unmatched functions it can document. For a new target in an existing project,
-add it first with `rebrew cfg target add`. Continue below for library detection
-and triage. Shipped local toolchains need their images.
+For a new project, intake copies the binary into `original/`, discovers
+functions, and scaffolds unmatched functions it can document. In an existing
+project, add a new target with `rebrew cfg target add <name> --binary <path>`.
+Pass `rebrew intake <path-to-binary> --target <name>` if its configured name
+differs from the binary stem. Intake skips initial project scaffolding when
+the config exists. Prepare a missing local toolchain image during the doctor step.
 
 ### Multi-target file layout
 
@@ -40,7 +39,7 @@ in `rebrew-functions.toml`. Do not duplicate the `.c`.
 ### Linker-script scaffolding (optional, after the catalog)
 
 ```bash
-rebrew build layout --target <name>
+rebrew build layout --target bench
 ```
 
 Writes `src/bench/bench.def`, `src/bench/crt_region/crt_imports.c`, and
@@ -69,13 +68,13 @@ and `rebrew source security`: `references/binary-recon.md`.
 ```bash
 rebrew doctor                           # validate config, binary, toolchain, metadata
 rebrew doctor --json                    # machine-readable per-check report
-rebrew toolchain pull <profile>         # fetch a prebuilt image when the toolchain check fails (its fix names build)
+rebrew toolchain pull <profile>         # fetch a prebuilt image when the toolchain check fails
 rebrew cfg target list # confirm target is configured
 ```
 
 `doctor` exits 2 if a required check fails. Read `checks[].fix` in the JSON
-report. Pull a missing image or build it from the sibling recompile-toolchains
-checkout when needed. Fix a missing binary by placing it at the configured
+report. Pull a missing image or use the suggested build command with the
+sibling recompile-toolchains checkout. Fix a missing binary by placing it at the configured
 path. If you have no FLIRT signatures, generate them from the matching stock
 archive:
 
@@ -115,13 +114,12 @@ A match is the bytes, not proof the linker selected that member.
 ```bash
 rebrew coverage export --output snapshots/                         # optional portable snapshots for offline use
 rebrew coverage catalog --export-ghidra-labels --json   # write ghidra_data_labels.json (switch tables etc.)
-rebrew coverage catalog --fix-sizes --force              # backfill SIZE in rebrew-functions.toml from catalog
+rebrew coverage catalog --fix-sizes --force              # fill missing SIZE or grow short extents from the catalog
 ```
 
-Live coverage uses the configured inventory and current project state. Use
-`rebrew coverage export` for a portable snapshot. The catalog's size write requires
-terminal stdin for confirmation unless you pass `--force`. Writing with
-`--json` also requires `--force`, even with a terminal.
+Live coverage uses the configured inventory and current project state. See
+[apply confirmation](../rebrew-workflow/SKILL.md#apply-confirmation) for the
+catalog's size write and `--force` rules.
 
 ### 4. Initial Triage
 

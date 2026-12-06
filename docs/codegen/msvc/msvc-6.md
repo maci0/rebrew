@@ -9,9 +9,11 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 ## Prologue & frame pointer
 
-- `/O1`/`/O2`: no frame pointer; args `[esp+4]`+; `push ebp; mov
-  ebp,esp` (`55 8b ec`) appears only unoptimized or with `/Oy-`
-  (smoke `msvc-6.0/t.obj` is unoptimized and framed).
+- Simple `/O1` and `/O2` probes often omit the frame pointer and use
+  `[esp+4]` onwards for arguments. The unoptimized smoke object
+  `msvc-6.0/t.obj` uses `push ebp; mov ebp,esp` (`55 8b ec`), as do
+  Probe7 `_seh1`/`_seh2` at `/O2` and Probe13 `_bf_set` at `/O1`.
+  `/Oy-` disables frame-pointer omission.
 - `bigstack` (6 KB frame): `mov eax,0x1770; call __chkstk; …; add
   esp,0x1770; ret`; no /GS cookie (VS2005 /GS arrives in VC 8.0).
 
@@ -24,10 +26,10 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 
 ## Register conventions
 
-- Callee-saved `ebx/esi/edi`; **no constant caching**: VC 6.0 folds a
-  loop-invariant constant into immediate stores (`mov [mem],imm32`,
-  `c7`) where 4.x/5.0 hoist it into a callee-saved register (the
-  pre-6.0 fingerprint is absent in 6.0).
+- Callee-saved registers are `ebx/esi/edi`. The Guild VC 6.0 case
+  uses immediate stores (`mov [mem],imm32`, `c7`) where the earlier
+  cases hoist the constant into a callee-saved register. See
+  [RULES.md](../RULES.md) B9 for the probe comparison.
 - Unsigned char sum: `mov dl,[mem]` + `add eax,edx` (same as 5.0).
 
 ## Integer division
@@ -56,13 +58,13 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
 ## Padding & nops
 
 - MSVC6 nop ladder: `90` (1B), `8b ff` `mov edi,edi` (2B), `8d 74 26 00`
-  `lea esi,[esi]` (3B), `8d 74 20 00`/…, `8d a4 24 00 00 00 00` (7B);
+  `lea esi,[esi]` (4B), `8d 74 20 00`/…, `8d a4 24 00 00 00 00` (7B);
   inter-function/link-time padding.  `cc cc` int3 runs are MSVC-style
   filler (rt63: 34 int3 runs).
-- `8b ff` as 2-byte padding is *not* a version marker: linked VC 6.0
-  binaries show ~10/15KB of `.text` (rt63: 11, tcmd: 12), VC 5.0
-  binaries show 0; observed, but not proven unique to 6.0 (VC 7.0+
-  also emits it).
+- Linked VC 6.0 samples recorded roughly ten `8b ff` occurrences per
+  15 KB of `.text` (rt63: 11, tcmd: 12). The VC 5.0 samples recorded
+  zero. Check instruction boundaries because VC 7.0+ also emits the
+  padding form and these bytes can occur inside other instructions.
 
 ## Stack probes
 
@@ -118,8 +120,8 @@ The C1 build narrows the service pack to one of these groups. Linker 6.0.
   Complex-function optimizer differences between SPs are possible but
   not reproduced.
 - What IS unique to the 6.0 family vs 7.0+: no `lea esp,[esp]`
-  loop-alignment nops, the shift-after-move unsigned division tails, no `mov
-  edi,edi`-heavy padding.  Identity must come from the Rich header (C1
+  loop-alignment nops in the tested bodies and the shift-after-move
+  unsigned division tails.  Identity must come from the Rich header (C1
   builds 8168/8447/8966/9782) + linker 6.0.
 
 ## Version deltas
@@ -192,7 +194,7 @@ VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (6.0)**: the guild-doc rules verify in full here; C24 fused negation, F17 byte-live switch preamble, F15 `or ch,0x30`/`test ah,0x60` AH-slot ops, E11 opaque-memset negative (simple rep-stosd form), F13 no-scalarization negative.  See RULES.md C24/F15/F16/F17/E11.
+- **Probe22 (6.0)**: the guild-doc rules verify in full here; C24 fused negation, F17 byte-live switch preamble, F15 `or ch,0x30`/`test ah,0x60` AH-slot ops, E11 opaque-memset negative (simple rep-stosd form), F16 no-scalarization negative.  See RULES.md C24/F15/F16/F17/E11.
 
 
 ## Probe23: Findings 23-36 shapes (round 20)
@@ -207,7 +209,7 @@ VC 6.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (6.0)**: branchless clamp (the doc's setle/dec/and form); ×589 five-lea chain; byte-arg raw push (`mov al,[mem]; push eax`; refutes the doc's unreproducibility claim for the simple shape); byte-first sum load.  See RULES.md C30/C31/E21/E22.
+- **Probe25 (6.0)**: branchless clamp (the doc's setle/dec/and form); ×589 five-lea chain; byte-arg raw push (`mov cl,[eax+4]; push ecx`; refutes the doc's unreproducibility claim for the simple shape); byte-first sum load.  See RULES.md C30/C31/E21/E22.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)

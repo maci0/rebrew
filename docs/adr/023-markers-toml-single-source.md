@@ -58,15 +58,12 @@ identity and state. A migrated `.c` file is pure C.**
 - **The marker set is unshackled.** `VTABLE` and `STRING` are now legal
   markers (`VALID_MARKERS`, parser regexes, lint E001/E015 exemptions on
   par with `GLOBAL`/`DATA`).
-- **Interop as output.** *(Superseded; see the amendment at the end: the
-  reccmp CSV, `data.json` and `objdiff.json` emitters are deleted, and a
-  community recomp build reads the reccmp-compatible source tree.)*
 - **Interop as output (original decision, kept for the record).** The reccmp CSV, `data.json`, and
   `objdiff.json` stay thin emitters over `build_function_registry`. A
   community recomp build that needs inline markers reads the reccmp CSV
   (`rebrew catalog --csv`) rather than reading the source tree as the
-  contract. *(Superseded; see the amendment at the end: these emitters are
-  deleted, so the command and file named here do not exist.)*
+  contract. The export amendment below retired these emitters. Community
+  builds that need inline markers read a reccmp-compatible source tree.
 
 ## Consequences
 
@@ -93,7 +90,7 @@ identity and state. A migrated `.c` file is pure C.**
 - Community round-trips (reccmp-based dashboards, PRs with markers)
   re-enter through the source tree or a re-annotated copy: inbound
   sources always re-verify through the pinned image anyway.  (The CSV
-  half of this is amended above: there is no CSV export.)
+  half of this was superseded by the export amendment below.)
 
 *(Amended: the export half of this decision is superseded. `catalog/export.py`
 is deleted, so `data.json`, the reccmp CSV and `rebrew catalog --csv` /

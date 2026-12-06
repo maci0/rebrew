@@ -1,4 +1,4 @@
-"""Property-based fuzz tests for the ``rebrew float_const`` byte scanner.
+"""Property-based tests for ``find_float_consts``, used by ``rebrew binary analyze``.
 
 The scanner runs over raw code buffers taken from a target binary the user
 pointed the CLI at, so its instruction bytes, operand displacements, and

@@ -324,11 +324,12 @@ def change_source_binding(
     project_root: Path | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Retire or replace one source claim, retaining native size and all evidence.
+    """Retire or replace one source claim while preserving native evidence.
 
-    No comparison verdict is copied from a counterpart or retained for a changed
-    claim. The counterpart is checked and left byte-for-byte unchanged. Preview
-    reads create no files; apply validates again under the shared writer lock.
+    Keep the native ``size`` and prior ``verification``. Clear the current
+    ``status`` and record the previous claim in ``binding_history``. The
+    counterpart is checked and left byte-for-byte unchanged. Preview reads
+    create no files. Apply revalidates under the shared writer lock.
     """
     _validate_change(module, va, reason, identity, counterpart_va)
     if expected_digest is not None and (

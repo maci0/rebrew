@@ -29,16 +29,15 @@ the corpus:
     segments with content → `msvc` "16-bit MSVC-style" (medium); a
     segment-less synthetic NE stays `unknown` (no evidence).
 - `_diec_version_hint` falls back to the Microsoft Linker version when no
-  compiler record exists, mapped through `_linker_era_hint`
-  (5.10/5.11/5.12 → 5.0, 6.x → 6.0, 7.1 → 7.1, 7.x → 7.0, 8.x → 8.0,
-  9.x → 9.0, 10.x → 10.0, 11.x → 11.0; an unmapped version yields no era,
-  so the hint carries the raw linker version alone
-  ("MSVC-era (linker 4.10.3019)")),
-  labeled with the raw linker version ("MSVC 5.0 (linker 5.12.9049)").
+  compiler record exists. `_linker_era_hint` maps 5.10/5.11/5.12 → 5.0,
+  6.x → 6.0, 7.1 → 7.1, other 7.x → 7.0, 8.x → 8.0, 9.x → 9.0,
+  10.x → 10.0, and 11.x → 11.0. The hint includes the raw linker version
+  ("MSVC 5.0 (linker 5.12.9049)"). An unmapped version yields no numbered
+  era ("MSVC-era (linker 4.10.3019)").
 
 ## Consequences
 
-- The full corpus is now family-classified: ski16 → msvc (16-bit),
+- The audited corpus was family-classified: ski16 → msvc (16-bit),
   holiday → delphi (high conf), ski32/win2k → msvc with era hints;
   explorer.exe gets "MSVC 5.0 (linker 5.12.9049)" instead of a blank hint.
 - The NE family feeds `intake` profile selection and blocker wording:

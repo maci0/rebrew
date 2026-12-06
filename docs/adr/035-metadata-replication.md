@@ -14,7 +14,7 @@ offline edits or prefer a machine with a fast clock.
 ## Decision
 
 Extend the metadata storage boundary from ADR 034 with independent nonempty
-`read_backends` and `write_backends` lists in project configuration. Readers use
+`[metadata].read_backends` and `[metadata].write_backends` lists. Readers use
 configured order and fall back only on unavailability. Missing documents,
 invalid data and unsupported schemas remain authoritative outcomes or errors.
 A single `backend` selection remains available for single-backend projects.
@@ -42,7 +42,7 @@ reviewed operation and is refused while routing multiple backends.
 
 The journal and replica receipts are durable recovery inputs, not disposable
 caches. TOML and SQLite backups include the local files. PostgreSQL database
-backups still require the project's local recovery files alongside them.
+backups still require the project's [local recovery files](../METADATA.md#backup-and-restore).
 
 Backends commit independently. A successful operation means its recovery
 journal is durable; it does not mean every configured replica is current.

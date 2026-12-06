@@ -1,8 +1,8 @@
 # ADR-015: Compile backends: local docker images plus the recompile service
 
 - **Status**: Amended by [ADR-016](016-image-backed-native-profiles.md)
-  (the blockers recorded below are resolved; every shipped profile is
-  image-backed now)
+  (the remaining packaged native profiles gained images) and
+  [ADR-032](032-experimental-unshare.md) (explicit local backend selection).
 - **Date**: 2026-09
 
 ## Context
@@ -26,18 +26,14 @@ not land yet with the artifacts then at hand:
 - `watcom-2.0-win16` needed the 16-bit media, which was user-supplied and
   absent.
 
-Those blockers were cleared in
-[ADR-016](016-image-backed-native-profiles.md); the Decision below reflects
-the backends that remain in force.
-
 ## Decision
 
 Keep the local docker image as the default backend, and add the recompile
 service as a second, opt-in backend.
 
-- `rebrew.compile.recompile_url` selects it, from `REBREW_RECOMPILE_URL`
+- `rebrew.compiler.compile.recompile_url` selects it, from `REBREW_RECOMPILE_URL`
   (env wins) or `[compiler] recompile_url`.
-- `rebrew.recompile_client` carries the transport: request caps mirrored
+- `rebrew.compiler.recompile_client` carries the transport: request caps mirrored
   from the service, artifact download, and a typed `RecompileError` for
   unreachable and non-2xx replies.
 - The local compile cache keys an object on the inspected image id
@@ -47,13 +43,14 @@ service as a second, opt-in backend.
   tag is display metadata. A missing or malformed id compiles uncached.
   The recompile response carries no image id, so remote results are not
   cached and a local Docker id is not used as remote provenance.
-- `recompile_emit_assembly` requests assembly output; current Recompile treats training consent separately.
+- `recompile_emit_assembly` requests assembly output. The client does not
+  request training consent or corpus retention.
 
 The image-backed migration for `gcc-14.2.0`, `mingw-16.2.0`,
 `clang-18.1.8`, and `watcom-2.0-win16` landed in
-[ADR-016](016-image-backed-native-profiles.md): every shipped profile is
-image-backed now.  An image-less native branch remains only for plugin
-toolchains registered without an `image`.
+[ADR-016](016-image-backed-native-profiles.md). An image-less native branch
+remains for toolchains registered without an `image`. See the
+[toolchain guide](../TOOLCHAIN.md#compile-backends) for current backend options.
 
 ## Consequences
 
@@ -61,9 +58,7 @@ toolchains registered without an `image`.
   service. Local cache entries are pinned to the image id that ran.
   Remote results are not entered in that cache, so a backend switch
   cannot serve the other's object.
-- *(Historical; superseded by ADR-016:)* at acceptance, `gcc-14.2.0`,
-  `mingw-16.2.0`, `clang-18.1.8` and `watcom-2.0-win16` were still native
-  specs and the Decision deferred their images.  That migration landed;
-  whether it also retires `match --link/--lib/--no-compare-obj` remains a
-  separate product decision.  `wibo.py` / `headless.py` remain for doctor /
-  init / plugin host paths, not as a shipped-profile compile backend.
+- The image migration left `match --link/--lib/--no-compare-obj` as a
+  separate product decision. The `rebrew.wibo` and
+  `rebrew.compiler.headless` helpers remain for doctor, init and plugin
+  host paths.

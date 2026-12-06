@@ -6,9 +6,8 @@ reciprocal-division pattern in these probes. The unsigned division tail shifts
 
 **Profiles:** `msvc-5.0`, `msvc-5.0-sp1`, `msvc-5.0-sp2`, `msvc-5.0-sp3`; linker
 5.0/5.10/5.12.  VC 5.0-era linkers write a Rich header with C1 build 0
-(the Win2K binaries; linker 5.12; show `C1/C2 build 0`), so the Rich
-header does not pin the exact compiler here; the linker version (5.x)
-does.  VC 2.0–4.2 linkers write no Rich header at all.
+in the Win2K binaries (linker 5.12, `C1/C2 build 0`). Use the linker
+version to identify the 5.x family when the Rich header lacks a C1 build.  VC 2.0–4.2 linkers write no Rich header at all.
 
 ## Prologue & frame pointer
 
@@ -21,12 +20,11 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
 
 ## Register conventions
 
-- Callee-saved `ebx/esi/edi`; **constant caching**: a loop-invariant
-  small constant is hoisted into a callee-saved register and stored via
-  it (`mov ebx,imm32` then `mov [mem],ebx`); the pre-6.0 fingerprint
-  (validated on the Europa 1400 server, whose player-init loop caches
-  1000 in `ebx`; see [TOOLCHAIN.md](../../TOOLCHAIN.md)).  VC 6.0 folds the
-  constant into immediate stores instead.
+- Callee-saved registers are `ebx/esi/edi`. In the Guild example, the
+  Europa 1400 server player-init loop caches 1000 in `ebx`
+  (`mov ebx,imm32` then `mov [mem],ebx`). The VC 6.0 comparison keeps
+  immediate stores. See [TOOLCHAIN.md](../../TOOLCHAIN.md) and
+  [RULES.md](../RULES.md) B9 for the scope of that observation.
 - Zero-tests now use `test reg,reg` (`85 d2`): the `cmp reg,zeroreg`
   idiom of 2.0/4.x is gone.
 - Unsigned char sum: `mov dl,[mem]; add eax,edx` (the `mov dl` + `add`
@@ -54,6 +52,8 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
   `−1.0, 1.0, 2.0, 0.5, −3.0`: VC 6.0+ stores the positive constants
   and emits `fadd` (`dc 05`)/`fmul` (`dc 0d`) instead.  (VC 2.0/4.x use
   `fld1` (`d9 e8`) for `+1.0`; VC 6.0+ use `fadd [const]`.)
+  The marker is the subtraction encoding of an addition together with
+  the negated constant. `dc 25` alone also occurs in ordinary subtraction.
 
 ## Loops / String ops / Padding / Switch
 
@@ -75,14 +75,8 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
 
 ## 100% unique to this version
 
-- **FP constant adds via `fsub`/`fsubr` with NEGATED `.rdata` constants**:
-  one observed difference from VC 6.0: `a+1.0` →
-  `fld [esp+4]; fsub qword [−1.0]` (`dc 25`), `a*3.0+2.0` → `fmul [−3.0];
-  fsubr [+2.0]` (`dc 0d`/`dc 2d`), with −1.0/−3.0 in .rdata.  VC 6.0+
-  emits `fadd`/`fmul` with positive constants; VC 2.0/4.x use `fld1`.
-  Caveat: `dc 25` alone is not a marker (plain `fsub m64` occurs in any
-  compiler's subtraction); the marker is the fsub-after-fld encoding of
-  an *add* plus the negated constant table.
+- **FP constant adds via `fsub`/`fsubr`**: see the [FP examples and
+  their negated constants](#fpu--sse) for the distinction from VC 6.0.
 - **Shared with VC 6.0 (era markers, not 5.0-only):** the unsigned-div
   magic tail `mov eax,edx; shr eax,N` (`8b c2 c1 e8 N`, or `d1 e8` for
   shift 1); VC 7.0+ emits `shr edx,N; mov eax,edx` (`c1 ea N 8b c2`);
@@ -99,16 +93,14 @@ does.  VC 2.0–4.2 linkers write no Rich header at all.
   (confirmed in the real VC 6.0 binary rt63: 1 hit); VC 8.0+ unroll
   the dword compares, and GCC/Watcom/Borland call `memcmp`.  Shared
   by 2.0–7.1.
-- The pre-6.0 constant-hoist signal marks the 4.x/5.0 era (not 5.0
-  alone).  Distinguish 5.0 from 6.0 via the FP encoding above, the
+- The Guild constant-hoist observation spans VC 4.x/5.0 (RULES.md B9).  Distinguish 5.0 from 6.0 via the FP encoding above, the
   linker (5.x) or the Rich header (VC 6.0+ has one, C1 builds
   8168…9782).
 
 ## Version deltas
 
 - From VC 4.x: magic division replaces real `div`; `xor edx,edx` replaces
-  `sub edx,edx`; `test reg,reg` replaces `cmp reg,zeroreg`; constant
-  caching into callee-saved registers.
+  `sub edx,edx`; `test reg,reg` replaces `cmp reg,zeroreg`.
 - To VC 6.0: later probes record differences, including caller code for small static helpers (Probe12). Both versions keep the calls. The Rich header and linker version provide
   separate identity evidence.
 
@@ -196,7 +188,7 @@ emits 34 bytes for `f2` and 41 for `fl`, while VC 6.0 emits 31 and
 
 ## Probe25: Finding 44 primitives (round 22)
 
-- **Probe25 (5.0)**: **branchless clamp begins (`setle cl; neg ecx; and`)**; ×589 five-instruction lea chain; raw byte push.  See RULES.md C30/C31/E21.
+- **Probe25 (5.0)**: **branchless clamp begins (`setle cl; dec ecx; and eax,ecx`)**; ×589 five-instruction lea chain; raw byte push.  See RULES.md C30/C31/E21.
 
 
 ## Probe26: Finding 45 early-return placement (round 23)

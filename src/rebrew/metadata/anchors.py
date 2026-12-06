@@ -263,7 +263,11 @@ def _parse_address_anchors(source: str, syntax: AddressCommentFormat) -> list[Ad
 def add_address_anchor(
     source: str, module: str, va: int, name: str, *, syntax: AddressCommentFormat | None = None
 ) -> str:
-    """Add an address above each definition/declaration of *name*, idempotently."""
+    """Add an address anchor above each definition or declaration of *name*.
+
+    Skip declarations that already have a matching ``(module, va, name)``
+    anchor. Raise ``ValueError`` when no declaration of *name* exists.
+    """
     syntax = syntax or DEFAULT_ADDRESS_COMMENTS
     declarations = (
         pascal_syntax(source.encode("utf-8", errors="surrogateescape"))[2]

@@ -18,9 +18,8 @@ What it delegates to (no second mechanism):
 
 - YAML: :func:`parse_splat_config`, a strict PyYAML ``SafeLoader``-based
   reader for the config subset splat's own ``create_config`` emits (see
-  "Config subset" below). The loader restricts scalar coercion and refuses
-  duplicate keys; anything outside the subset is a hard error, never a
-  silent misread.
+  "Config subset" below). The loader restricts scalar coercion and rejects
+  unsupported YAML constructs. The importer separately reports unused keys.
 - Symbols: :func:`rebrew.symbol_addrs.parse_symbol_addrs` reads every
   ``symbol_addrs_path`` file, including the rich ``// type:``/``// size:``
   trailing comments the ``rebrew export symbols`` writer emits.
@@ -49,9 +48,8 @@ What a splat config cannot give rebrew (skipped on purpose, reported by
   links with the target's toolchain).
 - PSX/MIPS/N64 segment vocabulary: ``platform`` values other than ``win32``
   and the subsegment types behind them (``Vtx``/``Gfx``/``Yay0``/``Ci4``/
-  ``Rdata``-style assets, ``c``/``hasm`` split ranges).  rebrew has no
-  compiler profile for those targets and no asset pipeline, so a non-win32
-  platform is refused outright rather than half-imported.
+  ``Rdata``-style assets, ``c``/``hasm`` split ranges). This importer supports
+  only ``win32`` configs and rejects other platforms before planning a write.
 - splat's reassembly-only fields: ``asm_path``/``src_path``/``asset_path``/
   ``o_as_suffix``/``cache_path``/``section_order``/``string_encoding`` and the
   rest of the ``options`` keys this module reports as ignored (each with its
@@ -110,10 +108,7 @@ if TYPE_CHECKING:
 
 lazy from rebrew.cli import console
 
-#: The splat ``platform`` values this importer understands.  A config for any
-#: other platform names a target rebrew cannot compile (MIPS/PSX/N64 assets and
-#: segment vocabularies), so the import refuses instead of writing annotations
-#: against the wrong architecture.
+#: This importer supports the win32 splat segment and asset vocabulary.
 SUPPORTED_PLATFORM = "win32"
 
 #: The largest offset or address a config may give: int64, which holds every
@@ -1498,14 +1493,12 @@ def _first_ext(cfg: Any) -> str:
 
 
 def apply_plan(plan: ImportPlan, force: bool = False, dry_run: bool = False) -> dict[str, Any]:
-    """Write *plan* into the project.
+    """Write *plan* into the project and report written and unchanged items.
 
-    Raises :class:`ValueError` when an annotation conflicts with an existing
-    one: an ``unresolvable`` conflict (the VA is already annotated in another
-    file, and a second binding for one VA would fail lint E013) always refuses,
-    and an overridable one refuses unless *force* is set.  *dry_run* returns
-    the same report without touching the project and never refuses, so the
-    preview can show the conflict.
+    An ``unresolvable`` conflict, such as an address claimed by another file
+    that would fail lint E013, always raises ``ValueError``. Other conflicts
+    raise unless *force* is set. *dry_run* returns ``written=[]`` and
+    ``unchanged=0`` before applying changes or refusing conflicts.
     """
     written: list[str] = []
     if dry_run:

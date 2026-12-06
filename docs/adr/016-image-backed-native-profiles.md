@@ -58,9 +58,10 @@ Every shipped compiler profile is image-backed:
   those specs carry `runtime = "wine"` and declare no `tool_root` (one gcc
   driver, no CL/LINK/LIB), so the CMake bridge refuses them with an
   actionable error rather than generating a broken toolchain file.
-- The ELF profiles carry empty `includes`/`libs`: the C library and mingw
-  headers ship inside the image, so no host `/usr/include` is bind-mounted
-  over the container's tree.
+- The ELF profiles carry empty `includes`/`libs` and use the C library and
+  headers inside their images. MinGW likewise ships its own headers inside
+  the PE compiler image. The runner leaves the container's
+  `/usr/include` tree in place.
 - Both Watcom images pin the dated `2026-09-01-Build` Open Watcom snapshot.  The
   moving `Last-CI-build` tag the 32-bit image used to reference was republished,
   so its recorded sha256 stopped resolving upstream; a dated release asset

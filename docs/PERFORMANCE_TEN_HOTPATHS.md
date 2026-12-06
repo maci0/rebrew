@@ -1,10 +1,12 @@
 # Ten hotpath microbenchmarks
 
-Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with the retained changes. Timings exclude imports and fixture creation. Each workload checks results against generated expectations or a pinned digest; cache state and dimensions accompany every report.
+Ten deterministic synthetic workloads compare baseline `d598d5ec15a1` with candidate `b8ea2696`. Timings exclude imports and fixture creation. Each workload checks results against generated expectations or a pinned digest; cache state and dimensions accompany every report.
 
-The primary clock is `process_time_ns`; `perf_counter_ns` wall samples are also retained. Each script warms once, then records nine samples. Final runs were sequential in before/after/after/before order (18 CPU samples per revision per workload), with BLAS limited to one thread. [Raw reports, medians and candidate source hashes](PERFORMANCE_TEN_HOTPATHS.json) preserve the measurements.
+The primary clock is `process_time_ns`; `perf_counter_ns` wall samples are also retained. Each script warms once, then records nine samples. Final runs were sequential in before/after/after/before order (18 CPU samples per revision per workload), with BLAS limited to one thread. [Raw reports, medians and candidate source hashes](PERFORMANCE_TEN_HOTPATHS.json) preserve the measurements. The JSON’s `speedup` field is the before/after median CPU ratio for every row, including controls.
 
-CPU time excludes descheduling; it does not make a shared host immune to frequency changes, cache contention or garbage-collection effects. The unchanged controls varied substantially. Their ratios are not speedups, and small differences, including metadata loading, remain unconfirmed. These component timings do not establish whole-command gains.
+The nested reports use CPU seconds in `cpu_samples` (analysis, metadata and workflow) or `cpu_samples_seconds` (formats). A format sample totals three archive runs or two OMF runs. Matcher samples are integer nanoseconds in `cpu_ns.samples`. The pooled summaries use seconds.
+
+CPU time excludes descheduling; it does not make a shared host immune to frequency changes, cache contention or garbage-collection effects. The unchanged `binding_resolution_inventory` control varied by 1.44×. Small differences, including metadata loading, remain unconfirmed. These component timings do not establish whole-command gains.
 
 | Workload | Input | Before CPU ms | After CPU ms | Interpretation |
 |---|---|---:|---:|---|
@@ -34,7 +36,7 @@ Archive-header tweaks, binding-path reuse, struct offset caching and a bisected 
 
 ## Reproduction
 
-Run from a contributor checkout with its Python 3.15 environment already installed:
+Run from candidate `b8ea2696` with its Python 3.15 environment:
 
 ```sh
 for domain in analysis formats metadata workflow matcher; do
@@ -43,7 +45,7 @@ for domain in analysis formats metadata workflow matcher; do
 done
 ```
 
-To measure the baseline, keep using these same scripts and interpreter, but set `PYTHONPATH` to a detached checkout of the baseline commit (`BASELINE/src:BASELINE`). Alternate the revisions and keep raw samples. The scripts generate private temporary fixtures and do not use a real project or invoke native compilers.
+To measure the baseline, keep using these same scripts and interpreter, but set `PYTHONPATH` to a detached checkout of `d598d5ec15a1` (`BASELINE/src:BASELINE`). Alternate the revisions and keep raw samples. The scripts generate private temporary fixtures and do not use a real project or invoke native compilers.
 
 ## Validation and limits
 

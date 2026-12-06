@@ -4,7 +4,7 @@ Provides function classification (difficulty estimation,
 unmatchable detection), naming conventions (filename generation, sanitization),
 and data loading helpers shared across multiple CLI tools.
 
-Extracted from skeleton.py and todo.py to eliminate circular dependencies.
+Shared by ``rebrew.skeleton`` and ``rebrew.todo`` to avoid circular imports.
 """
 
 import re

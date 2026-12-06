@@ -15,33 +15,19 @@ license: MIT
 
 Work loop: `todo` → library check → native review → C → `test`/`diff` → `verify`/lint. Switch to matching when byte improvements stall.
 
-`rebrew <command>` invokes the CLI. `rebrew-workflow` names a skill only.
-CMake uses `rebrew build driver <cl|link|lib> -- <arguments>`, and objdiff uses
-`rebrew build objdiff-driver <target> <base-object>`. Pass compiler flags
-after `--` to forward them unchanged.
-
 Project commands search upward from the working directory for
-`rebrew-project.toml`. Binary inspection can also take a binary path. Use `--json` (`Output results as JSON`). `--dry-run` means `Preview
-changes without writing`. Watch loops reject `--json`; use a one-shot run.
-Run `rebrew <command> --help` before combining flags.
+`rebrew-project.toml`. Binary inspection can also take a binary path. See the
+project AGENTS.md CLI Tools section for driver syntax, output and selection
+options. Run `rebrew <command> --help` before combining flags.
 
-`--all` selects every eligible item in the selected target only. Override the
-default target with `--target NAME`. `--all-targets` repeats the same item
-selection across all configured targets and excludes `--target`.
-`--source-targets` repeats across targets bound to one source file and excludes
-`--target` and `--all-targets`. `rebrew verify` covers every
-function in the selected target and reuses cached results. `--no-cache`
-rechecks them without saved verdicts; compiler objects may be cached.
-`rebrew source rename --shared-definition` selects one shared definition.
-`--all-modules` also selects independent definitions with the old name.
+### Apply confirmation
+
 Applying `rebrew cache clear`, `rebrew cfg target remove`, `rebrew cfg module remove`,
 `rebrew coverage catalog --fix-sizes`, `rebrew source merge`, or `rebrew source split`
 requires terminal stdin for confirmation or `--force`. Applying with
 `--json` always requires `--force`. Piped answers cannot confirm. Where offered,
 `--dry-run --json` previews without `--force`.
 See [annotation format](references/annotation-format.md) for address anchors.
-
-For SIZE_MISMATCH alignment fields, see the diff analysis section of `rebrew-matching`.
 
 ## Before Writing a Helper
 
@@ -60,7 +46,7 @@ for Ghidra/BinSync integration.
 
 ```bash
 rebrew todo --json                      # Primary: highest-impact action items
-rebrew todo --category start-function --json    # --category: setup | compile-error | extract-error | fix-delta | improve-match | start-function | missing-annotation | identify-library | run-prover | documented (audit-only) | naked-reconstruction | data-drift | start-data | exact-only | postlink-mangled
+rebrew todo --category start-function --json
 rebrew library scan-signatures --json                     # FLIRT scan: identify known library functions (fast wins)
 rebrew library crt-match --all --json           # CRT sources per LIBRARY function (needs `rebrew cfg detect-crt apply` first)
 rebrew similarity function 0x10001000 --json        # Find structurally similar functions (same source family)
@@ -71,6 +57,11 @@ Rank by affected bytes, then effort; setup first, linked-match audits last.
 Shared-TU compile failures collapse to one action (`affected_functions`); `impact_bytes` is scope, not promised gain. JSON shares `status --json` accounting.
 Keep file agreement, accounted `.text`, and stored data verdicts separate;
 function source counts do not measure matched bytes.
+
+Categories include `setup`, `compile-error`, `extract-error`, `fix-delta`,
+`improve-match`, `start-function`, `missing-annotation`, `identify-library`,
+`run-prover`, `documented`, `naked-reconstruction`, `data-drift`, `start-data`,
+`exact-only`, and `postlink-mangled`.
 
 - `documented`: audit-only, hidden from the default list.
 - `extract-error`: symbol missing from `.obj`; fix the row or the definition before GA.
@@ -138,15 +129,15 @@ rebrew binary asm show 0x<VA> --size 128 --format nasm # NASM-reassembleable sou
 rebrew binary asm show 0x<VA> --size 128 --json # structured JSON output
 ```
 
-### Volatile Metadata
+<a id="volatile-metadata"></a>
+
+## Function metadata
 
 > [!CAUTION]
-> **Volatile metadata lives in `rebrew-functions.toml` and `rebrew-functions.d/*.toml` at `cfg.metadata_dir`.
-> Never hand-edit these stores or place state in C.** `rebrew test` and
-> `rebrew verify` record byte verdicts. `rebrew prove` records PROVEN.
-> Use `rebrew blocker set/clear` or the locked owner APIs for metadata changes.
-> TOML and SQLite use mode 0444 at rest. PostgreSQL uses database permissions.
-> See [annotation format](references/annotation-format.md) for storage and migration.
+> **Keep function state in managed metadata.** `rebrew test` and `rebrew verify`
+> record byte verdicts. `rebrew prove` records PROVEN. Use `rebrew blocker set/clear`
+> for blocker edits. See [annotation format](references/annotation-format.md) for
+> store ownership, locking, permissions, and migration.
 
 Function metadata field identifiers used by the CLI and validation:
 STATUS, SIZE, CFLAGS, TOOLCHAIN, BLOCKER, BLOCKER_DELTA, NOTE, GHIDRA, ANALYSIS,
@@ -173,31 +164,33 @@ rebrew diagnose probe src/<target>/<file>.c --json    # read-only ruler: strict 
 
 On a multi-function file, `--va` selects the metadata binding at that VA (its symbol
 and fallback size come from it, the same rule as diff/match/prove). Pass
-`--symbol` too to override the symbol explicitly; with no `--va`/`--symbol`/
-`--size`, every bound function in the file is tested. `--va`, `--symbol`,
-`--size`, `--cflags`, `--toolchain`, and `--target-bin` exclude `--all`.
-`--dir`, `--module`, and `--jobs` require `--all`.
+`--symbol` too to override the symbol explicitly. With no `--va`, `--symbol`,
+or `--size`, every bound function in the file is tested. See the project
+AGENTS.md CLI Tools section for `--all` option constraints.
 
 **`--dry-run` previews without applying changes.** `test` single-file: compile
 + preview STATUS; `test --all --dry-run`: list only; `prove` / `verify`:
 preview STATUS and cache writes. `rebrew match batch --dry-run` lists selected
 functions without compiling. `rebrew match run --seed-llm --dry-run` previews
-the seed request; other single-function searches compile and reject `--dry-run`.
+the seed request. `match run` otherwise rejects `--dry-run`. `rebrew match qualifiers --dry-run`
+lists declarations without compiling. `match flags` and `match toolchains` offer
+`--count` to estimate compiles without running them.
 
 `--watch` on `test`/`verify`/`diff`/`prove`/`match run` and `sync watch` run
 terminal loops. Start them only when requested and stop them when done.
 Use a one-shot run for a JSON report.
 `diff --dry-run` requires `--fix-blocker`.
 
-`rebrew test` syncs STATUS (`--no-promote` skips): EXACT/RELOC updates and
-clears BLOCKER unless the `.c` still has `__asm`, `_asm`, or `__emit` (kept;
-lint W020). NEAR_MATCHING (≥60%) updates; STUB (<60%) demotes; PROVEN is
-replaced by the byte result; SKIP stays parked (`--force-status` unparks).
+`rebrew test` syncs STATUS unless `--no-promote` is set. After size checks,
+≥60% agreement on a byte mismatch is `NEAR_MATCHING` and lower agreement is
+`STUB`. A byte verdict replaces PROVEN. By default SKIP stays parked and
+`SIZE_MISMATCH` or `MISSING_SIZE` preserves STUB. Single-function
+`--force-status` can unpark SKIP or record `SIZE_MISMATCH` over STUB.
 A linked EXACT stays EXACT on an object RELOC while its raw-link evidence holds
 (`references/verify-and-progress.md`).
-`rebrew verify` uses the same clear rule. `diff --fix-blocker` still clears a
-clean diff; do not use it to drop an asm BLOCKER. Exit: `0` EXACT/RELOC · `1`
-NEAR/STUB · `2` compile/extract error.
+See [BLOCKER rules](references/verify-and-progress.md#core) for EXACT/RELOC
+and assembly. Exit 0 means EXACT/RELOC, exit 1 means NEAR_MATCHING, STUB, or
+SIZE_MISMATCH, and exit 2 reports a tooling or usage error.
 
 ```bash
 rebrew diff src/<target>/<file>.c        # byte diff vs target
@@ -207,6 +200,7 @@ rebrew diff 0x<VA> --json                # JSON diff + structural similarity + b
 `rebrew diff` accepts a VA or symbol in place of the path. Exit 1 reports
 structural (`**`) or invalid-relocation (`XX`) rows. Exit 2 reports a command error.
 For unresolved `[0]` globals, see `rebrew-data-analysis`.
+For SIZE_MISMATCH alignment fields, see the diff analysis section of `rebrew-matching`.
 
 The rest of the diff surface: `--mismatches-only`, `--register-aware`,
 `--format csv`, `--fix-blocker`, `rebrew blocker set/clear`, the `**`/`RR`/`XX`
@@ -220,17 +214,18 @@ For splitting/merging and call graphs, read `references/file-organization.md`.
 ## 6. Verify and Track Progress
 
 `rebrew doctor` checks setup. `rebrew verify --compare` uses a compatible
-baseline in `.rebrew/`. `rebrew lint --json` reports inline state, and
+baseline in `.rebrew/`. `rebrew lint --json` reports forbidden inline metadata
+(E024) and store issues (including W031, W037 and W038).
 `rebrew lint --fix` removes redundant flags and backfills missing data sections.
 See `references/verify-and-progress.md` for progress commands.
 Start the blocking `rebrew coverage serve` dashboard only when requested.
 
 ## 7. Final Validation: Round-Trip
 
-Validate the splice of recorded EXACT/RELOC functions into the reference PE:
+Splice recorded EXACT/RELOC functions into a PE or ELF reference copy and check the result.
 
 ```bash
-rebrew build round-trip --strict-catalog --json # fail on catalog entries that cannot be spliced
+rebrew build round-trip --strict-catalog --json # fail if an EXACT/RELOC function hits an unresolved catalog symbol
 rebrew build round-trip --dry-run             # preview without writing <binary>.reasm
 ```
 

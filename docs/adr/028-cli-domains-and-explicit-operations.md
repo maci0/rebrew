@@ -1,6 +1,12 @@
 # ADR-028: CLI domains and explicit operations
 
-- **Status**: Accepted. Amends [ADR-027](027-build-hooks-under-umbrella.md) (command paths `cmake-driver`/`objdiff-build` become `build driver`/`build objdiff-driver`; single-executable decision retained) and [ADR-009](009-cross-target-import.md) (command path `cross-import` becomes `source import-related`). Amended by [ADR-031](031-live-coverage-views.md) (`coverage build` became the explicit `coverage export --output`).
+- **Status**: Amended by [ADR-031](031-live-coverage-views.md)
+  (`coverage build` became `coverage export --output`). Amends
+  [ADR-027](027-build-hooks-under-umbrella.md) (`cmake-driver` and
+  `objdiff-build` became `build driver` and `build objdiff-driver`,
+  retaining one executable), [ADR-009](009-cross-target-import.md)
+  (`cross-import` became `source import-related`), and
+  [ADR-013](013-lib-match.md) (`lib-match` became `library match`).
 - **Date**: 2026-10
 
 ## Context
@@ -50,7 +56,9 @@ These are breaking path and option changes, without compatibility aliases.
 Consumers must refresh guidance and regenerate CMake/objdiff configurations;
 CMake build directories must then be reconfigured. Recoverage continues to call
 `catalog.cli.run_catalog` and `coverage_toml.write_coverage_toml` in process and to
-read the same coverage document schema. Its CLI hints use `rebrew coverage build`.
+read the same coverage document schema at acceptance. Its CLI hints then used
+`rebrew coverage build`, superseded by `rebrew coverage export --output`
+under [ADR-031](031-live-coverage-views.md).
 
 The root is smaller and specialized operations require another command word.
 Explicit callbacks add signatures but preserve distinct owners and make writes

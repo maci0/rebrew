@@ -1,14 +1,9 @@
-"""Round-trip TOML documents whose top-level records are parsed only when touched.
+"""Round-trip large TOML documents while preserving untouched record text.
 
-A single-record edit of a large metadata store used to parse the whole file
-with tomlkit (about 18 s for a 21 MB function store) and dump all of it again.
-:func:`parse_roundtrip` splits the text at top-level table headers, keeps each
-record's text verbatim, and gives tomlkit only the records a writer touches;
-:func:`render` writes untouched records back unchanged.  Validation runs on the
-``tomllib`` values of the records, each parsed on its own (:func:`split_records`).
-Text the splitter cannot segment exactly (multi-line strings, a record split
-across non-adjacent headers, a record whose own parse fails or names other keys)
-falls back to a full tomlkit parse.
+When :func:`parse_roundtrip` can segment a document exactly, tomlkit parses
+only the records a writer touches and :func:`render` emits the others
+verbatim. Before lazy parsing, parsing a 21 MB function store with tomlkit
+took about 18 s for a single-record edit.
 """
 
 import re
@@ -375,12 +370,14 @@ def loads(text: str) -> dict[str, Any]:
 def parse_roundtrip(
     text: str, validate: Callable[[dict[str, Any]], Any] | None = None
 ) -> dict[str, Any]:
-    """Parse *text* for round-trip editing, validating a plain ``tomllib`` view.
+    """Parse *text* for round-trip editing, optionally validating the result.
 
-    Returns a :class:`LazyDocument` for a large document the splitter can segment
-    exactly, else a full ``TOMLDocument``.  Text that is not valid TOML falls back
-    to tomlkit so callers keep tomlkit's error type and message.  The plain view's
-    values come from :func:`split_records` and are shared: validators read them.
+    Return a :class:`LazyDocument` for a large, exactly segmentable document.
+    Its validator receives a plain ``tomllib`` view with shared values that
+    must stay read-only. Smaller or unsplittable documents use a full
+    ``TOMLDocument``, which is passed to the validator. A multiline string or
+    a record split across non-adjacent headers can prevent segmentation. The
+    fallback retains tomlkit's parse errors for invalid TOML.
     """
     if len(text) < LAZY_MIN_CHARS:
         doc = tomlkit.parse(text)

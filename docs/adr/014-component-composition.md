@@ -3,9 +3,6 @@
 - **Status**: Accepted
 - **Date**: 2026-09
 
-> The `source import-splat` component now loads
-> `rebrew.buildsys.splat_config`.
-
 ## Context
 
 The umbrella CLI's `main.py` held the Typer app, a help-panel table keyed by
@@ -44,7 +41,8 @@ Composability", arXiv:2608.25512):
   `CliComponent` (name, module, help, panel, group flag), so the help
   panel lives on the tool's own row rather than a separate name-keyed
   table.  `import-splat` is a row in the manifest's `source` domain
-  (`rebrew.splat_config`) alongside the other `source` commands.
+  alongside the other `source` commands. It originally loaded
+  `rebrew.splat_config` and now loads `rebrew.buildsys.splat_config`.
 - `rebrew.app.main` builds the app, publishes it as the `cli` service, and
   activates the packaged components plus any third-party components from the
   `rebrew.commands` / `rebrew.multicommands` entry-point groups.

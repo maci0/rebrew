@@ -3,6 +3,10 @@
 - **Status**: Amended by [ADR-030](030-address-only-source.md) (the auto-stub pattern is now an ADDRESS anchor plus the generated body; the prune invariant is unchanged)
 - **Date**: 2026-08
 
+> Intake skips pruning when the prior inventory is unreadable or discovery
+> returns fewer entries than the prior inventory. It also retains rows with
+> `status_history` or `binding_history`.
+
 ## Context
 
 `rebrew intake` re-runs on an existing project (re-discovery) when the
@@ -32,9 +36,5 @@ On re-discovery, intake prunes stale stubs after documenting the new list:
 
 - `rebrew status`/`todo`/`verify` counts reflect the actual function list;
   stale phantom functions no longer accumulate across discovery changes.
-- The auto-stub regex is the safety boundary: it cannot touch a file the
-  user has meaningfully changed, which is the invariant that makes
-  destructive cleanup safe on re-discovery.
-- Discovery changes (NE fixes, rizin upgrades) can now be applied by
-  simply re-running intake, which makes the corpus-onboarding
-  workflow idempotent.
+- Rerunning intake can apply discovery changes such as NE fixes or rizin
+  upgrades while retaining edited sources.

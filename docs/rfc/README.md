@@ -1,7 +1,7 @@
 # Requests for comments (RFC)
 
-RFCs propose technical decisions. On acceptance, record the decision in an
-[ADR](../adr/README.md) and retain the RFC with a link to it.
+RFCs propose technical decisions. On acceptance, record the decision in the
+RFC or link to the [ADR](../adr/README.md) that records it.
 
 ## Convention
 
@@ -13,4 +13,4 @@ RFCs propose technical decisions. On acceptance, record the decision in an
 
 | #   | RFC | Status |
 | --- | --- | ------ |
-| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted (2026-11-30), stages (a) and (b) built |
+| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted (2026-11-30). Stages (a), (b), (d), and part of (c) shipped. |

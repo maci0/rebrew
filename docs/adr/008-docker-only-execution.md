@@ -71,7 +71,8 @@ Positive:
   patching hazard is gone).
 - No host wine prefix / Xvfb / wibo setup; compiles are headless by
   construction.
-- The compile-cache key uses the image tag, stable across machines.
+- The original compile-cache key used the image tag.
+  [ADR-015](015-compile-backends.md) records the switch to the inspected image ID.
 
 Negative / accepted:
 

@@ -1,23 +1,24 @@
 # Defensive patterns
 
-Rules for preventing regressions in this repo. Adapted from the DeepSeek Harness `defensive-patterns.md`. Read before writing
-lifecycle, subprocess, container-staging, or cache-key code.
+Read these rules before writing lifecycle, subprocess, container-staging,
+or cache-key code.
 
 ## Symlinks do not survive the container mount
 
 Absolute symlinks inside a bind-mounted workdir resolve against the
-*container's* filesystem, where the host target is missing: `[ -f ]`
-fails and the wrapper reports "no readable source file". Batch staging
-copies the tree (`shutil.copyfile`) instead of linking it. Same rule for
-`write_bytes` overlays: unlink first, or the write follows the link into
-the source tree.
+container's filesystem. When the target exists only on the host, `[ -f ]`
+fails and the wrapper reports "no readable source file". The batch tree
+walk skips symlinks and copies regular files with `shutil.copyfile`.
+Unlink an existing overlay destination before `write_bytes` so a symlink
+cannot redirect the write into the source tree.
 
 ## One bad file must not void the batch
 
 CL compiles each TU independently, so siblings of a broken file still
 emit objects, but a batch helper returning `({}, err)` on nonzero exit
 throws all of them away. Collect what was emitted first, then report the
-error; the caller falls back per file for the rest. (ADR-021 policy.)
+error. The caller falls back per file for the rest. See
+[ADR 021](adr/021-batch-compiles.md).
 
 ## Dicts keyed by path silently drop shared files
 
@@ -27,11 +28,11 @@ path → *list* of entries and fan out.
 
 ## Cache keys must match on both paths
 
-The batch writes cache entries keyed on each file's *own* flags; the
-single-file path keys on its resolved flags. Any field present on one
-path and absent on the other (unioned `/I` dirs, `extra_include_dirs`)
-means every run recompiles everything on both paths: warm runs as slow
-as cold ones. When adding a key input, grep both writers.
+The batch keys each file on its own flags. The single-file path keys it on
+its resolved flags. Differing inputs, such as unioned `/I` dirs or
+`extra_include_dirs`, prevent the two paths from reusing each other's
+entries for that file. Check both callers of `_cache_key_for` when adding
+a key input.
 
 ## Lazy imports must not break mocks or narrowing
 
@@ -42,17 +43,18 @@ Check the result of LIEF's `parse` or `at` for `None` before dereferencing it.
 ## Silent `continue` hides whole groups
 
 A grouping loop with bare `continue` on `< 2 members` / `spec is None`
-can drop 250 files without a log line. Every skip path logs at debug
-with the group key and counts; batch debuggability is a feature, not
-verbosity.
+can drop 250 files without a log line. Log each group skip at debug level
+with the group key and counts.
 
 ## Test the real entry path
 
-Testing a module's app alone misses registration in `app/builtins.py`: the
-module works while `rebrew <cmd>` fails (the `residue` incident,
-[ADDING_A_COMMAND.md](ADDING_A_COMMAND.md)). Test the mounted command through
-the umbrella. `test_docs_hygiene.py::test_every_component_main_has_callback_decorator`
-checks module wiring; the single-executable rule is in
+Testing a module's app alone misses registration in `app/builtins.py`.
+For example, the `residue` module worked before the umbrella exposed it.
+Test the mounted command through `rebrew <cmd>` and follow the
+[registration guide](ADDING_A_COMMAND.md#2-registration).
+`test_docs_hygiene.py::test_every_component_main_has_callback_decorator`
+checks module wiring. [`TestMountedHelp`](../tests/test_cli_surfaces.py)
+exercises the composed CLI. See the single-executable rule in
 [CLI conventions](../AGENTS.md#cli-conventions).
 
 ## Uncommitted work poisons `git add -A` releases

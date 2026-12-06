@@ -1901,10 +1901,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _write_security_headers(self, *, cache_control: str) -> None:
         """Browser hardening shared by every response, including early 403s.
 
-        Successful GETs may be stored but must revalidate (ETag → 304) so a
-        ``rebrew coverage export --output snapshots/`` rebuild is never served as a silent stale page; the
-        content-hashed /app.js URL is immutable.  Errors stay no-store so a
-        failed probe is not sticky.
+        Revalidation keeps responses current for live projects and portable
+        snapshots. Content-hashed JavaScript and favicon URLs are immutable.
+        Health probes and errors use ``no-store``.
         """
         for name, value in _security_headers(cache_control):
             self.send_header(name, value)

@@ -8,7 +8,15 @@ Measurements of Rebrew hot paths, retained optimizations, and rejected experimen
 - [Report rendering and status](#report-rendering-status-and-the-release-api-check-post-6940)
 - [Test feedback and regression gates](#test-feedback-after-6940-2026-11-30)
 - [Whole-repository review](#whole-repository-review-2026-11-29)
+- [Twenty command and workload profiling rounds](#twenty-command-and-workload-profiling-rounds-2026-11-30)
+- [Source rename batch](#source-rename-batch)
+- [Earlier CLI and source measurements](#rebrew-status-on-guild-rebrew-2026-11-24)
+- [Ten CPU-time microbenchmarks](#ten-cpu-time-microbenchmarks-2026-10-29)
+- [6.7.0 review follow-ups](#hot-path-review-follow-ups-670)
+- [6.6.0 independent load reviews](#independent-hot-path-load-reviews-2026-10-28-660)
+- [6.5.0 source and rename review](#source-and-rename-review-2026-10-28-650)
 - [Dashboard wire measurements](#dashboard-first-paint-bootstrap--apifunctions)
+- [Idempotency](#idempotency)
 
 ## Whole-repository review of 6.99.0
 
@@ -18,7 +26,7 @@ and production cache hit rates are unknown.
 
 | Surface | Entry points and scale |
 | --- | --- |
-| CLI, Python libraries, and plugins | `app/builtins.py` and `rebrew schema` enumerate 217 command descriptors. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
+| CLI, Python libraries, and plugins | At `c3b9b936`, the CLI reference records 217 leaf commands and 34 groups, including the root. The [Guild ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the earlier command set. This pass sampled fresh CLI startup, status, Win16 comparison, metadata storage, format parsing and coverage. It inspected the discovery, source, catalog, build, verification, matching, proof and Ghidra/BinSync boundaries. |
 | Dashboard and report delivery | `coverage serve` HTML, deferred JS, favicon, bootstrap, summary, paging, filters, history, globals and health. `coverage report` renders portable, script-free HTML and compressed sidecars. The portable fixture has 6,335 functions and 8,000 globals. Browser runs start with 40 rows and append 500. |
 | Python operations | `ops call` and `ops serve` share 47 operations. Local handler replay drives `call_references` on the checked-in 129,350-byte PE and checks 198 results. The Go jobs service moved out of this repo in 6.98.0. |
 | Compilation and integrations | CMake and objdiff drivers, local compiler profiles, Docker/Podman/unshare, remote compile, metadata TOML/SQLite and optional PostgreSQL, Ghidra/BinSync, and optional model seeding. The Linux C namespace helper was built with the host compiler. There is no native GUI. |
@@ -215,7 +223,7 @@ tests and telemetry were retained.
 
 ## Whole-repository review of 6.95.0
 
-Baseline `65485d66`. The current CLI schema lists 211 leaf commands. The
+Baseline `65485d66`. The CLI schema at that revision listed 211 leaf commands. The
 [Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers the leaf and
 group routes, including previews, refusals, and dependencies that prevented
 execution. This pass used its disposable Guild project at `3505929c0`, with
@@ -389,8 +397,8 @@ UV_OFFLINE=1 make build verify-dist sdist-check smoke-wheel build-repro sbom
 
 ## Guild command review (post-6.94.0)
 
-The [Guild project command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers all 245
-schema routes. The root and 33 other groups ran their help pages. Of 211
+The [historical Guild command ledger](PERFORMANCE_GUILD_COMMANDS.tsv) covers
+all 245 schema routes at `65485d66`. The root and 33 other groups ran their help pages. Of 211
 leaf commands, 202 exercised a callback. In the recorded scenarios 150
 exited zero, 14 returned exit 1, and 38 refused the input or failed. Nine
 leaves ran help only. Their tool installation, upstream service, listener,
@@ -408,6 +416,9 @@ the ignored inputs. The untracked working database was excluded. Each command
 started in a separate writable overlay of this clone with networking disabled
 and host service sockets hidden. The ledger identifies supplemental scenarios,
 including a backup and restore on a TOML-only copy of the Guild configuration.
+Keep the recorded paths when interpreting the results. For a rerun that
+measures storage, put temporary outputs on the same kind of filesystem as
+the workload under test.
 
 ### Measured changes
 
@@ -537,7 +548,8 @@ order and excludes declarations nested in initializers.
 
 ## Report rendering, status and the release API check (post-6.94.0)
 
-The current CLI schema still accounts for all 245 routes in the [offline command and help ledger](PERFORMANCE_COMMANDS.tsv).
+The CLI schema at `ce6d26a5` accounted for all 245 routes in the
+[offline command and help ledger](PERFORMANCE_COMMANDS.tsv).
 Every route's help exited successfully in a fresh process without networking.
 The 20 workloads in `tools/bench_hotpaths.py` and ten workloads in the five
 `tools/bench_perf10_*.py` runners exercised the Python command kernels.
@@ -730,7 +742,9 @@ The flag sweep counted 1,153 prospective compiles.
 Ledger medians cover time inside the Python callback under instrumentation.
 The pytest cases have different inputs, may call a callback directly and may
 use doubles. Thread CPU excludes subprocess and background-thread work.
-The CLI fixture rows use seven fresh processes after one discarded run.
+In the TSV, `observations` counts completed callback invocations for pytest
+rows and fresh-process runs for CLI fixture rows (seven, after one discarded
+run). Landing pages have zero callback observations.
 Use the ledger to locate paths to investigate. Use fixed-input benchmarks
 for speed comparisons.
 
@@ -979,6 +993,14 @@ comparison against the saved pre-change module. `check.py` measures the
 catalog and dashboard workloads. `matrix.py` records CPU, wall time,
 tracemalloc peak and the score digest. Production traces, physical mobile
 devices and hosted CI timings remain unmeasured in this pass.
+
+## Source rename batch
+
+The November 30 note compares with 6.84.0. On a project with 5,300 source
+files and a 25 MB function store replicated to SQLite and TOML, a line
+after the first took 2.6 s to apply (median of 22), down from 9.2 s in
+6.84.0. A 25-line batch took 66 s, down from 211 s. The first line pays
+the full parse cost.
 
 ## Whole-repository review (2026-11-29)
 
@@ -1923,11 +1945,12 @@ not comparable: the host's load average was 23-27 during the runs.
 
 ## Commands outside the earlier sets (2026-11-16)
 
-A one-run probe of the read-only commands the rounds above never measured
+A one-run probe of additional commands that leave the input sources alone
 found `binary functions` (649 G instructions), `coverage report` (366 G),
 `types contracts` (300 G), `binary analyze` (286 G), `data bss` (218 G) and
 `source units` (216 G). Base `8ae46626`, candidate `f0e12caf`, three runs per
-side from byte-compiled trees; every run printed the same stdout. "Cold" runs
+side from byte-compiled trees. Every run printed the same stdout.
+`coverage report --json` also wrote report artifacts. "Cold" runs
 delete `.rebrew/data-scan-roles.json` first, the state after any store write.
 
 | Command | Before | After | Change |
@@ -2259,13 +2282,6 @@ layout regex setup and string scans. The report separates measurements from
 instrumented profiles, records rejected candidates and small-load regressions,
 and covers the cache freshness bugs exposed during refresh testing. The release
 includes a supplemental archive of runnable experiments and raw evidence.
-
-## Source rename batch
-
-On a project with 5,300 source files and a 25 MB function store replicated to
-SQLite and TOML, a line after the first took 2.6 s to apply (median of 22),
-down from 9.2 s in 6.84.0. A 25-line batch took 66 s, down from 211 s. The
-first line pays the full parse cost.
 
 ## Source and rename review (2026-10-28, 6.5.0)
 
@@ -2862,10 +2878,9 @@ compiles), not `score_candidate`.
 
 ## Dashboard first paint (`bootstrap` / `/api/functions`)
 
-*(Superseded: the dashboard reads the live project coverage view and serves an
-immutable in-memory snapshot, so the per-request connections and per-row
-`json.loads` this section measured no longer exist. The numbers below are kept
-as the record of why the reader is snapshot-based.)*
+The SQLite reader measurements below predate the live coverage view. The
+dashboard now serves an immutable in-memory snapshot and uses zero
+per-request SQLite connections.
 
 The earlier SQLite reader opened four connections for `bootstrap()` and two
 for `/api/functions` and `/api/summary`. The intermediate fix shared one
@@ -2893,7 +2908,9 @@ Measured 100 warmed `/api/functions` calls on 500 synthetic functions
 | after connect reuse | 660 920 | 0.185 s | 50 000 |
 | after files/COUNT skip | 361 001 | 0.067 s | 0 |
 
-`/api/functions` now emits compact arrays under `cols` instead of per-row
+The later payload and wire measurements cover the live dashboard.
+
+`/api/functions` emits compact arrays under `cols` instead of per-row
 dicts. 500-row JSON 58 915 → 31 978 bytes (0.54×). `json.dumps` CPU / 200:
 0.033 s → 0.020 s. Gate: `TestHostValidation.test_functions_omit_unused_kind`.
 
@@ -2922,7 +2939,7 @@ Shell HTML (zstd-19): 3819 bytes on the wire (was ~8.2 KB with inlined JS).
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-In the measured-header replay, gzip used 12713 of 13600 budgeted body
+In the November 24 measured-header replay, gzip used 12713 of 13600 budgeted body
 bytes, leaving 887
 (zstd has 1508). With the measured response headers (560 shell, 592 `/app.js`)
 the two entry responses total 13865 bytes, 735 under the 14600-byte window,
@@ -2938,7 +2955,7 @@ before the access log does. The entry assets omit it: their cold flight
 is budgeted to the byte, and the value is a constant there. Gate:
 `TestServerTiming`.
 
-Two per-response costs came off that same window. `send_response` is overridden
+The September 28 response-framing comparison measured two per-response changes. `send_response` is overridden
 to send the status line, `Date` and `X-Request-Id` only, dropping the stdlib
 `Server: BaseHTTP/0.6 Python/<patch>` banner: measured header blocks 592 → 555
 (shell) and 624 → 587 (`/app.js`), 13324 bytes for
@@ -3005,9 +3022,8 @@ the cold flight is left to absorb a growing first page. Gates:
 Remaining: 100-row HTML join. Table virtualization, splitting the non-Functions
 views out of `/app.js`, and cross-request pooling were not measured. The
 initial-window budget does not count the preloaded bootstrap among the
-entry assets. In the measured-header replay above, the two entry responses
-filled 13865 of the 14600-byte window, leaving 735 B, less than the bootstrap's
-776 B body.
+entry assets. The November 24 measured-header replay left 735 B, less than
+the bootstrap’s 776 B body.
 
 `/app.js` pays for the row render too, not only the download. `esc()` looked
 up its five entities in a fresh object literal on every matched character, so
@@ -3069,7 +3085,8 @@ The same tool runs each of its 24 mutating commands (`source register`,
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
 `target add`) twice against their own
 fresh fixture project and
-content-digests the whole tree after each run, so a command that appends an
+content-digests the tree after each run, excluding the `.rebrew` runtime cache.
+A command that appends an
 address anchor, a stub or a metadata row on every execution fails the gate.
 A first run that changes nothing also fails it: exiting 0 twice over an
 unchanged tree is what a mutating command looks like once it has stopped

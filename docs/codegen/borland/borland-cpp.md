@@ -23,14 +23,14 @@ Borland C++ 5.5 (1999): the free 32-bit Windows command-line tools
 
 ## Integer division
 
-- **Real `div`/`idiv` for EVERY small-constant divisor, at both `-O1`
-  and `-O2`**: verified across 13 unsigned and 13 signed divisors
+- **Real `div`/`idiv` for the measured non-power-of-two divisors**
+  at both `-O1` and `-O2`. The historical census covered 13 unsigned and
+  13 signed divisors
   (2/3/5/6/7/9/10/11/13/25/100/1000/100000 and the big constants):
   `x/3u` → `mov ecx,3; xor edx,edx; div ecx`; signed → `cdq; idiv ecx`.
-  **bcc32 emits NO magic constants at all** (an earlier census hit for
-  `0xCCCCCCCD` in `/10u` was a false positive; the real disassembly is
-  `mov ecx,10; div ecx`).  Real-division-for-all-constants is the
-  bcc32 signature vs MSVC 5.0+/GCC (which use magic).
+  An earlier `0xCCCCCCCD` hit for `/10u` was a false positive. Its
+  disassembly uses `mov ecx,10; div ecx`. The Probe3 `_u2`/`_s2` and
+  Probe29 `_udiv4` cases use shifts, with correction where needed.
 
 ## Register conventions
 
@@ -148,44 +148,39 @@ probe12 re-run via `rebrew/borland:5.5-win32` (`out12/bcc55*`).
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (bcc32)**: compiles the string.h shapes (its wrapper sets INCLUDE); object folded (raw fallback; OMF resists symbol listing).  See RULES.md J3/E8.
-
+bcc32 compiled Probes 22–28. The OMF objects resisted symbol listing
+and were retained as raw code. The Probe22 wrapper sets `INCLUDE` for
+the `string.h` cases.
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-
+Compiled and retained using the raw extraction described above.
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-
+Compiled and retained using the same raw extraction as Probe22.
 
 ## Probes 25–28: verification results
 
-- **Probe25 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-- **Probe26 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-- **Probe27 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
-- **Probe28 (bcc32)**: compiled; object folded (raw fallback).  See RULES.md E8.
+All four probes used the raw fallback described under [Probe22](#probe22-guild-rule-verification-round-19).
 
 ## Probe29: round-29 markers (bcc32 5.5)
 
 - **bcc32 keeps `ebp` frames at /O2 on every new shape** (`55 8b ec …
   5d c3`; even `mul5_`/`udiv4_` one-liners), real `idiv` for `%10`/`/7`
-  (`b9 0a … f7 f9`; no reciprocal magic for the new divisors),
+  (`b9 0a … f7 f9` for `%10`, `b9 07 … f7 f9` for `/7`),
   `fld [arg]; call __ftol`-style helpers for cvt (own symbol),
   branchy `test; jns; neg` abs, `mov al`-based byte handling.  The
-  ebp-framed everything is itself the bcc32 fingerprint (595 probe29
-  single-toolchain byte-groups).  `fastcall4_`/`stdcall5_` frame +
+  framed one-liners are distinctive in this probe. The corpus-wide
+  Probe29 scan found 595 single-toolchain byte groups.  `fastcall4_`/`stdcall5_` frame +
   `ret N` (`c2 08 00`/`c2 14 00`).  See RULES.md A11.
 
 ## Probe30: round-30 markers (bcc32 5.5)
 
-- **bcc32 keeps real `idiv` for every new divisor** (`b9 07 … f7 f9`
-  for /3 /5 /6 /9; no magic), `ebp` frames at /O2 on every new shape,
+- **bcc32 keeps real `idiv` for every new divisor** (`b9 05 00 00 00 … 99 f7 f9` for `/5`,
+  `b9 09 00 00 00 … 99 f7 f9` for `/9`), `ebp` frames at /O2 on every new shape,
   branchy min/ternary, `mov al`-based byte handling, `fld`-staged FP.
-  The ebp + real-idiv combination is the bcc32 fingerprint (572
-  probe30 single-toolchain byte-groups).  See RULES.md C42.
+  The corpus-wide Probe30 scan found 572 single-toolchain byte groups.  See RULES.md C42.
 
 ## Verification
 

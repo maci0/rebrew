@@ -1,7 +1,6 @@
 # Adding a command
 
-Each step for adding a `rebrew <name>` command or domain operation such as
-`rebrew build <name>` names its CI gate.
+Add a root command (`rebrew <name>`) or domain operation (`rebrew build <name>`).
 
 ## 1. Module
 
@@ -10,8 +9,8 @@ package root for a standalone workflow. Follow the CLI conventions in
 [AGENTS.md](../AGENTS.md#cli-conventions): a module docstring, the shared
 `console` from `rebrew.utils`, `app = typer.Typer(..., epilog=...)` with an
 `Examples:` section in the epilog, and `main_entry()` with the docstring
-`"""Run the Typer CLI application."""` under an `if __name__ == "__main__"`
-guard.
+`"""Run the Typer CLI application."""`. Define it at module scope and call it
+under an `if __name__ == "__main__"` guard.
 
 - A single command decorates `main()` with
   `@app.callback(invoke_without_command=True)`; `main_entry()` calls
@@ -27,18 +26,19 @@ Conventions (`tests/test_cli_contract.py` and CLI review flag drift):
 - Group landing pages stay concise: a clear purpose, copyable examples, and
   accurate preview/write behavior. Do not advertise parent flags removed when
   an operation became a subcommand.
-- A "how many rows" option (`--count`, `--limit`, `--top`) runs through
-  `require_non_negative(value, "--count", json_mode=json_output)`. Without it
-  a negative bound reaches the slice and returns a tail under exit 0; 0 stays
-  legal because several commands spell it "no cap".
+- Reject negative row counts before slicing. Use
+  `require_non_negative(value, "--limit", json_mode=json_output)` with the
+  actual flag name, or declare `min=0`. Document what zero means. Add each new
+  option to `TestRowCountOptions.COUNT_OPTIONS` in `tests/test_cli_contract.py`.
 - STATUS writes only through `rebrew.metadata.functions` writers: never write
   `STATUS` in `.c` files, never hand-edit TOML.
 
 Review the [Command Line Interface Guidelines](https://clig.dev/) for help,
 diagnostics, and terminal behavior. Check the [CLI Spec](https://clispec.dev/)
-contract in `rebrew schema <route>` for effects, output shape, errors and
-interaction. Use actual output fields or a stdout schema. For a collection
-that can grow without limit, declare and exercise paging and field selection.
+output with `rebrew schema <route>`. Update [`clispec.py`](../src/rebrew/clispec.py)
+when a route needs a different effect classification, output fields or schema,
+or an interaction contract. Declare and exercise paging and field selection
+for unbounded collections.
 Keep data on stdout and diagnostics on stderr. Commands that prompt for
 confirmation must fail safely when stdin is piped and name the bypass flag.
 
@@ -73,9 +73,11 @@ ignored with a warning: built-ins win.
 
 ## 3. Docs
 
-- `docs/CLI.md`: a root command gets one table row and one `### rebrew <name>`
-  detail section with the full invocation line and an options table. Every
-  nested route (`rebrew <domain> <name>`) must appear in the reference.
+- In `docs/CLI.md`, add a summary row for a root command and a detail heading
+  for every new route, including nested routes. Put the route in backticks
+  (for example, ``### `rebrew <name>```). Give the full invocation and a table
+  headed `| Argument or option |` covering arguments and non-global long
+  options. Update the opening surface, leaf, and group counts.
 - Keep the README quick start short; put the command reference in `docs/CLI.md`.
 - Agent skill: name each root component in a `SKILL.md` or `references/*.md`
   under `src/rebrew/agent-skills/`, or add the carve-out to
@@ -85,8 +87,7 @@ ignored with a warning: built-ins win.
 - Moving an existing route: update its CLI reference, canonical skills and
   rendered copies, generated callers, and [migration guidance](CLI_MIGRATION.md)
   together.
-- `CHANGELOG.md` Unreleased: one entry (Added for commands, Fixed
-  otherwise).
+- Add one `CHANGELOG.md` Unreleased entry under Added for new commands, Changed for moved routes, or Fixed for fixes.
 
 ## 4. Tests
 
@@ -96,19 +97,19 @@ ignored with a warning: built-ins win.
   route, such as `["build", name]` for a build operation.
 - `tests/test_docs_hygiene.py` checks the rest: every `BUILTIN_COMPONENTS`
   entry has a CLI.md section, a skill mention (or carve-out) and a valid
-  panel, and every nested route, walked recursively, appears in the
-  reference. `tests/test_cli_contract.py` checks composed help, the
-  `Examples:` epilogs and the `main_entry` docstring.
+  panel. It also checks nested routes, option tables, and surface counts.
+  `tests/test_cli_contract.py` checks `Examples:`, `Exit codes:`, and the
+  `main_entry` docstring, and parses help examples against the live CLI.
 
 ## 5. Verify
 
 ```bash
 uv run --frozen rebrew <route> --help  # replace with the complete route, such as build layout
-make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py"
+make test-one T="tests/test_<name>.py tests/test_docs_hygiene.py tests/test_cli_contract.py"
 make cli-contract
 uv run --frozen ruff check <module-path> tests/test_<name>.py
 uv run --frozen mypy <module-path>
 ```
 
-Bare `uv run` (no `--frozen`) can rewrite `uv.lock`. `make test-one` is the
-edit-test loop (`NO_COLOR` / the pytest ANSI plugin, one or more node ids).
+Keep `--frozen` in the uv commands to preserve `uv.lock`. `make test-one`
+accepts one or more test paths or node IDs.

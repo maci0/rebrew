@@ -1,15 +1,15 @@
 # MSVC 2.0: codegen patterns
 
 First 32-bit MSVC (1994, "Microsoft C/C++ 9.00").  The 32-bit cdecl/COFF
-line starts here; everything VC 2.0–11.0 shares is listed once in this
-file and referenced from the later ones.
+line starts here. Later dossiers refer back to the shared patterns as they
+compare specific probes.
 
 **Profiles:** `msvc-2.0`; image `rebrew/msvc:2.0-win32`, linker 2.50,
 no Rich header (early linkers write none).
 
 ## Prologue & frame pointer
 
-- `/O2`: **no frame pointer**; args at `[esp+4]`/`[esp+8]`, e.g.
+- The simple `/O2` probes omit the frame pointer. Args are at `[esp+4]`/`[esp+8]`, e.g.
   `mov eax, dword ptr [esp+4]` (`8b 44 24 04`).
 - Unoptimized: `push ebp; mov ebp,esp` (`55 8b ec`), args at `[ebp+8]`
   (smoke object `.cache/smoke/msvc-2.0/t.obj`: `55 8b ec 8b 45 08 03 45 0c
@@ -33,9 +33,9 @@ no Rich header (early linkers write none).
 
 ## Integer division
 
-- **Real `div`/`idiv`**, no magic constants: `x/3u` →
+- **Real `div`/`idiv` for the probed non-power-of-two divisors**: `x/3u` →
   `mov ecx,3` (`b9 03 00 00 00`) · `mov eax,[esp+4]` · **`sub edx,edx`
-  (`2b d2`)** · `div ecx` (`f7 f1`).  Signed: `cdq` (`99`) + `idiv ecx`.
+  (`2b d2`)** · `div ecx` (`f7 f1`).  Signed: `cdq` (`99`) + `idiv ecx`. Probe3 `u2` and `s2` use shifts.
 - **`sub edx,edx` to zero the dividend's high half is the VC 2.0/4.x
   marker**: VC 5.0+ (and every other compiler probed) uses
   `xor edx,edx` (`33 d2`).  Unique to the real-div era within this set.
@@ -130,8 +130,9 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 - **`a == 0` uses `cmp dword ptr [esp+4],1; sbb eax,eax; neg eax`
   (`83 7c 24 04 01 1b c0 f7 d8`)**: the compare-against-1 idiom,
-  unique to the 2.0/4.x era among the probed toolchains (5.0–7.1:
-  load+`test`; 8.0+: memory compare against the zero register).
+  specific to VC 2.0/4.1 within the 32-bit MSVC probes (5.0–7.1:
+  load+`test`; 8.0+: memory compare against the zero register). MSVC 1.52
+  has the analogous 16-bit form. See [MSVC 1.x](msvc-1.md).
 - **64-byte struct returns round-trip the stack** (`83 ec 40` + field
   stores): the 2.0/4.x form of the large-struct return.
 - `g_counter++` round-trips EAX (`a1 … 40 … a3`) at /O2: same as
@@ -139,9 +140,10 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe15: setcc + stdcall: verified
 
-- **setcc uses branch + `mov eax,1`** (`a < b` = `cmp [esp+8],[esp+4]`
-  load + `b8 01 00 00 00` + `jle`-branch) the 2.0/4.x branch-form
-  (5.0+ use `setcc`).
+- **Branch-based signed comparison**: Probe15 `_s_lt` (`a < b`) uses
+  `mov eax,[esp+4]; cmp [esp+8],eax; mov eax,1; jg`, skipping
+  `xor eax,eax` on the true path (`8b 44 24 04 39 44 24 08 b8 01 00 00 00 7f 02 33 c0 c3`).
+  The comparable VC 5.0+ cases use `setcc`.
 - **shift counts load as BYTES**: `a << b` loads b via `mov cl,
   [esp+8]` (`8a 4c 24 08`) where 5.0+ load the full dword.
 - **stdcall args load in DIRECT order**: `std_add` = `mov eax,
@@ -150,9 +152,9 @@ VC 2.0 retains the helper calls in `f1`, `f2`, and `fl` at both
 
 ## Probe16: 64-bit division: verified
 
-- The corpus has no VC 2.0/4.x i64 rows for Probe16. Probe30 records
-  VC 2.0 and 4.1 64-bit conversions and arithmetic at `/O1` and `/O2`
-  (see RULES.md H5/H6).
+- The corpus has no VC 2.0/4.x i64 rows for Probe16. The later
+  [Probe30 results](#probe30-round-30-era-markers-20) cover VC 2.0
+  and 4.1 conversions and arithmetic at `/O1` and `/O2` (RULES.md H5/H6).
 
 ## Probe17: conventions + allocator behaviors
 

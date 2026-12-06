@@ -15,4 +15,10 @@ Externals (the only allowed imports from other Rebrew packages): `binary.section
 ## Invariants
 
 - **Library/command separation**: `collect.py` and `render.py` stay non-CLI (no `typer.Typer`, no `main_entry`) and never import `rebrew.status.__init__`.
-- **Monkeypatch compatibility**: Helpers in `collect.py` and `render.py` resolve patchable bindings (`console`, `iter_sources`, `postlink_copied_ranges`, `initialized_data_ranges`, `load_verify_info`, `attach_file_similarity`, `target_binary`, `load_cache_raw`, `load_verify_details`, `compute_text_size`) through `sys.modules.get("rebrew.status")` so patches on `rebrew.status` take effect without introducing an import edge back to `__init__.py`.
+- **Monkeypatch compatibility.** `collect.py` and `render.py` use
+  `sys.modules.get("rebrew.status")` to honor patches on the package without an
+  import edge back to `__init__.py`.
+  - Presentation and inputs: `console`, `iter_sources`, `target_binary`.
+  - Accounting: `postlink_copied_ranges`, `initialized_data_ranges`,
+    `attach_file_similarity`, `compute_text_size`.
+  - Cache: `load_verify_info`, `load_cache_raw`, `load_verify_details`.

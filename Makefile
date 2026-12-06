@@ -77,19 +77,16 @@ FLAGS ?=
 # fail_under in pyproject.toml.
 COV_FLOOR ?= 85
 
-# Second source tree `make build-repro` builds the same commit in, at a
-# different path, file mode, timezone and locale.  Inside the checkout (not a
-# sibling of it) so the copy never sits outside the tree, and gitignored like
-# every other scratch path; `make clean` does not need a rule for it because
-# the recipe removes it on every exit path.
+# Build a second copy of the same commit at another path, with different
+# file modes, timezone and locale. The EXIT trap removes the scratch copy.
+# `make clean` removes a copy left behind by an interrupted build.
 BUILD_REPRO_DIR ?= .scratch/rebuild
 
 # Everything `make build` reads that can change what ships, minus build
 # residue.  `dist/rebrew.buildinfo` depends on this list, so editing a source
-# file rebuilds dist/ instead of leaving `sdist-check` / `smoke-wheel` to
-# verify the artifacts of an earlier tree.  __pycache__ and egg-info are
-# excluded: a test run or a bare `uv build` writes them and neither changes a
-# byte of the package.  tools/normalize_sdist.py is here because it rewrites
+# file refreshes dist/ when `sdist-check` or `build-repro` requests it.
+# Exclude __pycache__ and egg-info, which tests or a bare `uv build` can write
+# without changing the package.  tools/normalize_sdist.py is here because it rewrites
 # both archives after the build, and .python-version because it selects the
 # interpreter uv builds with. Changes to shipped docs also require a rebuild.
 # Setuptools includes README.md in the sdist, and MANIFEST.in adds CHANGELOG.md
@@ -109,9 +106,8 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # that exist when make expands this list, and make rebuilds a target when a
 # prerequisite is *newer*, not when one disappears: adding or deleting a source
 # file leaves every listed file untouched, so dist/ stayed "up to date" and
-# sdist-check / smoke-wheel verified the previous tree's artifacts.  A
-# directory's mtime moves exactly when an entry inside it is created, removed,
-# or renamed, which is the event being tracked.  The same __pycache__ /
+# `sdist-check` and `build-repro` could verify the previous tree's artifacts.
+# A directory's mtime tracks its created, removed and renamed entries.  The same __pycache__ /
 # egg-info exclusions apply: a test run rewrites those directories constantly
 # and none of it changes a byte of the package.
 BUILD_INPUT_DIRS := $(shell find src -type d \
@@ -150,14 +146,14 @@ UV_RUN_TOOLS := uv run --no-project --offline --python $(PYTHON_PIN)
 
 help:
 	@printf '%s\n' \
-		'  make doctor             # report every missing prerequisite (uv, resembl, patch, rust, nasm, bun, cc/json-c, shellcheck, yamllint, biome, vnu, extras)' \
+		'  make doctor             # check setup, test and lint prerequisites' \
 		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
 		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
 		'  make clean              # remove build/dist artifacts and caches' \
-		'  make test               # full pytest suite (needs nasm + bun on PATH; setup extras; warns without vnu)' \
+		'  make test               # full suite (uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
 		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_foo.py::TestBar (nasm/bun/extras optional)' \
 		'  make coverage           # full suite under slipcover with the COV_FLOOR fail-under gate' \
 		'  make lint               # ruff check .' \
@@ -191,12 +187,9 @@ help:
 		'  0. make doctor          # reports which of the steps below this host is missing' \
 		'  1. Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
-		'     GNU patch (vendor tests)' \
-		'     (shellcheck + yamllint too: the pre-commit shell and YAML hooks skip' \
-		'     themselves without them, CI runs both; vnu for the W3C HTML gate,' \
-		'     which skips without it, so run make vnu and eval the line it prints;' \
-		'     biome for the dashboard-JS gate, same shape: run make biome;' \
-		'     bash for step 2: tools/ci_clone_resembl.sh runs under it)' \
+		'     Bash, GNU patch (vendor tests), cc, pkg-config, and json-c headers (native runner tests).' \
+		'     Local shellcheck, yamllint, Biome, and Nu checks skip without those tools.' \
+		'     Run make biome and make vnu for the pinned validators and follow their PATH instructions.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl' \
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
 		'     setup fails unless that checkout HEAD is $(RESEMBL_SHA) (CI resembl-sha)' \
@@ -280,12 +273,7 @@ warn-nasm:
 	  echo "Install it before running tests: e.g. apt install nasm / pacman -S nasm / dnf install nasm"; \
 	fi
 
-# The native unshare tests compile the runner before checking its mount policy.
-# CI also relaxes Ubuntu's AppArmor userns restriction and probes
-# `unshare --user --map-root-user true` before the suite; locally that denial
-# only surfaces as a skip inside test_unshare.py, so a contributor reads
-# green without knowing the namespace tests never ran. Probe here (warn, not
-# hard: Alpine/offline hosts may lack the binary) and name the fix.
+# Soft check for cc, pkg-config and json-c for setup and test-one.
 warn-unshare-build:
 	@set -eu; \
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
@@ -293,6 +281,9 @@ warn-unshare-build:
 	  echo "Install them before running the full suite: apt install build-essential pkg-config libjson-c-dev"; \
 	fi
 
+# Runner tests require cc, pkg-config and json-c. Probe
+# `unshare --user --map-root-user true` when available. Denial warns because
+# the namespace tests will skip. CI probes after relaxing Ubuntu AppArmor.
 ensure-unshare-build:
 	@set -eu; \
 	if ! command -v cc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists json-c; then \
@@ -308,10 +299,7 @@ ensure-unshare-build:
 	  fi; \
 	fi
 
-# `rebrew library vendor` shells out to GNU patch to apply
-# pinned patches, and tests/test_vendor.py exercises the real binary.  CI
-# installs patch in the test job; without it the suite fails inside the
-# vendor tests.  Hard gate for `make test` / `make coverage`, doctor entry.
+# GNU patch is optional for setup and test-one.
 warn-patch:
 	@set -eu; \
 	if ! command -v patch >/dev/null 2>&1; then \
@@ -319,6 +307,8 @@ warn-patch:
 	  echo "Install it before running the full suite: e.g. apt install patch / pacman -S patch / dnf install patch"; \
 	fi
 
+# `rebrew library vendor` applies pinned patches with GNU patch.
+# CI, make test and make coverage require it for tests/test_vendor.py.
 ensure-patch:
 	@set -eu; \
 	if ! command -v patch >/dev/null 2>&1; then \
@@ -418,12 +408,9 @@ biome: ensure-bash
 	echo "biome installed; add this to your shell to run the dashboard-JS gate:"; \
 	echo "  export PATH=\"$$dir:\$$PATH\""
 
-# Same warn-level shape, same consequence, for the W3C validator: the two
-# tests in tests/html_validate.py skip when `vnu` is off PATH, and the CI test
-# job installs it, so a green `make test` on a host without it never opened the
-# dashboard shell or the generated report pages at all.  The pin (archive
-# digest + version) lives in tools/ci_install_vnu.sh, so `make vnu` installs
-# the same bytes CI validates with instead of naming a second source.
+# The dashboard and report tests call tests/html_validate.py, which skips
+# validation when `vnu` is off PATH. The CI test job installs it. Locally,
+# `make vnu` uses the same version and digest from tools/ci_install_vnu.sh.
 warn-vnu:
 	@set -eu; \
 	if ! command -v vnu >/dev/null 2>&1; then \
@@ -472,8 +459,8 @@ setup: ensure-resembl ensure-bash warn-nasm warn-bun warn-patch warn-unshare-bui
 #
 # The license table is not something uv can fill in: `tools/licenses.py`
 # records the string the pinned artifact declares in its own METADATA, and
-# tests/test_packaging.py::test_license_table_covers_the_lock_exactly fails
-# naming every distribution this left unrecorded.  Print that here, at the
+# tests/test_packaging.py::TestCycloneDxSbom::test_license_table_covers_the_lock_exactly
+# lists every distribution missing from the table.  Print that here, at the
 # point the author is adding the package, rather than leaving it to the first
 # full test run.
 ADD_DEP_SPEC ?=
@@ -545,29 +532,9 @@ warn-test-extras: ensure-uv
 	  echo "Run 'make setup', or 'uv sync --locked --all-extras --group similarity', then re-run."; \
 	fi
 
-# Whole-environment preflight.  Every other target checks one prerequisite and
-# names it when it is missing, so a host without nasm, without shellcheck, or
-# with a bare `uv sync` venv finds out one failed command at a time: `make
-# setup` (uv, ../resembl), `make test` (nasm, bun), `make check` (shellcheck),
-# `make mypy` (extras).  This runs each of those checks in one pass and prints
-# what it said, so the fix text stays written once, next to the check.
-#
-# Read-only: it runs the preflight targets and nothing else, installs nothing,
-# and never edits .venv.  It runs the hard checks (uv, ../resembl, nasm, bun,
-# the venv extras) and the warn-level ones (the uv version, shellcheck,
-# yamllint, vnu), and it prints a warning for a host that only costs a CI-only
-# gate.
-#
-# Two buckets, because the bootstrap is documented as `doctor`, then
-# `clone-resembl`, then `setup`: on a clean clone the ../resembl and the venv
-# extras are missing by construction, and those are exactly the two things the
-# next two steps install.  Counting them as environment failures made step 0
-# exit non-zero on every clean clone and print "fix the CHECK lines above before
-# make setup" about the lines `make setup` is about to create, so a host with
-# every host tool present read the same as one missing nasm.  A failure in
-# either bucket still prints its own CHECK line and its own fix; only the
-# summary line and the exit code separate them, and the exit code stays 1 for a
-# host-tool gap the bootstrap steps cannot install.
+# Whole-environment preflight. Installs nothing and leaves .venv intact.
+# Each failed check prints its fix. Required host-tool failures exit 1.
+# Missing ../resembl or venv extras alone exit 0 and name the setup targets.
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
@@ -576,7 +543,7 @@ doctor:
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
 	    ensure-resembl) label="sibling resembl at $(RESEMBL_DIR)" ;; \
-	    ensure-bash) label='bash on PATH (make clone-resembl)' ;; \
+	    ensure-bash) label='bash on PATH (clone-resembl, setup, smoke-wheel, biome, vnu)' ;; \
 	    ensure-nasm) label='nasm on PATH (make test; optional for test-one)' ;; \
 	    ensure-bun) label="bun $(BUN_VERSION) on PATH (CI pin; dashboard interaction tests; optional for test-one)" ;; \
 	    ensure-unshare-build) label='cc, pkg-config and json-c (native runner tests)' ;; \
@@ -751,9 +718,9 @@ clean:
 # exists to catch.  Building the wheel from the source tree makes the
 # two member lists independent, and sdist-check can fail again.
 # The manifest is written to a sibling temp file and moved into place.  It is
-# the file target sdist-check / smoke-wheel / build-repro depend on, so a
-# truncated one left behind by a failed run reads as "up to date" and those
-# gates then verify the previous tree's artifacts.  The values that shell out
+# the file target `sdist-check` and `build-repro` depend on. Publish it only
+# after a complete write so a failed build cannot leave a truncated manifest
+# that Make considers up to date.  The values that shell out
 # (`uv --version`, the managed interpreter) are captured in assignments rather
 # than inside an `echo` argument, where a failing command substitution only
 # blanks the line and the manifest ships a hole.
@@ -840,13 +807,9 @@ build: warn-uv-version
 # leaves dist/ more complete than it found it, never less) and the later CI
 # step rewrites the same bytes.
 #
-# The copy comes from HEAD, so this describes the committed tree, not the
-# working one: run it after committing, as CI does on the pushed commit.
-# A dirty tree is refused before anything is extracted, because the two sides
-# then describe different sources: dist/ carries the edits, the copy carries
-# HEAD, and the hash diff reports a reproducibility failure that says nothing
-# about the build. `make build` only warns about this; here it is the whole
-# question, so it stops.
+# This check compares against a `git archive HEAD` copy. Commit first, as
+# CI does. A dirty checkout would compare two different source trees.
+# `make build` warns about this, while `build-repro` refuses it.
 #
 # A build failure or a hash mismatch exits non-zero and ends the recipe, so a
 # trailing `rm -rf` never runs and the extracted copy would outlive it; the
@@ -869,7 +832,7 @@ build: warn-uv-version
 # no .git of its own, so it records `n/a` where the checkout records the commit
 # and the dirty flag, and every other line is expected to match exactly.  The
 # verdict is the shell's own string comparison, so a host without cmp(1) still
-# gets one.  The unified diff is a failure-path courtesy like diffoscope above:
+# gets one. Like the diffoscope output below, the unified diff is diagnostic:
 # `diff` exits 1 on "differences found", so its status is discarded and its
 # absence reported separately rather than turned into the verdict.
 #
@@ -942,39 +905,18 @@ build-repro: dist/rebrew.buildinfo
 	fi; \
 	echo ".buildinfo reproducible"
 
-# Re-derive, from the files on disk, every fact `make build` recorded in
-# dist/rebrew.buildinfo.  `build` writes the manifest and the artifacts in one
-# recipe, so nothing has read the two back until now: a normalize_sdist.py
-# rewrite, a stray `uv build`, or a half-finished run leaves a manifest that
-# names bytes the shipped files no longer have, and a consumer that trusts it
-# gets a provenance record for the wrong artifact.
+# Check the wheel, sdist, build-constraints.txt and uv.lock SHA-256 digests
+# against dist/rebrew.buildinfo. Check SOURCE_DATE_EPOCH and require the
+# setuptools line. Both CI packaging and `pr-check` run this gate.
 #
-# The CI package job ran a weaker version of this as inline YAML: it grepped
-# that the keys exist and that SOURCE_DATE_EPOCH matches, which a hand-edited
-# or truncated manifest passes.  That check also ran nowhere else, so no
-# contributor could run it.  Here it lives next to the other gates, compares
-# the recorded digests against freshly computed ones, and `pr-check` runs it.
+# `require-dist` checks the existing artifacts. The release flow unpacks
+# the CI artifacts into dist/ and verifies those exact files. Depending on
+# the buildinfo file rule could trigger a build that replaces them.
 #
-# Read-only: it hashes what is in dist/ and the two input files, and writes
-# nothing.  The `require-dist` prerequisite keeps that true: a
-# `dist/rebrew.buildinfo` file prerequisite would rebuild dist/ whenever a
-# source file is newer than the manifest, and `build` opens by deleting
-# dist/*.whl and dist/*.tar.gz.  The release flow (CONTRIBUTING.md) unpacks
-# the CI artifacts into an empty dist/ and runs this there, so the rebuild
-# deleted the very files the check was asked to verify and then passed on a
-# locally rebuilt wheel.
-#
-# rec sets RECORDED in the current shell rather than printing it.  A helper
-# that printed the value would have to be called as `$(rec …)`, and its `exit
-# 1` would then leave the subshell rather than the recipe: the check below
-# still failed, but on the empty value, so the precise "no <key> line"
-# diagnosis reached the log as a garbled `buildinfo records ERROR:
-# dist/rebrew.buildinfo has no <key> line, the file on disk is <sha>`.
-#
-# The note is here rather than inside the recipe for the reason every other
-# note in this file is: make splices a `\` continued recipe into a single line
-# before the shell sees it, so a `#` opening any continued recipe line
-# comments out the whole rest of that recipe.
+# rec sets RECORDED in the current shell so a missing key stops the recipe
+# and reports the key instead of exiting only a command-substitution shell.
+# Keep this note outside the backslash-continued recipe, where a shell
+# comment can swallow the remaining commands.
 verify-dist: require-dist ensure-uv
 	@set -eu; \
 	for f in dist/*.whl; do set -- "$$@" "$$f"; done; \
@@ -1072,14 +1014,9 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl; \
 	rm -rf .sdist-check
 
-# Install the built wheel into a throwaway venv and smoke-import it (CI
-# package job).  This is the only gate that proves the artifact a user
-# installs is complete: `import rebrew` and the console script read nothing
-# that package-data drops, so a wheel missing agent-skills/ or py.typed runs
-# fine here and fails on the user's first `rebrew skills list`.  The smoke
-# script also runs every console script the installed distribution declares,
-# so a target whose import chain the wheel cannot satisfy fails here rather
-# than on the user's first invocation.
+# Install the existing wheel into a throwaway venv. Check package assets
+# including py.typed and each installed skill's SKILL.md, import rebrew,
+# and run --help on every declared console script.
 # Runtime deps come from the lock with --no-default-groups
 # --no-install-project (no ../resembl needed); the wheel is then overlaid with
 # --no-deps so a live PyPI resolve cannot drift past the audited lock.
@@ -1121,11 +1058,10 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # coverage, and the pre-commit pytest hook covers it only on push.
 all: format-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
-# Mirror CI locally: non-mutating gates, hook parity, reproducible build,
-# wheel smoke install and SBOM. ``sdist-check`` depends on ``build``, which
-# clears dist/*.cdx.json. Run ``sbom`` last, as in CI. ``smoke-wheel`` installs
-# the accepted wheel after ``sdist-check``. ``verify-dist`` then checks dist/
-# against the manifest from ``build``.
+# Mirror CI locally. `sdist-check` and `build-repro` depend on the
+# dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,
+# then `build-repro` checks reproducibility and `verify-dist` checks dist/.
+# Generate the final SBOM last because `build` clears dist/*.cdx.json.
 pr-check: all check build sdist-check smoke-wheel build-repro verify-dist sbom
 
 # Regenerate checked-in binary fixtures (run after editing tools/gen_fixtures.py).
@@ -1153,8 +1089,8 @@ gen-skills-check: ensure-uv
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/test_skills_sync.py -v --tb=short
 
-# Re-sync the MSVC flag axes from decomp.me.  Unlike the two generators above
-# this one reads a remote repository, so it is a maintainer target: it needs
+# Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
+# a remote repository, so it needs
 # network, and it is deliberately not in `make all` or any CI job.  Upstream is
 # a branch, so a bare run follows whatever decomp.me pushed last; FLAGS_REF
 # pins the upstream ref. Export SOURCE_DATE_EPOCH to set the generated

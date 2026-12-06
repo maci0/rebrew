@@ -26,21 +26,24 @@ schemas and edge cases. See the [documentation index](README.md).
 
 ## Maintain the generated surfaces
 
-Edit skills in `src/rebrew/agent-skills/`, the project rule template in
-`src/rebrew/AGENTS.md.template`, and principles in `src/rebrew/PRINCIPLES.md`.
-Run `make gen-skills` after editing packaged skills. Copy modified principles
-to root `PRINCIPLES.md`. `docs/PRINCIPLES.md` points to the packaged source. In a generated
-project, `rebrew init --check` reports drift and `--refresh-agents` refreshes
-the scaffold.
+- Edit `src/rebrew/agent-skills/`. Run `make gen-skills` to update `.agents/skills/`.
+- Edit `src/rebrew/AGENTS.md.template` for downstream rules. Edit the
+  [repository's AGENTS.md](../AGENTS.md) by hand.
+- Edit `src/rebrew/PRINCIPLES.md` and copy it to root `PRINCIPLES.md`.
+  `docs/PRINCIPLES.md` is a symlink to the packaged file.
+
+In downstream projects, `rebrew init --check` reports scaffold drift and
+`rebrew init --refresh-agents` updates the scaffold.
 
 Validate references:
 
 ```bash
 make gen-skills-check
 uv run --frozen python tools/validate_skill_commands.py --docs
-uv run --frozen pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py
-uv run --frozen pytest -q tests/test_skills_sync.py tests/test_render_skills.py tests/test_skill_commands_validate.py tests/test_validate_skill_commands.py tests/test_init.py
+uv run --frozen pytest -q tests/test_docs_hygiene.py tests/test_docs_links.py tests/test_env_docs.py tests/test_render_skills.py tests/test_init.py
 ```
 
-The validator checks command paths and registered flags via `--help`. Verify
-argument values, writes and results against implementation or focused tests.
+The validator probes command paths with `--help` and checks documented long
+options. Verify argument values, writes and results against code or focused tests.
+When editing the validator, also run `tests/test_validate_skill_commands.py`
+and `tests/test_skill_commands_validate.py`.

@@ -16,7 +16,7 @@ the empty choice; total combinations multiply.
 |------|------|-------------|-----------------|-------------|
 | `quick` | 3 | 192 | < 1 min | First attempt on a new STUB; rules out most /O and /G variants fast |
 | `targeted` | 5 | 1,152 | 1–3 min | Default for `rebrew match flags`; adds /Oy and /Op |
-| `normal` | 5 | 5,376 | 3–10 min | Follow-up when `targeted` is close but not EXACT; adds /ML-/MTd runtime-library axis |
+| `normal` | 5 | 5,376 | 3–10 min | Follow-up when `targeted` is close but not EXACT; replaces /Oy and /Op with runtime-library and inlining axes |
 | `thorough` | 9 | 258,048 | hours | Use when `normal` still leaves a near-match; adds struct alignment (`/Zp*`), stack checking (`/Gs`), exception handling (`/GX`) and runtime checks (`/GZ`) |
 | `full` | 13 | 6,193,152 | hours | Last resort; sweeps every known axis; adds /TP and /GR |
 
@@ -81,9 +81,7 @@ debug checks on top of `normal`.
 ### `full`
 All 13 MSVC6 axes: includes C++ mode (`/TP`), RTTI (`/GR`), and
 floating-point axes (`msvc_fpo`, `msvc_fp_consistency`) from `targeted`.
-With 6.2 M combinations the product stream is stride-sampled down to the
-100,000-combination memory bound, so a `full` run is a bounded sampled
-pass, not an exhaustive one.
+See the [sampling limits](#tier-reference) above for the actual run size.
 
 | Axis ID | Flag options |
 |---------|-------------|
@@ -114,7 +112,7 @@ rebrew match flags src/game_dll/my_func.c --tier thorough
 rebrew match flags src/game_dll/my_func.c --tier full
 
 # Sweep eligible NEAR_MATCHING functions and save flags after a validated match
-rebrew match batch --fix-cflags --algorithm flags
+rebrew match batch --improve --fix-cflags --algorithm flags
 ```
 
 See the [flag reference](CLI.md#rebrew-match-flags) for command options and

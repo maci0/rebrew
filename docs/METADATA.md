@@ -200,11 +200,9 @@ writers across checkouts. Cache fingerprints detect remote document edits,
 including in the live coverage dashboard. Single-backend connection failures raise
 an error without falling back to inactive local files or printing credentials.
 
-Use PostgreSQL's `pg_dump` and `pg_restore`/`psql` for database backups and restores,
-and back up sources, project configuration, GA logs and BinSync baselines separately.
-`rebrew metadata backup` and `restore` reject the PostgreSQL backend rather than
-copying inactive local metadata. Database permissions and backups replace local
-file modes as the protection for this backend.
+Database permissions and backups protect these documents. See
+[PostgreSQL backup and restore](#postgresql-backup-and-restore) for the database
+dump and the separate project-file backup.
 
 ### Multiple read and write backends
 
@@ -261,9 +259,9 @@ document; it does not merge independently changed rows within a document.
 
 The journal and the replication state carry a top-level `format`. Format 2
 records hold `clock`, `updated_at_ns`, `content`, `deleted`, `digest` and
-`content_sha256` (the raw SHA-256 of `content`). Rebrew reads format 1 (no
-`content_sha256` before 6.59.0, with it in 6.59.0) and rewrites it as format 2
-on the next write. Format 2 requires Rebrew 6.60.0 or newer, including in tools
+`content_sha256` (the raw SHA-256 of `content`). Format 1 is still readable.
+Rebrew 6.59.0 added `content_sha256` to format 1. The next write converts it to
+format 2. Format 2 requires Rebrew 6.60.0 or newer, including in tools
 that read the project through Rebrew such as recoverage's live mode. A newer,
 unsupported format produces an upgrade error that includes the format number.
 
@@ -293,9 +291,8 @@ local files use mode 0444 at rest. See [ADR 035](adr/035-metadata-replication.md
 
 ## Backup and restore
 
-Back up the configured source trees separately. For TOML or SQLite,
-`rebrew metadata backup` saves managed state and `rebrew-project.toml`.
-Preserve:
+For TOML or SQLite, use `rebrew metadata backup --dir <off-tree>` to
+save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 
 - The four logical stores and their TOML drop-ins, or
   `rebrew-metadata.sqlite3` for a SQLite project.
@@ -306,11 +303,12 @@ Preserve:
   any previous destination stored under `.rebrew/pgsql-before-transfer/`.
 - The `verify_baseline.toml` used by `verify --compare`, at the root of
   `.rebrew/` or under `.rebrew/targets/<sha256-of-exact-target-name>/`.
-- Retained source pre-images in `.rebrew/source-backups/*.orig`. Not built:
-  pruning them by count or age. They are recovery copies, and a cross-target
-  import replaces a function's source at most once per kept match; deleting
-  recovery data to bound a growth nobody has measured is not worth it. A
-  measured project where the directory is a problem would change that.
+- Retained source pre-images in `.rebrew/source-backups/*.orig`. Backup and
+  restore include these copies. Shared imports and `rebrew skeleton --force`
+  (`*.pre-skeleton.*.orig`) can retain the only copy of the original source
+  after success. Climb and qualifier sweeps remove their pre-run copy after
+  a clean return. A failed or interrupted run can leave a copy behind, and a
+  backup taken mid-run can capture it.
 - Coverage snapshots with historical verdicts. Import their history before
   retiring them. See [coverage history](COVERAGE_DOCUMENT.md).
 
@@ -358,14 +356,8 @@ copy-verifies it byte-for-byte off-tree, and `restore_ga_runs`
 validates every line and preserves the displaced log as
 `.before-restore`, rotating an older sidecar to a numbered sibling
 (`.before-restore.1`, …) when a later restore displaces different bytes.
-GA records are fsynced before `rebrew match run`
-reports a win. Metadata backup bundles also retain source pre-images.
-`.rebrew/source-backups/*.orig` that survive a clean run are the only
-copy of bytes the live tree no longer holds: a shared import that
-stripped a claim, and `rebrew skeleton --force` (`*.pre-skeleton.*.orig`).
-`rebrew metadata backup` copies those `*.orig` files and restore puts
-them back. Climb and qualifier sweeps remove the pre-run copy after a clean return.
-A copy can survive a failure, and a bundle taken mid-run can also capture it. `*.before-restore` sidecars plus their
+GA records are fsynced before `rebrew match run` reports a win.
+`*.before-restore` sidecars plus their
 numbered siblings (what each restore displaced, rotated aside rather than
 overwritten) and `*.before-transfer` snapshots plus theirs
 (`.before-transfer.1`, …, what each backend migrate replaced) stay out of
@@ -404,7 +396,7 @@ Backup procedure: with no `rebrew` process running (the TOML writers
 hold `.lock` sidecars and the SQLite writer holds its own transaction),
 copy the project tree excluding `.rebrew/compile_cache/`, `output/`,
 `bin/`, `__pycache__/`, and any `-journal`/`-wal` sidecar. For the
-SQLite backend, prefer the online backup command below. A manual single-file
+SQLite backend, prefer `rebrew metadata backup` for an online copy. A manual single-file
 copy is safe only after all connections have closed cleanly and no recovery
 journal or WAL remains. A database copied during a transaction may contain
 uncommitted changes; discarding its journal can prevent recovery. Preserve the
@@ -413,22 +405,17 @@ backup. See [SQLite rollback journals](https://www.sqlite.org/lockingv3.html#the
 and the [online backup API](https://www.sqlite.org/backup.html). Keep the copy outside the
 project directory; the project `.gitignore` excludes the SQLite
 database, so git is not a backup for it. Commit the TOML stores and
-sources to git as usual. Copy the `.rebrew/` extras listed above
-out of the project as well: they live under the gitignored
-`.rebrew/` directory, so by default they are lost with the host.
-Prefer `rebrew metadata backup --dir <off-tree>` to a manual copy:
-it gathers the extras and verifies every copied byte, and
-`rebrew metadata restore --file <backup>` installs them back.
+sources to git as usual. Copy the gitignored `.rebrew/` extras off-host too.
+To install a verified bundle, use `rebrew metadata restore --file <backup>`.
 
 Restore procedure: stop all `rebrew` processes, unpack the backup,
 confirm `rebrew-project.toml` selects the backend matching the
 restored stores (`backend = "toml"` with the TOML files, or
 `"sqlite"` with `rebrew-metadata.sqlite3`), then run
 `rebrew doctor` and `rebrew verify --target <name>` for one target.
-If a SQLite copy was taken while a transaction was active, retain that copy
-and its original sidecars for recovery; do not delete the journal to make it
-open. Restore a verified online backup or take a new backup after SQLite has
-recovered the original database. A corrupt or wrong-schema database is refused with
+For a SQLite copy taken during a transaction, follow the journal recovery
+steps above before taking a fresh backup, or restore a verified online backup.
+A corrupt or wrong-schema database is refused with
 `MetadataStorageError` and never silently replaced; restore it from
 the backup copy or migrate back to TOML from a TOML backup.
 `rebrew metadata restore` refuses to replace a live database it cannot
@@ -450,12 +437,11 @@ pg_dump --format=custom --file=rebrew-metadata.backup.dump <dsn>
 Then make an off-tree copy of the project files using the manual copy procedure
 above, including sources, `rebrew-project.toml`, reference binaries, `.rebrew/`
 extras and any configured source or BinSync directories outside the project.
-`rebrew metadata backup` cannot perform this step while `pgsql` is selected.
 
-Restore in the same order: create the database and role, restore with
-`pg_restore --dbname=<dsn> rebrew-metadata.backup.dump`, then install
-the project files and run `rebrew doctor` and `rebrew verify` as
-above. The dump is the only copy of the PostgreSQL documents: keep it
+Create the database and role, then restore the example dump with
+`pg_restore --dbname=<dsn> rebrew-metadata.backup.dump`. Use `psql` for a
+plain SQL dump. Install the project files and run `rebrew doctor` and
+`rebrew verify` as above. The dump is the only copy of the PostgreSQL documents: keep it
 off-tree like any other backup, and keep the most recent dump
 alongside the current one (a restore pointed at a bad dump is itself
 recoverable only from the previous one). There is no point-in-time
@@ -514,7 +500,9 @@ for consistent database copies and recovery sidecars.
 Keep the following when cleaning build output:
 
 - **Search progress.** Keep `checkpoints/*.json` in the GA run directory for `rebrew match batch --resume`. Candidate files (`best.c` and `<symbol>.best.c`) let you inspect the best sources. Runs default to `output/ga_runs/` and follow `[project].output_dir` when configured. The separate `.rebrew/ga_runs.jsonl` log preserves winning fingerprints and the most recent non-winning records.
-- **Source recovery.** After an interrupted climb or qualifier search, look for the logged pre-run copy under `.rebrew/source-backups/`. If the copy was created, it may hold the only original C source. A forced skeleton rewrite or shared import can retain a copy even after success. Keep it until you verify the rewrite. See [backup and restore](#backup-and-restore).
+- **Source recovery.** Keep [source pre-images](#backup-and-restore)
+  until you verify the rewrite. After an interrupted search, look for the
+  logged pre-run copy.
 - **Historical coverage.** An older export may hold status transitions absent from the live project. Use `rebrew coverage import-history` before discarding such a snapshot.
 
 ## Who owns which fact
@@ -559,8 +547,8 @@ See [the CLI contract](CLI.md#rebrew-source-document-assembly).
 | Function **identity** (which VAs are functions) | merged registry (`catalog/registry.py`: discovery inventory + `function_structure.json` + exports, minus IAT slots) | the coverage document's `functions` array (the grid is built in-process by `catalog/grid.py` and has no file of its own) |
 | Function **size** | registry `canonical_size` (`+ size_reason`): the compile contract is stored metadata `SIZE` | the coverage document's `functions[].size` |
 | Function **name** | C definition name (or the row's `name` / catalog fallback). The `MODULE.0xVA` key is the address | the coverage document's `functions[].name`, plus `list_name`/`ghidra_name` preserving the other authorities |
-| Match **STATUS** | `rebrew-functions.toml`: written **only** via `metadata.update_source_status` / `update_statuses_batch` (promotion gate: SKIP stays parked). Byte-match verdicts come from `rebrew test` / `rebrew verify` / validated `match` promotions; `prove` writes `PROVEN`, and intake/BinSync `--create-missing`/splat import scaffold `STUB`. `lint` does not write STATUS. Every write carries `updated_by` + UTC `updated_at` | the coverage document's `functions[].status` + `updated_by`/`updated_at` and its `history[]` change log; the selected verify cache's measured-result overlay at report time |
-| **BLOCKER / BLOCKER_DELTA** | `rebrew-functions.toml`: `metadata.update_field` / `remove_field` through `rebrew blocker set/clear`, `rebrew diff --fix-blocker`, `rebrew diagnose near --fix-blocker`, and `rebrew source document-unmatched`. Never hand-edited | the coverage document's `functions[].blocker`/`blockerDelta`; `rebrew status`/`todo` counts; `lint` W005 when `STUB` lacks one |
+| Match **STATUS** | `rebrew-functions.toml`, through `update_source_status` or `update_statuses_batch` in `rebrew.metadata.functions`. See the writer and verdict rules below. | `functions[].status` and `history[]` in coverage, plus the selected verify-cache overlay in status and todo |
+| **BLOCKER / BLOCKER_DELTA** | `rebrew-functions.toml`, through `update_field` and `remove_field` in `rebrew.metadata.functions`. See the CLI writers below. | `functions[].blocker` and `blockerDelta` in coverage, status/todo counts, lint W005 for a STUB without a blocker |
 | **cflags / toolchain** | `rebrew-functions.toml` (per-function) → `rebrew-libraries.toml` (per-library, walk-up) → matching per-module `cflags_presets` (CFLAGS only) → project defaults, resolved by `resolve_compile_overrides` | the coverage document's `functions[].cflags` |
 | **Data symbols (globals)** | `rebrew-data.toml` (`file`/`kind`/`name` identity, plus `type`/`size`/`section`/`note`, verify-written data STATUS `EXACT`/`VERIFIED`/`DISPLACED`/`DRIFT`/`UNCHECKED`, and the `updated_by`/`updated_at` write stamp) | the coverage document's `globals[]`; `<reversed_dir>/rebrew_globals.h` (`rebrew data header`; extern declarations for the build); `rebrew status` data counts + `rebrew todo --category data-drift` |
 | Coverage presence | the project tree | the coverage document (`rebrew coverage export --output snapshots/` renders it in-process) |
@@ -569,6 +557,23 @@ See [the CLI contract](CLI.md#rebrew-source-document-assembly).
 | **`.data` / BSS layout** | `rebrew-data.toml` (symbols) + `layout/<target>/data.hex` (reference bytes) | `src/link_stubs.c` (`g_bss_tail` pad, mutated by `rebrew build calibrate-bss`), `<reversed_dir>/bss_padding.c` (`rebrew data fix-bss`; `gap_<va:08x>[N]` dummy arrays for detected gaps), `_dpad_<addr>[N]` pads inserted into `.c` files by `rebrew data layout fill` (byte-exact from the reference in the raw region, zero-init for BSS), `rebrew-layout.toml` `sections[.data].vs` |
 | **Export table** | original binary, captured into `layout/<target>/` (`exports`, `export_stamp`, `exp_rva`) | `<target>.def` (`name @ ordinal` for the linker) |
 | **Ghidra provenance** (names/sizes) | `src/<target>/function_structure.json`, `ghidra_data_labels.json` (external exports, provenance-stamped) | registry `list_name`/`ghidra_name`, the coverage document's `functions[].detected_by` / `size_by_tool` / `size_reason` |
+
+Byte-match verdicts come from `rebrew test`, `rebrew verify`, validated
+`match` promotions, or the preliminary whole-function byte check in
+`rebrew prove`. A successful symbolic proof records `PROVEN`.
+`rebrew diagnose near --fix-blocker` can mark a mismatch `NEAR_MATCHING`.
+Intake, `rebrew source document-unmatched`, `rebrew binsync import --create-missing`,
+and `rebrew source import-splat` can scaffold `STUB`. Lint never writes STATUS.
+
+The status writer preserves parked `SKIP`, protects `STUB` against
+`SIZE_MISMATCH` and `MISSING_SIZE`, and protects earned `EXACT`, `RELOC` and
+`PROVEN` against tooling failures. An accepted byte verdict replaces
+`PROVEN`. The writer's `force=True` bypasses the verdict guards.
+
+`rebrew blocker set` and `rebrew blocker clear`, `rebrew diff --fix-blocker`,
+`rebrew diagnose near --fix-blocker`, and `rebrew source document-unmatched`
+manage blockers. `diagnose near --fix-blocker` leaves `blocker_delta` alone.
+Tagged edits record `updated_by` and UTC `updated_at`.
 
 ## Write provenance
 
@@ -637,8 +642,9 @@ supplies its own tag.
   byte accounting; see [the store format](METADATA_FORMAT.md#functions).
 - **Status history is durable.** The function metadata owner appends
   `status_history` (`old_status`, `new_status`, `changed_at`, `updated_by`)
-  atomically with each accepted status transition. It validates, deduplicates and
-  retains the newest 10,000 events per native identity. Live views and portable
+  atomically when an existing, nonempty status changes. The initial assignment
+  creates no event. The writer validates and deduplicates history and retains
+  the newest 10,000 events per native identity. Live views and portable
   documents expose that history with each identity's `va`. Generic field setters
   cannot forge history. `rebrew coverage import-history --snapshots <directory>`
   preserves existing exported events without changing verdicts, bindings, edit
@@ -687,10 +693,11 @@ for inspection. Sync health reports stale measurement evidence independently.
    writes that placeholder into the record with the old text kept in `note` as
    `earlier name: <text>`; it repairs a source-bound record whose stored name is no
    identifier the same way, from the anchor's name.
-2. **STATUS display precedence**: metadata `PROVEN`/`SKIP` (and `STUB` over
-   the cache's `SIZE_MISMATCH`/`MISSING_SIZE`/`STUB`) > the selected verify cache's
-   measured result (the cache holds byte verdicts only, never PROVEN)
-   > portable coverage document.
+2. **STATUS display precedence in status and todo.** Stored `PROVEN` and
+   `SKIP` win. Stored `STUB` also wins over a cached `SIZE_MISMATCH`,
+   `MISSING_SIZE`, or `STUB`. Otherwise use the selected verify cache's
+   applicable verdict, then the ordinary stored status, then `STUB` for a
+   sourced binding with neither. Offline coverage uses the portable document.
 3. **Per-function > per-library > per-module preset > project** for CFLAGS;
    toolchain resolves per-function > per-library > project
    (`resolve_compile_overrides`).
@@ -782,9 +789,9 @@ until that program changes with it.
    (see [data verdicts](METADATA_FORMAT.md#data)), so a function-only field such as BLOCKER raises), `rebrew library set`
    (library overrides).  **Do not hand-edit `rebrew-functions.toml`,
    `rebrew-data.toml`, `rebrew-types.toml`, or `rebrew-libraries.toml`**:
-   every write goes through `metadata_write_lock`, and the two function/data
-   stores use `atomic_write_locked` on top (see `rebrew/metadata/functions.py`,
-   `rebrew/metadata/data.py`, `rebrew/library/cli.py`).
+   writers lock through `metadata_write_lock` and persist through
+   `metadata_store(path).write(...)`. The TOML backend uses
+   `atomic_write_locked` when replacing files.
    `rebrew-project.toml` is a store too: every writer (`lint --fix` dropping a
    `cflags_presets` key, a splat import patching `[targets.<name>].arch`, the
    intake arch rewrite, `rebrew toolchain install-wibo`) takes
@@ -817,7 +824,7 @@ last observed equal after successful application. It is not authoritative
 metadata: deleting it loses automatic three-way decisions, not names or evidence.
 
 Push, pull and `binsync diff --json` use the same native field rules from
-`metadata.SYNC_FIELD_RULES`. STATUS, compiler flags and verification evidence
+`rebrew.metadata.functions.SYNC_FIELD_RULES`. STATUS, compiler flags and verification evidence
 are not integration fields. Function SIZE is export-only. Names and prototypes
 are compared separately; prototype pulls update the actual C definition through
 the AST, and type updates require an unambiguous existing definition.
@@ -841,12 +848,6 @@ export preserves artifact, manifest and baseline mtimes. Watch mode refreshes
 its input paths so newly added sources and types, data metadata, config, binary,
 and remote state changes trigger reconciliation.
 
-Data storage relationships use managed `storage_kind` (`object`, `alias`,
-`literal`, `span`, `import`), `backing` (the allocating global), and `link_symbol`
-(the exact verified native symbol). Write them through `rebrew data set --storage-kind`,
-`--backing`, `--link-symbol`, or `set_data_fields_batch`. These describe
-provenance rather than a byte verdict; recording them does not verify storage.
-
 ## Current source contract
 
 Store formats, row fields and the `source consolidate` migration are in
@@ -866,7 +867,13 @@ reads resolve the enclosing project from the metadata directory, never CWD.
 Suffix/basename matching is not supported. Contradictory address anchors fail
 instead of inheriting the managed provider's verdict.
 
-Non-verdict data edits use `metadata.data.patch_data_fields_batch`: normalize and
+Data storage relationships use managed `storage_kind` (`object`, `alias`,
+`literal`, `span`, `import`), `backing` (the allocating global), and `link_symbol`
+(the exact verified native symbol). Write them through `rebrew data set --storage-kind`,
+`--backing`, `--link-symbol`, or `set_data_fields_batch`. These describe
+provenance rather than a byte verdict; recording them does not verify storage.
+
+Non-verdict data edits use `rebrew.metadata.data.patch_data_fields_batch`: normalize and
 validate all fields, merge equal repetitions, reject contradictions and report
 `input_digest`. A dry run takes no writer lock and creates no artifacts. Apply
 can require that digest; it is checked again under the same metadata write lock.

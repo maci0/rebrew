@@ -1,32 +1,33 @@
 # Contributing to Rebrew
 
-Bootstrap first. See [AGENTS.md](AGENTS.md) for repository
+Start with the [bootstrap](#bootstrap-clean-clone). See [AGENTS.md](AGENTS.md) for repository
 rules, [Development](docs/DEVELOPMENT.md) for coding and test conventions,
 and [Architecture](docs/ARCHITECTURE.md) for the module map and data flow.
 
 ## Bootstrap (clean clone)
 
-`make doctor` lists missing host tools and fixes. On a clean clone it recommends
-`make clone-resembl` and `make setup`. Missing required tools cause a nonzero exit.
-Version drift and missing optional tools produce `CHECK` lines. Each Make target
+`make doctor` labels failed checks and warnings `CHECK` and prints details
+below. Missing required host tools cause a nonzero exit. If only the sibling
+checkout or venv extras are missing, it exits zero and points to
+`make clone-resembl` and `make setup`. Rerun after setup. Each Make target
 checks its own prerequisites. uv selects Python from `.python-version`.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
 | **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; an older uv warns |
-| **Python 3.15+** | `.python-version` | everything | |
-| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v5.4.2`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` fails if its `version` is not `RESEMBL_REF` or its `HEAD` is not `RESEMBL_SHA` (a moved tag keeps the version string and still fails); warns when it is not a git checkout; a bare `uv sync` fails with a "Distribution not found" path error |
-| **bash** | | `make clone-resembl` (`tools/ci_clone_resembl.sh`) | fails, naming bash |
+| **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
+| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v5.4.2`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
+| **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, `make biome`, and `make vnu` | fails, naming bash |
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **JDK**, **Apache Ant**, cc/make | | JPype source build for the `binsync` extra (`declib` → `pyghidra` → `jpype1`), only on a platform without a CPython 3.15 `jpype1` wheel in `uv.lock` (Linux x86_64, aarch64 and i686 have one) | not checked; without them the source build fails inside `uv sync` |
+| **JDK**, **Apache Ant**, cc/make | | JPype source build for `binsync` (`declib` → `pyghidra` → `jpype1`). The lock has CPython 3.15 wheels for glibc Linux x86_64, AArch64 and i686, macOS universal2, and Windows AMD64. | `uv sync` fails if it needs to build JPype from source |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns |
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails |
 | **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin |
-| **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` (dashboard shell, report pages) | warns: the tests skip, CI runs them; `make vnu` installs the pin into `~/.cache/rebrew/vnu` |
-| venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | those targets fail naming the fix; `make test-one` warns |
+| **vnu** (W3C validator) | `tools/ci_install_vnu.sh` | `tests/html_validate.py` validates the dashboard shell and reports | Local tests skip with a warning. CI runs them. `make vnu` needs `curl`, `tar`, and `java` and installs into `~/.cache/rebrew/vnu`. The launcher needs `java`. |
+| venv `prove` extra and `similarity` group | | `make mypy`, `make test`, `make coverage` | Bare `uv sync` omits them. Those targets fail and give the fix. `make test-one` warns. |
 
 `ensure-unshare-build` also probes `unshare --user --map-root-user true` (the
 probe CI runs after relaxing AppArmor's
@@ -47,29 +48,21 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 
 `make vnu` and `make biome` print an `export PATH=` line to eval.
 
-See [`NOTICE`](NOTICE) for the license terms of dependencies installed by
-`make setup` and [`LICENSE`](LICENSE) for Rebrew's own source.
-
-Type checks and the full suite require the locked contributor environment. Bare
-`uv sync` omits required extras and the similarity group.
-
 ## Adding a dependency
 
-`make add-dep ADD_DEP_SPEC=<spec>` wraps `uv add`, which is the only supported
-way in: it writes `pyproject.toml` and `uv.lock` together, and `make setup`
-and the Python lockfile gates sync with `--locked`, so a hand-edited manifest that never
-reached the lock fails several commands later instead of at the edit.
-`--dev <pkg>` adds it to the contributor dependency group.
-`--group similarity <pkg>` adds it to the similarity group.
+Add dependencies through `make add-dep ADD_DEP_SPEC='<spec>'`. It runs `uv add`
+to update `pyproject.toml` and `uv.lock` together. `make setup` and the lockfile
+gates use `--locked` and reject drift. For example, use
+`make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
+or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.
 
-Manually record each license for `make test`:
-`tools/licenses.py` records, per `name==version`, the license string the
-pinned artifact declares in its own METADATA (`License-Expression`, else
-`License`, else the first `Classifier: License ::`).  Record it verbatim; a
-trove classifier such as `OSI Approved :: BSD License` does not say which BSD,
-and rewriting one into an SPDX id upstream never wrote puts a license claim
-in a released artifact. Copyleft, attribution-bearing, and restrictive
-grants also need a `NOTICE` section. `TestCycloneDxSbom::test_license_table_covers_the_lock_exactly`
+For each `name==version`, record the pinned artifact's license verbatim in
+`tools/licenses.py`. Use its METADATA `License-Expression`, one-line
+`License`, or first `Classifier: License ::`, in that order. Use `NOASSERTION`
+when none supplies a recordable grant. Preserve classifier text such as
+`OSI Approved :: BSD License` without guessing an SPDX identifier.
+Copyleft, attribution-bearing, and restrictive grants also need a `NOTICE`
+section. `TestCycloneDxSbom::test_license_table_covers_the_lock_exactly`
 in `tests/test_packaging.py` fails the suite listing every distribution left
 `unrecorded`, and `make sbom` refuses to emit a component without one.
 
@@ -83,7 +76,7 @@ make test-one                                              # defaults to tests/t
 make test-one T=tests/test_annotation_roundtrip.py FLAGS="-k roundtrip"  # narrow with any pytest flag
 make test-one T=tests/test_dashboard.py::TestSummaryRequests              # one class
 make test                     # full suite, a few minutes
-make all                      # CI lint, test, cli-contract gates; make pr-check adds the rest
+make all                      # local contributor gates; make pr-check adds hook and package checks
 ```
 
 ## Documentation, templates, and skills
@@ -91,15 +84,14 @@ make all                      # CI lint, test, cli-contract gates; make pr-check
 Follow [documentation style](docs/STYLE.md): current guides own runtime facts;
 ADRs, released notes, and scoped PRDs preserve historical decisions/evidence.
 The [documentation index](docs/README.md) links each subject's home.
-Edit packaged skills/templates, then regenerate the copies; the style guide
-lists the rendering, link, CLI-help, metadata-field, and template checks.
+Edit packaged skills and templates, then regenerate the copies. The style
+guide lists rendering, link, CLI help, environment, and template checks.
 Python SDK examples belong in [PYTHON_API.md](docs/PYTHON_API.md), not the README.
 
 ## What to work on
 
-- Open issues in the repo, or the prioritized action list: `rebrew todo`
-  (inside a project workspace with `rebrew-project.toml`).
-- Longer-horizon backlog: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+- Rebrew codebase work: open repository issues and the [roadmap](docs/ROADMAP.md).
+- Reversing work: run `rebrew todo` in a downstream project with `rebrew-project.toml`.
 
 ## Versioning and releases
 

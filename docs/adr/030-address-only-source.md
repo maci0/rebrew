@@ -1,10 +1,17 @@
 # ADR-030: Address-only source bindings and dedicated metadata
 
-- **Status**: Amended by [ADR-033](033-consolidated-source-evidence.md)
+- **Status**: Amended by [ADR-033](033-consolidated-source-evidence.md).
+  Supersedes [ADR-023](023-markers-toml-single-source.md). Amends
+  [ADR-004](004-intake-prunes-stale-stubs.md),
+  [ADR-009](009-cross-target-import.md),
+  [ADR-010](010-shared-multi-version-sources.md),
+  [ADR-012](012-metadata-store-tiers.md), and
+  [ADR-022](022-shared-single-file-imports.md).
 - **Date**: 2026-10
 
-> ADR 033 moves source evidence into the format-3 function store, keeps the
-> data store at format 2, and provides explicit migration via
+> [ADR 033](033-consolidated-source-evidence.md) moves source evidence into
+> the format-3 function store, keeps the data store at format 2, and
+> provides explicit migration via
 > `source consolidate`. The decision below records the original policy.
 
 ## Context
@@ -36,5 +43,3 @@ cannot earn a comparison verdict. Assembly evidence and target-scoped support
 purposes belong in a separate `rebrew-source.toml` store (as amended by
 [ADR-033](033-consolidated-source-evidence.md), they now live under `[source]`
 in format-3 `rebrew-functions.toml`).
-
-Supersedes the inline-input and incremental-migration decisions in ADR 023.

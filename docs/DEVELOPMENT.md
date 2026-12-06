@@ -62,13 +62,10 @@ must never replace the Git dependency.
 - Canonical metadata and report VA keys use `0x%08x` (8 digits). Diagnostics
   and some JSON outputs use minimal-width `0x%x`; assert the format each
   command actually emits.
-- **`set_binding_field` / `remove_binding_field` default `metadata_dir` to
-  `filepath.parent`**: for library headers that lives next to the .c/.h,
-  NOT the real metadata root (`cfg.metadata_dir`).  Always pass
-  `metadata_dir=cfg.metadata_dir` explicitly (this bit `library crt-match
-  --fix-source`, which created a stray rebrew-functions.toml next to the
-  header).  Same trap in `matching/batch.py`’s `_parse_annotations`: pass cfg.metadata_dir
-  through.
+- Pass `metadata_dir=cfg.metadata_dir` to `set_binding_field`,
+  `remove_binding_field`, and `_parse_annotations` in `matching/batch.py`.
+  All three default to `filepath.parent`. Readers can miss the real store, and
+  writers can create a stray store beside a library header.
 - **Compile paths search the actual source file's directory first.**
   `compile_to_obj` adds `source.parent` automatically, so relative includes
   such as `#include "../../Units/..."` resolve when compiling the real file.
@@ -90,7 +87,8 @@ Follow the lazy-import and layering rules in [AGENTS.md](../AGENTS.md).
   hook); a PEP 810 `lazy import` still counts.  Function bodies and
   `if TYPE_CHECKING:` guards are skipped by the detector.
 - `tools/check_layering.py` enforces import direction. For example, `errors`
-  re-exports `ComponentError` under `TYPE_CHECKING` to avoid a runtime dependency.
+  imports `ComponentError` under `TYPE_CHECKING` for type checkers and loads it
+  at runtime through `__getattr__`.
 - `tools/public_surface.py` reads the public import surface out of the AST
   (no import of the package, so no optional extra is needed) and diffs it
   against a ref: `uv run --frozen python tools/public_surface.py --diff <last-release-tag>` prints
@@ -111,17 +109,15 @@ tables from one refresh must take them from the same generation:
 - `rebrew.toolchain_detect.detection_tables()`: the four detection tables
 - `rebrew.decompiler.fetch_decompilation`: reads both under `_BACKEND_REFRESH_LOCK`
 
-`from rebrew.compiler.toolchain import TOOLCHAINS` at module level pins one generation
-for the life of the importer, and a function-local import pins it for the call.
-That is fine for a single-registry read and wrong when the result is paired with
-another table: `cmake-toolchain` must read the linker-era and Rich-build tables
-from one generation, because a refresh landing between them would write `12.00`
-for a profile whose build number was in the generation it did not read.  A
-registry module that publishes more than one table from one refresh owns a
-snapshot accessor; adding a second bare global reopens the same bug.  Refresh
-functions must also build every value **before** rebinding, then publish under
-the module's lock: never mutate a published map in place, or a concurrent
-reader straddles two generations.
+- A module-level `from rebrew.compiler.toolchain import TOOLCHAINS` keeps
+  the imported generation for the life of the importer. A function-local
+  import keeps it for that call.
+- Use a snapshot accessor when one refresh publishes multiple tables.
+  `cmake-toolchain` reads the linker-era and Rich-build tables from one
+  generation. If a refresh lands between separate reads, it could write
+  `12.00` for a profile whose build number was in the other generation.
+- Build every value before rebinding, then publish under the module's lock.
+  Rebind published maps to keep concurrent readers on a single generation.
 
 Refresh builds from packaged definitions, never from the previous merged table:
 removing a plugin must remove its contributions and restore any overridden
@@ -155,7 +151,7 @@ published globals around every test in that module.
   availability. Proof tests can inject states through `_run_simulation` to
   exercise `_compare_state_pairs` without executing a binary.
 - The FLIRT pipeline (`src/rebrew/library/flirt.py`, `src/rebrew/library/gen_flirt_pat.py`) needs real `.sig`/`.pat`
-  files and COFF `.lib` archives; `tests/bin_util.py` now covers the COFF
+  files and COFF `.lib` archives; `tests/bin_util.py` covers the COFF
   parsing side without MSVC, and `tests/test_property_parsers.py` fuzzes the
   round-trip `.obj` extraction helpers (`_extract_string_symbols`,
   `_extract_local_labels`) against valid and malformed objects.

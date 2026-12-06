@@ -23,7 +23,13 @@ mkdir -p original && cp <path-to-binary> original/
 rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 ```
 
-Choose a bare binary stem as an explicit target (`server.dll` → `server`). A name becomes a path component, so no separators. Noninteractive `init` defaults to `main`; pass `--target`. The wizard suggests a normalized lowercase ASCII stem when possible; `intake` keeps the binary stem unchanged (`My-Game.dll` → `My-Game`). Use `--target` to match an existing configured target key. For that name, the paths are `layout/<name>/` and `src/<name>/`.
+- Choose a bare binary stem as an explicit target (`server.dll` → `server`).
+  The name becomes a path component and cannot contain path separators.
+- Noninteractive `init` defaults to `main`. Pass `--target` to use a different
+  name or select an existing configured target key.
+- The wizard suggests a lowercase ASCII stem when possible. `intake` defaults
+  to the original stem (`My-Game.dll` → `My-Game`).
+- The target name determines the default paths `layout/<name>/` and `src/<name>/`.
 
 Target namespaces use `[targets.<name>].module`. Source comments can anchor
 addresses. Function and data kinds and state belong in metadata.
@@ -67,8 +73,9 @@ recompile-toolchains checkout.
 `rebrew init` renders AGENTS.md, PRINCIPLES.md, and `.agents/skills/` with any
 `REBREW_SKILLS_DIR` overlay. `rebrew init --check` reports scaffold drift and
 exits 1 when it finds differences. `rebrew init --refresh-agents` renders for
-the configured default target and its compiler override. Keep local rules
-below the project-rules marker in AGENTS.md.
+`[project].default_target` and its compiler override. With no default, it accepts
+a sole declared target. Keep local rules in AGENTS.md below
+`<!-- rebrew: project rules below, kept by --refresh-agents -->`.
 
 ## Global organization
 

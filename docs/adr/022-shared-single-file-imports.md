@@ -23,11 +23,11 @@ knew the copy.
 
 ## Decision
 
-- `rebrew source import-related --shared` records the destination
-  `MODULE.0xVA` row on the shared source in place (idempotent; an existing
-  row for that module and VA is left alone), then compiles and verifies
+- `rebrew source import-related --shared` stages the destination
+  `MODULE.0xVA` binding on the shared source. It compiles and verifies
   against the destination binary through the standard `verify_entry` +
-  `apply_status_updates` flow before any STATUS promotion. A mismatch on a
+  `apply_status_updates` flow before publishing a new or moved binding
+  or promoting STATUS. A mismatch on a
   new claim, or on a move of an existing claim onto a different body,
   reports `skipped-unverified` and records nothing; a mismatch on a claim
   already bound to that body reports `imported-unverified` and records the
@@ -60,6 +60,10 @@ knew the copy.
   shared TU flagless in the CMake build.
 - `--dir` (verify / test --all) resolves project-relative first, so
   `src/shared` scopes the shared tree; reversed-relative stays the fallback.
+
+Some routes below retain their names at acceptance. See the
+[CLI migration guide](../CLI_MIGRATION.md) for their current names.
+
 - `rebrew cfg add-target` creates the shared root when the project gains its
   2nd target (unless `shared_dir` is disabled) and prints the `--shared`
   pointer: directory only, never config.

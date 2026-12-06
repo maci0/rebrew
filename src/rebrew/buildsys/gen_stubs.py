@@ -24,7 +24,7 @@ business; supply them via ``--specials <toml>`` / ``--footer <file>``:
 
     [specials.thread_proc]
     decl = "extern int __cdecl ServerMainThread(void*);"
-    impl = "int __stdcall thread_proc(void* param)\n{\n\treturn ServerMainThread(param);\n}"
+    impl = "int __stdcall thread_proc(void* param)\\n{\\n\\treturn ServerMainThread(param);\\n}"
 
 Usage:
     # Build without stubs and generate from the linker errors:
@@ -335,11 +335,7 @@ def parse_unresolved_symbols(linker_output: str) -> set[str]:
 
 
 def load_library_symbols(csv_path: Path) -> set[str]:
-    """The decorated symbol names tagged ``library`` in the functions CSV.
-
-    These are satisfied by the static CRT lib — the linker pulls the members
-    naturally; stubbing them would shadow the lib.
-    """
+    """Collect both symbol-name columns from pipe-delimited rows tagged ``library``."""
     library_symbols: set[str] = set()
     for line in csv_path.read_text(encoding="utf-8", errors="replace").splitlines():
         parts = line.split("|")

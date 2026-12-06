@@ -153,6 +153,7 @@ The current option names below are breaking changes; no aliases are retained.
 | `build order-sources --marker MODULE` | `build order-sources --module MODULE` |
 | `source import-splat CONFIG --write` | `source import-splat CONFIG --apply` |
 | `library vendor MANIFEST --sync` | `library vendor MANIFEST --apply` |
+| `skeleton --decomp-backend BACKEND` | `skeleton --decompiler BACKEND` |
 | `types recover --apply FILE` | `types recover --output FILE` |
 | `export decompme SOURCE --flags FLAGS` | `export decompme SOURCE --cflags FLAGS` |
 
@@ -164,11 +165,12 @@ The current option names below are breaking changes; no aliases are retained.
 - `coverage serve --print-url` reports the selected URL without serving;
   combine it with `--json` for structured output. JSON alone is not a serving mode.
 - Removed options that never affected execution are errors. Data layout audit
-  is read-only; `fill --bss-only` selects BSS padding. Layout own no longer accepts
-  that flag, and fix-ownership/converge do not accept a stub-file override.
+  is read-only. `data layout fill --bss-only` selects BSS padding.
+  Layout own no longer accepts that flag, and fix-ownership/converge do not
+  accept a stub-file override.
   `data fix-bss` has no force flag. Match profile/flag sweeps expose only inputs
   they use; single-function GA does not accept batch resume/seeding options.
-- `skeleton --decomp-backend` becomes `--decompiler`; provider defaults remain unchanged.
+- The skeleton option rename preserves its provider defaults.
 - Match run/split/ASM output directories use `--output/-o`; data header output is a file.
 - Match profile sweeps use `--toolchains` and `--exclude-toolchains`.
   `match flags` and `match toolchains` compile and have no `--dry-run` option.
@@ -179,11 +181,15 @@ The current option names below are breaking changes; no aliases are retained.
   limit means unlimited functions. `match batch --max-stubs 0` retains its
   separate meaning of unlimited selected functions.
 - `dev refactor --repository PATH` scans Python without requiring project config.
+
+### Workspace migration
+
 - Run `rebrew init --refresh-agents`, then `rebrew init --check` in each workspace.
   Canonical guidance comes from packaged skills and templates; preserve locally
   customized obsolete skills when the refresh reports them.
 - Regenerate CMake files with `rebrew build cmake-toolchain --toolchain PROFILE
-  --output cmake/`, retain the companion rules file, and reconfigure CMake.
+  --output cmake/`. Keep `toolchain-rebrew-msvc.cmake` and
+  `rules-rebrew-msvc.cmake` beside the profile file, then reconfigure CMake.
   Compiler/linker/archive calls use `rebrew build driver MODE -- ARG...`.
 - Regenerate objdiff files with `rebrew export objdiff`; `custom_args` starts with
   `build`, `objdiff-driver`, and the target name.

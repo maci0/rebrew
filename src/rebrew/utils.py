@@ -2522,9 +2522,8 @@ def parse_int_literal(text: str, *, base: int = 10) -> int:
     propagate.  Only ASCII digits are accepted; see :func:`_parse_ascii_int`.
 
     C source constants (octal ``010``, a ``u``/``l`` suffix) go through
-    :func:`parse_c_integer_literal` instead.  ``int(s, 0)`` is not that
-    parser: on Python 3.14 it rejects the leading zero and the caller stores
-    zero.
+    :func:`parse_c_integer_literal` instead. Python's ``int(s, 0)`` rejects
+    octal literals spelled like ``010``.
     """
     stripped = text.strip()
     sign = -1 if stripped.startswith("-") else 1

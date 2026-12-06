@@ -6,8 +6,8 @@
 
 > `rebrew sync push` / `pull --state-dir D` share the same declib state I/O
 > and conflict rules. `rebrew binsync` adds Git-backed collaboration. BinSync
-> repos fetch and reconcile peer branches individually; plain state repos use
-> `git pull --ff-only`. Divergent Git-history merging remains out of scope.
+> repos fetch and reconcile peer branches individually. Plain state repos use
+> `git pull --ff-only`.
 
 **Feature:** Bidirectional BinSync ↔ Rebrew Sync (git-backed state, declib format)
 **Value:** Turn rebrew into a first-class BinSync peer so reverse-engineering knowledge round-trips losslessly between IDA Pro, Binary Ninja, Ghidra, and rebrew's C source; collaborators on different decompilers share names, types, comments, and stack vars without conversion friction.
@@ -23,8 +23,7 @@ for a `struct` metadata name without a scanned definition.
 
 `rebrew binsync export` / `import` exchange raw state; `diff` reports
 divergence read-only (exit 1). The `push` / `pull` / `summary` / `init` /
-`overlay` operations add collaboration and related-target transfer. Divergent
-upstream Git-history merging remains the open requirement. See
+`overlay` operations add collaboration and related-target transfer. See
 [BINSYNC_INTEGRATION.md](../BINSYNC_INTEGRATION.md) for reconciliation,
 provenance and per-file atomicity.
 
@@ -39,10 +38,13 @@ provenance and per-file atomicity.
 
 - One `rebrew binsync` command group for Git-backed sync, raw state exchange,
   initialization, comparison, overlay, and summary.
-- True bidirectional sync via git: `rebrew binsync pull` fetches peer branches before reading (plain repos use `git pull --ff-only`); `push` does `git commit` + optional `git push` after writing. (Shipped: export/`push` commit, peer-branch fetch/import (plain repos: `git pull --ff-only`) unless `--no-git`, `push --git-push`. Open: divergent upstream merge as the primary path.)
+- Bidirectional sync through Git-backed state, with peer-branch reconciliation
+  on pull and optional publication on push.
 - Real declib-compatible struct fields, enums, typedefs. (Shipped via declib artifacts.)
 - Annotation surface for stack vars / local vars (see "Annotation Surface" below). (Shipped: `LOCALS` metadata ↔ `Function.stack_vars`.)
-- Conflict detection on pull: when both rebrew and BinSync have meaningful (non-generic) names for the same VA, report and let the user pick via `--accept-binsync` / `--accept-local` (same pattern as `rebrew sync pull`). (Shipped on `binsync pull` and `binsync import`.)
+- Conflict detection on `binsync pull` and `binsync import`: compare
+  fields against a shared baseline and offer `--accept-binsync` /
+  `--accept-local` for conflicts, as in `rebrew sync pull`.
 - Per-instruction comments, both directions. (Shipped: dedicated `comments` metadata ↔ BinSync Comment artifacts.)
 - Declib as an optional dependency (under `[project.optional-dependencies].binsync`, `declib>=4.5.0,<5`) so users who don't need this feature aren't forced to install it. (Shipped.)
 
@@ -60,10 +62,7 @@ provenance and per-file atomicity.
 `diff` / `overlay` / `summary` are shared.  Conflict accept-flags
 (`--accept-binsync` / `--accept-local`) ship on pull/import.  Declib
 serialization ships (`rebrew[binsync]`), including structs with fields,
-enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.  Still open:
-divergent git merge as the default sync substrate (export/`push` local
-commit, peer-branch fetch/import (plain repos: `git pull --ff-only`) unless `--no-git`, and `push --git-push`
-are the git steps today).
+enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.
 
 ### F1: `rebrew binsync` umbrella
 
@@ -72,7 +71,7 @@ Shipped subcommands:
 ```bash
 rebrew binsync push <state-dir>      # write local annotations into BinSync state + git commit
 rebrew binsync pull <state-dir>      # fetch peer branches + apply BinSync state
-rebrew binsync summary <state-dir>   # preview what would push / pull (read-only)
+rebrew binsync summary <state-dir>   # preview push and pull using local Git refs
 rebrew binsync init <state-dir>      # initialise a fresh BinSync state directory
 rebrew binsync diff <state-dir>      # per-VA diff: where do rebrew + BinSync disagree?
 rebrew binsync overlay ...           # overlay a related target's BinSync data
@@ -81,7 +80,11 @@ rebrew binsync overlay ...           # overlay a related target's BinSync data
 `binsync export` and `binsync import` are the raw-state peers of `push` and
 `pull`.
 
-Shared flags: `--target`, `--json`; `--module FILTER` on every subcommand except `init`; `--dry-run` on the writing subcommands (`push`, `pull`, `init`, `overlay`; `summary` and `diff` are read-only).
+All subcommands accept `--target` and `--json`. All except `init` accept
+`--module FILTER`. The writing subcommands (`push`, `pull`, `init`,
+`overlay`, `export`, and `import`) accept `--dry-run`. `diff` is
+read-only. `summary` previews field changes without applying them, and
+can initialize missing peer-baseline fields from the existing baseline.
 
 ### F2: `push` writes via declib
 
@@ -93,11 +96,19 @@ comment was removed; see `rebrew/binsync/export.py`).
 
 `push` adds an auto-commit step after writing: `git -C <state-dir> add -A && git commit -m "rebrew binsync export: <target> @ <utc>"` (the message the shipped `binsync export --git` already writes). With `--git-push`, also `git push`. With `--no-git`, skip git entirely. `--no-git` is a `binsync push` / `pull` flag. Raw `binsync export` commits only when given `--git`.
 
+`binsync export --clean` removes orphan function TOMLs on a complete
+export. It refuses `--module` and reports `clean_skipped` in JSON when
+the catalog scan prevents cleanup.
+
 ### F3: `pull` reads via declib, applies to rebrew metadata
 
 For each function in the BinSync state:
 
-- **Name** → if a placeholder per `rebrew.workspace.names.is_placeholder_name`, skip. If meaningful and rebrew already has a meaningful different name, report CONFLICT. Else update the managed function identity and C declaration through the rename owner, including bound cross-references. Optional ADDRESS anchors retain the same module/VA.
+- **Name** → skip placeholders identified by
+  `rebrew.workspace.names.is_placeholder_name`. Apply a remote-only name
+  change against the shared baseline, and report conflicting edits for
+  review. Accepted renames update the managed identity, C declaration
+  and bound cross-references. ADDRESS anchors retain the same module/VA.
 - **Prototype** → update the C function declaration via the prototype-rewrite path in `rebrew.binsync.importer` (the `--pull-signatures` flag it replaced is removed).
 - **Stack frame / locals** → write to a new `[locals]` block in `rebrew-functions.toml`. See F4.
 - **Per-instruction comments** → store native-address-keyed comment fields in dedicated function metadata. No ANALYSIS state is written into C source.
@@ -107,8 +118,9 @@ For each function in the BinSync state:
 `pull` fetches `binsync/*` from `--remote` (default `origin`) and imports
 every peer against its own baseline without changing the state working tree.
 A plain state repo uses `git pull --ff-only` instead. `--no-git` skips network
-steps; dry runs also skip them. Git failures abort with the state directory
-and failure reason.
+steps. Dry runs use local refs and can initialize peer-baseline fields
+without applying imported changes. Git failures abort with the state
+directory and failure reason.
 
 ### F4: Annotation surface: locals + stack vars
 
@@ -151,9 +163,10 @@ Pull surfaces conflicts in the same shape as `rebrew sync pull`:
 
 Resolution flags:
 
-- `--accept-binsync`: accept all BinSync values; rewrite local files + metadata.
-- `--accept-local`: keep local fields; retain alternate function names as
-  GHIDRA metadata. No source rewrite.
+- `--accept-binsync` takes the BinSync value for conflicting fields and
+  updates local files or metadata as applicable.
+- `--accept-local` keeps conflicting local fields and can retain an alternate
+  function name as GHIDRA metadata. Independent changes can still apply.
 - Interactive resolution (per-conflict prompt) is deferred to v2.
 
 ### F7: Offline fallback
@@ -231,7 +244,8 @@ A nightly CI run cross-checks local rebrew state against the shared BinSync repo
 
 ```bash
 rebrew binsync diff ./binsync-state --json > diff.json
-# CI parses diff.json; fails if any CONFLICT entries exist; opens a ticket.
+# Exit 1 reports divergence, blocked reconciliation, or a required deletion.
+# Inspect the JSON health field for reconciliation conflicts.
 ```
 
 ## Success Metrics
@@ -245,6 +259,9 @@ rebrew binsync diff ./binsync-state --json > diff.json
 
 ## Known Limitations / Open Questions
 
+- **Divergent Git history.** Pull reconciles BinSync peer branches
+  individually and fast-forwards plain repos. Merging divergent upstream
+  Git history remains open.
 - **Patch tracking is out of scope.** If rebrew ever grows a patch annotation type, revisit.
 - **declib version pinning.** v1 pins `declib>=4.5.0,<5` (the `binsync` extra); the upper bound excludes an unreviewed major.
   When declib evolves, rebrew may need migration code on `pull` for old
@@ -272,15 +289,12 @@ rebrew binsync diff ./binsync-state --json > diff.json
 
 Estimated v1 scope: ~7 days, with independently shippable phases.
 
-Status: P1–P6 core shipped (umbrella + declib I/O + structs/enums/typedefs +
-`LOCALS`/`COMMENTS` + conflict flags + `binsync diff`/`--clean`). Remaining:
-divergent Git-history merging (peer reconciliation, plain-repo ff-only,
-local commit and `--git-push` are shipped).
-
 ## Related
 
 - [`rebrew binsync export` / `binsync import` / `binsync diff`](../BINSYNC_INTEGRATION.md): the bridge shipping today; raw state exchange and Git-aware synchronization retain distinct semantics.
-- [`rebrew sync push`](07-ghidra-sync.md): Ghidra ReVa sync; complementary, not replaced.
+- [Ghidra field sync](07-ghidra-sync.md#field-sync-binsync-state-dir)
+  uses the same BinSync state directory. PRD 07 also covers structural
+  operations through ReVa MCP and the optional bridge.
 - [BinSync](https://github.com/binsync/binsync): the upstream plugin.
 - [declib](https://github.com/binsync/declib): BinSync's artifact layer (this PRD originally named it `libbs`).
 - `ghidra_backend = "cli"` ([CONFIG.md](../CONFIG.md)): the shipped ghidra-cli alternative to the ReVa MCP transport (orthogonal to BinSync).

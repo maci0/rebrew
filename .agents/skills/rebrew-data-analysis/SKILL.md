@@ -66,10 +66,13 @@ views and unresolved evidence are distinct; it does not preprocess or compile C.
 `rebrew types reconcile queue src/api.h --prototype 'int queue(int id)' --dry-run`
 previews one reviewed canonical signature across every target, preserving definition
 parameter names and bodies. Review full diffs, caller conversion expressions and
-all affected contexts. Apply with `--expected-digest`, then compile/test/verify
-those definitions and callers. External headers, conditional/static/variadic or
-unresolved contracts, incompatible calls and bodies needing return edits require
-explicit repair; the command never guesses an argument conversion or earns STATUS.
+all affected contexts. Apply with `--expected-digest`. Add `--verify` to require
+unchanged native measurements and roll back on failure. With it, `--link-check`
+runs an existing project linked-image check. Then reverify the affected
+definitions and callers to refresh their verdicts. External headers,
+conditional/static/variadic or unresolved contracts, incompatible calls and
+bodies needing return edits require explicit repair. The command never guesses
+an argument conversion or earns STATUS.
 
 ## Commands
 
@@ -85,7 +88,7 @@ rebrew data list --conflicts --json # only globals with type conflicts (same nam
 rebrew data dispatch --json # detect dispatch tables / vtables in .data/.rdata
 rebrew data dispatch --min-table-len 5 --json # require >= 5 entries per table
 rebrew data dispatch --max-pointer-stride 8 # allow 8-byte stride between slots (sparse tables)
-rebrew data bss --json # verify .bss layout; report uncovered gaps of 4+ bytes between known entries (a gap is not proof of missing storage)
+rebrew data bss --json # report uncovered spans of 4+ bytes before or between known entries
 rebrew data fix-bss --dry-run # preview bss_padding.c + metadata changes, write nothing
 rebrew data fix-bss # generate bss_padding.c and record each new gap's size/section/note through the locked writers (run --dry-run first)
 rebrew data mark-literals --dry-run --json # rows at ??_C@/__real@ map VAs -> storage_kind=literal + link_symbol
@@ -107,16 +110,15 @@ rebrew verify --data --built build/bench     # compare built data bytes and plac
 rebrew todo --category data-drift --json                # DRIFT (built bytes differ) and DISPLACED (linked away from the reference VA) symbols
 ```
 
-`verify --data` writes verdicts only for an acknowledged raw link
-(`--raw-link` or configured `raw_link`). To identify reference-supplied data,
-run `rebrew build residue <raw-image> --json` and inspect `.data` in each
-fixer's `section_changes`.
+`verify --data` writes verdicts only for an acknowledged raw link. See
+[raw-link verification and residue](../rebrew-workflow/references/verify-and-progress.md#core)
+for `--raw-link`, configured `raw_link`, and reference-supplied data.
 
 `data header` emits externs grouped by physical section, not game/CRT ownership.
 Use `--dry-run` for counts or `--output` to inspect declarations before merging
 them into canonical subsystem headers. `--force` replaces an existing header. `rebrew sync pull-data`
-also replaces the default header without prompting: preserve and reconcile any
-existing split first.
+can replace the default header without prompting. Follow the
+[header consolidation rules](references/global-ownership.md#consolidate-headers).
 
 `data layout audit` reports SPAN/ORDER and unowned symbols. `data layout fix-ownership`
 re-partitions definitions; `data layout own` materializes stub-file storage. Neither a
@@ -130,19 +132,19 @@ JSON response shapes and failure-mode table: `references/json-and-failures.md`.
 
 ## DATA Annotations
 
-Format-2 `rebrew-data.toml` field table, `data set`/`move` semantics, and the
-never-hand-edit rule: `references/data-annotations.md`. Register existing
-address-bound declarations with `rebrew source register --dry-run`, then apply.
-Extern declarations never establish storage ownership.
+See [DATA annotations](references/data-annotations.md) for the format-2 field
+table, registration, and the `data set` and `move` write rules.
 
 ## Global identities
 
 When a function references a global address from disassembly:
 
 1. Reuse the canonical game, subsystem, or CRT header and add the missing `extern` there.
-2. Use `rebrew data annotate` to record the binding if it has no row. An optional
-   `ADDRESS` anchor binds the next declaration. Record name, size, section, and note
-   through the managed data store.
+2. For a missing row, put an `ADDRESS` anchor above the declaration and preview
+   `rebrew source register --dry-run`, then apply. You can also create a row with
+   `rebrew data set --name 0xVA=NAME`. Record size, section, and note through the
+   managed store. Use `rebrew data annotate` to attach a source file to an
+   existing, uniquely named row without a `file` binding.
 3. Establish the storage owner separately before adding or moving a definition.
 
 `data header` combines canonical `rebrew-data.toml` rows with parsed C declarations
@@ -170,8 +172,8 @@ Two diff signals point at globals:
 
 | Signal in `rebrew diff --json` | Cause | Fix |
 |--------------------------------|-------|-----|
-| `XX` rows (`summary` counts them as mismatches) | Relocation resolves to a catalogued global at the wrong VA: wrong name or a type conflict | Check the name in `rebrew-data.toml`; run `--conflicts` and unify the type |
-| `missing_globals` hints (`[0]` operand on a `**` row) | Reference never resolved: no definition for the target address | Add `extern`, then `rebrew data annotate` so the row records `file`. Do not add inline metadata state |
+| `XX` rows (`summary` counts them as mismatches) | Invalid relocation, which can involve a data address or a call | Check the decoded operand and its binding. For a confirmed global, inspect the managed row and `rebrew data list --conflicts` |
+| `missing_globals` hints (for example a `[0]` operand on a `**` row) | A zero-operand heuristic flags a possible unresolved global | Confirm the intended target and follow [Global identities](#global-identities) for its declaration and row |
 
 A file that spells globals as raw `(T *) 0xVA` casts matches bytes but lacks
 the reference's relocations. `rebrew source symbolize <file> --dry-run` lists
@@ -184,7 +186,7 @@ their cast types.
 ### Workflow
 
 1. `rebrew diff --json src/bench/<file>.c`: note `XX` rows and `missing_globals`
-2. Add the missing `extern` declarations, then `rebrew data annotate` to record the row. Do not add inline metadata state
+2. Confirm each operand, then follow [Global identities](#global-identities) for missing declarations or bindings.
 3. Check the backing object and stock-library provenance before adding storage:
    `rebrew library inspect <lib> --defines <symbol>` names the archive member, and
    listing that member shows its `.bss` size and alignment and its COMMON extents.
@@ -219,13 +221,14 @@ reconstructing the discarded functions instead of inventing stand-ins.
 
 ## Dispatch Tables and Vtables
 
-`rebrew data dispatch` scans `.data` and `.rdata` sections for arrays of
-function pointers. Tables are not labelled vtable vs dispatch table; decide from
+`rebrew data dispatch` scans `.data` and `.rdata` for function-pointer arrays.
+For NE it looks for far pointers from data segments into code segments.
+Tables are not labelled vtable vs dispatch table; decide from
 the callers. Table fields are in `references/json-and-failures.md`.
 
 Names come from source bindings and metadata, then from the function inventory
 or Ghidra. Dispatch coverage is the share of named entries. Check source
 bindings or `rebrew status` for reversing progress. Tune detection
-with `--min-table-len` (default 3) and `--max-pointer-stride` (default 4; raise it
-for sparse tables with mixed payload entries). Use this to identify virtual method
-tables that need reverse engineering.
+with `--min-table-len` (default 3) and `--max-pointer-stride` (default 4).
+Pass `--max-pointer-stride 8` for contiguous 64-bit pointers. Increase the stride
+for sparse tables with mixed payload entries.

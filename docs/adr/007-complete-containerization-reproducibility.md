@@ -47,7 +47,7 @@ invariants:
    toolchain without an image was `mingw-16.2.0`, deliberately a PATH
    tool.  ADR-016 closed that exception: every shipped profile is
    image-backed now.)*
-3. **A smoke-gate slot.**  The gate now runs image-backed toolchains via
+3. **A smoke-gate slot.** At acceptance the gate ran image-backed toolchains via
    docker AND host-only vendored trees via the uniform host runner (the
    runner wine-prefixes wine-runtime binaries; previously a latent bug:
    it exec'd Windows PEs directly).  COFF goldens are path-independent,
@@ -67,11 +67,10 @@ per ADR-011 and is no longer xfail).
 
 - A fresh clone can rebuild or vendor EVERY toolchain from pinned,
   checksum-verified sources; the smoke gate proves byte reproducibility
-  for every registry toolchain (image and host paths alike). *(Written
+  for every registry toolchain (image and host paths alike at acceptance). *(Written
   when the registry held eleven toolchains; the MSVC matrix has since
   expanded to the full 1.0–11.0 set; all entries remain smoke-gated via
-  `_SMOKE_GOLDEN`.  After ADR-016 the default smoke path is the image;
-  host-path smoke remains only for image-less plugin specs.)*
+  `_SMOKE_GOLDEN`.)*
 - The msvc line (4.0/4.2/5.0/6.0-sp3/sp6/7.0) is now a first-class,
   gated, roundtrip-tested set (compile → parse → compare → EXACT), with
   `match --flag-sweep-toolchains` covering the full range.

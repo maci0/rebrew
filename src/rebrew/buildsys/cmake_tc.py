@@ -4,8 +4,8 @@ The rebrew toolchain images (e.g. ``rebrew/msvc:6.0-win32``) encapsulate the
 command-line tools, but CMake needs three tool commands —
 ``CMAKE_C_COMPILER`` / ``CMAKE_LINKER`` / ``CMAKE_AR`` — invoked with plain
 argv. ``rebrew build driver <cl|link|lib> -- <arguments>`` translates
-CMake's invocations into image-backed calls using the project compiler
-execution_backend:
+CMake's invocations into image-backed calls. The driver has no Rebrew target
+identity and reads ``[compiler].execution_backend`` from the top-level config.
 
 - the project root (found by walking up from the cwd for
   ``rebrew-project.toml``) is same-path mounted, so absolute paths in the
@@ -19,6 +19,8 @@ execution_backend:
 
 ``rebrew build cmake-toolchain --toolchain msvc-6.0`` writes the CMake toolchain file
 that points ``CMAKE_C_COMPILER/LINKER/AR`` at the single rebrew executable.
+``rebrew build warm-sessions`` runs a build with reusable Wine sessions
+when the backend is ``unshare``.
 """
 
 from __future__ import annotations
@@ -789,7 +791,7 @@ def main(
     """Write a CMake toolchain file for an image-backed Wine profile.
 
     The generated file invokes ``rebrew build driver`` for the compiler,
-    linker and archiver. The project selects the execution backend.
+    linker and archiver. The driver uses the top-level ``[compiler]`` backend.
     """
     toolchain = option_default(toolchain, None)
     if toolchain is None:

@@ -1,8 +1,10 @@
 # Prove (symbolic equivalence): details
 
-Classify structural diffs blocking EXACT/RELOC before proving.
-Single-function mode accepts NEAR_MATCHING/SIZE_MISMATCH or a STUB with
-nonempty BLOCKER or nonzero BLOCKER_DELTA.
+Classify structural diffs blocking EXACT/RELOC before proving. The proof
+engine requires x86-32 and the `[prove]` extra (angr). Single-function mode
+accepts NEAR_MATCHING/SIZE_MISMATCH from metadata or a current verify cache,
+or a STUB with nonempty BLOCKER or nonzero BLOCKER_DELTA. `--all` selects
+stored NEAR_MATCHING/SIZE_MISMATCH candidates with known sizes.
 
 ```bash
 rebrew diagnose near src/<target>/<file>.c --json    # classify: register/equivalent/reloc/structural
@@ -13,7 +15,7 @@ rebrew prove src/<target>/<file>.c --json
 rebrew prove src/<target>/<file>.c --dry-run --json
 rebrew prove src/<target>/<file>.c --timeout 120 --json
 rebrew prove src/<target>/<file>.c --loop-bound 50
-rebrew prove my_func --start-offset 0 --end-offset 48   # prove a slice
+rebrew prove my_func --start-offset 0 --end-offset 48   # report slice agreement without promoting STATUS
 rebrew prove --all --json                                 # batch proof
 rebrew prove my_func --check-edx --json
 rebrew prove my_func --suggest-watch --json
@@ -42,21 +44,17 @@ Integer returns compare AL, AX, EAX or EDX:EAX according to width.
 Void functions skip return-register comparison and require at least one watched
 address through `--watch-va` or `prove_constraints.watched_vas`.
 
-Requirements: an eligible function and the `[prove]` extra (angr). `--all` selects
-only stored NEAR_MATCHING/SIZE_MISMATCH candidates with known sizes. A current
-verify-cache NEAR_MATCHING/SIZE_MISMATCH also satisfies the single-function gate.
 If `rebrew prove` fails to import angr, the extra must be installed in the environment running
 Rebrew. Install it when dependency setup is authorized; otherwise report this
 requirement and continue work that does not need proving:
 `uv tool install --reinstall 'rebrew[prove]'`
-From a checkout, install the extra into that same tool environment:
+Use an editable checkout only with explicit tooling-development opt-in:
 `uv tool install --reinstall --editable '<path-to-rebrew>[prove]'`.
 
 Use `--suggest-watch` to inspect observed global writes and unresolved
 destinations without changing status. Choose the globals relevant to the
 function, then pass their addresses to `--watch-va`. Bare addresses are
 hexadecimal; `0x` is optional. Keep fewer than ten watches. Persist them in
-`prove_constraints.watched_vas`. Proofs cover only the modeled inputs, calls
-and observations.
-
-Unseeded memory and registers start at zero. A proof covers those initial values and the supplied argument constraints.
+`prove_constraints.watched_vas`. Proofs cover the modeled inputs, calls and
+observations, including the supplied argument constraints. Unseeded memory
+and registers start at zero.

@@ -48,9 +48,9 @@ flowchart LR
     COVERAGE --> DASH["coverage/dashboard.py<br/>read-only web UI"]
     COVERAGE -.-> DB["coverage export<br/>portable coverage-&lt;target&gt;.toml"]
 
-    LOAD --> IMPORTS["formats/import_table.py<br/>PE/ELF/NE import table + stubs"]
+    LOAD --> IMPORTS["formats/import_table.py<br/>PE/ELF/NE imports, PE/ELF stubs"]
     CANDIDATE --> GA["match run<br/>candidate search"]
-    GA --> SOL["matcher/solutions.py<br/>target-scoped seeds + ga_runs.jsonl"]
+    GA --> SOL["matcher/solutions.py<br/>solution seeds (same target preferred) + ga_runs.jsonl"]
 ```
 
 ## Module map

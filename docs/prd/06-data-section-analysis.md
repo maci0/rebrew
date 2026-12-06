@@ -35,8 +35,10 @@ whether data belongs to the game or runtime.
 | Command | Behavior |
 |---|---|
 | `rebrew data list` | Combine source declarations, metadata, sections, and raw-link map evidence; list globals and owners. `--conflicts` filters type conflicts; `--summary` prints section counts. |
+| `rebrew data resolve ADDRESS` | Report candidate allocation ranges for an address or accessed span. Use `--width` for the access size. |
+| `rebrew data status` | Count data identities with meaningful, generated, or missing names. |
 | `rebrew data set` | Edit type, name, size, section, file, kind, note, storage kind, backing, or native link symbol through locked writers. Values use repeatable `0xVA=VALUE` options. |
-| `rebrew data move OLD_VA NEW_VA` | Re-address one row, refusing an occupied destination; drops the verdict while retaining verification history. |
+| `rebrew data move OLD_VA NEW_VA` | Re-address one row, refusing an occupied destination; drops the verdict while retaining the `verification` record. |
 | `rebrew data pair` | Pair corresponding functions across targets to reconcile their data operand names. |
 | `rebrew data audit-literals` | Check compiler-literal operands against a compiled object and the reference binary. |
 | `rebrew data mark-literals` | Record compiler literals supported by the link map. |
@@ -49,12 +51,13 @@ whether data belongs to the game or runtime.
 | `rebrew data layout fill` | Emit byte-exact initialized padding and zero-filled BSS padding for established gaps; `--bss-only` limits this to BSS. |
 | `rebrew data layout own` | Materialize placeholder globals in their owning source files. `--stub-file` selects the placeholder source. |
 | `rebrew data layout fix-ownership` | Move global definitions between source files so each owns a contiguous address run. |
-| `rebrew data layout converge` | Insert or adjust leading data pads from measured linked placement. `--rounds` repeats measurement of the same build; rebuild between invocations to measure changed placement. |
+| `rebrew data layout converge` | Insert or adjust leading data pads from measured linked placement. `--rounds` repeats measurement of the same artifact without invoking the build. Rebuild between invocations to measure changed placement. |
 
 Operations offer `--json` for structured output and `--target` for target
 selection. Write operations offer `--dry-run`; preview ownership moves and
 padding/header generation before accepting them. Read the operation's `-h` for
-its exact options; flags belong after the selected subcommand.
+its exact options, or see the [data command reference](../CLI.md#rebrew-data).
+Flags belong after the selected subcommand.
 
 Data inventory does not verify bytes. Rebuild after source/layout changes, then
 use `rebrew verify --data --built PATH --raw-link` with an actual raw link.
@@ -98,6 +101,6 @@ ambiguous archive providers remain unresolved rather than guessed.
 
 Dispatch detection is heuristic and can miss sparse or unusual tables. Type
 inference still needs evidence. Padding records layout facts, not recovered
-semantics. Placement convergence does not invoke the build. Header generation
+semantics. Header generation
 refuses an existing file unless explicitly forced. Live Ghidra label imports use
-`rebrew sync pull-data`; synchronization is specified in PRD 07.
+`rebrew sync pull-data`. See [PRD 07](07-ghidra-sync.md#structural-operations-reva-mcp).

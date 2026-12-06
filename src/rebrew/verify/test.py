@@ -236,7 +236,7 @@ _EPILOG = (
     "  rebrew test src/game/my_func.c --no-promote --json\n\n"
     "  rebrew test --all --dry-run\n\n"
     "  rebrew test --all --dir src/game/\n\n"
-    "[dim]Compiles and compares function bytes with the reference. Resolves identity, SIZE, and CFLAGS from the C definition and dedicated metadata/configuration. By default, records the byte verdict in STATUS and clears auto-generated BLOCKER on EXACT/RELOC. --no-promote measures without metadata writes; files outside the project are not promoted.[/dim]\n\n"
+    "[dim]Compiles and compares function bytes with the reference. Resolves identity, SIZE, and CFLAGS from the C definition and dedicated metadata/configuration. By default, records the byte verdict in STATUS. On EXACT/RELOC, clears BLOCKER when the source is readable and has no inline assembly. --no-promote measures without metadata writes; files outside the project are not promoted.[/dim]\n\n"
     "[bold]Batch verification:[/bold]\n\n"
     "  test --all rechecks every selected file without saved verdicts; verify reuses unchanged verdicts unless --no-cache.\n\n"
     "Exit codes: 0 byte match; 1 byte mismatch; 2 usage/config/build error; 130 interrupted; 141 output pipe closed.\n\n"
@@ -379,58 +379,33 @@ def main(
     all_targets: bool = AllTargetsOption,
     source_targets: bool = SourceTargetsOption,
 ) -> None:
-    """Compile a source file and compare one function against target bytes.
+    """Compile and compare one source file or run a batch of function comparisons.
 
-    With --all, batch-tests every .c file found in the reversed directory
-    (iterating via ``iter_sources``).  Optional --dir and --module flags
-    restrict the batch.  Without --all, a single source file must be provided.
+    ``--all`` selects eligible bindings from the target's configured source
+    extensions and source roots, including shared sources. ``--dir`` and
+    ``--module`` narrow the batch. Saved verdicts are bypassed. Batch
+    ``--dry-run`` lists candidates without compiling. A single-file dry run
+    compares the selected code without writing metadata.
 
-    In single-function mode it resolves symbol, va, and size from CLI arguments
-    first, then falls back to dedicated metadata and optional address anchors.
-    In multi-function mode (when no explicit symbol/va/size is provided), it
-    compiles once per distinct toolchain and flags pair and compares each
-    annotated function independently.
+    Without ``--all``, provide one source file. Explicit ``--symbol``, ``--va``
+    and ``--size`` take precedence over metadata and optional ADDRESS anchors.
+    Without those selectors, a multi-function file is compiled once per
+    distinct toolchain and flags pair. ``--target-bin`` supplies a raw target
+    byte slice. Object comparison uses relocation records where supported.
+    Typical outcomes include EXACT, RELOC, NEAR_MATCHING, SIZE_MISMATCH and STUB.
 
-    Comparison is relocation-aware: COFF relocation records are used to mask
-    relocation-dependent byte spans before scoring exactness.  Output status is
-    reported as EXACT, RELOC, NEAR_MATCHING, SIZE_MISMATCH, STUB, or an error
-    state.
+    ``--no-promote`` suppresses STATUS, CFLAGS, TOOLCHAIN and SIZE writes.
+    ``--force-status`` is single-function only and bypasses the promotion policy.
+    ``--fix-sizes`` requires agreement on the common bytes and additional size
+    evidence. ``--linked`` needs a single function with a VA and excludes
+    ``--all``, ``--context`` and ``--fix-sizes``. ``--watch`` is single-file only.
 
-    Args:
-        source: Path to the C source file to compile.
-        symbol: Optional COFF symbol name to extract from the produced object.
-        target_bin: Optional path to a raw target byte blob for direct compare.
-        va: Optional hex VA used with size to extract target bytes.
-        size: Optional byte count for the target function.
-        cflags: Optional compiler flags string overriding annotation/config defaults.
-        toolchain: Vendored compiler profile overriding the project default.
-        compile_timeout: Optional override for the compile subprocess timeout in seconds.
-        all_sources: Batch mode over every .c file in ``reversed_dir``
-            (verify's engine; rechecks every entry, ignoring saved verdicts).
-        batch_dir: Optional subdirectory to restrict batch mode.
-        origin: Optional module filter for batch mode.
-        dry_run: List batch candidates without running tests.
-        jobs: Parallel compile jobs for --all (defaults to the project ``[project].jobs``).
-        no_promote: Measure only; write no STATUS, CFLAGS, TOOLCHAIN, or SIZE.
-        force_status: Write STATUS where the promotion policy refuses it (unpark
-            a SKIP, replace a STUB with SIZE_MISMATCH); single-function only.
-        fix_sizes: Repair SIZE when the common bytes and additional size evidence agree.
-        linked: Linked compare (shell plus a real DLL link, no reloc masking);
-            single-function only and needs a VA.
-        watch: Re-test the source file on every change (single-file mode only).
-        context: Extra declarations to compile with the source; the result
-            records the context hash the match was earned under.
-        instructions: Add the ``instructions`` comparison
-            (:func:`rebrew.compare.instruction_diff.instruction_diff`) to the JSON
-            result; needs --json and one function.
-        object_evidence: Include function and relocation digests for a source-file run.
-        json_output: Emit machine-readable JSON responses.
-        target: Optional target profile name from ``rebrew-project.toml``.
-        all_targets: Repeat the run across every configured target; refused with
-            --va, --target-bin, and --watch.
-        source_targets: Repeat the run for each target bound to the source file;
-            excludes --all/--dir/--module, the --va/--symbol/--size/--target-bin
-            overrides, --watch, --linked, --target, and --all-targets.
+    ``--instructions`` requires ``--json`` and one function. ``--object-evidence``
+    requires ``--json`` and a source file. ``--all-targets`` excludes ``--va``,
+    ``--target-bin`` and ``--watch``. ``--source-targets`` repeats the run for
+    each binding target and excludes ``--all``, ``--dir``, ``--module``,
+    ``--va``, ``--symbol``, ``--size``, ``--target-bin``, ``--watch``,
+    ``--linked``, ``--target`` and ``--all-targets``.
     """
     if option_default(watch, False) and option_default(json_output, False):
         error_exit("--watch is terminal-only; omit --json", json_mode=True)

@@ -9,8 +9,8 @@ DOSBox.  Emits 16-bit OMF objects.
 
 ## Prologue & frame pointer
 
-- **Frame pointer ALWAYS**: `push bp` (`55`) `mov bp,sp` (`8b ec`) at
-  every function (verified 18× in the probe).
+- **Usual frame setup**: `push bp` (`55`) followed by `mov bp,sp`
+  (`8b ec`), observed 18 times in the probe. See the `enter` cases below.
 - Args at `[bp+4h]`/`[bp+6h]`: `mov ax, word ptr [bp+4h]`
   (`8b 46 04`).
 
@@ -78,23 +78,21 @@ DOSBox.  Emits 16-bit OMF objects.
   TC 2.0/3.1 (0×) and Delphi use `push bp; mov bp,sp` instead.
   Unique among the 16-bit compilers here.
 - **switch dispatch via `xchg bx,ax` (`03 c0 93`)**: MSVC 1.52
-  dispatches 8-case `switch` statements with `dec ax; cmp ax,7; ja;
-  add ax,ax; xchg bx,ax; jmp word ptr cs:[table+bx]` + `dw` entries;
-  TC 2.0/3.1 use `shl bx,1` (`e3`) in the same position instead.
-  Verified in probe12 (`sw8`); the MSVC 1.0/1.5 line dispatches the
-  same way (1.52 == 1.5 line for probe4).
+  uses `dec ax; cmp ax,7; ja; add ax,ax; xchg bx,ax;
+  jmp word ptr cs:[table+bx]` + `dw` entries in the recorded 8-case
+  Probe12 `sw8` observation. The packaged Probe21 `_sw16` row also has
+  `03 c0 93` for 1.52.
+  TC 2.0/3.1 use `shl bx,1` (`d1 e3`) in the same position.
 - `__aNchkstk` stack-probe symbol is unique among the probed
   toolchains (32-bit MSVC uses `__chkstk`, MinGW `___chkstk_ms`,
   Watcom `__CHK`).
 
 ## Version deltas (1.0 vs 1.5 vs 1.52)
 
-- **Verified identical for probe4** (the first time 1.0/1.5 were
-  probed): all three produced the same 36 code records with identical
-  counts (`enter`=2 (the struct-return functions use `enter 8,0`)
-  `leave`=38).  The three are the same compiler line; no verified
-  codegen separates them.  (The earlier "1.0/1.5 assumed same line"
-  note is now probe-confirmed.)
+- The original Probe4 capture reported 36 matching code records for
+  1.0, 1.5 and 1.52, with `enter`=2 (`enter 8,0` in the struct-return
+  functions) and `leave`=38. Those 1.x Probe4 rows are absent from the
+  packaged corpus. The later Probe13 capture distinguishes 1.0.
 
 ## Probe13: 16-bit bitfields and char promotion: verified
 
@@ -125,11 +123,10 @@ DOSBox.  Emits 16-bit OMF objects.
 
 ## Probe16: 16-bit depth: verified
 
-- **The 1.x line is byte-identical on the probe13 idiom set**: MSVC
-  1.0, 1.5 and 1.52 produce identical objects for every probe13
-  function (`c_add`/`uc_add`/`c_mul`/`bf_get`/`str_len_manual`/
-  `s8_make`), extending the earlier probe4 identicality note to the
-  full round-11 idiom set.  No codegen separates 1.0/1.5/1.52.
+- MSVC 1.0, 1.5 and 1.52 share many Probe13 forms, including
+  `c_add`/`uc_add`/`c_mul`/`bf_get`/`str_len_manual`/`s8_make`.
+  The packaged `_str_cmp_lib` row is 72 bytes in 1.0 and 69 bytes in
+  both 1.5 and 1.52.
 
 ## Probe17: conventions + allocator behaviors
 
@@ -139,27 +136,23 @@ DOSBox.  Emits 16-bit OMF objects.
 
 - **Probe22 (16-bit)**: probe22 compiled with `string.h` via `/IZ:\opt\msvc152\INCLUDE`; the memset/memcpy intrinsic shapes (E11/E14) compile; 26 records folded.  See RULES.md E14.
 
-
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (16-bit)**: compiled; the idx family / div / addfold shapes fold into the 16-bit forms; records folded.  See RULES.md C27/E17.
-
+- **Probe23 (16-bit)**: compiled; the idx family / div / addfold shapes appear in the 16-bit records.  See RULES.md C27/E17.
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (16-bit)**: compiled; word ops fold into the 16-bit forms; records folded.  See RULES.md C29.
-
+- **Probe24 (16-bit)**: compiled; the word ops appear in the 16-bit records.  See RULES.md C29.
 
 ## Probes 25–28: verification results
 
-- **Probe25 (16-bit)**: compiled; records folded.  See RULES.md C30.
-- **Probe26 (16-bit)**: compiled; records folded.  See RULES.md F25.
-- **Probe27 (16-bit)**: compiled; records folded.  See RULES.md C32.
-- **Probe28 (16-bit)**: compiled; records folded.  See RULES.md D10.
+All four probes compiled and contributed 16-bit records. See RULES.md
+C30 (Probe25), F25 (Probe26), C32 (Probe27), and D10 (Probe28).
 
 ## Probe29: round-29 markers (1.0/1.5/1.52, 16-bit)
 
-- The packaged MSVC 1.52 `/O1` rows contain 16-bit code, but some
+- The packaged 1.x rows for this probe are MSVC 1.52 `/O1` only.
+  They contain 16-bit code, but some
   labels disagree with the bodies. For example, `_fpcmp_lt0` contains
   `b9 e8 03` (`mov cx,1000`), `cwd` and `idiv cx`. Use these rows
   as raw byte evidence until their function boundaries and labels can
@@ -167,7 +160,8 @@ DOSBox.  Emits 16-bit OMF objects.
 
 ## Probe30: round-30 markers (1.0/1.5/1.52, 16-bit)
 
-- probe30 built for MSVC 1.52: `55 8b ec` frames, real idiv for the
+- The packaged 1.x rows for this probe are MSVC 1.52 only: `55 8b ec`
+  frames, real `idiv` for the
   new divisors, byte-register zero-extension, `__aNchkstk` staging.
   See RULES.md C2.
 

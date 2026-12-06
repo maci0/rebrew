@@ -235,12 +235,10 @@ class ProjectConfig:
 
     @property
     def cache_size_limit(self) -> int:
-        """Compile-cache size cap in bytes.
+        """Return the compile-cache size cap in bytes.
 
-        ``[cache] size_limit_mib`` is the only knob: the packaged default
-        (500 MiB) is a poor fit on a small disk, and a cap the project cannot
-        move turns a disk-space problem into a ``rebrew cache clear``.
-        ``0`` means "unset", which resolves to the backend's own default.
+        A positive ``[cache] size_limit_mib`` sets the cap. Zero uses the shared
+        :data:`rebrew.compiler.cache.DEFAULT_CACHE_SIZE_LIMIT_MIB` (500 MiB).
         """
         from rebrew.compiler.cache import DEFAULT_CACHE_SIZE_LIMIT_MIB
 
@@ -371,11 +369,12 @@ class ProjectConfig:
 
     @property
     def metadata_dir(self) -> Path:
-        """Directory for function, data and source-provenance metadata.
+        """Return the directory for function, data and source-provenance metadata.
 
-        Use the outermost existing store from the source directory up to the
-        project root. If no store exists, use the project root when the
-        sources are below it, or derive the metadata directory from the source path.
+        Use the outermost directory with a logical ``rebrew-functions.toml`` store
+        from the source directory up to the project root. If none exists, use the
+        project root for sources inside it or derive the directory from the source
+        path.
         """
         parent = self.reversed_dir.parent
         # No store one level above the source tree: the project may still
@@ -581,11 +580,9 @@ _PE_HEADER_READ = 64 * 1024
 def pe_header_layout(bin_path: Path, fmt: str) -> dict[str, int] | None:
     """``image_base``/``.text`` facts from the PE header alone, or ``None``.
 
-    Importing LIEF to read three header fields costs ~0.11 s on every
-    command, and a PE32 with a real ``.text`` section (the MSVC image this
-    tool mostly sees) answers from the existing ``pe_headers`` parser.  Any
-    other shape (PE32+, no ``.text``, non-PE) returns ``None`` so the loader
-    keeps its alias and error paths in one place.
+    Use the PE header parser for PE32 images with a ``.text`` section.
+    PE32+, images without ``.text``, and other formats fall back to the
+    caller's binary loader.
     """
     if fmt not in ("auto", "pe"):
         return None
@@ -615,14 +612,13 @@ def pe_header_layout(bin_path: Path, fmt: str) -> dict[str, int] | None:
 def detect_binary_layout(
     bin_path: Path, fmt: str = "auto", root: Path | None = None, target: str = ""
 ) -> dict[str, int]:
-    """Read image base and .text section from binary headers.
+    """Return the image base, ``.text`` VA and ``.text`` file offset.
 
-    Layout-package first: when ``layout/<target>/rebrew-layout.toml`` is
-    present and fresher than *bin_path*, its committed facts answer the
-    question (~1 ms) instead of importing LIEF (~0.11 s) — every command
-    pays this at ``load_config``.  A plain PE32 then answers from the PE
-    header, and everything else falls back to ``binary_loader`` (PE, ELF,
-    Mach-O).
+    Try a current ``layout/<target>/rebrew-layout.toml`` when the root and
+    target are supplied, then the PE header fast path, then ``load_binary``.
+    An unsuccessful binary probe warns and returns zero for all three fields.
+    The layout-package path was measured at about 1 ms versus 0.11 s to import
+    LIEF for the full parse.
     """
     if root is not None and target:
         from rebrew.buildsys.layout_meta import read_layout_header

@@ -38,14 +38,14 @@ Each row repeats the same Docker availability flag under `docker`.
 `{"toolchains": list_toolchains(), "docker_available": <bool>}`.
 
 `compile_and_compare(cfg, source_path, symbol, target_bytes, cflags)` returns
-a `CompareResult` with `matched`, `status` (`CompareStatus`), `match_percent`,
-and `message`.
+a `CompareResult`. Read `matched`, `status` (`CompareStatus`), `delta`,
+`match_percent`, and `message`. A structured failure may also carry `error`.
 
-Remote compile transport, registry plugins, workspace helpers, and the GA
-matcher follow the same pattern (`rebrew.compiler.recompile_client`, `rebrew.registry`,
-`rebrew.app.plugin`, `rebrew.workspace`, `rebrew.matcher`). Component declarations,
-scoped contexts, and teardown are documented in the [Cordis guide](CORDIS.md);
-the [tutorial](CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
+Import remote compilation from `rebrew.compiler.recompile_client`, registry
+and plugin APIs from `rebrew.registry` and `rebrew.app.plugin`, workspace
+helpers from `rebrew.workspace`, and GA matching from `rebrew.matcher`.
+For component declarations, scoped contexts, and teardown, see the [Cordis guide](CORDIS.md).
+The [tutorial](CORDIS_TUTORIAL.md) exercises provider replacement with the public API.
 
 ## Errors and retry decisions
 
@@ -87,21 +87,17 @@ and a serialized error leaves it out.
 
 ## HTTP clients and test doubles
 
-The clients that talk to a service take the HTTP client as an argument, so
-your tests never need a live one. `HttpClient` (from `rebrew.compiler.recompile_client`
-or `rebrew.decompme`) is the two-method shape those clients call: `.post` and
-`.get`. The two protocols differ in signature: `recompile_client` takes
-typed `json`/`headers`/`follow_redirects` keywords while `decompme` takes
-`**kwargs`, so a stand-in for one does not fit the other unless it matches
-that signature. What it returns is a reply, and that is typed too:
-`HttpResponse` names the members each transport reads.
-`rebrew.compiler.recompile_client` needs `status_code`, `text`, `json()`,
-`content` (the artifact bytes) and `headers` (the Content-Length bound);
-`rebrew.decompme` needs `status_code`, `text`, `json()` and `close()`,
-because the module-level `httpx.post` / `httpx.get` reply owns a connection.
-It does not require `content` or `headers`. An `httpx.Response` satisfies both,
-and a stand-in missing a required member is a type error rather than a wrong
-value at the far end:
+Pass an HTTP client to test without contacting the service. Both
+`HttpClient` protocols use `post` and `get`.
+`rebrew.compiler.recompile_client` declares explicit request keywords, while
+`rebrew.decompme` accepts `**kwargs`. A test double with `**kwargs` can implement
+both signatures.
+
+Both `HttpResponse` protocols require `status_code`, `text`, and `json()`.
+The remote compiler also reads `content` for artifact bytes and `headers`
+for the Content-Length bound. The decomp.me protocol also requires `close()`.
+An `httpx.Response` satisfies both. A shared response double needs all these
+members to pass static type checking.
 
 ```python
 from rebrew.compiler.recompile_client import compile_source
@@ -142,10 +138,11 @@ print(result.ok, result.obj_bytes, result.log, result.compiler_version)
 ```
 
 `compile_source` creates and closes a client per attempt when no client is
-supplied. A shared `ServiceGate(n)` bounds concurrency and applies the
-service's `Retry-After` hold-off. Capacity, runner-unavailable, and throttle waits are bounded
-by `deadline`, or 300 seconds without one. The `retries` count applies to
-other retryable failures. See [remote compile behavior](TOOLCHAIN.md#compile-backends).
+supplied. An injected client keeps its timeout and remains caller-owned. A
+shared `ServiceGate(n)` bounds concurrency and applies `Retry-After` from
+retryable replies across callers. Capacity, runner-unavailable, and throttle
+waits use the absolute monotonic `deadline` or a 300-second budget from the
+start of the call. The `retries` count applies to other retryable failures. See [remote compile behavior](TOOLCHAIN.md#compile-backends).
 
 A toolchain failure returns `result.ok == False` with the compiler log.
 A service or transport failure raises `RecompileError` without a byte
@@ -175,7 +172,7 @@ the JSON-RPC body, session headers, or timeout as needed. The client uses
 `headers`, `text`, `json()`, and `raise_for_status()`.
 
 To adapt the `FakeService` example above, add `delete` to the client and
-`headers` and `raise_for_status()` to its reply. MCP and remote compilation
+`raise_for_status()` to its reply. MCP and remote compilation
 call `close()` on replies that provide it. The decomp.me reply protocol
 requires `close()`.
 

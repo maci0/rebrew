@@ -2,7 +2,10 @@
 
 ### Fixed
 
-- `verify --data --no-promote` no longer writes data verdicts when the built image is a raw link.
+- `rebrew verify --data --no-promote` reports data verdicts without recording them, even when the built image is acknowledged with `--raw-link` or matches the configured `raw_link`.
+- Git tag `v6.25.0` exists without a GitHub release. Commit `cf4f3ad8` prepared
+  6.25.1 without a tag. The `PRINCIPLES.md` extended-attribute fix listed under
+  6.35.0 first shipped in `v6.36.0`.
 
 ## [6.108.0] - 2026-12-06
 

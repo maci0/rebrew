@@ -23,8 +23,7 @@
 # Informational project name.
 name = "example-project"
 
-# Default target to use when --target <name> is omitted.
-# Must match a key under [targets]. (Required)
+# Required when no target is selected with --target. Must name a key under [targets].
 default_target = "game"
 
 # Default parallelism for batch operations (verify, todo, GA).
@@ -73,13 +72,14 @@ max_line_length = 200
 # -----------------------------------------------------------------------------
 
 [targets.game]
-# Reject contradictory resolved DIR32 bindings; unresolved operands remain explicit.
-check_known_bindings = false
-
 # Path to original binary executable or library (relative to project root). (Required)
 binary = "original/game.exe"
 
-# Binary format: "pe" (Win32/Win16), "elf" (Linux), "macho" (macOS), "ne" (Win16), "mz" (DOS).
+# Reject contradictory resolved DIR32 bindings. Unresolved operands remain explicit.
+# Default: false
+check_known_bindings = false
+
+# Binary format: "pe" (Win32/Win64), "elf" (Linux), "macho" (macOS), "ne" (Win16), "mz" (DOS).
 # Default: "pe"
 format = "pe"
 
@@ -103,13 +103,13 @@ bin_dir = "bin/game"
 # Linker output used by status and the postlink-mangled todo category.
 # Write normalized copies elsewhere. Without raw_link, status checks build/<target>.
 # A configured but missing raw_link produces a warning and no whole-file score.
-raw_link = "build/raw/game.exe"
+# raw_link = "build/raw/game.exe"
 
 # NE only: the shortest run of reference bytes that counts as content when it
 # occurs anywhere in that image. `rebrew status` and `rebrew binary ne-compare`
 # (without --original or --window) use it. Must be >= 1.
 # Default: 32
-content_window = 32
+# content_window = 32
 
 # Source file extension(s): ".c", ".cpp", or comma-separated list like ".c,.cpp".
 # Default: ".c"
@@ -140,8 +140,9 @@ source_ext = ".c"
 # dll_exports = { 0x00401000 = "GameMain" }
 # r2_bogus_vas = [0x00412340]
 
-# Module names this target is built from (written by `rebrew cfg module add`).
-# Informational for editors and the UI; it does not filter metadata modules.
+# `rebrew cfg target add` records the module list. Edit it with
+# `rebrew cfg module add` or `rebrew cfg module remove`.
+# This list informs editors and the UI. Metadata filters use binding modules.
 # origins = ["GAME", "ZLIB"]
 
 # External archives (.lib) attributed as external code.
@@ -165,16 +166,19 @@ source_ext = ".c"
 # -----------------------------------------------------------------------------
 
 [compiler]
-# Local verification/test/diff/matching execution: docker, podman, or experimental unshare.
-# Omitted: REBREW_CONTAINER_RUNTIME, normally docker. runner below is a compiler loader.
+# Local container backends: docker and podman. Experimental: unshare, edera, sbx.
+# If omitted, use REBREW_CONTAINER_RUNTIME, normally docker.
 # execution_backend = "docker"
+# unshare, edera, and sbx conflict with a nonempty effective recompile_url.
 # unshare requires unprivileged Linux x86_64, rootless overlayfs, cc/pkg-config/json-c
 # and an admitted 32-bit MSVC/Wine image. See docs/TOOLCHAIN.md for cleanup/limits.
+
 # Toolchain profile name (see `rebrew toolchain list`).
 # Default: "msvc-6.0"
 profile = "msvc-6.0"
 
-# Compiler command and runner (docker-backed toolchains manage this automatically).
+# Host compiler command and Win32 PE runner (wine, wibo, or empty).
+# Image-backed profiles manage these inside the image.
 # command = ""
 # runner = ""
 
@@ -202,9 +206,8 @@ timeout = 60
 # Default: false
 # recompile_emit_assembly = false
 
-# Re-attempts of a retryable remote-compile failure (blips, 5xx/429/408/425).
-# 0 disables retries; values above 20 clamp with a warning, since the count
-# multiplies into wall-clock time.
+# Ordinary remote-compile retries. 0 disables them; counts above 20 clamp
+# with a warning. Capacity and throttle waits use a separate deadline.
 # Default: 2
 # recompile_retries = 2
 
@@ -213,9 +216,9 @@ timeout = 60
 # Default: 2
 # recompile_concurrency = 2
 
-# Per-module CFLAGS presets for functions without per-function metadata.
-[compiler.cflags_presets]
-GAME = "/O2 /Gd"
+# Optional per-module CFLAGS presets. Function and library overrides take precedence.
+# [compiler.cflags_presets]
+# GAME = "/O1 /Gd"
 
 # -----------------------------------------------------------------------------
 # Linker Parity Settings (PE Byte-Identical Reconstruction)

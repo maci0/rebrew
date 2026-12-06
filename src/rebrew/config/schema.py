@@ -334,14 +334,14 @@ DEFINE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:=[^\s]*)?$")
 
 
 def parse_defines(values: Any, field_name: str) -> list[str]:
-    """Parse a list of compile-time defines from a toml array.
+    """Parse compile-time defines from a TOML array.
 
-    Entries are trimmed. Empty entries are dropped. Non-string entries warn
-    and are dropped (``str(None)`` would otherwise become ``-DNone``). A
-    string must be ``NAME`` or ``NAME=value`` with no whitespace. Anything
-    else fails the load: it would be passed through as a ``-D``/``/D`` flag
-    and compile the wrong ``#ifdef`` side. A valued macro stays accepted so
-    a project that wrote ``defines = ["CLIENT=1"]`` under 2.9.0 still loads.
+    An unset setting returns an empty list. A non-array setting warns and
+    returns an empty list. Trim string entries, drop blank entries, and warn
+    and drop non-string entries (``str(None)`` would become ``-DNone``).
+    A nonempty string must be ``NAME`` or ``NAME=value`` with no whitespace,
+    or parsing raises ``ConfigError``. For example, ``defines = ["CLIENT=1"]``
+    is valid.
     """
     if not isinstance(values, list):
         if values is not None:
@@ -369,10 +369,9 @@ def parse_defines(values: Any, field_name: str) -> list[str]:
 def parse_hex_dict(mapping: dict[str, Any] | None) -> dict[int, str]:
     """Parse a dict where keys are hex strings and values are strings.
 
-    A non-string value is dropped rather than coerced: the value is an export
-    *name* (a `dll_exports` row, an import lookup), so a TOML integer such as
-    `0x1000 = 42` is a typo, and `str()` would turn it into a plausible-looking
-    name that silently matches nothing.
+    Warn and drop non-string values. An export name in ``dll_exports`` must
+    be a string. In ``0x1000 = 42``, coercing ``42`` with ``str()`` would
+    produce a name that silently matches nothing.
     """
     if not isinstance(mapping, dict):
         if mapping is not None:
@@ -399,6 +398,7 @@ def parse_hex_dict(mapping: dict[str, Any] | None) -> dict[int, str]:
 
 
 def parse_str_list(values: list[Any] | None, field_name: str) -> list[str]:
+    """Read a list of strings, warning and skipping non-string items."""
     if values is None:
         return []
     if not isinstance(values, list):
@@ -737,6 +737,13 @@ def install_tool_alt(path: Path, root: Path) -> Path | None:
 
 
 def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
+    """Resolve ``(runner, command)`` without removing the runner from the command.
+
+    Use an explicit ``runner`` when configured. Otherwise detect a leading
+    ``wine`` or ``wibo``, with a warning and whitespace splitting if shell
+    parsing fails. A blank command returns ``("", "")`` for a registered
+    image-backed profile and raises ``ConfigError`` otherwise.
+    """
     command_raw = as_str(compiler.get("command"), "wine CL.EXE", "compiler.command")
     if not command_raw.strip():
         # Docker-only: an image-backed profile legitimately has no host
@@ -785,13 +792,11 @@ def merge_cflags_presets(
     *,
     target_name: str = "",
 ) -> dict[str, str]:
-    """Merge per-module cflags presets: global, overridden per-key by target.
+    """Merge global and target CFLAGS presets, with target values winning per module.
 
-    ``rebrew cfg module set-cflags MODULE FLAGS`` writes a global
-    ``[compiler.cflags_presets]``; ``--target X`` writes
-    ``[targets.X.compiler.cflags_presets]``.  The target's presets win for
-    the same module key, matching the documented "per-target presets
-    override global presets for the same origin key" semantics.
+    ``rebrew cfg module set-cflags MODULE FLAGS`` writes
+    ``[compiler.cflags_presets]``. With ``--target X`` it writes
+    ``[targets.X.compiler.cflags_presets]``.
     """
     where = f"targets.{target_name}" if target_name else "targets.<target>"
     tables = [

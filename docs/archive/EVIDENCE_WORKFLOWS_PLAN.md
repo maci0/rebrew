@@ -57,6 +57,9 @@ its owning APIs. Existing experiments and receipt files stay ignored.
 
 ## Established checks
 
+These checks record the Rebrew 4.1.0 candidate, the separately frozen Guild
+repair suite, and the Recoverage 8.0.0 preparation.
+
 Each delivered capability has focused rejecting controls and a bounded adversarial
 review. The source/binding/data batches cover stale-input refusal, failed-write
 rollback, native/source identity separation, retained history and independent
@@ -90,7 +93,7 @@ idempotently through the metadata owner. All six installed runtime origins and
 configured Rebrew/Recoverage dependency paths resolve to the canonical checkouts.
 Guild's latest guidance-only commit is separate from its active reversing changes.
 
-Canonical main includes the optional-root/VA-help, inline-C provider-history
+At the end of this plan, canonical main included the optional-root/VA-help, inline-C provider-history
 and forced-merge rerun repairs. Rejecting controls cover shared helpers outside
 the metadata root, malformed C/headers, calling-convention-independent void
 returns, standalone command registration and existing epoch-timestamp configs.

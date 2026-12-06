@@ -1,9 +1,12 @@
 """Locked format-3 function identity, state, provenance and verification store.
 
-All fields belong in rebrew-functions.toml at cfg.metadata_dir. Source accepts
-only optional declaration-bound addresses. Granular writes validate the current
-schema under the metadata write lock; comparison writers alone earn STATUS. Full
-replacement is explicit and preserves the supplied canonical evidence.
+All fields belong in ``rebrew-functions.toml`` at ``cfg.metadata_dir``.
+Source comments carry only optional declaration-bound ``ADDRESS`` anchors.
+Granular writes validate under the write lock. ``rebrew test`` and
+``rebrew verify`` record byte verdicts. ``rebrew prove`` records semantic
+equivalence as ``PROVEN``. STATUS writes use the promotion policy unless
+the caller passes ``force=True``. :func:`save_metadata` replaces qualified
+rows and keeps the existing ``source`` table.
 """
 
 from __future__ import annotations
@@ -678,9 +681,8 @@ def stamp_provenance(
 ) -> None:
     """Record *updated_by* plus a UTC ``updated_at`` on an open entry table.
 
-    One helper for every writer that stamps provenance (:func:`_set_field`,
-    :func:`update_statuses_batch`, the data store's own writers), so the tag
-    vocabulary and the timestamp format cannot drift between them.
+    Shared by :func:`update_field`, :func:`update_statuses_batch` and the
+    data store's writers to validate the tag and format the timestamp.
 
     *now* fixes the instant the stamp records.  A replay that drives the same
     writes from a seed passes the same instant, so the store lands the same
@@ -1311,15 +1313,11 @@ def update_field(
     updated_by: str = "",
     now: datetime | None = None,
 ) -> None:
-    """Central gatekeeper for all metadata field writes.
+    """Write one ordinary metadata field to ``rebrew-functions.toml``.
 
-    All external callers must use this function (or :func:`update_source_status`
-    for STATUS changes) to write to ``rebrew-functions.toml``.
-
-    Business rules enforced here:
-    - STATUS writes are blocked; callers must use :func:`update_source_status`.
-    - *key* must be a known metadata field (:data:`METADATA_FIELDS`) of the
-    right value type — unknown keys and mistyped values raise.
+    Validate *key* and *value* against the field schema. Use :func:`set_fields`
+    or :func:`set_fields_batch` for grouped edits and :func:`update_source_status`
+    for STATUS.
 
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
@@ -1355,10 +1353,9 @@ def update_field(
 
 
 def remove_field(directory: Path | str | Any, va: int, key: str, module: str) -> bool:
-    """Central gatekeeper for metadata field deletes.
+    """Remove one ordinary field from ``rebrew-functions.toml``.
 
-    All external callers must use this function to remove fields from
-    ``rebrew-functions.toml``.
+    Use :func:`remove_fields_batch` for grouped removals.
 
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
@@ -1452,14 +1449,9 @@ def update_source_status(
 ) -> bool:
     """Write STATUS for (module, va) to the metadata; never touches the .c file.
 
-    This is the single canonical place to promote a function's STATUS.
-    ``rebrew test`` calls it directly; ``rebrew verify`` goes through
-    :func:`update_statuses_batch` (same promotion rules, batched).
-
-    The write passes :func:`should_promote_status` unless ``force=True``.
-
-    Uses a single read-modify-write cycle instead of separate get/set/delete
-    calls to minimise I/O.  Atomicity is provided by ``atomic_write_locked``.
+    Delegate to :func:`update_statuses_batch` for one locked read-modify-write
+    through the selected storage backend. The write follows
+    :func:`should_promote_status` unless ``force=True``.
 
     Args:
         metadata_dir: The metadata root directory (``cfg.metadata_dir``), path string, or config.
@@ -1517,43 +1509,34 @@ def update_statuses_batch(
     now: datetime | None = None,
     status_outcomes: list[bool] | None = None,
 ) -> int:
-    """Apply many STATUS updates in ONE TOML read-modify-write.
+    """Apply a batch of STATUS updates in one locked store write.
 
-    The per-entry ``update_source_status`` path costs a full tomlkit parse +
-    dumps + atomic write per row under the global lock (measured: 260 entries
-    ≈ 9s).  The promotion rules are identical per entry; only the I/O is
-    batched (one parse, N in-memory edits, one write).
+    Each update requires ``module``, ``va`` and ``new_status``. Optional keys
+    are ``clear_blockers`` (default true), ``force`` (default false),
+    ``updated_by``, ``fields``, ``identity``, ``overwrite_name`` (default
+    false), ``publish_if`` and ``verification``. Associated non-STATUS
+    ``fields`` can change while STATUS stays parked. ``identity`` follows
+    the same key, empty-value and naming rules as :func:`record_function_rows`.
+    ``publish_if`` runs under the lock and skips the update if it returns false.
 
-    *updates*: list of dicts with keys ``module``, ``va``, ``new_status``
-    and optional ``clear_blockers`` (default True), ``force`` (default
-    False), ``updated_by`` (provenance tag; when set, also records
-    ``updated_at``), ``fields`` (non-STATUS fields applied in the same
-    atomic write, even if STATUS stays parked), and ``identity`` (keys from
-    :data:`FUNCTION_IDENTITY_FIELDS`, same empty-value and ``overwrite_name``
-    rules as :func:`record_function_rows`; ``overwrite_name`` on the row
-    defaults false). ``publish_if`` optionally rechecks a comparison under
-    the store's write lock, before the row can change. Identity, the verdict,
-    and fields land in one write.
-    Returns the number of entries written, including changes to verification
-    evidence, blockers or other fields at the same status. *now* supplies the
-    timestamp for every row the batch stamps (see :func:`stamp_provenance`).
+    ``verification`` can be recorded when the status is accepted or already
+    current. It requires ``updated_by`` of ``test`` or ``verify``, a matching
+    ``writer`` in the evidence and a ``status`` that agrees with ``new_status``.
+    Evidence-only changes preserve the ordinary edit stamp. *now* supplies the
+    timestamp for this batch.
 
-    *status_outcomes*, when supplied, is replaced with one Boolean per input
-    row in input order. A true value means that row changed in the store,
-    including verification-only or associated-field changes; false means the
-    promotion policy refused it or it was already current. Callers that pair
-    a STATUS with a cache entry use this to avoid publishing refused verdicts.
+    Return the number of changed entries, including blocker cleanup, changes to
+    associated fields and evidence-only refreshes. If supplied, *status_outcomes*
+    receives one Boolean per update in input order indicating whether it
+    changed the store. A skipped publication, refused promotion with no other
+    changes, or no-op yields false.
 
-    Each changed status passes through :func:`should_promote_status` —
-    the single canonical promotion policy (SKIP never silently unparked, a
-    documented STUB kept against placeholder size-mismatch verdicts).  ``force=True`` bypasses that policy for
-    manual/repair writes.
-    Same-status updates still fall through when they will clear blockers
-    (the stale-blocker cleanup path).
+    STATUS changes follow :func:`should_promote_status` unless ``force=True``.
+    The original TOML measurement took about 9 s for 260 separate updates.
+    Batching applies the same per-row rules in one read-modify-write.
 
-    Raises :class:`ValueError` for an update missing ``module`` / ``va`` /
-    ``new_status`` or naming a STATUS outside the vocabulary. A malformed
-    update rejects the entire batch before publication.
+    A malformed update, including one with an unknown STATUS, raises
+    ``ValueError`` before publication.
     """
     if not updates:
         if status_outcomes is not None:
@@ -1727,12 +1710,8 @@ _BINDING_ATOMIC_TYPES = frozenset({str, int, float, bool, bytes, type(None)})
 def apply_metadata_entry(ann: SourceBinding, entry: dict[str, Any]) -> None:
     """Overlay one ``{field: value}`` metadata *entry* onto *ann* in place.
 
-    Shared by :func:`merge_into_binding` (one annotation against a
-    freshly loaded entry) and the parse paths in
-    :mod:`rebrew.metadata.bindings` (``_annotations_from_metadata``,
-    ``library_bindings_for_file``), which load
-    the metadata once per file and apply it per function instead of
-    re-loading the TOML for every annotation — the per-function hot path.
+    Used by :func:`merge_into_binding` and the binding loaders, which can load
+    a store once and apply its rows to multiple definitions.
     """
     for field in ("origins", "verification"):
         value = entry.get(field)
@@ -1977,12 +1956,12 @@ _LIBRARY_PRESETS_GENERATION = 0
 
 
 def library_presets_generation() -> int:
-    """Counter identifying the current :data:`_LIBRARY_PRESETS_ALL` snapshot."""
+    """Return the generation of the current library-preset registry snapshot."""
     return _LIBRARY_PRESETS_GENERATION
 
 
 def refresh_library_presets() -> dict[str, dict[str, str]]:
-    """Re-run discovery and refresh the :data:`_LIBRARY_PRESETS_ALL` snapshot.
+    """Re-run discovery and refresh the library-preset registry snapshot.
 
     Long-lived processes can pick up library-preset plugins installed after
     startup without a restart."""
@@ -2063,21 +2042,15 @@ def validate_library_document(path: Path, raw: dict[str, Any]) -> None:
 
 
 def parse_library_metadata(path: Path) -> dict[str, Any]:
-    """Parse a ``rebrew-libraries.toml`` into a plain dict.
+    """Parse a ``rebrew-libraries.toml`` document into a plain dict.
 
-    Returns ``{}`` for an absent file.  Raises :class:`LibraryOverrideError`
-    on malformed TOML, a non-dict document, or a non-string field value.
-    Unrecognized keys, an unknown toolchain name, and an unknown preset name
-    warn (:func:`validate_library_document`) and are otherwise ignored, the
-    same rule ``rebrew-project.toml`` applies to unknown keys.
+    Return ``{}`` for an absent document. Malformed TOML, a non-dict document
+    or a non-string value for a recognized field raises
+    :class:`LibraryOverrideError`.
 
-    Memoized per process behind a stat fingerprint (mtime, change time, size,
-    inode): override resolution runs once per function (verify's cache-hit
-    check, per-entry save, and every compile site re-resolve), so a batch over
-    a library directory re-read and re-parsed the same small TOML thousands
-    of times per run.  The stat guard keeps edits visible — a rewritten
-    file has a new fingerprint and is parsed fresh (the resolution-confluence
-    property tests rely on this).
+    Unknown keys, toolchains and presets warn. The returned mapping retains
+    the input fields, including an explicit unknown ``toolchain``. Parsed
+    documents are cached by the selected backend's fingerprint.
     """
     key = str(path.resolve())
     store = metadata_store(path)
@@ -2305,16 +2278,12 @@ def _database_library_fingerprint(
 def library_override_fingerprint(
     start_dir: str | Path, root: str | Path | None = None
 ) -> tuple[str, MetadataDocFingerprint] | None:
-    """Path and input-file fingerprints of the nearest library override store.
+    """Return the nearest library override path and its backend fingerprint.
 
-    The cache key for a memoized override resolution: the walk plus one stat,
-    no parse, so a caller that memoizes the resolution still notices a
-    ``rebrew library set`` write (new mtime/inode) without re-reading the
-    TOML on every function.  ``None`` when no file applies.
-
-    Repeated calls for one directory re-stat the walked directories and the
-    file instead of resolving the walk again.  A new file, a removed file,
-    or an in-place edit still returns the fresh fingerprint.
+    Return ``None`` when no override applies. TOML checks the walked
+    directories and collection members. Supported database routes can reuse
+    a lookup while the backend's document change token stays current.
+    The fingerprint lets compile callers detect edits without reparsing.
     """
     if metadata_stores_pinned():
         found = nearest_library_metadata_path(start_dir, root)

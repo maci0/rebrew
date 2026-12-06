@@ -1,11 +1,15 @@
 # Open Watcom: codegen patterns
 
 Open Watcom 2.0 (and the commercial Watcom C/C++ line): `wcc` (16-bit
-DOS) and `wcc386` (32-bit).  The only family here with native Linux
-binaries.  Verified with **wcc386 `-otexan`** and the `tg_watcom.o`
-fixture.
+DOS) and `wcc386` (32-bit). Open Watcom provides native Linux binaries.
+Verified with **wcc386 `-otexan`** and the `tg_watcom.o` fixture.
 
-**Profiles:** `watcom-2.0-win32` (wcc386, 32-bit), `watcom-2.0-win16` (wcc, 16-bit DOS).
+**Measured profiles:** `watcom-2.0-win32` (wcc386, 32-bit),
+`watcom-2.0-win16` (wcc, 16-bit DOS), and the commercial
+`watcom-10.0a`, `watcom-10.5`, `watcom-10.5a`, `watcom-10.6`, and
+`watcom-11.0` profiles. The registry also provides the commercial
+`-cxx` variants and the dated `watcom-2.0-20261001-win16` and
+`watcom-2.0-20261001-win32` profiles.
 
 ## Prologue & frame pointer
 
@@ -169,29 +173,26 @@ entries: the `shl bx,1` (`d1 e3`) scaling, same family trait as TC
 
 ## Probe17: conventions + allocator behaviors
 
-- **Probe17 conventions (A2/A8)**: 16-bit `wcc` `__fastcall` = **`ax,dx,bx` (3 register args, 4th on the stack)**; AF table 5's "4 registers" claim is NOT reproduced by Open Watcom 2.0 (may be commercial-10.x-specific); struct returns use **PSI** (`lea si,[bp-6]` + `movsw` copy, ptr in SI).  See RULES.md A2/A8.
+- **Probe17 conventions (A2/A8)**: 16-bit `wcc` `__fastcall` = **`ax,dx,bx` (3 register args, 4th on the stack)**; the [commercial 32-bit follow-up](#probe26-r-commercial-watcom-105-fleet-gap-round) verifies the separate four-register convention through `#pragma aux`; struct returns use **PSI** (`lea si,[bp-6]` + `movsw` copy, ptr in SI).  See RULES.md A2/A8.
 
 ## Probe22: guild-rule verification (round 19)
 
-- **Probe22 (Watcom)**: 16-bit `wcc` compiles with `-I<watcom>/h`; 32-bit object resists symbol listing (raw fold).  See RULES.md E14.
-
+For Open Watcom Probes 22–28, the 16-bit compiler built the probes.
+The 32-bit objects resisted symbol listing and were retained as raw
+code. Probe22 needed `-I<watcom>/h` for the 16-bit build. See RULES.md E14.
 
 ## Probe23: Findings 23-36 shapes (round 20)
 
-- **Probe23 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md C28.
-
+For the division comparison, see RULES.md C28.
 
 ## Probe24: Findings 37-43 primitives (round 21)
 
-- **Probe24 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md C29.
-
+For the word-operation comparison, see RULES.md C29.
 
 ## Probes 25–28: verification results
 
-- **Probe25 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md C30.
-- **Probe26 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md F25.
-- **Probe27 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md F25.
-- **Probe28 (Watcom)**: 16-bit `wcc` compiled; 32-bit object resists symbol listing (raw fold).  See RULES.md D10.
+See RULES.md C30 (Probe25), F25 (Probes 26–27), and D10 (Probe28) for
+the corresponding shape comparisons.
 
 ## Probe26-r: commercial Watcom 10.5 (fleet-gap round)
 
@@ -209,15 +210,15 @@ Key findings:
   the `idiv` divisor loads into **ecx** (`b9 0a … f7 f9`) where 10.x
   uses **ebx** (`bb 0a … f7 fb`), and `idx7` swaps the register roles;
   the 11.0 ecx-divisor is a within-line discriminator (RULES.md A2).
-- `/10` uses REAL `idiv` (signed `cdq; idiv ebx`, unsigned
-  `xor edx,edx; div ebx`): no reciprocal magic (same as 16-bit wcc,
-  a Watcom family trait vs MSVC).
-- 32-bit FP functions clean their own stack (`ret 0x10` on a
-  two-double function): a commercial-32-bit Watcom trait.
-- **Cross-toolchain uniqueness**: 34 of the 35 commercial-Watcom rows
-  are byte-unique across the whole corpus (100% markers); `udiv10_`
-  11.0 shares its ecx-divisor form with Open Watcom 2.0 (Open Watcom
-  descends from commercial 11.0).
+- Division by 10 uses hardware division, as in 16-bit wcc. The 10.x
+  rows use `cdq; idiv ebx` for signed values and `xor edx,edx; div ebx`
+  for unsigned values.
+- The commercial 32-bit FP probes use callee stack cleanup
+  (`ret 0x10` for two doubles), a convention shared with Open Watcom 2.0.
+- **Cross-toolchain comparison**: 34 of the 35 commercial Watcom rows
+  have no exact byte match outside the commercial set. The sole outside
+  match is the ECX-divisor `udiv10_` row from 11.0 with Open Watcom 2.0,
+  which descends from the commercial 11.0 line.
 - cdecl args load into eax/edx (`add eax,edx`, `imul eax,edx`).
 - `idx7` uses the lea-×8−1 trick (shared with the MSVC family).
 - 16-bit `wcc.exe` is a launcher stub referencing a missing
@@ -231,8 +232,8 @@ Key findings:
   pop edx; pop ecx` staging is a wcc386 signature), `f7 fb`-family
   `div` in the 16-bit wcc; **32-bit FP functions self-clean with
   `ret 8`** (`fp_f2d_: dd 44 24 04 c2 08 00`; the wcc386 FP ABI),
-  `fchs`/`fadd st0,st0` x87 forms; branchless min/max via
-  `cmp; jge/jle` + cmov-less select (`39 d0 7d 01 c3`); `movzx`-based
+  `fchs`/`fadd st0,st0` x87 forms; branch-based min/max via
+  `cmp; jge/jle` (`39 d0 7d 01 c3`); `movzx`-based
   byte combines (`52 0f b6 50 01 c1 e2 08`).  The 16-bit wcc forms
   (stack-arg `50 b8 N e8 …` staging) are distinct corpus rows.  See
   RULES.md C2/D16.

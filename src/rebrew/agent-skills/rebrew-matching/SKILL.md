@@ -104,7 +104,9 @@ rebrew blocker clear src/<target>/<file>.c
 
 `blocker` and `blocker_delta` land in `rebrew-functions.toml` under `["<MODULE>.0x<VA>"]`.
 When no structural diffs remain, `--fix-blocker` clears them.
-`test`/`verify` keep that BLOCKER when the source still has `__asm`, `_asm`, or `__emit` (lint W020). This writer still clears a clean diff; do not use it to drop that note.
+`diff --fix-blocker` still clears a clean diff when assembly is present. See
+[the test and verify rule for assembly blockers](../rebrew-workflow/references/verify-and-progress.md#core)
+before using it to clear a note.
 **Never hand-edit `rebrew-functions.toml` for BLOCKER: use `rebrew blocker set/clear` or the `--fix-blocker` writers.**
 
 ## 2. GA Engine (Single File)
@@ -119,7 +121,8 @@ Key flags: `-g/--generations` (default 100), `-p/--pop-size` (64), `-j/--jobs`,
 `--seed`, `--seed-file`, `--no-seeds`, `--mutation-focus register|equivalent|structural|auto`,
 `--output` (single-function only; default
 `output/ga_runs`), `--compare-obj`, `--ignore-lint`, `--collect-pairs`.
-Best source → `best.c` under `--output` and back into the `.c` when it wins.
+Best source goes to `best.c` under `--output`. Review it before updating the
+input and retest. Inspect saved wins with `rebrew match solutions`.
 Exit: `0` match · `1` no match · `2` build/config error.
 
 ## 3. Flag Sweep
@@ -134,8 +137,8 @@ rebrew match flags src/<target>/<file>.c # targeted (default)
 rebrew match flags src/<target>/<file>.c --tier quick # first pass
 ```
 
-Do **not** run `--tier thorough` / `--tier full` or long `match batch` sweeps unless
-the user asks. Hand-try `/O2` or `/O1` first; see `references/codegen-hints.md`.
+Try `/O2` or `/O1` by hand first. See [codegen hints](references/codegen-hints.md)
+and the [scope rules for long sweeps](references/flag-sweep.md#safety).
 
 ## 4. Structural Similarity Metric
 
@@ -158,6 +161,8 @@ combinations. When false, inspect `rebrew diagnose near` before choosing a sweep
 C-level edits, or proof. High mnemonic agreement with few structural differences
 describes instruction shape; semantic equivalence still requires a scoped proof.
 
+### Statement order and qualifiers
+
 When kinds match but residue remains (statement order / qualifiers), prefer these
 over another GA pass:
 
@@ -172,21 +177,16 @@ rebrew match qualifiers src/<target>/<file>.c --dry-run --json
 Recompile a winning declaration change and check the other functions in the
 translation unit before adopting it.
 
-`rebrew match climb` swaps adjacent statements. `rebrew match qualifiers` tries
-every qualifier set on one function and keeps winners. Batch flag/GA details:
-`references/flag-sweep.md`.
+Batch flag and GA options are in `references/flag-sweep.md`.
 
 ## 5. Tips
 
 - For library-origin functions (MSVCRT, ZLIB), use `rebrew library crt-match` to identify the reference source first.
 - Common game CFLAGS are `/O2 /Gd`. Use a library preset for shared defaults
   and reserve per-function CFLAGS for exceptions (see §8).
-- While iterating on a single function, `--watch` (on `diff`, `prove`, or `match run`) re-runs on every
-  file save, faster than re-typing the command. It never exits on its own: start it only when the
-  user wants a live loop, and stop it when they are done. `rebrew match run --watch` is single-function only;
-  batch selection uses `rebrew match batch`. Watch mode rejects `--json`; use a one-shot run for structured output.
-- Use the authorized time/scope for GA batches. Clarify before a multi-hour
-  run when that scope has not already been authorized.
+- `rebrew match run --watch` is single-function only. Use `rebrew match batch`
+  for batch selection and see [watch options](../rebrew-workflow/SKILL.md#4-implement-and-test)
+  for terminal loop and JSON rules.
 
 ## 6. Symbolic Equivalence Proving
 

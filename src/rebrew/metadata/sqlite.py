@@ -992,8 +992,7 @@ def toml_store_trees(root: Path) -> list[tuple[Path, list[Path]]]:
     than at the project root; the walk finds them anywhere below *root*.
     The walk skips nested projects (a directory holding its own
     ``rebrew-project.toml``) so an unrelated checkout is never swept in, and
-    mirrors :data:`rebrew.metadata.files.TomlStore`'s pruning without
-    importing it (that import would be a layering violation).
+    uses the same pruning rules as :class:`rebrew.metadata.files.TomlStore`.
     """
     found: dict[Path, list[Path]] = {}
     for directory, folders, files in os.walk(root):
@@ -1020,8 +1019,7 @@ def toml_store_trees(root: Path) -> list[tuple[Path, list[Path]]]:
 def metadata_paths(path: Path) -> tuple[Path, ...]:
     """Main TOML plus its ``.d/*.toml`` drop-ins, when present.
 
-    Mirrors ``rebrew.metadata.files.metadata_paths`` without importing it
-    (that module imports the locking helper this module uses).
+    Uses the same collection membership as ``rebrew.metadata.files.metadata_paths``.
     """
     try:
         path.stat()
@@ -1126,17 +1124,11 @@ def _staged_backup(destination: Path, *, nested: bool = False) -> Iterator[tuple
 def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     """Copy every present managed TOML store tree to *backup_dir*.
 
-    The TOML backend is the default, yet ``rebrew metadata backup`` only
-    ever copied the experimental SQLite database, so a default project
-    had no backup command for its durable stores.  Each tree is copied
-    under the same relative layout (main file plus ``.d/`` drop-ins)
-    through the shared atomic replace, and every copied byte is compared
-    against its source, so a short copy raises instead of reporting
-    success.  A project with no TOML store raises ``FileNotFoundError``
-    rather than writing an empty bundle a restore would mistake for a
-    backup.  The project config is copied too: without it a bare store
-    bundle cannot be installed into a fresh tree.  Returns the bundle
-    directory.
+    Keep the relative layout of the main files and their ``.d/`` drop-ins.
+    Include the project config when present, along with the bundle's selected
+    durable inputs and integrity manifest. Verify copied bytes before
+    publishing the bundle directory. Raise ``FileNotFoundError`` when the
+    project has no TOML stores.
     """
     from rebrew.utils import atomic_write_bytes
 
@@ -1179,14 +1171,12 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
 
 
 def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
-    """Install a bundle made by :func:`backup_metadata_toml` back into *root*.
+    """Restore a verified TOML metadata bundle to *root* and return installed paths.
 
-    Every current store tree is first preserved as ``<file>.before-restore``
-    beside it, so a restore pointed at the wrong bundle is itself
-    reversible.  A bundle file that does not parse as TOML raises and
-    leaves the current stores alone.  The project config, when the bundle
-    carries one, is installed first so a nested ``metadata_dir`` still
-    resolves after the stores land.  Returns the installed paths.
+    Validate the manifest and the planned TOML inputs before installation.
+    Install the project config first when present so nested ``metadata_dir``
+    paths still resolve. Preserve bytes displaced or removed by the restore
+    as ``<file>.before-restore``.
     """
     from rebrew.utils import atomic_write_bytes, load_tomllib
 

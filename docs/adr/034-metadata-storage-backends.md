@@ -3,11 +3,12 @@
 - **Status**: Amended by [ADR-035](035-metadata-replication.md)
 - **Date**: 2026-10
 
+> See [the metadata guide](../METADATA.md) for current backends and routing.
+
 ## Context
 
 Four domains own managed metadata (functions, data, types and
-libraries; source evidence and purposes live under `[source]` in the format-3
-`rebrew-functions.toml`, per ADR-033), while readers, file watchers and review
+libraries), while readers, file watchers and review
 guards have also depended on physical TOML paths. Supporting another persistence
 format requires those consumers to share a storage boundary without moving
 schema validation, provenance or comparison verdict ownership into a backend.
@@ -17,7 +18,7 @@ schema validation, provenance or comparison verdict ownership into a backend.
 Use `metadata.storage.MetadataStore` for document reads, writes, discovery,
 fingerprints, snapshots and transactions. Keep the existing function, data,
 type and library APIs as domain owners; source evidence is stored under
-`[source]` in `rebrew-functions.toml` per ADR-033, not as a fifth store.
+`[source]` in the format-3 `rebrew-functions.toml` per [ADR-033](033-consolidated-source-evidence.md).
 Project configuration remains `rebrew-project.toml` and selects
 `[metadata].backend`; TOML is the default. Optional factories register
 through `rebrew.metadata_backends`.

@@ -1,32 +1,27 @@
 """Emit the per-file CFLAGS a CMake build must compile with.
 
-The flags a translation unit compiles with are ``rebrew-functions.toml``'s
-business: that is the store every tool resolves from, and lint rejects an
-inline ``// CFLAGS:`` comment (E024).  A CMake build that reads that inline
-comment instead therefore compiles something the tools never measured:
-guild-rebrew's ``gm_AllocSpieler`` ran that way, 363 linked bytes behind the
-numbers recorded in its own notes (its inline comment said ``/O2 /Gd /Oa``,
-its metadata ``/Oa /Ow``, and the notes described the second).
+Lint rejects inline ``// CFLAGS:`` comments (E024). In guild-rebrew, compiling
+``gm_AllocSpieler`` with stale inline ``/O2 /Gd /Oa`` instead of metadata
+``/Oa /Ow`` left it 363 linked bytes behind the recorded result.
 
-``rebrew build cmake-flags`` closes that gap: it resolves each bound source file's
-effective flags through the same chain the tools use (per-function metadata →
-nearest ``rebrew-libraries.toml`` → module preset → ``[compiler].cflags``) and
-writes a CMake include that sets ``COMPILE_FLAGS`` for those files.
-It also sets ``COMPILE_DEFINITIONS`` from the selected target's ``defines``;
-these select shared source branches and are separate from metadata guards.
-Use ``--cmake-target`` for each table when build targets share source files;
-include that table after declaring its CMake target.
-A CMake project then does
+``rebrew build cmake-flags`` resolves per-function metadata, the nearest
+``rebrew-libraries.toml``, module presets, and ``[compiler].cflags`` in
+precedence order. The include sets ``COMPILE_FLAGS`` and carries toolchain
+pins as ``/REBREW_TOOLCHAIN:<name>``. It omits per-function define flags and
+emits the selected target's ``defines`` as ``COMPILE_DEFINITIONS``.
+Distinct effective code-generation settings within one translation unit
+are reported as a conflict naming the functions and their flags.
+
+Use ``--cmake-target`` for each table when build targets share source files.
+Include each table after declaring its CMake target.
+
+A CMake project can generate and include the table at configure time::
 
     execute_process(COMMAND ${REBREW} build cmake-flags -o ${CMAKE_BINARY_DIR}/rebrew-cflags.cmake)
     include(${CMAKE_BINARY_DIR}/rebrew-cflags.cmake)
 
-and adds ``rebrew-functions.toml`` to ``CMAKE_CONFIGURE_DEPENDS`` so editing the
-metadata reconfigures the build instead of silently reusing stale flags.
-
-A compiler compiles a whole translation unit with one flag set, so a file whose
-functions resolve to different flags cannot be honoured: that is reported as an
-error naming the functions and their flags, not silently averaged.
+Add ``rebrew-functions.toml`` to ``CMAKE_CONFIGURE_DEPENDS`` so editing the
+metadata reconfigures the build.
 """
 
 from __future__ import annotations
@@ -100,12 +95,11 @@ CODE_KINDS = {"FUNCTION", "STUB", "LIBRARY"}
 def collect(
     cfg: ProjectConfig, target_module_name: str, *, source_paths: set[Path] | None = None
 ) -> tuple[dict[Path, str], list[str], list[str]]:
-    """{absolute source path: cflags}, problem descriptions, and notes.
+    """Return ``{absolute source path: cflags}``, problems and notes.
 
-    `target_module_name` is the module (``SERVER``), not the target name: one
-    source file carries one address anchor per target it belongs to, and only the
-    requested target's entries may decide the flags.
-    When supplied, `source_paths` restricts checks to those resolved build inputs.
+    *target_module_name* is the module key (for example, ``SERVER``). Select
+    its bindings, which may use ADDRESS anchors. When supplied, *source_paths*
+    limits collection to those resolved build inputs.
     """
     files: dict[Path, str] = {}
     problems: list[str] = []

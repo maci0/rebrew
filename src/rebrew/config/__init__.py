@@ -1,12 +1,8 @@
 """Centralised project configuration loader for rebrew.
 
-Reads ``rebrew-project.toml`` from the project root and exposes every setting as
-simple attributes so that tool scripts no longer need to hardcode paths,
-image-base addresses, or compiler flags.
-
-The configuration supports **multiple targets**.  Each target has its own
-binary, source directory, and function list.  Compiler settings default to
-the global ``[compiler]`` section but can be overridden per target.
+Reads ``rebrew-project.toml`` from the project root and resolves settings for
+the selected target. Targets can share binaries and source roots. Settings in
+``[targets.<name>.compiler]`` override the corresponding ``[compiler]`` keys.
 
 Usage in any tool::
 

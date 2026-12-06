@@ -1,17 +1,9 @@
-"""metadata/document.py — qualified-key algebra and document access for the metadata TOMLs.
+"""Share qualified keys and parsed reads across function and data stores.
 
-``rebrew-functions.toml`` and ``rebrew-data.toml`` are keyed by *qualified
-module+VA string* (``SERVER.0x01006364``).  The key spelling, the parse to
-``{(module, va): fields}`` and the stat-fingerprinted read cache are one
-concern shared by :mod:`rebrew.metadata.functions` (function store) and
-:mod:`rebrew.metadata.data` (data store); they live here so neither store
-hand-rolls a second copy.  The write transaction that serializes a
-read-modify-write over these documents lives in :mod:`rebrew.metadata.locking`,
-behind the storage API in :mod:`rebrew.metadata.storage`.
-
-Its dependencies are the pure source schema, :mod:`rebrew.utils`, and the
-backend selector in :mod:`rebrew.metadata.storage`; storage does not import
-this module, so both stores and their readers can depend on it without a cycle.
+Data documents use format 2. Function documents use format 3 and also allow
+a ``source`` table. Only qualified tables such as ``SERVER.0x01006364`` become
+``{(module, va): fields}``. The cache uses the selected store fingerprint.
+Writes go through the storage API.
 """
 
 import logging
@@ -54,8 +46,8 @@ def stamp_format(doc: Any, *, version: int | None = None) -> None:
 def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
     """Render *now* (default: the wall clock) as an aware UTC ISO stamp.
 
-    A zone-less *now* is read as UTC, the same rule readers of these fields
-    apply, so a naive caller cannot leak an offset-less stamp into the store.
+    A naive *now* is interpreted as UTC. Stored stamps include an offset, as
+    required by :func:`parse_stamp`.
     """
     moment = now or datetime.now(UTC)
     if moment.tzinfo is None:
@@ -258,8 +250,7 @@ def load_metadata_doc(
     known_fields: frozenset[str] | None = None,
     resolved: bool = False,
 ) -> dict[tuple[str, int], dict[str, Any]]:
-    """Parse a qualified-key metadata TOML (``rebrew-functions.toml`` /
-    ``rebrew-data.toml``) into ``{(module, va): fields}``.
+    """Parse a qualified-key store into ``{(module, va): fields}``.
 
     Function and data stores share the validation and fingerprinted cache.
     The selected storage backend reads and parses the document.
@@ -358,8 +349,9 @@ def qualified_key(module: str | None, va: int) -> str:
 def parse_metadata_key(key: str) -> tuple[str, int] | None:
     """Parse a metadata TOML key into ``(module, va_int)``.
 
-    Only accepts the qualified ``MODULE.0xVA`` form.  Returns ``None`` for
-    unrecognised keys.
+    Accept the qualified ``MODULE.0xVA`` form, including ``0X`` and dotted
+    module names. The last dot separates the module from the address.
+    Return ``None`` for unrecognised keys.
 
     Examples::
 
@@ -413,15 +405,9 @@ def resolve_metadata_key(
 ) -> str:
     """Return the key naming *(module, va)* in the raw *doc*.
 
-    :func:`parse_metadata_key` reads the VA with ``int(hex, 16)``, so a store
-    may spell one entry ``SERVER.0x24000`` and another ``SERVER.0x00024000``
-    while the loader sees a single ``("SERVER", 0x24000)``.  A writer that
-    only tests :func:`qualified_key` then appends a second table instead of
-    updating the first, and the fields split across the two.
-
-    Uses whatever spelling the store already has, and returns the canonical
-    key when the entry is absent so callers can create it. Duplicate identities
-    raise before any write. Shared by ``metadata/functions.py`` and ``metadata/data.py``.
+    ``SERVER.0x24000`` and ``SERVER.0x00024000`` are alternative spellings of
+    ``("SERVER", 0x24000)``. If both occur, the index rejects the duplicate.
+    Return the existing spelling or the canonical key for an absent row.
 
     Pass *index* (from :func:`build_metadata_key_index`) on batch writers so
     each resolve stays O(1); without it, build the checked index once for this

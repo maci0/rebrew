@@ -2,8 +2,10 @@
 
 All fields belong in rebrew-data.toml at cfg.metadata_dir. Optional source
 addresses bind real declarations; externs and aliases do not allocate storage.
-Writers validate current documents and use the shared lock and atomic mode-0444
-replacement. Data comparison evidence remains separate from ordinary edit stamps.
+Writers validate under the shared storage lock. TOML uses atomic file
+replacement, and SQLite and PostgreSQL commit through backend transactions.
+TOML files and SQLite databases use mode 0444 at rest. Data comparison evidence
+remains separate from ordinary edit stamps.
 """
 
 from __future__ import annotations
@@ -355,7 +357,7 @@ def validate_data_field(key: str, value: Any) -> Any:
 def iter_data_symbols(
     doc: dict[str, Any], section: str | None = ".data"
 ) -> Iterator[tuple[str, int, dict[str, Any]]]:
-    """Yield typed rows from a current data metadata document."""
+    """Yield typed rows for *section* (``.data`` by default), or all rows for ``None``."""
     from rebrew.metadata.document import parse_metadata_doc
 
     for (module, va), entry in parse_metadata_doc(doc, known_fields=DATA_METADATA_FIELDS).items():
@@ -406,14 +408,13 @@ def _target_scope(cfg: Any) -> tuple[str, frozenset[str]]:
 
 
 def module_visible_to_target(module: str, cfg: Any) -> bool:
-    """Whether a data row's module belongs on the active target's reports.
+    """Decide whether a data row's module appears on the active target's reports.
 
-    One ``rebrew-data.toml`` holds every binary in a shared tree. Another
-    target's module does not belong on this target's ``status``, ``data``,
-    ``todo``, or ``verify --data`` output. The active module does. A module
-    that is not any target's module (``MSVCRT``, ``ZLIB``) does too: that
-    data is linked into this binary. With no config, or no module, every
-    module belongs.
+    Show rows for the active module and rows with no module. When the target
+    module set is known, also show modules outside it, such as ``MSVCRT`` or
+    ``ZLIB``. This is a reporting filter shared by ``status``, ``data``,
+    ``todo`` and ``verify --data``. An absent config or unresolved active module
+    leaves all rows visible.
     """
     if cfg is None:
         return True
@@ -552,8 +553,9 @@ def set_data_field(
 ) -> None:
     """Set one field for *(module, va)* in the data metadata.
 
-    Updates the owning file, or the main TOML for a new record. No walk-up.
-    Uses in-place ``tomlkit`` editing to preserve formatting and comments.
+    Write through the selected storage backend. In a TOML collection, update
+    the owning file or put a new record in the main TOML, preserving formatting
+    and comments. The metadata root is used directly.
 
     Args:
         directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
@@ -1011,22 +1013,17 @@ def merge_into_data_binding(
     *,
     entries: dict[tuple[str, int], dict[str, Any]] | None = None,
 ) -> SourceBinding:
-    """Overlay data metadata values onto *ann*, returning the same object mutated.
+    """Overlay the stored data row onto *ann* in place and return it.
 
-    The metadata wins for every field it defines (SIZE, SECTION, NOTE).
+    Look up ``(ann.module, ann.va)``. If the binding and stored row have
+    different nonempty names, leave the binding untouched. A declaration
+    at the same VA can be an interior view or a first-field view.
 
-    Lookup uses the qualified key ``(ann.module, ann.va)``.
-
-    Args:
-        ann: The ``SourceBinding`` object to mutate (must have ``kind``
-            of ``DATA`` or ``GLOBAL``).
-        directory: The metadata root directory (``cfg.metadata_dir``), path string, or config.
-        entries: An already-loaded store for a batch caller. Read-only; the
-            caller must pass ``load_data_metadata(..., deepcopy=False)``.
-
-    Returns:
-        The mutated *ann* (same object, for chaining convenience).
-
+    The overlay uses the row's ``name``, ``size``, ``section``, ``note``,
+    ``status``, ``updated_by`` and ``updated_at`` when applicable. *ann* is a
+    ``GLOBAL``, ``DATA``, ``VTABLE`` or ``STRING`` binding. *directory* is
+    the metadata root, path string or config. A batch caller can supply an
+    already-loaded *entries* mapping, which this function only reads.
     """
     module: str = getattr(ann, "module", None) or ""
     if not module:

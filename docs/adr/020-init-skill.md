@@ -25,5 +25,7 @@ dedicated skill.
 ## Consequences
 
 - Six packaged skills; `rebrew skills list` picks it up mechanically.
-- Intake keeps its in-project scope; init owns the empty-directory case.
-  Overlap is one handoff line in each direction.
+- The skills originally handed off at the end of scaffolding.
+  Today `rebrew-init` covers scaffolding alone, while `rebrew-intake`
+  can also initialize an empty directory during one-shot onboarding.
+  See [PRD 08](../prd/08-agent-skills.md#rebrew-intake-binary-onboarding).

@@ -42,11 +42,9 @@ Function identity and state live in `rebrew-functions.toml`; `status`,
 
 ## Goals
 
-- Single command (`rebrew coverage catalog`) that scans annotations and produces:
-  - the coverage grid, in process (the rendered result is
-    `snapshots/coverage-<target>.toml`, written by `rebrew coverage export --output snapshots/`; the JSON and CSV
-    files this goal originally named are gone)
-  - Ghidra function/label exports
+- A single catalog scan (`rebrew coverage catalog`) builds the grid in
+  process and prints a summary. `--export-ghidra` prints instructions for
+  exporting from Ghidra, and `--export-ghidra-labels` writes detected labels.
 - Bulk extraction of raw `.bin` slices of uncovered functions for
   byte-level work (`rebrew binary extract`).
 - FLIRT signature scan that flags library functions in the binary
@@ -83,8 +81,8 @@ Function identity and state live in `rebrew-functions.toml`; `status`,
   size for tail padding, a jump table, or out-of-line code. An additional
   x86-only heuristic selects it when the extra bytes contain neither RET
   encoding (`0xC3` / `0xC2`); that byte test does not prove a code tail.
-  `--summary` reports only the aggregate count of size disagreements
-  (`Size disagree: N`), never per-function names.
+  `--summary` reports `Size disagree: N` when Ghidra and the discovery
+  list disagree on size. The summary gives an aggregate count.
 - Outputs in any combination of modes:
   - Default (no flags): scan + validate, and print the summary table.  No
     coverage export is written by `catalog` itself; derived caches under
@@ -140,11 +138,9 @@ Output `.bin` files land in the configured `bin_dir`.
 - Matches `kind = "LIBRARY"` metadata rows (or a single VA) against the indexed
   symbols and ranks candidates.
 - `--all` runs across every LIBRARY row.
-- `--fix-source` records a match's `SOURCE` (`FILE:LINE`, or a bare `FILE` for
-  asm-only entries) in the matched function's `rebrew-functions.toml` entry;
-  the `.c` file is not edited. Only matches at confidence ≥ 0.85 with a known
-  source line are written; lower-confidence and filename-only matches are
-  skipped.
+- `--fix-source` records `SOURCE` as `FILE:LINE` in the matched function's
+  `rebrew-functions.toml` entry when confidence is ≥ 0.85 and the source
+  line is nonzero. Filename-only matches are hints. The `.c` file is read-only.
 - `--dry-run` previews `--fix-source` writes without modifying files.
 - `--index` prints the constructed CRT index for inspection.
 - `--json` emits structured matches.
@@ -154,8 +150,10 @@ Output `.bin` files land in the configured `bin_dir`.
 - Byte-compares reversed functions against linked static-library archives (`.lib`/`.a`) to flag code the linker supplies (ADR-013).
 - `--lib PATH` checks against a specific static library (repeatable).
 - `--stock-lib NAME` checks against stock archives from the toolchain docker image (e.g. `LIBCMT.LIB`).
-- `--compile-commands PATH` indexes objects built from a source-vendored tree
-  (default `build/compile_commands.json` when that file exists).
+- `--compile-commands PATH` indexes objects built from a source-vendored
+  tree. Without explicit archive flags, an existing
+  `build/compile_commands.json` is used by default. With `--lib` or
+  `--stock-lib`, pass `--compile-commands` explicitly to also index objects.
 - With no `--lib` or `--stock-lib`, ingests `targets.<name>.external_libs`
   (path specs as libraries, bare names as stock archives). Errors when the
   resulting archive and object set is empty (ADR-013).
@@ -168,7 +166,7 @@ Output `.bin` files land in the configured `bin_dir`.
 ### `rebrew coverage export --output snapshots/`
 
 - Scans the project in process and writes
-  `snapshots/coverage-<target>.toml` (one document per target), a clear-text document per target holding the
+  `snapshots/coverage-<target>.toml`, one clear-text document per target holding the
   functions, globals, sections with their cells, verify results and status
   history.  Every aggregate (per-section buckets, byte coverage,
   `function_stats`) is derived by the reader, so nothing can disagree with the
@@ -185,10 +183,10 @@ Output `.bin` files land in the configured `bin_dir`.
    `rebrew library scan-signatures --json` and discovers 412 MSVCRT/MFC/DirectX functions.
 2. `rebrew coverage catalog --json` reports the catalog summary (the coverage document
    itself comes from `rebrew coverage export --output snapshots/`).
-3. `rebrew binary extract batch 20` produces 20 `.bin` files ready for the
-   reversing loop.
-4. `rebrew coverage export --output snapshots/` produces `snapshots/coverage-<target>.toml`, consumed by the
-   recoverage dashboard.
+3. With the discovery inventory from `rebrew intake` or `rebrew binary functions`,
+   `rebrew binary extract batch 20` produces up to 20 `.bin` files.
+4. `rebrew coverage export --output snapshots/` produces
+   `snapshots/coverage-<target>.toml` for offline viewing in Recoverage.
 
 ### Story 2: Mapping library functions to upstream source
 
@@ -203,17 +201,20 @@ Output `.bin` files land in the configured `bin_dir`.
 
 ### Story 3: Resolving a Ghidra/annotation size disagreement
 
-1. `rebrew coverage catalog --summary` reports `Size disagree: N`. The user
-   finds the VA in the catalog JSON and sees that `_my_func` has annotation
-   size 42 where Ghidra reports 47.
-2. User runs `rebrew coverage catalog --fix-sizes` to write the canonical 47 to
+1. `rebrew coverage catalog --summary` reports `Size disagree: N`.
+   The user runs `rebrew coverage export --output snapshots/` and inspects
+   the function's `size_by_tool` at its VA. The stored `SIZE` for
+   `_my_func` is 42, and Ghidra reports 47.
+2. After checking that the catalog selected 47 as the canonical extent,
+   the user runs `rebrew coverage catalog --fix-sizes` to update
    `rebrew-functions.toml`.
-3. Next `rebrew verify` no longer fails the size check.
+3. Run `rebrew verify` to check the updated extent against the target.
 
 ### Story 4: Dashboard refresh
 
 1. CI runs `rebrew coverage export --output snapshots/ --json` on every push to main.
-2. `snapshots/coverage-<target>.toml` is uploaded as an artifact and consumed by recoverage.
+2. CI uploads `snapshots/coverage-<target>.toml` for offline Recoverage
+   viewing via `RECOVERAGE_SNAPSHOTS`.
 
 ## CLI Surface
 
@@ -246,12 +247,9 @@ See the current command reference for [`rebrew coverage`](../CLI.md#rebrew-cover
   candidates and require manual disambiguation.
 - The function list ingester reads `function_structure.json` (discovery /
   Ghidra export). The former `functions.txt` format is gone.
-- `--export-ghidra` prints interactive Ghidra export instructions and exits;
-  it writes no cache and refuses `--json`. `--export-ghidra-labels` instead
-  writes `ghidra_data_labels.json` from detected data/thunk cells. Default
-  catalog runs write no inventory; `coverage export --output snapshots/`
-  writes coverage documents. Discovery/intake supplies `function_structure.json`;
-  its `_generated_by` filter excludes externally stamped rebrew inventories.
+- Discovery/intake supplies `function_structure.json`. The
+  `_generated_by` filter excludes Rebrew-stamped inventories as external
+  Ghidra evidence.
   `rebrew sync pull-data` fetches live Ghidra labels; `sync push` exports local fields.
 - `rebrew binary extract show` disassembles bytes for the configured target
   architecture.

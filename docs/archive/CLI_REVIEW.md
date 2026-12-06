@@ -18,6 +18,14 @@ The accepted organization is [ADR 028](../adr/028-cli-domains-and-explicit-opera
 See [CLI.md](../CLI.md) for current commands and [CLI_MIGRATION.md](../CLI_MIGRATION.md)
 for the historical old-to-new routes.
 
+- [October 14 usability pass](#current-usability-pass-2026-10-14)
+- [Review method and limits](#review-method-and-limits)
+- [Priority changes](#priority-changes)
+- [Implemented organization](#implemented-organization)
+- [Option and behavior contracts](#option-and-behavior-contracts)
+- [Complete route review](#complete-route-review)
+- [Verification and migration gates](#verification-and-migration-gates)
+
 ## Current usability pass (2026-10-14)
 
 Every mounted surface is rendered at 60, 80, and 120 columns, including nested
@@ -45,7 +53,7 @@ transitions in canonical metadata. Live dashboard reads and refreshes generate n
 coverage documents. The old `coverage build` route and its inert `--force` and
 `--regen` options are removed.
 
-Current inventory by root entry (counts include each entry's own landing page):
+October 14 inventory by root entry (counts include each entry's own landing page):
 
 | Entry | Surfaces | Groups |
 |---|---:|---:|
@@ -132,13 +140,6 @@ repeat refresh. Its before/after hashes preserve 19,486 native source files,
 185 configuration/metadata stores, and both customized AGENTS tails. Existing
 Rebrew/Recoverage environments and configured dependency paths resolve to the
 canonical checkouts. Historical project receipts remain historical.
-
-- [Review method and limits](#review-method-and-limits)
-- [Priority changes](#priority-changes)
-- [Implemented organization](#implemented-organization)
-- [Option and behavior contracts](#option-and-behavior-contracts)
-- [Complete route review](#complete-route-review)
-- [Verification and migration gates](#verification-and-migration-gates)
 
 ## Review method and limits
 
@@ -310,7 +311,7 @@ still reviewed as discovery/ownership boundaries.
 | `prove` | Keep prove | Semantic equivalence is not earned byte equality; keep PROVEN distinct and non-sticky. | [prove.py](../../src/rebrew/matching/prove.py) |
 | `solutions` | match solutions | Read-only matcher history/solutions discovery belongs with matching, not binary inspection. | [solutions_db.py](../../src/rebrew/matching/solutions_db.py) |
 | `round-trip` | build round-trip | Splicing compiled bytes into a target is an artifact operation; preserve its byte-equality gate. | [round_trip.py](../../src/rebrew/matching/round_trip.py) |
-| `build-db` | coverage build | Coverage document generation; name the artifact rather than imply a generic database. | [build_db.py](../../src/rebrew/coverage/build_db.py) |
+| `build-db` | coverage build | Historical coverage document route. See the [October follow-up](#current-usability-pass-2026-10-14) for its replacement, `coverage export --output`. | [build_db.py](../../src/rebrew/coverage/build_db.py) |
 | `dashboard` | coverage serve | Read-only serving of coverage artifacts; keep host/port security and shutdown ownership. | [dashboard.py](../../src/rebrew/coverage/dashboard.py) |
 | `binsync-export` | binsync export | Keep raw export options --git/--clean; push has different Git defaults and cannot replace it unchanged. | [export.py](../../src/rebrew/binsync/export.py) |
 | `binsync-import` | binsync import | Keep local import independent of git pull; share the existing importer owner. | [importer.py](../../src/rebrew/binsync/importer.py) |
@@ -402,8 +403,8 @@ old routes and mode flags are removed without aliases. The CLI reference,
 packaged and rendered skills, project templates, generated CMake/objdiff callers,
 plugin guidance, and operation tests use the current routes.
 
-Validation exercises all **196 help and version routes**, checks global options
-and example flags at every depth, and tests metadata writers, earned STATUS,
+The organization-pass gate exercised all **196 help and version routes**, checked
+global options and example flags at every depth, and tested metadata writers, earned STATUS,
 Git reconciliation, and compiler argument forwarding through their owners.
 Ruff, mypy, import-cycle and layering checks cover the changed repository.
 On 2026-10-03, the full Rebrew suite passed **10,835 tests**, with **32 skips**

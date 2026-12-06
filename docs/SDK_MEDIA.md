@@ -2,9 +2,8 @@
 
 Obtain DirectX and Windows Platform SDK media with verifiable provenance for byte matching.  An SDK header tree is a compile
 input: struct layouts, `_inline` helpers, macros, and interface vtables in
-`ddraw.h` / `d3d.h` / `d3d8.h` decide the emitted bytes, so the header
-version must match the original build.  These media are the source trees a
-future SDK layer would vendor; rebrew has no SDK layer today.
+`ddraw.h` / `d3d.h` / `d3d8.h` can affect the emitted bytes, so use the header
+version from the original build.
 
 Sizes and checksums below were read from the archive.org metadata API
 (`https://archive.org/metadata/<identifier>`) on 2026-09-11.  Sizes are in
@@ -110,26 +109,28 @@ metadata (`81be7a3e056500d4b7e685c27cf3c959`), and it contains
 The other items are self-extracting installers, RAR sets, or ISOs; their
 internal trees were not independently extracted here.
 
-Detection note: several of these installers trip archive.org's malware
-scanner.  `dx8a_sdk` (DirectX 8.0a) had its file removed under "suspected
-malware", so that release is not downloadable from the collection.
+At the time of the archive check, several installers triggered archive.org's
+malware scanner. The `dx8a_sdk` (DirectX 8.0a) file had been removed under
+"suspected malware".
 
 ## 4. Official Microsoft source (June 2010)
 
-The last DirectX SDK is still served by Microsoft Download Center (id 6812):
+The source check found the June 2010 DirectX SDK on Microsoft Download Center
+(id 6812):
 
 - Page: `https://www.microsoft.com/en-us/download/details.aspx?id=6812`
 - File: `https://download.microsoft.com/download/a/e/7/ae743f1f-632b-4809-87a9-aa1bb3458e31/DXSDK_Jun10.exe`
 - `Content-Length: 599455936`, `Last-Modified: 2025-02-14`
 
 The archive.org `dxsdk_jun10` copy is 599452800 bytes, 3136 bytes smaller.
-The two are not byte-identical, so pin the source you actually use.  This is
-the only DirectX SDK Microsoft still hosts; everything older is
-preservation-only.
+The two installers differ in size. Pin the source you use. The June 2010
+release was the only DirectX SDK located on Microsoft Download Center in the
+source check.
 
 ## 5. Header-only mirrors (decomp.me precedent)
 
-decomp.me layers SDK headers onto a bare compiler image as a "library":
+In the reviewed configuration, decomp.me layers SDK headers onto a bare
+compiler image as a "library":
 `site/backend/libraries/libraries.yaml` maps `win32 -> directx -> version`
 to a GitHub branch, `download.py` unpacks it to
 `LIBRARY_BASE_PATH/<platform>/<name>/<version>/`, and
@@ -138,7 +139,8 @@ selected library.  MSVC uses `/IZ:`, the wine drive prefix.  There is no lib
 path: `Library.get_include_path` returns only `include/`, and decomp.me never
 links.  Headers alone are sufficient for object-level comparison.
 
-The two mirrors it uses are header-only, with no declared license:
+The reviewed configuration used two header-only mirrors with no declared
+license:
 
 | Repo | Branch | Pinned commit | Covers |
 |---|---|---|---|
@@ -146,8 +148,8 @@ The two mirrors it uses are header-only, with no declared license:
 | `roblabla/directx-headers` | `main` | `0d3e6f1fd1c9ca49988a9af201063db455dd8c01` | DirectX 8-era headers (`d3d8.h`, `d3dx8*.h`, DirectShow, DirectMusic) |
 | `ifarbod/dxsdk9` | `master` | `c9cb2823cd1fc7d3b7c09b14e827cedf42d00400` | DirectX 9 (June 2010) headers, no `.lib` |
 
-`libraries.yaml` labels these `5.0`, `8.0`, and `9.0`.  No 6.0 or 7.0 entry
-exists.  The table records the reviewed commits of these header-only forks. Verify
+The reviewed `libraries.yaml` labels these `5.0`, `8.0`, and `9.0`, with no
+entries for 6.0 or 7.0. The table records the inspected commits. Verify
 the headers against the original media before relying on byte equality.
 
 ## 6. License-clean compile-only headers
@@ -174,7 +176,7 @@ sections 1 and 2 to match bytes.
 
 The same layering need applies to the Platform SDK (`winnt.h`,
 `winbase.h`, `commctrl.h`), which changes struct packing and `WINVER`
-gates.  Verified archive.org items:
+gates. Archive.org metadata recorded for these items:
 
 | Date | Title | File | Size | MD5 | SHA1 |
 |---|---|---|---|---|---|
@@ -183,11 +185,14 @@ gates.  Verified archive.org items:
 | 2004-08-01 | Platform SDK for Windows XP SP2 (`xpsp2sdk`) | [`XP SP2 SDK.iso`](https://archive.org/download/xpsp2sdk/XP%20SP2%20SDK.iso) | 248590336 | `16bf333ed70d1aae0d9cfefbbd220476` | `6cfe1a272da4fd71fe5882fc7c1215c55008c318` |
 
 The MSDN disc is the fallback for DirectX 8.0a after the `dx8a_sdk` removal.
-Two further items (`psdk-full.-1` "Platform SDK Feb 2003" and
-`psdk-2600.2180` "Platform SDK 2600.2180") expose only an `Extract.exe`
-stub, so their payloads were not retrievable.
+At the time of the check, two further items (`psdk-full.-1` "Platform SDK Feb 2003"
+and `psdk-2600.2180` "Platform SDK 2600.2180") exposed only an `Extract.exe`
+stub. Their payloads were not retrieved.
 
 ## 8. Reproducing the verification
+
+Query the archive metadata below. Verify downloaded bytes against the listed
+size and hashes, then inspect the extracted contents separately.
 
 ```bash
 curl -sS "https://archive.org/metadata/<identifier>" \
@@ -202,9 +207,9 @@ curl -sS 'https://archive.org/advancedsearch.php?q=collection%3Adirectxsdks&fl%5
 
 ## 9. Relation to rebrew
 
-rebrew has no SDK layer: `ProjectConfig.compiler_includes` is a single path
-and the image supplies one `INCLUDE`/`LIB` pair.  These media are the trees
-such a layer would vendor.  If an SDK layer is built, pin the extracted
-header tree by sha256 (matching the `sources.json` discipline), not just the
-installer, because installers differ between the Microsoft and archive.org
-copies and an installer hash does not fix the header contents.
+Rebrew has no dedicated SDK layer. `ProjectConfig.compiler_includes` holds
+one configured path, and compiler flags can add include directories. The
+image can supply its own `INCLUDE`/`LIB` environment. A future SDK layer should
+pin the extracted header tree by SHA-256 alongside the installer, following
+the `sources.json` pinning practice. This identifies the exact build inputs
+even when the Microsoft and archive.org installers differ.

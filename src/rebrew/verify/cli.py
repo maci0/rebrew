@@ -1,19 +1,21 @@
-"""Batch compile-and-compare for all reversed functions.
+"""Batch compile-and-compare for eligible function bindings in the selected scope.
 
-Compiles every annotated ``.c`` file and compares object bytes against the
-target binary.  Results are classified by :class:`~rebrew.compiler.compile.CompareResult`
-(EXACT, RELOC, STUB, COMPILE_ERROR, …).
+Reuse eligible cached verdicts and compile the remaining bound sources.
+:class:`~rebrew.compiler.compile.CompareResult` supplies byte-comparison
+verdicts. Setup and compilation can report failures before comparison.
 
-After verification, STATUS is promoted/demoted in ``rebrew-functions.toml``
-via :func:`~rebrew.metadata.functions.update_statuses_batch` unless ``--dry-run`` or
-``--no-promote`` is set; the ``.c`` files are **never modified**.  A
-PROVEN function gets the byte verdict like any other: PROVEN is not a
-byte match and is not protected from demotion.
+Record STATUS through :func:`~rebrew.metadata.functions.update_statuses_batch`
+unless ``--dry-run`` or ``--no-promote`` is set. Source files are unchanged.
+A byte verdict replaces ``PROVEN``. ``COMPILE_ERROR``, ``EXTRACT_ERROR``,
+``MISSING_FILE``, ``INVALID_VA``, ``INTERNAL_ERROR``, ``NOT_RUN`` and
+``MISSING_SIZE`` preserve it.
 
-With ``--compare`` it compares the current run against the last good
-baseline (``.rebrew/verify_baseline.toml``, or the per-target file under
-``.rebrew/targets/``) and exits with code 1 on any regression (suitable for
-CI / pre-commit hooks).
+With ``--compare``, compare against the last good baseline
+(``.rebrew/verify_baseline.toml``, or the per-target file under
+``.rebrew/targets/``). Exit 1 on regressions or new entries at
+``COMPILE_ERROR`` severity or worse. Without a usable baseline, any failed
+function fails the gate. Requested ``--text``, ``--data`` and
+``--whole-binary`` checks also fail the gate when they detect differences.
 """
 
 import functools
@@ -294,7 +296,7 @@ def verify_entry(
         # segment 0 (MZ VAs legitimately start at 0).
         return _failed_result("INVALID_VA", "INVALID_VA: VA too low")
     if entry.size <= 0:
-        return _failed_result("MISSING_SIZE", "MISSING_SIZE: No SIZE annotation")
+        return _failed_result("MISSING_SIZE", "MISSING_SIZE: No positive size in metadata")
 
     # Shared fallback chain (per-function metadata → per-library
     # rebrew-libraries.toml → preset → compiler.cflags) so verify compiles
@@ -1751,10 +1753,9 @@ def run_batch(
     instructions: bool = False,
     defer_status: bool = False,
 ) -> BatchResult:
-    """Shared batch pipeline: scan → scope → compile → STATUS sync.
+    """Prepare, scope and verify a batch, then synchronize STATUS.
 
-    prepare_entries → scope → run_verification → STATUS sync.  Returns the
-    verdict bundle; each caller emits its own shape
+    Return the verdict bundle. Each caller emits its own shape
     (``test --all`` prints a compact summary, ``verify`` saves the full
     report + baseline + gate).  *full* ignores saved verification verdicts
     (``--no-cache``); the compile-object cache may still be reused.
@@ -1889,9 +1890,8 @@ def build_report(
     test path, and ``files``/``functions`` stay test-``--dry-run``-only
     (a candidate listing, not a verdict report).
 
-    *now* overrides the report's ``timestamp`` (the default is the current
-    UTC instant), so a report captured from a replayed run is byte-comparable
-    with the run it replays instead of differing in that one field.
+    The UTC ``timestamp`` uses *now* when supplied, otherwise
+    ``SOURCE_DATE_EPOCH`` when set, then the current time.
     """
     if now is None:
         from rebrew.config import source_date_epoch
@@ -3018,9 +3018,9 @@ def prepare_entries(
     # Detect annotation SIZE vs binary-derived canonical size divergence.
     # A stale annotation size makes byte extraction slice the binary at the
     # wrong length (false EXACT on truncated functions, or a misleading
-    # SIZE_MISMATCH).  Report-only: the annotation stays authoritative.
+    # SIZE_MISMATCH). Report-only: the stored size stays authoritative.
     size_divergences: list[dict[str, Any]] = []
-    # MISSING_SIZE (no annotation size at all): the 0-byte compare is vacuous
+    # MISSING_SIZE: a 0-byte compare is vacuous
     # and rebrew test refuses the entry.  --fix-sizes backfills the canonical
     # size so documented stubs become testable.  Tracked separately so the
     # divergence warning above stays accurate (these don't "differ", they're

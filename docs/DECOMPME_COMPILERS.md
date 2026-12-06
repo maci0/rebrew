@@ -10,9 +10,9 @@ profile names reflect the current [toolchain registry](TOOLCHAIN.md).
 
 ## 1. Where the definitions live
 
-`https://decomp.me/api/*` returns a Cloudflare 403 challenge to non-browser
-clients. The `api.decomp.me` subdomain does not exist. The compiler list the
-API serves is the source in the `decompme` GitHub org:
+On 2026-08-24, requests to `https://decomp.me/api/*` received a Cloudflare
+403 challenge, and `api.decomp.me` did not resolve. The compiler list came
+from the `decompme` GitHub org:
 
 - `decompme/compilers`: the fleet. `compilers/values.yaml` holds the
   definitions (234 entries, 226 distinct IDs in the captured snapshot; some IDs have multiple host-architecture entries).
@@ -70,9 +70,9 @@ PS1/PS2/N64/GBA/NDS/3DS, clang 3.9-9.0, PPC MSVC) is outside the corpus.
 
 | decomp.me id | Display name | Rebrew |
 |---|---|---|
-| `msvc4.0` | Microsoft Visual C/C++ 4.0 | `msvc-4.0`. 4.0/4.1/4.2 are codegen-identical to each other and to VC 2.0 |
-| `msvc4.1` | 4.1 | `msvc-4.1` |
-| `msvc4.2` | 4.2 | `msvc-4.2` (same codegen as 4.1) |
+| `msvc4.0` | Microsoft Visual C/C++ 4.0 | `msvc-4.0` (outside the byte corpus) |
+| `msvc4.1` | 4.1 | `msvc-4.1`. VC 4.1 and 2.0 agree on the early probe but differ on Probe29 `_bitf_get`. |
+| `msvc4.2` | 4.2 | `msvc-4.2` (outside the byte corpus) |
 | `msvc6.0` | 6.0 | `msvc-6.0` RTM, C1 build 8168 |
 | `msvc6.3` | 6.0 SP3 | `msvc-6.0-sp3`, C1 build 8447 |
 | `msvc6.4` | 6.0 SP4 | `msvc-6.0-sp4`, C1 build 8966 |
@@ -146,11 +146,11 @@ into the corpus under `watcom/<ver>` at `-otexan`
 - 10.0a, 10.5, 10.5a, and 10.6 are byte-identical across the probe set. 11.0
   differs: its `idiv` divisor loads into ecx (`b9 0a … f7 f9`) where 10.x
   uses ebx (`bb 0a … f7 fb`), and `idx7` swaps the register roles.
-- `/10` is a real `idiv` (signed `cdq; idiv`, unsigned `xor edx,edx; div`),
-  with no reciprocal multiply. 32-bit FP functions clean their own stack
+- Division by 10 uses `cdq; idiv` for signed values and
+  `xor edx,edx; div` for unsigned values. 32-bit FP functions clean their own stack
   (`ret 0x10` on a two-double function).
-- 34 of the 35 rows are byte-unique across the corpus. `udiv10_` on 11.0
-  shares its ecx-divisor form with Open Watcom 2.0.
+- 34 of the 35 commercial Watcom rows have no exact byte match outside that
+  group. Watcom 11.0 `udiv10_` matches Open Watcom 2.0.
 - 16-bit `wcc.exe` in the 10.5 tarball is a `binnt/wcc.exe` launcher stub
   that references a missing `binw/wcc.exe`. The 16-bit commercial line needs
   other release tarballs.
@@ -187,9 +187,9 @@ curl -s -A "Mozilla/5.0 (X11; Linux x86_64) Firefox/128.0" \
   "https://decomp.me/api/scratch?platform=win32&compiler=msvc6.0&page_size=50"
 ```
 
-The same 403 covers `/api/scratch`, `/api/scratch-count`, `/api/compilers`,
-and `/api/platform`. A browser User-Agent does not pass it. Ways through, in
-order:
+The 2026-08-24 capture received the same 403 from `/api/scratch`,
+`/api/scratch-count`, `/api/compilers`, and `/api/platform` with a browser
+User-Agent. The capture notes listed these alternative access routes:
 
 1. A `cf_clearance` cookie from a real browser:
    `COOKIE='cf_clearance=…' ./scrape_snippets.sh`.

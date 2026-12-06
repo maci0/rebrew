@@ -162,13 +162,10 @@ after unmounting.
 
 ## Try dependency loss instead of retirement
 
-To observe automatic reactivation without removing a provider registration,
-pause before the `scope.remove(original)` step and call `host.unprovide("commands")`.
-The command unmounts while the greeting provider remains active. Restore the
-host-owned service with `host.provide("commands", book)` and the command
-mounts again against the same greeting. Then continue with the original
-provider retirement and replacement steps. The additional unmount and mount
-change the event sequence, so the printed output differs from the transcript above.
+Insert `host.unprovide("commands")` and `host.provide("commands", book)` just
+before `scope.remove(original)` and rerun the script. The command unmounts
+and remounts while the same greeting provider remains active. The printed
+event sequence gains an unmount and a mount.
 
 Withdrawing `greeting` has different ownership: it is component-owned, so
 `host.unprovide("greeting")` retires its whole provider. Restoring it requires
@@ -308,13 +305,11 @@ after explicit registration: recovered
 cleanup: 2
 ```
 
-When several inverses in the current activation fail, cleanup attempts all
-of them and reports their errors in an exception group. A scope cleanup
-failure stops traversal before subsequent registrations and fences further
-managed lifecycle changes on that scope. This does not establish that the external
-resources were restored; the component author must repair failing inverses.
-See [failure behavior](CORDIS.md#failure-behavior) for cancellation, circular
-teardown requests, and the atomic startup helper's rollback boundary.
+`waiting=0` confirms removal of the failed registration. `cleanup: 2` counts
+the failed attempt's rollback and the successful attempt's teardown.
+
+See [failure behavior](CORDIS.md#failure-behavior) for failing cleanup callbacks,
+cancellation, circular teardown requests, and startup rollback.
 
 ## Check the examples in CI
 

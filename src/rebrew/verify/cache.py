@@ -128,11 +128,8 @@ def _toml_safe_str(value: str) -> str:
 def toml_document(payload: Any) -> Any:
     """Return *payload* as a TOML-safe document.
 
-    TOML has no null.  A field in :data:`_NULLABLE_FIELDS` whose value is
-    ``None`` becomes the empty string (it was *reported* as nothing), and every
-    other ``None`` is dropped — the dataclasses spell an absent value that way
-    (``percent``, ``delta``, ``files``), and readers already treat a missing
-    key as absent (``doc.get(key)``).
+    Encode a ``None`` ``context_hash`` as an empty string so it can be restored
+    on read. Omit other ``None`` values because TOML has no null.
     """
     if isinstance(payload, dict):
         document: dict[str, Any] = {}
@@ -500,12 +497,7 @@ def _entry_field_types(cls: type) -> dict[str, tuple[type, ...]]:
 
 @dataclass
 class VerifyCacheEntry:
-    """One cached verdict: the report row + its cache-identity inputs, flat.
-
-    No ``result`` nesting — the verdict fields ARE the entry's fields, so
-    ``rebrew status``/``todo``/``report`` read the same keys ``rebrew verify
-    --json`` emits.
-    """
+    """One flat cached verdict containing :data:`RESULT_FIELDS` and cache identity fields."""
 
     status: str = ""
     va: str | int = ""
@@ -607,11 +599,10 @@ class VerifyCacheEntry:
         return cls(**values)
 
     def result_row(self) -> dict[str, Any]:
-        """The report row: verdict fields only, no cache-identity inputs.
+        """Return the verdict fields in a shallow dict.
 
-        Field values are scalars, so this copies them directly. ``asdict``
-        deep-copies the whole entry, including the identity fields this row
-        drops, once per cached function.
+        Nested values such as ``relocation_bindings`` remain shared and must
+        stay read-only.
         """
         return {name: getattr(self, name) for name in RESULT_FIELDS}
 
@@ -649,10 +640,10 @@ class VerifyCache:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert this VerifyCache to a JSON-serializable dictionary.
+        """Return a JSON-serializable mapping with a shallow copy of each row.
 
-        Same shape ``dataclasses.asdict`` produced. Entry fields are scalars,
-        so each row is a plain attribute copy instead of a deep copy.
+        Nested values such as ``relocation_bindings`` remain shared and must
+        stay read-only.
         """
         names = _entry_field_names()
         return {
@@ -723,22 +714,12 @@ _COMPILER_IDENTITY_FIELDS = (
 
 
 def cache_identity_matches(raw: dict[str, Any], cfg: ProjectConfig) -> bool:
-    """True when a parsed verify-cache document belongs to *cfg*'s identity.
+    """Check whether a cache document belongs to *cfg*.
 
-    Single definition of the ``(version, target, compiler_hash, binary_id)``
-    check, used by :func:`verify_cache_matches_cfg` (whole-file predicate),
-    :func:`patch_verify_cache_entries` (in-lock guard), :func:`load_verify_cache`
-    (the serve path), and every read-only consumer (``status``, ``todo``,
-    ``residue``, ``coverage export``), so they cannot drift.
-
-    Drift is not cosmetic: a reader that omits the compiler dimension keeps
-    reporting verdicts earned under a toolchain or comparison-logic version
-    the compile path has already rejected, so ``status`` and ``verify``
-    disagree about the same file until the next full verify.
-
-    A dimension the config does not carry cannot reject — a partial config has
-    no opinion on the compiler, and inventing a verdict for it would make
-    every fixture look like a foreign cache.
+    Require the current ``version`` and matching target. Check ``binary_id``
+    when the cache records one and ``compiler_hash`` when the config provides
+    the required compiler inputs. The top-level ``headers_hash`` is informational.
+    Each entry's ``headers_fp`` governs header freshness.
     """
     if raw.get("version") != CACHE_VERSION:
         return False
@@ -755,21 +736,10 @@ def cache_identity_matches(raw: dict[str, Any], cfg: ProjectConfig) -> bool:
 
 
 def verify_cache_matches_cfg(cache_path: Path, cfg: ProjectConfig) -> bool:
-    """True when the verify cache was written for this project's identity.
+    """Read the cache and test its identity with :func:`cache_identity_matches`.
 
-    The cache stores its ``target``/``compiler_hash``/``headers_hash``/
-    ``binary_id`` provenance; patchers (``rebrew test`` promoting a STATUS)
-    must not write into a cache that belongs to a DIFFERENT target or
-    compiler — in a multi-target project, ``rebrew test --target CLIENT`` would
-    otherwise patch the entries a previous ``verify --target SERVER`` wrote, and
-    the next SERVER verify would accept the whole file and serve CLIENT's
-    status for SERVER functions at the same VA.
-
-    NOTE: this reads the file WITHOUT the write lock — suitable for
-    diagnostics/predicates.  Patchers must re-check the identity inside
-    :func:`_verify_cache_write_lock` (as ``patch_verify_cache_entries``
-    does): a check performed before acquiring the lock can be invalidated
-    by a concurrent writer swapping the cache between check and patch.
+    This is an unlocked probe. Use :func:`patch_verify_cache_entries` for
+    writes, which rechecks identity under the verify-cache write lock.
     """
     if cache_path == cache_path_for(cfg):
         cache_path = cache_path_for(cfg, for_read=True)
@@ -788,9 +758,9 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
     STATUS promotion sites update the cache so status and todo immediately
     reflect the new verdict.
 
-    Guards: the cache must belong to THIS project's identity (target +
-    compiler_hash — a multi-target `test -t CLIENT` must not patch entries a
-    `verify -t SERVER` wrote), checked INSIDE the shared cross-process lock
+    Guards: :func:`cache_identity_matches` must accept the cache (a multi-target
+    ``test -t CLIENT`` run must never patch entries from ``verify -t SERVER``).
+    The identity is checked inside the shared cross-process lock
     so a concurrent verify's full-cache save cannot swap the file between an
     outside check and the locked read-modify-write, and the read-modify-write
     itself runs under that lock so a concurrent ``verify --watch`` save

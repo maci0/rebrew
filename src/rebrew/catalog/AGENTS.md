@@ -22,9 +22,18 @@ Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery
 
 ## Invariants
 
-- **Canonical size**: when the discovery list is longer than Ghidra, `_resolve_canonical_size` keeps the list size for padding (`0x90`/`0xCC`), a jump/switch table, out-of-line code (jumps back), or a tail with no `ret` (`0xC3`/`0xC2`, probed on x86 targets only, since those are the x86 `ret` encodings). No binary bytes, extra bytes on a non-x86 target, or extra bytes that match none of those: Ghidra size.
+- **Canonical size.** When the discovery list is longer than Ghidra's extent,
+  `_resolve_canonical_size` keeps the list size if the extra bytes are padding
+  (`0x90`/`0xCC`), a jump or switch table, or out-of-line code detected by the
+  x86-32 back-jump probe. On x86 targets it also accepts a tail without the
+  `0xC3`/`0xC2` `ret` bytes. With unavailable or inconclusive bytes, keep the
+  Ghidra size.
 - **Target byte order**: jump-table probes read pointer slots through `config.arch_byte_order(arch, endian)`, where `endian` is `BinaryInfo.endian`. The image header wins over the arch default (a little-endian MIPS build is little-endian); an empty `endian` falls back to `arch_is_big_endian`. Pass the loaded image's `arch`/`endian` down rather than defaulting to `x86_32`, which also picks the wrong pointer width.
-- **Gap absorption**: predecessor absorbs gaps that are jump tables, OOL code, or a tail ≤64B that does not open with padding; it never crosses a function start or an import stub (`find_import_stubs`), and a stub paints as a 6-byte `thunk` gap. Repeats until stable.
+- **Gap absorption.** A predecessor absorbs switch data identified by a Ghidra
+  `data` label or jump-table probe, out-of-line code, or a tail of at most
+  64 bytes that starts with a non-padding byte. It trims trailing padding and
+  never crosses a function start or an import stub (`find_import_stubs`). A
+  stub paints as a 6-byte `thunk` gap. Absorption repeats until stable.
 - **Cell sizes**: `.text` 64B (64 cols/row); `.data`/`.rdata` 16B; `.bss` 4096B.
 
 ## Gotchas

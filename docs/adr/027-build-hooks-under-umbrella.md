@@ -1,6 +1,7 @@
 # ADR-027: Build hooks under the umbrella CLI
 
-- **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md)
+- **Status**: Amended by [ADR-028](028-cli-domains-and-explicit-operations.md).
+  Amends [ADR-026](026-unified-cli-entry-point.md).
 - **Date**: 2026-10
 
 ## Context

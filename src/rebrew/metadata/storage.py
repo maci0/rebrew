@@ -1,4 +1,4 @@
-"""Backend-neutral access to the four managed metadata stores.
+"""Backend-neutral storage for functions, data, types and libraries.
 
 Project configuration stays in TOML. Domain owners validate documents and earn
 verdicts; backends own persistence, input discovery, snapshots and transactions.
@@ -370,7 +370,7 @@ def pin_metadata_stores(stores: list[MetadataStore]) -> Iterator[None]:
 
 
 def metadata_stores_pinned() -> bool:
-    """Return whether this transaction can route individual paths differently."""
+    """Return whether the current context has any pinned metadata stores."""
     return bool(_PINNED_STORES.get())
 
 

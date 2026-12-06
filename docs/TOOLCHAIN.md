@@ -13,6 +13,9 @@ packaged profiles and image pins.
 ## Compile backends
 
 The default backend runs the profile's toolchain image through Docker.
+
+### Remote recompile service
+
 Setting `[compiler] recompile_url` (or `REBREW_RECOMPILE_URL`, which wins)
 routes every compile through the sibling [recompile](https://github.com/relumea/recompile)
 service instead: the same pinned images over `POST /api/v1/compile` plus an
@@ -34,63 +37,68 @@ Job-socket compiles use their own capability, and the jobs owner keys each attem
 same key again after an ambiguous outcome or a refusal that may follow a billed compile, a
 new one after a refusal without a verdict ([Relumea jobs service](https://github.com/relumea/rebrew-jobs/blob/main/README.md)).
 
-One process paces its compiles to one service: at most `[compiler]
-recompile_concurrency` (default 2) run at once, whatever `jobs` is, and a
-`Retry-After` a retryable reply names (a 429 or 503, or a `capacity` refusal; at most 300
-s) holds every compile of the process back for that long, also when the compile that got
-it gives up (`recompile_client.ServiceGate`). A compile the service has no room for
-now (a `capacity` or `runner_unavailable` refusal, a 429 or a 503), the edge's own
-`520` to `524` (Cloudflare's: the origin reset the connection or sent an unreadable
-reply, refused it, timed out, was unreachable, or took longer than 100 s), and an
-artifact download answered 503 (`platform_unavailable`, `store_unavailable`,
-`artifact_evidence_unavailable`) or 429, is waited out: it is tried again after the
-`Retry-After`, or the capped backoff without one, until the call's deadline, however
-many attempts that takes. Without a deadline (a CLI run) the waits end 300 s after
-the compile started (`recompile_client.NO_DEADLINE_WAIT_SECONDS`). Any other
-retryable failure is retried `recompile_retries` times with backoff, waiting at least
-the `Retry-After`: under the same key with the same body, `emit_assembly` or not, a
-lost or unreadable reply, 408/425/500/502/504, an artifact download lost or answered
-408/425/500/502/504, and `409 admission_conflict` (the account's status changed
-before admission); under a new key, the service's `publish_failed` and the codes
-saying the key can never yield a result and billed nothing, `admission_abandoned`
-and `admission_expired` (`capacity` and `runner_unavailable` are waited out under a
-new key). The service's `timeout`, `provenance_unavailable` and `missing_artifact`
-are final, and so is every other refusal (recompile `docs/API.md`, "Client rules": a
-retry under the same key reads that compile's first outcome and is not billed again).
+### Remote retries and billing
 
-Every answer of the compile and artifact routes is read by one table
-(`recompile_client._ANSWERS`, recompile `docs/API.md` "Client rules"): what the
-answer says the key cost, and whether the client downloads, stops, waits, retries
-or retries under a new key. The table holds against every recompile release a
-deployment may run, 12.0.0 (production) to 14.x: an answer counts a key free only
-where every one of them says the key was not billed, so an answer 14.0.1 calls
-unbilled that 12.0.0 or 14.0.0 sends after billing the compile is unknown and final,
-and a refusal 14.0.1 makes only of a new compile says nothing of the key. An op's
-`remote_compile` puts each compile call in at most one of three counts by what its
-last key cost. `count` is a call the service billed and whose verdict the op got and
-stored: an object written, or the compiler's rejection. `billed_undelivered` is a call the
-service billed whose verdict the op did not get or store: the object's download
-failed after `status: "ok"` or the object could not be written, or the key was answered `403 billed_not_delivered`,
-`409 retained_output_unavailable` or `410 artifact_expired`. `unsettled` is a call
-whose key may have been billed and no answer said: a call its command was killed
-during (each call is in the op's ledger before it is sent), a reply lost on every attempt, a
-5xx or 503 other than `credit_ledger_unavailable` waited out to the deadline,
-`409 admission_unrecoverable`; `403 delivery_denied` (12.0.0 answers it after
-Platform settled the compile), a `401`, `403 forbidden` or `423
-account_under_review` (12.0.0 relays them after the compile, and its maintenance
-pass bills it), `409 result_unavailable` (12.0.0, for an admission settled billed)
-and `402 workbench_plan_required` (14.0.0, for a compile billed while the plan was
-removed); or an answer that says nothing of the key (a throttle, `409
-admission_conflict`, `402 model_credits_exhausted` or `allowance_exhausted`, a `400`
-compiler refusal or `413 source_too_large`, which a known key may get before
-Platform looks it up before 14.0.1) after one of those. A call in none of them was
-free: the service's other `error_code` values, `admission_abandoned` and
-`admission_expired`, a malformed request (`400 invalid_*` or `malformed_request`,
-`413 body_too_large`, `415`, `422`), `503 credit_ledger_unavailable`, which recompile
-answers only to a new compile, or an answer that says nothing of the key on its
-first attempt. The service answers a known key with its first outcome, so a settling
-answer also settles a reply lost before it.
-The three counts are in the op's reply and in a refusal after a recompile call.
+For each service, `[compiler] recompile_concurrency` (default 2) caps the
+process's in-flight compiles independently of `jobs`. A retryable reply's
+`Retry-After` can hold the whole service gate for up to 300 s, even if the
+call that received it gives up. Rebrew uses capped backoff when the service
+supplies no `Retry-After`.
+
+| Responses | Action | Compile key |
+| --- | --- | --- |
+| Compile `capacity` or `runner_unavailable` | Wait until the call deadline | New key |
+| Compile HTTP `429`, `503`, or `520` through `524` | Wait until the call deadline | Same key |
+| Lost or unreadable compile reply, HTTP `408`, `425`, `500`, `502`, `504`, or `409 admission_conflict` | Retry within `recompile_retries` | Same key and body, including `emit_assembly` |
+| Compile `publish_failed`, `409 admission_abandoned`, or `409 admission_expired` | Retry within `recompile_retries` | New key |
+| Artifact HTTP `429`, `503` (including `platform_unavailable`, `store_unavailable`, `artifact_evidence_unavailable`), or `520` through `524` | Retry the download until the call deadline | Keep the billed compile |
+| Lost artifact reply or HTTP `408`, `425`, `500`, `502`, or `504` | Retry the download within `recompile_retries` | Keep the billed compile |
+| Other refusals, including compile `timeout`, `provenance_unavailable`, and `missing_artifact` | Stop | No further attempt |
+
+Wait-class replies do not consume `recompile_retries`. Without a deadline,
+the wait window is 300 s from the start of the compile
+(`recompile_client.NO_DEADLINE_WAIT_SECONDS`). Budgeted retries wait at least
+the supplied `Retry-After`, subject to the same cap. A replay of a known key
+returns its first outcome without billing the compile again.
+
+`recompile_client._ANSWERS` implements the compile and artifact policies from
+recompile `docs/API.md` ("Client rules"). It treats a key as free only where
+all supported releases from 12.0.0 through 14.x agree. A response that
+14.0.1 calls unbilled can remain unknown and final if 12.0.0 or 14.0.0 could
+return it after billing. A refusal issued before key lookup can leave the
+key's earlier billing state unresolved.
+
+An op reports `remote_compile` in both successful replies and refusals after
+a compile call. Each call enters the ledger before it is sent and contributes
+to at most one count, based on its last key:
+
+| Count | Meaning | Examples |
+| --- | --- | --- |
+| `count` | Billed verdict received and stored | Object written or compiler rejection received |
+| `billed_undelivered` | Known billed verdict unavailable to the op | Failed download after `status: "ok"`, local object write failure, `403 billed_not_delivered`, `409 retained_output_unavailable`, `410 artifact_expired` |
+| `unsettled` | Billing remains possible | Child killed during the call, every reply lost, an unresolved server error at the deadline, or `409 admission_unrecoverable` |
+
+Recompile 12.0.0 can answer `403 delivery_denied` or `409 result_unavailable`
+after billing. It can also relay `401 unauthenticated`, `403 forbidden`, or
+`423 account_under_review` after the compile, with billing settled later by
+maintenance. Recompile 14.0.0 can return `402 workbench_plan_required` for a
+compile billed while the plan was removed. These replies leave the call
+`unsettled`.
+
+Throttles, `409 admission_conflict`, `402 model_credits_exhausted` and
+`allowance_exhausted`, a `400` compiler refusal, and `413 source_too_large`
+can leave a previously unsettled key unsettled. Before 14.0.1, these can be
+returned before the known key is looked up. A later response that settles
+the key also settles an earlier lost reply.
+
+Free calls contribute to none of the three counts. Examples include
+`admission_abandoned`, `admission_expired`, malformed requests rejected
+before admission (`400 invalid_idempotency_key`, `invalid_attribution`, or
+`malformed_request`, `413 body_too_large`, `415`, `422`), and
+`503 credit_ledger_unavailable` on a new compile. A first response that
+says nothing about the key also leaves the call outside the counts.
+
+### Withdrawn and uninstalled compilers
 
 A compiler the registry withdraws (`ToolchainSpec.withdrawn`, its reason; today
 `msvc-9.0-sp1`, whose image compiles for Itanium, and `ee-gcc-2.9-990721`, whose
@@ -137,6 +145,8 @@ the stored STATUS and cache, and fails; `rebrew test` prints it as its result
 that cannot run is `NOT_RUN` with a structured `ToolchainError`;
 `COMPILE_ERROR` means the compiler ran and rejected the source.
 
+### Remote include bundles
+
 A source that reads project headers ships them with the compile as an include
 bundle (`compiler.compile.remote_include_bundle`): every header its include
 closure reaches through the directories a local compile searches, by its
@@ -161,9 +171,13 @@ no bundle. Before the first bundle, rebrew reads the service's
 before the route answer 404 there. A source whose headers cannot ship is
 refused the same way: an `#include` a macro computes, a header outside the
 project root or not UTF-8, a DOS toolchain (its wrapper stages its own include
-tree), or a bundle over the service's bounds (256 files, 2,000,000 bytes each,
-6,000,000 in all, mirrored in `recompile_client.MAX_INCLUDE_*`). A refusal is a
-tooling failure, not a byte verdict: `rebrew verify` keeps the earned STATUS.
+tree), or a bundle over the service's bounds. `recompile_client.MAX_INCLUDE_*`
+mirrors the limits of 256 files, 2,000,000 bytes per file, and 6,000,000 bytes
+total. A bundle refusal is a tooling failure. `rebrew verify` keeps the
+earned STATUS.
+
+### Local object cache
+
 For Docker execution, the local compile cache keys an object on the inspected
 image id (`sha256:` plus 64 hex), and `docker run` uses that same id with
 `--pull=never`, so a missing image is an error rather than a daemon pull.
@@ -429,12 +443,12 @@ through wine) compiles the source.  `mingw-14.2.0` selects the 14.2.0 build
 author's *exact* GCC version.  Modern GCC (e.g. 16.x) differs from older GCC
 (4.x–7.x) in argument passing (accumulate-outgoing-args), stack probing
 (chkstk convention), and scheduling, so old MinGW-built binaries usually
-match only *structurally* (use `rebrew diff` structural ratio): document the
-semantic decomp and blocker the byte delta rather than forcing a pass.
+match only *structurally*. Use the `rebrew diff` structural ratio, keep the
+semantic reconstruction, and record the byte difference as a blocker.
 
 ### ELF/x86_64 profiles
 
- `gcc-16.2.0`/`gcc-14.2.0`/`gcc-12.3.0` and
+`gcc-16.2.0`/`gcc-14.2.0`/`gcc-12.3.0` and
 `clang-23.1.4`/`clang-18.1.8`/`clang-16.0.4` are first-class ELF profiles
 (posix flags, `.o` objects) backed by their own images
 (`rebrew/gcc:16.2.0-linux-x64`, `rebrew/gcc:14.2.0-linux-x64`,
@@ -481,6 +495,22 @@ uses the build and NE comparison commands above.
 `recompile-toolchains/delphi/1.0-win16/source/README.md` for the source recipe
 and RTM.EXE / non-tmpfs requirements, and the NE section below for the
 analysis-side support matrix.
+
+The preserved Delphi 1.0 source tree includes `DCC.EXE` (Delphi Compiler 8.0,
+September 1995), `DELPHI.DSL`, the `CMDLINE.PAK` tools, and the RTL/VCL units
+from `UNITS.PAK` and `LIB.PAK`. The sibling source recipe documents the
+Quantum archive extractor in
+`recompile-toolchains/delphi/1.0-win16/source/pak_extract.py`.
+
+### Delphi whole-program API
+
+`rebrew build delphi` and `rebrew.compiler.delphi16.compile_ne` require
+`rebrew/delphi:1.0-win16`. The API forwards `execution_backend`. Source
+bytes and safe 8.3 basenames are retained. Long program basenames use
+`SRC.DPR`. The build stages sibling PAS/DCU/DFM/RES/INC files with collision
+checks and uses a fresh directory per invocation. It adds `-B` to rebuild
+units and adds `-GS` when a map is requested. An explicit units directory
+replaces the image's library tree. Custom DCC.CFG and switches are preserved.
 
 ---
 
@@ -538,8 +568,7 @@ missing image is a hard error (run `rebrew toolchain build <name>` or
 executes its vendored binary directly; no PATH lookup is used. The image build source (Dockerfiles,
 wrappers, the shared `base`) lives in the standalone **recompile-toolchains**
 checkout: the sibling repo (overridable via `REBREW_TOOLCHAINS_DIR`),
-and `rebrew toolchain build`/`vendor` read it from there; rebrew no
-longer vendors build files in-repo.
+and `rebrew toolchain build` and `rebrew toolchain vendor` read it from there.
 
 `rebrew toolchain list` is the inventory (`--json` adds each profile's image,
 runtime and flag style). Notes on the families documented here:
@@ -549,15 +578,10 @@ runtime and flag style). Notes on the families documented here:
 - The **MSVC 1.0–11.0 examples** ([matrix below](#the-msvc-10110-matrix)):
   the table lists selected classic-line profiles;
   the registry also includes variants such as `msvc-6.0-sp5-pp` and
-  newer profiles such as `msvc-12.0-u4`. Every version and preserved
-  service pack is a sha256-pinned image `rebrew/msvc:<version>-<arch>` plus a
-  host tree vendored into the recompile-toolchains checkout as the
-  byte-identical build source; the 4.0/4.2/5.0 trees are archaic-msvc /
-  itsmattkc snapshots, pinned sha256 sources shared with `rebrew toolchain vendor`.
-- `msvc-1.52`: 16-bit, DOSBox via `rebrew.compiler.msvc16`; image
-  `rebrew/msvc:1.52-win16`; CL.EXE produces a genuine 16-bit OMF object.
-  The `cl16` wrapper takes the source as its single argument and adds
-  `/nologo /c` itself.
+  newer profiles such as `msvc-12.0-u4`. Each image
+  `rebrew/msvc:<version>-<arch>` and its `rebrew toolchain vendor` source
+  tree use the same SHA-256-pinned source archive.
+- `msvc-1.52`: see [16-bit Windows NE builds](#16-bit-windows-ne-binaries-native-parsing--disassembly--byte-matching).
 - `delphi-1.0`: DOSBox; image `rebrew/delphi:1.0-win16`; a containerized
   compile produces a genuine NE 6.01 executable.
 - `mingw-16.2.0`/`mingw-14.2.0`: MinGW-w64 i686; images
@@ -565,10 +589,13 @@ runtime and flag style). Notes on the families documented here:
   Windows PE binary, so the image's wrapper runs it under wine.
 - `gcc-*` and `clang-*` ELF images: see [ELF/x86_64 profiles](#elfx86_64-profiles).
 - `watcom-2.0-win32`: Open Watcom 2.0 x86 32-bit; image
-  `rebrew/watcom:2.0-win32`; the docker compile produces the same object and
-  relocations as the host path. `watcom-2.0-win16`: Open Watcom 2.0 `wcc`,
+  `rebrew/watcom:2.0-win32`. In a prior comparison, the container and host
+  paths produced the same object and relocations. `watcom-2.0-win16` is Open
+  Watcom 2.0 `wcc`,
   16-bit DOS; image `rebrew/watcom:2.0-win16`, the compiler running natively
-  inside it; pinned to the dated 2026-09-01 snapshot.
+  inside it. This pair pins `2026-09-01-Build`. The corresponding
+  `watcom-2.0-20261001-win16` and `watcom-2.0-20261001-win32` profiles pin
+  `2026-10-01-Build`.
 - `borland-5.5`: Borland C++ 5.5 free command-line tools under wine; image
   `rebrew/borland:5.5-win32`; bcc32 emits OMF objects that parse via
   objconv; vendored from the archive.org `BorlandC55` item.
@@ -594,7 +621,7 @@ runtime and flag style). Notes on the families documented here:
 path.** The compile pipeline has no fallback to host-installed Wine/DOSBox;
 unshare uses the admitted image filesystem. Only the standalone
 `rebrew.compiler.msvc16`/`rebrew.compiler.tc16` 16-bit DOSBox drivers retain legacy
-sandbox helpers; the Delphi whole-program API uses Docker only.
+sandbox helpers. The Delphi whole-program API requires an image.
 `rebrew toolchain smoke` gates byte-reproducibility for every image-backed
 profile with a golden object hash.
 
@@ -654,15 +681,12 @@ subdirectory and image tag, so `msvc/6.0-win32/`,
 `msvc/1.52-win16/`, or a future `msvc/6.0-windows-x86/` coexist
 without ambiguity.
 
-**Shared base image**: every toolchain Dockerfile inherits
-`FROM rebrew/base:1.0` (`base/` in the recompile-toolchains checkout), which
-carries the OS + wine + wine32 + dosbox + download tooling and the common
-env (`WINEDEBUG=-all`, `WINEPREFIX=/opt/wineprefix`,
-`SDL_VIDEODRIVER=dummy`).  `rebrew toolchain build` builds the base
-automatically when the toolchain's Dockerfile references it.  Each
-toolchain image only adds its compiler + an entrypoint wrapper; the
-vendored tree lives at the top level of the version dir (so the host and
-the image share one layout).
+**Base images.** `rebrew toolchain build` resolves the Dockerfile's `FROM`,
+including a default `ARG BASE_IMAGE`, and builds local Rebrew bases oldest
+first. `rebrew/base:1.0` supplies Wine, Wine32, DOSBox, download tools, and
+`WINEDEBUG=-all`, `WINEPREFIX=/opt/wineprefix`, and `SDL_VIDEODRIVER=dummy`.
+Toolchain images add their compiler and wrapper. Vendored files live at the
+version directory's top level so the host and image share the layout.
 
 **Common wrapper helpers**: `base/wrapper-common.sh` (recompile-toolchains
 checkout) provides the shared entrypoint machinery; `rebrew_pick_source`
@@ -690,17 +714,6 @@ Notes:
   `profile = "watcom-2.0-win32"` compiles through the toolchain runner in
   `rebrew.compiler.compile` (`-fo=`/`-I` flag shape, docker image), so
   `rebrew test`/`verify` work for Watcom targets.
-  objconv crashes on 16-bit OMF: `rebrew.formats.omf16` now decodes the
-  MSVC 1.52 dialect in both flavors (unoptimized: code from 0xA0 records,
-  publics from PUBDEF (0x90); **/O-optimized: code from 0xC2 records, publics
-  from 0x96/0xCA name lists**; the GA flag sweep emits this), so 16-bit
-  function bytes + reloc slots extract through
-  `parse_obj_symbol_and_relocs` (decoded rel16/disp16/far16 slots); see
-  [OMF_NOTES.md](OMF_NOTES.md).  When the `omf16` decoder cannot extract
-  code, the parse falls through to the objconv→COFF path; the vendored
-  `tools/objconv/objconv` should be the fixed build from the objconv fork
-  (16-bit OMF relocation methods + COMDAT→COFF-section support; see the
-  fork's `PR-16BIT-OMF.md`), which converts what the stock build rejects.
   `profile = "watcom-2.0-win16"` (16-bit DOS `wcc`, image
   `rebrew/watcom:2.0-win16`) routes through the
   same toolchain runner with the wcc flag shape (`-fo=`/`-I`/`-zq`, no
@@ -708,9 +721,6 @@ Notes:
   decoder too, so 16-bit DOS/Watcom targets get compile+compare support
   (verified: `compile_and_compare` returns RELOC 100% against a wcc-built
   object; the chkstk call reloc slot masks correctly).
-- **MSVC 1.52** (`recompile-toolchains/msvc/1.52-win16`, from archive.org `en_vc152_202512`) is a
-  Phar Lap TNT DOS-extender binary: runs headless under DOSBox via the
-  shared `rebrew.compiler.dosbox` runner; produces 16-bit OMF objects.
 - **Borland C++ 4.5/5.0 (bcc32)**: the `turbo-c-v-4.5` CD was fully surveyed;
   its 207 `.PAK` files are **Quantum** archives (extractable with
   `recompile-toolchains/delphi/1.0-win16/source/pak_extract.py`), the `.CA1`/`.CA2` containers hold an
@@ -729,9 +739,9 @@ docker**: no host files:
 
 - **Base** (`base/` in the recompile-toolchains checkout, `rebrew/base:1.0`)
   pins the debian digest, so apt resolves the same snapshot on every build.
-- **Downloads are sha256-verified** (msvc-6.0 tarball, the dated Open Watcom
-  snapshot (both Watcom images pin the immutable `2026-09-01-Build` release) and the Borland InstallShield payload).  A changed source fails the build
-  loudly.
+- **Downloads are SHA-256-verified.** Examples include the `msvc-6.0` tarball,
+  the dated Open Watcom snapshots listed above, and the Borland InstallShield
+  payload. A changed source fails the build.
 - **The six 16-bit `archaic-toolchains` profiles** (msvc-1.0/1.5/1.52, borland-2.0/3.1,
   delphi-1.0) download the same pinned `archaic-toolchains` codeload tarball
   their image builds from, sha256-verified and extracted with the wrapper
@@ -837,11 +847,10 @@ best-first:
    suggests the **version-exact** rebrew profile (`suggested_profiles`,
    e.g. `msvc-6.0-sp6`) and `profile_matches_detection` flags a configured
    profile that cannot byte-match (different MSVC version = different
-   codegen) before the first compile.  A withdrawn profile is never
-   suggested: a build whose only profiles are withdrawn (C1 30729, VC 2008
-   SP1, whose `msvc-9.0-sp1` is withdrawn) suggests its linker era's
-   offered profile (`msvc-9.0`), as an unknown build does.  That profile is
-   the nearest offered compiler, not a byte-match claim.
+   codegen) before the first compile. When the exact profile is withdrawn,
+   detection falls back to the linker era, as it does for an unknown build.
+   For C1 30729 (VC 2008 SP1), it suggests the offered `msvc-9.0` profile.
+   This is a compiler candidate and does not establish a byte match.
 4. **Structural heuristics**: `.buildid` section, GNU `0f 1f` nops vs
    MSVC alignment nops / int3 padding, imports, Delphi RTL strings, and
    GCC-arg-passing era (pre-8 push style vs modern accumulate style).
@@ -1035,9 +1044,9 @@ config/init/detect profile, and a smoke-gate golden.
 **Standalone use**: the docker build source lives in
 [`maci0/recompile-toolchains`](https://github.com/maci0/recompile-toolchains);
 Dockerfiles, wrappers, the shared `base` image and the pinned-source
-manifest (`sources.json`), with **no compiler binaries in the repo** (every
-32-bit image curls its sha256-verified source at build time; the six 16-bit
-images document their reconstructed-media tarball prerequisite).  rebrew
+manifest (`sources.json`). The images download SHA-256-pinned sources. The six
+classic 16-bit profiles use the `archaic-toolchains` archives described under
+[reproducible builds](#reproducible-self-contained-builds). Rebrew
 sources its `toolchain build`/`vendor` from a checkout of that repo: the
 sibling directory by default, overridable via `REBREW_TOOLCHAINS_DIR` (a
 missing checkout errors with
@@ -1047,11 +1056,11 @@ pull these images without rebrew itself.
 
 | Profile | Version | CL.EXE | Compiler | Source | Runtime |
 |---|---|---|---|---|---|
-| `msvc-1.0` | 1.0 (1992, 16-bit) | n/a | 16-bit Phar Lap | WinWorld floppies, pinned tarball | DOSBox |
-| `msvc-1.5` | 1.5 (1993, 16-bit) | n/a | 16-bit Phar Lap | archive.org `en_vc152`, pinned tarball | DOSBox |
-| `msvc-1.52` | 1.52 (1995, 16-bit) | n/a | 16-bit Phar Lap | archive.org `en_vc152_202512`, pinned tarball | DOSBox |
+| `msvc-1.0` | 1.0 (1992, 16-bit) | n/a | 16-bit Phar Lap | `archaic-toolchains/msvc10` | DOSBox |
+| `msvc-1.5` | 1.5 (1993, 16-bit) | n/a | 16-bit Phar Lap | `archaic-toolchains/msvc15` | DOSBox |
+| `msvc-1.52` | 1.52 (1995, 16-bit) | n/a | 16-bit Phar Lap | `archaic-toolchains/msvc152` | DOSBox |
 | `msvc-2.0` | 2.0 (1994) | 9.00 | first 32-bit | archaic-msvc `msvc200` | docker |
-| `msvc-4.0` | 4.0 (1995) | 10.00.5270 | | itsmattkc `MSVC400` | docker |
+| `msvc-4.0` | 4.0 (1995) | 10.00.5270 | | `archaic-toolchains/msvc400` | docker |
 | `msvc-4.1` | 4.1 (1996) | 10.10.6038 | | archaic-msvc `msvc410` | docker |
 | `msvc-4.2` | 4.2 (1996) | 10.20 | | archaic-msvc `msvc420` | docker |
 | `msvc-5.0` | 5.0 (1997) | 11.00.7022 | | archaic-msvc `msvc500` | docker |
@@ -1061,7 +1070,7 @@ pull these images without rebrew itself.
 | `msvc-6.0` | 6.0 (1998) | 12.00.8168 | RTM..SP3 | archaic-msvc `msvc600` | docker |
 | `msvc-6.0-sp1` | 6.0 SP1 | 12.00.8168 | (same CL) | archaic-toolchains `msvc600_sp1` (RTM + SP1 fixes; SP1 payload not preserved) | docker |
 | `msvc-6.0-sp2` | 6.0 SP2 | 12.00.8168 | (same CL) | archaic-toolchains `msvc600_sp2` (RTM + official SP2 payload) | docker |
-| `msvc-6.0-sp3` | 6.0 SP3 | 12.00.8168 | (same CL) | decomp.me `msvc6.3` (archaic sp3 repo has no Bin/) | docker |
+| `msvc-6.0-sp3` | 6.0 SP3 | 12.00.8168 | (same CL) | `archaic-toolchains/msvc600_sp3` | docker |
 | `msvc-6.0-sp4` | 6.0 SP4 | 12.00.8804 | | archaic-toolchains `msvc600_sp4` (headers/libs + Bin) | docker |
 | `msvc-6.0-sp5` | 6.0 SP5 | 12.00.8804 | (same CL) | archaic-msvc `msvc600_sp5` | docker |
 | `msvc-6.0-sp6` | 6.0 SP6 | 12.00.8804 | (same CL) | archaic-msvc `msvc600_sp6` | docker |
@@ -1109,11 +1118,10 @@ Notes:
   (`VSE600SP1.EXE`) is not preserved in any public archive: see the repo
   README.  `msvc-6.0-sp4` carries the SP4 headers/libs + the 8804 compiler
   (decomp.me `msvc6.4` Bin, sha-verified byte-identical to the SP4 CD).
-- **VC 2008 SP1 withdrawn**: the `msvc-9.0-sp1` image's `VC/bin/cl.exe` reports
-  15.00.30729.01 for Itanium and writes IA-64 objects (COFF machine 0x0200), not
-  the x86 compiler the archive's README claims, so the profile is withdrawn
-  (recompile-toolchains 1.18.0 withdraws its row too) until the archive carries
-  the x86 SP1 compiler.
+- **VC 2008 SP1 withdrawn**: the inspected `VC/bin/cl.exe` reported
+  15.00.30729.01 and wrote IA-64 objects (COFF machine `0x0200`). The profile
+  needs the x86 SP1 compiler before it can be offered again. See
+  [withdrawn compilers](#withdrawn-and-uninstalled-compilers) for CLI behavior.
 - **VC 11.0**: `msvc-11.0` is VS 2012 (cl.exe 17.00.50522).
   The registry also includes `msvc-12.0-u4` for Visual Studio 2013 Update 4.
 - **Retired names**: the old `msvc6.3` / `msvc6.6` aliases are gone; the
@@ -1125,44 +1133,78 @@ Notes:
   `msvc700`, into the `7.0-win32` and `7.0-rtm-win32` dirs; the 13.10.3077
   build is `msvc-7.1`.
 
+#### Historical decomp.me compiler mirrors
+
+Vendored MSVC trees use `bin/cl.exe`, `include/`, and `lib/`, with casing
+that varies by version. Earlier `msvc-5.0` (11.00.7022) checks used Microsoft
+VC5.0 product binaries such as `BIND.EXE`.
+
+The recorded decomp.me Win32 compiler collection came from
+`github.com/decompme/compilers` (`platforms/win32/`) and OmniBlade's `msvcwin9x`
+release. The preservation release at
+`github.com/archaic-toolchains/msvc600-win9x/releases/download/2026-11-10/`
+copied a subset byte for byte: msvc6.0/6.3/6.4/6.5/6.5pp/6.6/7.0, without
+`Lib` directories. The table describes those archives:
+
+| Version | File | CL version | Notes |
+|---------|------|------------|-------|
+| msvc6.0 | `msvc6.0.tar.gz` (6.2 MB) | 12.00.x | same SP line as the local master |
+| msvc-6.0-sp3-win32 | `msvc6.3.tar.gz` (6.6 MB) | 12.00.8168 | SP3 C1 build 8447. In the [corpus probes](codegen/msvc/msvc-6.md), SP3 generated the same bytes as SP6. |
+| msvc-6.0-sp6-win32 | `msvc6.6.tar.gz` (6.6 MB) | 12.00.8804 | **SP4+ driver: distinct from `msvc-6.0`'s RTM..SP3 8168** |
+| msvc-7.0-win32 | `msvc7.0.tar.gz` (33 MB) | 13.10.3077 | The mirror contains a 7.1 build. `rebrew toolchain vendor msvc-7.0` assembles the `Vc7/` tree for 13.00.9466 from the current pin. |
+| msvc4.x/7.1/8.0 | Absent from this mirror snapshot | n/a | |
+
+These archives have flat paths. The base profile's vendored tree uses
+`recompile-toolchains/msvc/6.0-win32/source/VC98/`.
+
+- msvc-6.0-sp3-win32/6.6: `Bin/CL.EXE`, `Include/`, **no `Lib/`** (compile-only; link with
+  a full toolchain's Lib, e.g. the master's).
+- msvc-7.0-win32: `Bin/cl.exe` (lowercase!), `Include/`, `MFC/`, **no `Lib/`**.
+
+To use the base profile, install its image with `rebrew toolchain pull msvc-6.0`
+or build it with `rebrew toolchain build msvc-6.0`. Select SP3 or SP6 with
+`rebrew init --toolchain msvc-6.0-sp3` or `rebrew init --toolchain msvc-6.0-sp6`.
+`tests/test_toolchain_roundtrip.py` checks `EXACT` against each profile's own
+image and skips when that image is unavailable. For a manual round trip,
+compile a snippet, link it against a full toolchain's `Lib`, intake the
+result, and use `rebrew test` to check for `EXACT`.
+
 #### Service packs: what differs, and how to tell which one a target used
 
-The VC 6.0 images ship two compilers but three different include/library
-trees, and not all of them export `INCLUDE`/`LIB`.  The seven
-`6.0` through `6.0-sp6` images are in the table below; `6.0-sp5-pp` reuses the
-SP5 12.00.8804 compiler under `/opt/msvc6.0-sp5-pp/VC98/Bin`, while
-`6.0-win9x` ships its own 12.00.8168 build under `/opt/msvc6.0-win9x/Bin`.
-Container roots below are the directory holding the `bin` tree that each
-registry `tool_root` names (`src/rebrew/compiler/toolchain_data.py`), so the `bin`
-casing is the image's own. The table records measurements from local image
-builds.
+The seven `6.0` through `6.0-sp6` images use two CL.EXE driver versions and
+different include and library trees. `6.0-sp5-pp` reuses the SP5 12.00.8804
+driver under `/opt/msvc6.0-sp5-pp/VC98/Bin`. `6.0-win9x` ships its own 12.00.8168
+build under `/opt/msvc6.0-win9x/Bin`. The root column is each profile's
+registry `tool_root`, including the image's `Bin` or `bin` casing. The wrapper
+and `LIBCMT.LIB` columns record earlier local image measurements.
 
 | Image | CL.EXE | Container toolchain root | Wrapper exports INCLUDE/LIB | LIBCMT.LIB sha256 |
 |---|---|---|---|---|
 | `rebrew/msvc:6.0-win32` | 12.00.8168 | `/opt/msvc6.0/VC98/Bin` | yes | `1ef9c27b4f76…` |
 | `rebrew/msvc:6.0-sp1-win32` | 12.00.8168 | `/opt/msvc6.0-sp1/VC98/bin` | **no** | `1ef9c27b4f76…` |
 | `rebrew/msvc:6.0-sp2-win32` | 12.00.8168 | `/opt/msvc6.0-sp2/VC98/bin` | **no** | `1ef9c27b4f76…` |
-| `rebrew/msvc:6.0-sp3-win32` | 12.00.8168 | `/opt/msvc6.0-sp3/VC98/Bin` | **no** | (ships no `Lib`) |
+| `rebrew/msvc:6.0-sp3-win32` | 12.00.8168 | `/opt/msvc6.0-sp3/VC98/Bin` | **no** | No `Lib` in the measured image |
 | `rebrew/msvc:6.0-sp4-win32` | 12.00.8804 | `/opt/msvc6.0-sp4/VC98/bin` | **no** | `5dc8e4bc5377…` |
 | `rebrew/msvc:6.0-sp5-win32` | 12.00.8804 | `/opt/msvc6.0-sp5/VC98/Bin` | **no** | `28b9f0496237…` |
 | `rebrew/msvc:6.0-sp6-win32` | 12.00.8804 | `/opt/msvc6.0-sp6/VC98/Bin` | yes | `a541c95e5ffd…` |
 
 Two consequences:
 
-- **A missing `INCLUDE`/`LIB` export made five of the seven builds
-  uncompilable.**  Only the base and SP6 wrappers set them; every SP1/SP2/SP3/
-  SP4/SP5 compile died with `C1083`, which `rebrew match toolchains SOURCE` reported as a compile failure (`score: Infinity`,
-  `0/0`) rather than a toolchain result.  Each of those specs declares its
-  container `tool_root`, and `run_toolchain` exports `INCLUDE`/`LIB` from it
-  (`rebrew.compiler.toolchain.image_msvc_env`), the derivation the CMake bridge already
-  used.  Confirm with
-  `rebrew match toolchains <seed.c> --toolchains 6.0`: all
-  seven builds should report the same `bytes` count.
-- **The libc/math code differs while the codegen barely does.**  The 8168
-  builds share one `LIBCMT.LIB`, SP4/SP5/SP6 each carry a different one, and
-  the CRT small-block-heap family (`___sbh_*`, `___old_sbh_*`) is where they
-  disagree.  Across a real target's near-miss functions, sweeping all seven
-  builds produced byte-identical objects for every one but a single function,
+- **Include and library paths.** `run_toolchain` derives `INCLUDE` and `LIB`
+  from each profile's `tool_root` through `rebrew.compiler.toolchain.image_msvc_env`,
+  as the CMake bridge does. In the earlier builds, only the base and SP6
+  wrappers set both paths. Without the derived environment, SP1 through SP5
+  failed with `C1083` (`score: Infinity`, `0/0`).
+  `rebrew match toolchains <seed.c> --toolchains 6.0` also selects
+  `msvc-6.0-sp5-crt`, `msvc-6.0-sp5-pp`, and `msvc-6.0-win9x`. To check
+  just the seven table rows, add
+  `--exclude-toolchains msvc-6.0-sp5-crt,msvc-6.0-sp5-pp,msvc-6.0-win9x`
+  and compare their reported `bytes` counts for the same seed.
+- **CRT and code generation.** In those builds, the 8168 profiles with a
+  `LIBCMT.LIB` shared one copy. SP4, SP5, and SP6 each had a different one,
+  including differences in the CRT small-block-heap family (`___sbh_*`,
+  `___old_sbh_*`). In a sweep of a target's near-miss functions, the seven
+  builds produced byte-identical objects for all but one function,
   whose only cross-build difference was `obj 2055` versus `obj 2030` between
   `{SP3, SP4}` and the rest (neither matching the target).  Sweep the
   near-misses, but do not expect the SP level to close a layout or register
@@ -1174,71 +1216,50 @@ relocation slots zero-filled: linked-in library code is byte-identical to the
 member outside its own relocations, and the variant that covers the most
 target functions built the binary.  `docker cp
 <container>:/opt/msvc6.0-spN/VC98/Lib .` extracts a candidate from a container
-created from that profile's image. COFF archive members
-are read by `rebrew.matcher.parsers`.  A body that matches only one variant
+created from that profile's image. `rebrew.formats.archives.parse_archive`
+reads the archive and `rebrew.library.gen_flirt_pat.parse_coff_obj` parses
+member function bodies. A body that matches only one variant
 pins the pack: for the Guild's `server.dll` the sbh family matched SP4/SP5/SP6
 and not the 8168 builds, and `___old_sbh_resize_block` (169 B at `0x1001e638`)
 matched SP5 alone.
 
-Caveat: the container roots above are what the local images carry; the
-Dockerfiles in `maci0/recompile-toolchains` currently install to
-`/opt/msvc6.0-spN`.  A rebuild moves those paths, and the registry
-`tool_root` entries must be updated in the same change.
+Update the registry's `tool_root` in the same change as any Dockerfile
+install-path change.
 
 ### Provenance & checksums (official releases only)
 
-MSVC source pins preserve original Microsoft compiler binaries. Some trees
-combine official payloads or reconstruct service-pack layouts, as the table
-below records; a pinned tree is not necessarily an unmodified release archive.  The
-policy: prefer `archaic-msvc` (GitHub org) for everything it publishes; use
-archive.org / WinWorld items only for media archaic-msvc does not carry
-(16-bit 1.0/1.5/1.52, and decomp.me `msvc6.3`; the sole public SP3 tarball
-with a `Bin/`; the archaic `msvc600_sp3` repo has headers/libs only).
+The [vendored manifest](../src/rebrew/compiler/toolchains.json) records the
+current sources and full SHA-256 values. `rebrew.compiler.toolchain_data.pinned_sources`
+reads the same pins that the Dockerfiles verify. `rebrew toolchain vendor`
+refuses a hash mismatch. Use `rebrew toolchain smoke` to compare eligible
+builds with their golden object hashes, including the 16-bit `msvc-1.0` profile.
 
-| Source | Original Microsoft release | sha256 (pinned tarball) |
-|---|---|---|
-| `archaic-msvc/msvc200` | VC 2.0 compiler | `0b058f10…` |
-| `archaic-msvc/msvc410` | VC 4.1 compiler | `21486aec…` |
-| `archaic-msvc/msvc420` | VC 4.2 compiler | `651db241…` |
-| itsmattkc `MSVC400` | VC 4.0 compiler | `c076ab51…` |
-| `archaic-msvc/msvc500` | VC 5.0 compiler | `46745771…` |
-| `archaic-msvc/msvc500sp1/2/3` | VC 5.0 SP1/SP2/SP3 | `f41e9e5a…` / `55113750…` / `cdba2878…` |
-| `archaic-msvc/msvc600` | VC 6.0 compiler (8168) | `19b72020…` |
-| `archaic-toolchains/msvc600_sp1` | VC 6.0 SP1 tree (RTM + SP1 fixes; reconstruction) | `2c3d1a6d…` |
-| `archaic-toolchains/msvc600_sp2` | VC 6.0 SP2 tree (RTM + official SP2 payload) | `088cd189…` |
-| decomp.me `msvc6.3` | VC 6.0 SP3 payload w/ Bin (only source) | `84f73e71…` |
-| `archaic-toolchains/msvc600_sp4` | VC 6.0 SP4 tree w/ Bin (headers/libs + msvc6.4 Bin) | `7aeb03f6…` |
-| `archaic-msvc/msvc600_sp5` | VC 6.0 SP5 full product tree | `a95a9c17…` |
-| `archaic-msvc/msvc600_sp6` | VC 6.0 SP6 full product tree | `7c2aa3dd…` |
-| `archaic-toolchains/msvc900_sp1` | VC 9.0 SP1 tree (msvc-9.0 + 15.00.30729 from VS2008 SP1 DVD) | `33a66c77…` |
-| `archaic-msvc/msvc1100` | VC 11.0 / VS 2012 (17.00.50522) | `adba1882…` |
-| `archaic-msvc/msvc700` | VC 7.0 (2002) compiler (13.00.9466) | `5f75462f…` |
-| `archaic-msvc/msvc700_sp1` | VC 7.0 SP1 | `bc130062…` |
-| `archaic-msvc/msvc710` | VC 7.1 (.NET 2003) compiler (13.10.3077) | `618e876b…` |
-| `archaic-msvc/msvc710_sp1` | VC 7.1 SP1 | `44246ff2…` |
-| `archaic-msvc/msvc800` | VC 8.0 (2005) compiler | `ab819164…` |
-| `archaic-msvc/msvc800_sp1` | VC 8.0 SP1 | `9b53b515…` |
-| `archaic-msvc/msvc900` | VC 9.0 (2008) compiler | `9121d184…` |
-| `archaic-msvc/msvc1000` | VC 10.0 (2010) compiler | `5f0b4486…` |
-| `archaic-msvc/msvc1000_sp1` | VC 10.0 SP1 | `2e5fbb9b…` |
-| archive.org `en_vc152` | VC 1.5 (1993) 16-bit media | pinned `msvc15.tar.xz` |
-| archive.org `en_vc152_202512` | VC 1.52 (1995) 16-bit media | pinned `msvc152.tar.xz` |
-| WinWorld `visual-c/1x` (3.5\" floppy set) | VC 1.0 Professional (1992) 16-bit media | pinned `msvc10.tar.xz` |
-| **Gap preservation repos** | the toolchains archaic-msvc does not carry: VC 1.0/1.5/1.52/4.0, 6.0-SP1/SP2/SP4 with their Bin (SP1/SP2 reconstructed from the official SP payloads, SP1 documented as not preserved standalone), 9.0-SP1's 15.00.30729 compiler, plus the non-MSVC line (Borland C++ 5.5, Turbo C 2.0/3.1, Open Watcom 2.0, Delphi 1.0), are published one-per-repo at **`github.com/archaic-toolchains`**, same tree format, READMEs with provenance + checksums | n/a |
+Prefer original Microsoft compiler binaries from `archaic-msvc` where
+available. Use preservation sources for gaps. Some pinned trees combine
+official payloads or reconstruct service-pack layouts:
 
-Full sha256 values live in the vendored recompile-toolchains `toolchains.json`
-(`rebrew.compiler.toolchain_data.pinned_sources`), the same pins the
-Dockerfiles verify at build time; `rebrew toolchain vendor` refuses a
-mismatch, so a changed source fails loudly.  `rebrew toolchain smoke` then
-gates byte-reproducibility: every image-backed MSVC profile; `msvc-1.0`
-(16-bit) included; has a golden object hash.
-### 16-bit Windows NE Binaries (native parsing + disassembly + byte matching)
+| Profile or release | Provenance |
+|---|---|
+| `msvc-1.0` | WinWorld `visual-c/1x` Professional 3.5-inch floppy set, preserved in `archaic-toolchains/msvc10` |
+| `msvc-1.5` | Archive.org item `en_vc152`, preserved in `archaic-toolchains/msvc15` |
+| `msvc-1.52` | Archive.org item `en_vc152_202512`, preserved in `archaic-toolchains/msvc152` |
+| `msvc-4.0` | The earlier source was itsmattkc's `MSVC400` snapshot. The current pin uses `archaic-toolchains/msvc400`. |
+| `msvc-6.0-sp1` | RTM with SP1 fixes reconstructed from the cumulative SP2 payload |
+| `msvc-6.0-sp2` | RTM with the official SP2 payload |
+| `msvc-6.0-sp3` | The earlier compiler payload was decomp.me's `msvc6.3`. The current pin uses `archaic-toolchains/msvc600_sp3`. |
+| `msvc-6.0-sp4` | SP4 headers and libraries paired with the preserved `msvc6.4` compiler |
+| `msvc-6.0-sp5`, `msvc-6.0-sp6` | Full product trees from `archaic-msvc` |
+| `msvc-9.0-sp1` | 9.0 tree with the 15.00.30729 compiler from the VS2008 SP1 DVD. The preserved compiler targets Itanium. |
 
-`rebrew` primarily targets 32-bit PE/ELF/Mach-O with MSVC6/MinGW, but
-**16-bit Windows 3.x NE executables** (MZ stub + `NE` header; e.g. 1990s
-DOS/Windows games and Borland Delphi 1.0 apps) are now parsed natively:
+The `archaic-toolchains` preservation repositories also document the Borland,
+Turbo C, Open Watcom, and Delphi media and checksums.
 
-1. **NE parsing: DONE** (`src/rebrew/formats/ne_loader.py`): MZ `e_lfanew` → NE
+## 16-bit Windows NE Binaries (native parsing + disassembly + byte matching)
+
+Rebrew parses 16-bit Windows 3.x NE executables natively, including games
+and Delphi 1.0 applications with an MZ stub and `NE` header.
+
+1. **NE parsing** (`src/rebrew/formats/ne_loader.py`): MZ `e_lfanew` → NE
    header (segment table with sector math, resident name table = exports,
    module reference + imported names = Win16 imports).  Segments become
    `BinaryInfo` sections with synthetic flat VAs `(segment << 16 | offset)`,
@@ -1251,10 +1272,11 @@ DOS/Windows games and Borland Delphi 1.0 apps) are now parsed natively:
    code; function enumeration does not skip bytes for them).  `is_ne` reads the
    signature at `e_lfanew` (Borland puts it at 0x40; the MSVC 16-bit linker
    places it at 0x400, past a fixed stub read).
-2. **16-bit disassembly: DONE**: the `x86_16` arch preset (`CS_MODE_16`,
-   2-byte pointers) makes `asm`, `similar`, and `cu_map` disassemble
-   segmented x86-16 (far calls, segment registers).
-3. **Function enumeration: DONE**: `rebrew.formats.ne_loader.enumerate_ne_functions`
+2. **16-bit disassembly.** The `x86_16` arch preset (`CS_MODE_16`, 2-byte
+   pointers) supplies segmented x86 decoding, including far calls and
+   segment registers, to `rebrew binary asm show`,
+   `rebrew similarity function`, and `rebrew source graph --cu-map`.
+3. **Function enumeration.** `rebrew.formats.ne_loader.enumerate_ne_functions`
    runs a 16-bit linear sweep (`push bp` / `enter` prologs, `ret`/`retf`
    epilogs) that handles both conventions; Borland (skip marker+name) and
    MSVC (code from offset 0, with the segment entry forced as a function
@@ -1262,27 +1284,32 @@ DOS/Windows games and Borland Delphi 1.0 apps) are now parsed natively:
    segment may decode `SWEEP_DECODE_PER_BYTE` bytes per byte of its length, at
    most `SWEEP_DECODE_BUDGET` (1 MiB); entry-table seeds are decoded first and
    charged like guessed prologs.
-   holiday.exe (Borland) → 1783 functions; ski16.exe, the original 1991
-   16-bit SkiFree (MSVC) → 137.
-4. **Strings: DONE for Delphi**: NE targets scan data segments and recognize
+   Recorded runs found 1783 functions in `holiday.exe` (Borland) and 137
+   in `ski16.exe`, the original 1991 16-bit SkiFree (MSVC).
+4. **Strings.** NE targets scan data segments and recognize
    Pascal (length-prefixed) strings in addition to ASCII/UTF-16 runs.
-5. **Toolchain detection: DONE**: `detect_toolchain` identifies NE targets
+5. **Toolchain detection.** `detect_toolchain` identifies NE targets
    by their segment markers; Borland markers → `delphi` (high confidence),
    markerless segments with content → `msvc` (16-bit MSVC-style); falling
    back to RTL string evidence when segments are absent.
-6. **16-bit compile profile / byte matching: DONE**: the `msvc-1.52`
-   profile (Microsoft C 1.52, 16-bit, via the `rebrew/msvc:1.52-win16`
-   DOSBox image; the vendored `recompile-toolchains/msvc/1.52-win16` host
-   path backs the standalone `rebrew.compiler.msvc16` research module) compiles
-   C89 to 16-bit OMF objects, decoded by the built-in
-   `omf16` parser (objconv crashes on both the unoptimized 0xA0 and
-   /O-optimized 0xC2 dialects; reloc slots: e8/e9 rel16, absolute disp16,
-   and far-call 9a/ea via capstone).  `rebrew test`, `verify`, and
-   `rebrew match flags` (memory-model axis `/AS /AM /AC /AL`) all work
-   on 16-bit NE targets.
-   The GA sweep for msvc-1.52 covers 75 targeted combos through the image.
-   NOTE: the vendored `recompile-toolchains/msvc/4.2-win32` is the *32-bit* VC
-   4.2 compiler (i386 COFF output), NOT suitable for 16-bit matching.
+6. **16-bit compilation and byte matching.** `msvc-1.52` runs the Phar Lap
+   TNT DOS-extender compiler under DOSBox in `rebrew/msvc:1.52-win16`. The
+   `cl16` wrapper accepts a source argument and supplies `/nologo /c`. The
+   vendored `recompile-toolchains/msvc/1.52-win16` tree also supports the
+   standalone `rebrew.compiler.msvc16` driver via `rebrew.compiler.dosbox`.
+   `rebrew test`, `rebrew verify`, and `rebrew match flags` support the C89
+   objects it emits. The flag sweep covers 75 targeted combinations,
+   including memory models `/AS /AM /AC /AL`. `msvc-4.2` emits i386 COFF
+   for 32-bit matching.
+
+`rebrew.formats.omf16` decodes MSVC 1.52 unoptimized code from `0xA0` records
+with `PUBDEF` (`0x90`) publics and `/O`-optimized code from `0xC2` records
+with `0x96`/`0xCA` name lists. `parse_obj_symbol_and_relocs` extracts
+rel16 (`e8`/`e9`), absolute disp16, and far16 (`9a`/`ea`) slots. If native
+extraction fails, it can fall back to objconv-to-COFF conversion. Stock
+objconv can crash on these 16-bit objects. The fixed `tools/objconv/objconv`
+build adds 16-bit relocation methods and COMDAT-to-COFF section support
+(see its `PR-16BIT-OMF.md`). See [OMF notes](OMF_NOTES.md) for format details.
 
 The workflow for a 16-bit target is: `rebrew intake <ne.exe>` (enumerates +
 documents every function as a STUB blocker; Delphi functions are marked
@@ -1293,57 +1320,13 @@ to a `bits = 16` profile that emits a per-function object (for this MSVC
 16-bit line, `msvc-1.52`, `msvc-1.5`, or `msvc-1.0`; also `borland-2.0`,
 `borland-3.1`, `watcom-2.0-win16`).  `rebrew verify` then runs the full
 compile/compare loop.  A 32-bit profile, or `delphi-1.0` (linked NE, not an
-object), short-circuits with a notice and exits 2.  ski16.exe's 137 functions
-compile through the `msvc-1.52` image with 0 COMPILE_ERROR.
+object), short-circuits with a notice and exits 2. In the recorded SkiFree
+run, the `msvc-1.52` image compiled all 137 functions with zero `COMPILE_ERROR`
+results.
 
-**Delphi 1.0 toolchain (vendored, verified working):** for 16-bit *Delphi*
-targets (e.g. `holiday.exe`, a Delphi 1.0 VCL app),
-`recompile-toolchains/delphi/1.0-win16/source/` now ships the exact
-command-line toolchain: `DCC.EXE` (Delphi Compiler 8.0,
-Sep 1995), `DELPHI.DSL` (compiler symbol table), the `CMDLINE.PAK` tools,
-and the RTL/VCL units (`UNITS.PAK` + `LIB.PAK`).  It compiles real 16-bit
-NE 6.01 GUI executables; the working recipe and the reverse-engineered
-**Quantum archive format**
-(`recompile-toolchains/delphi/1.0-win16/source/pak_extract.py`) are documented
-in `recompile-toolchains/delphi/1.0-win16/source/README.md`.  For Delphi's whole-program pipeline and per-function comparison limits, see
-[Delphi 1.0 builds](#delphi-10-16-bit-ne-whole-program-builds).
-
-The MSVC layout the vendored trees share is `bin/cl.exe` + `include/` +
-`lib/` (case varies by version).  `msvc-4.2` is backed by the pinned
-`archaic-msvc/msvc420` tarball; `msvc-5.0` (VC 5.0, 11.00.7022) is validated
-against real Microsoft VC5.0 product binaries (e.g. `BIND.EXE`).
-
-decomp.me also maintains win32 compiler data (`github.com/decompme/compilers`,
-`platforms/win32/`); its toolchains are published by OmniBlade's `msvcwin9x` release, which we keep
-byte for byte at
-`github.com/archaic-toolchains/msvc600-win9x/releases/download/2026-11-10/` (a subset;
-msvc6.0/6.3/6.4/6.5/6.5pp/6.6/7.0 only, no Lib dir):
-
-| Version | File | CL version | Notes |
-|---------|------|------------|-------|
-| msvc6.0 | `msvc6.0.tar.gz` (6.2 MB) | 12.00.x | same SP line as the local master |
-| msvc-6.0-sp3-win32 | `msvc6.3.tar.gz` (6.6 MB) | 12.00.8168 | SP3 C1 build 8447. In the [corpus probes](codegen/msvc/msvc-6.md), SP3 generated the same bytes as SP6. |
-| msvc-6.0-sp6-win32 | `msvc6.6.tar.gz` (6.6 MB) | 12.00.8804 | **SP4+ driver: distinct from `msvc-6.0`'s RTM..SP3 8168** |
-| msvc-7.0-win32 | `msvc7.0.tar.gz` (33 MB) | 13.10.3077 | the 7.1 build, not `msvc-7.0`'s: no profile resolves it; `msvc-7.0` takes the `Vc7/` tree `rebrew toolchain vendor msvc-7.0` assembles (13.00.9466) |
-| msvc4.x/7.1/8.0 | not published | n/a | document + skip |
-
-Layout notes (differ from the local `recompile-toolchains/msvc/6.0-win32/source/VC98/...`):
-
-- msvc-6.0-sp3-win32/6.6: `Bin/CL.EXE`, `Include/`, **no `Lib/`** (compile-only; link with
-  a full toolchain's Lib, e.g. the master's).
-- msvc-7.0-win32: `Bin/cl.exe` (lowercase!), `Include/`, `MFC/`, **no `Lib/`**.
-
-Image-backed profiles use the compiler in the selected image. Install
-the image with `rebrew toolchain pull msvc-6.0`, or build it from a
-recompile-toolchains checkout with `rebrew toolchain build msvc-6.0`.
-
-`rebrew init --toolchain msvc-6.0-sp3|msvc-6.0-sp6` sets up the profiles (the
-dir names above are the decomp.me mirror names; the registry ids are
-`msvc-6.0-sp3` / `msvc-6.0-sp6`); each is proven by
-`tests/test_toolchain_roundtrip.py` against its own image (compile → compare →
-EXACT; skipped when that image is not built).  Round-trip validation: compile a snippet with the
-toolchain, link against a full toolchain's Lib, intake the result, and
-`rebrew test` the source; the profile is correct when it classifies EXACT.
+For Delphi application targets such as `holiday.exe`, see
+[Delphi 1.0 builds](#delphi-10-16-bit-ne-whole-program-builds) for the Pascal
+whole-program workflow and C comparison limits.
 
 ---
 
@@ -1374,11 +1357,9 @@ Use [FLIRT signatures](FLIRT_SIGNATURES.md) to check library attribution.
 
 ### DUMPBIN.EXE (MSVC6)
 
-Part of the MSVC6 toolchain. Run via the docker image (wine entrypoint inside the image):
+Override the MSVC6 image's `cl` entrypoint with `wine` to run DUMPBIN:
 
 ```bash
-docker run --rm -v "$PWD":/work -w /work rebrew/msvc:6.0-win32 /c t.c
-# ... or reach the image's own tools via the wine entrypoint:
 docker run --rm -v "$PWD":/work -w /work --entrypoint wine rebrew/msvc:6.0-win32 /opt/msvc6.0/VC98/Bin/DUMPBIN.EXE /EXPORTS target.dll
 docker run --rm -v "$PWD":/work -w /work --entrypoint wine rebrew/msvc:6.0-win32 /opt/msvc6.0/VC98/Bin/DUMPBIN.EXE /IMPORTS target.dll
 docker run --rm -v "$PWD":/work -w /work --entrypoint wine rebrew/msvc:6.0-win32 /opt/msvc6.0/VC98/Bin/DUMPBIN.EXE /HEADERS target.dll
@@ -1405,8 +1386,9 @@ objdump -d -M intel candidate.obj                   # Disassemble an obj
 Signature-based binary pattern matching for bulk identification:
 
 ```bash
-echo 'rule msvc6_stdcall { strings: $a = { 55 8B EC 83 EC } condition: $a }' > /tmp/test.yar
-yara /tmp/test.yar target.dll
+mkdir -p .scratch
+echo 'rule msvc6_stdcall { strings: $a = { 55 8B EC 83 EC } condition: $a }' > .scratch/test.yar
+yara .scratch/test.yar target.dll
 ```
 
 ---
@@ -1461,17 +1443,7 @@ build phases when the reference carries different stamps. This controls
 timestamps only; it does not establish data, import, relocation or header
 layout equality. Remote recompile services do not inherit this local clock.
 
-### Delphi whole-program API
-
-`rebrew build delphi` and `rebrew.compiler.delphi16.compile_ne` require
-`rebrew/delphi:1.0-win16`. Source bytes and safe 8.3 basenames are retained;
-long program basenames use SRC.DPR. Current sibling PAS/DCU/DFM/RES/INC files
-are staged with collision checks. Each invocation owns a fresh directory.
-`-B` rebuilds source units and an optional map adds `-GS` to the same invocation.
-An explicit units directory replaces the image's library tree; custom DCC.CFG
-and switches are preserved.
-
-### Rebrew executable selection in generated CMake toolchains
+## Rebrew executable selection in generated CMake toolchains
 
 `rebrew build cmake-toolchain` resolves Rebrew again on each configure, discarding
 an old `_REBREW_EXECUTABLE` cache entry. Set the `REBREW_EXECUTABLE` environment

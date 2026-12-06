@@ -3,6 +3,8 @@
 Manual inspection and linkage outside the main reversing loop. Use
 `rebrew <cmd> --help` for options and `--json` for structured output.
 
+## Binary and Source Inspection
+
 | Command | Purpose |
 |---------|---------|
 | `rebrew binary function` | Per-function recon dossier: callers, callees, strings, imports. |
@@ -10,23 +12,54 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew diagnose stack` | Compare the compiled function's stack frame against the target binary. |
 | `rebrew binary pdb show` | Extract compiler version, flags, and function names from a sibling PDB. |
 | `rebrew types recover` | Recover struct definitions from decompiler output (offset evidence to typedefs). |
-| `rebrew source document-unmatched` | Document unmatched functions as STUB skeletons plus blockers. Writes one `.c` + BLOCKER per unmatched function: preview with `--dry-run` and check that the file count fits the authorized scope. `--backfill-blockers` adds a BLOCKER to existing STUBs. |
 | `rebrew similarity binary` | Whole-binary structural similarity against another binary (versions, DLL+EXE). |
-| `rebrew source import-related` | Import matched functions from another target (same code, different VAs). `--shared` records the destination `MODULE.0xVA` row on the shared file in `src/shared` (one file, one row per target) instead of copying; prefer it when targets share one codebase. |
+| `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
+| `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr; default kuna). |
+| `rebrew diagnose drift` | Localize where compiled bytes drift from reference, from branch targets. |
+| `rebrew binary switches` | Decode jump-table dispatches (case → handler VA). Try `--angr` when the native scan misses a table. |
+| `rebrew binary xrefs` | Show cross-references (callers/callees) to/from a target address. |
+| `rebrew binary imports list` | List import-table symbols (PE IAT/ELF/NE) and detect import stubs. |
+| `rebrew binary strings` | Extract strings from binary with cross-references (`--xref`, `--section`). |
+| `rebrew binary resource compare/extract` | Byte-compare two PE `.rsrc` sections (`compare` exits 1 on drift) or dump the raw bytes. |
+
+## Build and Linkage
+
+| Command | Purpose |
+|---------|---------|
 | `rebrew build check-exports` | Verify the recompiled binary's export table matches the original target. |
 | `rebrew build order-sources` | Order source files by their first function's original VA (position-aligned `.text`). |
 | `rebrew build calibrate-bss` | Calibrate a BSS tail pad so the raw link's `.data` VirtualSize matches the reference. |
 | `rebrew library inspect` | List a `.lib`'s members: sections (size, alignment, COMDAT), defined, COMMON and undefined symbols, short imports; `--refs`/`--defines SYMBOL` find who pulls or supplies a symbol when reproducing link order. |
-| `rebrew build symbol-stubs` | Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019). |
-| `rebrew build link-stubs` | Generate a `link_stubs.c`-style BSS placeholder TU from the data metadata. |
-| `rebrew source inline-strings` | Inline string-literal globals from the reference binary: `s_<hint>_<0xADDR>` placeholders and `g_<hex>` externs bound to `storage_kind = "literal"` data rows; `--named` inlines a file's own `char s_x[] = "..."` pool. |
+| `rebrew build symbol-stubs` | Generate a stub TU for unresolved linker symbols (LNK2001/LNK2019). Default output is `src/symbol_stubs.c`. |
+| `rebrew build link-stubs` | Generate a BSS placeholder TU from data metadata. Default output is `src/link_stubs.c`. |
 | `rebrew build sweep-link-flags` | Sweep LINK options to reproduce the reference PE header (find stamp-only fields). |
-| `rebrew build cmake-toolchain` | Write a CMake toolchain file that drives a docker toolchain via `rebrew build driver`. |
+| `rebrew build cmake-toolchain` | Write a CMake toolchain file that calls `rebrew build driver` with the configured backend. |
 | `rebrew build warm-sessions` | Run a build command (`rebrew build warm-sessions -- cmake --build build`) so its unshare `build driver` runs reuse warm Wine sessions instead of booting one each; objects stay byte-identical. |
 | `rebrew build cmake-flags` | Write per-file CFLAGS from `rebrew-functions.toml` as a CMake include. |
 | `rebrew build cmake-sources` | Write the target's metadata-selected source list as a CMake include. |
-| `rebrew source register` | Register optional ADDRESS anchors above C declarations in canonical stores (functions format 3; data format 2); `--dry-run` previews. Sources and headers are scanned. |
 | `rebrew build check` | Verify `build/` still matches what CMake generated (catches a hand-edited `build.make`). |
+| `rebrew build residue` | Compare input and postlink image bytes with the reference. |
+
+## Source, Libraries, and Matching
+
+| Command | Purpose |
+|---------|---------|
+| `rebrew source document-unmatched` | Document unmatched functions as STUB skeletons plus blockers. Writes one `.c` + BLOCKER per unmatched function: preview with `--dry-run` and check that the file count fits the authorized scope. `--backfill-blockers` adds a BLOCKER to existing STUBs. |
+| `rebrew source import-related` | Import matched functions from another target (same code, different VAs). `--shared` records the destination `MODULE.0xVA` row on the shared file in `src/shared` (one file, one row per target) instead of copying; prefer it when targets share one codebase. |
+| `rebrew source inline-strings` | Inline string-literal globals from the reference binary: `s_<hint>_<0xADDR>` placeholders and `g_<hex>` externs bound to `storage_kind = "literal"` data rows; `--named` inlines a file's own `char s_x[] = "..."` pool. |
+| `rebrew source register` | Register optional ADDRESS anchors above C declarations in canonical stores (functions format 3; data format 2); `--dry-run` previews. Sources and headers are scanned. |
+| `rebrew recommend` | Deterministic advice lanes (TU layout, hygiene, next action); `--apply` fixes safe lanes. |
+| `rebrew source fix` | Make raw decompiler output compilable (DecBench-style fixup). |
+| `rebrew match solutions` | Query the GA solutions database (`.rebrew/ga_runs.jsonl` wins + run history). |
+| `rebrew library identify` | Batch identify library functions (FLIRT + imports + CRT) into `library_<module>.h`. |
+| `rebrew binary imports mark` | Record detected import stubs as library identifications. Preview with `--dry-run`; `--rebind-retired` replaces a retired source claim with its LIBRARY identity. |
+| `rebrew source clear-cflags` | Clear a saved function flag override; preview with `--dry-run --json`, inspect effective flags with `diagnose config`. |
+| `rebrew source import-splat` | Seed a project from a splat YAML config (names, layout, and dedicated metadata); dry run unless `--apply`. |
+
+## BinSync and Cache
+
+| Command | Purpose |
+|---------|---------|
 | `rebrew binsync init` | Create the BinSync state repository. |
 | `rebrew binsync diff` | Report field divergence and provenance freshness. |
 | `rebrew binsync overlay` | Import a related target's field evidence. Preview with `--dry-run`. |
@@ -34,23 +67,7 @@ Manual inspection and linkage outside the main reversing loop. Use
 | `rebrew binsync pull` | Pull Git state and reconcile its fields. Preview with `--dry-run`. |
 | `rebrew binsync export` | Export local state; Git actions are opt-in. |
 | `rebrew binsync import` | Reconcile local state without pulling Git. |
-| `rebrew recommend` | Deterministic advice lanes (TU layout, hygiene, next action); `--apply` fixes safe lanes. |
-| `rebrew binary analyze` | One-shot intelligence dossier for a target binary (layout, strings, imports, coverage, FLIRT). |
-| `rebrew decompile` | Decompile a function VA (`--decompiler`: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr; default kuna). |
-| `rebrew source fix` | Make raw decompiler output compilable (DecBench-style fixup). |
-| `rebrew diagnose drift` | Localize where compiled bytes drift from reference, from branch targets. |
-| `rebrew binary switches` | Decode jump-table dispatches (case → handler VA). Try `--angr` when the native scan misses a table. |
-| `rebrew match solutions` | Query the GA solutions database (`.rebrew/ga_runs.jsonl` wins + run history). |
-| `rebrew build residue` | Compare input and postlink image bytes with the reference. |
-| `rebrew binary xrefs` | Show cross-references (callers/callees) to/from a target address. |
-| `rebrew cache` | Manage the compile result cache (`rebrew cache stats` to inspect; `rebrew cache clear` refuses a non-terminal stdin, `--force` skips the prompt, and a piped answer does not approve). |
-| `rebrew binary imports list` | List import-table symbols (PE IAT/ELF/NE) and detect import stubs. |
-| `rebrew binary imports mark` | Record detected import stubs as library identifications. Preview with `--dry-run`; `--rebind-retired` replaces a retired source claim with its LIBRARY identity. |
-| `rebrew binary strings` | Extract strings from binary with cross-references (`--xref`, `--section`). |
-| `rebrew library identify` | Batch identify library functions (FLIRT + imports + CRT) into `library_<module>.h`. |
-| `rebrew source clear-cflags` | Clear a saved function flag override; preview with `--dry-run --json`, inspect effective flags with `diagnose config`. |
-| `rebrew source import-splat` | Seed a project from a splat YAML config (names, layout, and dedicated metadata); dry run unless `--apply`. |
-| `rebrew binary resource compare/extract` | Byte-compare two PE `.rsrc` sections (`compare` exits 1 on drift) or dump the raw bytes. |
+| `rebrew cache` | Manage the compile cache. Inspect with `rebrew cache stats`. See [apply confirmation](../SKILL.md#apply-confirmation) before `rebrew cache clear`. |
 
 ## Compile a library function from project sources
 
@@ -99,5 +116,3 @@ and SHA-256 document provenance; the command verifies the unpacked file pins.
 - `coverage serve --print-url --json` probes the dashboard URL without starting
   a server. JSON without `--print-url` is an error.
 - `cfg raw --format toml` and `--json` are mutually exclusive.
-- `build symbol-stubs` defaults to `src/symbol_stubs.c`; `build link-stubs`
-  defaults to `src/link_stubs.c`.

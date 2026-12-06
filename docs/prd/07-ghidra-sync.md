@@ -4,10 +4,9 @@
 - **Date**: 2026-05 (updated 2026-09)
 - **Owner**: rebrew team
 
-> Field sync uses `rebrew sync push` / `rebrew sync pull --state-dir PATH`
-> (names, comments, prototypes, structs, globals; conflicts via
-> `--accept-binsync` / `--accept-local`). Structural operations use
-> `rebrew sync create-functions`, `bookmarks`, and `pull-data`.
+> Field sync uses a BinSync state directory through `rebrew sync push` and
+> `rebrew sync pull`. Structural operations in Ghidra use ReVa MCP or,
+> where supported, the `ghidra-cli` bridge.
 
 **Feature:** Bidirectional Ghidra ↔ Rebrew Sync (BinSync state dir + ReVa MCP structural ops)
 **Value:** Keep Rebrew's local C source the source of truth for
@@ -26,10 +25,6 @@ a text editor. Without sync:
   `rebrew todo`.
 - Pushing rebrew's annotations back to Ghidra (so the analyst can browse
   with proper names) requires manual data entry.
-
-PRD 07 covers the `rebrew sync` group: a BinSync state directory exchanges
-names, labels, structs, prototypes, and comments; ReVa MCP (or the
-`ghidra-cli` bridge) performs structural operations in Ghidra.
 
 ## Users
 
@@ -97,6 +92,10 @@ names, labels, structs, prototypes, and comments; ReVa MCP (or the
   skipped); when `sync pull --create-functions` is used, creates the imported VAs in Ghidra.
 - `sync bookmarks`: sets status bookmarks in Ghidra via ReVa MCP.
 - `sync pull-data`: pulls data labels from Ghidra and generates `rebrew_globals.h`.
+- `--endpoint URL` overrides the ReVa MCP default
+  (`http://localhost:8080/mcp/message`) on `sync create-functions`,
+  `sync bookmarks`, and `sync pull-data`. `sync pull` also accepts it
+  for the `--create-functions` chain.
 - Transport fallback: ReVa MCP HTTP is the default transport; when
   `ghidra_backend = "cli"` is configured in `rebrew-project.toml`, the
   `ghidra-cli` binary backend applies the same push-direction structural
@@ -108,8 +107,6 @@ names, labels, structs, prototypes, and comments; ReVa MCP (or the
 
 ### Runtime and common options
 
-- `--endpoint URL`: overrides the default ReVa MCP endpoint
-  (`http://localhost:8080/mcp/message`).
 - `--dry-run`: previews any push, pull, or structural operations without
   modifying files or Ghidra.
 - `--json`: outputs machine-readable JSON results.
@@ -166,8 +163,9 @@ See the current command reference for [`rebrew sync`](../CLI.md#rebrew-sync),
 
 ## Success Metrics
 
-- `rebrew sync push --state-dir D --dry-run` followed by `rebrew sync push --state-dir D`
-  produces zero net diff on a second push (idempotent).
+- Two applied `rebrew sync push --state-dir D` runs with unchanged inputs
+  produce zero net diff on the second push. `--dry-run` previews the
+  outgoing fields without writing them.
 - Generic names from Ghidra never overwrite meaningful local names.
 - Pulled names from the BinSync state always update every cross-reference in
   reversed source (no orphan references after `rebrew sync pull --state-dir D --accept-binsync`).
@@ -177,14 +175,6 @@ See the current command reference for [`rebrew sync`](../CLI.md#rebrew-sync),
 
 ## Open Questions / Known Limitations
 
-- Field sync (`sync push` / `sync pull --state-dir PATH`) uses the BinSync state directory
-  and works offline without Ghidra running. Structural operations
-  (`sync create-functions`, `sync bookmarks`, `sync pull-data`) require a live ReVa MCP
-  connection. `sync create-functions` and `sync bookmarks` additionally run on the
-  `ghidra-cli` bridge backend when `ghidra_backend = "cli"` is configured;
-  `sync pull-data` is ReVa MCP-only.
-- The MCP endpoint default is `http://localhost:8080/mcp/message` everywhere
-  (code, skills, examples). Override with `--endpoint`.
 - `rebrew sync bookmarks` writes status bookmarks to Ghidra. Rebrew has no
   command for importing bookmarks.
 - Conflict reporting in `sync pull` uses the same JSON schema for "Ghidra/BinSync

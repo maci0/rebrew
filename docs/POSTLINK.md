@@ -10,13 +10,14 @@ rebrew build postlink build/raw.dll --layout layout/server --output build/normal
 ```
 
 Postlink writes in place unless given `--output`. It refuses changed writes
-to a configured `raw_link`. Use `--fix` to select fixers, `--dry-run` to preview
-them, and `--json` for per-fixer reports. Fixers are idempotent and run in the
-order below.
+to a configured `raw_link`. Use `--fix` to select fixers and `--json` for
+per-fixer reports. `--dry-run` previews even when the destination is protected.
+Fixers are idempotent and run in the order below.
 
 Postlink checks section extents, import addresses, reference header size, and
 reference relocation bytes before writing. A failed check leaves the output
-untouched. A layout package limits `.reloc` zero fill to 512 MiB.
+untouched. With a layout package, the `.reloc` raw offset plus its padded
+size must fit within the 512 MiB binary size limit (`MAX_BINARY_SIZE`).
 
 ## Reference layout package
 
@@ -62,8 +63,11 @@ MSVC6 can place data COMDATs in a different order from the reference. The fixer:
    Check callee identity independently before relying on the rewritten target.
 3. Trims excess `.text`, including trailing import thunks and link stubs,
    and adjusts its virtual size.
-4. Grows the built `.data` section and copies the reference bytes into it, then replaces `.reloc` at its existing
-   raw offset. The output can extend beyond the reference's last section.
+4. Sets the built `.data` raw and virtual sizes to the reference sizes, copies
+   the reference `.data` bytes, and replaces `.reloc`. It normally uses the
+   built `.reloc` offset. When the layout allows, it can move `.reloc` back
+   to the reference offset. The output can extend beyond the reference's
+   last section.
 
 ### 3. `pe-metadata`: toolchain-stamped headers
 

@@ -353,7 +353,7 @@ def rename_source_provenance(
 def move_source_provenance(
     directory: Path, moves: Sequence[tuple[Path, Path]], *, dry_run: bool = False
 ) -> None:
-    """Follow complete file moves in one locked write; see :func:`_move_source_provenance`."""
+    """Move matching definition evidence and support-file purposes in one locked write."""
     _move_source_provenance(directory, moves, dry_run=dry_run)
 
 

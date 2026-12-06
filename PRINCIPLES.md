@@ -3,7 +3,7 @@
 ## 1. Idempotency First
 
 Safely repeat commands on unchanged inputs. Preserve content and timestamps on
-identical writes and evidence on retries.
+identical writes, and preserve evidence on retries.
 
 ## 2. Config-Driven Execution
 
@@ -19,7 +19,7 @@ Expose focused operations through `rebrew <command>`. CMake and objdiff use
 
 Record measured improvements and regressions. Respect SKIP and preserve earned
 verdicts on tooling failure. PROVEN is semantic evidence, replaced by the next
-byte verdict. Placeholder-size results must not erase an existing STUB.
+byte verdict. By default, `SIZE_MISMATCH` and `MISSING_SIZE` preserve a stored `STUB`.
 
 ## 5. Byte-Identical Ground Truth
 
@@ -35,7 +35,7 @@ adopting a source, declaration or compiler change.
 ## 7. Reuse Verified Evidence
 
 Start with tractable work backed by evidence. Record verified names, types, calls
-and library identities in the canonical catalog.
+and library identities in the owning source or managed metadata.
 
 ## 8. Bi-Directional Synchronization
 
@@ -70,9 +70,7 @@ block top; verify emitted code after changing control flow or declarations.
 
 ## 14. Continuous Linting and Validation
 
-Lint source/store edits and compare changed compile inputs. ADDRESS anchors bind
-the next declaration; identity and state belong in managed metadata, separate
-from source comments.
+Lint source and store edits and compare changed compile inputs.
 
 ## 15. Full-Binary Scope (Beyond `.text`)
 
@@ -87,11 +85,15 @@ actual comparison results, never the search budget or a proposed source shape.
 
 ## 17. Source / Metadata Separation
 
-Locked writers own the function, data, type, and library stores. Registration preserves
-existing evidence; edit stamps, external origins, verification and caches remain
+ADDRESS anchors bind the next declaration. Identity and state belong in managed
+metadata, separate from source comments. Locked writers own the function, data,
+type, and library stores. Registration preserves existing evidence.
+Edit stamps, external origins, verification and caches remain
 separate. Never hand-edit managed stores or put STATUS in C.
 
-## Atomicity
+<a id="atomicity"></a>
+
+## 18. Atomicity
 
 Source rewrites use atomic replacement. Local TOML and SQLite stores use
 locked writes and return to mode `0444`. PostgreSQL uses database permissions.

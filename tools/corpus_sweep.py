@@ -5,9 +5,10 @@ read-only ``--json`` commands a human gap-hunt would, failing loudly on any
 non-clean result.  Each failing project is a queue item: fix the toolchain
 bug, add a regression test, re-run the sweep until it is green.
 
-Commands per project (all read-only, no wine needed for these):
+Commands per project. Doctor can launch a compiler smoke test through Wine
+when a host toolchain uses it.
 
-    rebrew doctor --json               # toolchain/config health (exit 0 = clean)
+    rebrew doctor --json               # toolchain/config health (exit 0 allows warnings)
     rebrew binary analyze --json       # dossier (must be pure JSON, exit 0)
     rebrew library identify --dry-run --json
     rebrew status --json

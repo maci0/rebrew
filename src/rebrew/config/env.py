@@ -40,20 +40,11 @@ from rebrew.errors import (
 
 
 def validate_http_url(value: str, field_name: str) -> str:
-    """Strip surrounding whitespace and validate an HTTP(S) URL with a host.
+    """Strip and validate an HTTP(S) URL, or return ``""`` for blank input.
 
-    Embedded whitespace and control characters are rejected.
-
-    Empty / whitespace-only input is treated as unset (returns ``""``) so
-    optional URL knobs stay optional.  A non-empty garbage value must not
-    reach compile/HTTP and fail later as a cryptic connection error.
-    Credentials in the authority (``http://user:pass@host/``) are refused:
-    they sit in config/logs/process listings, and the sibling validators
-    (telemetry's OTLP endpoint, the authenticated recompile base URL)
-    already refuse them — the shared gate must not be the one place they
-    pass.  ``parsed.port`` raises ``ValueError`` for a non-numeric or
-    out-of-range port on access, which the ``except`` below turns into
-    the same ``ConfigError``.
+    Require a host and reject embedded whitespace, control characters,
+    credentials (``http://user:pass@host/``), and invalid ports. Invalid URLs
+    raise ``ConfigError``.
     """
     text = value.strip()
     if not text:
@@ -80,13 +71,11 @@ _UNPINNED_MODELS = frozenset({"latest", "auto", "default"})
 
 
 def is_key_safe_endpoint(endpoint: str) -> bool:
-    """True when a bearer key may be sent to *endpoint*: https, or http to loopback.
+    """Check bearer-key transport for an already validated HTTP(S) endpoint.
 
-    A malformed authority (``http://[::1``) makes ``urlparse`` raise, which
-    ``validate_http_url`` converts to a ``ConfigError``. Callers that only
-    want the answer get ``False``: an unparseable endpoint is never key-safe,
-    nor is one carrying credentials in its authority (``validate_http_url``
-    refuses those, so the gate must agree rather than call them safe).
+    Allow HTTPS and HTTP to ``localhost`` or a loopback IP. Reject credentials
+    and authorities that fail to parse, such as ``http://[::1``. Validate URL
+    syntax separately with :func:`validate_http_url`.
     """
     try:
         parsed = urlparse(endpoint)
@@ -142,15 +131,11 @@ ENV_FALSE = frozenset({"0", "false", "no", "off"})
 
 
 def parse_bool(label: str, raw: Any, *, default: bool) -> bool:
-    """Parse a boolean from a config value, strictly, or raise ``ConfigError``.
+    """Parse a boolean value or raise ``ConfigError``.
 
-    Single source for the boolean vocabulary of the whole tool.  An env knob
-    and a ``rebrew-functions.toml`` field that each spelled truthiness their
-    own way give one spelling two meanings: ``skip = "off"`` read as *skip*
-    while ``REBREW_WINE_HEADLESS=off`` read as *off*.  A reader that treats an
-    unrecognized spelling as true is the worse half, because one typo then
-    turns a gate on, so unknown is an error rather than a default.  Empty or
-    unset keeps *default*.
+    Accept ``1/true/yes/on`` or ``0/false/no/off`` after trimming and ignoring
+    case. Empty or unset input keeps *default*. For example, ``skip = "off"``
+    and ``REBREW_WINE_HEADLESS=off`` both resolve to false.
     """
     value = str(raw).strip().lower()
     if not value:
@@ -163,13 +148,10 @@ def parse_bool(label: str, raw: Any, *, default: bool) -> bool:
 
 
 def parse_env_bool(name: str, raw: str, *, default: bool) -> bool:
-    """Parse a boolean environment variable strictly, or raise ``ConfigError``.
+    """Parse an environment boolean using :func:`parse_bool`.
 
-    Every ``REBREW_*`` boolean knob routes here, so a typo
-    (``REBREW_X=flase``) or a negated spelling (``REBREW_X=false``) can never be
-    read as "on": an opt-in gate that treats anything non-empty as true turns
-    one mistyped value into a wrong security decision.  Empty or unset keeps
-    *default*.
+    For example, ``REBREW_X=false`` disables the option and ``REBREW_X=flase``
+    raises ``ConfigError``.
     """
     return parse_bool(name, raw, default=default)
 
@@ -206,13 +188,12 @@ def parse_env_log_level(raw: str, *, default: int) -> int:
 
 
 def expand_env_path(raw: str) -> Path | None:
-    """Normalize a directory-valued env knob's text, or ``None`` when unset.
+    """Trim and expand a directory-valued environment setting.
 
-    The one ``~``-expansion rule, shared by :func:`env_dir_path` and the
-    ``KUNA_SPECS`` check in :mod:`rebrew.decompiler`.  A shell does not expand
-    ``~`` inside a quoted assignment (``KUNA_SPECS='~/kuna/specs'``) nor inside
-    the ``.env`` file a direnv points at, which is where these values are
-    usually written: the literal string then names no directory.
+    Return ``None`` for empty or unset input. Expand ``~`` in literal values
+    such as ``KUNA_SPECS='~/kuna/specs'`` and ``REBREW_SKILLS_DIR='~/skills'``.
+    Shared by :func:`env_dir_path` and the ``KUNA_SPECS`` check in
+    :mod:`rebrew.decompiler`.
     """
     value = raw.strip()
     if not value:
@@ -221,20 +202,10 @@ def expand_env_path(raw: str) -> Path | None:
 
 
 def env_dir_path(name: str, raw: str) -> Path | None:
-    """Resolve a directory-valued env knob to a validated path, or ``None``.
+    """Return the expanded directory path, or ``None`` for empty or unset input.
 
-    Single source for every ``REBREW_*`` path knob the point of use probes
-    with ``is_dir()``.  A mistyped path otherwise degrades quietly: the
-    consuming command runs with that knob silently out of play.
-
-    A leading ``~`` is expanded before the check, and the *expanded* path is
-    what the caller gets back.  A shell does not expand ``~`` inside a quoted
-    assignment (``REBREW_SKILLS_DIR='~/skills'``) nor inside the ``.env`` file
-    a direnv points at, which is where these knobs are usually written, so the
-    literal string reached :func:`check_env_dir` unexpanded, failed ``is_dir()``,
-    and reported a valid directory as "not a directory".  Resolving and
-    validating together is what keeps that from reappearing: every caller
-    holds the expanded path, so none of them can disagree with the check.
+    Use :func:`expand_env_path` before checking that the path names a directory.
+    An invalid path raises ``ConfigError`` with the path that was checked.
     """
     path = expand_env_path(raw)
     if path is None:
@@ -311,11 +282,11 @@ def check_env_recompile_api_key(raw: str) -> None:
 
 
 def check_env_llm_api_key(raw: str) -> None:
-    """Raise when ``REBREW_LLM_API_KEY`` carries a control or bidi character.
+    """Validate the trimmed ``REBREW_LLM_API_KEY`` for control and bidi-format characters.
 
-    Mirrors ``rebrew.matching.llm_seed._reject_control_chars_in_key`` so
-    ``rebrew cfg effective`` reports a CRLF-terminated key at config time
-    instead of at seed time.  Unset/empty stays valid (clears TOML key).
+    ``rebrew cfg effective`` reports any such character remaining after
+    whitespace is stripped, including an embedded CR or LF. A blank value
+    is valid. An explicitly empty override clears the TOML key.
     """
     stripped = raw.strip()
     if not stripped:
@@ -327,7 +298,11 @@ def check_env_llm_api_key(raw: str) -> None:
 
 
 def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
-    """Raise when the ops/job bearer token is short or carries control chars."""
+    """Validate the trimmed ops/job bearer token.
+
+    A nonempty token must contain at least 32 UTF-8 bytes and contain no
+    control or bidi-format characters.
+    """
     stripped = raw.strip()
     if stripped and len(stripped.encode("utf-8")) < 32:
         raise ConfigError(f"{name} must contain at least 32 bytes")
@@ -339,9 +314,7 @@ def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
 
 
 def check_env_job_token(raw: str) -> None:
-    """Mirror :func:`check_env_ops_token` for the Go jobs owner, which
-    reads ``REBREW_JOB_TOKEN`` (not the ops token) and also requires at
-    least 32 bytes before it binds."""
+    """Validate ``REBREW_JOB_TOKEN`` with the rules in :func:`check_env_ops_token`."""
     check_env_ops_token(raw, name="REBREW_JOB_TOKEN")
 
 
@@ -424,13 +397,11 @@ def check_env_managed_recompile_url(raw: str) -> None:
 
 
 def check_env_managed_compilers(raw: str) -> None:
-    """Raise when ``REBREW_MANAGED_COMPILERS`` lists no compiler.
+    """Reject empty entries in a nonblank ``REBREW_MANAGED_COMPILERS`` list.
 
-    The Go owner requires this knob (comma-separated, non-empty entries)
-    with ``REBREW_MANAGED_RECOMPILE_URL`` and fails fast on an empty list;
-    without this check an empty or all-blank value is invisible to
-    ``rebrew cfg effective`` until the owner dies.  Unset stays valid:
-    the list is required only with ``REBREW_MANAGED_RECOMPILE_URL``.
+    The list is comma-separated. A trailing comma or a whitespace-only entry
+    raises ``ConfigError``. This check accepts blank input. The managed compile
+    owner requires the list when ``REBREW_MANAGED_RECOMPILE_URL`` is set.
     """
     value = raw.strip()
     if not value:
@@ -440,13 +411,10 @@ def check_env_managed_compilers(raw: str) -> None:
 
 
 def check_env_absolute_executable(raw: str, *, name: str) -> None:
-    """Raise when a binary-valued knob is not an absolute path.
+    """Require an absolute executable path after expanding ``~``.
 
-    The Go owner (``job.go`` ``Open`` / ``docker_provider.go``
-    ``check``) requires an absolute executable path and, for the Docker
-    provider, a ``sha256:``-pinned image; a relative spelling would
-    otherwise surface as a spawn failure inside a job.  Unset stays
-    valid.
+    Blank input is valid. The Go owner's executable settings are checked here
+    so ``rebrew cfg effective`` can flag a relative path before a job spawns.
     """
     value = raw.strip()
     if not value:
@@ -663,12 +631,11 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
 
 
 def env_knob_errors(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """Map each set-but-unparseable lazily-read env knob to its error message.
+    """Map each invalid configured environment setting to its error message.
 
-    Reports; it never raises, so the caller can print the resolved
-    configuration *and* the bad knobs in one pass.  The messages come from the
-    same parsers the consuming code runs, so what this says a value is
-    unacceptable is what a compile would say.
+    Use the same parsers as the consumers. Collect their ``ValueError``
+    messages so callers can report all invalid settings alongside the
+    resolved configuration.
     """
     env = os.environ if environ is None else environ
     errors: dict[str, str] = {}
@@ -766,17 +733,11 @@ def llm_max_tokens(raw: str) -> int:
 
 
 def llm_timeout(raw: str) -> int:
-    """Parse the ``REBREW_LLM_TIMEOUT`` per-request HTTP budget, in seconds.
+    """Parse the ``REBREW_LLM_TIMEOUT`` per-request HTTP timeout in seconds.
 
-    Empty / unset keeps :data:`DEFAULT_LLM_TIMEOUT`.  A hosted chat API
-    answers a capped completion in seconds, a local model on CPU takes
-    minutes for the same payload, and the ceiling is what decides whether a
-    billed request returns seeds or times out empty, so it is the one
-    timeout a caller must be able to move.  A non-integer or out-of-range
-    value raises ``ConfigError`` rather than silently falling back to a
-    default that may be too short for the configured endpoint; values above
-    :data:`MAX_LLM_TIMEOUT` clamp with a warning.  Single source for
-    ``load_config`` (fail fast at startup) and ``rebrew.matching.llm_seed``.
+    Empty or unset input uses :data:`DEFAULT_LLM_TIMEOUT`. A non-integer value
+    or one below :data:`MIN_LLM_TIMEOUT` raises ``ConfigError``. Values above
+    :data:`MAX_LLM_TIMEOUT` clamp with a warning.
     """
     value = raw.strip()
     if not value:

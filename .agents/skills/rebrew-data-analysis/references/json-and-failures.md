@@ -5,12 +5,14 @@ with `jq` or Python; do not parse the terminal output.
 
 ## Inventory (`--json` / `--conflicts` / `--summary`)
 
-All three emit this inventory. `--conflicts` filters `globals` to conflicting names
-and recounts `summary`. `--summary` replaces `summary` with
+Use `--json` for this inventory. With it, `--conflicts` filters `globals` to
+conflicting names and recounts `summary`. `--summary` replaces `summary` with
 `{"sections": [{"name", "globals", "annotated", "annotated_bytes", "declared_bytes",
 "section_size", "coverage_pct"}], "conflicts"}` (`annotated_bytes` is the union
-of the annotated spans clipped to the section, the same number `coverage_pct`
-is taken from; `declared_bytes` is the raw sum of the declared type sizes):
+of estimated annotated spans, clipped when the section bounds are known.
+`coverage_pct` uses that union. `declared_bytes` sums the annotated type size
+estimates and uses four bytes for an absent type). Without `--json`, both flags
+select terminal views.
 
 ```json
 {"globals": {"g_name": {"name": "g_name", "type": "int *", "va": "0x10025000",
@@ -52,7 +54,8 @@ Do not add inline metadata state.
 `{"bss_va", "bss_size", "known_entries": [{"name", "va", "size_hint", "source_file"}],
  "gaps": [{"offset", "size", "between": [before, after]}], "coverage_bytes", "coverage_pct",
  "summary": {"total_globals", "gaps", "total_gap_bytes"}}`. `bss_va`, entry `va` and gap
-`offset` are `0x`-prefixed hex strings; `coverage_pct` is a string such as `"12.5%"`.
+`offset` are absolute VAs in `0x`-prefixed hex. `coverage_pct` is a string such
+as `"12.5%"`.
 
 A gap is uncovered inventory, not proof of missing storage. Check complete extents,
 alignment, interior views, and linked library storage before using `data fix-bss`.
@@ -82,5 +85,5 @@ writes them into canonical verification evidence. Incomplete reference bytes rem
 | `target binary not found` / `could not be parsed (needed for data dispatch)` | Binary missing or unparseable | Fix `binary` under `[targets.<name>]` in `rebrew-project.toml`; only `data dispatch` hard-requires the binary (plain scans degrade gracefully) |
 | `already exists. Use --force to overwrite.` | `data header` clobber guard | Pass `--force`, or `--output` to a new path |
 | `No annotated BSS globals — nothing to verify` | No data row or `extern` with a `.bss` VA | Record the row, then re-run `data bss` |
-| Gap size looks wrong | `size_hint` is estimated from the C type (int=4, char=1, …) | Verify the declared types of the globals on either side of the gap |
+| Gap size looks wrong | `size_hint` uses stored `size`, then a C type estimate (`int` = 4, `char` = 1), or four bytes if the type is absent | Check stored size and declared types on either side of the gap |
 | Small gaps not reported | The scan omits gaps below its 4-byte reporting threshold | Inspect smaller spans separately when needed; their omission does not establish alignment padding |

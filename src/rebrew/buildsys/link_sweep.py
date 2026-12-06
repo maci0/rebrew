@@ -12,10 +12,10 @@ candidate option set, diff the resulting header fields against the reference,
 and report which fields each candidate fixes and which resist every candidate
 (stamp-only → belongs in the final metadata fix).
 
-The link command is taken from ``build/CMakeFiles/*/link.txt`` when present
-(``/out:`` is redirected to a scratch file and the candidate options are
-appended before the library list), or from ``--link-cmd`` (a template with
-``{options}`` and ``{out}`` placeholders).
+Use the first sorted ``build/CMakeFiles/*/link.txt`` when no ``--link-cmd``
+template is supplied. Redirect ``/out:`` and any ``/pdb:`` to scratch
+outputs, and append the candidate options to the command. A ``--link-cmd``
+template supplies ``{options}`` and ``{out}`` itself.
 
 Usage::
 
@@ -115,7 +115,7 @@ def _discover_link_cmd() -> tuple[Path, str] | None:
     if not hits:
         return None
     txt = hits[0].read_text(encoding="utf-8").strip()
-    # redirect /out: to {out}; strip /pdb: (wine link may reject a dup pdb).
+    # Redirect /out: and /pdb: to the candidate's scratch output paths.
     # Both this parser and rebrew.data.calibrate_bss.find_link_cmd match
     # /OUT: and /PDB: case-insensitively.
     txt = _OUT_RE.sub("/out:{out}", txt)

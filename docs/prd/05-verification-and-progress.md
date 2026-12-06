@@ -27,7 +27,8 @@ Once a project has more than a handful of functions, the user needs:
 - A regression detector for CI ("PR turns 3 EXACT → NEAR_MATCHING").
 - A dependency graph that shows how reversed functions connect.
 
-PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
+These requirements cover `verify`, `status`, `source graph`, `cache`,
+and `build round-trip`.
 
 ## Users
 
@@ -35,9 +36,7 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   where they were.
 - **AI agent** (`rebrew-workflow` skill) running `rebrew verify --json` to
   detect regressions before promoting STATUS.
-- **CI bot** running `rebrew verify --compare` against the local
-  `.rebrew/verify_baseline.toml` baseline to fail on regressions.
-  The baseline is local, gitignored run state.
+- **CI bot** running `rebrew verify --compare` to fail on regressions.
 - **Team lead** generating `rebrew source graph --format mermaid` for design
   reviews.
 
@@ -52,6 +51,8 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   formats, optionally focused on a neighbourhood around one function.
 - Persistent compile cache (`rebrew cache`) that the user can introspect
   and clear when needed.
+- Round-trip check (`rebrew build round-trip`) that splices eligible
+  compiled functions into a copy of the original and checks the result.
 
 ## Non-Goals
 
@@ -63,8 +64,8 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 - `graph` does not run dataflow analysis; direct call edges come from
   identifiers found in reversed source files, optionally augmented with
   binary-derived edges (`--include-dispatch`, `--from-binary`).
-- `cache` does not manage other on-disk artifacts (e.g. the `coverage-<target>.toml` that
-  `rebrew coverage export --output` writes belongs to PRD 02). It only handles `.rebrew/compile_cache/`.
+- `cache` manages compiled objects in the configured cache backend.
+  Portable coverage exports belong to [PRD 02](02-function-catalog.md).
 - Coverage in `status` is computed from source bindings and dedicated metadata,
   not from a live recompile (use `verify` for that).
 
@@ -78,22 +79,25 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   `--dir` / `--module` compose with file scope.
 - Reports byte verdicts such as EXACT, RELOC, NEAR_MATCHING (with delta),
   SIZE_MISMATCH, and MISSING_SIZE. Reports COMPILE_ERROR on compile failure.
-- Writes no default report file: `--output` is explicit export only.
-  The `--compare` baseline lives in `.rebrew/verify_baseline.toml` and needs
-  no output flag.
-- `--compare` diffs against the last saved report and flags regressions
-  (STATUS downgrades, new compile errors).
-- `--no-cache` ignores cache hits and re-verifies everything (edits to shared
-  headers or include dirs otherwise invalidate the affected cache entries
-  automatically).
+- `--output` explicitly exports a report. `--compare` detects regressions
+  against the local, gitignored `verify_baseline.toml` under `.rebrew/` or
+  its target subdirectory, with target, compiler and binary identity guards.
+  A full plain verification
+  can establish the baseline. A passing full compare can advance it.
+  Scoped runs and failed compare gates leave it intact. With no baseline,
+  the command warns and skips the regression diff.
+- `--no-cache` bypasses saved verification verdicts and remeasures the
+  selected functions. It can reuse valid compiler objects. Edits to
+  reached headers or include paths invalidate affected verdicts.
 - `--summary` prints a STATUS breakdown table.
 - `--skip-libraries` excludes LIBRARY-marked functions; `--no-promote` measures
   without writing STATUS; `--prune-orphans` deletes metadata with no
   live source binding before verifying (earned results stay protected).
-- `--data` / `--text` / `--whole-binary` (with `--built`) compare built
-  artifacts against the reference; `--raw-link` acknowledges that `--built`
-  is a raw link (enabling data verdict/evidence writes; otherwise suppressed); `--context PATH` compiles
-  with extra declarations.
+- `--data`, `--text`, and `--whole-binary` compare linked artifacts against
+  the reference. A configured `raw_link` is the default built artifact
+  and counts as a raw link even when named with `--built`. Use `--raw-link`
+  to acknowledge a different raw artifact and enable linked verdict and
+  evidence write-back. `--context PATH` compiles with extra declarations.
 - `--jobs JOBS` parallel compile jobs.
 - `--json` machine-readable.
 - Exit codes: 0=all passed, 1=failures or regressions, 2=config or
@@ -113,7 +117,8 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   - Counts per STATUS (PROVEN, EXACT, RELOC, NEAR_MATCHING, STUB,
     SKIP, …; per `workspace.status.KNOWN_STATUSES`; LIBRARY is a metadata classification,
     not a status).
-  - Coverage as % bytes / % functions.
+  - Linked-file byte agreement, accounted virtual `.text`, sourced and
+    matched function counts, and stored initialized-data verdict bytes.
   - Pointer to next action (`rebrew todo`).
 - `--json` machine-readable.
 
@@ -142,8 +147,11 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
   size limit, and session hit/miss counts with hit rate.
 - `cache clear`: delete every cached `.obj` blob (`--force` skips the
   confirmation prompt).
-- Cache lives in `<project_root>/.rebrew/compile_cache/`.
-- Keyed by SHA-256 of (source + flags + compiler signature).
+- The default filesystem cache lives in `<project_root>/.rebrew/compile_cache/`.
+  The `[cache]` section selects the backend.
+- Cache keys include source, flags, reached-header fingerprints and the
+  compiler execution identity, including the inspected image ID for
+  image-backed builds. Remote recompile results bypass this cache.
 
 ### `rebrew build round-trip`
 
@@ -170,8 +178,8 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 
 ### Story 1: Pre-merge regression check
 
-1. CI runs `rebrew verify --compare --json` against the local
-   `.rebrew/verify_baseline.toml` baseline (local, gitignored run state).
+1. CI prepares a baseline with a full verify run on its reference revision,
+   then runs `rebrew verify --compare --json` against the saved baseline.
 2. If any function regressed (EXACT → NEAR_MATCHING, etc.) the job fails.
 3. The author runs the same command locally to inspect the regression and
    pinpoint the offending file.
@@ -194,10 +202,10 @@ PRD 05 collects these into `verify`, `status`, `source graph`, and `cache`.
 
 ### Story 4: Cleaning a stale cache
 
-1. After rebuilding a toolchain image (`rebrew toolchain build`), the
-   user runs `rebrew verify` and observes spurious COMPILE_ERROR rows.
-2. `rebrew cache clear` deletes the cached `.obj` files.
-3. `rebrew verify --no-cache` rebuilds everything from scratch.
+1. To force a fresh compile while investigating a comparison, the user
+   runs `rebrew cache clear` to remove cached objects.
+2. `rebrew verify --no-cache` bypasses the saved comparison results and
+   rebuilds the selected functions with the now-empty object cache.
 
 ### Story 5: End-to-end reassembly check before shipping
 
@@ -223,8 +231,8 @@ See the current command reference for [`rebrew verify`](../CLI.md#rebrew-verify)
 
 - Cached `rebrew verify` on a 500-function project completes in <10 s on a
   cold filesystem cache and <2 s on a warm cache (entirely cache hits).
-- `rebrew verify --compare` correctly flags every STATUS regression in
-  the previous report and never falsely reports a promotion as a
+- `rebrew verify --compare` correctly flags every STATUS regression against
+  the saved baseline and never falsely reports a promotion as a
   regression.
 - `rebrew status` runs in <1 s on a 5000-function project.
 - `rebrew source graph --format mermaid` output pastes cleanly into any
@@ -243,24 +251,21 @@ See the current command reference for [`rebrew verify`](../CLI.md#rebrew-verify)
   `VerifyCacheEntry.headers_fp` (`rebrew.verify.cache`), computed by
   `rebrew.verify.hash.entry_headers_fp` and `compiler.cache.header_dependency_hash`.
   Editing a shared header re-verifies the entries whose sources reach it;
-  the cache-wide `headers_hash` is informational. `--no-cache` bypasses
-  verification results; valid compiler objects can still be reused.
-- `verify --compare` baseline lives in a single local gitignored file
-  (`.rebrew/verify_baseline.toml`, with target/compiler/binary identity
-  guards; first run warns + skips); branching workflows may need
-  per-branch artifacts (left to CI to manage).
-- `status` percentages are computed from the catalog inventory (function rows
-  plus Ghidra/discovery entries) and the virtual `.text` size; with neither,
-  the denominator is zero and every percentage reports `0.0` (headline
-  `0/0 functions (0%)`).
+  the cache-wide `headers_hash` is informational.
+- CI must manage per-branch baseline artifacts when branches need
+  different reference reports.
+- Function percentages use the catalog inventory and exclude attributed
+  library functions. Library and padding bytes can contribute to
+  accounted `.text`. BSS is virtual storage and contributes no file bytes.
+  See [status accounting](../CLI.md#rebrew-status) for each denominator.
 - `graph` direct call edges rely on identifier matching; macros and inline
   assembly are not resolved. (Partially fixed: function-pointer targets are
   now recoverable via `--include-dispatch` dispatch-table scanning of the
   binary, and `--from-binary` adds xref-derived edges, both opt-in.)
 - `cache stats` reports session hits, misses and hit rate, not persistent
   cross-process telemetry.
-- The compile cache is project-local; sharing it across CI runs requires
-  caching the `.rebrew/compile_cache/` directory as a build artifact.
+- With the default filesystem backend, preserve `.rebrew/compile_cache/`
+  as a build artifact to reuse objects across CI runs.
 - `round-trip` skips PROVEN functions (semantically equivalent, not
   byte-identical). It also leaves ineligible and filtered-out regions intact.
 - `round-trip` does not verify padding regions between functions; the

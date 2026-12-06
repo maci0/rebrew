@@ -8,15 +8,13 @@ lazy from rebrew.utils import preset_module_key
 
 
 def validate_identity_file(value: str) -> str:
-    """Return *value* when it is a relative file identity.
+    """Validate and return a trimmed, relative file identity.
 
-    Source ``file`` identities resolve from the metadata root; compiled-library
-    provider identities resolve from the project root. An absolute path or
-    ``..`` segment can escape either root and read whatever the file's author
-    chose (``docs/THREAT_MODEL.md`` records the exposure).
-    Rejecting it at the one write gate keeps a cloned project's metadata from
-    naming a path outside the clone.  An empty value stays empty: a row
-    without identity is legal, and ``record_function_rows`` skips it.
+    Source identities resolve from the metadata root and compiled-library
+    providers from the project root. Reject absolute paths, drive-qualified
+    paths and ``..`` components. An empty identity remains legal and is
+    skipped by ``record_function_rows``. Callers must check filesystem
+    containment when resolving an identity for use.
     """
     text = str(value).strip()
     if not text:
