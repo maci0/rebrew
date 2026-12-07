@@ -14,6 +14,11 @@ Install only `rebrew`. Register `cmake-driver` and `objdiff-build` through the
 same component graph as other commands. Remove the old executable hooks and
 their entry functions without aliases.
 
+[ADR-028](028-cli-domains-and-explicit-operations.md) later moved these to
+`rebrew build driver <cl|link|lib> -- <arguments>` and
+`rebrew build objdiff-driver <target> <base-object>`. The forms below are the
+state at acceptance.
+
 CMake selects `rebrew cmake-driver <cl|link|lib> -- <arguments>`. The compiler
 uses `CMAKE_C_COMPILER_ARG1`; a companion rule override adds the linker and
 archiver subcommands after CMake initializes its MSVC rules. All three tools

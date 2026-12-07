@@ -20,7 +20,9 @@ Amended 2026-10-11: nested sources use the single-file path.
 Since 2026-11-01, batches preserve include-search flags and their order when grouping
 sources. Sources with different search paths compile in separate groups.
 The `unshare` backend uses individual compiles. The include-union rule
-below records the original design.
+below records the original design. `dos`/`borland`/`watcom` arg styles
+also compile individually (see the batch-eligibility bullet below);
+only `posix`/`msvc` batch.
 
 - At acceptance, `precompile_batch(cfg, entries, ...)` / `compile_batch_objs(...)`:
   group by (toolchain image, cflags), one `docker run` per group with N
@@ -64,8 +66,11 @@ below records the original design.
   speedup covers both commands.  The `compile_to_obj` loop that was described
   here at acceptance is now the single-source multi-function path
   (`test._test_multi`).
-- Docker is still one-shot per group (no daemon); the recompile service
-  remains the persistent alternative.
+- Batches are one-shot per group (no daemon); the recompile service
+  remains the persistent alternative. At acceptance each group was one
+  `docker run`; the eligible backends since are those the batch path
+  supports (see [ADR-032](032-experimental-unshare.md) for the explicit
+  local-backend selector, under which `unshare` compiles individually).
 - MSVC `/Fo` per-file naming is lost inside a batch: outputs are matched
   by stem (`foo.c` → `foo.obj`) in the workdir root. Sources whose stem
   (case-insensitive) appears more than once in a group stay out of the

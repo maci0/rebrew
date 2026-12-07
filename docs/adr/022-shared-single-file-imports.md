@@ -64,21 +64,22 @@ knew the copy.
 Some routes below retain their names at acceptance. See the
 [CLI migration guide](../CLI_MIGRATION.md) for their current names.
 
-- `rebrew cfg add-target` creates the shared root when the project gains its
+- `rebrew cfg target add` creates the shared root when the project gains its
   2nd target (unless `shared_dir` is disabled) and prints the `--shared`
   pointer: directory only, never config.
-- `rebrew split --va` matches any stacked address anchor on a definition,
+- `rebrew source split --va` matches any stacked address anchor on a definition,
   not just the first (the stacked-last anchor used to hide the others).
-- `rebrew merge --shared` collapses identical twin copies into one file
+- `rebrew source merge --shared` collapses identical twin copies into one file
   with one address anchor per target (per-target SIZE preserved in
   metadata); same-name divergent bodies are refused with names: the bulk
   migration from per-target copies to `src/shared`. Its duplicate-VA guard
   keys `(module, va)` like E013, so same-VA twins across targets stack
   instead of erroring.
-- DATA side: `fill-data`, `--own`, `--fix-ownership`, and `inline-strings`
+- DATA side: `data layout fill`, `--own`, `--fix-ownership`, and
+  `source inline-strings`
   scan the shared tree (data metadata was already `(module, va)` keyed);
-  `gen-stubs` already covered it via the whole-tree scan.
-- Sync side: BinSync pull (`sync --pull`, `binsync-import`, overlay
+  `build symbol-stubs` already covered it via the whole-tree scan.
+- Sync side: BinSync pull (`sync pull`, `binsync import`, overlay
   renames) writes shared files; the importer's containment guard covers
   the shared tree, not just `reversed_dir`, and type-dedup scans shared
   headers so `src/shared` structs are not re-imported as duplicates.

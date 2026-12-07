@@ -28,7 +28,7 @@ the original function document; interrupted identical publications can be retrie
 
 ## Consequences
 
-Projects must migrate each metadata root before using Rebrew 5.0. Preview and
+Projects must migrate each metadata root before using the format-3 store. Preview and
 apply use the same schema validation; stale reviews cannot overwrite newer
 inputs. Addressless helpers and file purposes remain explicit identities and
 never become fabricated function rows or byte verdicts. Comments stay in their
