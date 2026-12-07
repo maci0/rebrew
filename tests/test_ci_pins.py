@@ -748,6 +748,58 @@ class TestCiPins:
         )
         assert "mkdir -p build/coverage" in test_recipe
 
+    def test_platforms_and_clispec_gates_keep_per_test_times(self) -> None:
+        """The platforms and cli-contract gates must not discard their timings.
+
+        ``make test`` and the coverage shards keep a junit record and
+        ``-rs`` skip reasons, but the platforms invocation and the
+        cli-contract pytest spelled both bare: a growing platform test or
+        a skipped clispec test left only a log line no run kept, and the
+        platforms step exists precisely to catch a serial-only failure the
+        xdist suite hides. Both recipes (and the spelled-out CI platforms
+        step, which the Windows runner runs without make) now keep
+        ``--durations`` plus a junit record under ``build/coverage`` and
+        name the skip reasons, with the directory created first.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        for target, record in (
+            ("platforms:", "junit-platforms.xml"),
+            ("cli-contract:", "junit-clispec.xml"),
+        ):
+            recipe = makefile.split("\n" + target, 1)[1].split("\n\n", 1)[0]
+            assert f"--junitxml=build/coverage/{record}" in recipe, target
+            assert "--durations=20" in recipe, target
+            assert "-rs" in recipe, target
+            assert "mkdir -p build/coverage" in recipe, target
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["platforms"]
+        step = next(step for step in job["steps"] if step["name"] == "Run the platform tests")
+        assert "--junitxml=build/coverage/junit-platforms.xml" in step["run"]
+        assert "--durations=20" in step["run"]
+        assert "-rs" in step["run"]
+
+    def test_uv_env_names_the_resembl_clone_skip(self) -> None:
+        """``clone-resembl: false`` must print its skip, like the matrix legs.
+
+        The runner applies an input-gated step filter before any step
+        starts and prints nothing for it, so the package job (the one
+        caller passing ``clone-resembl: "false"``) read as though it had
+        cloned the sibling checkout its ``--no-default-groups`` sync
+        never resolves. The complement step names the skip and its
+        reason; the clone step keeps its ``== 'true'`` gate.
+        """
+        import yaml
+
+        steps = yaml.safe_load(UV_ENV_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+        clone = next(step for step in steps if "ci_clone_resembl" in str(step.get("run", "")))
+        assert clone["if"] == "inputs.clone-resembl == 'true'"
+        notice = next(
+            step for step in steps if str(step.get("name", "")).startswith("Report resembl clone")
+        )
+        assert notice["if"] == "inputs.clone-resembl == 'false'"
+        assert "SKIPPED-clone-resembl:" in notice["run"]
+
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 

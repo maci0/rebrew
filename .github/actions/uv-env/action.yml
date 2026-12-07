@@ -64,6 +64,18 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
       run: bash tools/ci_clone_resembl.sh ../resembl
 
+    # The runner applies `clone-resembl: "false"` before any step starts and
+    # prints nothing for it; name the skip so a job that later resolves the
+    # resembl path dep cannot read as having cloned it (the package job).
+    - name: Report resembl clone skipped
+      if: inputs.clone-resembl == 'false'
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "SKIPPED-clone-resembl: clone-resembl=false (this job syncs with"
+        echo "--no-default-groups --no-install-project, so the resembl path dep"
+        echo "is never resolved)"
+
     - name: Set up uv
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:

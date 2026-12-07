@@ -838,7 +838,11 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 
 # CLI help and schema contract (CI cli-contract job). Same ANSI guards as
 # make test so a local TTY / GITHUB_ACTIONS export cannot break the greps.
+# `-rs` names every skip reason and `--durations` plus the kept
+# junit-clispec.xml record per-test times, as `make test` already does;
+# without them a skipped clispec test reads as a full run in the log alone.
 cli-contract: ensure-uv
+	mkdir -p build/coverage
 	@set -eu; \
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen rebrew build round-trip --help); \
@@ -849,17 +853,22 @@ cli-contract: ensure-uv
 	help=$$(NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen rebrew prove --help); \
 	printf '%s\n' "$$help" | grep 'NEAR_MATCHING' >/dev/null; \
-	uv run --frozen pytest -q tests/test_clispec.py; \
+	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+		uv run --frozen pytest -q -rs --tb=short --durations=20 --junitxml=build/coverage/junit-clispec.xml tests/test_clispec.py; \
 	echo 'cli-contract OK'
 
 # CI platforms job, spelled as a target so the local command matches the
 # after-push one: serial (-p no:xdist) under PYTHONHASHSEED=0, the exact
 # invocation ci.yml runs on macOS/Windows. The full suite collects the same
 # file under xdist workers, which can hide a serial-only import or
-# supervision failure until push.
+# supervision failure until push. `-rs` names every skip reason (a bare
+# count reads as a full run), and `--durations` plus the kept
+# junit-platforms.xml record the per-test times instead of discarding them
+# with the log, as `make test` already does for the full suite.
 platforms: ensure-uv
+	mkdir -p build/coverage
 	PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen python -m pytest tests/test_platforms.py -v -rP -p no:xdist
+		uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs --tb=short --durations=20 --junitxml=build/coverage/junit-platforms.xml -p no:xdist
 
 # Clean build artifacts, distribution packages, and local tool/test caches.
 # .sdist-check is the scratch tree sdist-check builds the comparison wheel in;
