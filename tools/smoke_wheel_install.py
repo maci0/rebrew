@@ -43,6 +43,15 @@ RUNTIME_ENTRIES: tuple[tuple[str, str], ...] = (
     ("AGENTS.md.template", "file"),
     ("PRINCIPLES.md", "file"),
     ("codegen_corpus.json", "file"),
+    # Payloads read from the installed package, not the source tree: the
+    # vendored toolchain manifest / seccomp profile / unshare runner source
+    # (compiler/) and the report templates (coverage/report.py PackageLoader).
+    # A wheel missing any of these imports and `--help`s fine, then fails on
+    # the user's first toolchain build, offline-VM run, or report render.
+    ("compiler/toolchains.json", "file"),
+    ("compiler/offline-vm-seccomp.json", "file"),
+    ("compiler/unshare_runner.c", "file"),
+    ("templates/report", "dir"),
     ("rebrew.schema.json", "file"),
     # PEP 561 markers. METADATA claims ``Typing :: Typed``; a wheel whose
     # ``**/py.typed`` glob stops matching installs and runs fine, and only the
