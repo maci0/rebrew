@@ -2695,10 +2695,50 @@ unshare() {
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe
-        assert "SKIPPED-pre-push: pytest,idempotency-check" in recipe
+        assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
+
+    def test_make_check_names_pre_push_skips_under_any_skip_env(self) -> None:
+        """``make check`` must name its pre-push skips even when SKIP is set.
+
+        The CI pre-commit job runs ``make check`` with
+        ``SKIP=ruff-check,ruff-format,mypy``. The old recipe suppressed the
+        ``SKIPPED-pre-push`` naming whenever ``SKIP`` was non-empty, so that
+        job's log never named ``pytest,idempotency-check`` as not run by
+        ``make check`` (only the SKIPPED-hooks line printed). The recipe now
+        derives the still-unnamed pre-push hooks from ``SKIP``: each of
+        ``pytest``/``idempotency-check`` absent from ``SKIP`` is named,
+        and hooks already in ``SKIP`` stay named by ``SKIPPED-hooks``.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
+        assert 'missing=""' in recipe
+        assert 'missing="pytest"' in recipe
+        assert "SKIPPED-pre-push: $$missing" in recipe
+        assert 'if [ "$${SKIP:-}" ]; then :;' not in recipe
+
+    def test_test_one_keeps_per_test_times(self) -> None:
+        """``make test-one`` must not discard its pytest timings.
+
+        Every other gate pytest (`test`, `cli-contract`, `platforms`,
+        `gen-skills-check`, coverage shards) keeps ``--durations`` plus a
+        junit record under ``build/coverage``; ``test-one`` was the only one
+        spelled bare, so a growing test in the edit loop left only a log
+        line. The defaults precede ``$(FLAGS)`` so a caller's
+        ``--junitxml=``/``--durations=`` in FLAGS still wins (pytest keeps
+        the last value), and the record path is overridable.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert "TEST_ONE_JUNITXML ?=" in makefile
+        assert "--junitxml=$(TEST_ONE_JUNITXML)" in recipe
+        assert "--durations=20" in recipe
+        assert "mkdir -p build/coverage" in recipe
+        assert recipe.index("--junitxml=$(TEST_ONE_JUNITXML)") < recipe.index("$(FLAGS)"), (
+            "FLAGS junitxml must be able to override the default record"
+        )
 
     def test_clang_format_is_installed_before_make_check(self) -> None:
         """`make check` skips the C format gate without clang-format.

@@ -741,10 +741,15 @@ test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-u
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
 # deps (nasm, bun, patch, cc/json-c): their tests skip without those binaries,
-# so unrelated files still run.
+# so unrelated files still run. `--durations` plus the kept junit record
+# per-test times as `make test` does (without them a growing test leaves only
+# a log line); the defaults precede $(FLAGS), so a FLAGS `--junitxml=` /
+# `--durations=` still wins (pytest keeps the last value).
+TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-extras
+	mkdir -p build/coverage
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest $(T) $(FLAGS) -v -rs --tb=short
+		uv run --frozen pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) $(FLAGS) -v -rs --tb=short
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.
@@ -846,11 +851,14 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
 	fi; \
-	case ",$${SKIP:-}," in *",pytest,"*|*",idempotency-check,"*) ;; *) \
-	  if [ "$${SKIP:-}" ]; then :; else \
-	    echo "SKIPPED-pre-push: pytest,idempotency-check (pre-push hooks not run by 'make check'; run 'make test' to exercise them)"; \
-	  fi ;; \
+	missing=""; \
+	case ",$${SKIP:-}," in *",pytest,"*) ;; *) missing="pytest";; esac; \
+	case ",$${SKIP:-}," in *",idempotency-check,"*) ;; *) \
+	  if [ "$$missing" ]; then missing="$$missing,idempotency-check"; else missing="idempotency-check"; fi ;; \
 	esac; \
+	if [ "$$missing" ]; then \
+	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise them)"; \
+	fi; \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
 	fi; \
