@@ -870,6 +870,21 @@ class TestDataCli:
         assert "Type Conflicts" in result.output
         assert "g_x" in result.output
 
+    def test_backing_is_shown_literally(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A view's backing comes from metadata, so markup in it is text."""
+        cfg = _cfg(tmp_path)
+        write_source(
+            cfg.reversed_dir / "view.h",
+            "/* ADDRESS: SERVER 0x1000 */\nextern int g_view;\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "GLOBAL", "backing": "[red]g_arr[/]"}},
+        )
+        result = self._invoke(tmp_path, monkeypatch, ["list"])
+        assert result.exit_code == 0, result.output
+        assert "view of [red]g_arr[/]" in result.output
+
     def test_conflicts_json_filters_to_conflicting_globals(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

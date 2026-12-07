@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- `rebrew data list` prints a view's backing (data metadata, written by
+  `data set --backing` and BinSync) as literal text. It was read as Rich
+  markup, so a backing such as `[red]g_arr[/]` restyled the table and lost
+  its brackets. (D-engines10-1811)
 - The `rebrew binary imports mark` help page and `docs/CLI.md` give the
   example `rebrew binary imports mark --dry-run`. The example carried
   `--json`, which `mark` always refuses. (D-engines10-1410)

@@ -202,7 +202,7 @@ def render_globals(console: Console, scan: ScanResult, conflicts_only: bool = Fa
                 if entry.storage_kind == "span"
                 else "compiler literal"
                 if entry.storage_kind == "literal"
-                else f"view of {entry.backing}"
+                else f"view of {untrusted_text(entry.backing)}"
                 if entry.backing
                 else "—"
             ),
