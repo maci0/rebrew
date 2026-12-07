@@ -323,6 +323,68 @@ class TestUnshareArchive:
         assert (rootfs / "tool").readlink() == Path("/bin/tool")
 
 
+class TestHelperCacheProvenance:
+    """`_helper` records cc/epoch/json-c flags; a mismatch in any rebuilds."""
+
+    def _fake_toolchain(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flags: list[str]
+    ) -> list[list[str]]:
+        builds: list[list[str]] = []
+
+        def command(args: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+            if args[1:2] == ["--version"]:
+                return subprocess.CompletedProcess(args, 0, "cc 1.0\n", "")
+            if args[1:] == ["--cflags", "--libs", "json-c"]:
+                return subprocess.CompletedProcess(args, 0, flags[0] + "\n", "")
+            builds.append(args)
+            out = Path(args[args.index("-o") + 1])
+            out.write_bytes(b"runner-bytes")
+            return subprocess.CompletedProcess(args, 0, "", "")
+
+        monkeypatch.setattr(shutil, "which", lambda name: f"/fake/{name}")
+        monkeypatch.setattr(unshare, "_command", command)
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        monkeypatch.setattr(unshare, "backend_identity", lambda: "test-identity")
+        return builds
+
+    def test_manifest_records_pkg_flags_and_stale_flags_rebuild(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import hashlib
+
+        flags = ["-I/usr/include/json-c -ljson-c"]
+        builds = self._fake_toolchain(monkeypatch, tmp_path, flags)
+        helper = unshare._helper(tmp_path)
+        manifest = helper.parent / "sha256"
+        digest = hashlib.sha256(b"runner-bytes").hexdigest()
+        assert manifest.read_text(encoding="utf-8") == (
+            f"{digest}\ncc=cc 1.0\nepoch=0\npkg={flags[0]}\n"
+        )
+        # Same provenance: cache hit, no rebuild.
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 1
+        # Changed json-c flags: stale helper is rebuilt, manifest rewritten.
+        flags[0] = "-I/other/json-c -ljson-c"
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 2
+        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\n")
+
+    def test_three_line_manifest_without_pkg_rebuilds(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        import hashlib
+
+        flags = ["-I/usr/include/json-c -ljson-c"]
+        builds = self._fake_toolchain(monkeypatch, tmp_path, flags)
+        helper = unshare._helper(tmp_path)
+        manifest = helper.parent / "sha256"
+        digest = hashlib.sha256(b"runner-bytes").hexdigest()
+        manifest.write_text(f"{digest}\ncc=cc 1.0\nepoch=0\n", encoding="utf-8")
+        assert unshare._helper(tmp_path) == helper
+        assert len(builds) == 2
+        assert manifest.read_text(encoding="utf-8").endswith(f"pkg={flags[0]}\n")
+
+
 class TestUnshareCacheIdentity:
     def test_oci_runtime_separates_container_cache_keys(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

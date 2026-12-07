@@ -345,11 +345,16 @@ def flatten_wrapper_dir(payload: Path, extract_dir: Path) -> None:
     """Move *payload*'s children into *extract_dir*, unwrapping a single
     top-level directory first (``TC/``, ``mingw32/``) so the host tree has
     the same flat shape as every other toolchain."""
-    contents = [p for p in payload.iterdir() if p.is_dir() and not p.is_symlink()]
-    if len(contents) == 1 and not any(p.is_file() or p.is_symlink() for p in payload.iterdir()):
+    # Sorted by name: iterdir() follows readdir order, so the move order (and
+    # which unsafe child a hostile archive names first) must not depend on
+    # the filesystem that staged the payload.
+    children = sorted(payload.iterdir(), key=lambda p: p.name)
+    contents = [p for p in children if p.is_dir() and not p.is_symlink()]
+    if len(contents) == 1 and not any(p.is_file() or p.is_symlink() for p in children):
         payload = contents[0]
+        children = sorted(payload.iterdir(), key=lambda p: p.name)
     extract_root = extract_dir.resolve()
-    for child in payload.iterdir():
+    for child in children:
         # Symlink / ``..`` members would let a hostile archive escape *extract_dir*
         # (zip-slip class) after the sha256 pin check of a compromised pin.
         if child.is_symlink() or child.name in {".", ".."}:

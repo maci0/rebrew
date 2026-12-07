@@ -2266,6 +2266,32 @@ class TestVendorFlatten:
         assert (dest / "BIN" / "TCC.EXE").read_bytes() == b"MZ"
         assert not (payload / "TC" / "BIN").exists()
 
+    def test_moves_children_in_name_order(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """Move order follows the sorted names, not the payload's readdir order."""
+        import shutil
+
+        from rebrew.toolchain_cli import _flatten_wrapper_dir
+
+        payload = tmp_path / "payload"
+        payload.mkdir()
+        names = ["zeta", "alpha", "mid"]
+        for name in names:
+            (payload / name).write_text(name, encoding="utf-8")
+        dest = tmp_path / "dest"
+        dest.mkdir()
+        moved: list[str] = []
+        real_move = shutil.move
+
+        def _record(src: Any, dst: Any) -> Any:
+            moved.append(Path(src).name)
+            return real_move(src, dst)
+
+        monkeypatch.setattr(shutil, "move", _record)
+        _flatten_wrapper_dir(payload, dest)
+
+        assert moved == sorted(names)
+        assert {p.name for p in dest.iterdir()} == set(names)
+
     def test_refuses_symlink_members(self, tmp_path: Path) -> None:
         from rebrew.compiler.toolchain import ToolchainError
         from rebrew.toolchain_cli import _flatten_wrapper_dir

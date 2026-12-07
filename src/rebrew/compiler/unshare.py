@@ -200,29 +200,35 @@ def _helper(root: Path) -> Path:
         if cc_ver.returncode == 0 and cc_ver.stdout
         else "unknown"
     )
+    # The json-c flags are build inputs on par with cc/epoch: a PKG_CONFIG_PATH
+    # switch (or a json-c upgrade changing --cflags) changes the helper bytes
+    # without changing either recorded line, so recompute them before the
+    # cache-hit check instead of after it and record them in the manifest.
+    flags = _command([pkg, "--cflags", "--libs", "json-c"])
+    _require_success(flags, "json-c development files missing (install libjson-c-dev/json-c)")
+    pkg_flags = (flags.stdout or "").strip()
     if helper.is_file() and manifest.is_file():
         recorded = manifest.read_text(encoding="utf-8").strip().splitlines()
         if recorded and hashlib.sha256(helper.read_bytes()).hexdigest() == recorded[0]:
             # A manifest written before the cc-version line existed has no
-            # provenance; rebuild once to record it.  A manifest whose cc
-            # or epoch no longer matches the current toolchain is likewise
-            # stale: fall through to rebuild rather than reuse it.
+            # provenance; rebuild once to record it.  A manifest whose cc,
+            # epoch or pkg flags no longer match the current toolchain is
+            # likewise stale: fall through to rebuild rather than reuse it.
             if (
-                len(recorded) >= 3
+                len(recorded) >= 4
                 and recorded[1] == f"cc={cc_version}"
                 and recorded[2] == f"epoch={epoch}"
+                and recorded[3] == f"pkg={pkg_flags}"
             ):
                 return helper
             if len(recorded) == 1:
                 pass  # fall through to rebuild with provenance
             elif len(recorded) >= 3:
-                pass  # stale compiler or epoch: rebuild below
+                pass  # stale compiler, epoch or pkg flags: rebuild below
             else:
                 return helper
         else:
             raise UnshareError(f"experimental helper failed its digest check; remove {directory}")
-    flags = _command([pkg, "--cflags", "--libs", "json-c"])
-    _require_success(flags, "json-c development files missing (install libjson-c-dev/json-c)")
     # Reproducible helper build: honor SOURCE_DATE_EPOCH (gcc uses it for
     # __DATE__/__TIME__ when -Wdate-time is on), map the full source path
     # and the build directory out of DWARF/__FILE__, strip the compiler
@@ -291,7 +297,9 @@ def _helper(root: Path) -> Path:
         partial.chmod(0o700)
         digest = hashlib.sha256(partial.read_bytes()).hexdigest()
         partial.replace(helper)
-        manifest.write_text(f"{digest}\ncc={cc_version}\nepoch={epoch}\n", encoding="utf-8")
+        manifest.write_text(
+            f"{digest}\ncc={cc_version}\nepoch={epoch}\npkg={pkg_flags}\n", encoding="utf-8"
+        )
     finally:
         partial.unlink(missing_ok=True)
     return helper

@@ -1746,6 +1746,21 @@ class TestCiPins:
         for name in ("GIT_DIR", "GIT_WORK_TREE", "PYTHONPATH"):
             assert name in build[:unset_at], name
 
+    def test_epoch_resolution_unsets_ambient_git_env(self) -> None:
+        """The parse-time epoch `git log` must drop ambient GIT_* too.
+
+        Artifact recipes neutralize their own shells with `env -u GIT_*`, but
+        `SOURCE_DATE_EPOCH ?=` expands at Makefile parse time, before any
+        recipe shell exists.  A hook-exported GIT_DIR therefore resolved the
+        epoch from another tree (or 0 for a bogus one) while the recipes
+        correctly built this tree, so the recorded knobs described a stamp
+        the artifacts were not normalized with.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        line = next(ln for ln in text.splitlines() if ln.startswith("SOURCE_DATE_EPOCH ?="))
+        assert "env -u GIT_DIR -u GIT_WORK_TREE" in line
+        assert "git log -1 --pretty=%ct" in line
+
     def test_sbom_written_with_a_pinned_umask(self) -> None:
         """The BOM ships beside the wheel, so its mode is not the caller's.
 

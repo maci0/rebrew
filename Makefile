@@ -149,8 +149,14 @@ BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.loc
 # `git archive` at another tree, and a user site-packages can shadow the
 # pinned stdlib. Neutralizing them makes the recorded knobs the whole story.
 # Resolve the timestamp once so repeated expansions reuse the same value
-# throughout the build.
-SOURCE_DATE_EPOCH ?= $(shell git log -1 --pretty=%ct 2>/dev/null)
+# throughout the build.  The parse-time `git log` runs under the same
+# `env -u GIT_*` neutralization as the artifact recipes: recipes only
+# neutralize their own shells, so an exported GIT_DIR (pre-commit hooks
+# export them) would otherwise point this resolution at another tree --
+# or at nothing, yielding epoch 0 -- while the recipe shells correctly
+# build *this* tree, and `verify-dist`'s SOURCE_DATE_EPOCH check then
+# passes against a stamp the artifacts were not normalized with.
+SOURCE_DATE_EPOCH ?= $(shell env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE git log -1 --pretty=%ct 2>/dev/null)
 override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 
 # The tools/ helpers run on the pinned interpreter, never an ambient one.
