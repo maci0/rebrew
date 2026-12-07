@@ -935,11 +935,21 @@ class BinaryMatchingGA:
             # it reaches disk loses the pair on a power cut.  fsync before
             # the in-memory key/count advance; a crash mid-write can still
             # leave a torn tail, which the JSONL readers skip line-wise.
+            # The append first terminates a torn tail left by that crash:
+            # without the separator the retried record fuses onto the
+            # fragment as one undecodable line, so the retry silently loses
+            # the pair it just appended (and every re-run repeats the loss).
             import os
 
-            fd = os.open(self.collect_pairs_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            fd = os.open(self.collect_pairs_path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o644)
             try:
-                view = memoryview(line)
+                separator = b""
+                size = os.fstat(fd).st_size
+                if size:
+                    os.lseek(fd, size - 1, os.SEEK_SET)
+                    if os.read(fd, 1) != b"\n":
+                        separator = b"\n"
+                view = memoryview(separator + line)
                 while view:
                     view = view[os.write(fd, view) :]
                 os.fsync(fd)

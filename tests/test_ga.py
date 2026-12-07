@@ -3461,6 +3461,40 @@ class TestPairKeysMemo:
         # The next stub must still see the sibling's key in the corpus.
         assert sibling_key in self._engine(path)._load_pair_keys()
 
+    def test_append_after_torn_tail_keeps_the_retried_record(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A crash mid-append leaves a newline-less fragment; the retry's
+        record must land on its own line, not fused onto the fragment where
+        no reader can see it and every re-run loses it again."""
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        path = tmp_path / "pairs.jsonl"
+        path.write_text(
+            self._record("a") + '{"source":"int f(void){return 0;}","comp', encoding="utf-8"
+        )
+        engine = BinaryMatchingGA.__new__(BinaryMatchingGA)
+        engine.collect_pairs_path = path
+        engine.cflags = "/O2"
+        engine.symbol = "b"
+        engine.target_bytes = b"\x90"
+        engine._pair_keys = None
+        engine._pairs_count = 0
+        engine._pair_keys_dirty = False
+        engine._target_hex = None
+        engine._write_pair("int f(void){return 0;}", b"\x90", 1.0)
+        # The retried pair is on disk, and a second execution adds nothing.
+        symbols = set()
+        for line in path.read_text(encoding="utf-8").splitlines()[1:]:
+            try:
+                symbols.add(json.loads(line)["symbol"])
+            except ValueError:
+                continue
+        assert "b" in symbols
+        before = path.read_bytes()
+        engine._write_pair("int f(void){return 0;}", b"\x90", 1.0)
+        assert path.read_bytes() == before
+
     def _record(self, key: str) -> str:
         return (
             json.dumps(
