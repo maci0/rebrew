@@ -995,6 +995,11 @@ class TestHandle:
         assert 'role="group" aria-label="Coverage filters"' in body
         assert 'role="group" aria-label="Function coverage metrics"' in body
         assert 'id="boot-status" role="status"' in body
+        # Failed targets offer the same inline Reload as the other empty states,
+        # with the target/error text escaped before it reaches innerHTML.
+        assert "empty-r-boot" in body
+        assert "esc(target)" in body and "esc(error)" in body
+        assert "try another query" in body
         # Without JS the shell must not sit on "Loading coverage…" forever.
         assert "<noscript><style>#boot-status { display: none; }</style></noscript>" in body
         assert '<noscript><p id="no-script">The dashboard needs JavaScript' in body
@@ -2732,7 +2737,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12188), ("gzip", None)],
+        [("zstd", 12213), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

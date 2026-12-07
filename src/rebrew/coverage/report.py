@@ -1252,7 +1252,9 @@ def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str 
                 target,
                 "graph.html",
                 "Call graph",
-                "Call graph generation failed. The other pages of this report are complete.",
+                "Call graph generation failed. The other pages of this report are complete. "
+                "Check the reversed sources and bindings named in the generation "
+                "output, then regenerate this report.",
             ),
             None,
             None,

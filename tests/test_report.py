@@ -890,6 +890,16 @@ class TestReportPayloadShape:
         assert "This is Mermaid source, not a rendered diagram." in over
         assert "diagram above" not in over
 
+        # A failed graph is a dead end unless the note names the next action,
+        # as every sibling empty note does ("then regenerate this report").
+        def _boom(path: object, cfg: object = None) -> object:
+            raise ValueError("bad binding")
+
+        monkeypatch.setattr(report_mod, "build_graph", _boom)
+        failed, _, _ = report_mod._render_graph(cfg)
+        assert "Call graph generation failed" in failed
+        assert "then regenerate this report" in failed
+
     def test_table_intros_agree_with_their_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

@@ -147,7 +147,7 @@ function bindEmptyClear(btnId, inputId) {
 function setGlobalsEmptyMessage() {
   const el = $("globals-empty");
   if (filtersActive("globals")) {
-    el.innerHTML = "No globals match this search. <button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another name.";
+    el.innerHTML = "No globals match this search. <button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another query.";
     bindEmptyClear("empty-clear-gq", "gq");
   } else {
     el.innerHTML = "No globals recorded for this target yet. Register globals in data metadata, then <button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
@@ -1040,7 +1040,10 @@ async function init() {
   $("reload").hidden = false;
   targets = boot.targets || [];
   if (boot.failures) {
-    $("boot-status").textContent = Object.entries(boot.failures).map(([target, error]) => target + ": " + error).join("; ");
+    // Same inline Reload as the other empty states; esc() keeps a target or
+    // error carrying markup as text, and the empty-r- delegation binds it.
+    $("boot-status").innerHTML = Object.entries(boot.failures).map(([target, error]) => esc(target) + ": " + esc(error)).join("; ")
+      + ". Fix the coverage inputs, then <button type='button' id='empty-r-boot' class='link-button'>Reload</button>.";
     $("boot-status").hidden = false;
   }
   bindControls();
