@@ -782,7 +782,7 @@ c-unoptimized-check:
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check ensure-uv
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 

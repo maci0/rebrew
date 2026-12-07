@@ -231,7 +231,7 @@ select = [
     "RUF048", "RUF049", "RUF051", "RUF053", "RUF057", "RUF058", "RUF060",
     "RUF061", "RUF063", "RUF064", "RUF068", "RUF071", "RUF101", "RUF102",
     "RUF103", "RUF104", "RUF200", "RUF010", "RUF023", "RUF046", "RUF038", "RUF045", "RUF047",
-    "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF106", "RUF202",
+    "RUF050", "RUF054", "RUF055", "RUF072", "RUF073", "RUF074", "RUF077", "RUF106", "RUF202", "RUF039",
     "S102", "S103", "S105", "S106", "S107", "S110", "S112", "S113", "S201", "S202", "S301",
     "S302", "S303", "S304", "S305", "S306", "S307", "S308", "S310", "S312",
     "S313", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323",
@@ -300,7 +300,12 @@ select = [
 # StopIteration payloads; the B903 classes are test doubles; ASYNC401 is a
 # raises-group style preference) -- listed here so the preview ratchet stays
 # blocking for every other code instead of silently uncovered.
-ignore = ["E501", "B008", "B901", "B903", "ASYNC401"]
+ignore = ["E501", "B008", "B901", "B903", "ASYNC401", "RUF039"]
+
+[tool.ruff.lint.per-file-ignores]
+# archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
+# literal backslash-zero instead, so the unraw form is the correct one there.
+"src/rebrew/formats/archives.py" = ["RUF039"]
 
 [tool.uv]
 package = true
@@ -594,6 +599,9 @@ files = [
     "tests/test_validate_skill_commands.py",
     "tests/test_verify_placement.py",
     "tests/test_workspace_names.py",
+    "tests/test_pe_layout_cache.py",
+    "tests/test_rename_batch.py",
+    "tests/test_rename_targets.py",
 ]
 exclude = ["venv", ".venv"]
 # tools/gen_fixtures.py imports the COFF builders from tests/bin_util.py at

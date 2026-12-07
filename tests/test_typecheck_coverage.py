@@ -191,6 +191,9 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "test_validate_skill_commands.py",
         "test_verify_placement.py",
         "test_workspace_names.py",
+        "test_pe_layout_cache.py",
+        "test_rename_batch.py",
+        "test_rename_targets.py",
     }
 )
 

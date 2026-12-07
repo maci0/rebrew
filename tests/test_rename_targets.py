@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 import shutil
 import tomllib
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 lazy from pathlib import Path
 
 import pytest
@@ -19,6 +19,9 @@ from cli_json import cli_payload
 from hash_seeds import outputs_under_hash_seeds
 from source_util import SourceFixture, write_source
 from tree_snapshot import snapshot as _snapshot
+
+if TYPE_CHECKING:
+    from click.core import Command
 
 _PROJECT = """\
 [project]
@@ -247,13 +250,13 @@ def _template(basetemp: Path) -> Path:
 
 
 @functools.cache
-def _umbrella() -> Any:
+def _umbrella() -> Command:
     """The umbrella click command, built once: ``typer.testing`` rebuilds it per invoke."""
     import typer
 
     from rebrew.app.main import app
 
-    return typer.main.get_command(app)
+    return cast("Command", typer.main.get_command(app))
 
 
 def _run(root: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
@@ -268,18 +271,23 @@ def _text(root: Path, rel: str) -> str:
 
 
 def _functions(root: Path) -> dict[str, Any]:
-    return tomllib.loads((root / "rebrew-functions.toml").read_text(encoding="utf-8"))
+    loaded: dict[str, Any] = tomllib.loads(
+        (root / "rebrew-functions.toml").read_text(encoding="utf-8")
+    )
+    return loaded
 
 
 def _data(root: Path) -> dict[str, Any]:
-    return tomllib.loads((root / "rebrew-data.toml").read_text(encoding="utf-8"))
+    loaded: dict[str, Any] = tomllib.loads((root / "rebrew-data.toml").read_text(encoding="utf-8"))
+    return loaded
 
 
 def _row(rows: dict[str, Any], module: str, va: int) -> dict[str, Any]:
     for key, value in rows.items():
         mod, _, va_text = key.rpartition(".")
         if mod == module and va_text.startswith("0x") and int(va_text, 16) == va:
-            return value
+            found: dict[str, Any] = value
+            return found
     raise KeyError(f"{module}.0x{va:x}")
 
 

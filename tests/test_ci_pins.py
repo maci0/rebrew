@@ -2333,6 +2333,7 @@ unshare() {
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "c-unoptimized-check" in _makefile_prereqs("all")
+        assert "c-unoptimized-check" in _makefile_prereqs("check")
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
         assert "-fsyntax-only" in recipe

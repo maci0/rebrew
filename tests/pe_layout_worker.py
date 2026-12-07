@@ -25,9 +25,11 @@ if __name__ == "__main__":
     fmt = "auto"
     if override == "lief":
         installed_version = importlib.metadata.version
-        importlib.metadata.version = lambda name: (
-            "999.0" if name == "lief" else installed_version(name)
-        )
+
+        def fake_version(distribution_name: str) -> str:
+            return "999.0" if distribution_name == "lief" else installed_version(distribution_name)
+
+        importlib.metadata.version = fake_version
     elif override == "rebrew":
         rebrew.__version__ = "999.0"
     elif override == "format":
