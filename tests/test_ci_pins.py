@@ -627,7 +627,11 @@ class TestCiPins:
         assert [step for step in installs if "--locked" not in step] == []
 
         makefile = MAKEFILE.read_text(encoding="utf-8")
-        assert "UV_SYNC_FLAGS ?= --locked --all-extras --group similarity" in makefile
+        assert (
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)"
+            in makefile
+        )
+        assert "UV_SYNC_FLAGS" not in makefile
         overlays = re.findall(
             r"(?m)^\s*(UV_PROJECT_ENVIRONMENT=\.venv-pkg bash tools/ci_uv_sync\.sh .*)$", makefile
         )
@@ -2951,6 +2955,8 @@ unshare() {
         recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
         assert "-O0" in recipe
         assert "-fsyntax-only" in recipe
+        assert "env -u CPATH" in recipe
+        assert "LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH)" in recipe
         assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe
         shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
         assert shipped, "no shipped C source under src/"
@@ -2994,6 +3000,9 @@ unshare() {
             assert target in _makefile_prereqs("check"), target
             recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
             assert "find src -name '*.c' -print | LC_ALL=C sort" in recipe, target
+            if target == "clang-tidy-check":
+                assert "env -u CPATH" in recipe, target
+                assert "LC_ALL=C TZ=UTC clang-tidy" in recipe, target
             for name in shipped:
                 assert name not in recipe, f"{name} hard-coded in {target}"
 
@@ -3565,7 +3574,12 @@ class TestCiUvSync:
             check=True,
         )
         commands = result.stdout.splitlines()
-        assert "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in commands
+        assert any(
+            line.startswith(
+                "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity"
+            )
+            for line in commands
+        ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
         assert "ensure-bash" in _makefile_prereqs("setup")
 

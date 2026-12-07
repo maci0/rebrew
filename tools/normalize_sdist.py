@@ -269,6 +269,8 @@ def main() -> None:
         raise SystemExit("SOURCE_DATE_EPOCH must be set to a non-negative integer")
     epoch = int(_significant or "0")
     for artifact in args.artifacts:
+        if not artifact.is_file():
+            raise SystemExit(f"artifact not found: {artifact}")
         if artifact.name.endswith(".whl"):
             normalize_wheel(artifact, epoch)
         elif artifact.name.endswith(".tar.gz"):

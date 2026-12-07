@@ -32,15 +32,14 @@ SHELL := /bin/sh
 # so an interrupted build cannot read as up to date on the next run.
 .DELETE_ON_ERROR:
 
-# Prefer lockfile-pinned deps. Override with `make setup UV_SYNC_FLAGS=` if needed.
+# Lockfile-pinned deps. `make setup` inlines `--locked --all-extras --group similarity`;
+# append extras/groups via UV_SYNC_EXTRA (never by overriding the flags).
 # --locked, not --frozen: --frozen only skips the lock update, it never checks
 # that uv.lock still matches pyproject.toml, so a dependency edited without
 # `uv lock` installs the previous set and every gate below then runs against an
 # environment the manifest does not describe.  --locked fails that instead.
 # --group similarity pulls the sibling resembl path dep (not a PyPI extra);
 # --group m2c is opt-in (git-only decompiler) — add it when exercising fetch_m2c.
-UV_SYNC_FLAGS ?= --locked --all-extras --group similarity
-
 # Keep in step with the `resembl-ref` / `resembl-sha` / `uv-version` input
 # defaults in .github/actions/uv-env/action.yml (CI's single pin site) and the
 # resembl version recorded in uv.lock (path dep).  `make setup` prints the
@@ -580,7 +579,7 @@ clone-resembl: ensure-bash ensure-git
 
 # Setup the development environment
 setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-uv-version
-	bash tools/ci_uv_sync.sh $(UV_SYNC_FLAGS)
+	bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)
 	uv run --frozen pre-commit install
 
 # Add a dependency.  `uv add` is the only way a new one may land: it edits
@@ -832,7 +831,9 @@ clang-tidy-check:
 	  set -- $$(find src -name '*.c' -print | LC_ALL=C sort); \
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
-	    clang-tidy "$$c_src" -- -std=c11; \
+	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	      -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	      LC_ALL=C TZ=UTC clang-tidy "$$c_src" -- -std=c11; \
 	  done; \
 	else \
 	  echo "SKIPPED-clang-tidy: clang-tidy not on PATH; C analysis check skipped (see warn-clang-tidy; CI installs it)"; \
@@ -858,7 +859,10 @@ c-unoptimized-check:
 	  [ "$$#" -gt 0 ]; \
 	  for c_src in "$$@"; do \
 	    echo "cc -O0 (unoptimized): $$c_src"; \
-	    cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
+	    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+	      -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH -u C_COMPILER_PATH \
+	      LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	      cc -O0 -Wall -Wextra -Wshadow -Wformat=2 -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
 	      "$$c_src" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \

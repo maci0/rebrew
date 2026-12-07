@@ -373,3 +373,11 @@ class TestArchiveOnDiskMode:
         assert _run(sdist).returncode == 0
 
         assert self._mode(sdist) == 0o644
+
+
+class TestMissingArtifact:
+    def test_missing_artifact_fails_loud(self, tmp_path: Path) -> None:
+        result = _run(tmp_path / "missing.tar.gz")
+
+        assert result.returncode != 0
+        assert "artifact not found" in result.stderr
