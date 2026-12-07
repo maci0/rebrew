@@ -33,20 +33,24 @@ class TestCommuteBitwiseOps:
     def test_swap_or(self) -> None:
         src = "void f() {\n    x = a | b;\n}"
         res = mut_commute_bit_or(src, _rng())
-        assert res is not None
-        assert "b | a" in res
+        assert res == "void f() {\n    x = b | a;\n}"
 
     def test_swap_and(self) -> None:
         src = "void f() {\n    x = a & b;\n}"
         res = mut_commute_bit_and(src, _rng())
-        assert res is not None
-        assert "b & a" in res
+        assert res == "void f() {\n    x = b & a;\n}"
 
     def test_swap_xor(self) -> None:
         src = "void f() {\n    x = a ^ b;\n}"
         res = mut_commute_bit_xor(src, _rng())
-        assert res is not None
-        assert "b ^ a" in res
+        assert res == "void f() {\n    x = b ^ a;\n}"
+
+    def test_each_operator_ignores_the_other_bitwise_ops(self) -> None:
+        """``a | b`` in the xor result would let a wrong-operator swap pass."""
+        assert mut_commute_bit_xor("void f() {\n    x = a & b;\n}", _rng()) is None
+        assert mut_commute_bit_xor("void f() {\n    x = a | b;\n}", _rng()) is None
+        assert mut_commute_bit_and("void f() {\n    x = a | b;\n}", _rng()) is None
+        assert mut_commute_bit_or("void f() {\n    x = a & b;\n}", _rng()) is None
 
     def test_no_swap_identical(self) -> None:
         src = "void f() {\n    x = a | a;\n}"

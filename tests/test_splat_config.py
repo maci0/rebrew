@@ -457,6 +457,12 @@ class TestParseSplatText:
         except ValueError:
             return
         assert isinstance(cfg, SplatConfig)
+        # isinstance alone passes for a half-populated model: a successful
+        # parse must carry the required fields consumers dereference.
+        assert cfg.platform and cfg.compiler and cfg.basename
+        assert cfg.target_path is not None
+        assert cfg.segments
+        assert cfg.path == Path("/virtual/splat.yaml")
 
 
 class TestParseSplatConfig:

@@ -276,14 +276,19 @@ class TestDeepAlias:
     def test_alias_with_multiple_uses(self) -> None:
         src = "int f(int param1) {\n  int x;\n  x = param1;\n  return x;\n}"
         result = mut_introduce_local_alias(src, random.Random(42))
-        assert result is not None
-        assert "_alias_param1" in result
+        assert result == (
+            "int f(int param1) {\n  int x;\n"
+            "  int _alias_param1 = param1; x = _alias_param1;\n  return x;\n}"
+        )
 
     def test_return_goto_full(self) -> None:
         src = "int f() {\n  if (err) return 0;\n  if (bad) return FALSE;\n  return 1;\n}"
         result = mut_return_to_goto(src, random.Random(42))
-        assert result is not None, "return_to_goto should succeed on source with return 0/FALSE"
-        assert "goto" in result
+        # Only the 0 return is converted; the FALSE return must stay a return.
+        assert result == (
+            "int f() {\n  if (err) goto ret_false;\n  if (bad) return FALSE;\n"
+            "  return 1;\nret_false:\n    return 0;\n}"
+        )
 
     def test_goto_to_return_present(self) -> None:
         src = "int f() {\n  goto ret_false;\nret_false:\n  return FALSE;\n}"
@@ -475,16 +480,13 @@ class TestSplitCmpChainBalanced:
     def test_two_conditions_balanced(self) -> None:
         src = "if (a && b) {\n  x = 1;\n}"
         result = mut_split_and_condition(src, random.Random(42))
-        assert result is not None
-        assert result.count("{") == result.count("}")
+        # Brace balance alone passes if the split never happens (src is balanced).
+        assert result == "if (a) {\n        if (b) {\n  x = 1;\n}\n    }"
 
     def test_three_conditions_balanced(self) -> None:
         src = "if (a && b && c) {\n  x = 1;\n}"
         result = mut_split_and_condition(src, random.Random(42))
-        assert result is not None
-        assert result.count("{") == result.count("}")
-        # At least one split should happen
-        assert result.count("if") >= 2
+        assert result == "if (a && b) {\n        if (c) {\n  x = 1;\n}\n    }"
 
 
 # -------------------------------------------------------------------------

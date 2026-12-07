@@ -390,8 +390,10 @@ def test_a_comment_line_end_toml_does_not_know_splits_no_record(separator: str) 
     assert whole["a"] == {"x": 1, "y": "smuggled"} and "b" not in whole
 
     split = lazydoc.split_records(text)
-    if split is not None:
-        assert {key: value for key, _raw, value in split[2]} == whole
+    # Unguarded: a split_records regression returning None for the whole
+    # large store must fail here, not skip the parity check.
+    assert split is not None
+    assert {key: value for key, _raw, value in split[2]} == whole
     assert lazydoc.segment_records(text) is None or "b" not in dict(
         lazydoc.segment_records(text)[1]
     )
