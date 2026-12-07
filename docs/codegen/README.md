@@ -310,7 +310,7 @@ probe 28. Its key is `toolchain|version|sp|flags|probe|function`.
 `callee_pushes` records push offsets for the tracked registers (`bp`, `si`,
 `di` in 16-bit code and `ebx`, `esi`, `edi` in 32-bit code), with `-1` for
 an absent push. `esi_store` is false throughout the capture. The six Delphi 1.0 rows were decoded in 32-bit mode despite their
-16-bit origin. The archive also contains 417 data symbols decoded as
+16-bit origin. The behavior corpus also contains 417 data symbols decoded as
 instructions (371 `__real@`, four `__xmm@`, and 42 `??_C@` rows).
 Treat those fingerprints as extraction artifacts. Regenerating the
 behavior and matrix indexes requires the original untracked probe harness.

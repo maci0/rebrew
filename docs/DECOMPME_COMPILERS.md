@@ -197,8 +197,8 @@ User-Agent. The capture notes listed these alternative access routes:
 
 The script stops at the first 403 per compiler.
 
-As of the 2026-08-24 run the live API was blocked. The only x86-compatible
-snippets on disk are the ones in the repo source (frontend scratch-state
-fixtures and the portable C from the backend tests), under
-`snippets-x86/` with `manifest.json`. The full corpus is in the database and
+As of the 2026-08-24 run the live API was blocked. No `snippets-x86/`
+capture is committed in this tree; the x86-compatible snippets that ship
+with the repo source are the frontend scratch-state fixtures and the
+portable C from the backend tests. The full corpus is in the database and
 needs one of the routes above.
