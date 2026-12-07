@@ -500,12 +500,24 @@ class OpsError(RebrewError):
         *,
         code: str = ENGINE_ERROR,
         status: int = 500,
-        retry_after: int | None = None,
+        retry_after: float | None = None,
     ) -> None:
         super().__init__(detail)
         self.code = code
         self.status = status
-        self.retry_after = retry_after
+        # The value ends up in a Retry-After header via ``str()``.  Accept a
+        # float wait and ceil it here so no producer needs its own guard:
+        # a non-finite or negative wait (a hostile or broken child reply)
+        # would otherwise raise in the producer or emit an invalid header.
+        if (
+            isinstance(retry_after, bool)
+            or not isinstance(retry_after, (int, float))
+            or (isinstance(retry_after, float) and not math.isfinite(retry_after))
+        ):
+            self.retry_after = None
+        else:
+            seconds = math.ceil(retry_after)
+            self.retry_after = seconds if seconds > 0 else None
 
 
 def invalid_request(detail: str) -> OpsError:

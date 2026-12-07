@@ -1391,11 +1391,8 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     file, a coarse-timestamp filesystem), and change time catches an in-place
     rewrite that restores the old mtime.
     """
+    stable_candidate: tuple[tuple[str, int, int, int, int], ...] | None = None
     for _ in range(3):
-        try:
-            before = db_directory.stat()
-        except OSError:
-            return ()
         entries: list[tuple[str, int, int, int, int]] = []
         for path in db_directory.glob(f"{_FILENAME_PREFIX}*{_FILENAME_SUFFIX}"):
             try:
@@ -1418,16 +1415,20 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int], ...]:
             return ()
         if present != {entry[0] for entry in entries}:
             continue
-        try:
-            after = db_directory.stat()
-        except OSError:
-            return ()
-        if (before.st_ino, before.st_mtime_ns, before.st_ctime_ns) == (
-            after.st_ino,
-            after.st_mtime_ns,
-            after.st_ctime_ns,
-        ):
-            return tuple(sorted(entries))
+        # A rename-over inside the glob already shows its new inode to the
+        # entry stat above, and a coarse-timestamp filesystem leaves the
+        # directory stat unchanged across it, so neither the name set nor
+        # the directory stat reports the move.  The inode in the entry
+        # tuple does change, though: accept only when two consecutive
+        # otherwise-acceptable enumerations agree, so a replacement landing
+        # between iterations (or inside a glob) is caught whatever the
+        # clocks say.  Iterations rejected above (name set disagreeing)
+        # never recorded a candidate, so they do not count here.
+        candidate = tuple(sorted(entries))
+        if stable_candidate == candidate:
+            return candidate
+        stable_candidate = candidate
+        continue
     raise CoverageTomlError(f"{db_directory}: coverage directory changed repeatedly during scan")
 
 

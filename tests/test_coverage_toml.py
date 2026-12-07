@@ -1244,7 +1244,10 @@ class TestMemo:
             os.replace(staged, path)
             replaced.set()
             assert list(pending.result(timeout=5)) == [TARGET]
-        assert calls == 2
+        # Three globs: the interrupted (empty) one, then two agreeing
+        # enumerations — acceptance now requires a stable repeat, which is
+        # what catches a rename-over on a coarse-timestamp filesystem.
+        assert calls == 3
         path.unlink()
         assert load_all_coverage_from(path.parent) == {}
 

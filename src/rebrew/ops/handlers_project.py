@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 lazy import base64
 lazy import hashlib
-lazy import math
 lazy import os
 lazy import re
 lazy import shutil
@@ -657,7 +656,7 @@ def _applied(
             not_run_detail(error),
             code=COMPILE_NOT_RUN,
             status=503,
-            retry_after=math.ceil(wait) if isinstance(wait, (int, float)) else None,
+            retry_after=wait if isinstance(wait, (int, float)) else None,
         )
     if result.get("status") not in {"EXACT", "RELOC"}:
         raise invalid_request(f"the candidate no longer matches: {result.get('status')}")
