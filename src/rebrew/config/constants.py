@@ -330,6 +330,27 @@ ARCH_PRESETS: dict[str, ArchPreset] = {
         "pointer_size": 4,
         "padding_bytes": [0x00],
     },
+    # PE-only arches Capstone cannot disassemble (see capstone_config_for):
+    # the preset carries layout only, so a detected Alpha/IA64 image sizes
+    # pointers and padding like every sibling instead of x86 defaults.
+    "alpha": {
+        "capstone_arch": "CS_ARCH_ALPHA",
+        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
+        "pointer_size": 8,
+        "padding_bytes": [0x00],
+    },
+    "alpha64": {
+        "capstone_arch": "CS_ARCH_ALPHA64",
+        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
+        "pointer_size": 8,
+        "padding_bytes": [0x00],
+    },
+    "ia64": {
+        "capstone_arch": "CS_ARCH_IA64",
+        "capstone_mode": "CS_MODE_LITTLE_ENDIAN",
+        "pointer_size": 8,
+        "padding_bytes": [0x00],
+    },
 }
 
 #: Arches whose data (not the host) is big-endian by default.  The IDO, Saturn
