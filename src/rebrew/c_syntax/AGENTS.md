@@ -14,11 +14,11 @@ C AST parsing, conditionals, cast rewriting, struct recovery, and type metadata.
 | `operand_rewrite.py` | Locate raw address operands in parser spans for source rewrites. |
 | `parser.py` | Shared tree-sitter C parsing utilities. |
 | `pseudo_c.py` | Rewrite decompiler pseudo-C into tokens a C89 compiler accepts. |
-| `readability.py` | Report evidence-backed findings on changed C source lines (`rebrew source check-readability`). |
+| `readability.py` | Evidence-backed findings on changed C source lines (library; CLI in `source.readability_cli`). |
 | `signature_parser.py` | Extract function signatures from C source via tree-sitter. |
 | `struct_parser.py` | Extract struct/typedef definitions from C source via tree-sitter. |
 | `struct_recover.py` | Recover struct definitions from decompiler output. |
-| `symbolize.py` | Rewrite raw data addresses in a C source to the globals the reference relocates. |
+| `symbolize.py` / `symbolize_cli.py` | Rewrite raw data addresses in a C source to the globals the reference relocates (library / CLI). |
 | `type_metadata.py` | Stable type identities with target-specific compiler and native layout evidence. |
 | `types.py` | Shared parsed C type model (structs, sizes, alignment). |
 | `types_cli.py` | Manage type identities, check struct layouts and apply types to signatures. |

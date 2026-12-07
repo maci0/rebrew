@@ -805,7 +805,7 @@ def main(
     depth = require_non_negative(depth, "--depth", json_mode=json_output)
 
     if cu_map:
-        from rebrew.cu_map import run_cu_map
+        from rebrew.cu_map_cli import report_cu_map
 
         if output is not None:
             error_exit(
@@ -813,7 +813,7 @@ def main(
                 "report prints to stdout; redirect it instead)",
                 json_mode=json_output,
             )
-        run_cu_map(json_output=json_output, target=target)
+        report_cu_map(cfg, json_output=json_output)
         return
 
     reversed_dir = cfg.reversed_dir

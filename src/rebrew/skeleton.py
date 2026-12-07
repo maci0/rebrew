@@ -19,7 +19,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 lazy import contextlib
-lazy import importlib
 lazy import re
 lazy import warnings
 lazy from pathlib import Path
@@ -41,8 +40,8 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends, fetch_decompilation
-from rebrew.ghidra.client import DEFAULT_MCP_ENDPOINT
 from rebrew.limits import NO_MAX_SIZE
+lazy import rebrew.ghidra as ghidra
 lazy from rebrew.catalog import load_function_structure
 lazy from rebrew.config import (
     FUNCTION_STRUCTURE_JSON,
@@ -52,6 +51,7 @@ lazy from rebrew.config import (
     target_module,
     validate_http_url,
 )
+lazy from rebrew.ghidra import DEFAULT_MCP_ENDPOINT
 lazy from rebrew.metadata.bindings import (
     kind_for_module,
     read_source_bindings,
@@ -445,18 +445,14 @@ def fetch_xref_context(
     """
     import httpx  # Defer to save ~46 ms on non-MCP startup.
 
-    _sync_mod = importlib.import_module("rebrew.ghidra")
-    _fetch_mcp_tool_raw = _sync_mod.fetch_mcp_tool_raw
-    _init_mcp_session = _sync_mod.init_mcp_session
-
     try:
         with (
-            httpx.Client(timeout=_sync_mod.MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
+            httpx.Client(timeout=ghidra.MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
             contextlib.ExitStack() as cleanup,
         ):
-            session_id = _init_mcp_session(client, endpoint)
-            cleanup.callback(_sync_mod.end_mcp_session, client, endpoint, session_id)
-            xrefs = _fetch_mcp_tool_raw(
+            session_id = ghidra.init_mcp_session(client, endpoint)
+            cleanup.callback(ghidra.end_mcp_session, client, endpoint, session_id)
+            xrefs = ghidra.fetch_mcp_tool_raw(
                 client,
                 endpoint,
                 "find-cross-references",
@@ -526,7 +522,7 @@ def fetch_xref_context(
             decomp_by_address: dict[str, str] = {}
             for index, (_, caller_addr, _) in enumerate(callers):
                 request_id = index + 2
-                decomp = _fetch_mcp_tool_raw(
+                decomp = ghidra.fetch_mcp_tool_raw(
                     client,
                     endpoint,
                     "get-decompilation",
@@ -959,9 +955,7 @@ def _fetch_extras(
             endpoint=endpoint,
         )
     if xrefs:
-        _sync_mod = importlib.import_module("rebrew.ghidra")
-        _resolve = _sync_mod.resolve_program_path
-        resolved_path = _resolve(cfg)
+        resolved_path = ghidra.resolve_program_path(cfg)
         xref_context_val = fetch_xref_context(
             endpoint,
             resolved_path,

@@ -313,6 +313,77 @@ class TestLibraryDoesNotImportCommand:
         assert not cl.DEFERRED_LIBRARY_COMMAND_EDGES
 
 
+class TestStringLoads:
+    """A literal ``import_module("rebrew.…")`` load is an edge like any import."""
+
+    @staticmethod
+    def _write(root: Path, rel: str, content: str) -> None:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    @classmethod
+    def _pkg(cls, tmp_path: Path, files: dict[str, str]) -> Path:
+        pkg = tmp_path / "src" / "rebrew"
+        for rel, content in files.items():
+            cls._write(pkg, rel, content)
+        return pkg
+
+    def test_function_body_load_to_command_is_flagged(self, tmp_path: Path) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "cmd.py": "import typer\napp = typer.Typer()\n\n\ndef main_entry() -> None:\n    pass\n",
+                "lib.py": 'import importlib\n\n\ndef f() -> object:\n    return importlib.import_module("rebrew.cmd")\n',
+            },
+        )
+        assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
+            ("library imports a command", "rebrew.cmd")
+        ]
+
+    def test_module_scope_load_by_leaf_is_flagged(self, tmp_path: Path) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "utils.py": 'import importlib\n\nx = importlib.import_module("rebrew.coverage.dashboard")\n',
+                "coverage/dashboard.py": "x = 1\n",
+            },
+        )
+        assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
+            ("leaf module", "rebrew.coverage.dashboard")
+        ]
+
+    def test_undeclared_external_load_is_flagged(self, tmp_path: Path) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "errors.py": "class E(Exception):\n    pass\n",
+                "utils.py": "x = 1\n",
+                "workspace/__init__.py": "",
+                "workspace/config.py": (
+                    "import importlib\n\n\ndef f() -> object:\n"
+                    '    return importlib.import_module("rebrew.utils")\n'
+                ),
+            },
+        )
+        assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
+            ("undeclared package external", "rebrew.utils")
+        ]
+
+    def test_non_rebrew_and_dynamic_loads_are_ignored(self, tmp_path: Path) -> None:
+        pkg = self._pkg(
+            tmp_path,
+            {
+                "utils.py": (
+                    "import importlib\n\n"
+                    'x = importlib.import_module("m2c")\n'
+                    'y = importlib.import_module(f"rebrew.{x}")\n'
+                ),
+            },
+        )
+        assert cl.check_layering(str(pkg)) == []
+
+
 class TestPackageExternalsStayDocumented:
     """The allowlist is transcribed from each package's AGENTS.md; keep them in step."""
 

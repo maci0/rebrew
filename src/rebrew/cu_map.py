@@ -19,9 +19,6 @@ called from within the same cluster (static-function signal).
 from dataclasses import dataclass
 lazy from typing import Any
 
-import typer
-
-from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.binary.analysis import direct_call_target
 lazy from rebrew.catalog import (
     RegistryEntry,
@@ -31,7 +28,6 @@ lazy from rebrew.catalog import (
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -354,7 +350,7 @@ def cluster_functions(
 # ---------------------------------------------------------------------------
 
 
-def _cluster_to_dict(
+def cluster_to_dict(
     cluster: TUCluster,
     registry: dict[int, RegistryEntry],
 ) -> dict[str, Any]:
@@ -395,102 +391,23 @@ def _cluster_to_dict(
 
 
 # ---------------------------------------------------------------------------
-# Library entry point (also used by the depgraph command)
+# Library entry point (presentation lives in rebrew.cu_map_cli)
 # ---------------------------------------------------------------------------
 
 
-def run_cu_map(json_output: bool = False, target: str | None = None) -> None:
-    """Cluster target binary functions into inferred translation units.
+def cluster_target(cfg: ProjectConfig) -> tuple[list[TUCluster], dict[int, RegistryEntry]]:
+    """Cluster *cfg*'s target binary functions into inferred translation units.
 
     Uses inter-function gap analysis and call-graph signals to identify
     which functions were likely compiled from the same .c/.cpp source file.
+    Returns the clusters and the registry they were built from.
     """
-    cfg = require_config(target=target, json_mode=json_output)
-
     bin_path = cfg.target_binary
-    if not bin_path.exists():
-        error_exit(f"Target binary not found: {bin_path}", json_mode=json_output)
     info = load_binary(bin_path)
 
     from rebrew.catalog import cached_function_list
 
     funcs = cached_function_list(cfg)
-    if not funcs:
-        error_exit(
-            "No function inventory (needed here) — run `rebrew intake` first", json_mode=json_output
-        )
-
     registry = build_function_registry(funcs, cfg, bin_path=bin_path)
 
-    clusters = cluster_functions(registry, info, cfg)
-
-    clustered_vas: set[int] = set()
-    for c in clusters:
-        clustered_vas.update(c.functions)
-    total_funcs = len(registry)
-    clustered_count = len(clustered_vas)
-
-    if json_output:
-        cluster_dicts = [_cluster_to_dict(c, registry) for c in clusters]
-        # Unclustered
-        unclustered = []
-        for va, entry in sorted(registry.items()):
-            if va not in clustered_vas:
-                reason = "thunk" if entry.get("is_thunk") else "unknown size"
-                if int(entry.get("canonical_size", 0)) > 0 and not entry.get("is_thunk"):
-                    reason = "outside .text"
-                unclustered.append({"va": f"0x{va:08X}", "reason": reason})
-
-        json_print(
-            {
-                "total_functions": total_funcs,
-                "clustered_functions": clustered_count,
-                "total_clusters": len(clusters),
-                "clusters": cluster_dicts,
-                "unclustered": unclustered,
-            }
-        )
-        return
-
-    # Rich table output
-    console.print(
-        f"\n[bold]Compilation Unit Map[/bold]  "
-        f"({clustered_count}/{total_funcs} functions in {len(clusters)} clusters)\n"
-    )
-
-    table = TerminalTable(show_header=True, header_style="bold")
-    table.add_column("Cluster", justify="right", style="dim")
-    table.add_column("VA Range", style="cyan")
-    table.add_column("Funcs", justify="right")
-    table.add_column("Bytes", justify="right")
-    table.add_column("Conf", justify="right")
-    table.add_column("Boundary", style="yellow")
-
-    for cluster in clusters:
-        va_start = cluster.functions[0]
-        va_end_va = cluster.functions[-1]
-        last_entry = registry.get(va_end_va, {})
-        last_size = int(last_entry.get("canonical_size", 0))
-        va_end = va_end_va + last_size
-
-        total_bytes = va_end - va_start
-        boundary = ", ".join(cluster.evidence) if cluster.evidence else "—"
-
-        table.add_row(
-            str(cluster.cluster_id),
-            f"{va_start:08X}–{va_end:08X}",
-            str(len(cluster.functions)),
-            f"{total_bytes:,}",
-            f"{cluster.confidence:.2f}",
-            boundary,
-        )
-
-    console.print(table)
-
-
-def main(
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
-    target: str | None = TargetOption,
-) -> None:
-    """Cluster target binary functions into inferred translation units."""
-    run_cu_map(json_output=json_output, target=target)
+    return cluster_functions(registry, info, cfg), registry

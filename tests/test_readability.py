@@ -5,7 +5,7 @@ import subprocess
 from unittest.mock import patch
 lazy from pathlib import Path
 
-from rebrew.c_syntax.readability import _findings, changed_lines
+from rebrew.c_syntax.readability import changed_lines, findings
 from rebrew.c_syntax.symbolize import SiteReport
 from rebrew.config import ProjectConfig
 
@@ -57,12 +57,12 @@ class TestReadability:
                 side_effect=[first, first, first, conflict],
             ),
         ):
-            report = _findings(cfgs, {source: {2, 3}}, image_headers=False)
+            report = findings(cfgs, {source: {2, 3}}, image_headers=False)
             assert [(item["kind"], item["line"]) for item in report["items"]] == [
                 ("duplicate-declaration", 2),
                 ("raw-address", 3),
             ]
-            report = _findings(cfgs, {source: {2, 3}}, image_headers=False)
+            report = findings(cfgs, {source: {2, 3}}, image_headers=False)
             assert [(item["kind"], item["line"]) for item in report["items"]] == [
                 ("duplicate-declaration", 2),
             ]

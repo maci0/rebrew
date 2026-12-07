@@ -9,11 +9,11 @@ import pytest
 from rebrew.cu_map import (
     TUCluster,
     _call_graph_boost,
-    _cluster_to_dict,
     _contiguity_score,
     _invert_call_map,
     classify_gap,
     cluster_functions,
+    cluster_to_dict,
     scan_call_targets,
 )
 
@@ -448,7 +448,7 @@ class TestClusterToDict:
             evidence=["all gaps are padding"],
         )
 
-        d = _cluster_to_dict(cluster, registry)
+        d = cluster_to_dict(cluster, registry)
 
         assert d["cluster_id"] == 0
         assert d["va_start"] == "0x00001000"
@@ -468,7 +468,7 @@ class TestClusterToDict:
             evidence=["single function"],
         )
 
-        d = _cluster_to_dict(cluster, registry)
+        d = cluster_to_dict(cluster, registry)
         assert d["va_start"] == "0x10001000"
         assert d["functions"][0]["va"] == "0x10001000"
 
@@ -485,7 +485,7 @@ class TestClusterToDict:
             evidence=[],
         )
 
-        d = _cluster_to_dict(cluster, registry)
+        d = cluster_to_dict(cluster, registry)
         assert d["functions"][0]["gap_after"] == "padding"
         assert d["functions"][1]["gap_after"] is None
 
@@ -499,7 +499,7 @@ class TestClusterToDict:
             evidence=[],
         )
 
-        d = _cluster_to_dict(cluster, registry)
+        d = cluster_to_dict(cluster, registry)
         func = d["functions"][0]
         assert func["name"] == "MyFunc"
         assert func["size"] == 42

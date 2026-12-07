@@ -41,6 +41,7 @@ lazy from rich.text import Text
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION
 from rebrew.errors import RebrewError
+lazy import rebrew.ghidra as ghidra
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import binary_fingerprint, console, run_process_group, untrusted_literal
@@ -737,12 +738,8 @@ def fetch_ghidra(
     """
     import httpx  # Defer to save ~46 ms on non-MCP startup.
 
-    _sync_mod = importlib.import_module("rebrew.ghidra")
-    _fetch_raw = _sync_mod.fetch_mcp_tool_raw
-    _init_session = _sync_mod.init_mcp_session
-
     endpoint: str = (
-        kwargs.get("endpoint") or configured_ghidra_endpoint() or _sync_mod.DEFAULT_MCP_ENDPOINT
+        kwargs.get("endpoint") or configured_ghidra_endpoint() or ghidra.DEFAULT_MCP_ENDPOINT
     )
     program_path: str | None = kwargs.get("program_path")
 
@@ -751,12 +748,12 @@ def fetch_ghidra(
 
     try:
         with (
-            httpx.Client(timeout=_sync_mod.MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
+            httpx.Client(timeout=ghidra.MCP_REQUEST_TIMEOUT_S, trust_env=False) as client,
             contextlib.ExitStack() as cleanup,
         ):
-            session_id = _init_session(client, endpoint)
-            cleanup.callback(_sync_mod.end_mcp_session, client, endpoint, session_id)
-            result = _fetch_raw(
+            session_id = ghidra.init_mcp_session(client, endpoint)
+            cleanup.callback(ghidra.end_mcp_session, client, endpoint, session_id)
+            result = ghidra.fetch_mcp_tool_raw(
                 client,
                 endpoint,
                 "get-decompilation",
@@ -1317,7 +1314,6 @@ def cli_backend_state(name: str) -> BackendState:
     so a CLI run has an endpoint even when none is configured; ``rebrew ops``
     has none then.
     """
-    ghidra = importlib.import_module("rebrew.ghidra")
     return backend_state(name, endpoint=configured_ghidra_endpoint() or ghidra.DEFAULT_MCP_ENDPOINT)
 
 
@@ -1358,7 +1354,6 @@ def _ghidra_answers(endpoint: str) -> bool:
     """Whether the ReVa MCP server at *endpoint* opens a session; the failure is logged, bounded."""
     import httpx
 
-    ghidra = importlib.import_module("rebrew.ghidra")
     try:
         with httpx.Client(timeout=_PROBE_TIMEOUT_S, trust_env=False) as client:
             session = ghidra.init_mcp_session(client, endpoint)

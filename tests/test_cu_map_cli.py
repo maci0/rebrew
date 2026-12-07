@@ -8,7 +8,7 @@ lazy from pathlib import Path
 import pytest
 import typer
 
-from rebrew.cu_map import main
+from rebrew.cu_map_cli import main
 
 
 def _cfg(tmp_path: Path) -> SimpleNamespace:
@@ -35,18 +35,14 @@ def _setup(
     (tmp_path / "src" / "function_structure.json").write_text(
         json.dumps([{"va": 0x1000, "size": 64, "name": "fn_a"}]), encoding="utf-8"
     )
-    monkeypatch.setattr("rebrew.cu_map.require_config", lambda **kw: cfg)
-    monkeypatch.setattr("rebrew.cu_map.load_binary", lambda p: SimpleNamespace())
+    monkeypatch.setattr("rebrew.cu_map_cli.require_config", lambda **kw: cfg)
     monkeypatch.setattr(
         "rebrew.catalog.cached_function_list",
         lambda cfg: [{"va": 0x1000, "size": 64, "name": "fn_a"}],
     )
     monkeypatch.setattr(
-        "rebrew.cu_map.build_function_registry",
-        lambda funcs, cfg, bin_path=None: registry or {},
-    )
-    monkeypatch.setattr(
-        "rebrew.cu_map.cluster_functions", lambda *a, **k: clusters if clusters is not None else []
+        "rebrew.cu_map_cli.cluster_target",
+        lambda cfg: (clusters if clusters is not None else [], registry or {}),
     )
     return cfg
 

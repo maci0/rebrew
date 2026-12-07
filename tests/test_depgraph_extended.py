@@ -223,10 +223,10 @@ class TestDepgraphCli:
         self._cfg_and_patch(tmp_path, monkeypatch)
         calls = {"n": 0}
 
-        def _cu_map(json_output=False, target=None):
+        def _cu_map(cfg, json_output=False):
             calls["n"] += 1
 
-        monkeypatch.setattr("rebrew.cu_map.run_cu_map", _cu_map)
+        monkeypatch.setattr("rebrew.cu_map_cli.report_cu_map", _cu_map)
         result = CliRunner().invoke(app, ["--cu-map"])
         assert result.exit_code == 0
         assert calls["n"] == 1

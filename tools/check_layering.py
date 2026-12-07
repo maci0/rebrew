@@ -24,8 +24,10 @@ CLI it drives. The allowlists below come from those files.
 documented, so the two cannot diverge quietly. This rule counts imports
 inside TYPE_CHECKING blocks as well as runtime imports. The catalog's
 deliberate deferred ``formats.binary_loader`` import is still an edge.  A
-``__getattr__`` loader that names its target as a string is not seen; the
-packages that have one list their own submodule in the entry below.
+string ``importlib.import_module("rebrew.…")`` load is an edge too, so a
+deferred load cannot hide a direction the graph would forbid; a
+``__getattr__`` loader's own string table is the one exception the packages
+with one cover by listing their own submodule below.
 
 **A library does not import a command.**  A module that builds a Typer app or
 defines ``main_entry`` is a command, and a module that does neither is a
@@ -683,6 +685,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "blocker",
             "buildsys.link_order",
             "c_syntax.parser",
+            "c_syntax.readability",
             "c_syntax.type_metadata",
             "c_syntax.types",
             "catalog",
@@ -882,6 +885,123 @@ def _walk_modules(root: str) -> Iterator[tuple[str, Path, bool]]:
                 yield _module_name(path, package_root), path, file == "__init__.py"
 
 
+def _string_load_targets(node: ast.AST, known: set[str]) -> set[str]:
+    """The in-tree modules a literal ``import_module("rebrew.…")`` call reaches.
+
+    A string load defers exactly like a function-local import, so the same
+    scope rules apply wherever the call sits; it only differs in that no
+    import statement names the target for the graph tools to see.
+    """
+    if not isinstance(node, ast.Call):
+        return set()
+    func = node.func
+    if getattr(func, "attr", getattr(func, "id", "")) != "import_module":
+        return set()
+    if not node.args or not isinstance(node.args[0], ast.Constant):
+        return set()
+    name = node.args[0].value
+    if not isinstance(name, str) or (name != "rebrew" and not name.startswith("rebrew.")):
+        return set()
+    targets: set[str] = set()
+    rest = name
+    while rest:
+        if rest in known:
+            targets.add(rest)
+            break
+        rest = rest.rsplit(".", 1)[0] if "." in rest else ""
+    return targets
+
+
+def _expression_calls(node: ast.AST) -> Iterator[ast.Call]:
+    """Calls inside one expression, without descending into literal containers.
+
+    A literal's elements are data, not code the module runs to reach a
+    dependency, so a ``values = [0, 1, …]`` assignment is never walked
+    element by element; a string load tucked inside a container literal is
+    the accepted miss (ceiling: write the load as its own assignment).
+    Lambdas and comprehensions are deferred code, not this statement's.
+    """
+    stack: list[ast.AST] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(
+            current,
+            (
+                ast.List,
+                ast.Tuple,
+                ast.Set,
+                ast.Dict,
+                ast.ListComp,
+                ast.SetComp,
+                ast.DictComp,
+                ast.GeneratorExp,
+                ast.Lambda,
+            ),
+        ):
+            continue
+        if isinstance(current, ast.Call):
+            yield current
+        stack.extend(ast.iter_child_nodes(current))
+
+
+def _statement_string_load_targets(stmt: ast.stmt, known: set[str]) -> set[str]:
+    """String-load targets in *stmt*'s own expressions (its suites are other statements)."""
+    exprs: list[ast.AST] = []
+    for field in ("value", "test", "iter", "subject", "exc", "cause", "msg"):
+        expr = getattr(stmt, field, None)
+        if isinstance(expr, ast.expr):
+            exprs.append(expr)
+    if isinstance(stmt, ast.With):
+        exprs.extend(item.context_expr for item in stmt.items)
+    targets: set[str] = set()
+    for expr in exprs:
+        for call in _expression_calls(expr):
+            targets |= _string_load_targets(call, known)
+    return targets
+
+
+def _runtime_statements(tree: ast.Module) -> Iterator[ast.stmt]:
+    """Statements an import can hide in at run time, mirroring :func:`_all_runtime_imports`."""
+    stack: list[list[ast.stmt]] = [list(tree.body)]
+    while stack:
+        for stmt in stack.pop():
+            yield stmt
+            if isinstance(stmt, (ast.If, ast.Try, ast.ClassDef, ast.FunctionDef, ast.With)):
+                if (
+                    isinstance(stmt, ast.If)
+                    and isinstance(stmt.test, ast.Name)
+                    and stmt.test.id == "TYPE_CHECKING"
+                ):
+                    continue
+                if isinstance(stmt, ast.FunctionDef) and stmt.name == "main_entry":
+                    continue
+                stack.append(list(stmt.body))
+                stack.append(list(getattr(stmt, "orelse", [])))
+                for handler in getattr(stmt, "handlers", []):
+                    stack.append(list(handler.body))
+                stack.append(list(getattr(stmt, "finalbody", [])))
+
+
+def _module_scope_statements(tree: ast.Module) -> Iterator[ast.stmt]:
+    """Module-scope statements, mirroring :func:`_module_scope_imports`' suites."""
+    stack: list[list[ast.stmt]] = [list(tree.body)]
+    while stack:
+        for stmt in stack.pop():
+            yield stmt
+            if isinstance(stmt, (ast.If, ast.Try, ast.ClassDef)):
+                if (
+                    isinstance(stmt, ast.If)
+                    and isinstance(stmt.test, ast.Name)
+                    and stmt.test.id == "TYPE_CHECKING"
+                ):
+                    continue
+                stack.append(list(stmt.body))
+                stack.append(list(getattr(stmt, "orelse", [])))
+                for handler in getattr(stmt, "handlers", []):
+                    stack.append(list(handler.body))
+                stack.append(list(getattr(stmt, "finalbody", [])))
+
+
 def _rebrew_targets(
     module: str, is_package: bool, node: ast.Import | ast.ImportFrom, known: set[str]
 ) -> set[str]:
@@ -981,9 +1101,13 @@ def _package_externals(
         return []
     violations: list[Violation] = []
     for node in _statement_nodes(tree):
-        if not isinstance(node, (ast.Import, ast.ImportFrom)):
-            continue
-        for target in _rebrew_targets(module, is_package, node, known):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            targets = _rebrew_targets(module, is_package, node, known)
+        elif isinstance(node, ast.stmt):
+            targets = _statement_string_load_targets(node, known)
+        else:
+            targets = set()
+        for target in targets:
             # The package root loads before any submodule, so `from rebrew
             # import __version__` adds no edge the import did not already have.
             if target in (module, "rebrew"):
@@ -993,7 +1117,12 @@ def _package_externals(
                 continue
             if not _is_declared_external(package, rest):
                 violations.append(
-                    Violation(module, "undeclared package external", target, node.lineno)
+                    Violation(
+                        module,
+                        "undeclared package external",
+                        target,
+                        getattr(node, "lineno", 0),
+                    )
                 )
     return violations
 
@@ -1082,6 +1211,12 @@ def check_layering(root: str) -> list[Violation]:
                         library_edges.append(
                             Violation(module, "library imports a command", target, node.lineno)
                         )
+            for stmt in _runtime_statements(parsed):
+                for target in _statement_string_load_targets(stmt, known):
+                    if target != module and (module, target) not in DEFERRED_LIBRARY_COMMAND_EDGES:
+                        library_edges.append(
+                            Violation(module, "library imports a command", target, stmt.lineno)
+                        )
         is_leaf = module in LEAF_MODULES
         for node in _module_scope_imports(parsed):
             for target in _rebrew_targets(module, is_package, node, known):
@@ -1092,6 +1227,16 @@ def check_layering(root: str) -> list[Violation]:
                 elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
                     violations.append(
                         Violation(module, "composition-layer import", target, node.lineno)
+                    )
+        for stmt in _module_scope_statements(parsed):
+            for target in _statement_string_load_targets(stmt, known):
+                if target == module:
+                    continue
+                if is_leaf and target not in LEAF_ALLOWED_IMPORTS:
+                    violations.append(Violation(module, "leaf module", target, stmt.lineno))
+                elif target in COMPOSITION_LAYER and module not in COMPOSITION_LAYER:
+                    violations.append(
+                        Violation(module, "composition-layer import", target, stmt.lineno)
                     )
         violations.extend(_package_externals(module, is_package, known, parsed))
     violations.extend(edge for edge in library_edges if edge.target in commands)

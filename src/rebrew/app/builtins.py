@@ -143,7 +143,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         ),
         CliComponent(
             name="symbolize",
-            module="rebrew.c_syntax.symbolize",
+            module="rebrew.c_syntax.symbolize_cli",
             help="Rewrite raw (T *) 0xVA casts to the data symbols the reference relocates.",
             panel="",
         ),
@@ -175,7 +175,7 @@ DOMAIN_COMPONENTS: dict[str, tuple[CliComponent, ...]] = {
         ),
         CliComponent(
             name="check-readability",
-            module="rebrew.c_syntax.readability",
+            module="rebrew.source.readability_cli",
             help="Check changed C lines for duplicate declarations and evidenced raw addresses.",
             panel="",
         ),
