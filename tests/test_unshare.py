@@ -1679,6 +1679,49 @@ class TestRecordedImageTag:
         assert asked == [self.TAG, self.TAG]
 
 
+class TestAcceptConnectionCap:
+    def test_over_cap_connections_close_without_spawning(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Idle control sockets must not spawn one answer thread each forever."""
+        import threading
+        import time
+
+        release = threading.Event()
+        spawned: list[Any] = []
+        closed: list[Any] = []
+
+        class _HeldConnection:
+            def close(self) -> None:
+                closed.append(self)  # type: ignore[arg-type]
+
+        held = [_HeldConnection() for _index in range(3)]
+        held_iter = iter(held)
+
+        class _Listener:
+            def accept(self) -> tuple[Any, Any]:
+                try:
+                    return next(held_iter), None
+                except StopIteration as exc:
+                    raise OSError("shut down") from exc
+
+        def answer(connection: Any, _pool: Any) -> None:
+            spawned.append(connection)
+            release.wait(timeout=5)
+
+        monkeypatch.setattr(unshare, "_SESSION_MAX_CONNECTIONS", 1)
+        monkeypatch.setattr(unshare, "_answer", answer)
+        unshare._accept(_Listener(), object())  # type: ignore[arg-type]
+        try:
+            deadline = time.monotonic() + 5
+            while len(spawned) < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert len(spawned) == 1
+            assert closed == held[1:]
+        finally:
+            release.set()
+
+
 class TestServeSessionsAcceptThread:
     def test_command_failure_joins_accept_thread_and_closes_pool(
         self, monkeypatch: pytest.MonkeyPatch

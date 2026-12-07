@@ -916,6 +916,13 @@ _recompile_clients: dict[float, Any] = {}
 #: Cap live clients so a process that visits many configured timeouts does
 #: not retain a keep-alive pool for each one indefinitely.
 _RECOMPILE_CLIENTS_MAX = 4
+#: Cap evicted clients still held by a caller. An evicted client cannot be
+#: closed mid-request, but a caller that never releases (or a thread stuck
+#: in a request past its timeout) must not retain a pooled connection, and
+#: the threads holding it, without bound: past this many, the oldest retired
+#: client is closed under its holders, which aborts those requests rather
+#: than letting the retired set grow for the process lifetime.
+_RECOMPILE_RETIRED_MAX = 16
 #: Requests currently running per pooled client, keyed by ``id(client)``.
 #: An evicted client cannot be closed while a thread is mid-request on it, so
 #: eviction defers the close until the last holder releases; without this the
@@ -1277,6 +1284,10 @@ def _shared_recompile_client(timeout: float) -> Any:
             victim = _recompile_clients.pop(next(iter(_recompile_clients)))
             if _recompile_inflight.get(id(victim), 0) > 0:
                 _recompile_retired.append(victim)
+                while len(_recompile_retired) > _RECOMPILE_RETIRED_MAX:
+                    overflow = _recompile_retired.pop(0)
+                    _recompile_inflight.pop(id(overflow), None)
+                    overflow.close()
             else:
                 _recompile_inflight.pop(id(victim), None)
                 victim.close()
@@ -1287,11 +1298,15 @@ def _shared_recompile_client(timeout: float) -> Any:
 
 
 def _recompile_release(client: Any) -> None:
-    """Drop one hold; close *client* if eviction already retired it."""
+    """Drop one hold; close *client* if eviction already retired it.
+
+    A client the retired cap already closed under its holders is no longer
+    in either registry; releasing it is a no-op, not a second close."""
     with _recompile_client_lock:
         key = id(client)
-        if _recompile_inflight.get(key, 1) > 1:
-            _recompile_inflight[key] -= 1
+        held = _recompile_inflight.get(key)
+        if held is not None and held > 1:
+            _recompile_inflight[key] = held - 1
             return
         _recompile_inflight.pop(key, None)
         if client in _recompile_retired:

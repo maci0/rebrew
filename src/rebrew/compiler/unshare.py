@@ -757,6 +757,12 @@ _SIGNALLED_STATUS = 128
 _SESSION_ANSWER_GRACE_S = 30
 #: Seconds a stopped sandbox gets to exit after its channel closes.
 _SESSION_STOP_TIMEOUT_S = 10
+#: Connections the warm-session accept loop answers at once. The pool admits
+#: only *workers* runs, but a client holding its control socket open must not
+#: spawn an answer thread (and hold its two passed descriptors) per connection
+#: without bound; past the cap the socket is closed unanswered, like the
+#: dashboard and ops servers refuse over-cap connections.
+_SESSION_MAX_CONNECTIONS = 64
 #: Characters of a stopped sandbox's log kept in an error message.
 _LOG_TAIL_CHARS = 2000
 
@@ -1131,13 +1137,51 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
 
 
 def _accept(listener: socket.socket, pool: _SessionPool) -> None:
-    """Answer each connection on its own thread until *listener* shuts down."""
+    """Answer each connection on its own thread until *listener* shuts down.
+
+    At most :data:`_SESSION_MAX_CONNECTIONS` answer threads run at once: a
+    client that opens control sockets and sends nothing would otherwise hold
+    one thread (and, once it sends descriptors, two fds) per connection
+    forever. Past the cap the new socket is closed unanswered; its client
+    reads that as a dead server and runs in a fresh sandbox, as it already
+    does when no server answers."""
+    active = [0]
+    lock = threading.Lock()
+
+    def answer(connection: socket.socket) -> None:
+        try:
+            _answer(connection, pool)
+        finally:
+            with lock:
+                active[0] -= 1
+
     while True:
         try:
             connection, _ = listener.accept()
         except OSError:
             return  # shut down: the build command has finished
-        threading.Thread(target=_answer, args=(connection, pool), daemon=True).start()
+        with lock:
+            admitted = active[0] < _SESSION_MAX_CONNECTIONS
+            if admitted:
+                active[0] += 1
+            in_flight = active[0]
+        if not admitted:
+            logging.getLogger(__name__).warning(
+                "warm session server refusing connection: %d already in flight (cap %d)",
+                in_flight,
+                _SESSION_MAX_CONNECTIONS,
+            )
+            with contextlib.suppress(OSError):
+                connection.close()
+            continue
+        try:
+            threading.Thread(target=answer, args=(connection,), daemon=True).start()
+        except BaseException:
+            with lock:
+                active[0] -= 1
+            with contextlib.suppress(OSError):
+                connection.close()
+            raise
 
 
 def serve_sessions(command: list[str], *, workers: int) -> int:

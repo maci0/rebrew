@@ -1223,6 +1223,31 @@ class TestCompileViaRecompile:
         compile_mod._close_recompile_client()
         assert sorted(closed) == [10.0, 20.0]
 
+    def test_retired_clients_are_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Evicted-but-held clients close past the cap instead of retaining
+        a pooled connection (and its holders) for the process lifetime."""
+        closed: list[float] = []
+
+        class _Closable:
+            def __init__(self, timeout: float) -> None:
+                self.timeout = timeout
+
+            def close(self) -> None:
+                closed.append(self.timeout)
+
+        monkeypatch.setattr(compile_mod, "_RECOMPILE_CLIENTS_MAX", 1)
+        monkeypatch.setattr(compile_mod, "_RECOMPILE_RETIRED_MAX", 2)
+        monkeypatch.setattr(compile_mod, "_recompile_clients", {})
+        monkeypatch.setattr(compile_mod, "_recompile_retired", [])
+        monkeypatch.setattr(compile_mod, "_recompile_inflight", {})
+        monkeypatch.setattr(httpx, "Client", lambda timeout, trust_env=True: _Closable(timeout))
+        held = [compile_mod._shared_recompile_client(float(step)) for step in range(6)]
+        assert len(compile_mod._recompile_retired) <= 2
+        assert closed == [0.0, 1.0, 2.0]
+        compile_mod._recompile_release(held[0])
+        assert closed == [0.0, 1.0, 2.0]
+        compile_mod._close_recompile_client()
+
     def test_acquisition_retains_so_no_interleaving_can_close_a_handed_out_client(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
