@@ -246,11 +246,15 @@ def list_skills(
         limit = require_non_negative(limit, "--limit", json_mode=json_output)
     skills = _list_skills()
     page = skills[offset : offset + limit if limit is not None else None]
+    truncated = len(skills) - offset - len(page) > 0
     if json_output:
         json_print(
             {
                 "items": [{key: skill[key] for key in selected} for skill in page],
                 "total": len(skills),
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
             }
         )
         return
@@ -259,6 +263,11 @@ def list_skills(
         console.print("[yellow]No skills found under agent-skills/.[/yellow]")
         return
 
+    if truncated:
+        console.print(
+            f"[dim]showing {len(page)} of {len(skills)} (offset {offset}, limit {limit}); "
+            "increase --limit or omit it for all[/dim]"
+        )
     table = TerminalTable(show_header=True, header_style="bold")
     table.add_column("Name", style="cyan", no_wrap=True)
     table.add_column("Description")

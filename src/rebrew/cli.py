@@ -943,7 +943,18 @@ def select_output_fields(
     if fields is None:
         return ()
     if not json_mode:
-        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
+        # Under `-o text` the explicit text choice wins over a command
+        # `--json`, so only the no-root-format case may suggest `--json`.
+        with _invocation_lock:
+            root_choice = _invocation_root_choice
+        if root_choice is None:
+            root_choice = _argv_format_choice()
+        hint = (
+            "Pass --json."
+            if root_choice != "text"
+            else "Remove -o text to use --fields."
+        )
+        error_exit("--fields requires JSON output", kind="usage", hint=hint)
     selected = tuple(field.strip() for field in fields.split(",") if field.strip())
     if not selected:
         return ()

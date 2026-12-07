@@ -284,15 +284,39 @@ def test_skills_pagination_and_fields(tmp_path: Path, monkeypatch: pytest.Monkey
         monkeypatch,
     )
     assert result.exit_code == 0, result.stderr
-    assert cli_payload(result) == {
-        "items": [{"name": all_skills["items"][1]["name"]}],
-        "total": all_skills["total"],
-    }
+    payload = cli_payload(result)
+    assert payload["items"] == [{"name": all_skills["items"][1]["name"]}]
+    assert payload["total"] == all_skills["total"]
+    assert payload["offset"] == 1
+    assert payload["limit"] == 1
+    assert payload["truncated"] is True
     invalid = _invoke(
         ["-o", "json", "skills", "list", "--fields", "missing"], tmp_path, monkeypatch
     )
     assert invalid.exit_code == 2
     assert json.loads(invalid.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+
+
+def test_placement_checks_declare_pagination(schema_document: dict) -> None:
+    commands = _commands(schema_document)
+    for path in ("build check-text-placement", "build check-data-placement"):
+        command = commands[path]
+        assert command["cardinality"] == "unbounded", path
+        assert command["pagination"] == {
+            "style": "offset",
+            "offset_arg": "--offset",
+            "limit_arg": "--limit",
+        }, path
+
+
+def test_fields_hint_respects_explicit_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    forced = _invoke(["-o", "text", "todo", "--json", "--fields", "category"], tmp_path, monkeypatch)
+    assert forced.exit_code == 2
+    assert "Remove -o text" in forced.stderr
+    assert "Pass --json" not in forced.stderr
+    plain = _invoke(["todo", "--fields", "category"], tmp_path, monkeypatch)
+    assert plain.exit_code == 2
+    assert "Pass --json" in plain.stderr
 
 
 def test_explicit_text_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

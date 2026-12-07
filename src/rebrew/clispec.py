@@ -494,6 +494,13 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
             {"name": "text", "type": "string"},
             {"name": "xrefs", "type": "array", "items": {"type": "object"}},
         ]
+    elif path in {"build check-text-placement", "build check-data-placement"}:
+        # Paginated mismatch lists: the JSON payload carries offset/limit/
+        # truncated and the text list is cut by --limit, so a script paging
+        # with --offset must see the declaration.
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["stdout_schema"] = {}
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
         entry["output_fields"] = [
