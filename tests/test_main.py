@@ -72,6 +72,24 @@ class TestUmbrellaCli:
         assert "No such command" in r.output
         assert "definitely-not-a-command" in r.output
 
+    def test_unknown_command_with_help_is_a_usage_error(self) -> None:
+        """``rebrew stats --help`` must not exit 0 showing root help."""
+        r = runner.invoke(app, ["stats", "--help"])
+        assert r.exit_code == 2
+        assert r.stdout == ""
+        assert "No such command 'stats'. Did you mean 'status'?" in r.stderr
+        nested = runner.invoke(app, ["cache", "badcmd", "--help"])
+        assert nested.exit_code == 2
+        assert "No such command 'badcmd'." in nested.stderr
+        # Help still wins over bad options on a real command.
+        assert runner.invoke(app, ["status", "--bad", "--help"]).exit_code == 0
+
+    def test_no_input_after_subcommand_is_accepted(self) -> None:
+        """Global options parse after the subcommand too (like --no-color)."""
+        r = runner.invoke(app, ["status", "--no-input", "--help"])
+        assert r.exit_code == 0
+        assert "--no-input" in r.stdout
+
     def test_no_args_shows_root_help(self) -> None:
         r = runner.invoke(app, [])
         assert r.exit_code == 0

@@ -44,6 +44,7 @@ lazy from typer._click.core import Command as TyperBaseCommand
 lazy from typer._click.core import Context as TyperContext
 lazy from typer._click.core import Parameter as TyperParameter
 lazy from typer._click.exceptions import BadOptionUsage
+lazy from typer._click.exceptions import UsageError as TyperUsageError
 lazy from typer.models import ParamMeta
 
 from rebrew.config import (
@@ -608,6 +609,10 @@ _invocation_root_ctx: TyperContext | None = None
 #: command in-process, so the parse args are the only record of the request.
 _invocation_args_json = False
 
+#: ``--no-input`` given after the subcommand (the injected copy). The root
+#: spelling stays in the root context; this record covers the leaf spelling.
+_invocation_no_input = False
+
 #: Guards the invocation globals above. A command running worker
 #: threads can reach :func:`error_exit`/:func:`_write_error` from more than
 #: one thread (the ops server embeds commands in-process), and an
@@ -1119,6 +1124,18 @@ def _apply_no_color(ctx: TyperContext, param: TyperParameter, value: bool) -> No
         disable_color()
 
 
+def _apply_no_input(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
+    """Eager ``--no-input`` callback: record the choice after the subcommand.
+
+    The root flag lands in the root context; this injected copy lands in the
+    leaf context, so :func:`no_input_requested` also reads this record.
+    """
+    global _invocation_no_input
+    if value and not ctx.resilient_parsing:
+        with _invocation_lock:
+            _invocation_no_input = True
+
+
 def _declares(cmd: TyperBaseCommand, *names: str) -> bool:
     """True when *cmd* already declares any of *names* (long or short form)."""
     return any(name in param.opts for param in cmd.params for name in names)
@@ -1202,11 +1219,40 @@ def _global_option(name: str) -> TyperOption:
                 help=NO_COLOR_HELP,
             ),
         )
+    if name == "no_input":
+        return _option(
+            "no_input",
+            bool,
+            typer.Option(
+                False,
+                "--no-input",
+                is_eager=True,
+                expose_value=False,
+                callback=_apply_no_input,
+                help=NO_INPUT_HELP,
+            ),
+        )
     raise ValueError(f"no injected global option {name!r}")
 
 
-def _help_args(cmd: TyperBaseCommand, args: list[str]) -> list[str]:
-    """Give help priority over validation while preserving the command route."""
+def _unknown_command_message(cmd: TyperBaseCommand, name: str) -> str:
+    """Click-style ``No such command`` text, with a close-match suggestion."""
+    import difflib
+
+    message = f"No such command {name!r}."
+    match = difflib.get_close_matches(name, list(getattr(cmd, "commands", {})), n=1)
+    if match:
+        message += f" Did you mean {match[0]!r}?"
+    return message
+
+
+def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> list[str]:
+    """Give help priority over validation while preserving the command route.
+
+    Help still wins over bad options and missing arguments, but an unknown
+    command word before ``--help`` is a usage error, not the parent's help:
+    ``rebrew stats --help`` must not exit 0 showing root help.
+    """
     help_index = next(
         (index for index, token in enumerate(args) if token in ("--", "--help", "-h")), None
     )
@@ -1227,7 +1273,7 @@ def _help_args(cmd: TyperBaseCommand, args: list[str]) -> list[str]:
             elif not token.startswith("-"):
                 if token in children:
                     return args[index:]
-                break
+                raise TyperUsageError(_unknown_command_message(cmd, token), ctx)
     return [args[help_index]]
 
 
@@ -1272,7 +1318,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
             _invocation_value_options = frozenset(_value_option_names(ctx))
         capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
-            args = _help_args(cmd, args)
+            args = _help_args(cmd, args, ctx)
         return original_parse_for_output(ctx, args)
 
     cmd.parse_args = parse_args_for_output  # type: ignore[method-assign]
@@ -1330,6 +1376,8 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         cmd.params.append(copy.copy(_global_option("quiet")))
     if not _declares(cmd, "--no-color"):
         cmd.params.append(copy.copy(_global_option("no_color")))
+    if not _declares(cmd, "--no-input"):
+        cmd.params.append(copy.copy(_global_option("no_input")))
     # Typer 0.29 labels a flag <bool> and a repeatable option <list[str]> in help. A flag takes no value
     # and each use of a repeatable option takes one, and the wider labels narrow the flag column until
     # long names are cut at 60 columns, so the help labels what one use takes. --help is built per
@@ -1361,14 +1409,18 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         elif flags & {"--json", "--output", "--dry-run", "--apply"}:
             param.rich_help_panel = "Output options"
         elif (
-            flags & {"--version", "--verbose", "--quiet"}
-            and param.help
-            in {
-                VERSION_HELP,
-                VERBOSE_HELP,
-                QUIET_HELP,
-            }
-        ) or (flags & {"--no-color"} and param.help == NO_COLOR_HELP):
+            (
+                flags & {"--version", "--verbose", "--quiet"}
+                and param.help
+                in {
+                    VERSION_HELP,
+                    VERBOSE_HELP,
+                    QUIET_HELP,
+                }
+            )
+            or (flags & {"--no-color"} and param.help == NO_COLOR_HELP)
+            or (flags & {"--no-input"} and param.help == NO_INPUT_HELP)
+        ):
             param.rich_help_panel = "Global options"
     panel_order = {"Output options": 1, "Project options": 2, "Global options": 3}
     cmd.params.sort(
@@ -1578,6 +1630,7 @@ def run_cli(app: Callable[[], Any]) -> None:
         _invocation_root_ctx = None
         _invocation_root_seen = False
         _invocation_args_json = False
+        _invocation_no_input = False
 
     def entry() -> None:
         from rebrew.metadata.bindings import binding_conflicts, report_skipped_records
@@ -1724,7 +1777,10 @@ def stdin_is_tty() -> bool:
 
 
 def no_input_requested() -> bool:
-    """Whether the caller disabled interactivity with the root option."""
+    """Whether the caller disabled interactivity (before or after the command)."""
+    with _invocation_lock:
+        if _invocation_no_input:
+            return True
     ctx = typer_click_globals.get_current_context(silent=True)
     return bool(ctx is not None and ctx.find_root().params.get("no_input"))
 
