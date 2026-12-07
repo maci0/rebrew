@@ -853,12 +853,16 @@ class TestPackagingMetadata:
 
         git = "@ git+https://github.com/maci0/rebrew.git'"
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        assert "uv tool install git+https://github.com/maci0/rebrew.git" in readme
+        # README git installs carry a pinned release tag: an unpinned
+        # ``git+`` URL resolves the moving default branch.  The pinned form
+        # contains the unpinned prefix the messages use, so both stay true.
+        assert "uv tool install git+https://github.com/maci0/rebrew.git@v" in readme
+        assert "rebrew.git@v" + __import__("rebrew").__version__ in readme
         assert f"uv tool install --reinstall 'rebrew[prove] {git}" in _ANGR_MISSING_MSG
         assert "--editable '/path/to/rebrew[prove]'" in _ANGR_MISSING_MSG
         assert "uv sync --extra prove" not in _ANGR_MISSING_MSG
         assert f"uv tool install --reinstall 'rebrew[binsync] {git}" in _DECLIB_MISSING_MSG
-        assert f"'rebrew[prove] {git}" in readme
+        assert "'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@v" in readme
         for text in (_ANGR_MISSING_MSG, _DECLIB_MISSING_MSG, readme):
             assert "pip install 'rebrew[" not in text
             assert 'install -e ".[' not in text

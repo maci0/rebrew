@@ -34,10 +34,11 @@ Install it from its download directory.
 uv tool install ./rebrew-*.whl
 ```
 
-Or install from source:
+Or install from source at a pinned release tag (an unpinned `git+` URL
+tracks the moving default branch):
 
 ```bash
-uv tool install git+https://github.com/maci0/rebrew.git
+uv tool install git+https://github.com/maci0/rebrew.git@v6.116.0
 ```
 
 Onboard and check the binary in an empty project directory.
@@ -64,7 +65,7 @@ uv tool install --reinstall "rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.
 Reinstall from Git with its URL.
 
 ```bash
-uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'
+uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@v6.116.0'
 ```
 
 Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. See

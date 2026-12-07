@@ -856,7 +856,9 @@ components:
         latency_ms_avg:
           type: number
           minimum: 0
-          description: Mean handler latency over answered requests (`latency_ms_total` over `requests`), in milliseconds.
+          description: >-
+            Mean handler latency over answered requests (`latency_ms_total`
+            over `requests`), in milliseconds.
         active_connections:
           type: integer
           minimum: 0

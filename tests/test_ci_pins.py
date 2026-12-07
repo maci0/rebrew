@@ -1095,6 +1095,28 @@ class TestCiPins:
         )
         assert "set -eu" in text
 
+    def test_workflow_multiline_steps_fail_fast(self) -> None:
+        """Every multi-line CI ``run: |`` step starts ``set -euo pipefail``.
+
+        GitHub's default bash runs ``-e`` only, so a step chaining an
+        install and a gate could continue past a failed first command and
+        report a gate that never ran; a bare ``set -eu`` also misses a
+        failing pipeline stage (the jq gate in toolchain-sync).
+        """
+        for path in (CI_YML, SYNC_YML):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            for i, line in enumerate(lines):
+                if not re.match(r"^\s*run: \|$", line):
+                    continue
+                indent = len(line) - len(line.lstrip())
+                body = []
+                for nxt in lines[i + 1 :]:
+                    if nxt.strip() and (len(nxt) - len(nxt.lstrip())) <= indent:
+                        break
+                    body.append(nxt.strip())
+                body = [entry for entry in body if entry]
+                assert body and body[0] == "set -euo pipefail", (path.name, body[:2])
+
     def test_test_targets_pin_locale_timezone_and_hash_seed(self) -> None:
         """`make test` compiles C embedding __DATE__/__TIME__ and timestamps.
 
@@ -1636,6 +1658,23 @@ class TestCiPins:
         # A umask attached to one command does not reach the next; the two
         # `uv build` lines now inherit it from the recipe shell.
         assert "umask 022 && SOURCE_DATE_EPOCH" not in build
+
+    def test_buildinfo_block_unsets_ambient_git_and_python_env(self) -> None:
+        """The manifest shell must drop ambient GIT_*/PYTHON* before git/uv.
+
+        The uv build and SBOM lines run under ``env -u`` neutralization, but
+        the buildinfo block runs ``git status``/``git rev-parse`` and
+        ``uv python find`` bare: a hook-exported GIT_DIR pointed the
+        recorded source-commit at another tree while the manifest claimed
+        ``ambient-env=neutralized``.  The unset loop must precede them.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        build = text.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        unset_at = build.index('unset "$$v"')
+        assert unset_at < build.index("git status --porcelain")
+        assert unset_at < build.index("uv python find")
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "PYTHONPATH"):
+            assert name in build[:unset_at], name
 
     def test_sbom_written_with_a_pinned_umask(self) -> None:
         """The BOM ships beside the wheel, so its mode is not the caller's.

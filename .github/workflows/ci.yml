@@ -54,6 +54,7 @@ jobs:
       - name: Install native build prerequisites
         # python-flirt builds from its sdist; cargo links with cc.
         run: |
+          set -euo pipefail
           bash tools/ci_apt_install.sh build-essential
       - name: Install dependencies
         # --all-extras matters for mypy: prove.py's angr/SimProcedure stubs
@@ -70,12 +71,14 @@ jobs:
         run: make format-check
       - name: C format check
         run: |
+          set -euo pipefail
           bash tools/ci_apt_install.sh clang-format
           make clang-format-check
       - name: C analysis check
         # unshare_runner.c includes <json-c/json.h>; without libjson-c-dev
         # clang-tidy stops at a missing-header compiler error.
         run: |
+          set -euo pipefail
           bash tools/ci_apt_install.sh clang-tidy libjson-c-dev
           make clang-tidy-check
       - name: C unoptimized check
@@ -83,6 +86,7 @@ jobs:
         # json-c, so this step installs the latter two (build-essential
         # above already provides cc) or the gate never runs in CI.
         run: |
+          set -euo pipefail
           bash tools/ci_apt_install.sh pkg-config libjson-c-dev
           make c-unoptimized-check
       - name: Mypy type check
@@ -124,6 +128,7 @@ jobs:
         # python-flirt builds from its sdist (cargo links with cc); the vnu
         # step below runs the W3C validator jar on this JDK.
         run: |
+          set -euo pipefail
           bash tools/ci_apt_install.sh default-jdk build-essential
       - name: Install dependencies
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
@@ -161,6 +166,7 @@ jobs:
       - name: Report coverage steps skipped on this matrix leg
         if: matrix.python-version != '3.15.2'
         run: |
+          set -euo pipefail
           echo "SKIPPED-CI-COVERAGE-GATE: seven steps gated to python 3.15.2"
           echo "(vnu cache and install, per-test timings restore, make coverage,"
           echo "per-test timings upload, fixture freshness, idempotency sweep)"
@@ -381,7 +387,7 @@ jobs:
         env:
           SKIP: ruff-check,ruff-format,mypy
         run: |
-          set -eu
+          set -euo pipefail
           echo "SKIPPED-hooks: ruff-check,ruff-format,mypy (lint job runs them; see Lint job)"
           make check
 
