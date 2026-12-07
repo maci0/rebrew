@@ -589,9 +589,16 @@ class TestRouter:
                 "offset": [str(offset)],
             },
         )
-        if status != HTTPStatus.OK:
-            return
+        # A non-200 here is a failure, not a skip: returning would let a
+        # regression that 500s on limit=10**9 pass vacuously.
+        assert status == HTTPStatus.OK, body[:200]
         payload = json.loads(body)
         assert 0 < payload["limit"] <= _MAX_LIMIT
         assert 0 <= payload["offset"] <= VA_MAX
         assert len(payload[_ROW_KEY[path]]) <= payload["limit"]
+        # The requested limit is honoured up to the cap, and the offset
+        # echoes back clamped: returning the default/default for every
+        # request would satisfy the bounds above while breaking paging.
+        if limit > 0:
+            assert payload["limit"] == min(limit, _MAX_LIMIT)
+        assert payload["offset"] == min(max(offset, 0), VA_MAX)

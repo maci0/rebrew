@@ -561,12 +561,15 @@ class TestAllMutationsProduceValidC:
         from rebrew.matcher.mutator import quick_validate
 
         bad: list[str] = []
+        applied = 0
         for src in _VALID_C_CORPUS:
             for m in ALL_MUTATIONS:
                 for seed in (1, 42):
                     out = m(src, random.Random(seed))
                     if out is None or out == src:
                         continue
+                    applied += 1
                     if not quick_validate(out):
                         bad.append(f"{m.__name__} seed={seed} on {src[:20]!r} -> {out[:70]!r}")
+        assert applied >= 1, "no mutation applied to the corpus; validation loop was vacuous"
         assert not bad, "mutations produced invalid C:\n" + "\n".join(bad)

@@ -78,7 +78,9 @@ class TestFindStagedObjectUnicode:
         from rebrew.compiler.dosbox import find_staged_object
 
         (tmp_path / "STRASSE.OBJ").write_bytes(b"x")
-        assert find_staged_object(tmp_path, "straße.C") is not None
+        found = find_staged_object(tmp_path, "straße.C")
+        assert found is not None
+        assert found.name == "STRASSE.OBJ"
 
     def test_drop_stale_object_unifies_spellings(self, tmp_path: Path) -> None:
         from rebrew.compiler.dosbox import _drop_stale_object

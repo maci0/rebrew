@@ -2194,12 +2194,15 @@ class TestRedundantParensSkipsFunctionName:
         """`int (f)(int x) { ... }` is legal C but the validator's function-start
         gate rejects it, so the mutant never reached the compiler."""
         src = "int f(int x) { return x + 1; }\n"
+        applied = 0
         for seed in range(20):
             result = mut_add_redundant_parens(src, random.Random(seed))
             if result is None:
                 continue
+            applied += 1
             assert not result.startswith("int (f)"), result
             assert quick_validate(result), result
+        assert applied >= 1, "mut_add_redundant_parens never applied across 20 seeds"
 
 
 class TestPragmaAnchorOrdering:

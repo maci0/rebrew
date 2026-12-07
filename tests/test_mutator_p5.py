@@ -294,7 +294,7 @@ class TestMutDummyStackVars:
                 seen.add("char")
             elif "volatile int _spad_" in res:
                 seen.add("int")
-        assert seen  # both paths exercised across seeds
+        assert seen == {"char", "int"}, f"expected both pad paths across seeds, got {seen}"
 
     def test_no_function_body_returns_none(self) -> None:
         from rebrew.matcher.mutator import mut_dummy_stack_vars

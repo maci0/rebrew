@@ -204,8 +204,11 @@ class TestLinkOrderCli:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _make_project(tmp_path, {"a.c": 0x10001000})
+        before = (tmp_path / "CMakeLists.txt").read_text(encoding="utf-8")
         result = _invoke(tmp_path, monkeypatch, "--check", "--apply")
         assert result.exit_code == 2
+        assert "--check cannot be combined with --apply" in result.output
+        assert (tmp_path / "CMakeLists.txt").read_text(encoding="utf-8") == before
 
     def test_json_payload(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _make_project(tmp_path, {"a.c": 0x10001000, "b.c": 0x10003000})
@@ -224,6 +227,7 @@ class TestLinkOrderCli:
         (tmp_path / "CMakeLists.txt").unlink()
         result = _invoke(tmp_path, monkeypatch)
         assert result.exit_code == 2
+        assert "CMakeLists.txt not found" in result.output
 
     def test_keywords_preserved_on_apply(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
