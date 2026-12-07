@@ -14,7 +14,7 @@ lazy from rebrew.compiler import toolchain as registry
 lazy from rebrew.compiler.temp_dirs import writable_temp_dir
 lazy from rebrew.compiler.toolchain import ToolchainError, cached_image_digest, run_toolchain
 lazy from rebrew.formats.binary_loader import decode_binary_name, load_binary, sniff_image_endian
-lazy from rebrew.formats.xtensa import xtensa_symbol_relocations
+lazy from rebrew.formats.xtensa import find_elf_symbol, xtensa_symbol_relocations
 
 _NAME = re.compile(r"[A-Za-z_.$][A-Za-z0-9_.$-]*\Z")
 _DISASM_LINE = re.compile(r"^\s*([0-9a-fA-F]+):\s+([0-9a-fA-F]+)\s+(.+)")
@@ -40,16 +40,7 @@ def link_xtensa_function(
     elf = lief.ELF.parse(str(obj_path))
     if elf is None or elf.header.machine_type != lief.ELF.ARCH.XTENSA:
         raise ValueError("native Xtensa link requires an Xtensa object")
-    names = (symbol, symbol[1:] if symbol.startswith("_") else "_" + symbol)
-    target = next(
-        (
-            s
-            for name in names
-            for s in elf.symtab_symbols
-            if s.name == name and s.section is not None
-        ),
-        None,
-    )
+    target = find_elf_symbol(elf, symbol)
     if target is None or target.section is None:
         raise ValueError("native Xtensa link requires a function section")
     target_name = decode_binary_name(target.name)

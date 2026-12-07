@@ -104,6 +104,24 @@ _LEGACY_DDL = (
 _CONNECTIONS = threading.local()
 
 
+def _reject_extra_schema_objects(
+    connection: sqlite3.Connection, location: Path, version: int
+) -> None:
+    # ``NOT LIKE 'sqlite_%'`` would filter out decoys such as ``sqliteXevil``
+    # (``_`` is a wildcard), letting a hand-added object pass this check;
+    # compare the prefix literally instead.
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+    allowed = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    if [obj for obj in objects if obj not in allowed]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+
+
 def _check_database_schema(
     connection: sqlite3.Connection, location: Path, *, allow_unprovisioned: bool = False
 ) -> bool:
@@ -126,20 +144,7 @@ def _check_database_schema(
     ).fetchone()
     if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    # ``NOT LIKE 'sqlite_%'`` would filter out decoys such as
-    # ``sqliteXevil`` (``_`` is a wildcard), letting a hand-added object
-    # pass the exact-schema check; compare the prefix literally instead.
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    extra = [obj for obj in objects if obj not in allowed]
-    if extra:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    _reject_extra_schema_objects(connection, location, version)
     indexes = {
         str(name): " ".join(str(sql).split())
         for name, sql in connection.execute(
@@ -190,17 +195,7 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     # A legacy database may carry stray indexes from the old UNIQUE/PK; the
     # rebuild above drops them with the old table, so only the new
     # autoindex and the path-tail index remain.  Verify no extra survives.
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    extra = [obj for obj in objects if obj not in allowed]
-    if extra:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 1")
+    _reject_extra_schema_objects(connection, location, 1)
 
 
 def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:

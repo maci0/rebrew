@@ -176,12 +176,14 @@ def _decode_nulls(document: dict[str, Any]) -> dict[str, Any]:
         tables.extend(entry for entry in entries.values() if isinstance(entry, dict))
     for table in tables:
         for key in _NULLABLE_FIELDS:
-            if table.get(key) == "":
+            value = table.get(key)
+            if isinstance(value, str) and not value:
                 table[key] = None
     for row in document.get("results", []) if isinstance(document.get("results"), list) else []:
         if isinstance(row, dict):
             for key in _NULLABLE_FIELDS:
-                if row.get(key) == "":
+                value = row.get(key)
+                if isinstance(value, str) and not value:
                     row[key] = None
     return document
 

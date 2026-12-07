@@ -33,6 +33,7 @@ lazy from collections.abc import Iterator, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
+lazy from rebrew.c_syntax.types import array_declarator_brackets
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.metadata.data import iter_data_symbols, load_data_document
@@ -603,20 +604,6 @@ def _iter_file_scope_decls(text: str) -> Iterator[tuple[Any, bytes]]:
             stack.extend(reversed(node.named_children))
 
 
-def _array_bracket_text(node: Any, raw: bytes) -> str:
-    """Return the ``[...]`` slice of an ``array_declarator`` node."""
-    start: int | None = None
-    end: int | None = None
-    for child in node.children:
-        if child.type == "[" and start is None:
-            start = int(child.start_byte)
-        elif child.type == "]" and start is not None:
-            end = int(child.end_byte)
-    if start is None or end is None:
-        return ""
-    return raw[start:end].decode("utf-8", errors="surrogateescape")
-
-
 def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str, str] | None:
     """Analyze a non-function variable declarator.
 
@@ -669,7 +656,7 @@ def _analyze_var_declarator(declarator: Any, raw: bytes) -> tuple[str, bool, str
 
     bracket_parts: list[str] = []
     while cur is not None and cur.type == "array_declarator":
-        bracket_parts.append(_array_bracket_text(cur, raw))
+        bracket_parts.append(array_declarator_brackets(cur, raw))
         cur = cur.child_by_field_name("declarator")
 
     if cur is None or cur.type != "identifier":

@@ -163,6 +163,20 @@ def _declarator_child(node: Any) -> Any | None:
     return None
 
 
+def array_declarator_brackets(node: Any, source: bytes) -> str:
+    """The brackets of an array_declarator node; empty string when absent or empty."""
+    start: int | None = None
+    end: int | None = None
+    for child in node.children:
+        if child.type == "[" and start is None:
+            start = int(child.start_byte)
+        elif child.type == "]" and start is not None and int(child.end_byte) > start:
+            end = int(child.end_byte)
+    if start is None or end is None:
+        return ""
+    return source[start:end].decode("utf-8", errors="surrogateescape")
+
+
 def _array_bracket(node: Any, source: bytes) -> str | None:
     """The ``[N]`` that belongs to this array node, including a nested bound."""
     start = None

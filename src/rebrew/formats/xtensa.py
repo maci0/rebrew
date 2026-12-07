@@ -10,6 +10,20 @@ lazy import struct
 lazy from typing import Any
 
 
+def find_elf_symbol(elf: Any, symbol: str) -> Any | None:
+    """First symtab symbol named *symbol* (or its ``_``-toggled spelling) with a section."""
+    names = (symbol, symbol[1:] if symbol.startswith("_") else "_" + symbol)
+    return next(
+        (
+            s
+            for name in names
+            for s in elf.symtab_symbols
+            if s.name == name and s.section is not None
+        ),
+        None,
+    )
+
+
 def xtensa_symbol_relocations(elf: Any, symbol: Any) -> list[tuple[int, int, str, int, int | None]]:
     """Return function-relative RELA records, preserving type and explicit addend."""
     if elf.header.identity_class.name != "ELF32" or elf.header.identity_data.name != "LSB":

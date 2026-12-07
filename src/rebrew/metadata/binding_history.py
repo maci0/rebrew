@@ -307,6 +307,13 @@ def _apply_change(
     return event
 
 
+def _validate_digest(expected_digest: str | None) -> None:
+    if expected_digest is not None and (
+        len(expected_digest) != 64 or any(c not in "0123456789abcdef" for c in expected_digest)
+    ):
+        raise ValueError("expected digest must be a lowercase SHA-256 hex digest")
+
+
 def _binding_fields() -> frozenset[str]:
     return METADATA_FIELDS | {key.upper() for key in FUNCTION_IDENTITY_FIELDS}
 
@@ -333,10 +340,7 @@ def change_source_binding(
     create no files. Apply revalidates under the shared writer lock.
     """
     _validate_change(module, va, reason, identity, counterpart_va)
-    if expected_digest is not None and (
-        len(expected_digest) != 64 or any(c not in "0123456789abcdef" for c in expected_digest)
-    ):
-        raise ValueError("expected digest must be a lowercase SHA-256 hex digest")
+    _validate_digest(expected_digest)
     directory = resolve_metadata_dir(directory)
     if project_root is None:
         from rebrew.workspace.config import walk_up_to_root
@@ -425,10 +429,7 @@ def change_source_bindings_batch(
     """
     if not isinstance(changes, list) or not changes:
         raise ValueError("batch binding changes require at least one change")
-    if expected_digest is not None and (
-        len(expected_digest) != 64 or any(c not in "0123456789abcdef" for c in expected_digest)
-    ):
-        raise ValueError("expected digest must be a lowercase SHA-256 hex digest")
+    _validate_digest(expected_digest)
     directory = resolve_metadata_dir(directory)
     if project_root is None:
         from rebrew.workspace.config import walk_up_to_root

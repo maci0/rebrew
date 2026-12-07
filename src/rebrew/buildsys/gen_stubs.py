@@ -50,6 +50,7 @@ lazy from collections.abc import Iterable, Iterator
 import typer
 
 from rebrew.c_syntax.parser import CALLING_CONVENTION  # noqa: F401 - preserve the existing module export
+lazy from rebrew.c_syntax.types import array_declarator_brackets
 lazy from rebrew.cli import EXPECTED_DIGEST_HELP, console, error_exit, json_print
 lazy from rebrew.utils import (
     atomic_write_text,
@@ -401,20 +402,6 @@ def _is_pasteable_declaration(type_text: str, params: str | None) -> bool:
     return params is None or bool(_SAFE_PARAMS_RE.match(params))
 
 
-def _array_brackets_from_node(node: typing.Any, data: bytes) -> str:
-    """Return the ``[...]`` text of an ``array_declarator`` node."""
-    start: int | None = None
-    end: int | None = None
-    for child in node.children:
-        if child.type == "[" and start is None:
-            start = int(child.start_byte)
-        elif child.type == "]" and start is not None:
-            end = int(child.end_byte)
-    if start is None or end is None:
-        return ""
-    return data[start:end].decode("utf-8", errors="surrogateescape")
-
-
 def _is_pointer_to_array_declarator(declarator: typing.Any) -> bool:
     """True for ``(*name)[N]`` / ``(**name)[N]`` (pointer to array, not array of pointers)."""
     if declarator.type != "array_declarator":
@@ -532,7 +519,7 @@ def _parse_declaration_node(
 
     bracket_parts: list[str] = []
     while cur is not None and cur.type == "array_declarator":
-        bracket_parts.append(_array_brackets_from_node(cur, raw))
+        bracket_parts.append(array_declarator_brackets(cur, raw))
         cur = cur.child_by_field_name("declarator")
 
     if cur is None or cur.type != "identifier":

@@ -531,18 +531,9 @@ def _parse_xtensa_symbol(
     elf: Any, symbol: str
 ) -> tuple[bytes | None, dict[int, str] | None, list[CoffRelocRecord]]:
     """Preserve Xtensa RELA types without LIEF's unsupported-type conversion."""
-    from rebrew.formats.xtensa import xtensa_symbol_relocations
+    from rebrew.formats.xtensa import find_elf_symbol, xtensa_symbol_relocations
 
-    names = (symbol, symbol[1:] if symbol.startswith("_") else "_" + symbol)
-    target = next(
-        (
-            s
-            for name in names
-            for s in elf.symtab_symbols
-            if s.name == name and s.section is not None
-        ),
-        None,
-    )
+    target = find_elf_symbol(elf, symbol)
     if target is None:
         return None, None, []
     if elf.header.identity_data.name != "LSB" or not target.size:
