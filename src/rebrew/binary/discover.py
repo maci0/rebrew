@@ -1248,7 +1248,7 @@ def main(
         help="Write function_structure.json to this path (default: stdout as text)",
         metavar="<path>",
     ),
-    min_size: int = typer.Option(8, "--min-size", help="Drop functions smaller than this"),
+    min_size: int = typer.Option(8, "--min-size", help="Drop functions smaller than this", min=0),
     limit: int | None = typer.Option(
         None, "--limit", help="Maximum functions to list (0 = none; omitted = unlimited)"
     ),

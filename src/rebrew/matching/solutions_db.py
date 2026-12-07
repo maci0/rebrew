@@ -93,8 +93,8 @@ def main(
     symbol: str | None = typer.Option(
         None, "--symbol", help="Only list solutions whose symbol contains this substring"
     ),
-    min_size: int = typer.Option(0, "--min-size", help="Minimum function size"),
-    max_size: int = typer.Option(0, "--max-size", help="Maximum function size (0 = no cap)"),
+    min_size: int = typer.Option(0, "--min-size", help="Minimum function size", min=0),
+    max_size: int = typer.Option(0, "--max-size", help="Maximum function size (0 = no cap)", min=0),
     best: bool = typer.Option(
         False, "--best", help="Show best-known GA score per function (run history)"
     ),

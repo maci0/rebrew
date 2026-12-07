@@ -107,8 +107,8 @@ SymbolOption = typer.Option(
 VaOption = typer.Option(
     None, "--va", help="Target VA in hex (default: from metadata)", rich_help_panel="Build inputs"
 )
-SizeOption = typer.Option(None, "--size", help=SIZE_HELP, rich_help_panel="Build inputs")
-JobsOption = typer.Option(None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="Search")
+SizeOption = typer.Option(None, "--size", help=SIZE_HELP, rich_help_panel="Build inputs", min=0)
+JobsOption = typer.Option(None, "--jobs", "-j", help=JOBS_HELP, rich_help_panel="Search", min=0)
 TierOption = typer.Option(
     "targeted", "--tier", help=TIER_HELP, rich_help_panel="Search", metavar="TIER"
 )
@@ -668,10 +668,20 @@ def run(
         metavar="FOCUS",
     ),
     generations: int = typer.Option(
-        100, "--generations", "-g", help="Number of GA generations", rich_help_panel="GA Tuning"
+        100,
+        "--generations",
+        "-g",
+        help="Number of GA generations",
+        rich_help_panel="GA Tuning",
+        min=0,
     ),
     pop_size: int = typer.Option(
-        64, "--pop-size", "-p", help="Population size per generation", rich_help_panel="GA Tuning"
+        64,
+        "--pop-size",
+        "-p",
+        help="Population size per generation",
+        rich_help_panel="GA Tuning",
+        min=0,
     ),
     llm_seed: bool = typer.Option(
         False,
@@ -769,10 +779,20 @@ def batch(
         metavar="FOCUS",
     ),
     generations: int = typer.Option(
-        100, "--generations", "-g", help="Number of GA generations", rich_help_panel="GA Tuning"
+        100,
+        "--generations",
+        "-g",
+        help="Number of GA generations",
+        rich_help_panel="GA Tuning",
+        min=0,
     ),
     pop_size: int = typer.Option(
-        64, "--pop-size", "-p", help="Population size per generation", rich_help_panel="GA Tuning"
+        64,
+        "--pop-size",
+        "-p",
+        help="Population size per generation",
+        rich_help_panel="GA Tuning",
+        min=0,
     ),
     jobs: int | None = typer.Option(
         None,
@@ -780,12 +800,14 @@ def batch(
         "-j",
         help=JOBS_HELP,
         rich_help_panel="GA Tuning",
+        min=0,
     ),
     skip_recent_hours: int = typer.Option(
         0,
         "--skip-recent",
         help="Skip stubs with a GA run record within the last N hours",
         rich_help_panel="Selection",
+        min=0,
     ),
     seed_solutions: Path | None = typer.Option(
         None,
@@ -822,6 +844,7 @@ def batch(
         "--threshold",
         help="Max byte delta for --near-miss mode",
         rich_help_panel="Selection",
+        min=0,
     ),
     fix_cflags: bool = typer.Option(
         False,
@@ -841,12 +864,14 @@ def batch(
         "--min-size",
         help="Min target size to attempt",
         rich_help_panel="Selection",
+        min=0,
     ),
     max_size: int = typer.Option(
         NO_MAX_SIZE,
         "--max-size",
         help="Max target size to attempt",
         rich_help_panel="Selection",
+        min=0,
     ),
     filter_str: str = typer.Option(
         "",
@@ -859,6 +884,7 @@ def batch(
         "--timeout-min",
         help="Per-function GA timeout (minutes)",
         rich_help_panel="Selection",
+        min=0,
     ),
     seed_from_solved: bool = typer.Option(
         True,
@@ -975,6 +1001,7 @@ def toolchains(
         "-j",
         help=f"{JOBS_HELP}. Requires --flags",
         rich_help_panel="Search",
+        min=0,
     ),
     tier: Literal["quick", "targeted", "normal", "thorough", "full"] = typer.Option(
         "targeted",

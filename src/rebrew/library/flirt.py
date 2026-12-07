@@ -1250,7 +1250,9 @@ def main(
     binary: Path | None = typer.Option(
         None, "--binary", help="Target binary (default: from config)"
     ),
-    min_size: int = typer.Option(16, "--min-size", help="Minimum function size in bytes to report"),
+    min_size: int = typer.Option(
+        16, "--min-size", help="Minimum function size in bytes to report", min=0
+    ),
     va_filter: str | None = typer.Option(
         None, "--va", help="Check one function VA (hex) instead of scanning executable sections"
     ),

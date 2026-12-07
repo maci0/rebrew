@@ -1508,9 +1508,9 @@ def main(
         "--skip-fragments",
         help="(batch) Skip entries without a common function-start byte on x86-32",
     ),
-    min_size: int = typer.Option(10, "--min-size", help="Minimum function size"),
+    min_size: int = typer.Option(10, "--min-size", help="Minimum function size", min=0),
     max_size: int = typer.Option(
-        NO_MAX_SIZE, "--max-size", help="Maximum function size (9999 or more: no bound)"
+        NO_MAX_SIZE, "--max-size", help="Maximum function size (9999 or more: no bound)", min=0
     ),
     force: bool = typer.Option(False, "--force", help="Overwrite existing files"),
     append: str | None = typer.Option(

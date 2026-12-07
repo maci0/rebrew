@@ -336,8 +336,8 @@ def list_candidates(
     binary: Path | None = typer.Option(
         None, "--binary", help="Path to DLL/EXE (default: from config)"
     ),
-    min_size: int = typer.Option(8, "--min-size", help="Minimum function size"),
-    max_size: int = typer.Option(50000, "--max-size", help="Maximum function size"),
+    min_size: int = typer.Option(8, "--min-size", help="Minimum function size", min=0),
+    max_size: int = typer.Option(50000, "--max-size", help="Maximum function size", min=0),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
 ) -> None:
@@ -420,8 +420,8 @@ def batch_candidates(
     binary: Path | None = typer.Option(
         None, "--binary", help="Path to DLL/EXE (default: from config)"
     ),
-    min_size: int = typer.Option(8, "--min-size", help="Minimum function size"),
-    max_size: int = typer.Option(50000, "--max-size", help="Maximum function size"),
+    min_size: int = typer.Option(8, "--min-size", help="Minimum function size", min=0),
+    max_size: int = typer.Option(50000, "--max-size", help="Maximum function size", min=0),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview changes without writing"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,
