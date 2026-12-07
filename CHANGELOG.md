@@ -68,6 +68,7 @@
   failure was swallowed and `imports` answered empty. IAT callees then carry
   no name. `rebrew.binary.describe` no longer exposes `parse_import_table`;
   import it from `rebrew.formats.import_table`. (D-engines10-1407)
+- **Breaking:** `rebrew.catalog.cli.read_source_bindings` and `rebrew.library.crt_match.set_binding_field` are removed; import `read_source_bindings` and `set_binding_field` from `rebrew.metadata.bindings`, where both helpers now live. `rebrew.data.layout.data_byte_order`, `rebrew.data.layout.data_raw_size`, `rebrew.data.layout.data_section_base`, and `rebrew.data.layout.data_section_of` are removed; use `rebrew.data.layout.data_section_info` (`(raw bytes, base VA, raw size, byte order)` from one binary load) for the section bytes, base, size, and byte order they each loaded separately.
 - **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`
   (and `rebrew.metadata.model`): in 6.116.0 it was defined in
   `rebrew.metadata.model` as `class MetadataValidationError(RebrewError,

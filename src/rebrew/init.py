@@ -446,11 +446,10 @@ def _copy_agent_skills(dest: Path, target_name: str) -> None:
 def _write_completion_scripts(project_root: Path) -> list[Path]:
     """Generate bash/zsh/fish completion scripts for the umbrella CLI.
 
-    The live ``rebrew --show-completion`` derives the shell from ``$SHELL``
-    and ignores an explicit shell argument, so ``rebrew init
-    --write-completions`` generates all three explicitly under
-    ``completions/``.  Each script drives the same completion protocol
-    (``_REBREW_COMPLETE`` env var) the installed CLI uses.
+    The installed CLI enables Typer's completion protocol
+    (``_REBREW_COMPLETE`` env var) on demand, with no live
+    ``--show-completion`` flag, so ``rebrew init --write-completions``
+    generates all three shells explicitly under ``completions/``.
 
     The scripts must use Typer's templates (``complete_bash`` style): the
     umbrella command is a Typer command, whose completion entry point

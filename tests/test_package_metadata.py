@@ -631,6 +631,30 @@ class TestDeclaredScripts:
         from colliding with another tool."""
         assert name == "rebrew" or name.startswith("rebrew-"), name
 
+    def test_package_modules_have_main_entry_files(self) -> None:
+        """``python -m rebrew.<package>`` needs a ``__main__.py``; a package
+        ``__init__`` guard alone fails with 'No module named ...__main__'.
+        Every package module exposing ``main_entry`` must ship one, and the
+        top-level ``rebrew`` package must expose ``python -m rebrew``."""
+        import importlib.util
+
+        modules: list[str] = ["rebrew"]
+        for path in sorted(SRC.rglob("__init__.py")):
+            if "__pycache__" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "def main_entry" in text:
+                rel = path.parent.relative_to(ROOT / "src")
+                modules.append(".".join(rel.parts))
+        missing: list[str] = []
+        for module_name in modules:
+            spec = importlib.util.find_spec(module_name)
+            assert spec is not None and spec.origin is not None, module_name
+            main_file = Path(spec.origin).parent / "__main__.py"
+            if not main_file.is_file():
+                missing.append(module_name)
+        assert not missing, f"package(s) with main_entry but no __main__.py: {missing}"
+
 
 #: Module names a *test gate* may skip on, each mapped to the distribution
 #: that supplies it.  ``pytest.importorskip`` and ``find_spec`` gates hide a

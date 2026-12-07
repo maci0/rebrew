@@ -116,6 +116,14 @@ class TestCheckLayering:
         self._write(pkg, "app/main.py", "from rebrew.app.plugin import render\n")
         assert cl.check_layering(str(pkg)) == []
 
+    def test_main_module_is_an_entry_leaf(self, tmp_path: Path) -> None:
+        pkg = tmp_path / "src" / "rebrew"
+        self._write(pkg, "app/main.py", "def main() -> None:\n    pass\n")
+        self._write(pkg, "__main__.py", "from rebrew.app.main import main\n")
+        self._write(pkg, "doctor/__init__.py", "def main_entry() -> None:\n    pass\n")
+        self._write(pkg, "doctor/__main__.py", "from rebrew.doctor import main_entry\n")
+        assert cl.check_layering(str(pkg)) == []
+
     def test_relative_import_resolves_inside_package(self, tmp_path: Path) -> None:
         pkg = tmp_path / "src" / "rebrew"
         self._write(pkg, "commands/__init__.py", "from .cli import command\n")

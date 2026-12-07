@@ -40,6 +40,12 @@ included, and skips ``if TYPE_CHECKING:`` blocks: ``errors`` re-exports the
 command modules' exception types for a type checker, which loads nothing.
 ``DEFERRED_LIBRARY_COMMAND_EDGES`` is empty. A new entry is a regression.
 
+``__main__`` modules are entry leaves: nothing imports them, so importing
+their own package (and, for the top-level ``rebrew.__main__``, the
+composition layer) is the wiring ``python -m`` exists to do, not a
+library reaching into a command. The layering rules therefore skip
+``__main__`` modules entirely.
+
 Run from the repo root::
 
     python tools/check_layering.py
@@ -1213,6 +1219,10 @@ def check_layering(root: str) -> list[Violation]:
     violations: list[Violation] = []
     library_edges: list[Violation] = []
     for module, path, is_package in modules:
+        # ``__main__`` is an entry leaf (see the module docstring): it is
+        # never imported, so its own-package wiring is not a layering edge.
+        if module == "__main__" or module.endswith(".__main__"):
+            continue
         try:
             parsed = ast.parse(path.read_bytes(), filename=str(path))
         except SyntaxError:
