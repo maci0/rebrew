@@ -28,8 +28,8 @@ the corpus:
   - Borland segment markers → `delphi` (high confidence); markerless
     segments with content → `msvc` "16-bit MSVC-style" (medium); a
     segment-less synthetic NE stays `unknown` (no evidence).
-- `_diec_version_hint` falls back to the Microsoft Linker version when no
-  compiler record exists. `_linker_era_hint` maps 5.10/5.11/5.12 → 5.0,
+- `diec_version_hint` falls back to the Microsoft Linker version when no
+  compiler record exists. `linker_era_hint` maps 5.10/5.11/5.12 → 5.0,
   6.x → 6.0, 7.1 → 7.1, other 7.x → 7.0, 8.x → 8.0, 9.x → 9.0,
   10.x → 10.0, and 11.x → 11.0. The hint includes the raw linker version
   ("MSVC 5.0 (linker 5.12.9049)"). An unmapped version yields no numbered

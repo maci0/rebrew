@@ -18,8 +18,11 @@ Use `metadata.storage.MetadataStore` for document reads, writes, discovery,
 fingerprints, snapshots and transactions. Keep the existing function, data,
 type and library APIs as domain owners; source evidence is stored under
 `[source]` in the format-3 `rebrew-functions.toml` per [ADR-033](033-consolidated-source-evidence.md).
-`rebrew-project.toml` selects `[metadata].backend` (default TOML).
-Optional factories register through `rebrew.metadata_backends`.
+`rebrew-project.toml` selects `[metadata].backend` (default TOML, with
+ordered replication per [ADR-035](035-metadata-replication.md)). Optional
+factories register through the `rebrew.metadata_backends` entry-point group
+(`rebrew.registry` resolves it; there is no `rebrew.metadata_backends`
+importable module).
 
 The TOML backend retains main files and ownership-preserving `.d/*.toml` fragments.
 The experimental SQLite backend stores logical documents by project-relative

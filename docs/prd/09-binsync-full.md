@@ -262,9 +262,12 @@ rebrew binsync diff ./binsync-state --json > diff.json
 
 ## Known Limitations / Open Questions
 
-- **Divergent Git history.** Pull reconciles BinSync peer branches
+- **Divergent Git merge.** Pull reconciles BinSync peer branches
   individually and fast-forwards plain repos. Merging divergent upstream
-  Git history remains open.
+  Git history remains open — this is the gap behind the Partial status
+  in the PRD index. Phases 1-6 below shipped, including `binsync pull`'s
+  divergent-history refusal/refetch path, but a divergent merge is not
+  performed.
 - **Patch tracking is out of scope.** If rebrew ever grows a patch annotation type, revisit.
 - **declib version pinning.** v1 pins `declib>=4.5.0,<5` (the `binsync` extra); the upper bound excludes an unreviewed major.
   When declib evolves, rebrew may need migration code on `pull` for old

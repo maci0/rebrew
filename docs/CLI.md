@@ -5284,6 +5284,7 @@ the culprit while the symbol rows show the victims. Terminal mode prints a
 | `--cut` | str | none | VA of a .data cut. Score size shifts of the bytes after it |
 | `--shift-step` | int | `8` | Bytes between candidate size shifts |
 | `--shifts` | int | `4` | Candidate shifts to try on each side of zero |
+| `--fields` | str | none | Comma-separated JSON row fields for `misplaced_list` |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build check-text-placement`
@@ -5315,6 +5316,7 @@ its extent is unknown. The audit is diagnostic and does not change the exit code
 | `--offset` | int | `0` | Skip this many misplaced or missing functions before listing |
 | `--list-correct` | flag | `False` | Include the functions already at their expected VA in the `--json` payload as `correct_list` |
 | `--rounding` | flag | `False` | Report functions whose linked extent is shorter than the reference rounding, as `rounding` in the `--json` payload |
+| `--fields` | str | none | Comma-separated JSON row fields for `misplaced_list` and `correct_list` |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew build sweep-link-flags`

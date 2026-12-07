@@ -30,7 +30,7 @@ its backing allocation; a layout span or import slot is not another game global.
 Uncertain ownership remains unresolved. Binary placement alone does not establish
 whether data belongs to the game or runtime.
 
-## Commands
+## Functional Requirements (Commands)
 
 | Command | Behavior |
 |---|---|
@@ -52,6 +52,8 @@ whether data belongs to the game or runtime.
 | `rebrew data layout own` | Materialize placeholder globals in their owning source files. `--stub-file` selects the placeholder source. |
 | `rebrew data layout fix-ownership` | Move global definitions between source files so each owns a contiguous address run. |
 | `rebrew data layout converge` | Insert or adjust leading data pads from measured linked placement. `--rounds` repeats measurement of the same artifact without invoking the build. Rebuild between invocations to measure changed placement. |
+| `rebrew build check-data-placement` | Compare `.data` symbol VAs of the current build against the data metadata (`--fields` selects JSON fields). |
+| `rebrew build check-text-placement` | Compare `.text` function VAs of the current build against metadata addresses (`--fields` selects JSON fields). |
 
 Operations offer `--json` for structured output and `--target` for target
 selection. Write operations offer `--dry-run`; preview ownership moves and
@@ -64,7 +66,7 @@ use `rebrew verify --data --built PATH --raw-link` with an actual raw link.
 Function matches do not establish data verdicts. BSS is virtual zero-filled
 storage and is excluded from initialized-file byte accounting.
 
-## Workflows
+## User Stories / Workflows
 
 ### Resolve a declaration conflict
 

@@ -31,8 +31,8 @@ not land yet with the artifacts then at hand:
 Keep the local docker image as the default backend, and add the recompile
 service as a second, opt-in backend.
 
-- `rebrew.compiler.compile.recompile_url` selects it, from `REBREW_RECOMPILE_URL`
-  (env wins) or `[compiler] recompile_url`.
+- `recompile_url(cfg)` in `rebrew.compiler.compile` selects it, from
+  `REBREW_RECOMPILE_URL` (env wins) or `[compiler] recompile_url`.
 - `rebrew.compiler.recompile_client` carries the transport: request caps mirrored
   from the service, artifact download, and a typed `RecompileError` for
   unreachable and non-2xx replies.
