@@ -729,7 +729,13 @@ def _retry_after(value: str | None) -> float | None:
         try:
             when = parsedate_to_datetime(text)
             if when.tzinfo is None:
-                return None
+                # ``-0000`` (RFC 5322: zone unknown) and other zone-less
+                # spellings parse naive. An HTTP-date is GMT by definition
+                # (RFC 9110 §5.6.7), so read it as UTC instead of dropping
+                # the server-directed wait and retrying into the throttle.
+                from datetime import UTC
+
+                when = when.replace(tzinfo=UTC)
             seconds = max(0.0, when.timestamp() - time.time())
         except TypeError, ValueError, OverflowError, OSError:
             return None

@@ -1479,6 +1479,36 @@ class TestCompileViaRecompile:
 
 
 class TestCallDeadline:
+    def test_remaining_companion_anchors_to_the_monotonic_clock(self) -> None:
+        """Seconds-remaining wins over the Unix spelling: a wall step between
+        the parent's compute and this read cannot shift the budget."""
+        import os
+        import time
+
+        from rebrew.compiler.compile import (
+            CALL_DEADLINE_ENV,
+            CALL_REMAINING_ENV,
+            call_deadline,
+        )
+
+        saved = {name: os.environ.get(name) for name in (CALL_DEADLINE_ENV, CALL_REMAINING_ENV)}
+        try:
+            # Unix spelling an hour in the past (a +1h step after the parent
+            # computed it); the companion still grants the intended budget.
+            os.environ[CALL_DEADLINE_ENV] = repr(time.time() - 3600)
+            os.environ[CALL_REMAINING_ENV] = "270"
+            deadline = call_deadline()
+            assert deadline is not None and 269.0 < deadline - time.monotonic() <= 270.0
+            os.environ[CALL_REMAINING_ENV] = "inf"
+            with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
+                call_deadline()
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
     def test_a_remote_compile_past_the_call_deadline_is_not_sent(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1553,6 +1583,17 @@ class TestServicePacing:
         assert caught.value.status_code == 503
         assert caught.value.retry_after is None
         assert caught.value.cost == "unknown"
+
+    def test_retry_after_http_date_unknown_zone_reads_as_gmt(self) -> None:
+        """``-0000`` parses naive; an HTTP-date is GMT, so the wait stands."""
+        from datetime import UTC, datetime, timedelta
+
+        from rebrew.compiler.recompile_client import _retry_after
+
+        when = (datetime.now(UTC) + timedelta(seconds=120)).strftime("%a, %d %b %Y %H:%M:%S")
+        for zone in ("-0000", "GMT", "+0000"):
+            wait = _retry_after(f"{when} {zone}")
+            assert wait is not None and 100.0 < wait <= 120.0
 
     def test_holdoff_applies_to_an_attempt_already_queued(
         self, monkeypatch: pytest.MonkeyPatch

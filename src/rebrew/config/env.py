@@ -639,7 +639,16 @@ def source_date_epoch() -> str | None:
 
 def check_env_source_date_epoch(raw: str) -> None:
     """Require nonnegative decimal seconds representable as a UTC datetime."""
-    if not raw.isascii() or not raw.isdecimal() or len(raw) > 12 or int(raw) > 253402300799:
+    # Leading zeros are insignificant (``printf %013d`` padding is a valid
+    # epoch): bound the significant digits, so the int() below stays cheap
+    # on an adversarial megabyte of digits without rejecting padded values.
+    significant = raw.lstrip("0") if raw.isascii() else raw
+    if (
+        not raw.isascii()
+        or not raw.isdecimal()
+        or len(significant) > 12
+        or int(significant or "0") > 253402300799
+    ):
         raise ConfigError("SOURCE_DATE_EPOCH must be decimal seconds in 0..253402300799")
 
 
@@ -732,6 +741,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ),
         ("REBREW_PROGRESS_FD", check_env_progress_fd),
         ("REBREW_CALL_DEADLINE", partial(check_env_unix_time, name="REBREW_CALL_DEADLINE")),
+        ("REBREW_CALL_REMAINING", partial(check_env_unix_time, name="REBREW_CALL_REMAINING")),
         ("REBREW_JOB_COMPILE_SOCKET", check_env_job_compile_socket),
         (
             "REBREW_UNSHARE_SESSIONS",

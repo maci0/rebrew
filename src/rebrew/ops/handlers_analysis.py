@@ -1005,7 +1005,7 @@ def run_rebrew_child(
                 environment=environment,
             ),
         )
-    from rebrew.compiler.compile import CALL_DEADLINE_ENV
+    from rebrew.compiler.compile import CALL_DEADLINE_ENV, CALL_REMAINING_ENV
     from rebrew.config import WORKER_ADDRESS_COMMENTS_ENV, WORKER_MAX_JOBS_ENV, worker_jobs_limit
     from rebrew.metadata.bindings import SKIPPED_RECORDS_ENV
 
@@ -1016,7 +1016,12 @@ def run_rebrew_child(
         cancellation.check()
         left = cancellation.remaining()
     budget = timeout if left is None else min(timeout, left)
-    child_deadline = time.time() + max(0.0, budget - CHILD_REPORT_SECONDS)
+    # Both spellings of one deadline: the Unix time for any reader that
+    # predates the companion, and the seconds remaining the child anchors
+    # to its monotonic clock, so a wall-clock step between this compute
+    # and the child's conversion cannot shift its budget by the step.
+    child_remaining = max(0.0, budget - CHILD_REPORT_SECONDS)
+    child_deadline = time.time() + child_remaining
     # -P keeps the project cwd off sys.path so a rebrew/ tree inside the
     # project cannot shadow the installed rebrew.app.main (code exec).
     command = [sys.executable, "-P", "-m", "rebrew.app.main"]
@@ -1037,6 +1042,7 @@ def run_rebrew_child(
                     **(environment or {}),
                     **telemetry.child_environment(),
                     CALL_DEADLINE_ENV: repr(child_deadline),
+                    CALL_REMAINING_ENV: repr(child_remaining),
                     WORKER_ADDRESS_COMMENTS_ENV: "1",
                     **({} if jobs_limit is None else {WORKER_MAX_JOBS_ENV: str(jobs_limit)}),
                     # The child counts its remote compiles into the op call's ledger.

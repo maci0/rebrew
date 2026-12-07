@@ -568,7 +568,9 @@ by the CLI layer and win for that invocation.
 - `REBREW_CALL_DEADLINE`: internal, set by `rebrew ops` on each child command it runs: the
   Unix time by which the child must have printed its answer. Remote compiles start no attempt
   or retry wait past it, less one request's timeout. A value that is not a finite number fails
-  the compile.
+  the compile. `REBREW_CALL_REMAINING` carries the same deadline as seconds remaining when
+  ops sent it; the child anchors that to its monotonic clock, so a wall-clock step between
+  ops computing the deadline and the child reading it cannot shift the child's budget.
 - `REBREW_WORKER_ADDRESS_COMMENTS`: internal, set by `rebrew ops` on its child commands.
   A nonempty value restricts address-comment matching to the built-in pattern.
 - `REBREW_REMOTE_COMPILES`: internal, set by `rebrew ops` on each child command of an op that

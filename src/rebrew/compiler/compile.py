@@ -906,11 +906,32 @@ def service_unavailable(error: RebrewError | None) -> bool:
 #: ``rebrew ops`` runs: the Unix time by which its answer must be printed.
 CALL_DEADLINE_ENV = "REBREW_CALL_DEADLINE"
 
+#: Companion to :data:`CALL_DEADLINE_ENV` carrying the same deadline as the
+#: seconds remaining when the parent sent it. A wall-clock step (NTP,
+#: manual correction) between the parent computing the Unix time and the
+#: child converting it back would shift the child's deadline by the step
+#: (a +1h step makes a 300s budget look already spent; -1h grants an hour
+#: the parent will kill mid-compile). Anchoring to the monotonic clock at
+#: read time is immune to steps at any point. The Unix variable stays for
+#: callers that set only it; this one wins when both are present.
+CALL_REMAINING_ENV = "REBREW_CALL_REMAINING"
+
 
 def call_deadline() -> float | None:
     """The :data:`CALL_DEADLINE_ENV` deadline as a :func:`time.monotonic` value, or ``None``."""
     import time
 
+    remaining = os.environ.get(CALL_REMAINING_ENV)
+    if remaining is not None:
+        try:
+            seconds = float(remaining)
+        except ValueError:
+            raise ConfigError(
+                f"{CALL_REMAINING_ENV} must be seconds remaining, got {remaining[:40]!r}"
+            ) from None
+        if not math.isfinite(seconds):
+            raise ConfigError(f"{CALL_REMAINING_ENV} must be finite seconds remaining")
+        return time.monotonic() + seconds
     raw = os.environ.get(CALL_DEADLINE_ENV)
     if raw is None:
         return None
@@ -3582,6 +3603,7 @@ def compile_and_compare(
 __all__ = [
     "ATTRIBUTION_ENV",
     "CALL_DEADLINE_ENV",
+    "CALL_REMAINING_ENV",
     "LISTING_TIMEOUT_SECONDS",
     "NEAR_MATCH_THRESHOLD",
     "REMOTE_COMPILES_ENV",
