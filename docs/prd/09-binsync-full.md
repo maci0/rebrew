@@ -57,11 +57,12 @@ provenance and per-file atomicity.
 
 ## Functional Requirements
 
-**Status (2026-09, subcommand count corrected):** `rebrew binsync` ships nine
+**Status (2026-09, subcommand count corrected):** `rebrew binsync` ships eight
 subcommands: `export` / `import` exchange raw state, `push` / `pull` add the
 Git steps, and `init` / `diff` / `overlay` / `summary` are shared.  Conflict
-accept-flags (`--accept-binsync` / `--accept-local`) ship on push/pull/import.  Declib
-serialization ships (`rebrew[binsync]`), including structs with fields,
+accept-flags (`--accept-binsync` / `--accept-local`) ship on pull/import (and
+on `overlay`); `push` has no accept-flags — it writes local state outward.
+Declib serialization ships (`rebrew[binsync]`), including structs with fields,
 enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.
 
 ### F1: `rebrew binsync` umbrella
@@ -85,6 +86,8 @@ All subcommands accept `--target` and `--json`. All except `init` accept
 `overlay`, `export`, and `import`) accept `--dry-run`. `diff` is
 read-only. `summary` previews field changes without applying them, and
 can initialize missing peer-baseline fields from the existing baseline.
+`push` / `pull` / `export` / `import` also accept `--user FILTER` (the
+BinSync user rebrew writes as); `pull` / `import` accept `--create-missing`.
 
 ### F2: `push` writes via declib
 

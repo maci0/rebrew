@@ -29,7 +29,7 @@ image so the host invocation is uniform (`docker run <image> <compiler>
 <args>`).  The image encapsulates the runtime quirks (wine, DOSBox, the
 finicky installer; build once, share).
 
-- `rebrew.toolchain` holds a `ToolchainSpec` registry (`name`, image tag,
+- `rebrew.compiler.toolchain` holds a `ToolchainSpec` registry (`name`, image tag,
   host binary, image entry shim, flag style, object extension, vendored
   host path). The original runner picked its backend in order:
   **docker image present → vendored host path → PATH binary**.
@@ -43,11 +43,12 @@ finicky installer; build once, share).
   `rebrew/base` (pinned debian digest) and download pinned, sha256-verified
   sources (or extract committed media tarballs), so builds are
   reproducible from a clean checkout with only docker.
-- The shared `rebrew.dosbox` runner (mount a sandbox as `C:`, run
+- The shared `rebrew.compiler.dosbox` runner (mount a sandbox as `C:`, run
   autoexec, read FAT-uppercased outputs) is reused by both 16-bit
   compilers (delphi-1.0, msvc-1.52).  *(Superseded: DOSBox now runs
-  inside the images, so `rebrew.dosbox` is no longer on the compile path;
-  ADR-008.)*
+  inside the images, so `rebrew.compiler.dosbox` is no longer on the
+  image-backed compile path; ADR-008. The module remains for the
+  16-bit drivers that still invoke it inside the image sandbox.)*
 - Toolchains through the abstraction (as of 2026-08): `watcom-2.0-win32` (native
   Open Watcom 2.0), `msvc-1.52` (DOSBox), `watcom-2.0-win16` (native wcc),
   `borland-3.1` (Turbo C++ 3.1, DOSBox), `borland-5.5` (bcc32, wine),

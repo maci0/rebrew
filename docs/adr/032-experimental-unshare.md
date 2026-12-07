@@ -1,6 +1,6 @@
 # ADR-032: Explicit local execution and experimental rootless namespaces
 
-- **Status**: Accepted. Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands). The `edera`/`sbx` containerd-shim backends shipped under this selector later; see [compile backends](../TOOLCHAIN.md#compile-backends).
+- **Status**: Accepted (the `unshare` backend itself remains experimental per the Decision; the backend selector and the `edera`/`sbx` shims shipped under it later). Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands). See [compile backends](../TOOLCHAIN.md#compile-backends).
 - **Date**: 2026-10
 
 > [Warm sessions](../TOOLCHAIN.md#warm-wine-sessions-for-cmake-builds) let

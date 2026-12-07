@@ -63,7 +63,8 @@ and `build round-trip`.
   against placeholder size-mismatch demotions).
 - `graph` does not run dataflow analysis; direct call edges come from
   identifiers found in reversed source files, optionally augmented with
-  binary-derived edges (`--include-dispatch`, `--from-binary`).
+  binary-derived edges (`--include-dispatch` only; `--from-binary` adds
+  binary xref edges to the source-derived edges).
 - `cache` manages compiled objects in the configured cache backend.
   Portable coverage exports belong to [PRD 02](02-function-catalog.md).
 - Coverage in `status` is computed from source bindings and dedicated metadata,
@@ -136,8 +137,8 @@ and `build round-trip`.
   (dashed edges in mermaid/dot).
 - `--min-table-len N` / `--max-pointer-stride N` tune dispatch-table
   detection (with `--include-dispatch`).
-- `--from-binary` builds call edges from the target binary's xrefs instead of
-  the reversed C sources (16-bit NE support included).
+- `--from-binary` adds call edges from the target binary's xrefs to the
+  source-derived edges (16-bit NE support included).
 - `--output PATH` writes output to a file.
 - `--json` emits a structured graph.
 

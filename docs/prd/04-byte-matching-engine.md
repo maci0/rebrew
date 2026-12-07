@@ -182,13 +182,18 @@ Search selection and algorithms have separate operations. See
 | `rebrew match flags SOURCE` | Search one profile's compiler flags | `--tier`, `--jobs` |
 | `rebrew match toolchains SOURCE` | Search compiler profiles, optionally their flag grids | `--toolchains`, `--exclude-toolchains`, `--flags`, `--tier` |
 | `rebrew match history` | Inspect recorded runs | `--json` |
+| `rebrew match solutions` | Query the GA solutions database (winning fingerprints + run history); `--backup` / `--restore` copy the GA log | `--symbol`, `--min-size`, `--max-size`, `--best`, `--backup`, `--restore` |
+| `rebrew match partitions` | Deterministic TU-partition search over cu-map clusters | `--passes`, `--max-compiles`, `--audit` |
+| `rebrew match climb SOURCE` | Deterministic single-statement hill-climb for one function | `--passes`, `--objective` |
+| `rebrew match qualifiers SOURCE` | Sweep declaration qualifiers over one function, keeping winners | `--rounds`, `--jobs` |
 
 Single-function searches accept `--symbol`, `--va`, and `--size` to select the
 function and `--cl`, `--inc`, and `--cflags` for compilation overrides.
 `match run` also accepts `--link`, `--lib`, and `--ldflags` for linked
 comparisons and `--output/-o` to name its artifact directory.
-GA seed controls belong to `match run` and `match batch`; `--seed-llm` is
-available on `match run` only. Batch `--algorithm` selects `ga`, `flags`, or
+GA seed controls belong to `match run` and `match batch`; `--seed-llm` and
+`--seed-kuna` are available on `match run` only. Batch `--algorithm` selects
+`ga`, `flags`, or
 `flags-then-ga`. Use `--dry-run` to preview selection and `--json` for
 structured results.
 
