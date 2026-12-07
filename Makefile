@@ -564,7 +564,7 @@ doctor:
 	    warn-shellcheck) label='shellcheck on PATH (pre-commit shell hook)' ;; \
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML hook)' ;; \
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
-	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job)' ;; \
+	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
 	  esac; \

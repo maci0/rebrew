@@ -265,6 +265,12 @@ jobs:
         # Same reason as shellcheck: the yamllint hook skips itself when the
         # binary is missing, so the YAML gate exists only if this runs.
         run: bash tools/ci_apt_install.sh yamllint
+      - name: Install clang-format
+        # `make check` runs clang-format-check, which warns and skips when
+        # the binary is absent (same posture as the hooks above). The lint
+        # job installs it for its own step; this job needs it too or its
+        # `make check` reports green having never run the C format gate.
+        run: bash tools/ci_apt_install.sh clang-format
       - name: Cache biome
         # The binary is ~92 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather

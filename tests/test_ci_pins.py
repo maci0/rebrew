@@ -2176,6 +2176,25 @@ unshare() {
         assert "yamllint" in pre_commit_job
         assert pre_commit_job.index("yamllint") < pre_commit_job.index("make check")
 
+    def test_clang_format_is_installed_before_make_check(self) -> None:
+        """`make check` skips the C format gate without clang-format.
+
+        Same contract as shellcheck/yamllint: `clang-format-check` warns
+        and exits 0 when the binary is absent, so a pre-commit job that
+        never installs it reports green having never run the gate. The
+        lint job installs it separately; this pins the pre-commit job's
+        own install, before its `make check`.
+        """
+        ci = CI_YML.read_text(encoding="utf-8")
+        pre_commit_job = next(
+            block
+            for block in re.split(r"\n(?=  [a-z][a-z-]*:\n)", ci)
+            if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
+        )
+        assert "clang-format" in pre_commit_job
+        assert pre_commit_job.index("clang-format") < pre_commit_job.index("make check")
+        assert "bash tools/ci_apt_install.sh clang-format" in pre_commit_job
+
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
 
@@ -2426,14 +2445,14 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 6, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 7, ci
         for pkg in (
             "nasm",
             "shellcheck",
             "yamllint",
+            "clang-format",
             "build-essential",
             "default-jdk",
-            "clang-format",
         ):
             assert f"bash tools/ci_apt_install.sh {pkg}" in ci, pkg
         sync = SYNC_YML.read_text(encoding="utf-8")

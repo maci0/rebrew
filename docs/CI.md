@@ -42,8 +42,9 @@ The test job installs Bun for dashboard interactions and W3C Nu for HTML
 validation. `make test` requires Bun. Bare pytest skips dashboard scripts
 without Bun and skips HTML validation without Nu. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
-The pre-commit job installs `shellcheck`, `yamllint`, and Biome. It skips
-the Ruff and mypy hooks because lint runs those checks directly.
+The pre-commit job installs `shellcheck`, `yamllint`, `clang-format`, and
+Biome. It skips the Ruff and mypy hooks because lint runs those checks
+directly.
 
 ### Test and package gates
 
