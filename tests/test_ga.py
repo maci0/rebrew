@@ -2520,6 +2520,26 @@ class TestGABuildCacheKey:
             src, "/O2", "", "inc", profile="borland-5.5"
         )
 
+    def test_key_partitions_by_reached_header_content(self, tmp_path: Path) -> None:
+        """An in-place header edit under the same include dir → new key.
+
+        The in-memory memo keys on the GA cache key; the include-dir path
+        alone is unchanged by an edit, so without the reached-header digest
+        a mid-run edit serves the pre-edit BuildResult/fitness.
+        """
+        from rebrew.matching.ga import _ga_cache_key
+
+        inc = tmp_path / "inc"
+        inc.mkdir()
+        header = inc / "secret.h"
+        header.write_text("#define N 1\n")
+        src = '#include "secret.h"\nint f(void) { return N; }'
+        before = _ga_cache_key(src, "/O2", "cl", str(inc), symbol="_f")
+        header.write_text("#define N 2\n")
+        after = _ga_cache_key(src, "/O2", "cl", str(inc), symbol="_f")
+        assert before != after
+        assert after == _ga_cache_key(src, "/O2", "cl", str(inc), symbol="_f")
+
     def test_key_tolerates_surrogate_include_path(self) -> None:
         """Linux non-UTF-8 path bytes arrive as surrogateescape code points.
 

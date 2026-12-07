@@ -21,7 +21,7 @@ lazy from pathlib import Path
 
 lazy import msgspec
 
-lazy from rebrew.compiler.cache import CacheBackend, source_digest
+lazy from rebrew.compiler.cache import CacheBackend, header_dependency_hash, source_digest
 lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_target_config
 lazy from rebrew.matcher import compiler as compile_seam
@@ -321,6 +321,20 @@ def _find_function_range(source: str, symbol: str) -> tuple[int, int] | None:
 # ---------------------------------------------------------------------------
 
 
+def _ga_header_digest(src: str, inc_dir: str, extra_include_dirs: list[str] | None) -> str:
+    """Reached-header digest for a GA compile (seed source as the unit).
+
+    The disk tier keys on this same digest via ``compile_cache_key``; the
+    in-memory memo and the checkpoint fingerprint must too, or a header
+    edit under the same include dirs serves pre-edit results/checkpoints.
+    """
+    return header_dependency_hash(
+        src,
+        None,
+        [inc_dir, *(extra_include_dirs or [])] if inc_dir else list(extra_include_dirs or []),
+    )
+
+
 def _ga_cache_key(
     src: str,
     cflags: str,
@@ -339,8 +353,11 @@ def _ga_cache_key(
     Must cover everything that changes the produced .obj: the source text,
     the compiler flags, the compiler command, the include directory, the
     extra include dirs (different headers → different codegen), the
-    per-target defines (a version switch changes ``#ifdef``-driven codegen),
-    the extracted symbol, and the toolchain profile.  The same source
+    reached-header contents (:func:`header_dependency_hash`; an in-place
+    header edit under the same include dir changes the bytes, so the dir
+    path alone cannot key the in-memory memo), the per-target defines (a
+    version switch changes ``#ifdef``-driven codegen), the extracted
+    symbol, and the toolchain profile.  The same source
     compiled for different symbols yields different bytes; without the
     profile an msvc-6.0 object is reused for a borland-5.5 or borland-3.1
     run on the same source (``cl_cmd`` is empty and ``inc_dir`` the same
@@ -363,6 +380,10 @@ def _ga_cache_key(
     h.update(b"\x00profile=" + _enc(profile))
     for d in sorted(extra_include_dirs or []):
         h.update(b"\x00" + _enc(d))
+    # Reached-header contents: the disk tier keys on this same digest via
+    # compile_cache_key, so the in-memory tier must too, or a header edit
+    # mid-run serves the pre-edit BuildResult/fitness for identical source.
+    h.update(b"\x00headers=" + _enc(_ga_header_digest(src, inc_dir, extra_include_dirs)))
     for d in sorted(defines or []):
         h.update(b"\x00defines=" + _enc(d))
     if link_mode is not None:
@@ -1371,6 +1392,9 @@ def _ga_args_hash(
                 "defines": sorted(defines or []),
                 "cl_cmd": cl_cmd,
                 "inc_dir": inc_dir,
+                # Reached-header contents (seed source): a header edit must
+                # not resume a checkpoint scored against the old headers.
+                "headers_hash": _ga_header_digest(seed_source, inc_dir, extra_include_dirs),
                 # Loop-shape constants.  They come from the module rather than
                 # the call, but a release that changes selection, the
                 # mutation-rate ramp, or the restart policy must not resume a

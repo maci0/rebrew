@@ -2135,6 +2135,26 @@ class TestBackendState:
         assert all(len(record.getMessage()) < 300 for record in caplog.records)
         assert any("did not answer" in record.getMessage() for record in caplog.records)
 
+    def test_state_memo_is_bounded_per_endpoint(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """300 distinct endpoints must not retain 300 rows for the process life.
+
+        Expiry alone keeps fresh rows forever; the FIFO bound evicts the
+        oldest (re-probed on next ask) while the newest stays cached.
+        """
+        from rebrew import decompiler
+
+        monkeypatch.setattr(decompiler, "_states", {})
+        monkeypatch.setattr(
+            decompiler,
+            "_check",
+            lambda name, endpoint: decompiler.BackendState(name, "available"),
+        )
+        for i in range(300):
+            decompiler.backend_state("ghidra", endpoint=f"http://127.0.0.1:{8000 + i}/mcp")
+        assert len(decompiler._states) <= decompiler._STATES_MAX
+        assert ("ghidra", "http://127.0.0.1:8299/mcp") in decompiler._states
+        assert ("ghidra", "http://127.0.0.1:8000/mcp") not in decompiler._states
+
     def test_ghidra_without_an_endpoint_is_not_installed(self) -> None:
         from rebrew import decompiler
 

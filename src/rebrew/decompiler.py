@@ -1334,7 +1334,12 @@ _PROBE_TIMEOUT_S = 10
 #: The rizin/radare2 command each plugin backend runs.
 _PLUGIN_COMMANDS = {"r2ghidra": "pdg", "r2dec": "pdd"}
 
-#: (name, endpoint) -> (monotonic time checked, state).
+#: (name, endpoint) -> (monotonic time checked, state).  Bounded FIFO:
+#: endpoint strings are caller/bookkeeping input, so a long-lived ops
+#: server probing many endpoints must not retain one row per endpoint
+#: ever seen (expiry alone keeps fresh rows forever).  Evicting a fresh
+#: row only costs a re-probe on next ask.
+_STATES_MAX = 64
 _states: dict[tuple[str, str | None], tuple[float, BackendState]] = {}
 _states_lock = threading.Lock()
 #: One live refresh per backend key.  The ops server is threaded, so an expired
@@ -1471,6 +1476,8 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
                 k for k, (checked, _s) in _states.items() if now - checked >= STATE_WINDOW_SECONDS
             ]:
                 del _states[stale]
+            while len(_states) > _STATES_MAX:
+                del _states[next(iter(_states))]
         return state
     finally:
         with _states_lock:
