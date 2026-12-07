@@ -474,7 +474,9 @@ def _initialize_wineprefix(rootfs: Path, info: dict[str, Any], helper: Path) -> 
             {},
         )
         path = bundle / "config.json"
-        path.write_text(msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8")
+        path.write_text(
+            msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8", newline=""
+        )
         result = _command([str(helper), str(path)], timeout=120)
         _require_success(result, "cannot initialize cached Wine prefix")
     finally:
@@ -730,7 +732,9 @@ def _run_fresh(
             rootfs, info, bundle, args, entrypoint, workdir, mounts, env, project_cwd
         )
         path = bundle / "config.json"
-        path.write_text(msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8")
+        path.write_text(
+            msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8", newline=""
+        )
         return _command([str(helper), str(path)], timeout=timeout)
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as exc:
         raise UnshareError(f"experimental runner preparation failed: {exc}") from exc
@@ -938,7 +942,9 @@ class _SessionWorker:
                 workdir,
             )
             config = self._bundle / "config.json"
-            config.write_text(msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8")
+            config.write_text(
+                msgspec.json.encode(profile).decode("utf-8") + "\n", encoding="utf-8", newline=""
+            )
             self._channel, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             try:
                 with theirs, (self._bundle / "session.log").open("wb") as log:

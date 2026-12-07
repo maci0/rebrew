@@ -33,14 +33,28 @@ def find_diec() -> Path | None:
 
 
 def diec_env(diec: Path) -> dict[str, str]:
-    """Env for running a vendored diec (bundled Qt5/ICU in tools/diec/lib)."""
+    """Env for running a vendored diec (bundled Qt5/ICU in tools/diec/lib).
+
+    The library search variable differs by platform: ``LD_LIBRARY_PATH`` on
+    Linux, ``DYLD_LIBRARY_PATH`` on macOS (dyld ignores ``LD_*``; note SIP
+    strips ``DYLD_*`` for system binaries but a vendored diec is not one).
+    On Windows there is no such variable — the loader searches the
+    executable's directory — so no variable is set rather than a dead
+    ``LD_LIBRARY_PATH``.
+    """
     env = {**os.environ}
     libdir = diec.parent / "lib"
     if libdir.is_dir():
-        existing = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = (
-            os.pathsep.join((str(libdir), existing)) if existing else str(libdir)
-        )
+        import sys
+
+        if sys.platform == "darwin":
+            var = "DYLD_LIBRARY_PATH"
+        elif sys.platform.startswith("linux"):
+            var = "LD_LIBRARY_PATH"
+        else:
+            return env
+        existing = env.get(var, "")
+        env[var] = os.pathsep.join((str(libdir), existing)) if existing else str(libdir)
     return env
 
 

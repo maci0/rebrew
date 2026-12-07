@@ -72,6 +72,41 @@ def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
         handle.close()
 
 
+def test_without_answer_without_sigxcpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    import signal
+
+    from rebrew.ops.supervise import Ceilings, _without_answer
+
+    monkeypatch.delattr(signal, "SIGXCPU", raising=False)
+    err = _without_answer("op", Ceilings(cpu_seconds=5, address_space_bytes=1024), -9)
+    assert "killed by signal 9" in str(err)
+
+
+def test_diec_env_uses_platform_library_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rebrew.toolchain_detect.diec import diec_env
+
+    diec = tmp_path / "diec"
+    diec.touch()
+    (tmp_path / "lib").mkdir()
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/ld-old")
+    monkeypatch.setenv("DYLD_LIBRARY_PATH", "/dyld-old")
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux_env = diec_env(diec)
+    assert linux_env["LD_LIBRARY_PATH"].startswith(str(tmp_path / "lib"))
+    assert linux_env["LD_LIBRARY_PATH"].endswith("/ld-old")
+    monkeypatch.setattr(sys, "platform", "darwin")
+    darwin_env = diec_env(diec)
+    assert darwin_env["DYLD_LIBRARY_PATH"].startswith(str(tmp_path / "lib"))
+    assert darwin_env["DYLD_LIBRARY_PATH"].endswith("/dyld-old")
+    assert darwin_env["LD_LIBRARY_PATH"] == "/ld-old"
+    monkeypatch.setattr(sys, "platform", "win32")
+    windows_env = diec_env(diec)
+    assert windows_env["LD_LIBRARY_PATH"] == "/ld-old"
+    assert windows_env["DYLD_LIBRARY_PATH"] == "/dyld-old"
+
+
 def test_coordinated_publish_without_fchmod(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

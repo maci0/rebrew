@@ -825,7 +825,7 @@ def _without_answer(name: str, ceilings: Ceilings, exitcode: int | None) -> OpsE
         detail = (
             f"{name} exceeded its address-space ceiling of {ceilings.address_space_bytes} bytes"
         )
-    elif exitcode == -signal.SIGXCPU:
+    elif getattr(signal, "SIGXCPU", None) is not None and exitcode == -signal.SIGXCPU:
         detail = f"{name} exceeded its CPU-time ceiling of {ceilings.cpu_seconds} s"
     elif exitcode is not None and exitcode < 0:
         # The kernel's SIGKILL may be the CPU ceiling's hard limit or the memory controller:
@@ -891,10 +891,12 @@ def _child_main(
     if deadline is not None:
         # time.monotonic() is the system's clock, so the worker's deadline holds here as is.
         cancellation.limit(deadline[0] - CHILD_STOP_SECONDS, deadline[1])
-    signal.signal(
-        signal.SIGTERM,
-        lambda _signum, _frame: cancellation.cancel(f"{name} was cancelled", CALLER_GONE, 499),
-    )
+    _sigterm = getattr(signal, "SIGTERM", None)
+    if _sigterm is not None:
+        signal.signal(
+            _sigterm,
+            lambda _signum, _frame: cancellation.cancel(f"{name} was cancelled", CALLER_GONE, 499),
+        )
     CANCELLATION_VAR.set(cancellation)
 
     def bounded(config: WorkerConfig, request: Any) -> Mapping[str, Any]:
