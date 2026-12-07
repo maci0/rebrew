@@ -51,19 +51,19 @@ from rebrew.config import (
     KNOWN_PROJECT_KEYS,
     KNOWN_TARGET_KEYS,
     ConfigError,
-    check_project_document,
     env_knob_errors,
+    load_project_toml,
     project_default_target,
     project_toml_lock,
+    save_project_toml,
     validate_http_url,
     validate_source_directories,
     validate_target_name,
 )
-lazy from rebrew.config import find_root as _config_find_root
+lazy from rebrew.config import find_root
 lazy from rebrew.utils import (
     COMPILER_EXECUTION_BACKENDS,
     EXECUTION_BACKEND_ERROR,
-    atomic_write_text,
     parse_int_literal,
     preset_module_key,
 )
@@ -245,7 +245,7 @@ def _resolve_dotted_key(
 def _find_root(*, json_mode: bool = False) -> Path:
     """Walk up from cwd to find rebrew-project.toml; exit with message on failure."""
     try:
-        return _config_find_root()
+        return find_root()
     except FileNotFoundError:
         error_exit(
             "Could not find rebrew-project.toml in any parent directory.\n"
@@ -257,7 +257,7 @@ def _find_root(*, json_mode: bool = False) -> Path:
 def load_toml(
     root: Path | None = None, *, json_mode: bool = False
 ) -> tuple[tomlkit.TOMLDocument, Path]:
-    """Load rebrew-project.toml as a tomlkit document, preserving formatting.
+    """CLI-shaped wrapper over :func:`rebrew.config.load_project_toml`.
 
     A caller that goes on to :func:`save_toml` must do both inside one
     :func:`rebrew.config.project_toml_lock` block.  Each of these commands
@@ -267,6 +267,8 @@ def load_toml(
     plus their own edit and one side's change vanishes with no error — the
     exact hazard ``project_toml_lock`` exists for, and the reason
     ``rebrew intake``, ``lint --fix`` and ``doctor --fix`` all take it.
+    Library code that only needs the parsed document uses
+    :func:`rebrew.config.load_project_toml` directly.
     """
     if root is None:
         root = _find_root(json_mode=json_mode)
@@ -274,18 +276,9 @@ def load_toml(
     if not toml_path.exists():
         error_exit(f"{toml_path} not found.", json_mode=json_mode)
     try:
-        doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError) as exc:
-        error_exit(
-            f"Failed to parse {toml_path}: {exc}",
-            json_mode=json_mode,
-            code=EXIT_ERROR,
-        )
-    # Every command below indexes [project], [targets] and [targets.X] as tables.
-    try:
-        check_project_document(doc)
+        doc = load_project_toml(toml_path)
     except ConfigError as exc:
-        error_exit(f"Config error: {exc}", json_mode=json_mode, code=EXIT_ERROR)
+        error_exit(f"{exc}", json_mode=json_mode, code=EXIT_ERROR)
     return doc, toml_path
 
 
@@ -323,7 +316,7 @@ def save_toml(
         console.print(f"[cyan]dry-run:[/cyan] would update {path}")
         return
     try:
-        atomic_write_text(path, tomlkit.dumps(doc), encoding="utf-8")
+        save_project_toml(doc, path)
     except OSError as exc:
         error_exit(
             f"Failed to write {path}: {exc}",

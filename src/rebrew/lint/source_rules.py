@@ -399,11 +399,10 @@ def documented_assembly_symbols(
 def lazy_metadata_entries(cfg: Any, filepath: Path) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Function rows for one file's metadata directory, or None when unavailable."""
     try:
-        from rebrew.metadata.functions import load_metadata as _load_metadata
-        from rebrew.metadata.functions import resolve_metadata_dir
+        from rebrew.metadata.functions import load_metadata, resolve_metadata_dir
 
         directory = resolve_metadata_dir(cfg.metadata_dir if cfg else filepath.parent)
-        return _load_metadata(directory, deepcopy=False)
+        return load_metadata(directory, deepcopy=False)
     except OSError, ValueError:
         return None
 
@@ -421,7 +420,7 @@ def retired_leftover(
     definition. Matching the retired claim's definition name keeps the check
     to reviewed history instead of guessing from content.
     """
-    from rebrew.metadata.anchors import parse_address_anchors as _parse_anchors
+    from rebrew.metadata.anchors import parse_address_anchors
     from rebrew.metadata.binding_history import retired_source_elsewhere
 
     try:
@@ -431,7 +430,7 @@ def retired_leftover(
     from rebrew.c_syntax.parser import find_c_function_definitions
     from rebrew.config import address_comments_for_file
 
-    anchors = _parse_anchors(
+    anchors = parse_address_anchors(
         source, syntax=address_comments_for_file(filepath, project_root=project_root)
     )
     if anchors:
@@ -870,14 +869,12 @@ def check_W022_zero_init_bss(
     result: LintResult, code_lines: list[str], data_section_names: frozenset[str] = frozenset()
 ) -> None:
     """Flag file-scope zero initializers (W022) via tree-sitter-c."""
-    from rebrew.c_syntax.parser import find_declarator_identifier
-    from rebrew.c_syntax.parser import mask_msvc_syntax as _mask
-    from rebrew.c_syntax.parser import parse_c_source as _parse
+    from rebrew.c_syntax.parser import find_declarator_identifier, mask_msvc_syntax, parse_c_source
 
     source = "\n".join(code_lines)
     if "= 0" not in source and "={0}" not in source and "= {" not in source and "=0" not in source:
         return
-    tree, raw = _parse(_mask(source))
+    tree, raw = parse_c_source(mask_msvc_syntax(source))
     for child in tree.root_node.named_children:
         if child.type != "declaration":
             continue

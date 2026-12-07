@@ -102,16 +102,17 @@ def inspect_pdb(
         elif dry_run:
             payload["cflags_write"] = "dry-run: " + " ".join(candidates)
         else:
-            from rebrew.binary.cfg import load_toml, save_toml
+            from rebrew.config import load_project_toml, save_project_toml
 
-            doc, toml_path = load_toml(cfg_path.parent, json_mode=json_output)
+            toml_path = cfg_path.parent / "rebrew-project.toml"
+            doc = load_project_toml(toml_path)
             comp = doc.get("compiler")
             if comp is None:
                 comp = tomlkit.table()
                 doc["compiler"] = comp
             if isinstance(comp, dict):
                 comp["cflags"] = " ".join(candidates)
-                save_toml(doc, toml_path, json_mode=json_output)
+                save_project_toml(doc, toml_path)
                 payload["cflags_write"] = " ".join(candidates)
             else:
                 payload["cflags_write"] = "skipped: [compiler] is not a table"

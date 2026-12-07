@@ -30,8 +30,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.data.layout import built_text_va
 lazy from rebrew.utils import untrusted_ident
-lazy from rebrew.verify.hash import expected_text_function_extents as _expected_extents
-lazy from rebrew.verify.hash import expected_text_functions as _expected_functions
+lazy from rebrew.verify.hash import expected_text_function_extents, expected_text_functions
 
 if TYPE_CHECKING:
     from rebrew.data.ownership import LinkSymbol
@@ -289,13 +288,13 @@ def main(
     except (RuntimeError, OSError, ValueError) as exc:
         error_exit(f"cannot read the build's .text layout: {exc}", json_mode=json_output)
 
-    expected = _expected_functions(cfg)
+    expected = expected_text_functions(cfg)
     rows, n_ok, n_bad, n_missing = audit_text(expected, actual)
     deviations_all = [r for r in rows if r["status"] != "OK"]
     page = deviations_all[offset:]
     shown = page[:limit]
     truncated = len(page) > limit
-    rounding_report = audit_rounding(_expected_extents(cfg), actual) if rounding else None
+    rounding_report = audit_rounding(expected_text_function_extents(cfg), actual) if rounding else None
 
     if json_output:
         payload: dict[str, Any] = {

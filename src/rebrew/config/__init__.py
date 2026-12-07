@@ -419,6 +419,9 @@ from rebrew.config.schema import (
     inventory_path_for as inventory_path_for,
 )
 from rebrew.config.schema import (
+    load_project_toml as load_project_toml,
+)
+from rebrew.config.schema import (
     normalized_targets as normalized_targets,
 )
 from rebrew.config.schema import (
@@ -462,6 +465,9 @@ from rebrew.config.schema import (
 )
 from rebrew.config.schema import (
     safe_int as safe_int,
+)
+from rebrew.config.schema import (
+    save_project_toml as save_project_toml,
 )
 from rebrew.config.schema import (
     split_compiler_runner as split_compiler_runner,
@@ -574,6 +580,7 @@ __all__ = [
     "llm_timeout",
     "load_compile_cache_config",
     "load_config",
+    "load_project_toml",
     "parse_address_comment_format",
     "parse_bool",
     "parse_env_bool",
@@ -585,6 +592,7 @@ __all__ = [
     "project_endpoint_allowed",
     "project_toml_lock",
     "read_project_toml",
+    "save_project_toml",
     "source_date_epoch",
     "target_module",
     "validate_http_url",

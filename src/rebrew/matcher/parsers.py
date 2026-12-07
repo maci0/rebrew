@@ -17,11 +17,11 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
-from rebrew.formats.binary_loader import PADDING_BYTES as _PADDING_BYTES
+from rebrew.formats.binary_loader import PADDING_BYTES
 lazy from rebrew.compare.coff_reloc import CoffRelocRecord
 lazy from rebrew.formats.binary_loader import decode_binary_name
 
-_PADDING_STRIP = bytes(_PADDING_BYTES)
+_PADDING_STRIP = bytes(PADDING_BYTES)
 
 _IMAGE_FILE_MACHINE_POWERPCBE = 0x01F2
 _COFF_RELOC_SIZE = 10  # IMAGE_RELOCATION
@@ -782,7 +782,7 @@ def extract_function_from_binary(bin_path: Path, va: int, size: int) -> bytes | 
         from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
         info = load_binary(bin_path)
-        return extract_bytes_at_va(info, va, size, padding_bytes=tuple(_PADDING_BYTES))
+        return extract_bytes_at_va(info, va, size, padding_bytes=tuple(PADDING_BYTES))
     except (ImportError, OSError, KeyError, ValueError) as e:
         warnings.warn(f"Error extracting from binary: {e}", stacklevel=2)
     return None

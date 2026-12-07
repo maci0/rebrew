@@ -23,7 +23,7 @@ from rebrew.metadata.data import (
     DATA_STATUS_UNCHECKED,
     DATA_STATUS_VERIFIED,
 )
-from rebrew.utils import parse_int_literal as _parse_int_literal
+from rebrew.utils import parse_int_literal
 from rebrew.workspace.status import COVERAGE_DB_STATUSES, KNOWN_STATUSES
 lazy from rebrew.cli import (
     console,
@@ -100,7 +100,7 @@ def _coerce_int(value: Any) -> int | None:
         if not s or "_" in s or not s.isascii():
             return None
         try:
-            parsed = _parse_int_literal(s)
+            parsed = parse_int_literal(s)
         except ValueError:
             return None
     else:
@@ -468,7 +468,7 @@ def import_verify_rows(
     for key, item in entries.items():
         if isinstance(item, dict):
             try:
-                keys_by_va[_parse_int_literal(str(item.get("va", key)))] = key
+                keys_by_va[parse_int_literal(str(item.get("va", key)))] = key
             except TypeError, ValueError:
                 continue
     for va, metadata_row in durable.items():
@@ -497,7 +497,7 @@ def import_verify_rows(
         # clamping it to 0 below, where parse_int would drop the row, and it
         # rejects a float VA the same way it rejects a non-numeric one.
         try:
-            va_int = _parse_int_literal(str(item.get("va", va_key)))
+            va_int = parse_int_literal(str(item.get("va", va_key)))
         except (ValueError, TypeError) as exc:
             # The whole-wipe guard below covers an entries table that yields
             # nothing; one unreadable VA would still silently drop that row

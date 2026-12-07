@@ -486,6 +486,32 @@ def read_project_toml(path: Path) -> dict[str, Any]:
     return raw
 
 
+def load_project_toml(path: Path) -> Any:
+    """Load *path* as a tomlkit document, preserving formatting.
+
+    The project file read-modify-write helper: parse, check with
+    :func:`check_project_document`, raise :class:`ConfigError` on a bad
+    shape.  Callers hold :func:`project_toml_lock` across load+save.
+    """
+    import tomlkit
+
+    try:
+        doc = tomlkit.parse(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"Failed to parse {path}: {exc}") from exc
+    check_project_document(doc)
+    return doc
+
+
+def save_project_toml(doc: Any, path: Path) -> None:
+    """Write tomlkit *doc* back to *path*, preserving formatting."""
+    import tomlkit
+
+    from rebrew.utils import atomic_write_text
+
+    atomic_write_text(path, tomlkit.dumps(doc), encoding="utf-8")
+
+
 def project_default_target(raw: Mapping[str, Any]) -> str | None:
     """``[project].default_target`` of a checked document, or ``None`` when unset.
 
