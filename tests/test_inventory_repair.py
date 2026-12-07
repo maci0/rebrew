@@ -354,6 +354,28 @@ class TestInventoryMerge:
         assert result["repairs"] == []
         assert result["measurements_changed"] is False
 
+    def test_merge_replay_is_already_applied_noop(self, tmp_path: Path) -> None:
+        cfg, inventory = _contiguous_project(tmp_path)
+        repair_inventory_extents(cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)])
+        before = inventory.read_bytes(), inventory.stat()
+        result = repair_inventory_extents(
+            cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)]
+        )
+        assert result["merges"] == [
+            {
+                "va": "0x401000",
+                "tail": "0x401010",
+                "old_size": None,
+                "new_size": 24,
+                "already_applied": True,
+            }
+        ]
+        assert result["repairs"] == []
+        assert (inventory.read_bytes(), inventory.stat()) == before
+        # A tail never recorded in the head's history still fails.
+        with pytest.raises(ValueError, match="absent"):
+            repair_inventory_extents(cfg, {}, reason="x", merges=[(0x401000, 0x401099)])
+
     def test_chained_merges_apply_in_order(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         preview = repair_inventory_extents(

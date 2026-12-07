@@ -2183,6 +2183,18 @@ class TestCountedOnlyWhenStored:
         totals = remote.totals()
         assert (totals["count"], totals["billed_undelivered"], totals["unsettled"]) == (0, 1, 0)
 
+    def test_close_replay_returns_same_totals(self, tmp_path: Path) -> None:
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        remote.begin()
+        first = remote.close()
+        assert remote.close() == first
+        with pytest.raises(FileNotFoundError):
+            remote.begin()
+
 
 class TestBundleServiceCache:
     def test_positive_feature_memo_is_bounded(self) -> None:

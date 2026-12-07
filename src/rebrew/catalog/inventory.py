@@ -143,7 +143,8 @@ def repair_inventory_extents(
     routine, the head extent grows to the tail's end and the tail row is
     removed with its own extent history preserved on the head. The command
     still touches only the native inventory; source bindings and verdicts are
-    retired through their own reviewed writers.
+    retired through their own reviewed writers. Replaying a merge whose tail
+    is already recorded in the head's history is an already-applied no-op.
     """
     # Retirement receipts return complete original rows; source identity and
     # earned verdicts remain in their separate metadata owner.
@@ -254,9 +255,33 @@ def repair_inventory_extents(
 
         merged: list[dict[str, Any]] = []
         for head_va, tail_va in merge_list:
-            if head_va not in rows or tail_va not in rows:
-                missing = head_va if head_va not in rows else tail_va
-                raise ValueError(f"merge address 0x{missing:x} is absent from inventory")
+            if head_va not in rows:
+                raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
+            if tail_va not in rows:
+                # Replayed merge (retry after lost response, crash-restart):
+                # the tail row is already absorbed into the head's extent
+                # history. Converge as already-applied instead of failing,
+                # matching update_source_status / change_source_binding.
+                head_history = rows[head_va].get("extent_history", [])
+                if isinstance(head_history, list) and any(
+                    isinstance(item, dict)
+                    and isinstance(item.get("merged"), dict)
+                    and item["merged"].get("va") == tail_va
+                    for item in head_history
+                ):
+                    merged.append(
+                        {
+                            "va": f"0x{head_va:x}",
+                            "tail": f"0x{tail_va:x}",
+                            "old_size": None,
+                            "new_size": int(rows[head_va]["size"])
+                            if isinstance(rows[head_va]["size"], int)
+                            else parse_int_literal(str(rows[head_va]["size"])),
+                            "already_applied": True,
+                        }
+                    )
+                    continue
+                raise ValueError(f"merge address 0x{tail_va:x} is absent from inventory")
             head_row = rows[head_va]
             tail_row = rows[tail_va]
             for label, row in (("head", head_row), ("tail", tail_row)):
@@ -408,7 +433,11 @@ def repair_inventory_extents(
     if not dry_run:
         with file_lock(inventory.with_suffix(inventory.suffix + ".lock")):
             document, report = prepare()
-            if report["repairs"] or report["merges"] or report["retirements"]:
+            if (
+                report["repairs"]
+                or any(not merge.get("already_applied") for merge in report["merges"])
+                or report["retirements"]
+            ):
                 atomic_write_text(
                     inventory,
                     msgspec.json.format(msgspec.json.encode(document), indent=2).decode("utf-8")

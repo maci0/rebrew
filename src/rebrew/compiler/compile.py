@@ -999,9 +999,12 @@ class RemoteCompiles:
         """Close the ledger to appends and return its :meth:`totals`.
 
         The ledger is renamed before it is read, so a writer that outlived the call
-        fails instead of adding a line nobody reads.
+        fails instead of adding a line nobody reads. Closing twice (a replayed
+        error path, a finally block) returns the same totals.
         """
         closed = self.ledger.with_name(f"{self.ledger.name}.closed")
+        if not self.ledger.exists() and closed.exists():
+            return _ledger_totals(closed.read_text(encoding="ascii"))
         self.ledger.rename(closed)
         return _ledger_totals(closed.read_text(encoding="ascii"))
 
