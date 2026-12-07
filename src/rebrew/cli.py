@@ -442,7 +442,8 @@ def _invocation_value_names(ctx: TyperContext | None) -> set[str]:
     """Value options from a live context, or the last parsed command."""
     if ctx is not None:
         return _value_option_names(ctx)
-    return set(_invocation_value_options)
+    with _invocation_lock:
+        return set(_invocation_value_options)
 
 
 def _argv_format_choice(
@@ -564,6 +565,12 @@ _invocation_json_mode: bool | None = None
 #: Value-taking option spellings captured before Click closes a failed parse.
 _invocation_value_options: frozenset[str] = frozenset()
 
+#: Guards the three invocation globals above. A command running worker
+#: threads can reach :func:`error_exit`/:func:`_write_error` from more than
+#: one thread (the ops server embeds commands in-process), and an
+#: unserialized ``sys.stderr.write`` tears the one-line JSON envelope.
+_invocation_lock = threading.Lock()
+
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
 #: exits :data:`EXIT_ERROR` after reporting its cause only on stdout.
 _UNREPORTED_FAILURE = "command failed; the JSON document on stdout names the cause"
@@ -573,15 +580,19 @@ def _write_error(kind: str, message: str, hint: str) -> None:
     """Write one clispec error object as the next stderr line."""
     global _error_written
     payload = {"error": {"kind": kind, "message": message, "hint": hint}}
-    sys.stderr.write(json.dumps(payload, separators=(",", ":")) + "\n")
-    sys.stderr.flush()
-    _error_written = True
+    line = json.dumps(payload, separators=(",", ":")) + "\n"
+    with _invocation_lock:
+        sys.stderr.write(line)
+        sys.stderr.flush()
+        _error_written = True
 
 
 def _active_json_mode() -> bool:
     """Parsed JSON choice, including after Click has closed its context."""
-    if _invocation_json_mode is not None:
-        return _invocation_json_mode
+    with _invocation_lock:
+        captured = _invocation_json_mode
+    if captured is not None:
+        return captured
     return json_mode_active()
 
 
@@ -599,8 +610,14 @@ def _close_unreported_failure(code: Any) -> None:
     A command that prints its report and raises ``typer.Exit(EXIT_ERROR)``
     would otherwise exit 2 with no error object on stderr.
     """
-    if code == EXIT_ERROR and not _error_written and _active_json_mode():
-        _write_error("failure", _UNREPORTED_FAILURE, "")
+    global _error_written
+    if code != EXIT_ERROR or not _active_json_mode():
+        return
+    with _invocation_lock:
+        if _error_written:
+            return
+        _error_written = True
+    _write_error("failure", _UNREPORTED_FAILURE, "")
 
 
 def _install_click_error_hook() -> None:
@@ -1114,10 +1131,12 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
     def invoke(ctx: TyperContext) -> Any:
         global _invocation_json_mode, _invocation_value_options
-        _invocation_value_options = frozenset(_value_option_names(ctx))
+        with _invocation_lock:
+            _invocation_value_options = frozenset(_value_option_names(ctx))
         _apply_output_choice(ctx)
         if "json_output" in ctx.params:
-            _invocation_json_mode = bool(ctx.params["json_output"])
+            with _invocation_lock:
+                _invocation_json_mode = bool(ctx.params["json_output"])
         return original_invoke(ctx)
 
     cmd.invoke = invoke  # type: ignore[method-assign]
@@ -1125,7 +1144,8 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
 
     def parse_args_for_output(ctx: TyperContext, args: list[str]) -> list[str]:
         global _invocation_value_options
-        _invocation_value_options = frozenset(_value_option_names(ctx))
+        with _invocation_lock:
+            _invocation_value_options = frozenset(_value_option_names(ctx))
         if not ctx.resilient_parsing:
             args = _help_args(cmd, args)
         return original_parse_for_output(ctx, args)
@@ -1355,9 +1375,10 @@ def run_cli(app: Callable[[], Any]) -> None:
     global _error_written, _invocation_json_mode, _invocation_value_options
     warnings.simplefilter("ignore", ConfigWarning)
     reset_verbosity()
-    _error_written = False
-    _invocation_json_mode = None
-    _invocation_value_options = frozenset()
+    with _invocation_lock:
+        _error_written = False
+        _invocation_json_mode = None
+        _invocation_value_options = frozenset()
 
     def entry() -> None:
         from rebrew.metadata.bindings import binding_conflicts, report_skipped_records
@@ -1380,7 +1401,9 @@ def run_cli(app: Callable[[], Any]) -> None:
         except SystemExit as exc:
             if exc.code == EXIT_MISMATCH and _stdout_pipe_closed(stdout_was_fifo):
                 raise BrokenPipeError from None
-            if exc.code == EXIT_INTERRUPTED and not _error_written:
+            with _invocation_lock:
+                _already_written = _error_written
+            if exc.code == EXIT_INTERRUPTED and not _already_written:
                 _report_interrupt()
             _close_unreported_failure(exc.code)
             raise
