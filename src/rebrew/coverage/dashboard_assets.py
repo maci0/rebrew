@@ -1307,16 +1307,17 @@ INDEX_HTML = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
-  :root { color-scheme: light; }
+  :root { color-scheme: light; scroll-behavior: auto; }
   html { scroll-padding-top: 5rem; scroll-padding-bottom: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background: var(--rb-sunken); color: var(--rb-ink); }
   ::selection { background: var(--rb-accent); color: var(--rb-surface); }
   .skip-link { position: absolute; left: -9999px; top: 0; z-index: 100;

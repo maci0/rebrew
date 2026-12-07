@@ -2872,7 +2872,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12609), ("gzip", None)],
+        [("zstd", 12659), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -2987,7 +2987,7 @@ class TestEncodingNegotiation:
         from rebrew.coverage.dashboard import _INDEX_HTML
         from rebrew.theme import TOKENS
 
-        assert ":root{color-scheme:light}" in _INDEX_HTML
+        assert ":root{color-scheme:light;scroll-behavior:auto}" in _INDEX_HTML
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
             _INDEX_HTML
         )

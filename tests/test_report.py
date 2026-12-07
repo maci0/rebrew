@@ -345,19 +345,24 @@ class TestAdjacencyListLabels:
         assert "title=" not in row
         # Each summary names the string it expands (WCAG 4.1.2): a list of
         # summaries alone is a list of identical long strings otherwise. The
-        # accessible name also carries the visible preview text, so a voice
-        # command naming what is on screen ("Show full string… AAAA…") matches
-        # the control (WCAG 2.5.3) instead of being matched only by address.
+        # prefix rides in a visually-hidden span, never aria-label: an
+        # aria-labelled <summary> loses its native expanded/collapsed state in
+        # some AT (the name overrides the button name, state never announced,
+        # WCAG 4.1.2), while name-from-content keeps it and still carries the
+        # visible preview so a voice command naming what is on screen matches
+        # the control (WCAG 2.5.3).
         preview = "A" * 80 + "…"
+        assert "aria-label" not in row
         assert (
-            f"<summary aria-label='Show full string at 0x00002000: {preview}'>{preview}</summary>"
+            f"<summary><span class='visually-hidden'>Show full string at 0x00002000: </span>"
+            f"{preview}</summary>"
             in row
         )
         assert f"{long_text}</details>" in row
         refs_preview = "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"
         assert (
-            f"<summary aria-label='Show all 7 references to string at 0x00002000: "
-            f"{refs_preview}'>{refs_preview}</summary>"
+            f"<summary><span class='visually-hidden'>Show all 7 references to string at "
+            f"0x00002000: </span>{refs_preview}</summary>"
             "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004,"
             " 0x00001005, 0x00001006</details>" in row
         )
