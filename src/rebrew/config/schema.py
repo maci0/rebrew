@@ -697,12 +697,3 @@ def merge_cflags_presets(
                 raise ConfigError(f"rebrew-project.toml {label}.{key} must be a string")
             merged[preset_module_key(str(key))] = val
     return merged
-
-
-#: Prefix of a PE read to answer the header facts without LIEF.  A DOS stub,
-#: optional header and section table fit inside it; a table past the window
-#: clips to fewer sections, which sends the caller to the loader.
-_PE_HEADER_READ = 64 * 1024
-
-
-_as_bool = as_bool

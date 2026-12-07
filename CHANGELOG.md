@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- `rebrew.config.schema` no longer defines a second, unread
+  `_PE_HEADER_READ` and an unused `_as_bool` alias; the loader's own copies
+  in `rebrew.config.project` are the ones read. (D-engines10-2007; its
+  unused `msgspec.Struct` schemas were removed in 856720ed.)
 - The 16-bit OMF parser keeps only LEDATA and PUBDEF records of `CODE`-class
   segments. An MSVC 1.52 object with initialised data carries LEDATA for
   `_DATA` at offset 0, which overwrote the first function's code (no `/O`)
