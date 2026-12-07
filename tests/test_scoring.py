@@ -890,7 +890,10 @@ class TestLongMnemonicStreams:
     def test_mnemonic_ratio_survives_a_long_stream(self) -> None:
         target, candidate = self._long_pair()
         sim = structural_similarity(target, candidate)
-        assert sim.mnemonic_match_ratio > 0.9
+        # Four 0x90 overwrites on a 304-insn stream: exactly the decoded
+        # mnemonics at those offsets differ (see mnemonic_score above).
+        assert sim.total_insns == 304
+        assert sim.mnemonic_match_ratio == 0.9768
 
 
 # -------------------------------------------------------------------------

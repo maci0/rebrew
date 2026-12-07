@@ -133,7 +133,8 @@ class TestPeLayout:
         from rebrew.formats.pe_headers import pe_lfanew
 
         e = pe_lfanew(_fixture())
-        assert e is not None and e > 0
+        assert e == 128
+        assert _fixture()[e : e + 4] == b"PE\x00\x00"
 
     def test_pe_lfanew_non_pe(self) -> None:
         from rebrew.formats.pe_headers import pe_lfanew

@@ -218,13 +218,21 @@ class TestSharedOptionHelp:
                         bad.append((comp, cmd, flag, opt.help))
         assert not bad, f"shared flag help drifted: {bad}"
 
-    def test_test_scope_flags_require_all(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_test_scope_flags_require_all(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import json
+
         import typer
 
         from rebrew.verify.test import main
 
         monkeypatch.setattr("rebrew.verify.test.require_config", lambda **_kwargs: object())
-        for kwargs in ({"batch_dir": "src"}, {"origin": "GAME"}, {"jobs": 2}):
+        for kwargs, flag in (
+            ({"batch_dir": "src"}, "--dir"),
+            ({"origin": "GAME"}, "--module"),
+            ({"jobs": 2}, "--jobs"),
+        ):
             with pytest.raises(typer.Exit) as caught:
                 main(
                     source=None,
@@ -237,6 +245,10 @@ class TestSharedOptionHelp:
                     **kwargs,
                 )
             assert caught.value.exit_code == 2
+            err = capsys.readouterr().err
+            assert json.loads(err) == {
+                "error": {"kind": "failure", "message": f"{flag} requires --all", "hint": ""}
+            }, err
 
     def test_json_help_is_uniform(self) -> None:
         bad = []

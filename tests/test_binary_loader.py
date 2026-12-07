@@ -188,8 +188,8 @@ class TestExtractBytesAtVa:
         info = _pe_info(f, raw_size=0x100)
         # Request 0x200 bytes but only 0x100 of raw data available
         result = extract_bytes_at_va(info, 0x10001000, 0x200)
-        assert result is not None
         assert len(result) == 0x100  # clamped to raw_size
+        assert result == b"\xaa" * 0x100  # sentinel 0xBB past raw_size must not leak in
 
     def test_trim_padding_default(self, tmp_path: Path) -> None:
         """Default behavior strips trailing 0xCC/0x90 padding bytes."""

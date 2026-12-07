@@ -1,5 +1,6 @@
 """Tests for rebrew doctor diagnostic command."""
 
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -1480,7 +1481,15 @@ class TestDoctorExitCode:
             checks=[CheckResult(name="rebrew-project.toml", status=OK, message="ok")],
         )
         monkeypatch.setattr(doctor, "run_doctor", lambda target=None: report)
-        assert CliRunner().invoke(doctor.app, ["--json"]).exit_code == EXIT_OK
+        result = CliRunner().invoke(doctor.app, ["--json"])
+        assert result.exit_code == EXIT_OK
+        payload = json.loads(result.output)
+        assert payload == {
+            "target": "t",
+            "passed": True,
+            "summary": {"pass": 1, "fail": 0, "warn": 0},
+            "checks": [{"name": "rebrew-project.toml", "status": "pass", "message": "ok"}],
+        }
 
 
 class TestLibcmtIndexFailures:

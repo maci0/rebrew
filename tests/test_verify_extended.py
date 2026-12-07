@@ -1308,6 +1308,10 @@ class TestVerifyCli:
         )
         result = CliRunner().invoke(app, ["--json"])
         assert result.exit_code == EXIT_MISMATCH
+        data = cli_payload(result)
+        assert data["summary"]["failed"] == 1
+        assert data["summary"]["compile_error"] == 1
+        assert data["results"] == [{"va": "0x00001000", "status": "COMPILE_ERROR", "passed": False}]
 
     def test_skip_libraries_excludes_library_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1516,6 +1520,17 @@ class TestVerifyCli:
         )
         result = CliRunner().invoke(app, ["--compare", "--json"])
         assert result.exit_code == EXIT_MISMATCH
+        data = cli_payload(result)
+        assert data["diff"]["regressions"] == [
+            {
+                "va": "0x00001000",
+                "name": "a",
+                "previous_status": "EXACT",
+                "current_status": "STUB",
+                "delta": 0,
+            }
+        ]
+        assert data["report"]["summary"]["failed"] == 1
 
     def test_report_written_to_output(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1578,6 +1593,9 @@ class TestVerifyCli:
         )
         result = CliRunner().invoke(app, ["--compare", "--json"])
         assert result.exit_code == EXIT_MISMATCH
+        data = cli_payload(result)
+        assert data["diff"] is None
+        assert data["report"]["summary"]["failed"] == 1
 
     def test_new_compile_error_exits_mismatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1601,6 +1619,10 @@ class TestVerifyCli:
         )
         result = CliRunner().invoke(app, ["--compare", "--json"])
         assert result.exit_code == EXIT_MISMATCH
+        data = cli_payload(result)
+        assert data["diff"]["regressions"] == []
+        assert data["diff"]["new"] == [{"va": "0x00003000", "name": "", "status": "COMPILE_ERROR"}]
+        assert data["report"]["summary"]["compile_error"] == 1
 
     def test_new_exact_entry_still_passes(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
