@@ -66,6 +66,7 @@ if [[ -x "${bin_dir}/vnu" ]]; then
     jar_sha="$(sha256_of "${jar}")"
   fi
   if [[ "${have}" == "${VNU_VERSION}"* && -n "${recorded_sha}" && "${jar_sha}" == "${recorded_sha}" ]]; then
+    echo "REUSED-vnu: ${VNU_VERSION} at ${dest} matches version+jar sha256 pins; download skipped" >&2
     echo "${bin_dir}"
     exit 0
   fi

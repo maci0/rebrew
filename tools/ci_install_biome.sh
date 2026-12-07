@@ -75,6 +75,7 @@ if [[ -x "${bin_dir}/biome" ]]; then
   have="$("${bin_dir}/biome" --version 2>/dev/null | sed 's/.*Version: //' || true)"
   have_sha="$(sha256_of "${bin_dir}/biome")"
   if [[ "${have}" == "${BIOME_VERSION}" && "${have_sha}" == "${BIOME_SHA256}" ]]; then
+    echo "REUSED-biome: ${BIOME_VERSION} at ${dest} matches version+sha256 pins; download skipped" >&2
     echo "${bin_dir}"
     exit 0
   fi

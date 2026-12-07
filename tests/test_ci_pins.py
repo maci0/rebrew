@@ -1068,6 +1068,7 @@ class TestCiPins:
         # replaced under a correct launcher would otherwise run
         # unchecked bytes. The digest is recorded at install time.
         assert "Already installed and matching both pins" in text
+        assert 'echo "REUSED-vnu:' in text
         assert ".vnu-jar.sha256" in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
@@ -1204,6 +1205,7 @@ class TestCiPins:
         # version it prints: a tampered cache entry can print the pin
         # while being different bytes.
         assert "Already installed and matching both pins" in text
+        assert 'echo "REUSED-biome:' in text
         assert 'have_sha="$(sha256_of' in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.

@@ -1,6 +1,7 @@
 ## [Unreleased]
 
 - **Fixed:** the CycloneDX SBOM now refuses a registry or direct-URL component with no lock sha256 instead of emitting it as verified, and the packaging gate refuses a distribution resolved to two versions in `uv.lock`; the diskcache pickle-plant test names upstream's default `Disk` explicitly so a bare vulnerable store stays visible to audit.
+- **Fixed:** the Biome and vnu install helpers now print `REUSED-biome:`/`REUSED-vnu:` naming the verified pin when a cached install matches, so a warm-cache run names the download it skipped instead of printing only the bin dir.
 - **Fixed:** `tools/check_layering.py` and `src/rebrew/doctor/AGENTS.md` now list `workspace.config` in the `doctor` package externals: `doctor/checks.py` normalizes compiler-command paths with `workspace.config.config_path`, but the allowlist named no such edge, so `make layering-check` failed. `workspace` stays a leaf (imports only `errors`/`utils`), so no cycle forms.
 - **Fixed:** the coverage dashboard's `theme-color` meta now resolves from the shared `ink` token like the report head and favicon chip, instead of a hardcoded `#2a201a` literal in the shell source, so retuning `ink` moves the browser chrome with the title band; rendered bytes are unchanged.
 - **Added:** the idempotency sweep now covers `data annotate` and `blocker clear`: a re-run must not re-bind a data row's file or resurrect a cleared blocker. `docs/PERFORMANCE.md` counts 26 mutating commands to match.
