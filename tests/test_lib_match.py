@@ -804,6 +804,34 @@ class TestStockLib:
             lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
         assert not dest.exists()
 
+    def test_ensure_stock_lib_timeout_kills_container(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A timed-out extract must kill its container, not orphan it under dockerd."""
+        import subprocess as sp
+
+        import rebrew.compiler.toolchain as tc
+        import rebrew.library.match as lm
+        from rebrew.compiler.toolchain import ToolchainError
+
+        self._runtime(monkeypatch)
+        dest = tmp_path / ".scratch" / "libcmt_stock.LIB"
+        seen: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+            seen.append(list(argv))
+            raise sp.TimeoutExpired(argv, 120)
+
+        killed: list[tuple[str, str]] = []
+        monkeypatch.setattr(
+            tc, "kill_container", lambda name, **kw: killed.append((name, kw.get("runtime", "")))
+        )
+        monkeypatch.setattr(lm, "run_process_group", fake_run)
+        with pytest.raises(ToolchainError, match="timed out"):
+            lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
+        assert killed == [(seen[0][seen[0].index("--name") + 1], "docker")]
+        assert not dest.exists()
+
     def test_assert_library_is_stock_runs_offline_read_only(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

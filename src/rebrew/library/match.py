@@ -589,6 +589,7 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
         ToolchainError,
         bind_mount,
         docker_hardening_args,
+        kill_container,
         runtime_on_path,
     )
 
@@ -630,9 +631,11 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
             timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
+        kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
         raise ToolchainError(f"extracting {name} from {image} timed out") from exc
     except BaseException:
+        kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
         raise
     if result.returncode != 0 or not stock_lib_valid(staging):
@@ -661,7 +664,12 @@ def assert_library_is_stock(
     files is an error rather than a silent pass.  An unavailable runtime
     skips, matching ``ensure_stock_lib``.
     """
-    from rebrew.compiler.toolchain import bind_mount, docker_hardening_args, runtime_on_path
+    from rebrew.compiler.toolchain import (
+        bind_mount,
+        docker_hardening_args,
+        kill_container,
+        runtime_on_path,
+    )
 
     runtime = container_runtime()
     if not runtime_on_path():
@@ -709,11 +717,15 @@ def assert_library_is_stock(
             timeout=120,
         )
     except subprocess.TimeoutExpired:
+        kill_container(container, runtime=runtime)
         error_exit(
             f"verifying {path.name} against {image} timed out",
             json_mode=json_mode,
             code=EXIT_ERROR,
         )
+    except BaseException:
+        kill_container(container, runtime=runtime)
+        raise
     digests = [line.split()[0] for line in result.stdout.splitlines() if line.strip()]
     if len(digests) != 2:
         error_exit(

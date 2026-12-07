@@ -19,6 +19,7 @@ from rebrew.compiler.toolchain import (
     docker_hardening_args,
     get_toolchain,
     image_msvc_env,
+    kill_container,
 )
 from rebrew.utils import container_backend, container_runtime, run_process_group
 
@@ -82,8 +83,14 @@ class ImageHeaders:
                 timeout=120,
             )
             result.check_returncode()
+        except subprocess.TimeoutExpired as exc:
+            kill_container(name, runtime=container_runtime(backend))
+            raise ValueError(f"cannot extract headers from compiler image {image_id}") from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"cannot extract headers from compiler image {image_id}") from exc
+        except BaseException:
+            kill_container(name, runtime=container_runtime(backend))
+            raise
         # ``tree_index`` is the slot this extraction occupies in ``trees``;
         # counting completed trees keeps concurrent slots apart. A failed
         # attempt must not leave files at the slot: the next attempt reuses

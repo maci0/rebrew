@@ -254,6 +254,9 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
             timeout=60,
         )
     except subprocess.TimeoutExpired:
+        from rebrew.compiler.toolchain import kill_container
+
+        kill_container(name)
         log.warning("container %s timed out listing symbols; library assumed empty", name)
         return set()
     except OSError as exc:

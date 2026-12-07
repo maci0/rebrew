@@ -427,8 +427,13 @@ class TestCiPins:
                 if "ci_uv_sync.sh" in step.get("run", "") and "--all-extras" in step["run"]:
                     all_extras.add(name)
         assert all_extras == {"lint", "test"}
-        assert {name for name, suffix in suffixes.items() if suffix} == all_extras
         assert {suffixes[name] for name in all_extras} == {"all-extras"}
+        # The package job syncs a third dependency set (--no-default-groups
+        # --no-install-project in smoke-wheel), so it must not share the
+        # plain jobs' cache key either; every other job syncs plainly and
+        # may share the default (empty) suffix.
+        assert suffixes["package"] == "package"
+        assert {name for name, suffix in suffixes.items() if suffix} == all_extras | {"package"}
 
     def test_package_job_uploads_dist_artifacts(self) -> None:
         """Verified wheel/sdist/SBOM/buildinfo must be retained after smoke."""
