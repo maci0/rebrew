@@ -387,16 +387,26 @@ class TestPgsqlConfig:
         # returns the catalog row ``_ensure_prefix_index`` keys on.
         from rebrew.metadata import pgsql
 
-        valid = (True, "project,path", "text_ops,text_pattern_ops")
-        cases = (
-            # (catalog row, drops, creates)
-            (valid, 0, 0),
-            ((False, "project,path", "text_ops,text_pattern_ops"), 1, 1),
-            ((True, "path,project", "text_pattern_ops,text_ops"), 1, 1),
-            ((True, "project,path", "text_ops,text_ops"), 1, 1),
-            (None, 0, 1),
+        valid = (True, "project,path", "text_ops,text_pattern_ops", None)
+        valid_root = (
+            True,
+            "project,path",
+            "text_ops,text_pattern_ops",
+            "position('/'::text IN path) = 0",
         )
-        for row, drops, creates in cases:
+        cases = (
+            # (catalog row for prefix, catalog row for root, drops, creates)
+            (valid, valid_root, 0, 0),
+            ((False, "project,path", "text_ops,text_pattern_ops", None), valid_root, 1, 1),
+            ((True, "path,project", "text_pattern_ops,text_ops", None), valid_root, 1, 1),
+            ((True, "project,path", "text_ops,text_ops", None), valid_root, 1, 1),
+            (None, valid_root, 0, 1),
+            # Root partial index: wrong predicate or a plain (unfiltered)
+            # index must be dropped and rebuilt with the predicate.
+            (valid, (True, "project,path", "text_ops,text_pattern_ops", None), 1, 1),
+            (valid, None, 0, 1),
+        )
+        for prefix_row, root_row, drops, creates in cases:
 
             class _Cursor:
                 def __init__(self, value: Any) -> None:
@@ -409,16 +419,28 @@ class TestPgsqlConfig:
 
             class _Connection:
                 def execute(
-                    self, sql: str, params: Any = None, _row: Any = row, _seen: Any = seen
+                    self,
+                    sql: str,
+                    params: Any = None,
+                    _seen: Any = seen,
+                    _prefix_row: Any = prefix_row,
+                    _root_row: Any = root_row,
                 ) -> Any:
                     _seen.append(sql)
                     if "pg_index" in sql:
-                        return _Cursor(_row)
+                        qualified = params[1] if params else ""
+                        return _Cursor(_root_row if "path_root" in str(qualified) else _prefix_row)
                     return _Cursor(None)
 
             pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
-            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, row
-            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, row
+            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, (
+                prefix_row,
+                root_row,
+            )
+            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, (
+                prefix_row,
+                root_row,
+            )
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
         # ``documents`` must push the parent filter into SQL (PK prefix

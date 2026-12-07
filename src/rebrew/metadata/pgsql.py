@@ -52,10 +52,21 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
 _INDEX_NAME = "rebrew_metadata_documents_path_prefix"
 _INDEX_QUALIFIED = f"public.{_INDEX_NAME}"
 _INDEX = f"CREATE INDEX IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops)"
+#: Partial index for the root-level listing (``documents()`` at the project
+#: root, non-recursive): ``position('/' in path) = 0`` is not a range on
+#: ``path``, so the listing scanned every project row (SQLite parity:
+#: ``metadata_documents_path_root``).  ``_ensure_prefix_index`` verifies
+#: and rebuilds it alongside the prefix index.
+_ROOT_INDEX_NAME = "rebrew_metadata_documents_path_root"
+_ROOT_INDEX_QUALIFIED = f"public.{_ROOT_INDEX_NAME}"
+_ROOT_INDEX = (
+    f"CREATE INDEX IF NOT EXISTS {_ROOT_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops) "
+    "WHERE position('/' IN path) = 0"
+)
 
 
 def _ensure_prefix_index(connection: Any) -> None:
-    """Create the prefix index, rebuilding it when missing, invalid or wrong.
+    """Create the prefix and root-partial indexes, rebuilding either wrong one.
 
     Runs inside the caller's transaction under the first-use advisory lock.
     ``CREATE INDEX IF NOT EXISTS`` alone cannot repair either case that
@@ -63,29 +74,40 @@ def _ensure_prefix_index(connection: Any) -> None:
     name, so the create no-ops and ``documents()`` keeps scanning; and a
     same-name index over the wrong columns/opclasses is equally inert.
     Drop and recreate unless the catalog shows a valid index over exactly
-    ``(project, path)`` with ``text_pattern_ops`` on ``path``.
+    ``(project, path)`` with ``text_pattern_ops`` on ``path`` — and, for the
+    root partial index, exactly the ``position('/' in path) = 0`` predicate
+    (``pg_get_expr`` deparse, whitespace-normalized).
     """
-    row = connection.execute(
-        "SELECT i.indisvalid, "
-        "(SELECT string_agg(a.attname, ',' ORDER BY k.ord) "
-        "FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) "
-        "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum), "
-        "(SELECT string_agg(o.opcname, ',' ORDER BY k.ord) "
-        "FROM unnest(i.indclass) WITH ORDINALITY AS k(oid, ord) "
-        "JOIN pg_opclass o ON o.oid = k.oid) "
-        "FROM pg_index i WHERE i.indrelid = to_regclass(%s) AND i.indexrelid = to_regclass(%s)",
-        (_TABLE, _INDEX_QUALIFIED),
-    ).fetchone()
-    if (
-        row is not None
-        and row[0] is True
-        and row[1] == "project,path"
-        and row[2] == "text_ops,text_pattern_ops"
+    for index_sql, index_qualified, want_predicate in (
+        (_INDEX, _INDEX_QUALIFIED, None),
+        (_ROOT_INDEX, _ROOT_INDEX_QUALIFIED, "position('/'::text IN path) = 0"),
     ):
-        return
-    if row is not None:
-        connection.execute(f"DROP INDEX IF EXISTS {_INDEX_QUALIFIED}")
-    connection.execute(_INDEX)
+        row = connection.execute(
+            "SELECT i.indisvalid, "
+            "(SELECT string_agg(a.attname, ',' ORDER BY k.ord) "
+            "FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) "
+            "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum), "
+            "(SELECT string_agg(o.opcname, ',' ORDER BY k.ord) "
+            "FROM unnest(i.indclass) WITH ORDINALITY AS k(oid, ord) "
+            "JOIN pg_opclass o ON o.oid = k.oid), "
+            "pg_get_expr(i.indpred, i.indrelid) "
+            "FROM pg_index i WHERE i.indrelid = to_regclass(%s) AND i.indexrelid = to_regclass(%s)",
+            (_TABLE, index_qualified),
+        ).fetchone()
+        predicate = (
+            " ".join(str(row[3]).split()) if row is not None and row[3] is not None else None
+        )
+        if (
+            row is not None
+            and row[0] is True
+            and row[1] == "project,path"
+            and row[2] == "text_ops,text_pattern_ops"
+            and predicate == want_predicate
+        ):
+            continue
+        if row is not None:
+            connection.execute(f"DROP INDEX IF EXISTS {index_qualified}")
+        connection.execute(index_sql)
 
 
 _PATH_CHECK_DEF = f"CHECK ({_PATH_CHECK})"

@@ -52,7 +52,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 #: Canonical-key CHECK on ``path``: exactly the shape the writer emits
 #: (``Path.relative_to(root).as_posix()``) and the isolated-database reader
 #: already enforces — nonempty, relative, no empty/``.``/``..`` segment.
@@ -161,6 +161,19 @@ _INDEX_DDLS = tuple(
     for length in _TAIL_LENGTHS
 )
 _INDEX_NAMES = tuple(f"metadata_documents_path_tail{length}" for length in _TAIL_LENGTHS)
+#: Partial index for the root-level listing (``documents()`` with
+#: ``prefix == '.'`` and ``recursive=False``): ``instr(path, '/') = 0``
+#: cannot use the ``path`` UNIQUE index as a range, so the listing scanned
+#: every row through a covering index (2 ms at 50k nested rows).
+#: Schema v7 adds only this index over v6 (table DDL unchanged), so a v6
+#: database upgrades by ``CREATE INDEX`` in the writer transaction, and
+#: the v5-or-earlier rebuild chain stamps v6 then chains into the same
+#: index-only step (see ``_upgrade_v6_schema``).
+_ROOT_INDEX_DDL = (
+    "CREATE INDEX metadata_documents_path_root "
+    "ON metadata_documents(path) WHERE instr(path, '/') = 0"
+)
+_ROOT_INDEX_NAME = "metadata_documents_path_root"
 _NAMED_DIGESTS_SQL = {
     17: (
         "SELECT path, content FROM metadata_documents "
@@ -196,6 +209,7 @@ def _allowed_schema_objects() -> set[tuple[str, str]]:
     return {
         ("table", "metadata_documents"),
         *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", _ROOT_INDEX_NAME),
         ("index", "sqlite_autoindex_metadata_documents_1"),
     }
 
@@ -243,6 +257,7 @@ def _check_database_schema(
         ).fetchall()
     }
     expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    expected[_ROOT_INDEX_NAME] = _ROOT_INDEX_DDL
     if any(indexes.get(name) != ddl for name, ddl in expected.items()):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
@@ -282,6 +297,7 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     connection.execute("DROP TABLE metadata_documents_legacy")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
+    connection.execute(_ROOT_INDEX_DDL)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     # A legacy database may carry stray indexes from the old UNIQUE/PK; the
     # rebuild above drops them with the old table, so only the new
@@ -435,6 +451,46 @@ def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
         backup_table="metadata_documents_v5",
         stamp_version_first=True,
     )
+    _upgrade_v6_schema(connection, location)
+
+
+def _upgrade_v6_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Add the root-level partial index to a schema-v6 database.
+
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction.  The v6 table
+    DDL is the current DDL (v7 changes only the index set), so eligibility
+    is the exact current table DDL, the exact tail indexes, and no other
+    object; anything else is rejected rather than trusted.  The partial
+    index is created last, then the version is stamped and the object set
+    re-checked, so a v6 database lands directly on v7.
+    """
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+    allowed_v6 = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    if [obj for obj in objects if obj not in allowed_v6]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
+    indexes = {
+        str(name): " ".join(str(sql).split())
+        for name, sql in connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 6")
+    connection.execute(_ROOT_INDEX_DDL)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    _reject_extra_schema_objects(connection, location, 6)
 
 
 def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
@@ -464,6 +520,48 @@ def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
 def _is_upgradable_v5(location: Path) -> bool:
     """Whether *location* is a schema-v5 database eligible for the v6 rebuild."""
     return _has_upgradable_schema(location, 5, _V5_DDL)
+
+
+def _is_upgradable_v6(location: Path) -> bool:
+    """Whether *location* is a schema-v6 database eligible for the v7 index.
+
+    The v6 object set is the current set minus the root partial index, so
+    ``_has_upgradable_schema`` (which allows the current set) cannot be
+    reused: a v6 database already carrying ``metadata_documents_path_root``
+    with a drifted definition must be rejected, not silently stamped v7.
+    """
+    try:
+        with contextlib.closing(
+            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != 6:
+                return False
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()
+            if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+                return False
+            objects = connection.execute(
+                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+            ).fetchall()
+            allowed_v6 = {
+                ("table", "metadata_documents"),
+                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+                ("index", "sqlite_autoindex_metadata_documents_1"),
+            }
+            if [obj for obj in objects if obj not in allowed_v6]:
+                return False
+            indexes = {
+                str(name): " ".join(str(sql).split())
+                for name, sql in connection.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='index'"
+                ).fetchall()
+            }
+            expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+            return all(indexes.get(name) == ddl for name, ddl in expected.items())
+    except sqlite3.Error as exc:
+        logger.warning("metadata schema probe failed for %s (v6): %s", location, exc)
+        return False
 
 
 def _is_upgradable_v4(location: Path) -> bool:
@@ -675,6 +773,7 @@ class SqliteStore:
                     or _is_upgradable_v3(self.location)
                     or _is_upgradable_v4(self.location)
                     or _is_upgradable_v5(self.location)
+                    or _is_upgradable_v6(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -951,6 +1050,7 @@ class SqliteStore:
                         connection.execute(_EXPECTED_DDL)
                         for ddl in _INDEX_DDLS:
                             connection.execute(ddl)
+                        connection.execute(_ROOT_INDEX_DDL)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                     elif version == 1:
                         row = connection.execute(
@@ -970,6 +1070,8 @@ class SqliteStore:
                         _upgrade_v4_schema(connection, self.location)
                     elif version == 5:
                         _upgrade_v5_schema(connection, self.location)
+                    elif version == 6:
+                        _upgrade_v6_schema(connection, self.location)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:
@@ -1151,7 +1253,7 @@ def backup_receipt_age(root: Path) -> tuple[float, str] | None:
     receipt = root / BACKUP_RECEIPT_REL
     try:
         parsed = _json.loads(receipt.read_bytes())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return None
     if not isinstance(parsed, dict):
         return None
@@ -1776,7 +1878,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL
     if sync_dir.is_dir():
-        sources.extend(sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p)))
+        sources.extend(
+            sorted(p for p in sync_dir.iterdir() if p.suffix.casefold() == ".toml" and _kept(p))
+        )
     pgsql_snapshots = root / _PGSQL_SNAPSHOT_DIR_REL
     if pgsql_snapshots.is_dir():
         # ``*.toml`` is the latest snapshot; ``*.toml.<n>`` are the copies a

@@ -426,8 +426,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries
   `typeof(path) = 'text'` (plus an embedded-NUL refusal) and the
   `_PATH_CHECK`, `typeof(revision) = 'integer'` with `revision > 0`, and
-  `typeof(content) = 'text'` CHECKs (`_SCHEMA_VERSION` 6 in
-  `src/rebrew/metadata/sqlite.py`): SQLite affinity could otherwise store
+  `typeof(content) = 'text'` CHECKs (`_SCHEMA_VERSION` 7 in
+  `src/rebrew/metadata/sqlite.py`; v7 adds only the root-level partial
+  index `metadata_documents_path_root` over the v6 table DDL): SQLite affinity could otherwise store
   a BLOB/`'abc'`/`42` where the columns declare TEXT/INTEGER, surfacing
   later as a bogus `b'...'` body, a bare `ValueError` from `int()`, or a
   `TypeError` crashing `documents()`. The v2→v6 rebuild chain enforces

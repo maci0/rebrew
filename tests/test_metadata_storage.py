@@ -228,7 +228,7 @@ class TestBackendContract:
             # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which only stores ``user_version`` and the table DDL — the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -242,6 +242,7 @@ class TestBackendContract:
             "metadata_documents_path_tail17",
             "metadata_documents_path_tail18",
             "metadata_documents_path_tail22",
+            "metadata_documents_path_root",
         } <= indexes
         assert "typeof(path) = 'text'" in " ".join(ddl.split())
 
@@ -270,7 +271,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 database already holding a row the current CHECK forbids
@@ -325,7 +326,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -385,7 +386,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
             ddl = " ".join(
                 connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -395,6 +396,45 @@ class TestBackendContract:
             )
         assert "typeof(content) = 'text'" in ddl
         assert "typeof(revision) = 'integer'" in ddl
+
+    def test_v6_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        # Schema v7 adds only the root-level partial index over the v6
+        # table DDL, so a v6 database upgrades by CREATE INDEX (no copy),
+        # keeps every row, and the root listing is served by the partial
+        # index instead of scanning every nested row.
+        from rebrew.metadata.sqlite import _EXPECTED_DDL, _INDEX_DDLS, _is_upgradable_v6
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 6")
+            connection.execute(_EXPECTED_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v6(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.documents() == (tmp_path / "rebrew-functions.toml",)
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 7
+            plan = " ".join(
+                row[-1]
+                for row in connection.execute(
+                    "EXPLAIN QUERY PLAN SELECT path FROM metadata_documents "
+                    "WHERE instr(path, '/') = 0 ORDER BY path"
+                )
+            )
+        assert "metadata_documents_path_root" in plan
 
     @pytest.mark.parametrize(
         "row",

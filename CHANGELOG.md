@@ -23,6 +23,7 @@
 
 ### Performance
 
+- **Fixed:** the metadata root-level listing (`documents()` at the project root, non-recursive) no longer scans every nested row: SQLite schema v7 adds the partial index `metadata_documents_path_root` (`WHERE instr(path, '/') = 0`, v6 databases upgrade in place by `CREATE INDEX` with rows preserved), and PostgreSQL gains the matching partial index (verified and rebuilt alongside the prefix index). The root listing drops from a full covering-index scan to the root rows only.
 - **Changed:** the dev-group ceilings for `mypy` (`<2.5` to `<3`) and `skills-ref` (`<0.2` to `<1`) now follow the same major-ceiling rule `make add-dep --bounds major` writes for every other dependency; lock versions unchanged.
 - **Fixed:** `make add-dep` now passes `--bounds major` to `uv add`, so a new floor is written with its major ceiling; the previous uncapped floor was rejected by the package-metadata gate on the next test run.
 - The dashboard shell and report stylesheets now squeeze dead CSS whitespace at build time (`theme.squeeze_css`: space around `;,{}>` and after colons, quoted strings and descendant combinators kept). Entry flight drops from 12033 to 12006 bytes zstd (12575 to 12519 gzip); each report page head drops 66 gzip bytes. No rule changes.
