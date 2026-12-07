@@ -23,7 +23,7 @@ Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery
 ## Invariants
 
 - **One inventory.** `build_function_registry` reads the rows `cached_function_list` returns and nothing else: `detected_by` is `["list"]` (plus `"exports"`), `size_by_tool` holds only `list`, and `canonical_size` is that size (0 for an export-only VA or one in `r2_bogus_vas`). A second read of the same file is not a second source.
-- **Target byte order**: jump-table probes read pointer slots through `config.arch_byte_order(arch, endian)`, where `endian` is `BinaryInfo.endian`. The image header wins over the arch default (a little-endian MIPS build is little-endian); an empty `endian` falls back to `arch_is_big_endian`. Pass the loaded image's `arch`/`endian` down rather than defaulting to `x86_32`, which also picks the wrong pointer width.
+- **Target byte order**: jump-table probes read pointer slots through `config.arch_byte_order(arch, endian)`, where `endian` is `BinaryInfo.endian`. The image header wins over the arch default (a little-endian MIPS build is little-endian); an empty `endian` falls back to `config.arch_is_big_endian`. Pass the loaded image's `arch`/`endian` down rather than defaulting to `x86_32`, which also picks the wrong pointer width.
 - **Gap absorption.** A predecessor absorbs switch data identified by a Ghidra
   `data` label or jump-table probe, out-of-line code, or a tail of at most
   64 bytes that starts with a non-padding byte. It trims trailing padding and

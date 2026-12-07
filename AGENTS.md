@@ -34,7 +34,7 @@ Bare `uv run --frozen pytest` shares the pytest config; make targets check host 
 - Types: `T | None` not `Optional`; config as `ProjectConfig` (`getattr` defensively); prefer `Any` over bare `object`
 - Library code raises specific exceptions; no bare `except`
 - Module-level imports are `lazy` (PEP 810) unless the module reads the name while loading (decorator, base class, default, class body, module statement) or imports it only for side effects. Tests stay eager except annotation-only stdlib imports, which ruff TC rules defer with `lazy`
-- Docstrings on every module; section separators `# ---...---`
+- Docstrings on every module; use `# ---...---` separators in multi-section modules
 - Use LIEF for new parses of supported formats. `pe_headers`/`pe_image` patch PE bytes in place. Keep `ne_loader` and `omf16` for formats LIEF cannot parse. Use httpx for MCP (never `urllib.request`) and tree-sitter for C AST. Allow legacy mutation regex and forbid new regex C parsers. Use angr only behind `[prove]`, declib behind `[binsync]`, and psycopg behind `[pgsql]`.
 
 ## Global ownership

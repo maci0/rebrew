@@ -24,3 +24,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 ## Contracts
 
 - Library (non-command) modules never import CLI command modules.
+- The `rebrew source` CLI mounts per submodule from `rebrew.app.builtins` (`DOMAIN_COMPONENTS["source"]`); `source/__init__.py` holds no Typer app.
