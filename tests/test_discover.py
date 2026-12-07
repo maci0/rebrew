@@ -225,6 +225,103 @@ class TestDiscovererPlugins:
         assert d.sources["ghidra"] == 1
         assert (0x401000, 40, "main") in d.functions
 
+    def test_threaded_providers_match_serial_merge(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Concurrent providers must merge exactly as the serial order does.
+
+        ``discover_functions`` starts the rizin pair and the capstone sweep
+        on a pool, so completion order is timing.  ``_merge_union`` keeps the
+        larger size per VA (first name wins ties), so feeding results in
+        completion order instead of the fixed provider order would let
+        thread timing pick names.  Gate the providers so they finish in
+        reverse order, and require the threaded result — functions and
+        per-source counts — to equal the serial run byte for byte.
+        """
+        import threading
+
+        import rebrew.binary.discover as disc
+
+        # The shared VA ties at size 40 between the rizin pair: the merge
+        # keeps the first name in provider order on a tie (``size > cur``
+        # only), so completion order must not decide the winner.
+        rows: dict[str, list[tuple[int, int, str]]] = {
+            "rizin aaa": [(0x401000, 40, "aaa-name")],
+            "rizin aa;aap": [(0x401000, 40, "aap-name"), (0x401200, 30, "aap-only")],
+            "capstone sweep": [(0x401000, 0, "sweep-name"), (0x401300, 0, "sweep-only")],
+        }
+        finished = {name: threading.Event() for name in rows}
+        release = {name: threading.Event() for name in rows}
+        overlapped: list[str] = []
+        lock = threading.Lock()
+
+        def _provider(name: str):
+            def _run(binary: Path) -> list[tuple[int, int, str]]:
+                with lock:
+                    overlapped.append(name)
+                assert release[name].wait(timeout=10), f"{name} never released"
+                finished[name].set()
+                return list(rows[name])
+
+            return _run
+
+        def _install_map() -> None:
+            monkeypatch.setattr(
+                disc,
+                "_DISCOVERER_MAP",
+                {name: _provider(name) for name in rows},
+            )
+
+        monkeypatch.setattr("rebrew.binary.discover.load_binary", lambda b: _mk_info(b""))
+        monkeypatch.setattr(
+            "rebrew.binary.discover._validate_and_refine", lambda info, funcs: funcs
+        )
+        monkeypatch.setattr("rebrew.formats.binary_loader.iat_slot_vas", lambda b: [])
+        monkeypatch.setattr("rebrew.formats.import_table.find_import_stubs", lambda b: set())
+        monkeypatch.setattr("rebrew.binary.discover.find_import_stubs", lambda b: set())
+
+        def _run(release_order: list[str]):
+            """Run discovery with providers gated to finish in *release_order*."""
+            for event in (*finished.values(), *release.values()):
+                event.clear()
+            overlapped.clear()
+            _install_map()
+            outcome: dict[str, object] = {}
+
+            def _target() -> None:
+                outcome["result"] = disc.discover_functions(Path("x.exe"), min_size=1)
+
+            worker = threading.Thread(target=_target)
+            worker.start()
+            # All three providers must be inside the pool before any finishes;
+            # otherwise this compares the serial path with itself.
+            tick = threading.Event()
+            for _ in range(1000):
+                with lock:
+                    if len(overlapped) == len(rows):
+                        break
+                tick.wait(0.01)
+            else:
+                for name in rows:
+                    release[name].set()
+                worker.join(timeout=10)
+                raise AssertionError("concurrent providers never overlapped")
+            for name in release_order:
+                release[name].set()
+                assert finished[name].wait(timeout=10), f"{name} never finished"
+                # The provider sets ``finished`` just before returning; give
+                # its future a tick to complete before releasing the next
+                # provider, so completion order is the release order.
+                tick.wait(0.05)
+            worker.join(timeout=10)
+            assert not worker.is_alive()
+            return outcome["result"]
+
+        # Reference: providers finish in provider (merge) order.  Threaded:
+        # the exact reverse — sweep first, rizin aaa last.
+        serial = _run(list(rows))
+        threaded = _run(list(reversed(list(rows))))
+        assert threaded.functions == serial.functions  # type: ignore[attr-defined]
+        assert threaded.sources == serial.sources  # type: ignore[attr-defined]
+
     def test_broken_plugin_skipped(self, monkeypatch) -> None:
         import rebrew.binary.discover as disc
 
