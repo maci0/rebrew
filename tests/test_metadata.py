@@ -232,6 +232,35 @@ class TestGetEntry:
         assert entry["status"] == "EXACT"
         assert entry["size"] == 80
 
+    def test_nfd_filename_matches_nfc_stored_file(self, tmp_path: Path) -> None:
+        # A decomposing volume hands back scan_files paths in NFD; stored
+        # identities are NFC. The file index must key both sides NFC or the
+        # row for cafe.c (NFC) never binds to the file on disk.
+        import unicodedata
+
+        from rebrew.metadata.bindings import read_source_bindings
+
+        nfd_name = unicodedata.normalize("NFD", "caf\u00e9.c")
+        source = tmp_path / nfd_name
+        source.write_text("int f(void) { return 0; }\n")
+        save_metadata(
+            tmp_path,
+            {
+                (
+                    "SERVER",
+                    0x1000,
+                ): {
+                    "file": "caf\u00e9.c",
+                    "kind": "FUNCTION",
+                    "name": "f",
+                    "symbol": "f",
+                    "size": 8,
+                }
+            },
+        )
+        bindings = read_source_bindings(source, metadata_dir=tmp_path)
+        assert [b.va for b in bindings] == [0x1000]
+
     def test_present_va_with_nfd_module(self, tmp_path: Path) -> None:
         # Saved under NFC module name
         save_metadata(tmp_path, {("MOD_\u00e9", 0x01006364): {"size": 80, "status": "EXACT"}})

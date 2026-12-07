@@ -47,6 +47,10 @@ def _is_canonical_identity_file(file: Any) -> bool:
     """
     if not isinstance(file, str) or not file:
         return False
+    if unicodedata.normalize("NFC", file) != file:
+        # Stored identities are NFC; an NFD key would never equal the NFC
+        # identity_file(...) lookup (selection support_modules).
+        return False
     if (
         "\\" in file
         or ".." in file

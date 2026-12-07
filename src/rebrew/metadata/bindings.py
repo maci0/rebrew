@@ -868,7 +868,9 @@ def _metadata_file_index(
     for (module, va), entry in entries_by_key.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
-            index.setdefault(stored, []).append((module, va, entry))
+            # NFC on both sides: stored identities are NFC (validate_identity_file),
+            # but a decomposing volume hands back NFD path spellings from scan_files.
+            index.setdefault(unicodedata.normalize("NFC", stored), []).append((module, va, entry))
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
@@ -888,13 +890,14 @@ def _relative_posix(path: Path, base: Path) -> str:
     Both sides are already normalized ``Path`` spellings in the whole-tree
     binding pass, so an absolute *path* under an absolute *base* has the same
     relative spelling as ``os.path.relpath`` without the component walk.
+    Returned NFC so it keys the metadata file index, whose stored identities
+    are NFC: an NFD filename from a decomposing volume must hit them.
     """
     from rebrew.utils import posix_child
 
     child = posix_child(os.fspath(path), os.fspath(base))
-    if child is not None:
-        return child or "."
-    return os.path.relpath(path, base).replace(os.sep, "/")
+    rel = (child or ".") if child is not None else os.path.relpath(path, base).replace(os.sep, "/")
+    return unicodedata.normalize("NFC", rel)
 
 
 def function_rows_for_file(
@@ -946,7 +949,7 @@ def file_backed_by_metadata(
     from rebrew.metadata.functions import resolve_metadata_dir
 
     metadata_dir = resolve_metadata_dir(metadata_dir)
-    rel = os.path.relpath(filepath, metadata_dir).replace(os.sep, "/")
+    rel = unicodedata.normalize("NFC", os.path.relpath(filepath, metadata_dir).replace(os.sep, "/"))
     suffixes = {rel}
     if function_entries is None:
         from rebrew.metadata.functions import load_metadata
@@ -960,7 +963,7 @@ def file_backed_by_metadata(
         return bool(data_rows_for_path(metadata_dir, filepath))
     for entry in data_entries.values():
         stored = str(entry.get("file", "")).replace("\\", "/")
-        if stored and stored in suffixes:
+        if stored and unicodedata.normalize("NFC", stored) in suffixes:
             return True
     return False
 
@@ -1242,6 +1245,7 @@ def iter_source_bindings(
                 store_rel = os.path.relpath(src.resolve(), metadata_root).replace(os.sep, "/")
             else:
                 store_rel = ""
+            store_rel = unicodedata.normalize("NFC", store_rel)
             if (
                 inventory_only
                 and metadata_dir is not None

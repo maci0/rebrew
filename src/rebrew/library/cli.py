@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import Annotated
 lazy import re
+lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -83,14 +84,14 @@ def headers_cmd(
         for (module, va), row in sorted(load_metadata(cfg.metadata_dir, deepcopy=False).items()):
             if row.get("kind") == "LIBRARY" and row.get("file"):
                 symbol = row.get("symbol") or row.get("name") or "n/a"
-                rows.setdefault(row["file"], []).append(
+                rows.setdefault(unicodedata.normalize("NFC", row["file"]), []).append(
                     f"// {module} {va:#010x} {row.get('size') or 'n/a'} {symbol}"
                 )
         outputs = {}
         for path in paths:
             if path.suffix != ".h" or path.resolve() != path or not path.is_relative_to(cfg.root):
                 raise ValueError(f"select a regular project-local header: {path}")
-            relative = path.relative_to(cfg.root).as_posix()
+            relative = unicodedata.normalize("NFC", path.relative_to(cfg.root).as_posix())
             before = path.read_text(encoding="utf-8") if path.is_file() else None
             title = f"/* Library inventory for {path.name}."
             if before is not None:

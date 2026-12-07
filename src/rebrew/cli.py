@@ -1807,7 +1807,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
         ):
             return src
 
-    target_stem = arg_p.stem if arg_norm.endswith((".c", ".cpp", ".cxx")) else arg_norm
+    target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
     for src in sources:
         if unicodedata.normalize("NFC", src.stem) == target_stem:
             return src

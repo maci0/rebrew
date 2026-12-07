@@ -136,7 +136,11 @@ def data_file_index(
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
-            index.setdefault(stored, []).append((module, va, dict(entry)))
+            # NFC on both sides, as in _metadata_file_index: a decomposing
+            # volume hands back NFD spellings that must hit NFC identities.
+            index.setdefault(unicodedata.normalize("NFC", stored), []).append(
+                (module, va, dict(entry))
+            )
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
@@ -178,7 +182,7 @@ def data_rows_for_path(
     rows: list[tuple[str, int, dict[str, Any]]] = []
     if index is None:
         index = data_file_index(directory)
-    for candidate in (rel,):
+    for candidate in (unicodedata.normalize("NFC", rel),):
         for module, va, entry in index.get(candidate, ()):
             identity = (module, va)
             if identity in seen:

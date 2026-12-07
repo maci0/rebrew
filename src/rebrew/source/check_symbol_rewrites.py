@@ -322,7 +322,7 @@ def main(
         paths = sorted(
             {path.resolve().relative_to(root) for path in files}
             if files
-            else {Path(name) for name in changed if name.endswith(".c")}
+            else {Path(name) for name in changed if name.casefold().endswith(".c")}
         )
         items = [
             {
@@ -331,10 +331,10 @@ def main(
                 "detail": "header changed; review its translation units",
             }
             for name in sorted(changed)
-            if name.endswith((".h", ".inc"))
+            if name.casefold().endswith((".h", ".inc"))
         ]
         if any(
-            path.suffix != ".c" or not (root / path).resolve().is_relative_to(root)
+            path.suffix.casefold() != ".c" or not (root / path).resolve().is_relative_to(root)
             for path in paths
         ):
             raise ValueError("select project-local .c files")
