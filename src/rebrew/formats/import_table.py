@@ -337,7 +337,8 @@ def find_import_stub_slots(binary_path: Path) -> dict[int, int]:
 
     try:
         info = load_binary(binary_path)
-    except OSError, KeyError, ValueError:
+    except (OSError, KeyError, ValueError) as exc:
+        log.warning("import stub scan: cannot load %s (%s); no stubs reported", binary_path, exc)
         return {}
     if info.format == "elf":
         return _find_elf_import_stub_slots(binary_path, info, table)
@@ -394,7 +395,8 @@ def _elf_gp_value(binary_path: Path, info: Any) -> int | None:
 
     try:
         elf = lief.ELF.parse(str(binary_path))
-    except Exception:
+    except Exception as exc:
+        log.debug("ELF $gp parse failed for %s (%s); MIPS stubs may be missed", binary_path, exc)
         return None
     if elf is None:
         return None
@@ -545,7 +547,8 @@ def _find_elf_import_stub_slots(
 
     try:
         elf = lief.ELF.parse(str(binary_path))
-    except Exception:
+    except Exception as exc:
+        log.debug("ELF PLT parse failed for %s (%s); stub scan may be incomplete", binary_path, exc)
         elf = None
     if elf is None:
         return stubs

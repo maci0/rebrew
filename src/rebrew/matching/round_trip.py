@@ -94,6 +94,12 @@ app = typer.Typer(
 _TRAILING_HEX_RE = re.compile(r"([0-9a-fA-F]+)$")
 
 
+def _log() -> Any:
+    import logging
+
+    return logging.getLogger(__name__)
+
+
 @app.callback(invoke_without_command=True)
 def main(
     output: Path | None = typer.Option(
@@ -329,7 +335,13 @@ def _extract_from_obj(
     try:
         with open(obj_path, "rb") as fh:
             magic = fh.read(4)
-    except OSError:
+    except OSError as exc:
+        _log().warning(
+            "round-trip: cannot read compiled .obj %s for %s (%s); string/label resolution degraded",
+            obj_path,
+            fn_symbol,
+            exc,
+        )
         return {}, {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, referenced), {}
@@ -343,9 +355,20 @@ def _extract_from_obj(
 
     try:
         coff = lief.COFF.parse(str(obj_path))
-    except Exception:
+    except Exception as exc:
+        _log().warning(
+            "round-trip: COFF parse of %s for %s failed (%s); string/label resolution degraded",
+            obj_path,
+            fn_symbol,
+            exc,
+        )
         return {}, {}
     if coff is None:
+        _log().warning(
+            "round-trip: COFF parse of %s for %s returned no object; resolution degraded",
+            obj_path,
+            fn_symbol,
+        )
         return {}, {}
     # Only the function's own referenced labels may be mapped -- sibling
     # functions' labels share the section but not this function's layout.
@@ -360,9 +383,17 @@ def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) ->
 
     try:
         elf = lief.ELF.parse(str(obj_path))
-    except Exception:
+    except Exception as exc:
+        _log().warning(
+            "round-trip: ELF parse of %s failed (%s); string symbols degraded",
+            obj_path,
+            exc,
+        )
         return {}
     if elf is None:
+        _log().warning(
+            "round-trip: ELF parse of %s returned no object; string symbols degraded", obj_path
+        )
         return {}
     out: dict[str, bytes] = {}
     for sym in list(getattr(elf, "symbols", None) or []):
@@ -403,7 +434,12 @@ def _extract_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dic
     try:
         with open(obj_path, "rb") as fh:
             magic = fh.read(4)
-    except OSError:
+    except OSError as exc:
+        _log().warning(
+            "round-trip: cannot read compiled .obj %s (%s); string symbols degraded",
+            obj_path,
+            exc,
+        )
         return {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, symbol_names)

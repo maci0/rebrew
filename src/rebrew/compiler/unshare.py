@@ -1084,6 +1084,7 @@ class _SessionPool:
 def _answer(connection: socket.socket, pool: _SessionPool) -> None:
     """Run one client's request in a warm sandbox and send its exit status or error."""
     fds: list[int] = []
+    answer: dict[str, int | str] = {"error": "warm session request failed"}
     with connection:
         try:
             message, fds, flags, _ = socket.recv_fds(
@@ -1099,12 +1100,21 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
                 status = worker.run(request, fds, deadline)
             finally:
                 pool.release(worker, reusable=status < _SIGNALLED_STATUS)
-            answer: dict[str, int | str] = {"returncode": status}
+            answer = {"returncode": status}
         except UnshareError as exc:
             answer = {"error": str(exc)}
+        except Exception as exc:
+            # A non-UnshareError (pool/worker bug, OSError) must still answer
+            # the client and close the passed fds; otherwise the thread dies
+            # silently, the client sees an empty reply read as a dead server,
+            # and the two stdout/stderr fds leak for the process lifetime.
+            log = logging.getLogger(__name__)
+            log.warning("warm session request failed", exc_info=True)
+            answer = {"error": str(exc) or exc.__class__.__name__}
         finally:
             for fd in fds:
-                os.close(fd)
+                with contextlib.suppress(OSError):
+                    os.close(fd)
         # A client that timed out or was interrupted has gone; nobody is left to tell.
         with contextlib.suppress(OSError):
             connection.send(msgspec.json.encode(answer))
