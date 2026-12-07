@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check \
+	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check \
 	warn-vnu \
 	vnu biome \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -167,6 +167,7 @@ help:
 		'  make format-check       # ruff format --check' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
+		'  make c-unoptimized-check  # cc -O0 syntax-check every shipped C source (warns and skips without cc/json-c)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -705,6 +706,32 @@ clang-tidy-check:
 	  echo "WARNING: clang-tidy not on PATH; skipping C analysis check (see warn-clang-tidy)."; \
 	fi
 
+# Compile every shipped C source unoptimized (-O0), from the shipped set
+# itself: `find src -name '*.c'` (the wheel ships `compiler/*.c`, so a new
+# shipped .c enters this gate without a hand-kept list). The shipped
+# helper is built -O2 with -D_FORTIFY_SOURCE=2 in compiler/unshare.py
+# (fortify needs -O), so an error only -O0 hits — or only a compiler
+# crash at -O0 — would otherwise reach the edit loop first.
+# -fsyntax-only installs nothing and leaves the -O2 output untouched.
+# -U_FORTIFY_SOURCE drops the coupled define; distro specs may still
+# inject fortify, whose #warning is not -Werror here (no -Werror=cpp).
+# Warns and skips without cc/pkg-config/json-c, like the other native
+# gates; CI's test job installs them, so the check is blocking there.
+c-unoptimized-check:
+	@set -eu; \
+	if command -v cc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  set -- $$(find src -name '*.c' -print); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    echo "cc -O0 (unoptimized): $$c_src"; \
+	    cc -O0 -Wall -Wextra -Werror -U_FORTIFY_SOURCE -std=c11 -fsyntax-only \
+	      $$c_src $$(pkg-config --cflags json-c); \
+	  done; \
+	else \
+	  echo "WARNING: cc/pkg-config/json-c not available; skipping unoptimized C check (see warn-unshare-build)."; \
+	fi
+
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
 check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check ensure-uv
@@ -1124,7 +1151,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check clang-tidy-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: format-check clang-format-check clang-tidy-check c-unoptimized-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,

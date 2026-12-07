@@ -2248,6 +2248,49 @@ unshare() {
         ) < pre_commit_job.index("run: make check")
         assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
 
+    def test_shipped_c_compiles_unoptimized_in_a_gate(self) -> None:
+        """The shipped C helper must build at -O0 in a gate, not only -O2.
+
+        ``compiler/unshare.py`` builds ``unshare_runner.c`` at -O2 with
+        ``-D_FORTIFY_SOURCE=2`` (fortify needs an optimization level), so
+        an error or compiler crash only the unoptimized mode hits would
+        reach the edit loop first. The gate derives its file set from
+        ``find src -name '*.c'`` rather than a hand-kept name, so a new
+        shipped .c cannot miss it; this pins that derivation, the -O0
+        mode, and the wiring into ``all``. It runs the gate itself when
+        cc/pkg-config/json-c are present, mirroring the yaml gate above.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "c-unoptimized-check" in _makefile_prereqs("all")
+        recipe = text.split("\nc-unoptimized-check:\n", 1)[1].split("\n\n", 1)[0]
+        assert "-O0" in recipe
+        assert "-fsyntax-only" in recipe
+        assert "find src -name '*.c'" in recipe
+        shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
+        assert shipped, "no shipped C source under src/"
+        # No file the wheel ships is named by hand: a second hard-coded
+        # .c would be the hand-kept list this gate exists to replace.
+        for name in shipped:
+            assert name not in recipe, f"{name} hard-coded in c-unoptimized-check"
+        if not (
+            shutil.which("cc")
+            and shutil.which("pkg-config")
+            and subprocess.run(["pkg-config", "--exists", "json-c"], capture_output=True).returncode
+            == 0
+        ):
+            pytest.skip("cc/pkg-config/json-c not available")
+        result = subprocess.run(
+            ["make", "--no-print-directory", "c-unoptimized-check"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=ROOT,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        for name in shipped:
+            assert name in result.stdout, name
+
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
 
