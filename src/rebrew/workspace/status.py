@@ -107,7 +107,9 @@ class TrustedCoverage:
             result.append(
                 replace(
                     entry,
-                    status=canonical_status(rec.status) if (matched and rec is not None) else "UNKNOWN",
+                    status=canonical_status(rec.status)
+                    if (matched and rec is not None)
+                    else "UNKNOWN",
                     size=rec.size
                     if (matched and rec is not None)
                     else max(inventory.get(entry.va, 0), 0),

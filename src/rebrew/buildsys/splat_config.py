@@ -1583,7 +1583,10 @@ def _write_target_metadata(plan: ImportPlan, root: Path) -> bool:
         # newline="": crash-safety compare must see a CRLF checkout as
         # different from the LF canonical text, not collapse to it — the
         # same guard as the layout package below.
-        if not toml_path.is_file() or toml_path.read_text(encoding="utf-8-sig", newline="") != rendered:
+        if (
+            not toml_path.is_file()
+            or toml_path.read_text(encoding="utf-8-sig", newline="") != rendered
+        ):
             atomic_write_text(toml_path, rendered, encoding="utf-8")
             changed = True
 

@@ -252,7 +252,8 @@ def _home_repl(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or "[redacted-home]"
 
 
-def _redact_home_in_url(url: str) -> str:
+def _redact_home_in_url(match: re.Match[str] | str) -> str:
+    url = match if isinstance(match, str) else match.group(0)
     # ``file:///home/<user>/...`` and ``https://h/home/<user>/...``: the
     # lookbehind path rules miss a home segment preceded by ``/``.
     url = re.sub(r"/(?:home|Users)/[^/\s'\"\\]+", "", url)

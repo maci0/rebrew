@@ -212,6 +212,11 @@ preview = false
 # B027 and any future NPY codes; PGH003/PGH004/PGH005 ride bare `PGH`),
 # and the remaining C4xx codes except C402/C416 (already selected below):
 # C400/C401/C403-C406/C408-C411/C413-C415/C417-C420 pass tree-clean.
+# The B/DTZ/FA/ICN/LOG015/G010/EXE/W505 tails below are likewise
+# zero-finding across the whole tree (verified with
+# `ruff check --select <codes> .`); bare E/F/W/B/DTZ/ICN/G/EXE already
+# cover the E7xx/E9xx, FA, and W505 families, so only the non-family
+# tails LOG015/G010 join explicitly.
 # Preview codes are selected explicitly below (preview=true above);
 # remapped aliases are selected through their current code
 # (PLR1701->SIM101, RUF011->B035, RUF035->S704, TRY200->B904).
@@ -271,7 +276,7 @@ select = [
     "RET507", "RET508",
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
-    "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014",
+    "LOG001", "LOG002", "LOG004", "LOG007", "LOG009", "LOG014", "LOG015", "G010",
     "ARG003", "ARG004", "ARG005",
     "TC001", "TC002", "TC003", "TC004", "TC005", "TC006", "TC007", "TC010",
     "INT001", "INT002", "INT003", "ISC003", "EM103", "COM819",

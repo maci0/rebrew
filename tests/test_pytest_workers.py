@@ -75,7 +75,12 @@ class TestSuiteWorkers:
         )
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [value for _name, value in pins], result.stdout
-        preset = {**unset, "TZ": "Europe/Warsaw", "LC_ALL": "de_DE.UTF-8", "SOURCE_DATE_EPOCH": "42"}
+        preset = {
+            **unset,
+            "TZ": "Europe/Warsaw",
+            "LC_ALL": "de_DE.UTF-8",
+            "SOURCE_DATE_EPOCH": "42",
+        }
         result = subprocess.run(
             [sys.executable, "-c", code],
             capture_output=True,

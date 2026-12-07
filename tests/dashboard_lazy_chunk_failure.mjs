@@ -41,7 +41,12 @@ globalThis.fetch = async (path) => {
 document.getElementById("target").value = "a.exe";
 
 const { start, setView, scheduleGlobalsSearch, scheduleHistorySearch } =
-	await loadApp(["start", "setView", "scheduleGlobalsSearch", "scheduleHistorySearch"]);
+	await loadApp([
+		"start",
+		"setView",
+		"scheduleGlobalsSearch",
+		"scheduleHistorySearch",
+	]);
 await start();
 
 // Functions painted from bootstrap without the chunk.
@@ -68,7 +73,11 @@ scheduleGlobalsSearch();
 await new Promise((resolve) => setTimeout(resolve, 400));
 assert.equal(error.hidden, false, "globals search failure is announced");
 assert.match(error.textContent, /Globals could not be loaded/);
-assert.equal(document.getElementById("retry-view").hidden, false, "Retry globals is offered after search");
+assert.equal(
+	document.getElementById("retry-view").hidden,
+	false,
+	"Retry globals is offered after search",
+);
 
 // Same for History search.
 document.getElementById("hq").value = "func";

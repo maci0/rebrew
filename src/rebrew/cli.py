@@ -1144,7 +1144,7 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
             formatter.datefmt = LOG_DATE_FORMAT
             if not isinstance(formatter, _RedactingFormatter):
                 style_cls = type(formatter._style)
-                style = (
+                style: Literal["%", "{", "$"] = (
                     "{"
                     if style_cls is logging.StrFormatStyle
                     else "$"

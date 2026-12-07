@@ -1201,9 +1201,7 @@ class TestExtractorIdentityConcurrency:
         sys.setswitchinterval(1e-6)
         try:
             threads = [
-                threading.Thread(
-                    target=lambda: results.append(binary_loader._extractor_identity())
-                )
+                threading.Thread(target=lambda: results.append(binary_loader._extractor_identity()))
                 for _ in range(16)
             ]
             for thread in threads:

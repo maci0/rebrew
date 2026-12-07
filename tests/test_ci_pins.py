@@ -297,13 +297,25 @@ class TestCiPins:
             # it below the work it does is not. A kill mid-job is reported as
             # a failure of whichever gate was running, which reads as a code
             # defect when the cause is a cold cache or a slow index.
-            ("ci.yml", "lint", 20),  # uv sync --all-extras installs angr, then uv audit queries PyPI
+            (
+                "ci.yml",
+                "lint",
+                20,
+            ),  # uv sync --all-extras installs angr, then uv audit queries PyPI
             ("ci.yml", "test", 30),  # full suite + coverage gate, vnu cache cold path
             ("ci.yml", "platforms", 20),  # three OS legs, each a cold sync + platform tests
             ("ci.yml", "pre-commit", 15),  # cold pre-commit env install plus make check
             ("ci.yml", "package", 30),  # five build/resolve cycles plus a clean-venv smoke install
-            ("ci.yml", "cli-contract", 15),  # cold-cache sync, three help imports, full clispec file
-            ("toolchain-sync.yml", "check-updates", 20),  # locked sync + per-toolchain drift queries
+            (
+                "ci.yml",
+                "cli-contract",
+                15,
+            ),  # cold-cache sync, three help imports, full clispec file
+            (
+                "toolchain-sync.yml",
+                "check-updates",
+                20,
+            ),  # locked sync + per-toolchain drift queries
         ],
     )
     def test_heavy_jobs_get_a_timeout_above_their_work(
