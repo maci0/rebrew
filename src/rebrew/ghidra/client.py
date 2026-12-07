@@ -23,6 +23,7 @@ lazy from rebrew.utils import (
     close_response,
     console,
     declared_length_over_limit,
+    redact_log_personal_data,
     truncate_text,
     try_parse_int,
     untrusted_text,
@@ -452,7 +453,13 @@ def _post_mcp_tool(
             opened=opened,
         )
         if result[0] is None:
-            opened.fail(result[1][:200] if result[1] else "mcp tool failed")
+            # The error text echoes the endpoint URL and server-returned
+            # messages; redact personal data (email, URL query/userinfo,
+            # home path) before it leaves in the exported span, as the
+            # retained-log path does.
+            opened.fail(
+                redact_log_personal_data(result[1])[:200] if result[1] else "mcp tool failed"
+            )
         return result
 
 

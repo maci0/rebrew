@@ -301,6 +301,44 @@ class TestCallMcpToolBranches:
         client, _ = _mock_client(text=json.dumps(payload))
         assert _call_mcp_tool(client, "http://x", "t", {}, 1, "") is None
 
+    def test_span_error_redacts_personal_data(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The exported span status must not carry email/URL/home path verbatim."""
+        from rebrew import telemetry
+        from rebrew.ghidra.client import _post_mcp_tool
+
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "failed for john.smith@example.com at /home/alice/proj "
+                            "via https://user:pass@h/mcp?token=secret"
+                        ),
+                    }
+                ],
+            },
+        }
+        client, _ = _mock_client(text=json.dumps(payload))
+        submitted: list[Any] = []
+
+        class _CaptureExporter:
+            def submit(self, opened: Any) -> None:
+                submitted.append(opened)
+
+        monkeypatch.setattr(telemetry, "_exporter", _CaptureExporter())
+        result, _err = _post_mcp_tool(client, "http://x", "t", {}, 1, "")
+        assert result is None
+        assert len(submitted) == 1
+        error = submitted[0].error or ""
+        assert "john.smith@example.com" not in error
+        assert "/home/alice" not in error
+        assert "token=secret" not in error
+        assert "user:pass@" not in error
+
 
 class TestMcpResponseSizeLimit:
     """A tool result is untrusted text rebrew parses and writes into source, so
