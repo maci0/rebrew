@@ -1245,6 +1245,30 @@ class TestSliceProofLeavesStatus:
         assert get_entry(src, 0x1000, "GAME")["status"] == "NEAR_MATCHING"
 
 
+class TestAngrLogLevel:
+    def test_a_prove_run_leaves_the_angr_logger_level_as_it_found_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """prove quiets angr for its own run only; a process that runs more than one
+        command (the ops worker, a test worker) keeps angr's records afterwards."""
+        from typer.testing import CliRunner
+
+        import rebrew.matching.prove as pm
+
+        def no_angr() -> None:
+            raise ImportError("no angr here")
+
+        angr_logger = logging.getLogger("angr")
+        before = angr_logger.level
+        monkeypatch.setattr(pm, "_require_angr", no_angr)
+        try:
+            result = CliRunner().invoke(pm.app, ["--json", "x.c"])
+            assert result.exit_code != 0
+            assert angr_logger.level == before
+        finally:
+            angr_logger.setLevel(before)
+
+
 class TestWatchVaHexParsing:
     def test_hex_watch_va_accepted(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """--watch-va accepts hex VAs like every other tool (was int-only)."""

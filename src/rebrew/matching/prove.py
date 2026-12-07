@@ -27,6 +27,7 @@ message directing users to ``uv tool install --reinstall 'rebrew[prove] @ git+ht
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 import typer
+lazy from typer._click import globals as typer_click_globals
 
 if TYPE_CHECKING:
     import angr  # only for annotations; runtime import is lazy
@@ -1429,7 +1431,12 @@ def main(
     # is the only tool that legitimately imports angr, and its own status
     # messages are the meaningful output — silence angr's logger so every
     # run (even one rejected by the status guard) does not leak that line.
-    logging.getLogger("angr").setLevel(logging.CRITICAL)
+    # The level is process-wide, so it is restored when this command ends.
+    angr_logger = logging.getLogger("angr")
+    typer_click_globals.get_current_context().call_on_close(
+        functools.partial(angr_logger.setLevel, angr_logger.level)
+    )
+    angr_logger.setLevel(logging.CRITICAL)
     # Guard angr import early
     try:
         _require_angr()
