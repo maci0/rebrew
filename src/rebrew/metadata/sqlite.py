@@ -183,6 +183,19 @@ _LEGACY_DDL = (
 _CONNECTIONS = threading.local()
 
 
+_BACKUP_TABLES = frozenset(
+    {"metadata_documents_v3", "metadata_documents_v4", "metadata_documents_v5"}
+)
+
+
+def _allowed_schema_objects() -> set[tuple[str, str]]:
+    return {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+
+
 def _reject_extra_schema_objects(
     connection: sqlite3.Connection, location: Path, version: int
 ) -> None:
@@ -192,12 +205,7 @@ def _reject_extra_schema_objects(
     objects = connection.execute(
         "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
     ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed]:
+    if [obj for obj in objects if obj not in _allowed_schema_objects()]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
 
 
@@ -311,233 +319,153 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     _upgrade_v3_schema(connection, location)
 
 
-def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v3 database under the v4 DDL, preserving every row.
+def _rebuild_metadata_schema(
+    connection: sqlite3.Connection,
+    location: Path,
+    *,
+    from_version: int,
+    from_ddl: str,
+    to_ddl: str,
+    backup_table: str,
+    stamp_version_first: bool = False,
+) -> None:
+    """Rebuild one schema step, preserving every row or raising for rollback.
 
-    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
-    rolls back and leaves the v3 database untouched.  The rebuild is the
-    legacy migration's shape (rename, create, copy, verify, drop,
-    re-index): the copy ``INSERT`` itself enforces the path CHECK, so a
-    v3 row with a non-canonical key aborts the upgrade instead of being
-    dropped or trusted.  Only a database with the exact v3 table DDL, the
-    three path-tail indexes and no other objects is eligible.  The v4
-    rebuild then chains onward to the current DDL in the same
-    transaction, so a v3 database lands directly on v6.
+    Only a database with the exact *from_ddl* table DDL, the three
+    path-tail indexes and no other objects is eligible.  The copy
+    ``INSERT`` itself enforces the target CHECK guards, so a row the
+    target DDL forbids aborts the rebuild instead of being dropped or
+    trusted.  Runs inside the caller's ``BEGIN IMMEDIATE`` transaction:
+    a failure rolls back and leaves the source database untouched.
     """
+    # ``backup_table`` is interpolated into SQL below; only the three
+    # known backup names may reach it.
+    assert backup_table in _BACKUP_TABLES
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
     ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 3")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed]:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 3")
-    connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v3")
-    connection.execute(_V4_DDL)
+    if row is None or " ".join(str(row[0]).split()) != from_ddl:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema {from_version}")
+    _reject_extra_schema_objects(connection, location, from_version)
+    connection.execute(f"ALTER TABLE metadata_documents RENAME TO {backup_table}")
+    connection.execute(to_ddl)
     connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "
-        "SELECT id, path, revision, content FROM metadata_documents_v3 ORDER BY id"
+        "INSERT INTO metadata_documents(id, path, revision, content) "  # noqa: S608
+        f"SELECT id, path, revision, content FROM {backup_table} ORDER BY id"
     )
     drifted = connection.execute(
-        "SELECT path FROM metadata_documents_v3 AS source "
+        f"SELECT path FROM {backup_table} AS source "  # noqa: S608
         "WHERE NOT EXISTS ("
         "SELECT 1 FROM metadata_documents AS copied "
         "WHERE copied.id = source.id AND copied.path = source.path "
         "AND copied.revision = source.revision AND copied.content = source.content)"
     ).fetchone()
     if drifted is not None:
-        raise MetadataStorageError(f"{location}: v3 metadata migration dropped {drifted[0]!r}")
-    connection.execute("DROP TABLE metadata_documents_v3")
+        raise MetadataStorageError(
+            f"{location}: v{from_version} metadata migration dropped {drifted[0]!r}"
+        )
+    connection.execute(f"DROP TABLE {backup_table}")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
-    _reject_extra_schema_objects(connection, location, 3)
-    connection.execute("PRAGMA user_version = 4")
+    to_version = from_version + 1
+    if stamp_version_first:
+        connection.execute(f"PRAGMA user_version = {to_version}")
+        _reject_extra_schema_objects(connection, location, from_version)
+    else:
+        _reject_extra_schema_objects(connection, location, from_version)
+        connection.execute(f"PRAGMA user_version = {to_version}")
+
+
+def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v3 database under the v4 DDL, preserving every row.
+
+    The copy ``INSERT`` itself enforces the path CHECK, so a v3 row with a
+    non-canonical key aborts the upgrade instead of being dropped or
+    trusted.  The v4 rebuild then chains onward to the current DDL in the
+    same transaction, so a v3 database lands directly on v6.
+    """
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=3,
+        from_ddl=_V3_DDL,
+        to_ddl=_V4_DDL,
+        backup_table="metadata_documents_v3",
+    )
     _upgrade_v4_schema(connection, location)
 
 
 def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Rebuild a schema-v4 database under the v5 DDL, preserving every row.
 
-    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
-    rolls back and leaves the v4 database untouched.  The copy ``INSERT``
-    itself enforces the strengthened path CHECK, so a v4 row with a
-    trailing ``/.``/``/..`` segment aborts the upgrade instead of being
-    dropped or trusted.  Only a database with the exact v4 table DDL, the
-    three path-tail indexes and no other objects is eligible.  The v5
-    rebuild then chains onward to the current DDL in the same
-    transaction, so a v4 database lands directly on v6.
+    The copy ``INSERT`` itself enforces the strengthened path CHECK, so a
+    v4 row with a trailing ``/.``/``/..`` segment aborts the upgrade
+    instead of being dropped or trusted.  The v5 rebuild then chains
+    onward to the current DDL in the same transaction, so a v4 database
+    lands directly on v6.
     """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V4_DDL:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 4")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed]:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 4")
-    connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v4")
-    connection.execute(_V5_DDL)
-    connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "
-        "SELECT id, path, revision, content FROM metadata_documents_v4 ORDER BY id"
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=4,
+        from_ddl=_V4_DDL,
+        to_ddl=_V5_DDL,
+        backup_table="metadata_documents_v4",
     )
-    drifted = connection.execute(
-        "SELECT path FROM metadata_documents_v4 AS source "
-        "WHERE NOT EXISTS ("
-        "SELECT 1 FROM metadata_documents AS copied "
-        "WHERE copied.id = source.id AND copied.path = source.path "
-        "AND copied.revision = source.revision AND copied.content = source.content)"
-    ).fetchone()
-    if drifted is not None:
-        raise MetadataStorageError(f"{location}: v4 metadata migration dropped {drifted[0]!r}")
-    connection.execute("DROP TABLE metadata_documents_v4")
-    for ddl in _INDEX_DDLS:
-        connection.execute(ddl)
-    _reject_extra_schema_objects(connection, location, 4)
-    connection.execute("PRAGMA user_version = 5")
     _upgrade_v5_schema(connection, location)
 
 
 def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
     """Rebuild a schema-v5 database under the v6 DDL, preserving every row.
 
-    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
-    rolls back and leaves the v5 database untouched.  The copy ``INSERT``
-    itself enforces the type guards, so a v5 row whose ``path``/``content``
-    is a BLOB or whose ``revision`` is TEXT/REAL aborts the upgrade instead
-    of being dropped or trusted.  Only a database with the exact v5 table
-    DDL, the three path-tail indexes and no other objects is eligible.
+    The copy ``INSERT`` itself enforces the type guards, so a v5 row whose
+    ``path``/``content`` is a BLOB or whose ``revision`` is TEXT/REAL
+    aborts the upgrade instead of being dropped or trusted.
     """
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-    ).fetchone()
-    if row is None or " ".join(str(row[0]).split()) != _V5_DDL:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 5")
-    objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-    ).fetchall()
-    allowed = {
-        ("table", "metadata_documents"),
-        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-        ("index", "sqlite_autoindex_metadata_documents_1"),
-    }
-    if [obj for obj in objects if obj not in allowed]:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 5")
-    connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v5")
-    connection.execute(_EXPECTED_DDL)
-    connection.execute(
-        "INSERT INTO metadata_documents(id, path, revision, content) "
-        "SELECT id, path, revision, content FROM metadata_documents_v5 ORDER BY id"
+    _rebuild_metadata_schema(
+        connection,
+        location,
+        from_version=5,
+        from_ddl=_V5_DDL,
+        to_ddl=_EXPECTED_DDL,
+        backup_table="metadata_documents_v5",
+        stamp_version_first=True,
     )
-    drifted = connection.execute(
-        "SELECT path FROM metadata_documents_v5 AS source "
-        "WHERE NOT EXISTS ("
-        "SELECT 1 FROM metadata_documents AS copied "
-        "WHERE copied.id = source.id AND copied.path = source.path "
-        "AND copied.revision = source.revision AND copied.content = source.content)"
-    ).fetchone()
-    if drifted is not None:
-        raise MetadataStorageError(f"{location}: v5 metadata migration dropped {drifted[0]!r}")
-    connection.execute("DROP TABLE metadata_documents_v5")
-    for ddl in _INDEX_DDLS:
-        connection.execute(ddl)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
-    _reject_extra_schema_objects(connection, location, 5)
+
+
+def _has_upgradable_schema(location: Path, version: int, ddl: str) -> bool:
+    try:
+        with contextlib.closing(
+            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        ) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] != version:
+                return False
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()
+            if row is None or " ".join(str(row[0]).split()) != ddl:
+                return False
+            objects = connection.execute(
+                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+            ).fetchall()
+            return not [obj for obj in objects if obj not in _allowed_schema_objects()]
+    except sqlite3.Error:
+        return False
 
 
 def _is_upgradable_v5(location: Path) -> bool:
     """Whether *location* is a schema-v5 database eligible for the v6 rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 5:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V5_DDL:
-                return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            return not [obj for obj in objects if obj not in allowed]
-    except sqlite3.Error:
-        return False
+    return _has_upgradable_schema(location, 5, _V5_DDL)
 
 
 def _is_upgradable_v4(location: Path) -> bool:
     """Whether *location* is a schema-v4 database eligible for the v5 rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 4:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V4_DDL:
-                return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            return not [obj for obj in objects if obj not in allowed]
-    except sqlite3.Error:
-        return False
+    return _has_upgradable_schema(location, 4, _V4_DDL)
 
 
 def _is_upgradable_v3(location: Path) -> bool:
     """Whether *location* is a schema-v3 database eligible for the current rebuild."""
-    try:
-        with contextlib.closing(
-            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
-        ) as connection:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version != 3:
-                return False
-            row = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
-            ).fetchone()
-            if row is None or " ".join(str(row[0]).split()) != _V3_DDL:
-                return False
-            objects = connection.execute(
-                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
-            ).fetchall()
-            allowed = {
-                ("table", "metadata_documents"),
-                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
-                ("index", "sqlite_autoindex_metadata_documents_1"),
-            }
-            return not [obj for obj in objects if obj not in allowed]
-    except sqlite3.Error:
-        return False
+    return _has_upgradable_schema(location, 3, _V3_DDL)
 
 
 def _is_migratable_legacy(location: Path) -> bool:

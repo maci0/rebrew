@@ -342,7 +342,7 @@ def list_candidates(
     target: str | None = TargetOption,
 ) -> None:
     """List un-reversed candidates."""
-    cfg, candidates, exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)
+    _cfg, candidates, _exe_path = _setup_candidates(target, json_output, binary, min_size, max_size)
     if json_output:
         items = [{"va": f"0x{va:08x}", "size": sz, "name": nm} for va, sz, nm in candidates]
         json_print({"count": len(candidates), "candidates": items})

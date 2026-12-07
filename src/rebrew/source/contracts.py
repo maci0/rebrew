@@ -184,12 +184,12 @@ def contract_contexts(
         # One read serves the race guard; read_source_bytes_text also
         # publishes the source-text memo read_source_bindings reuses.
         if observed_contents is not None:
-            source_bytes, text, encoding = read_source_bytes_text(source)
+            source_bytes, text, _encoding = read_source_bytes_text(source)
             previous = observed_contents.setdefault(source.resolve(), source_bytes)
             if previous != source_bytes:
                 raise ValueError(f"{source}: source changed while scanning includes")
         else:
-            text, encoding = read_source_text(source)
+            text, _encoding = read_source_text(source)
         annotations = read_source_bindings(
             source,
             target_name=module_name,

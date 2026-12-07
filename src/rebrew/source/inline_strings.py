@@ -184,13 +184,7 @@ def _mask_keep_regions(text: str) -> bytearray:
 
 def _string_at(orig: bytes, va: int, data_base: int) -> bytes | None:
     """The NUL-terminated string at *va* in the reference's .data raw, or None."""
-    off = va - data_base
-    if off < 0 or off >= len(orig):
-        return None
-    end = orig.find(b"\x00", off)
-    if end < 0:
-        return None
-    return orig[off:end]
+    return _string_at_bounded(orig, va, data_base, None)
 
 
 def _string_at_bounded(orig: bytes, va: int, data_base: int, size: int | None) -> bytes | None:
@@ -362,7 +356,6 @@ def inline_g_literal_uses(
     # the same way the per-name pass did.
     if literals:
         wanted = set(literals)
-        token_start = 0
         for m in _WORD_TOKEN_RE.finditer(text):
             word = m.group(0)
             if word not in wanted:
@@ -372,8 +365,6 @@ def inline_g_literal_uses(
                 continue
             edits.append((s, e, literals[word]))
             name_uses[word] += 1
-            token_start = s
-            del token_start
     for name, uses in name_uses.items():
         if uses:
             result.inlined[name] = uses

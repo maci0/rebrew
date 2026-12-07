@@ -33,6 +33,7 @@ from rebrew.cli import (
     option_default,
     require_config,
     require_non_negative,
+    select_output_fields,
 )
 from rebrew.todo.collectors import (
     collect_all as _collect_all_impl,
@@ -228,20 +229,8 @@ def render_matched_headline(
 
 def _requested_item_fields(fields: str | None, *, json_mode: bool) -> list[str] | None:
     """Validate ``--fields`` before any project work and preserve request order."""
-    if fields is None:
-        return None
-    if not json_mode:
-        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
-    selected = [name.strip() for name in fields.split(",") if name.strip()]
-    unknown = sorted(set(selected) - set(TODO_FIELDS))
-    if unknown:
-        error_exit(
-            f"unknown --fields value(s): {', '.join(unknown)}; "
-            f"choose from: {', '.join(TODO_FIELDS)}",
-            json_mode=json_mode,
-            kind="usage",
-        )
-    return selected
+    selected = select_output_fields(fields, TODO_FIELDS, json_mode=json_mode)
+    return list(selected) or None
 
 
 # ---------------------------------------------------------------------------

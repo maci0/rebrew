@@ -970,7 +970,7 @@ def recover_project_structs(
     if not json_output:
         console.print(f"[bold]Decompiling {len(funcs)} function(s) via {decompiler}...[/bold]")
     for va, name in funcs:
-        code, backend = fetch_decompilation(decompiler, cfg.target_binary, va, cfg.root)
+        code, _backend = fetch_decompilation(decompiler, cfg.target_binary, va, cfg.root)
         if not code:
             skipped += 1
             continue

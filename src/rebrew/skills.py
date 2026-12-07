@@ -27,7 +27,13 @@ lazy from typing import Any
 
 import typer
 
-lazy from rebrew.cli import console, error_exit, json_print, require_non_negative
+lazy from rebrew.cli import (
+    console,
+    error_exit,
+    json_print,
+    require_non_negative,
+    select_output_fields,
+)
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
 lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
 
@@ -231,16 +237,7 @@ def list_skills(
 ) -> None:
     """List all available agent skills with a short description."""
     available = ("name", "description", "origin")
-    if fields is not None and not json_output:
-        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
-    selected = tuple(field.strip() for field in fields.split(",")) if fields else available
-    if unknown := sorted(set(selected) - set(available)):
-        error_exit(
-            f"Unknown --fields value: {', '.join(repr(field) for field in unknown)}",
-            json_mode=json_output,
-            kind="usage",
-            hint=f"Choose from {', '.join(available)}.",
-        )
+    selected = select_output_fields(fields, available, json_mode=json_output) or available
     offset = require_non_negative(offset, "--offset", json_mode=json_output)
     if limit is not None:
         limit = require_non_negative(limit, "--limit", json_mode=json_output)

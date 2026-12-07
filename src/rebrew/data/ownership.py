@@ -18,7 +18,6 @@ lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import fold_ident
-lazy from rebrew.utils import sha256_file as sha256_file
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig

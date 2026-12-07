@@ -939,7 +939,9 @@ def select_output_fields(
         return ()
     if not json_mode:
         error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
-    selected = tuple(field.strip() for field in fields.split(","))
+    selected = tuple(field.strip() for field in fields.split(",") if field.strip())
+    if not selected:
+        return ()
     if unknown := sorted(set(selected) - set(available)):
         error_exit(
             f"Unknown --fields value: {', '.join(repr(field) for field in unknown)}",

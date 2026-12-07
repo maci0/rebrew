@@ -431,7 +431,7 @@ def apply_known_names(
     parsed = parse_decomp_for_structs(text, cast_index=False)
 
     masked = mask_msvc_syntax(text)
-    tree, masked_bytes = parse_c_source(masked)
+    tree, _masked_bytes = parse_c_source(masked)
     raw_bytes = text.encode("utf-8", errors="surrogateescape")
 
     func_name, fn_params = _first_function_params(tree.root_node, raw_bytes)

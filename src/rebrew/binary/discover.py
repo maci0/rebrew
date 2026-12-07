@@ -49,6 +49,7 @@ from rebrew.cli import (
     option_default,
     require_non_negative,
     resolve_binary_arg,
+    select_output_fields,
 )
 lazy from rebrew.binary.analysis import direct_call_target, is_function_opener, iter_instructions
 lazy from rebrew.formats.binary_loader import load_binary
@@ -84,20 +85,8 @@ _FUNCTION_FIELDS = ("va", "size", "name")
 
 def _requested_function_fields(fields: str | None, *, json_mode: bool) -> list[str] | None:
     """Validate a JSON field projection before resolving or scanning a binary."""
-    if fields is None:
-        return None
-    if not json_mode:
-        error_exit("--fields requires JSON output", kind="usage", hint="Pass --json.")
-    selected = [name.strip() for name in fields.split(",") if name.strip()]
-    unknown = sorted(set(selected) - set(_FUNCTION_FIELDS))
-    if unknown:
-        error_exit(
-            f"unknown --fields value(s): {', '.join(unknown)}; "
-            f"choose from: {', '.join(_FUNCTION_FIELDS)}",
-            json_mode=json_mode,
-            kind="usage",
-        )
-    return selected
+    selected = select_output_fields(fields, _FUNCTION_FIELDS, json_mode=json_mode)
+    return list(selected) or None
 
 
 def _function_rows(
