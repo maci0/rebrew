@@ -143,7 +143,15 @@ class TestConstantFindings:
 
     def test_single_encoding_not_double_reported(self) -> None:
         findings = constant_findings([("data", 0xB000, _le(_SHA256_K))])
-        assert len(findings) == 1
+        assert findings == [
+            {
+                "kind": "constant",
+                "name": "SHA-256 round constants K",
+                "va": 0xB000,
+                "section": "data",
+                "confidence": "high",
+            }
+        ]
 
     def test_empty_input(self) -> None:
         assert constant_findings([]) == []
@@ -243,7 +251,14 @@ class TestNameFindings:
 
     def test_libsodium_substring_match(self) -> None:
         findings = name_findings([{"name": "libsodium_version_string"}], [])
-        assert len(findings) == 1
+        assert findings == [
+            {
+                "kind": "import",
+                "name": "libsodium_version_string",
+                "detail": "Common crypto (libsodium)",
+                "confidence": "high",
+            }
+        ]
 
 
 class TestCryptoScan:

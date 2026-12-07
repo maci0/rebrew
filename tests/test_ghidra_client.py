@@ -646,7 +646,11 @@ class TestFetchAllPaginated:
 
         monkeypatch.setattr("rebrew.ghidra.client.fetch_mcp_tool", _fake)
         syms = fetch_all_symbols(None, "http://x", "/prog", "s", batch_size=1)  # type: ignore[arg-type]
-        assert len(syms) == 2
+        assert syms == [
+            {"address": "0x1000", "name": "a"},
+            {"address": "0x1001", "name": "b"},
+        ]
+        assert pages == []
 
     def test_symbols_no_metadata_stops(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.ghidra.client import fetch_all_symbols
@@ -1167,7 +1171,12 @@ class TestApplyCommandsViaMcp:
 
         monkeypatch.setattr("rebrew.ghidra.client.fetch_mcp_tool", _fake)
         syms = fetch_all_symbols(None, "http://x", "/prog", "s", batch_size=1)  # type: ignore[arg-type]
-        assert len(syms) == 2
+        assert syms == [
+            {"address": "0x1000", "name": "a"},
+            {"address": "0x1001", "name": "b"},
+        ]
+        # Walk stopped at totalCount: the empty sentinel page was not consumed.
+        assert pages == [[]]
 
     def test_missing_sse_response_is_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.ghidra.client import apply_commands_via_mcp

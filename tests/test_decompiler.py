@@ -1886,14 +1886,27 @@ class TestConcurrentRegistryRefresh:
         """
         import rebrew.decompiler as dc
 
+        started = threading.Event()
+        observed: list[str] = []
+
+        def _probe() -> tuple[str | None, str]:
+            started.set()
+            return fetch_decompilation("auto", Path("/f"), 0x1000, Path("/f"))
+
         with ThreadPoolExecutor(max_workers=1) as reader:
             with dc._BACKEND_REFRESH_LOCK:
-                probed = reader.submit(fetch_decompilation, "auto", Path("/f"), 0x1000, Path("/f"))
+                probed = reader.submit(_probe)
+                # ``started`` proves the reader was scheduled (a plain sleep
+                # would pass vacuously if it had not run yet, lock or not);
+                # the thread must then park on the refresh lock.
+                assert started.wait(timeout=5.0)
                 time.sleep(0.05)
                 assert not probed.done(), "auto probe read a half-published refresh"
+                observed.append("blocked")
             # The lock is released before the pool joins: the reader thread
             # needs it to finish.
             assert probed.result(timeout=10)[1] == "auto"
+        assert observed == ["blocked"]
 
     def test_concurrent_refresh_never_torn_for_auto_probe(
         self, monkeypatch: pytest.MonkeyPatch

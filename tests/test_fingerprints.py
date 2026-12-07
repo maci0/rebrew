@@ -125,6 +125,9 @@ class TestFileHashes:
 
     def test_digest_lengths(self) -> None:
         digest = file_hashes(MINI_PE)
+        payload = MINI_PE.read_bytes()
+        assert digest["md5"] == hashlib.md5(payload).hexdigest()
+        assert digest["sha256"] == MINI_PE_SHA256
         assert len(digest["md5"]) == 32
         assert len(digest["sha1"]) == 40
         assert len(digest["sha256"]) == 64

@@ -151,7 +151,7 @@ class TestIterSources:
         (tmp_path / "a.c").touch()
         (tmp_path / "b.c").touch()
         result = iter_sources(tmp_path)
-        assert len(result) == 2
+        assert [p.name for p in result] == ["a.c", "b.c"]
 
     def test_nested_files(self, tmp_path: Path) -> None:
         (tmp_path / "game").mkdir()
@@ -160,7 +160,11 @@ class TestIterSources:
         (tmp_path / "network" / "init.c").touch()
         (tmp_path / "top.c").touch()
         result = iter_sources(tmp_path)
-        assert len(result) == 3
+        assert [p.relative_to(tmp_path).as_posix() for p in result] == [
+            "game/init.c",
+            "network/init.c",
+            "top.c",
+        ]
 
     def test_deeply_nested(self, tmp_path: Path) -> None:
         nested = tmp_path / "a" / "b" / "c"
@@ -236,7 +240,11 @@ class TestFindAllStubsNested:
         _make_c(tmp_path, "game/func_a.c", 0x10001000, size=64)
         _make_c(tmp_path, "network/func_b.c", 0x10002000, size=128)
         stubs = find_all_stubs(tmp_path)
-        assert len(stubs) == 2
+        assert {(s.va, s.size) for s in stubs} == {("0x10001000", 64), ("0x10002000", 128)}
+        assert {s.filepath.relative_to(tmp_path).as_posix() for s in stubs} == {
+            "game/func_a.c",
+            "network/func_b.c",
+        }
 
     def test_duplicate_va_across_nested_dirs(self, tmp_path: Path) -> None:
         """Duplicate VA across nested dirs — only the first (sorted) is kept."""
@@ -244,6 +252,7 @@ class TestFindAllStubsNested:
         _make_c(tmp_path, "zzz/func.c", 0x10001000, symbol="_dup_b")
         stubs = find_all_stubs(tmp_path)
         assert len(stubs) == 1
+        assert stubs[0].filepath.relative_to(tmp_path).as_posix() == "aaa/func.c"
 
     def test_nested_sorted_by_size(self, tmp_path: Path) -> None:
         _make_c(tmp_path, "big/func.c", 0x10002000, size=200)
@@ -365,6 +374,10 @@ class TestScanDataAnnotationsNested:
         )
         entries = scan_data_annotations(tmp_path)
         assert len(entries) == 2
+        assert {(e["va"], e["name"]) for e in entries} == {
+            ("0x10050000", "g_top"),
+            ("0x10060000", "g_nested"),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -401,4 +414,4 @@ class TestNestedPathUniqueness:
         (tmp_path / "a" / "init.c").touch()
         (tmp_path / "b" / "init.c").touch()
         result = iter_sources(tmp_path)
-        assert len(result) == 2
+        assert [p.relative_to(tmp_path).as_posix() for p in result] == ["a/init.c", "b/init.c"]
