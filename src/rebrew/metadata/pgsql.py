@@ -382,6 +382,13 @@ class PgsqlStore:
         invalid one is dropped and rebuilt, never left to no-op.
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
+        # ``_present`` requires ``DEFAULT 1`` on revision/schema_version
+        # (``write_text`` omits revision and relies on it), so a table
+        # created without those defaults must gain them here; otherwise
+        # the upgrade leaves the table failing ``_present`` forever.
+        # Idempotent SET DEFAULT on already-correct columns is a no-op.
+        for column in ("revision", "schema_version"):
+            connection.execute(f"ALTER TABLE {_TABLE} ALTER COLUMN {column} SET DEFAULT 1")
         present_checks = {
             str(defn)
             for (defn,) in connection.execute(

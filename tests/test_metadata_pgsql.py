@@ -377,6 +377,12 @@ class TestPgsqlConfig:
         assert any("revision > 0" in sql for sql in adds)
         assert any("schema_version = 1" in sql for sql in adds)
         assert len(validates) == 3
+        # ``_present`` also requires DEFAULT 1 on both columns; without
+        # SET DEFAULT a default-less table stays rejected after upgrade.
+        defaults = [sql for sql in seen if "SET DEFAULT" in sql]
+        assert len(defaults) == 2
+        assert any("revision SET DEFAULT 1" in sql for sql in defaults)
+        assert any("schema_version SET DEFAULT 1" in sql for sql in defaults)
 
     def test_ensure_prefix_index_rebuilds_invalid_and_skips_valid(self) -> None:
         # ``CREATE INDEX IF NOT EXISTS`` no-ops on an invalid same-name
