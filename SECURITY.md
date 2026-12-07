@@ -39,6 +39,15 @@ old store as `.before-restore`. The recovery guide lists which files the bundle
 covers and what to back up separately. For PostgreSQL, use the database's
 backup tools. See [backup and restore](docs/METADATA.md#backup-and-restore).
 
+The ops `rebrew.import_archive` operation unpacks an uploaded tar/zip
+project archive member-by-member under entry, byte, header, and name
+bounds, writes regular files and directories only, refuses links,
+devices, FIFOs, absolute or `..` names, and damaged zip directories,
+does not write `.rebrew` engine-state members, and refuses an imported
+config that sets compiler `command`/`runner`/`execution_backend`/
+`recompile_url`, a non-TOML metadata backend, or `raw_link`. Nothing
+from the archive runs. See [the threat model](docs/THREAT_MODEL.md#backend-to-ops-worker-project-archive-rebrewimport_archive).
+
 Operators control these trust boundaries.
 
 - **Inputs and tools.** Rebrew trusts project source, configured HTTP services, release
@@ -50,6 +59,11 @@ Operators control these trust boundaries.
   `+`, and command transports such as `ext::` and `fd::`.
   `rebrew source import-splat` previews the foreign config and symbols by default.
   `--apply` writes metadata, source markers, and library headers.
+  Commits rebrew makes in a BinSync state repo are pinned to
+  `rebrew <rebrew@binsync.local>` (`_COMMIT_IDENTITY_OVERRIDES` in
+  `binsync/git.py`), so the operator's global Git name/email is not
+  published to peers; `binsync init` likewise always writes that
+  repo-local identity. Historical authors in `log` output are unchanged.
 - **Scratch directories.** `sweep_stale_temp_dirs` removes directories whose
   names match registered scratch prefixes under the cache base selected by
   `XDG_CACHE_HOME`. Project sweeps in `.rebrew/climb` and `.rebrew/qualsweep`
@@ -166,6 +180,23 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   to `reversed_dir`. Verify-cache refresh separately checks the resolved
   path against `reversed_dir`. See the [metadata path inventory](docs/THREAT_MODEL.md#project-tree--host-process)
   for the checked consumers and the limits of each check.
+- No claim that an imported project archive is trusted beyond the
+  unpack and config refusals above: its installed `rebrew-project.toml`
+  (minus the forbidden compiler keys) and in-tree paths govern later
+  ops on that project. The archive is delivered by filestore key or
+  presigned URL like any other ops binary input, under the same bearer
+  token and workspace confinement.
+- `REBREW_RUNNER` selects only among `wine`, `wibo`, and `zine`
+  (`PE_RUNNERS` in `src/rebrew/config/env.py`); any other value is
+  refused. For an image-backed toolchain it is passed into the
+  container and into cache identity, not executed on the host. The
+  separate `[compiler] runner` project setting names the host runner
+  for image-less compiles, as above.
+- The dashboard per-request access log carries no client/peer address
+  (commit c2cff8869). Host-refusal, over-capacity, and unhandled-error
+  log lines still record the escaped peer address for investigation;
+  ops worker refusal/error lines do the same. Treat retained logs as
+  holding those addresses.
 - BinSync overlay checks source, signature, and comment targets. Prototype
   imports update the signature through the AST and apply the importer's
   source-tree check. `load_artifact` and `load_many` in `binsync/serial.py`
@@ -286,8 +317,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **OTLP endpoint validation at startup.** `OTLP_ENDPOINT_ENV` in
   `src/rebrew/config/constants.py` is `validate_http_url`-checked in
   `env_knob_parsers` / `env_knob_errors` (reported by `rebrew cfg
-  effective`), and `src/rebrew/telemetry.py` `ENDPOINT_ENV` aliases that
-  single source. The endpoint still admits plain `http` (above).
+  effective`, including child-command knobs such as `REBREW_RUNNER`,
+  `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`, and
+  `REBREW_JOB_COMPILE_SOCKET`), and `src/rebrew/telemetry.py`
+  `ENDPOINT_ENV` aliases that single source. The endpoint still admits
+  plain `http` (above).
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
   operator's base and refuses input paths outside it, including paths
   that escape through a symlink. `--apply` enables writes to the project.
