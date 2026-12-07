@@ -94,6 +94,34 @@ class TestTokenContrast:
                 f" is {ratio:.2f}:1, under {TEXT_FLOOR}:1"
             )
 
+    def test_busy_veil_clears_the_text_floor_for_white_loading_text(self) -> None:
+        """White loading text sits on the veil composite (WCAG 1.4.3).
+
+        The veil is translucent ink over the table-scroll ground; the
+        lightest ground beneath it is ``surface`` white, so the composite
+        there is the worst case. At the old .55 alpha that pair measured
+        3.7:1.
+        """
+        match = re.fullmatch(r"rgba\((\d+),(\d+),(\d+),([\d.]+)\)", TOKENS["veil"])
+        assert match is not None, TOKENS["veil"]
+        veil = tuple(int(match[i]) for i in (1, 2, 3))
+        alpha = float(match[4])
+        for ground in ("surface", "sunken", "hover", "pressed"):
+            digits = TOKENS[ground].lstrip("#")
+            if len(digits) == 3:
+                digits = "".join(d * 2 for d in digits)
+            behind = tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4))
+            composite = tuple(
+                round(f * alpha + b * (1 - alpha)) for f, b in zip(veil, behind, strict=True)
+            )
+            lum = (
+                0.2126 * _channel(composite[0])
+                + 0.7152 * _channel(composite[1])
+                + 0.0722 * _channel(composite[2])
+            )
+            ratio = 1.05 / (lum + 0.05)
+            assert ratio >= TEXT_FLOOR, f"white on veil over {ground} is {ratio:.2f}:1"
+
     def test_border_and_focus_pairs_clear_the_nontext_floor(self) -> None:
         for pair in _pairs(_NONTEXT_ROLES):
             ratio = _contrast(pair.foreground, pair.background)

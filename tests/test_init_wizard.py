@@ -49,6 +49,28 @@ def _place_mini_pe(path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+class TestWizardPromptStyles:
+    """Wizard guidance must not use terminal-default styles (WCAG 1.4.3).
+
+    The balanced palette in RICH_STYLES is pinned to clear 4.5:1 on both
+    black and white grounds; bare yellow/cyan/dim resolve to
+    terminal defaults that vanish on a light terminal.
+    """
+
+    def test_wizard_lines_use_the_balanced_palette(self) -> None:
+        from rebrew.status_colors import RICH_STYLES
+
+        source = (
+            Path(__file__).parent.parent.joinpath("src/rebrew/init.py").read_text(encoding="utf-8")
+        )
+        wizard = source.split("def _wizard_questions(", 1)[1].split(
+            "def _toolchain_image_followup(", 1
+        )[0]
+        assert "[dim]" not in wizard and "[yellow]" not in wizard and "[cyan]" not in wizard
+        assert "RICH_STYLES" in wizard
+        assert RICH_STYLES["yellow"].startswith("#") and RICH_STYLES["blue"].startswith("#")
+
+
 class TestWizardGating:
     """Non-interactive invocations keep the old, prompt-free flow."""
 

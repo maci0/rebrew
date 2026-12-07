@@ -53,7 +53,10 @@ TOKENS: dict[str, str] = {
     "sunken": "#f7f4ef",
     "hover": "#faf8f4",
     "pressed": "#efeae2",
-    "veil": "rgba(42,32,26,.55)",
+    # Busy veil under white loading text: .65 is the lightest alpha whose
+    # composite over the lightest ground beneath it (surface white) still
+    # clears 4.5:1 for that text (WCAG 1.4.3); .55 measured 3.7:1.
+    "veil": "rgba(42,32,26,.65)",
     "note-bg": "#fff7ed",
     # lines
     "line": "#767676",

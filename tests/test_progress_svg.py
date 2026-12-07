@@ -272,3 +272,9 @@ def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
     assert root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang") == "en"
     assert root.attrib.get("lang") == "en"
     assert "xml:lang" in render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18")
+    # Fluid width (WCAG 1.4.10): the fixed 715px intrinsic width must not
+    # force horizontal scrolling at a 320px reflow, so the SVG caps itself
+    # at the containing block while keeping its aspect ratio.
+    assert root.attrib.get("style") == "max-width:100%;height:auto"
+    map_root = ET.fromstring(render_map({"game": [(0x401000, "EXACT")]}, "2026-10-18"))
+    assert map_root.attrib.get("style") == "max-width:100%;height:auto"

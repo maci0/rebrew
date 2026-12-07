@@ -55,6 +55,7 @@ lazy from rebrew.init_profiles import (
     withdrawn_profile_reason,
 )
 lazy from rebrew.metadata.storage import metadata_store
+lazy from rebrew.status_colors import RICH_STYLES
 
 if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo
@@ -644,9 +645,11 @@ def _prompt_target_name(binary_name: str, target_name: str) -> str:
             # Keep the correction beside the field that needs it. Waiting until
             # main() validates makes the user answer every later question before
             # learning the project cannot be created.
-            console.print(str(exc), style="yellow", markup=False)
+            console.print(str(exc), style=RICH_STYLES["yellow"], markup=False)
             console.print(
-                "Use a single name without path separators.", style="yellow", markup=False
+                "Use a single name without path separators.",
+                style=RICH_STYLES["yellow"],
+                markup=False,
             )
             default = target_name
 
@@ -660,7 +663,10 @@ def _resolve_manual_binary(cwd: Path, raw: str) -> str:
     p = Path(raw)
     candidates = [p] if p.is_absolute() else [p, cwd / "original" / raw]
     if not any(c.is_file() for c in candidates):
-        console.print(f"[yellow]No such file — keeping the value as-is: {markup_escape(raw)}[/]")
+        console.print(
+            f"[{RICH_STYLES['yellow']}]No such file — keeping the value as-is: "
+            f"{markup_escape(raw)}[/]"
+        )
     name = Path(raw).name
     return name or raw
 
@@ -807,16 +813,16 @@ def _wizard_questions(
     if "binary_name" in needed:
         binary_name = _prompt_binary(cwd, binary_name)
         answers["binary_name"] = binary_name
-        console.print(f"[dim]binary: {markup_escape(binary_name)}[/]")
+        console.print(f"binary: {markup_escape(binary_name)}")
 
     suggestion, summary = _suggested_profile(cwd, binary_name)
     if summary:
-        console.print(f"[dim]detected {markup_escape(summary)}[/dim]")
+        console.print(f"detected {markup_escape(summary)}")
 
     if "compiler_profile" in needed:
         if suggestion and suggestion != compiler_profile:
             console.print(
-                f"  [yellow]hint:[/yellow] detection suggests [bold]{suggestion}[/bold] "
+                f"  [{RICH_STYLES['yellow']}]hint:[/] detection suggests [bold]{suggestion}[/bold] "
                 f"(the default is {compiler_profile})"
             )
         answer = Prompt.ask(
@@ -825,10 +831,14 @@ def _wizard_questions(
         if answer not in profile_defaults():
             # Reprompt once, then fall back to the current value. Name the
             # profiles here: --help is not a next step while the prompt is open.
-            console.print(f"[yellow]unknown profile '{answer}'.\n{profile_hint(answer)}[/]")
+            console.print(
+                f"[{RICH_STYLES['yellow']}]unknown profile '{answer}'.[/]\n{profile_hint(answer)}"
+            )
             retry = Prompt.ask("Compiler profile", default=compiler_profile, console=console)
             if retry not in profile_defaults():
-                console.print(f"[yellow]unknown '{retry}' too — keeping {compiler_profile}[/]")
+                console.print(
+                    f"[{RICH_STYLES['yellow']}]unknown '{retry}' too — keeping {compiler_profile}[/]"
+                )
                 retry = compiler_profile
             answer = retry
         compiler_profile = answer
@@ -859,7 +869,7 @@ def _wizard_questions(
         rows.append(("suggested profile", f"{suggestion} (not used)"))
     console.print("[bold]Project settings:[/bold]")
     for key, value in rows:
-        console.print(f"  [cyan]{key:>18}:[/] {markup_escape(value)}")
+        console.print(f"  [{RICH_STYLES['blue']}]{key:>18}:[/] {markup_escape(value)}")
     if not Confirm.ask("Create project with these settings?", default=True, console=console):
         # The recovery line repeats every answer the wizard collected, including
         # the completion choice, so a re-run reproduces the same project.
