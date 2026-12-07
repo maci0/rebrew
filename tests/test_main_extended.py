@@ -12,6 +12,8 @@ import rebrew.cli as cli_mod
 from rebrew.app.plugin import make_stub_app, make_stub_command
 from rebrew.cli import EXIT_ERROR
 
+_real_basic_config = cli_mod.logging.basicConfig
+
 
 class TestVerbosity:
     def _invoke(self, args: list[str]) -> object:
@@ -31,10 +33,8 @@ class TestVerbosity:
             result = CliRunner().invoke(main_mod.app, args)
             return result, levels, kwargs_seen
         finally:
-            # restore
-            import logging
-
-            cli_mod.logging.basicConfig = logging.basicConfig
+            # restore the real basicConfig (captured before stubbing)
+            cli_mod.logging.basicConfig = _real_basic_config
 
     def test_default_warning(self) -> None:
         result, levels, _kwargs = self._invoke(["skills", "list"])
@@ -56,6 +56,31 @@ class TestVerbosity:
         _result, _levels, kwargs_seen = self._invoke(["skills", "list"])
         assert kwargs_seen
         assert kwargs_seen[0].get("datefmt") == "%Y-%m-%d %H:%M:%S UTC"
+
+    def test_log_lines_redact_personal_data(self, capsys: pytest.CaptureFixture[str]) -> None:
+        """Root handler installed by configure_logging drops home paths/emails."""
+        import logging
+
+        root = logging.getLogger()
+        saved_handlers = root.handlers[:]
+        saved_level = root.level
+        saved_basic = logging.basicConfig
+        root.handlers.clear()
+        try:
+            cli_mod.reset_verbosity()
+            cli_mod.configure_logging(0)
+            logging.getLogger("rebrew.test").warning(
+                "failed at /home/alice/proj/src/f.c john@example.com https://x/p?token=secret"
+            )
+            out = capsys.readouterr().err
+            assert "alice" not in out
+            assert "john@" not in out
+            assert "token=secret" not in out
+            assert "/proj/src/f.c" in out
+        finally:
+            root.handlers[:] = saved_handlers
+            root.setLevel(saved_level)
+            logging.basicConfig = saved_basic
 
 
 class TestStubRegistration:

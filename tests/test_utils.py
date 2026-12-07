@@ -2762,6 +2762,14 @@ class TestRedactLogPersonalData:
         # Non-home Windows paths carry no user name; leave them whole.
         assert redact_log_personal_data(r"C:\SDK\CRT.lib") == r"C:\SDK\CRT.lib"
 
+    def test_tilde_user_and_bare_host_addresses(self) -> None:
+        assert redact_log_personal_data("~alice/notes.txt") == "/notes.txt"
+        assert redact_log_personal_data("~alice") == "[redacted-home]"
+        assert "[redacted-email]" in redact_log_personal_data("alice@localhost in log")
+        assert redact_log_personal_data("bob@127.0.0.1") == "[redacted-email]"
+        assert "alice" not in redact_log_personal_data("file:///home/alice/proj/f.c")
+        assert "alice" not in redact_log_personal_data("https://h/home/alice/x?q=1")
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""

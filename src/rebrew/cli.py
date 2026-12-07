@@ -63,6 +63,7 @@ from rebrew.utils import (
     STDOUT_CONSOLES,
     console,
     parse_int_literal,
+    redact_log_personal_data,
     untrusted_ident,
     untrusted_literal,
     untrusted_text,
@@ -85,6 +86,22 @@ log = logging.getLogger(__name__)
 #: disagrees with CI.  Match status/verify metadata, which label UTC.
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S UTC"
+
+
+class _RedactingFormatter(logging.Formatter):
+    """``LOG_FORMAT`` formatter that drops personal data from the rendered line.
+
+    Library warnings interpolate paths and exceptions (``%s`` args) straight
+    into the record message; the ops/dashboard handlers already escape this
+    via ``escape_log_text``, but the CLI root handler installed by
+    :func:`configure_logging` did not, so ``/home/<user>/...``, an email, or a
+    ``?token=`` URL query in a warning survived verbatim in retained logs.
+    """
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_log_personal_data(super().format(record))
+
 
 # ---------------------------------------------------------------------------
 # Standardised exit codes
@@ -1102,12 +1119,25 @@ def configure_logging(verbose: int = 0, *, quiet: bool = False) -> None:
     logging.basicConfig(format=LOG_FORMAT, datefmt=LOG_DATE_FORMAT, level=level)
     # basicConfig is a no-op when root already has handlers; still force UTC
     # on whatever formatter is installed so a prior localtime config cannot
-    # leak into -v output.
+    # leak into -v output, and swap a pre-existing plain formatter for the
+    # redacting one so its lines redact too.
     for handler in logging.root.handlers:
         formatter = handler.formatter
         if formatter is not None:
             formatter.converter = time.gmtime
             formatter.datefmt = LOG_DATE_FORMAT
+            if not isinstance(formatter, _RedactingFormatter):
+                style_cls = type(formatter._style)
+                style = (
+                    "{"
+                    if style_cls is logging.StrFormatStyle
+                    else "$"
+                    if style_cls is logging.StringTemplateStyle
+                    else "%"
+                )
+                handler.setFormatter(
+                    _RedactingFormatter(formatter._fmt, datefmt=formatter.datefmt, style=style)
+                )
 
 
 def _apply_verbose(ctx: TyperContext, _param: TyperParameter, value: int) -> None:
