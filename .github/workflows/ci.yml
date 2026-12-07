@@ -94,6 +94,14 @@ jobs:
           set -euo pipefail
           bash tools/ci_apt_install.sh pkg-config libjson-c-dev
           make c-unoptimized-check
+      - name: C sanitizer check
+        # `make c-sanitizer-check` warns and skips without gcc/pkg-config/
+        # json-c, so install them (build-essential above provides gcc) or
+        # the ASan/UBSan build of the shipped helper never runs in CI.
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh pkg-config libjson-c-dev
+          make c-sanitizer-check
       - name: Mypy type check
         run: make mypy
       - name: Dependency vulnerability audit
@@ -579,7 +587,7 @@ jobs:
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
-          export SOURCE_DATE_EPOCH
+          export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make build
           make verify-dist
           ls -la dist/
@@ -592,7 +600,7 @@ jobs:
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
-          export SOURCE_DATE_EPOCH
+          export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C PYTHONHASHSEED=0
           make build-repro
       - name: Install wheel into clean venv and smoke-import
         # Use the contributor recipe to install the existing wheel in dist/

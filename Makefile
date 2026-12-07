@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-dispatch-schema-check gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check \
+	warn-yamllint warn-biome warn-clang warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check c-sanitizer-check \
 	warn-vnu warn-java warn-curl ensure-git \
 	vnu biome rust \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -593,10 +593,18 @@ clone-resembl: ensure-bash ensure-git
 	@set -eu; \
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
-# Setup the development environment
+# Setup the development environment. Same ambient-env neutralization as
+# `build`/`test`: a shadow setuptools on PYTHONPATH or a hook-exported
+# GIT_DIR must not change what the locked sync builds (python-flirt compiles
+# from source here), and TZ/LC_ALL/HASHSEED stay pinned so a rebuilt helper
+# cache matches CI's.
 setup: ensure-resembl ensure-bash ensure-git warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-curl warn-uv-version
-	bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)
-	uv run --frozen pre-commit install
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		bash tools/ci_uv_sync.sh --locked --all-extras --group similarity $(UV_SYNC_EXTRA)
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen pre-commit install
 
 # Add a dependency.  `uv add` is the only way a new one may land: it edits
 # pyproject.toml and uv.lock together, and `make setup` / CI sync with
@@ -643,7 +651,9 @@ add-dep: warn-uv-version
 # missing selected environment is a refusal or warning and is not probed.
 ensure-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  uv run --frozen --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
+	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	    uv run --frozen --no-sync python tools/require_extras.py --context=mypy $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
 	  echo "and the 'similarity' group cannot be checked."; \
@@ -659,7 +669,9 @@ ensure-extras: ensure-uv
 # --all-extras --group similarity, so refusing here is parity, not strictness.
 ensure-test-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  uv run --frozen --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
+	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	    uv run --frozen --no-sync python tools/require_extras.py --context=test $(RESEMBL_DIR); \
 	else \
 	  echo "ERROR: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
 	  echo "and the 'similarity' group cannot be checked."; \
@@ -672,7 +684,9 @@ ensure-test-extras: ensure-uv
 # there.  The skip reason the affected tests print names the same fix.
 warn-test-extras: ensure-uv
 	@if [ -d "$${UV_PROJECT_ENVIRONMENT:-.venv}" ]; then \
-	  uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
+	  env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+	    SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+	    uv run --frozen --no-sync python tools/require_extras.py --context=test --soft $(RESEMBL_DIR); \
 	else \
 	  echo "WARNING: no $${UV_PROJECT_ENVIRONMENT:-.venv}, so the 'prove' extra"; \
 	  echo "and the 'similarity' group cannot be checked."; \
@@ -901,6 +915,35 @@ c-unoptimized-check:
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
+# Build the shipped namespace helper with ASan/UBSan and smoke its argument
+# handling, so a memory error in the one shipped C binary is a CI failure
+# rather than a helper crash. gcc, not cc: a clang cc without the sanitizer
+# runtime libraries (libclang_rt.asan) fails the link, while gcc ships its
+# runtime with build-essential. The no-argument run must print usage and
+# exit 125 (main's contract) with no sanitizer report; leak detection is
+# off because the usage path exits without freeing and the shipped helper
+# runs to exit(125) on its error paths by design. Warns and skips without
+# gcc/pkg-config/json-c, like the other native gates; CI installs them.
+c-sanitizer-check:
+	@set -eu; \
+	if command -v gcc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 \
+	    && pkg-config --exists json-c; then \
+	  tmp=$$(mktemp -d); \
+	  trap 'rm -rf "$$tmp"' EXIT; \
+	  env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u LIBRARY_PATH \
+	    LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) \
+	    gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -std=c11 \
+	    src/rebrew/compiler/unshare_runner.c -o "$$tmp/runner" \
+	    $$(pkg-config --cflags --libs json-c); \
+	  out=$$(ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 "$$tmp/runner" 2>&1) \
+	    && rc=0 || rc=$$?; \
+	  printf '%s\n' "$$out"; \
+	  case "$$out" in *Sanitizer*|*runtime\ error*) echo "ERROR: sanitizer report in helper usage run" >&2; exit 1 ;; esac; \
+	  [ "$$rc" -eq 125 ] || { echo "ERROR: helper usage run exited $$rc, want 125" >&2; exit 1; }; \
+	else \
+	  echo "SKIPPED-c-sanitizer: gcc/pkg-config/json-c not available; sanitizer check skipped (see warn-unshare-build; CI installs them)"; \
+	fi
+
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
 check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check ensure-uv
@@ -935,7 +978,9 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	    || ! pkg-config --exists json-c; then \
 	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c unavailable (unoptimized C check skipped; CI installs them)"; \
 	fi
-	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 
 # CLI help and schema contract (CI cli-contract job). Same ANSI guards as

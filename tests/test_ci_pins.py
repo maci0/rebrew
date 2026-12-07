@@ -1523,6 +1523,73 @@ class TestCiPins:
             ), target
             assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
 
+    def test_setup_check_and_extras_probes_pin_reproducible_env(self) -> None:
+        """`setup`/`check`/extras probes ran `uv` bare like `test` once did.
+
+        `make setup` compiles python-flirt from source and `make check`
+        runs the pre-commit hooks (ruff/mypy/pytest children), but both
+        invoked `uv` with the caller's PYTHONPATH/GIT_*/TZ/LC_ALL intact,
+        so the environment they built or judged depended on the shell
+        that launched them while every other recipe neutralized it.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        pinned = "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0"
+        for target in (
+            "setup:",
+            "check:",
+            "ensure-extras:",
+            "ensure-test-extras:",
+            "warn-test-extras:",
+        ):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert ambient in recipe, target
+            assert pinned in recipe, target
+            assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
+    def test_package_job_exports_pinned_locale_timezone_and_hash_seed(self) -> None:
+        """The package steps exported only SOURCE_DATE_EPOCH.
+
+        `make build` pins TZ/LC_ALL/PYTHONHASHSEED itself, but the
+        steps' exported environment is what `make verify-dist`,
+        `make build-repro` and the `git log` stamp resolution read
+        around it, and the workflow env block sets none of them: a
+        runner image whose default locale or timezone changed would
+        stamp or compare differently from a contributor's build.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["package"]
+        for name in (
+            "Build sdist and wheel",
+            "Verify wheel and sdist reproducibility (second build, other path)",
+        ):
+            step = next(step for step in job["steps"] if step["name"] == name)
+            for knob in ("TZ=UTC", "LC_ALL=C", "PYTHONHASHSEED=0", "SOURCE_DATE_EPOCH="):
+                assert knob in step["run"], (name, knob)
+
+    def test_c_sanitizer_check_is_wired_into_ci_lint(self) -> None:
+        """The shipped C helper had no sanitizer build anywhere.
+
+        `c-unoptimized-check` syntax-checks `-fsyntax-only` and
+        `clang-tidy` never links, so a memory error in
+        `unshare_runner.c` (the one shipped C binary, run with
+        privileges) reached only a runtime crash. The sanitizer target
+        builds it with ASan/UBSan and smokes the usage exit; CI must
+        install its prerequisites or the target's skip reads green.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nc-sanitizer-check:", 1)[1].split("\n\n", 1)[0]
+        assert "-fsanitize=address,undefined" in recipe
+        assert "-fno-sanitize-recover=all" in recipe
+        assert "unshare_runner.c" in recipe
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["lint"]
+        step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
+        assert "make c-sanitizer-check" in step["run"]
+        assert "pkg-config libjson-c-dev" in step["run"]
+
     def test_sdist_check_and_sbom_pin_build_path_prefix_map(self) -> None:
         """Every `uv build` line maps the build dir; `sdist-check`/`sbom` did not.
 
@@ -3559,7 +3626,7 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 11, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 12, ci
         for pkg in (
             "nasm",
             "shellcheck",
@@ -3904,8 +3971,10 @@ class TestCiUvSync:
             check=True,
         )
         commands = result.stdout.splitlines()
+        # The setup recipe pins the reproducible env (`env -u ...`), so the
+        # helper invocation is a wrapped line, not a line start.
         assert any(
-            line.startswith("bash tools/ci_uv_sync.sh --locked --all-extras --group similarity")
+            "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity" in line
             for line in commands
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands
