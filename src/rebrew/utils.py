@@ -2036,7 +2036,10 @@ def fold_ident(value: str) -> str:
     unifies NFC ``é`` with NFD ``e\\u0301``. Module names and symbol
     names use this fold so those spellings compare as one name.
     """
-    return unicodedata.normalize("NFC", value).casefold()
+    # ASCII is already NFC, so the normalize pass is a no-op there; symbol
+    # and module names are ASCII in practice, and the fold runs per row in
+    # whole-project passes (``compiler.cache.fold_name`` does the same).
+    return value.casefold() if value.isascii() else unicodedata.normalize("NFC", value).casefold()
 
 
 def is_library_header_name(name: str) -> bool:

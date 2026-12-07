@@ -7,6 +7,7 @@ and data loading helpers shared across multiple CLI tools.
 Shared by ``rebrew.skeleton`` and ``rebrew.todo`` to avoid circular imports.
 """
 
+import functools
 import re
 from typing import TYPE_CHECKING
 lazy import bisect
@@ -151,6 +152,7 @@ def ignored_symbols(cfg: ProjectConfig) -> set[str]:
     return set(syms) if syms else set()
 
 
+@functools.lru_cache(maxsize=8192)
 def normalize_name(name: str) -> str:
     """Normalize a symbol name for cross-source matching.
 
@@ -158,7 +160,11 @@ def normalize_name(name: str) -> str:
     a stdcall ``@N`` suffix, a fastcall ``@name@N`` spelling, and a
     vectorcall ``name@@N`` spelling.
 
-    Used by ``rebrew.library.crt_match`` for symbol lookup.
+    Used by ``rebrew.library.crt_match`` for symbol lookup. Memoized:
+    library identification normalizes every binary and library symbol,
+    and the same spellings recur across archives; the fold is pure and
+    the bound keeps arbitrary spellings from growing the cache without
+    limit (``workspace.status.canonical_status`` does the same).
     """
     # fold_ident (NFC + casefold), not str.lower: "straße" and "STRASSE"
     # are one symbol, and an NFD spelling matches the NFC one.

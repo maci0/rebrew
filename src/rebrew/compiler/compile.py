@@ -2700,8 +2700,12 @@ def compile_batch_objs(
     # on a Windows filesystem).  Leave them out; callers compile them singly.
     # The stem is folded (NFC + casefold): NFD and NFC spellings of one
     # source, and ``straße.c`` vs ``STRASSE.c``, are the same object name.
-    stem_counts = Counter(fold_ident(Path(s).stem) for s in src_names)
-    src_names = [s for s in src_names if stem_counts[fold_ident(Path(s).stem)] == 1]
+    # Fold each stem once: the list was re-folded per source by the filter.
+    folded_stems = [fold_ident(Path(s).stem) for s in src_names]
+    stem_counts = Counter(folded_stems)
+    src_names = [
+        s for s, stem in zip(src_names, folded_stems, strict=True) if stem_counts[stem] == 1
+    ]
     if not src_names:
         return {}, ""
     # A source name is a path from the annotation's ``file`` field, so it can

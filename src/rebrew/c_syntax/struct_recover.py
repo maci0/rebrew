@@ -897,6 +897,9 @@ def _collect_functions(
     from rebrew.metadata.functions import load_metadata
 
     function_entries = load_metadata(metadata_dir, deepcopy=False)
+    # Fold the filter once, not per annotation: the loop below runs over
+    # every source binding in the project.
+    folded_filter = fold_ident(filter_substr) if filter_substr else ""
     for src in iter_sources(cfg.reversed_dir, cfg):
         annos = read_source_bindings(
             src,
@@ -908,7 +911,7 @@ def _collect_functions(
         for a in annos:
             if a.kind not in ("FUNCTION", "STUB", "LIBRARY"):
                 continue
-            if filter_substr and fold_ident(filter_substr) not in fold_ident(a.name or ""):
+            if folded_filter and folded_filter not in fold_ident(a.name or ""):
                 continue
             if a.va in seen:
                 continue
