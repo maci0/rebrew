@@ -85,6 +85,20 @@ def test_load_tomllib_strips_utf8_bom(tmp_path: Path) -> None:
     assert load_tomllib(path) == {"name": "ok"}
 
 
+def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> None:
+    """Repeat reads skip the parse; a caller mutating its copy cannot poison the memo."""
+    path = tmp_path / "x.toml"
+    path.write_text('name = "ok"\n')
+    first = load_tomllib(path)
+    first["name"] = "poison"
+    assert load_tomllib(path) == {"name": "ok"}
+    # An atomic-rename rewrite (new inode) is picked up by the fingerprint.
+    replacement = tmp_path / "y.toml"
+    replacement.write_text('name = "v2"\n')
+    replacement.replace(path)
+    assert load_tomllib(path) == {"name": "v2"}
+
+
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "   ")
     assert container_runtime() == "docker"

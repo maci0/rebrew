@@ -95,14 +95,16 @@ def read_config(root: Path | str) -> dict[str, Any]:
     would then come from a default that names a different workspace.
     """
     path = Path(root) / CONFIG_NAME
+    # Shared stat-fingerprint memo: command loops read this file once via
+    # ``read_config`` and again per target via ``load_config``.
+    from rebrew.utils import load_tomllib
+
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        return load_tomllib(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
         raise WorkspaceConfigError(f"cannot read {path}: {exc}") from exc
-    try:
-        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise WorkspaceConfigError(f"{path} is not valid TOML: {exc}") from exc
 

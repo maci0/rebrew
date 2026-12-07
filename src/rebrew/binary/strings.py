@@ -97,17 +97,18 @@ def collect_strings(
         RuntimeError: String analysis failed (e.g. capstone unavailable).
         re.error: *filter_regex* is not a valid regular expression.
     """
+    # Compile the filter before loading: an invalid regex otherwise costs a
+    # full binary load (and, with xrefs, a whole-.text disassembly) to fail.
+    matcher = re.compile(filter_regex, re.IGNORECASE) if filter_regex is not None else None
     info = load_binary(binary)
     no_data_sections = section_names is None and not _data_sections(info)
 
     strings = iter_strings(info, min_len=min_len, section_names=section_names)
+    if matcher is not None:
+        strings = [s for s in strings if matcher.search(s.text)]
     refs: dict[int, list[Xref]] = {}
     if xref:
         refs = string_refs(info, strings)
-
-    if filter_regex is not None:
-        matcher = re.compile(filter_regex, re.IGNORECASE)
-        strings = [s for s in strings if matcher.search(s.text)]
 
     if not strings and not json_output:
         if no_data_sections:

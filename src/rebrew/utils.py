@@ -1338,7 +1338,49 @@ def load_tomllib(path: Path) -> dict[str, Any]:
     does not strip a BOM from bytes either, so ``open(..., \"rb\")`` alone
     still fails on Notepad-saved configs.
     """
-    return tomllib.loads(read_toml_text(path))
+    return _load_tomllib_cached(path)
+
+
+#: Stat-fingerprint memo for :func:`load_tomllib`: ``load_config`` re-reads
+#: ``rebrew-project.toml`` once per target (plus again from its own validate
+#: helpers), so a multi-target run parsed the same file N+1 times.  Keyed on
+#: ``(ino, mtime_ns, ctime_ns, size)`` like the metadata-doc cache, so an
+#: atomic-rename rewrite (new inode) or any in-place edit (ctime/size change)
+#: misses; same-size in-place edits within one ctime tick are the accepted
+#: stale window, matching ``metadata.document``.  Bounded FIFO like that cache.
+_TOML_CACHE_MAX = 64
+_TOML_CACHE_LOCK = threading.Lock()
+_TOML_CACHE: OrderedDict[Path, tuple[tuple[int, int, int, int], dict[str, Any]]] = OrderedDict()
+
+
+def _toml_fingerprint(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def clear_toml_cache() -> None:
+    """Drop every cached TOML parse (writers that edit in place call this)."""
+    with _TOML_CACHE_LOCK:
+        _TOML_CACHE.clear()
+
+
+def _load_tomllib_cached(path: Path) -> dict[str, Any]:
+    fingerprint = _toml_fingerprint(path)
+    if fingerprint is not None:
+        with _TOML_CACHE_LOCK:
+            hit = _TOML_CACHE.get(path)
+            if hit is not None and hit[0] == fingerprint:
+                return clone_plain(hit[1])
+    result = tomllib.loads(read_toml_text(path))
+    if fingerprint is not None and _toml_fingerprint(path) == fingerprint:
+        with _TOML_CACHE_LOCK:
+            if len(_TOML_CACHE) >= _TOML_CACHE_MAX and path not in _TOML_CACHE:
+                _TOML_CACHE.popitem(last=False)
+            _TOML_CACHE[path] = (fingerprint, clone_plain(result))
+    return result
 
 
 def read_json_text(path: Path) -> str:
