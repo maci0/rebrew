@@ -70,6 +70,7 @@
   arguments are read from the stack for a stdcall `_Name@N` symbol; any other
   reloc call now returns a fresh value per call, like an import, so a
   wrapper whose result depends on it no longer proves. (D-engines10-045)
+- `rebrew build round-trip` (op `rebrew.build`) links a call in an i386 ELF object (`R_386_PC32`, `R_386_PLT32`) to its callee, measuring from the slot as the addend's -4 requires. The splice left such calls unlinked, so a function `rebrew test` matched was reported `compile_drift`. MIPS and PowerPC records already decode by their own table. (D-engines10-1205)
 
 ## [6.116.0] - 2026-12-07
 

@@ -751,7 +751,7 @@ def apply_coff_relocations(
         if kind == "abs32":
             value = (target_va + addend) & 0xFFFFFFFF
         elif kind == "rel32":
-            pc = section_va + r.offset + 4
+            pc = section_va + r.offset + _rel32_pc_bias(rec_table)
             value = (target_va + addend - pc) & 0xFFFFFFFF
         elif kind in {"mips26", "mips_hi16", "mips_lo16"}:
             value = _mips_linked_word(relocs, idx, buf, fmt, target_va)

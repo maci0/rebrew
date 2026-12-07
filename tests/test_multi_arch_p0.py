@@ -875,15 +875,11 @@ class TestElfI386Calls:
 
     _VA, _EXT, _OTHER = 0x8048000, 0x8049000, 0x804A000
 
-    @pytest.mark.parametrize("callee", ["right", "wrong"])
-    @pytest.mark.parametrize("check_known_bindings", [False, True])
-    def test_a_call_binds_its_callee(
-        self, tmp_path: Path, callee: str, check_known_bindings: bool
-    ) -> None:
+    @staticmethod
+    def _assemble(tmp_path: Path) -> tuple[Path, Path]:
+        """``caller: call ext; ret`` as an i386 ELF object: (source, object)."""
         import shutil
         import subprocess
-
-        from rebrew.compiler.compile import compile_and_compare
 
         clang = shutil.which("clang")
         if clang is None:
@@ -896,6 +892,30 @@ class TestElfI386Calls:
         obj = tmp_path / "call386.o"
         command = [clang, "--target=i386-linux-gnu", "-c", str(source), "-o", str(obj)]
         subprocess.run(command, check=True, capture_output=True)
+        return source, obj
+
+    def test_round_trip_links_the_call(self, tmp_path: Path) -> None:
+        """Round-trip's splice (the object's records through ``apply_coff_relocations``)
+        gives the linked call: the slot holds ``R_386_PC32``'s S + A - P (D-engines10-1205)."""
+        from rebrew.compare.coff_reloc import apply_coff_relocations
+        from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+        _, obj = self._assemble(tmp_path)
+        text, _, relocs = parse_obj_symbol_and_relocs(obj, "caller")
+        assert text is not None
+        patched = apply_coff_relocations(
+            bytes(text), relocs, {"ext": self._EXT}.get, section_va=self._VA
+        )
+        assert patched == b"\xe8" + struct.pack("<i", self._EXT - (self._VA + 5)) + b"\xc3"
+
+    @pytest.mark.parametrize("callee", ["right", "wrong"])
+    @pytest.mark.parametrize("check_known_bindings", [False, True])
+    def test_a_call_binds_its_callee(
+        self, tmp_path: Path, callee: str, check_known_bindings: bool
+    ) -> None:
+        from rebrew.compiler.compile import compile_and_compare
+
+        source, obj = self._assemble(tmp_path)
         dest = self._EXT if callee == "right" else self._OTHER
         target = b"\xe8" + struct.pack("<i", dest - (self._VA + 5)) + b"\xc3"
         config = SimpleNamespace(
