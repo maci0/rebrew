@@ -91,6 +91,21 @@ def test_load_tomllib_strips_utf8_bom(tmp_path: Path) -> None:
     assert load_tomllib(path) == {"name": "ok"}
 
 
+def test_read_toml_text_preserves_crlf(tmp_path: Path) -> None:
+    """A CRLF store must round-trip, not collapse to LF on the next edit.
+
+    Round-trip writers re-emit parsed text; a universal-newline read turned
+    every CRLF line ending into LF, so one edit silently restyled the file.
+    """
+    from rebrew.utils import load_toml_for_write
+
+    path = tmp_path / "x.toml"
+    path.write_bytes(b'name = "ok"\r\n')
+    text = read_toml_text(path)
+    assert text == 'name = "ok"\r\n'
+    assert load_toml_for_write(path, "test store").as_string() == text
+
+
 def test_load_tomllib_caches_unchanged_and_isolates_mutation(tmp_path: Path) -> None:
     """Repeat reads skip the parse; a caller mutating its copy cannot poison the memo."""
     path = tmp_path / "x.toml"
@@ -1016,6 +1031,12 @@ class TestSourceEncoding:
         f = tmp_path / "cache.json"
         f.write_bytes(b'\xef\xbb\xbf{"cached": "caf\xc3\xa9"}\n')
         assert read_json_text(f) == '{"cached": "café"}\n'
+
+    def test_read_json_text_preserves_crlf(self, tmp_path: Path) -> None:
+        """CRLF must survive, as in read_toml_text (compare-vs-canonical)."""
+        f = tmp_path / "cache.json"
+        f.write_bytes(b'{"cached": 1}\r\n')
+        assert read_json_text(f) == '{"cached": 1}\r\n'
 
     def test_bom_leading_marker_parses_and_survives_write_back(self, tmp_path: Path) -> None:
         """A Notepad-saved BOM must not hide the first ``// FUNCTION:`` line."""

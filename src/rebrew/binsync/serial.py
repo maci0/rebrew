@@ -222,7 +222,10 @@ def write_state_text(path: Path, text: str) -> None:
     from rebrew.utils import atomic_write_text
 
     try:
-        if not path.is_symlink() and path.read_text(encoding="utf-8-sig") == text:
+        # newline="": a CRLF state file must read as drift from the LF
+        # canonical text, so the export rewrites it rather than preserving
+        # a drifted copy as identical (and its mtime).
+        if not path.is_symlink() and path.read_text(encoding="utf-8-sig", newline="") == text:
             if not path.stat().st_mode & stat.S_IWUSR:
                 os.chmod(path, STATE_FILE_MODE)
             return

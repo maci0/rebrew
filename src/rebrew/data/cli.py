@@ -136,7 +136,9 @@ def _generate_bss_fix(
     # user-created bss_padding.c (different header) is left alone.
     existing_decls: dict[int, int] = {}
     if out_file.exists():
-        text = out_file.read_text(encoding="utf-8")
+        # newline="": the byte-identical compare below must see a CRLF file
+        # as drift from the LF canonical text, not collapse to it.
+        text = out_file.read_text(encoding="utf-8", newline="")
         if not text.startswith(_BSS_PADDING_HEADER):
             # A hand-written bss_padding.c: rewriting it would delete arrays
             # the maintainer wrote, and the metadata rewritten with it would

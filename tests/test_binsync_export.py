@@ -574,6 +574,15 @@ class TestBinsyncGhidraComment:
         assert artifact.read_text(encoding="utf-8") == "same"
         assert artifact.stat().st_mode & 0o777 == 0o644
 
+    def test_state_write_rewrites_crlf_copy(self, tmp_path: Path) -> None:
+        """A CRLF copy of the canonical text is drift, not identical."""
+        from rebrew.binsync.serial import write_state_text
+
+        artifact = tmp_path / "metadata.toml"
+        artifact.write_bytes(b"same\r\n")
+        write_state_text(artifact, "same\n")
+        assert artifact.read_bytes() == b"same\n"
+
     def test_export_leaves_state_files_writable(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

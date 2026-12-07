@@ -1539,8 +1539,14 @@ def read_toml_text(path: Path) -> str:
     plain ``utf-8`` leaves U+FEFF as the first character, and both
     ``tomllib`` and ``tomlkit`` then reject the file.  ``utf-8-sig`` strips
     the BOM so a BOM-prefixed ``rebrew-project.toml`` still loads.
+
+    ``newline=""`` keeps a CRLF file's CRs: round-trip writers re-emit the
+    text they parsed, and a universal-newline read rewrote a CRLF store as
+    LF on the next edit (callers that compare against a freshly rendered
+    LF canonical text rely on the same distinction; see
+    :meth:`rebrew.metadata.files.TomlCollection.text`).
     """
-    return path.read_text(encoding="utf-8-sig")
+    return path.read_text(encoding="utf-8-sig", newline="")
 
 
 #: Every surrogate code point, for the :func:`toml_safe` membership test.
@@ -1669,8 +1675,12 @@ def read_json_text(path: Path) -> str:
     hand-kept residue baseline.  A Windows editor that adds ``EF BB BF`` to
     one of them turns a readable file into a parse error, which several
     callers report as "corrupt" and drop.
+
+    ``newline=""`` keeps a CRLF file's CRs, as in :func:`read_toml_text`:
+    a caller that compares the text against its canonical rendering must
+    see CRLF drift, not a universal-newline-collapsed match.
     """
-    return path.read_text(encoding="utf-8-sig")
+    return path.read_text(encoding="utf-8-sig", newline="")
 
 
 def _fsync_path(path: Path) -> None:

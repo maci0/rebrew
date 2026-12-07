@@ -96,7 +96,9 @@ def headers_cmd(
             ):
                 raise ValueError(f"select a regular project-local header: {path}")
             relative = unicodedata.normalize("NFC", path.relative_to(cfg.root).as_posix())
-            before = path.read_text(encoding="utf-8") if path.is_file() else None
+            # newline="": a CRLF header must read as drift from the LF
+            # canonical output below (and rewrite to it), not compare equal.
+            before = path.read_text(encoding="utf-8", newline="") if path.is_file() else None
             title = f"/* Library inventory for {path.name}."
             if before is not None:
                 header, end, body = before.partition("*/")
@@ -130,7 +132,7 @@ def headers_cmd(
             outputs[path] = (before, output, len(entries))
         if not dry_run:
             for path, (before, _, _) in outputs.items():
-                current = path.read_text(encoding="utf-8") if path.is_file() else None
+                current = path.read_text(encoding="utf-8", newline="") if path.is_file() else None
                 if current != before:
                     raise ValueError(f"library inventory header changed while preparing: {path}")
             for path, (before, output, _) in outputs.items():
