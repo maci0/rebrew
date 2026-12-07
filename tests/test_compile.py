@@ -1812,6 +1812,35 @@ class TestCompileBatchObjs:
         assert out == {}
         assert "boom" in err
 
+    def test_declared_obj_ext_wins_over_arg_style_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A posix-style spec that emits .obj (mingw) collects .obj files.
+
+        Ext comes from declared obj_ext, not arg-style default, else a
+        mingw batch drops every object it made.
+        """
+        from types import SimpleNamespace
+
+        from rebrew.compiler.compile import compile_batch_objs
+
+        spec = SimpleNamespace(
+            name="mingw-16.2.0",
+            image="rebrew/mingw:16.2.0-win32",
+            effective_arg_style="posix",
+            obj_ext=".obj",
+        )
+
+        def _fake_run_ext(spec, args, *, workdir, timeout, mounts=None, image_id=None):
+            (workdir / "f.obj").write_bytes(b"\x00")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr("rebrew.compiler.compile.run_toolchain", _fake_run_ext)
+        (tmp_path / "f.c").write_text("int f(void){return 1;}\n", encoding="utf-8")
+        out, err = compile_batch_objs(spec, ["f.c"], ["-O2"], tmp_path, [], 60)
+        assert err == ""
+        assert out == {"f.c": str(tmp_path / "f.obj")}
+
     def test_duplicate_stems_left_out(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

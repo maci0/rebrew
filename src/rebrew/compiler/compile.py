@@ -2725,7 +2725,10 @@ def compile_batch_objs(
     measured_image = image_content_id(getattr(tr, "image_id", ""))
     if image_receipts is not None and measured_image:
         image_receipts.append(measured_image)
-    ext = ".o" if style == "posix" else ".obj"
+    # The emitted extension is the spec's declared ``obj_ext``, not the
+    # arg-style default: mingw (posix style) emits ``.obj`` and sdcc emits
+    # ``.rel``.  Specs without the field (test doubles) keep the default.
+    ext = getattr(spec, "obj_ext", "") or (".o" if style == "posix" else ".obj")
     out: dict[str, str] = {}
     for src in src_names:
         # CL/GCC drop the object in the process CWD (the workdir root),
@@ -3224,7 +3227,9 @@ def precompile_batch(
                 return group_out
             # Faulty TUs may emit no object. Discard copies of old outputs
             # from this private staging tree before collecting partial results.
-            ext = ".o" if spec.effective_arg_style == "posix" else ".obj"
+            ext = getattr(spec, "obj_ext", "") or (
+                ".o" if spec.effective_arg_style == "posix" else ".obj"
+            )
             output_names = {fold_ident(Path(name).stem + ext) for name in staged}
             for path in workdir.iterdir():
                 if fold_ident(path.name) in output_names and path.is_file():
