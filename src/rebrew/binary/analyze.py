@@ -440,14 +440,15 @@ def _is_exec_section(sec: Any) -> bool:
 def _collect_vtordisp(info: Any) -> list[dict[str, Any]]:
     """vtordisp (MI thunk) detection in the code sections (reccmp-adapted)."""
     from rebrew.c_syntax.vtordisp import find_vtordisps
-    from rebrew.formats.binary_loader import va_to_file_offset
 
     found: list[Any] = []
+    data = info.data
     for sec in info.sections.values():
         if not _is_exec_section(sec):
             continue
-        start = va_to_file_offset(info, sec.va)
-        code = info.data[start : start + sec.raw_size]
+        # sec.va is inside its own section, so the file offset is the section's
+        # own file_offset — no containment scan needed.
+        code = data[sec.file_offset : sec.file_offset + sec.raw_size]
         found.extend(find_vtordisps(code, sec.va))
     return [
         {
@@ -468,9 +469,10 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
 
     code_regions: list[tuple[int, bytes]] = []
     const_regions: list[tuple[int, int]] = []
+    data = info.data
     for sec in info.sections.values():
-        start = va_to_file_offset(info, sec.va)
-        raw = info.data[start : start + sec.raw_size]
+        # sec.va is inside its own section: the file offset is sec.file_offset.
+        raw = data[sec.file_offset : sec.file_offset + sec.raw_size]
         if _is_exec_section(sec):
             code_regions.append((sec.va, raw))
         elif sec.name in (".rdata", ".rodata", "rdata", ".sdata"):

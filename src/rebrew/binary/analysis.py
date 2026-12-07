@@ -38,10 +38,9 @@ lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import (
     capstone_config_for,
     iat_slot_vas,
-    section_extent,
     va_to_file_offset,
 )
-lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo, section_at_va
 
 
 class CapstoneUnavailable(RebrewError, RuntimeError):
@@ -403,12 +402,11 @@ def extract_bytes(info: BinaryInfo, va: int, size: int) -> bytes:
     if offset < 0 or offset >= len(data):
         return b""
     avail = len(data) - offset
-    for section in info.sections.values():
-        # Same containment rule as va_to_file_offset: a section with virtual
-        # size 0 maps its raw size, and must still clamp to it.
-        if section.va <= va < section.va + section_extent(section):
-            avail = max(0, section.raw_size - (va - section.va))
-            break
+    # Same containment rule as va_to_file_offset: a section with virtual
+    # size 0 maps its raw size, and must still clamp to it.
+    section = section_at_va(info, va)
+    if section is not None:
+        avail = max(0, section.raw_size - (va - section.va))
     return data[offset : offset + min(size, avail)]
 
 
@@ -481,7 +479,43 @@ def is_inside(info: BinaryInfo, va: int) -> bool:
     """Whether *va* falls inside any mapped section of the binary."""
     if va < 0:
         return False
-    return any(section.va <= va < section.va + section.size for section in info.sections.values())
+    # Virtual size only (no raw fallback): a size-0 section maps nothing here,
+    # unlike section_at_va's extent rule; binary-search the sorted starts,
+    # walking back over overlaps like the section index does.
+    starts, _ends, rows = _section_index_rows(info)
+    at = bisect_right(starts, va) - 1
+    while at >= 0:
+        section = rows[at]
+        if section is None or info.sections.get(section.name) is not section:
+            starts, _ends, rows = _section_index_rows(info)
+            at = bisect_right(starts, va) - 1
+            continue
+        if va < section.va + section.size:
+            return True
+        at -= 1
+    return False
+
+
+def _section_index_rows(
+    info: BinaryInfo,
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]]:
+    """Sorted ``(starts, ends, sections)`` for *info*, via ``section_at_va``'s index.
+
+    Builds the same sorted index ``section_at_va`` caches, so ``is_inside``
+    shares it instead of scanning every section per call.
+    """
+    section_at_va(info, info.text_va or 0)
+    index: tuple[tuple[int, ...], tuple[int, ...], tuple[SectionInfo, ...]] | None = getattr(
+        info, "_section_index", None
+    )
+    if index is not None:
+        return index
+    ordered = tuple(sorted(info.sections.values(), key=lambda s: s.va))
+    return (
+        tuple(s.va for s in ordered),
+        tuple(s.va + (s.size or s.raw_size) for s in ordered),
+        ordered,
+    )
 
 
 # ---------------------------------------------------------------------------

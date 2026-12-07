@@ -37,7 +37,13 @@ lazy from contextvars import Token
 lazy from dataclasses import asdict
 
 from rebrew.errors import RebrewError
-from rebrew.formats.binary_model import MAX_BINARY_SIZE, BinaryInfo, DataDirectory, SectionInfo
+from rebrew.formats.binary_model import (
+    MAX_BINARY_SIZE,
+    BinaryInfo,
+    DataDirectory,
+    SectionInfo,
+    section_at_va,
+)
 from rebrew.utils import detect_source_encoding
 lazy from rebrew.utils import atomic_write_bytes, xdg_cache_home
 
@@ -965,26 +971,26 @@ def extract_bytes_at_va(
         return b"" if size == 0 else None
     if size > MAX_BINARY_SIZE:
         raise ValueError(f"Requested size too large: {size}")
-    for section in info.sections.values():
-        if section.va <= va < section.va + section_extent(section):
-            offset = va - section.va
-            file_pos = section.file_offset + offset
-            # Clamp to raw_size for file-backed bytes (BSS tail has no bytes)
-            avail = section.raw_size - offset
-            if avail <= 0:
-                return b""
-            max_read = min(size, avail)
-            if file_pos < 0 or file_pos + max_read > len(info.data):
-                return None
-            data = info.data[file_pos : file_pos + max_read]
-            # A request that runs past the raw bytes but inside the mapped
-            # extent (BSS tail) returns what is on disk — same rule as
-            # va_to_file_offset's containment.
-            if trim_padding:
-                # Same tail strip as sections.trim_trailing_padding. The byte
-                # loop was 16 ms for 8000 tails.
-                return data.rstrip(bytes(padding_bytes))
-            return data
+    section = section_at_va(info, va)
+    if section is not None:
+        offset = va - section.va
+        file_pos = section.file_offset + offset
+        # Clamp to raw_size for file-backed bytes (BSS tail has no bytes)
+        avail = section.raw_size - offset
+        if avail <= 0:
+            return b""
+        max_read = min(size, avail)
+        if file_pos < 0 or file_pos + max_read > len(info.data):
+            return None
+        data = info.data[file_pos : file_pos + max_read]
+        # A request that runs past the raw bytes but inside the mapped
+        # extent (BSS tail) returns what is on disk — same rule as
+        # va_to_file_offset's containment.
+        if trim_padding:
+            # Same tail strip as sections.trim_trailing_padding. The byte
+            # loop was 16 ms for 8000 tails.
+            return data.rstrip(bytes(padding_bytes))
+        return data
     return None
 
 
@@ -995,9 +1001,9 @@ def va_to_file_offset(info: BinaryInfo, va: int) -> int:
     the same rule as :func:`extract_bytes_at_va`.  Falls back to the .text
     section shortcut if no section contains the VA.
     """
-    for section in info.sections.values():
-        if section.va <= va < section.va + section_extent(section):
-            return section.file_offset + (va - section.va)
+    section = section_at_va(info, va)
+    if section is not None:
+        return section.file_offset + (va - section.va)
     # Fallback: use .text section constants
     return va - info.text_va + info.text_raw_offset
 
