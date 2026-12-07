@@ -1235,8 +1235,11 @@ def md5_file(path: Path) -> str:
 # Latin-1 preserves every byte, including bytes undefined in CP1252.
 _SOURCE_ENCODINGS = ("utf-8", "shift_jis", "cp1252")
 
-#: Unicode half-width katakana, from Shift-JIS single bytes 0xA1–0xDF.
-_SHIFT_JIS_HALFWIDTH_KATAKANA = range(0xFF61, 0xFFA0)
+#: Japanese ranges a Shift-JIS decode can yield, including half-width
+#: katakana (U+FF61–U+FF9F, from single bytes 0xA1–0xDF), checked in C by
+#: the regex engine instead of a per-character Python scan: this ran over
+#: every non-UTF-8 file read, so a copy with no Japanese paid a full scan.
+_SHIFT_JIS_MARK_RE = re.compile(r"[぀-ヿ一-鿿豈-﫿＀-￯。、〜「」]")
 
 
 def _looks_shift_jis(text: str) -> bool:
@@ -1246,15 +1249,7 @@ def _looks_shift_jis(text: str) -> bool:
     favors Shift-JIS when the decoded text contains Japanese script,
     punctuation, or width forms.
     """
-    return any(
-        "぀" <= ch <= "ヿ"  # hiragana, katakana, CJK punctuation
-        or "一" <= ch <= "鿿"  # CJK unified ideographs
-        or "豈" <= ch <= "﫿"  # CJK compatibility ideographs
-        or "＀" <= ch <= "￯"  # half-width and full-width forms
-        or ch in "。、〜「」"  # kana punctuation
-        or ord(ch) in _SHIFT_JIS_HALFWIDTH_KATAKANA
-        for ch in text
-    )
+    return _SHIFT_JIS_MARK_RE.search(text) is not None
 
 
 def detect_source_encoding(data: bytes) -> str:
