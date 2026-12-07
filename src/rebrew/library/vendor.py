@@ -15,7 +15,13 @@ import typer
 
 from rebrew.cli import EXIT_MISMATCH, RootOption, console, error_exit, json_print, require_root
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, read_toml_text, run_process_group, sha256_file
+lazy from rebrew.utils import (
+    argv_operand,
+    atomic_write_bytes,
+    read_toml_text,
+    run_process_group,
+    sha256_file,
+)
 
 #: Bounded wait for the ``patch`` subprocess: without it a hung ``patch`` (e.g.
 #: waiting on stdin despite ``--batch``, or a wedged filesystem) hangs the
@@ -177,7 +183,7 @@ def stage(manifest: Manifest, stage_root: Path) -> Path:
                     "-d",
                     str(target),
                     "-i",
-                    str(patch),
+                    argv_operand(patch),
                 ],
                 capture_output=True,
                 text=True,

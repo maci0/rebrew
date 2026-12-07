@@ -2598,6 +2598,7 @@ def run_smoke_container(
                 "-w",
                 "/work",
                 *(["-e", f"REBREW_RUNNER={runner}"] if runner else []),
+                "--",
                 image,
                 *flags,
             ],

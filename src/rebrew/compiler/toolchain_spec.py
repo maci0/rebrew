@@ -126,6 +126,11 @@ class ToolchainSpec:
         # profile in init's arch derivation.
         if self.bits is not None and self.bits not in (8, 16, 32, 64):
             raise ValueError(f"bits must be 8, 16, 32, or 64, got {self.bits!r}")
+        # A dash-leading image tag or id would be read as a ``docker run``
+        # flag by every container caller that places it positionally (the
+        # ``--`` terminators there are defence in depth, not the contract).
+        if self.image is not None and self.image.startswith("-"):
+            raise ValueError(f"toolchain image must not start with '-': {self.image!r}")
 
     flags_style: FlagsStyle = "msvc"  # flag syntax: /I,/Fo,/c vs -I,-o,-c
     arg_style: ArgStyle | None = None  # input/output argument dialect; None =

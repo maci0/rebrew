@@ -72,6 +72,7 @@ class ImageHeaders:
                     name,
                     "--entrypoint",
                     "tar",
+                    "--",
                     image_id,
                     "-C",
                     include,

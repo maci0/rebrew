@@ -795,6 +795,7 @@ def _makefile_objects_stale(
                 "-q",
                 "-f",
                 str(build_make.resolve()),
+                "--",
                 *dict.fromkeys(obj for obj, _ in compile_lines),
             ],
             cwd=build_dir,

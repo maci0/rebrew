@@ -1630,9 +1630,9 @@ class TestLinkedLinkCmd:
             "--entrypoint",
             "sh",
         ]
-        assert cmd[name_at + 14] == "rebrew/msvc:6.0-win32"
+        assert cmd[name_at + 14 : name_at + 16] == ["--", "rebrew/msvc:6.0-win32"]
         # LINK flags: DLL / NOENTRY at the target base, /OPT:NOREF + /OPT:NOICF.
-        args = cmd[name_at + 18 :]
+        args = cmd[name_at + 19 :]
         assert "/DLL" in args and "/NOENTRY" in args
         assert "/BASE:0x10000000" in args
         assert "/ALIGN:4096" in args and "/FILEALIGN:4096" in args

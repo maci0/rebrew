@@ -58,7 +58,7 @@ from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.pe_symbols import KIND_FUNC, pe_symbols
 lazy from rebrew.symbol_addrs import SymbolRow, function_symbol_rows, merge_pe_symbols
-lazy from rebrew.utils import run_process_group, untrusted_ident
+lazy from rebrew.utils import argv_operand, run_process_group, untrusted_ident
 
 app = typer.Typer(
     help="Write a synthetic PDB for the target binary from rebrew's symbols.",
@@ -697,7 +697,7 @@ def read_back_identity(pdb: Path) -> tuple[str, int, int]:
     tool = _pdbutil()
     try:
         result = run_process_group(
-            [tool, "dump", "-summary", str(pdb)],
+            [tool, "dump", "-summary", argv_operand(pdb)],
             capture_output=True,
             text=True,
             encoding="utf-8",

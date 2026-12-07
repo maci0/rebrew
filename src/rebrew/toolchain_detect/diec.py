@@ -9,7 +9,7 @@ lazy import os
 lazy import shutil
 lazy import subprocess
 
-from rebrew.utils import SOURCE_CHECKOUT, run_process_group, truncate_text
+from rebrew.utils import SOURCE_CHECKOUT, argv_operand, run_process_group, truncate_text
 
 from .tables import MSVC_VERSION_HINTS, ToolchainInfo, resolve_pkg_hook
 
@@ -74,7 +74,7 @@ def run_diec(path: Path, diec: Path | None = None) -> list[dict[str, object]] | 
         # The resolved path: Detect It Easy 4.0 prints nothing, exit 0, for a path through a
         # symlinked directory.
         r = runner(
-            [str(diec), "-j", "--heuristicscan", str(path.resolve())],
+            [str(diec), "-j", "--heuristicscan", argv_operand(path.resolve())],
             capture_output=True,
             text=True,
             encoding="utf-8",

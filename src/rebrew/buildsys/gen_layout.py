@@ -241,6 +241,7 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
                 name,
                 "--entrypoint",
                 "sh",
+                "--",
                 spec.image,
                 "-c",
                 _IMAGE_LIB_GREP_SCRIPT,

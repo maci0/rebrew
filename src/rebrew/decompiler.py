@@ -45,6 +45,7 @@ lazy import rebrew.ghidra as ghidra
 lazy from rebrew.config import KUNA_SPECS_ENV, expand_env_path, warn_env_dir
 lazy from rebrew.registry import RegistryError
 lazy from rebrew.utils import (
+    argv_operand,
     binary_fingerprint,
     console,
     run_process_group,
@@ -244,7 +245,7 @@ def _re_init_project(binary: Path, tool: str, root: Path) -> str | None:
                 "-q",
                 "-c",
                 f"aaa; Ps {_re_project_path(proj_dir, tool)}; q",
-                str(binary),
+                argv_operand(binary),
             ],
             capture_output=True,
             text=True,
@@ -520,7 +521,7 @@ def _run_re(binary: Path, va: int, cmd: str, root: Path) -> str | None:
                 _re_project_path(proj_dir, tool),
                 "-c",
                 f"s 0x{va:08x}; af; {cmd}",
-                str(binary),
+                argv_operand(binary),
             ],
             capture_output=True,
             text=True,
@@ -676,7 +677,7 @@ def fetch_kuna(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
 
     if is_ne(binary):
         return _fetch_kuna_ne(kuna, binary, va, root, env)
-    return _run_kuna([kuna, "decompile", str(binary), f"0x{va:x}", "--addr"], va, root, env)
+    return _run_kuna([kuna, "decompile", argv_operand(binary), f"0x{va:x}", "--addr"], va, root, env)
 
 
 def _fetch_kuna_ne(
@@ -701,7 +702,7 @@ def _fetch_kuna_ne(
         image = Path(scratch) / f"segment{segment}.bin"
         image.write_bytes(sliced.image)
         code = _run_kuna(
-            [kuna, "decompile", str(image), f"0x{offset:x}", "--addr", *_KUNA_NE_ARGS],
+            [kuna, "decompile", argv_operand(image), f"0x{offset:x}", "--addr", *_KUNA_NE_ARGS],
             va,
             root,
             env,

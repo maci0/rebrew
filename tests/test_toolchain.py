@@ -459,6 +459,10 @@ class TestBindMount:
 
 
 class TestRunToolchain:
+    def test_dash_leading_image_tag_is_refused(self) -> None:
+        with pytest.raises(ValueError, match="must not start with"):
+            ToolchainSpec(name="t", image="--privileged", binary="cl")
+
     @pytest.mark.parametrize("runner", ["wine", "wibo", "zine"])
     def test_pe_runner_reaches_only_pe_images(self, tmp_path: Path, monkeypatch, runner) -> None:
         monkeypatch.setenv("REBREW_RUNNER", runner)
@@ -620,9 +624,13 @@ class TestRunToolchain:
             "-w",
             "/work",
         ]
-        assert calls[0][name_at + 6 : name_at + 8] == ["--entrypoint", "/usr/local/bin/cl"]
-        assert calls[0][name_at + 8] == "rebrew/t:latest"
-        assert calls[0][name_at + 9 :] == ["/c", "f.c"]
+        assert calls[0][name_at + 6 : name_at + 9] == [
+            "--entrypoint",
+            "/usr/local/bin/cl",
+            "--",
+        ]
+        assert calls[0][name_at + 9] == "rebrew/t:latest"
+        assert calls[0][name_at + 10 :] == ["/c", "f.c"]
 
     def test_docker_extra_mounts_are_read_only(self, tmp_path: Path, monkeypatch) -> None:
         """Include trees (the project root included) are mounted read-only so
@@ -679,7 +687,7 @@ class TestRunToolchain:
         calls = _monkey_docker(monkeypatch)
         run_toolchain(spec, ["hello.dpr"], workdir=tmp_path)
         image_at = calls[0].index(spec.image)
-        assert calls[0][image_at - 2 : image_at] == ["--entrypoint", "/usr/local/bin/dcc"]
+        assert calls[0][image_at - 3 : image_at] == ["--entrypoint", "/usr/local/bin/dcc", "--"]
         assert calls[0][image_at + 1 :] == ["hello.dpr"]
 
     @pytest.mark.parametrize("oci_runtime", ["", "runc", "crun", "youki"])

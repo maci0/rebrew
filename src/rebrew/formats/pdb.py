@@ -17,7 +17,7 @@ lazy from itertools import chain, pairwise
 lazy from pathlib import Path
 lazy from typing import Any
 
-lazy from rebrew.utils import run_process_group, truncate_text
+lazy from rebrew.utils import argv_operand, run_process_group, truncate_text
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def _run_pdbutil(
     run_fn = run_process_group if runner is None else runner
     try:
         r = run_fn(
-            ["llvm-pdbutil", *args, str(pdb)],
+            ["llvm-pdbutil", *args, argv_operand(pdb)],
             capture_output=True,
             text=True,
             encoding="utf-8",

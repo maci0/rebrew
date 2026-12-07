@@ -23,7 +23,8 @@ groups its commonly used helpers by purpose.
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
 - **Subprocesses**: ``run_process_group`` (process-tree teardown, timeout,
-  captured pipes), ``git_text`` (checked ``git -C`` stdout, the one
+  captured pipes), ``argv_operand`` (a path operand that a tool's option
+  parser cannot read as a flag), ``git_text`` (checked ``git -C`` stdout, the one
   ``_git`` the source-check commands share), ``interruptible_pool``
   (leaving the pool does not wait on the queue), ``watch_files``
 - **Host environment**: ``xdg_cache_home``, ``container_runtime`` / ``DEFAULT_CONTAINER_RUNTIME`` /
@@ -2616,6 +2617,21 @@ def safe_shlex_split(command: str) -> list[str]:
         return _shlex_split_keeping_backslashes(command)
     except ValueError:
         return command.split()
+
+
+def argv_operand(path: Path | str) -> str:
+    """*path* spelled so a tool's option parser reads it as a file operand.
+
+    A relative path whose first character is ``-`` (``-oEvil``, ``--help``)
+    is parsed as a flag by option-parsing tools (rizin, diec, objconv,
+    llvm-pdbutil, 7z) when it lands in a positional slot, turning a crafted
+    file name into extra options.  Prefixing ``./`` names the same file and
+    can never parse as an option; absolute paths and ordinary relative
+    paths pass through unchanged.  Tools that accept ``--`` should still
+    get it at the call site; this covers the ones that do not.
+    """
+    text = str(path)
+    return f"./{text}" if text.startswith("-") else text
 
 
 def kill_process_group(proc: subprocess.Popen[Any]) -> None:

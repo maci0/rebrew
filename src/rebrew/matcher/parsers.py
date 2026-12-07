@@ -355,7 +355,7 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
     # Prefer the vendored (pinned) objconv over a PATH binary — the vendored
     # copy is the byte-reproducible one and carries the 16-bit OMF fix; a
     # system objconv may be an arbitrary version (vendored only in a checkout).
-    from rebrew.utils import find_install_tool, run_process_group
+    from rebrew.utils import argv_operand, find_install_tool, run_process_group
 
     path_objconv = shutil.which("objconv")
     objconv: Path | None = find_install_tool("tools/objconv/objconv") or (
@@ -369,7 +369,7 @@ def _omf_to_coff(obj_path: str | Path, out_path: str | Path) -> None:
     # would leave objconv's children running after the 60s bound.
     try:
         r = run_process_group(
-            [str(objconv), "-fcoff", str(obj_path), "-o", str(out_path)],
+            [str(objconv), "-fcoff", argv_operand(obj_path), "-o", argv_operand(out_path)],
             capture_output=True,
             text=True,
             encoding="utf-8",

@@ -660,6 +660,21 @@ class TestAsciiSlug:
         assert ascii_slug("🎮") == ""
 
 
+class TestArgvOperand:
+    def test_dash_leading_relative_path_is_neutralised(self) -> None:
+        from rebrew.utils import argv_operand
+
+        assert argv_operand("-oEvil") == "./-oEvil"
+        assert argv_operand(Path("--help")) == "./--help"
+
+    def test_ordinary_paths_pass_through(self) -> None:
+        from rebrew.utils import argv_operand
+
+        assert argv_operand("game.exe") == "game.exe"
+        assert argv_operand("/tmp/-oEvil") == "/tmp/-oEvil"
+        assert argv_operand("../-oEvil") == "../-oEvil"
+
+
 class TestSafeShlexSplit:
     def test_normal(self) -> None:
         from rebrew.utils import safe_shlex_split

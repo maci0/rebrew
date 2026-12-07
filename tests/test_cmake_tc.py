@@ -239,7 +239,7 @@ def test_docker_run_builds_command(
     image = spec.image if backend == "docker" else image_id
     for cmd in calls:
         assert "--network=none" in cmd and "--pull=never" in cmd
-        assert cmd[cmd.index("--entrypoint") + 2] == image
+        assert cmd[cmd.index("--entrypoint") + 2 : cmd.index("--entrypoint") + 4] == ["--", image]
     if backend != "docker":
         assert init_cmd[0] == run_cmd[0] == "nerdctl"
     assert init_cmd[init_cmd.index("--entrypoint") + 1] == "/usr/bin/wine"
@@ -252,7 +252,7 @@ def test_docker_run_builds_command(
     # Second invocation runs CL.EXE from the image's tool tree with the
     # INCLUDE/LIB env pointing at that same tree.
     assert run_cmd[run_cmd.index("--entrypoint") + 1] == "/usr/bin/wine"
-    tool = run_cmd[run_cmd.index("--entrypoint") + 3]
+    tool = run_cmd[run_cmd.index("--entrypoint") + 4]
     assert tool == "/opt/msvc6.0/VC98/Bin/CL.EXE"
     env_args = [run_cmd[i + 1] for i in range(len(run_cmd) - 1) if run_cmd[i] == "-e"]
     env_pairs = dict(arg.split("=", 1) for arg in env_args)
@@ -294,12 +294,13 @@ def test_source_date_epoch_freezes_tool_after_real_wineboot(
     init, tool = calls
     assert not any(a.startswith("SOURCE_DATE_EPOCH=") for a in init)
     entry = tool.index("--entrypoint")
-    assert tool[entry + 1 : entry + 4] == [
+    assert tool[entry + 1 : entry + 5] == [
         "/usr/local/bin/rebrew-clock",
+        "--",
         spec.image,
         "/usr/bin/wine",
     ]
-    assert tool[entry + 4 :] == [f"{spec.tool_root}/{mode.upper()}.EXE", "/nologo"]
+    assert tool[entry + 5 :] == [f"{spec.tool_root}/{mode.upper()}.EXE", "/nologo"]
     assert "SOURCE_DATE_EPOCH=1071482016" in tool[:entry]
 
 

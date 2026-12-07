@@ -60,7 +60,13 @@ lazy from rebrew.binary.analysis import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
-lazy from rebrew.utils import atomic_write_text, file_lock, read_json_text, run_process_group
+lazy from rebrew.utils import (
+    argv_operand,
+    atomic_write_text,
+    file_lock,
+    read_json_text,
+    run_process_group,
+)
 
 #: ``push bp/ebp; mov bp/ebp, sp/esp`` prologue bytes scanned for in the
 #: linear sweep (16-bit and 32-bit forms share the same opcode pair).
@@ -136,7 +142,7 @@ def _rizin_functions(binary: Path, cmds: list[str]) -> list[tuple[int, int, str]
     try:
         # Group kill: rizin's analysis helpers must not outlive the timeout.
         r = run_process_group(
-            ["rizin", "-q", "-c", "; ".join(cmds) + "; afl", str(binary)],
+            ["rizin", "-q", "-c", "; ".join(cmds) + "; afl", argv_operand(binary)],
             capture_output=True,
             text=True,
             encoding="utf-8",

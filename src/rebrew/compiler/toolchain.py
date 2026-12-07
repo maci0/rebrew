@@ -1946,7 +1946,7 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
     if spec.image_entrypoint is not None:
         cmd += ["--entrypoint", spec.image_entrypoint]
-    cmd.append(target)
+    cmd += ["--", target]
     cmd.extend(run.args)
     result = run_compiler_container(
         cmd, container_name, run.timeout, spec, capture_image=run.capture_image

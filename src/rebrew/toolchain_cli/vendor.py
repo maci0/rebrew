@@ -230,13 +230,13 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
     """
     import subprocess
 
-    from rebrew.utils import run_process_group
+    from rebrew.utils import argv_operand, run_process_group
 
     dest.mkdir(parents=True, exist_ok=True)
     dest_root = dest.resolve()
     try:
         listed = run_process_group(
-            ["7z", "l", "-slt", str(archive)],
+            ["7z", "l", "-slt", "--", argv_operand(archive)],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -257,7 +257,7 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
     validate_7z_listing(listed.stdout or "", dest_root, archive)
     try:
         done = run_process_group(
-            ["7z", "x", "-y", "-snl-", str(archive), f"-o{dest}"],
+            ["7z", "x", "-y", "-snl-", f"-o{dest}", "--", argv_operand(archive)],
             capture_output=True,
             text=True,
             encoding="utf-8",

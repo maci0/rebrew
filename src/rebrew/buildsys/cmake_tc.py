@@ -372,6 +372,7 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
                     bind_mount(prefix, prefix),
                     "--entrypoint",
                     _WINE,
+                    "--",
                     spec.image,
                     "wineboot",
                     "-u",
@@ -529,6 +530,7 @@ def _docker_run(
         str(Path.cwd()),
         "--entrypoint",
         entrypoint,
+        "--",
         spec.image,
         *command,
     ]

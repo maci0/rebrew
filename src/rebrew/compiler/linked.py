@@ -113,6 +113,7 @@ def build_linked_link_cmd(
         "/work",
         "--entrypoint",
         "sh",
+        "--",
         image,
         "-c",
         script,
