@@ -606,11 +606,19 @@ def bench_registry_build() -> dict[str, Any]:
             sink.append(build_function_registry(funcs, None))
 
         row = measure(run, repeat=5, reset=clear_structure_json_cache)
-        # Exact registry size, not a floor: a registry padded with
-        # placeholder entries (or built from one row) passes ``>=``.
+        # Exact content, not only size: a right-sized registry of
+        # placeholder entries passes ``len == 2000`` while timing no
+        # registry build. Compare every entry's name and canonical size
+        # (derived from the fixture rows) on every run, after timing.
         assert sink and all(len(reg) == 2000 for reg in sink), (
             "registry holds wrong number of entries, want 2000"
         )
+        for reg in sink:
+            assert all(
+                reg[entry["va"]]["list_name"] == entry["name"]
+                and reg[entry["va"]]["canonical_size"] == entry["size"]
+                for entry in rows
+            ), "registry entries lost names or sizes on a timed run"
         return {"ops": 2000, **row}
 
 
@@ -665,11 +673,17 @@ def bench_status_aggregation() -> dict[str, Any]:
             sink.append(collect_status(cfg))
 
         row = measure(run, repeat=5, reset=_clear_parse_caches)
-        # Exact count, not a floor: a report padded to exceed 500 would
-        # pass ``>=`` while timing no aggregation.
-        assert sink and all(report.total_functions == 500 for report in sink), (
-            "status aggregation returned wrong total"
-        )
+        # Exact content, not only the total: a fabricated report with
+        # total 500 and no aggregation passes ``total == 500`` while
+        # timing nothing. Pin every field this fixture decides (500 STUB
+        # functions in 500 files, all covered) on every run, after timing.
+        assert sink and all(
+            report.total_functions == 500
+            and report.covered_functions == 500
+            and report.source_files == 500
+            and report.status_counts == {"STUB": 500}
+            for report in sink
+        ), "status aggregation returned wrong content on a timed run"
         return {"ops": 500, **row}
 
 
@@ -895,15 +909,21 @@ def bench_source_purposes() -> dict[str, Any]:
         purposes = [SourceFilePurpose(f"support{i}.c", "SERVER", "link support") for i in range(20)]
         replace_source_metadata(root, definitions, purposes, expected_hash=None)
 
-        sink: list[int] = []
+        sink: list[Any] = []
 
         def read() -> None:
             for _ in range(100):
                 clear_source_read_cache()
-                sink.append(len(load_source_files(root)))
+                sink.append(load_source_files(root))
 
         row = measure(read)
-        assert sink and all(count == 20 for count in sink), "source purposes returned wrong count"
+        # Exact content, not only the count: 20 placeholder purposes pass
+        # ``len == 20`` while timing no store read. Compare file, module
+        # and purpose of every entry on every read, after timing.
+        expected = [(f"support{i}.c", "SERVER", "link support") for i in range(20)]
+        assert sink and all(
+            [(p.file, p.module, p.purpose) for p in got] == expected for got in sink
+        ), "source purposes returned wrong rows on a timed run"
         return {"ops": 100, **row}
 
 
@@ -1021,14 +1041,23 @@ def main() -> int:
         # baseline that does not.
         for name, old in saved.items():
             median = old.get("cpu_seconds")
-            if not isinstance(median, int | float) or not math.isfinite(median) or median <= 0:
+            if (
+                not isinstance(median, int | float)
+                or isinstance(median, bool)
+                or not math.isfinite(median)
+                or median <= 0
+            ):
                 parser.error(f"{name}: baseline CPU median is not positive ({median!r})")
             samples = old.get("cpu_samples")
             if (
                 not isinstance(samples, list)
                 or not samples
                 or not all(
-                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in samples
+                    isinstance(s, int | float)
+                    and not isinstance(s, bool)
+                    and math.isfinite(s)
+                    and s > 0
+                    for s in samples
                 )
                 or median != statistics.median(samples)
             ):
@@ -1044,6 +1073,7 @@ def main() -> int:
             wall_median = old.get("wall_seconds")
             if (
                 not isinstance(wall_median, int | float)
+                or isinstance(wall_median, bool)
                 or not math.isfinite(wall_median)
                 or wall_median <= 0
             ):
@@ -1053,7 +1083,11 @@ def main() -> int:
                 not isinstance(wall_samples, list)
                 or not wall_samples
                 or not all(
-                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in wall_samples
+                    isinstance(s, int | float)
+                    and not isinstance(s, bool)
+                    and math.isfinite(s)
+                    and s > 0
+                    for s in wall_samples
                 )
                 or wall_median != statistics.median(wall_samples)
             ):
@@ -1093,12 +1127,17 @@ def main() -> int:
             samples = row.get(samples_key)
             if (
                 not isinstance(median, int | float)
+                or isinstance(median, bool)
                 or not math.isfinite(median)
                 or median <= 0
                 or not isinstance(samples, list)
                 or not samples
                 or not all(
-                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in samples
+                    isinstance(s, int | float)
+                    and not isinstance(s, bool)
+                    and math.isfinite(s)
+                    and s > 0
+                    for s in samples
                 )
                 or median != statistics.median(samples)
             ):
@@ -1112,7 +1151,11 @@ def main() -> int:
             if old["ops"] != row["ops"]:
                 parser.error(f"{name}: workload operation count changed")
             old_cpu = old.get("cpu_seconds")
-            if not old_cpu or not math.isfinite(old_cpu):
+            if (
+                not isinstance(old_cpu, int | float)
+                or isinstance(old_cpu, bool)
+                or not math.isfinite(old_cpu)
+            ):
                 parser.error(f"{name}: baseline CPU median is not positive ({old_cpu!r})")
             row["speedup"] = old_cpu / cpu
         results[name] = row

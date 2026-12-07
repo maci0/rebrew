@@ -358,6 +358,110 @@ class TestMeasurement:
         with pytest.raises(AssertionError, match="wrong rows"):
             bench.bench_metadata_load()
 
+    def test_source_purposes_rejects_placeholder_rows_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Right-count placeholders pass a bare ``len == 20`` pin while
+        # timing no store read. Exact rows must be required on every read.
+        import rebrew.metadata.source_provenance as provenance
+
+        orig = provenance.load_source_files
+        calls = {"n": 0}
+
+        def fake(root: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(root, *args, **kwargs)
+            if calls["n"] <= 100:  # warm-up pass: real work
+                return result
+            return [
+                provenance.SourceFilePurpose(f"support{i}.c", "SERVER", "placeholder")
+                for i in range(20)
+            ]
+
+        monkeypatch.setattr(provenance, "load_source_files", fake)
+        with pytest.raises(AssertionError, match="wrong rows"):
+            bench.bench_source_purposes()
+
+    def test_status_aggregation_rejects_fabricated_report_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A report keeping total 500 but dropping coverage/counts passes a
+        # total-only pin while timing no aggregation.
+        import copy
+
+        import rebrew.status as status_mod
+
+        orig = status_mod.collect_status
+        calls = {"n": 0}
+
+        def fake(cfg: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(cfg, *args, **kwargs)
+            if calls["n"] <= 1:  # warm-up run: real work
+                return result
+            forged = copy.copy(result)
+            forged.covered_functions = 0
+            forged.source_files = 0
+            forged.status_counts = {}
+            return forged
+
+        monkeypatch.setattr(status_mod, "collect_status", fake)
+        with pytest.raises(AssertionError, match="wrong content"):
+            bench.bench_status_aggregation()
+
+    def test_registry_build_rejects_wrong_entries_on_timed_runs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A right-sized registry with corrupted sizes passes a len-only
+        # pin while timing no registry build.
+        import rebrew.catalog.registry as registry_mod
+
+        orig = registry_mod.build_function_registry
+        calls = {"n": 0}
+
+        def fake(funcs: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(funcs, *args, **kwargs)
+            if calls["n"] <= 1:  # warm-up run: real work
+                return result
+            forged = {va: dict(entry) for va, entry in result.items()}
+            for va in list(forged)[:5]:
+                forged[va]["canonical_size"] = 999999
+            return forged
+
+        monkeypatch.setattr(registry_mod, "build_function_registry", fake)
+        with pytest.raises(AssertionError, match="lost names or sizes"):
+            bench.bench_registry_build()
+
+    def test_rejects_boolean_baseline_samples(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # ``bool`` is an ``int`` subclass: ``True`` would otherwise stand
+        # in for a 1-second median and sample in a baseline verdict.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        path = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(path)])
+        assert bench.main() == 0
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["benchmarks"]["unit"]["cpu_seconds"] = True
+        doc["benchmarks"]["unit"]["cpu_samples"] = [True]
+        doc["benchmarks"]["unit"]["wall_seconds"] = True
+        doc["benchmarks"]["unit"]["wall_samples"] = [True]
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(path)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
