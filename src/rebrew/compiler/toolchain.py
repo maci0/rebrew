@@ -1672,9 +1672,19 @@ class _ToolchainRun:
 
 def image_runner_override(spec: ToolchainSpec) -> str:
     """Return the override for an image that loads Windows PE tools."""
-    if spec.image and spec.runtime in PE_RUNNERS:
+    if spec.image and getattr(spec, "runtime", "") in PE_RUNNERS:
         return pe_runner_override()
     return ""
+
+
+def image_pe_runner(spec: ToolchainSpec) -> str:
+    """Effective PE loader for an image spec: override, else its runtime."""
+    return image_runner_override(spec) or spec.runtime
+
+
+def image_uses_wine(spec: ToolchainSpec) -> bool:
+    """Whether the selected image loader uses Wine."""
+    return image_pe_runner(spec) == "wine"
 
 
 def select_host_pe_runner(runner: str) -> str:
@@ -2156,8 +2166,10 @@ __all__ = [
     "image_content_id",
     "image_environment",
     "image_msvc_env",
+    "image_pe_runner",
     "image_present",
     "image_runner_override",
+    "image_uses_wine",
     "invalidate_toolchain_digest",
     "kill_container",
     "list_toolchains",

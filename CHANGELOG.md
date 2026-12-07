@@ -1,5 +1,31 @@
 ## [Unreleased]
 
+### Added
+
+- Select Wine, Wibo, or Zine with `REBREW_RUNNER` for PE compiles and CMake
+  builds. Remote Recompile uses the same selection when it advertises
+  `pe-runner`. Zine requires a toolchain image with its loader installed.
+
+### Changed
+
+- **Breaking:** `CACHE_SCHEMA_VERSION` is 19. Older compiled objects rebuild
+  on demand. Object and verdict caches distinguish PE loaders.
+- **Breaking:** `cached_function_list` and `cached_function_by_va` return
+  read-only inventory rows. Copy a row with `dict(row)` before editing it.
+  `FunctionEntry.from_dict`, `build_function_registry`, `build_coverage_data`,
+  and `TrustedCoverage.bind` accept mapping rows. `resolve_library_providers`
+  and `external_vas` accept nested mappings.
+- **Breaking:** Import `CALLING_CONVENTION` and `is_pointer_to_array` from
+  `rebrew.c_syntax.parser`. Import `STATUS_ALIASES` and
+  `STUB_PLACEHOLDER_STATUSES` from `rebrew.workspace.status`, or call its
+  `effective_status` for the combined overlay.
+- **Breaking:** Import `parse_obj_relocs_full` and `parse_obj_symbol_bytes`
+  from `rebrew.matcher.parsers`. Use `parse_obj_symbol_and_relocs` there to
+  get code and both relocation representations in one pass.
+- **Breaking:** Import `data_raw_from_binary`, `data_raw_size`, and
+  `data_section_base` from `rebrew.data.layout`. Its `data_section_info`
+  returns all three values and byte order from one load.
+
 ### Fixed
 
 - Bare `rebrew` with only global options (e.g. `-v`, `-o json`) now shows

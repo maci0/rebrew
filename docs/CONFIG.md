@@ -733,8 +733,9 @@ rebrew receives.
   value is dropped on every compile path, because a shell export would run a
   different program than the project configures.  Pin the runner in
   `rebrew-project.toml` (`[compiler] runner = "wibo"`), not in the environment.
-- `REBREW_RUNNER`: PE runner **inside** docker toolchain images
-  (`wine` default, `wibo` opt-in).  Not read by the host Python process.
+- `REBREW_RUNNER`: choose `wine`, `wibo`, or `zine` inside PE toolchain
+  images on any backend. It also switches a configured host PE loader.
+  Unset keeps the profile default. See [PE loaders](TOOLCHAIN.md#pe-loaders).
 
 ### Other
 

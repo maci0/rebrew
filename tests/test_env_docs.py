@@ -37,6 +37,7 @@ _NOT_ENV_VARS = frozenset(
         "REBREW_CMAKE_AR_COMMAND",
         "REBREW_EXECUTABLE",
         "REBREW_LINK_EXE",
+        "REBREW_RUNNER_TIMEOUT",  # Set inside the CMake image wrapper.
         "REBREW_LLM_",
         "REBREW_NAKED",
         "REBREW_FLIRT_SIGS_DIR_ENV",

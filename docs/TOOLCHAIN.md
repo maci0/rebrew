@@ -661,17 +661,22 @@ mapping are described in [CI.md](CI.md).
 > toolchain registered without an `image` whose command is `wine`). Images set
 > `WINEDEBUG=-all` and a Wine prefix; unshare gives each run a private overlay.
 >
-> **wine is the default runtime.**  The shared wrapper (`base/wrapper-common.sh`)
-> selects the PE runtime per run via `REBREW_RUNNER`, defaulting to **wine**
-> (`${REBREW_RUNNER:-wine}`): the most compatible option.  `wibo` is opt-in
-> (`REBREW_RUNNER=wibo`) and faster for plain console tools, but **fails on
-> some tools**, so rebrew never steers projects toward it. No packaged MSVC
-> profile defaults to wibo; `msvc-6.0-win9x` uses wine. Several non-MSVC
-> families, such as `mwccarm-*`, `mwccpsp-*`, most `mwcps2-*` and `gcc-*-sn*`,
-> ship with wibo; the GameCube/Wii `mwcc-*` profiles use wine. `rebrew doctor`
-> reports a present wibo binary as informational only, and
-> `rebrew toolchain install-wibo` downloads it but leaves an image-backed
-> project's `runner` config untouched.
+### PE loaders
+
+Set `REBREW_RUNNER=wine|wibo|zine` to choose the loader inside the toolchain
+image, including under unshare. MSVC and GameCube/Wii `mwcc-*` default to
+Wine. `mwccarm-*`, `mwccpsp-*`, most `mwcps2-*`, and `gcc-*-sn*` default
+to Wibo. Wine has the broadest compatibility. Wibo starts faster and some
+tools, including MSVC 6.0 debug builds that write a PDB, can fail.
+
+Use a fresh CMake build tree or rebuild when changing loaders. Object and
+verdict caches distinguish the loader. CMake warm sessions apply to Wine.
+Remote Recompile must advertise `pe-runner`. Zine needs an image that
+includes it. Zine 0.10.0 can fail MSVC 6.0 `/VERSION` and DLL export links.
+
+`rebrew doctor` reports a host Wibo binary for information.
+`rebrew toolchain install-wibo` downloads it without changing image-backed
+configuration.
 
 **Image layout convention** (Godbolt-style): Dockerfiles live at
 `<family>/<version>-<arch>/Dockerfile` under the recompile-toolchains
@@ -1424,7 +1429,8 @@ Wine clock support is limited to `0..2147483647`; other values fail before
 the native tool runs. Monotonic clocks and file mtimes remain real, and
 Wineprefix initialization happens before clock control. The wibo runner is
 unsupported for this clock because its static executable bypasses preloading.
-Object and verification cache identities include the epoch.
+Images with Zine clock support use its guest clock. Object and verification
+cache identities include the epoch.
 
 Rebuild existing images with `rebrew toolchain build <profile>` to install
 the clock helper and its pinned 32-bit/64-bit libfaketime 0.9.13 libraries.

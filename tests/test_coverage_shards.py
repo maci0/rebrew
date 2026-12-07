@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 lazy from pathlib import Path
 
@@ -427,9 +428,9 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
         )
         return _Proc()
 
-    monkeypatch.setattr(shards_mod.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
     monkeypatch.setattr(
-        shards_mod.subprocess,
+        subprocess,
         "run",
         lambda *a, **k: type("R", (), {"returncode": 0})(),
     )
