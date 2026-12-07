@@ -8,6 +8,7 @@ lazy import os
 lazy import sqlite3
 lazy import time
 lazy import tomllib
+lazy import types
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator
 lazy from pathlib import Path
@@ -2438,51 +2439,152 @@ def _require_off_tree(root: Path, backup_dir: Path) -> Path:
     return resolved
 
 
-@contextlib.contextmanager
-def _staged_backup(destination: Path, *, nested: bool = False) -> Generator[tuple[Path, Path]]:
-    """Publish a verified bundle beside existing generations."""
-    from tempfile import TemporaryDirectory
-    from uuid import uuid4
+def _bundle_matches(staged: Path, existing: Path) -> bool:
+    """Whether *existing* already holds exactly the staged bundle's bytes.
 
-    destination = destination.resolve()
-    guard = (
-        contextlib.nullcontext()
-        if nested and destination.is_dir()
-        else file_transaction(destination.parent, f".{destination.name}.backup")
-    )
-    with guard:
-        target = destination
-        if destination.is_dir():
-            target = (
-                destination / f".rebrew-backup-{uuid4().hex}"
-                if nested
-                else destination.with_name(f"{destination.name}-{uuid4().hex}")
-            )
-        with TemporaryDirectory(prefix=".rebrew-backup-", dir=target.parent) as temp:
+    Both sides are verified against their own manifest first, so a corrupt
+    or manifest-less existing bundle never counts as a match and is left
+    untouched beside the new generation.  Comparison is manifest-to-
+    manifest (path/size/sha256 set), which covers every payload file plus
+    the manifest itself by construction.
+    """
+    try:
+        staged_files = verify_backup_manifest(staged)
+        existing_files = verify_backup_manifest(existing)
+    except MetadataStorageError, OSError:
+        return False
+    if set(staged_files) != set(existing_files):
+        return False
+    import json as _json
+
+    def _entries(bundle: Path) -> Any:
+        return _json.loads((bundle / BACKUP_MANIFEST_FILENAME).read_bytes()).get("files")
+
+    if _entries(staged) != _entries(existing):
+        return False
+    # Manifests list payloads; the bundle must not differ by extra files
+    # either (a lock or stray file in the existing generation would make
+    # a "reuse" quietly bless a tree no fresh backup would publish).
+    # For the nested (SQLite) destination the existing generation *is*
+    # the destination directory, which also holds prior ``.rebrew-backup-*``
+    # generations beside the current bundle files — prune those known
+    # siblings from the existing side, or a second run can never match.
+
+    def _tree(bundle: Path, *, is_existing: bool = False) -> set[Path]:
+        result: set[Path] = set()
+        for path in bundle.rglob("*"):
+            if not path.is_file() or path.is_symlink():
+                continue
+            rel = path.relative_to(bundle)
+            if is_existing and rel.parts and rel.parts[0].startswith(".rebrew-backup-"):
+                continue
+            result.add(rel)
+        return result
+
+    return _tree(staged) == _tree(existing, is_existing=True)
+
+
+class _StagedBackup:
+    """Stage one backup bundle; publish it unless an identical one exists.
+
+    A re-run whose staged bundle is byte-identical to the bundle already
+    published at *destination* publishes nothing new: :attr:`published`
+    resolves back to *destination* and the staged duplicate is discarded
+    with the staging tree.  Scheduled/cron backups and retry-after-crash
+    reruns therefore converge on one generation instead of accumulating a
+    ``-<uuid>`` copy per run; the destination only grows a new generation
+    when the sources changed.  A bundle whose bytes differ (or whose
+    existing generation does not verify) still publishes beside it,
+    exactly as before.  Callers read :attr:`published` after the ``with``
+    block — a generator's yielded target cannot be revised on exit, which
+    is why this is a class, not :func:`contextlib.contextmanager`.
+    """
+
+    def __init__(self, destination: Path, *, nested: bool = False) -> None:
+        self._destination = destination.resolve()
+        self._nested = nested
+        self.published: Path | None = None
+        self._stage: Path | None = None
+        self._guard: Any = None
+        self._temp: Any = None
+
+    def __enter__(self) -> tuple[Path, _StagedBackup]:
+        from tempfile import TemporaryDirectory
+        from uuid import uuid4
+
+        destination = self._destination
+        self._guard = (
+            contextlib.nullcontext()
+            if self._nested and destination.is_dir()
+            else file_transaction(destination.parent, f".{destination.name}.backup")
+        )
+        self._guard.__enter__()
+        try:
+            target = destination
+            if destination.is_dir():
+                target = (
+                    destination / f".rebrew-backup-{uuid4().hex}"
+                    if self._nested
+                    else destination.with_name(f"{destination.name}-{uuid4().hex}")
+                )
+            self.published = target
+            self._temp = TemporaryDirectory(prefix=".rebrew-backup-", dir=target.parent)
+            temp = self._temp.__enter__()
             stage = Path(temp) / "bundle"
             stage.mkdir(mode=0o700)
-            yield stage, target
-            verify_backup_manifest(stage)
-            # Fsync the bundle directory before publishing: the manifest
-            # is written inside the caller body, and a rename that lands
-            # before the directory entries are durable exits the
-            # TemporaryDirectory cleanup with an empty/manifest-lacking
-            # generation visible at *target* after a crash. The parent
-            # fsync after the rename (below) only makes the rename itself
-            # durable; it cannot retroactively persist the entries.
-            with contextlib.suppress(OSError):
-                fd = os.open(stage, os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-            stage.rename(target)
-            with contextlib.suppress(OSError):
-                fd = os.open(target.parent, os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+            self._stage = stage
+            return stage, self
+        except BaseException:
+            self._cleanup()
+            raise
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> None:
+        try:
+            if exc_type is None:
+                stage = self._stage
+                published = self.published
+                assert stage is not None and published is not None
+                verify_backup_manifest(stage)
+                # Fsync the bundle directory before publishing: the manifest
+                # is written inside the caller body, and a rename that lands
+                # before the directory entries are durable exits the
+                # TemporaryDirectory cleanup with an empty/manifest-lacking
+                # generation visible at *published* after a crash. The parent
+                # fsync after the rename (below) only makes the rename itself
+                # durable; it cannot retroactively persist the entries.
+                with contextlib.suppress(OSError):
+                    fd = os.open(stage, os.O_RDONLY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                if published != self._destination and _bundle_matches(stage, self._destination):
+                    # Identical rerun: converge on the existing generation;
+                    # the staged duplicate dies with the staging tree.
+                    self.published = self._destination
+                else:
+                    stage.rename(published)
+                    with contextlib.suppress(OSError):
+                        fd = os.open(published.parent, os.O_RDONLY)
+                        try:
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
+        finally:
+            self._cleanup()
+
+    def _cleanup(self) -> None:
+        if self._temp is not None:
+            self._temp.cleanup()
+            self._temp = None
+        if self._guard is not None:
+            self._guard.__exit__(None, None, None)
+            self._guard = None
 
 
 def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
@@ -2538,7 +2640,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         for rel in binsync_state_relpaths(root, required=True):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
-        with _staged_backup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, published):
+        with _StagedBackup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, staged):
             written: list[tuple[str, bytes]] = []
             for source in sources:
                 dest = bundle / source.relative_to(root)
@@ -2549,6 +2651,8 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                     raise MetadataStorageError(f"{dest}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
             _write_backup_manifest(bundle, written)
+    published = staged.published
+    assert published is not None
     _record_backup_receipt(root, backend="toml", files=len(written))
     return published
 
@@ -2812,7 +2916,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     from rebrew.utils import atomic_write_bytes
 
     backup_dir = _require_off_tree(root, backup_dir)
-    with _staged_backup(backup_dir, nested=True) as (bundle, published):
+    with _StagedBackup(backup_dir, nested=True) as (bundle, staged):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
         for rel in _configured_binary_relpaths(root):
@@ -2855,6 +2959,8 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                     raise MetadataStorageError(f"{copied_file}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
         _write_backup_manifest(bundle, written)
+    published = staged.published
+    assert published is not None
     _record_backup_receipt(root, backend="sqlite", files=len(written))
     return published / METADATA_BACKUP_FILENAME
 

@@ -1546,6 +1546,39 @@ class TestTomlBackup:
         with pytest.raises(FileNotFoundError):
             backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+    def test_identical_toml_backup_rerun_publishes_no_new_generation(self, tmp_path: Path) -> None:
+        # A scheduled backup (or retry after a crash) with unchanged
+        # sources must converge on the existing bundle, not accumulate a
+        # ``-<uuid>`` copy per run.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        dest = _off_tree(tmp_path, "off-tree")
+        first = backup_metadata_toml(tmp_path, dest)
+        second = backup_metadata_toml(tmp_path, dest)
+        assert second == first
+        generations = [
+            p for p in dest.iterdir() if p.name.startswith("rebrew-metadata.backup.toml")
+        ]
+        assert generations == [first]
+        # Changed sources do publish a new generation beside the old one.
+        (tmp_path / "rebrew-functions.toml").chmod(0o644)
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\nchanged=1\n", encoding="utf-8")
+        third = backup_metadata_toml(tmp_path, dest)
+        assert third != first
+        assert third.is_dir() and first.is_dir()
+
+    def test_identical_sqlite_backup_rerun_publishes_no_new_generation(
+        self, tmp_path: Path
+    ) -> None:
+        _project(tmp_path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 2}, "test")
+        dest = _off_tree(tmp_path, "off-tree")
+        first = backup_metadata_database(tmp_path, dest)
+        second = backup_metadata_database(tmp_path, dest)
+        assert second == first
+        nested = [p for p in dest.iterdir() if p.name.startswith(".rebrew-backup-") and p.is_dir()]
+        assert nested == []
+
     def test_in_tree_destination_refused(self, tmp_path: Path) -> None:
         # An in-tree bundle shares the tree's failure domain; refuse it
         # for both backends instead of silently succeeding.
