@@ -146,9 +146,9 @@ class TestCompilerDefaults:
         assert COMPILER_DEFAULTS["clang-18.1.8"]["format"] == "elf"
 
     def test_lang_field(self) -> None:
-        """MSVC6 is C89, others are C99."""
+        """MSVC C compilers are C89; GCC and Clang are C99."""
         assert COMPILER_DEFAULTS["msvc-6.0"]["lang"] == "C89"
-        assert COMPILER_DEFAULTS["msvc-7.0"]["lang"] == "C99"
+        assert COMPILER_DEFAULTS["msvc-7.0"]["lang"] == "C89"
         assert COMPILER_DEFAULTS["gcc-14.2.0"]["lang"] == "C99"
         assert COMPILER_DEFAULTS["clang-18.1.8"]["lang"] == "C99"
 
@@ -234,8 +234,27 @@ class TestConstraints:
     def test_msvc_mentions_c89(self) -> None:
         assert "C89" in MSVC_CONSTRAINTS
 
-    def test_msvc7_mentions_c99(self) -> None:
-        assert "C99" in MSVC7_CONSTRAINTS
+    def test_msvc_agents_md_names_one_language(self, tmp_path: Path) -> None:
+        """Every packaged MSVC C compiler rejects ``for (int i = ...)`` (7.0 to 9.0
+        compiled), so no MSVC AGENTS.md offers C99; ``/fp:`` and ``/GS-`` start at 8.0."""
+        from rebrew.init import _refresh_agents
+        from rebrew.init_profiles import profile_defaults
+
+        config = tmp_path / "rebrew-project.toml"
+        for profile in sorted(p for p in profile_defaults() if p.startswith("msvc")):
+            config.write_text(
+                f'[compiler]\nprofile = "{profile}"\n[targets."main"]\nbinary = "original/a.exe"\n'
+            )
+            _refresh_agents(tmp_path, config, json_output=False)
+            text = (tmp_path / "AGENTS.md").read_text(encoding="utf-8")
+            assert "- **Language**: C89." in text, profile
+            assert "C99" not in text, profile
+            if profile.startswith(
+                ("msvc-7.", "msvc-6.", "msvc-5.", "msvc-4.", "msvc-2.", "msvc-1.")
+            ):
+                assert "/fp:" not in text and "/GS-" not in text, profile
+            else:
+                assert "/fp:" in text and "/GS-" in text, profile
 
     def test_gcc_mentions_elf(self) -> None:
         assert "ELF" in GCC_CONSTRAINTS
@@ -720,7 +739,7 @@ class TestInit:
     def test_msvc7_uses_msvc7_constraints(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """msvc-7.0 profile generates AGENTS.md with C99 constraints."""
+        """msvc-7.0 profile generates AGENTS.md with the 7.x C89 constraints."""
         monkeypatch.chdir(tmp_path)
         main(
             target_name="t",
@@ -731,7 +750,7 @@ class TestInit:
             write_completion_scripts=False,
         )
         agents = (tmp_path / "AGENTS.md").read_text()
-        assert "C99" in agents
+        assert "which has no off switch" in agents and "C99" not in agents
 
     def test_gcc_uses_gcc_constraints(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

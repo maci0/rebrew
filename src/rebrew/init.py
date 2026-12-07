@@ -43,6 +43,10 @@ lazy from rebrew.init_profiles import (
     FAMILY_COUNTERPART,
     GCC_CONSTRAINTS,
     MSVC7_CONSTRAINTS,
+    MSVC7_FIRST,
+    MSVC8_CONSTRAINTS,
+    MSVC8_FIRST,
+    MSVC_COMPILER_PRODUCT_OFFSET,
     MSVC_CONSTRAINTS,
     profile_defaults,
     profile_families,
@@ -1048,12 +1052,20 @@ def _render_agents_md(
     existing one), so a renamed profile or a template change reaches projects
     already on disk without hand-editing a generated file.
     """
-    if compiler_profile.startswith("msvc-6.0"):
-        constraints = MSVC_CONSTRAINTS
-    elif compiler_profile == "delphi-1.0":
+    msvc = re.match(r"msvc-(ppc-)?(\d+)\.", compiler_profile)
+    if compiler_profile == "delphi-1.0":
         constraints = DELPHI16_CONSTRAINTS
+    elif msvc is not None:
+        product = int(msvc[2]) - (MSVC_COMPILER_PRODUCT_OFFSET if msvc[1] else 0)
+        if product >= MSVC8_FIRST:
+            constraints = MSVC8_CONSTRAINTS
+        elif product >= MSVC7_FIRST:
+            constraints = MSVC7_CONSTRAINTS
+        else:
+            constraints = MSVC_CONSTRAINTS
     elif compiler_profile.startswith("msvc"):
-        constraints = MSVC7_CONSTRAINTS
+        # A registered MSVC name without a version: the block every MSVC compiler accepts.
+        constraints = MSVC_CONSTRAINTS
     else:
         constraints = GCC_CONSTRAINTS
     quick_start = (

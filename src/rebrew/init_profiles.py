@@ -181,7 +181,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-7.0-rtm": {
         "runner": "wine",
@@ -192,7 +192,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-7.0-sp1": {
         "runner": "wine",
@@ -203,7 +203,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-7.1": {
         "runner": "wine",
@@ -214,7 +214,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-7.1-sp1": {
         "runner": "wine",
@@ -225,7 +225,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-8.0": {
         "runner": "wine",
@@ -236,7 +236,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-8.0-sp1": {
         "runner": "wine",
@@ -247,7 +247,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-9.0": {
         "runner": "wine",
@@ -258,7 +258,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-10.0": {
         "runner": "wine",
@@ -269,7 +269,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-10.0-sp1": {
         "runner": "wine",
@@ -280,7 +280,7 @@ COMPILER_DEFAULTS: dict[str, dict[str, str]] = {
         "base_cflags": "/nologo /c /MT",
         "format": "pe",
         "arch": "x86_32",
-        "lang": "C99",
+        "lang": "C89",
     },
     "msvc-2.0": {
         "runner": "wine",
@@ -647,10 +647,22 @@ MSVC_CONSTRAINTS = """- **C89 only**: no `for(int i=...)`, declare all variables
 - **No `/GS`** (buffer security), no `__declspec(noinline)`
 - **Execution**: CL.EXE/LINK.EXE use the pinned toolchain image via the configured docker, podman or experimental unshare backend; no host wine/wibo fallback"""
 
-MSVC7_CONSTRAINTS = """- **C99 subset**: `for(int i=...)` OK, `//` comments OK
+MSVC7_CONSTRAINTS = """- **C89 only**: no `for(int i=...)`, declare all variables at block top; `//` comments OK
 - **Symbol decoration**: `_func` for `__cdecl`, `_func@N` for `__stdcall`
-- **Supports `/fp:*`** (floating point model) and `/GS-` (buffer security)
+- **Buffer security**: off unless the build passed `/GS`, which has no off switch; no floating point model switch
 - **Execution**: CL.EXE/LINK.EXE use the pinned toolchain image via the configured docker, podman or experimental unshare backend; no host wine/wibo fallback"""
+
+MSVC8_CONSTRAINTS = """- **C89 only**: no `for(int i=...)`, declare all variables at block top; `//` comments OK
+- **Symbol decoration**: `_func` for `__cdecl`, `_func@N` for `__stdcall`
+- **Buffer security**: `/GS` is on by default; `/GS-` turns it off. `/fp:*` sets the floating point model
+- **Execution**: CL.EXE/LINK.EXE use the pinned toolchain image via the configured docker, podman or experimental unshare backend; no host wine/wibo fallback"""
+
+#: MSVC product versions whose constraint block is MSVC7_CONSTRAINTS (from
+#: 8.0 on, MSVC8_CONSTRAINTS; before 7.0, MSVC_CONSTRAINTS).
+MSVC7_FIRST, MSVC8_FIRST = 7, 8
+#: ``msvc-ppc-<compiler version>`` profiles name the compiler, which is the
+#: product version plus this (compiler 14.00 is product 8.0).
+MSVC_COMPILER_PRODUCT_OFFSET = 6
 
 GCC_CONSTRAINTS = """- **C99/C11**: standard modern C
 - **Symbol decoration**: no leading underscore on Linux
