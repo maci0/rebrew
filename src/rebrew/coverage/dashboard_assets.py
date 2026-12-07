@@ -666,7 +666,7 @@ function renderHistory(data, options) {
     moreWrapId: "history-show-more-wrap",
     moreBtnId: "show-more-history",
     tip: "Use Show more below to load older entries.",
-    tipCapped: "Display stops at " + PAGE_MAX + " rows.",
+    tipCapped: "Display stops at " + PAGE_MAX + " rows (the newest ones). See the Functions view to inspect a function.",
     filtered: false,
   });
 }

@@ -2930,7 +2930,7 @@ gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
 `test_handler_serves_precompressed_static`.
 
 Shell HTML (zstd-19): 3841 bytes on the wire (was ~8.2 KB with inlined JS).
-`/app.js` is served without its full-line comments (they stay in the source the bun harness runs). At this checkpoint, both entry assets totaled 12155 bytes zstd / 12771 gzip, inside the RFC 6928
+`/app.js` is served without its full-line comments (they stay in the source the bun harness runs). At this checkpoint, both entry assets totaled 12188 bytes zstd / 12806 gzip, inside the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
 `/app.js` finishes. Gate:
@@ -2999,8 +2999,8 @@ inside the one document that has to fit RFC 6928's initial window, and it cost
 178 gzip bytes of the shell; linked, it is fetched off the critical path (a tab
 icon is not first paint). Hashing the linked URL cost 16 gzip bytes of the
 shell and buys the whole icon request back on every load after the first. The
-linked-favicon checkpoint recorded 12155 zstd / 12771 gzip against the 13600 B budget, so
-gzip has 829 B of room. One shell-trimming idea is a negative result worth
+linked-favicon checkpoint recorded 12188 zstd / 12806 gzip against the 13600 B budget, so
+gzip has 794 B of room. One shell-trimming idea is a negative result worth
 recording: deduplicating near-identical JavaScript *raised* the compressed
 size by 340 B although it removed 262 raw ones, because the copies were
 what gzip matched.

@@ -420,6 +420,29 @@ assert.deepEqual(stamps, [
 	"not a date",
 ]);
 
+// At the display cap the hint must name the reachable next step, as the
+// Functions and Globals capped hints name their narrowing control: History
+// has no filter, so it points at the Functions view instead of stopping.
+renderHistory({
+	total: 10000,
+	history: Array.from({ length: 5000 }, (_, i) => [
+		`0x${i.toString(16)}`,
+		"",
+		"STUB",
+		"EXACT",
+		"",
+	]),
+});
+assert.match(
+	element("history-hint").textContent,
+	/Display stops at 5000 rows \(the newest ones\)\. See the Functions view/,
+);
+assert.equal(
+	element("history-show-more-wrap").hidden,
+	true,
+	"no Show more past the cap",
+);
+
 // A VA's first recorded transition has no old status, and the server sends ""
 // for it.  An empty status cell reads as a missing value, so the cell says
 // what it means instead.
