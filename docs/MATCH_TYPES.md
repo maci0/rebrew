@@ -249,12 +249,14 @@ records. Byte offsets start at the opcode, after any legacy prefixes.
 | Conditional jumps near | `0F 8x` | bytes 2-5 | 32-bit relative offsets in Jcc instructions |
 | `push imm32` | `68` | bytes 1-4 | Only when the immediate exceeds `0x10000000` |
 | `mov reg, imm32` | `B8`-`BF` | bytes 1-4 | Only when the immediate exceeds `0x10000000` |
-| `mov reg, [abs32]` | `8B 05/0D/15/1D/25/2D/35/3D` | bytes 2-5 | Global variable loads |
-| `mov [abs32], reg` | `89 05/0D/15/1D/25/2D/35/3D` | bytes 2-5 | Global variable stores |
+| `mov reg, [abs32]` / `mov [abs32], reg` | `8B/89 05/0D/15/1D/25/2D/35/3D` | bytes 2-5 | Global variable loads and stores |
 | `call/jmp dword ptr [abs32]` | `FF 15/25` | bytes 2-5 | Indirect call/jump through an absolute memory slot |
 
-For other instructions six or more bytes long, the heuristic also masks a
-32-bit memory displacement with an absolute value above `0x10000`.
+For other instructions six or more bytes long, the standard ModR/M(+SIB)
+forms (`01`,`03`,`09`,`0B`,`11`,`13`,`19`,`1B`,`21`,`23`,`29`,`2B`,`31`,`33`,`39`,`3B`,`81`,`83`,`85`,`89`,`8B`,`8D`,`C7`)
+mask a 32-bit displacement whose absolute value exceeds `0x10000`
+without detail disassembly; other forms that could carry a disp32 fall back
+to a detail-mode re-check with the same threshold.
 
 For both, identical bytes after masking mean the code agrees outside the masked
 fields, not a proof that only addresses differ (the GA heuristic masks any

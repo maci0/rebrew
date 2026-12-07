@@ -3,7 +3,7 @@
 Provides ``msvc_env_from_config()`` to construct subprocess environment
 variables (INCLUDE, LIB, PATH, WINEPATH, WINEDEBUG) from a project
 configuration.  Image-backed profiles run inside docker and do not need a
-host wine/wibo runner; this helper still builds the VCVARS-style env used
+host wine/wibo/zine runner; this helper still builds the VCVARS-style env used
 by native/plugin compilers and by leftover host-runner config.
 """
 
@@ -33,7 +33,7 @@ def _compiler_dir(value: Path) -> str:
 def resolve_runner_path(runner: str, root: Path) -> str:
     """Resolve a relative runner path (e.g. ``tools/wibo``) against *root*.
 
-    Bare names (``wine``, ``wibo``) and absolute paths pass through
+    Bare names (``wine``, ``wibo``, ``zine``) and absolute paths pass through
     unchanged — they resolve via PATH or are already absolute.  Path-like
     relative runners break under ``subprocess(cwd=workdir)`` because the
     compile workdir is a temp dir, so they must be anchored to the project
@@ -49,7 +49,7 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     """Return a subprocess env dict with MSVC6 VCVARS-equivalent variables.
 
     Derives INCLUDE, LIB, PATH, and WINEPATH from the compiler configuration.
-    Sets WINEDEBUG=-all when the runner is Wine/wibo, and
+    Sets WINEDEBUG=-all when the runner is Wine/wibo/zine, and
     REBREW_COMPILER_RUNNER to the detected/configured runner name.
     Approximates ``VCVARS32.BAT`` for invoking CL.EXE under Wine.
     """
@@ -69,11 +69,11 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     runner = select_host_pe_runner(runner)
     # Basename match ("tools/wibo" is still wibo) so WINEDEBUG applies to
     # the --install-wibo config shape.
-    if runner and Path(runner).name.lower() in {"wine", "wibo"}:
+    if runner and Path(runner).name.lower() in PE_RUNNERS:
         env["WINEDEBUG"] = "-all"
     if runner:
         env["REBREW_COMPILER_RUNNER"] = resolve_runner_path(runner, cfg.root)
-    # Skip the runner prefix (wine/wibo) to find the CL.EXE path
+    # Skip the runner prefix (wine/wibo/zine) to find the CL.EXE path
     # (match basenames so "tools/wibo /vc/CL.EXE" is handled correctly)
     cl_parts = [p for p in parts if Path(p).name.lower() not in PE_RUNNERS]
     if cl_parts:

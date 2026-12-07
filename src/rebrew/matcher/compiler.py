@@ -314,7 +314,8 @@ def _ensure_wine_env(env: dict[str, str] | None, cmd: list[str]) -> dict[str, st
     WINEDEBUG is set when the command is a Wine/wibo invocation, since
     callers may supply an env that does not yet carry it).
     Otherwise copies ``os.environ`` and suppresses Wine diagnostic noise
-    when the first command token is ``wine`` or ``wibo``.
+    when the first command token is ``wine`` or ``wibo``. ``zine`` is not
+    listed here: its host-compile path does not go through this helper.
     """
     if env is not None:
         cmd_head = Path(cmd[0]).name.lower() if cmd else ""
