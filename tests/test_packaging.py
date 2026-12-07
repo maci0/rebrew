@@ -1292,6 +1292,43 @@ class TestCycloneDxSbom:
         assert "timestamp" not in unstamped["metadata"]
         validate_bom(unstamped)
 
+    def test_epoch_past_9999_is_refused_before_build(self) -> None:
+        """A 12-digit epoch fits the length check but not a timestamp.
+
+        ``999999999999`` passed the old digit-count bound yet
+        ``fromtimestamp`` raised inside the BOM build, surfacing as
+        "generated SBOM is not scannable" for a bad clock input. The CLI
+        must refuse it at the env parse (exit 1 naming the range) and
+        ``build_bom`` must raise ValueError for a direct caller.
+        """
+        import os
+        import subprocess
+        import sys
+
+        import pytest
+
+        if sys.executable is None:  # pragma: no cover - never under pytest
+            raise AssertionError("no interpreter to run the SBOM CLI")
+        for raw in ("999999999999", "253402300800"):
+            env = {**os.environ, "SOURCE_DATE_EPOCH": raw}
+            result = subprocess.run(
+                [sys.executable, "tools/generate_sbom.py", "-o", "/dev/null"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            assert result.returncode == 1, (raw, result.stdout, result.stderr)
+            assert "0..253402300799" in result.stderr, (raw, result.stderr)
+            assert "not scannable" not in result.stderr, (raw, result.stderr)
+        from tools.generate_sbom import _project_version, build_bom
+
+        lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+        with pytest.raises(ValueError, match="outside the 1970..9999 range"):
+            build_bom(lock, _project_version(), 253402300800)
+
     def test_validator_rejects_an_empty_inventory(self) -> None:
         """A BOM that inventories nothing reads to a scanner as a clean result."""
         from tools.generate_sbom import MIN_COMPONENTS, validate_bom

@@ -247,20 +247,28 @@ ensure-uv:
 	  exit 1; \
 	fi
 
-# Version drift only matters where uv resolves the environment (setup, build);
-# the day-to-day gates run against an already-synced .venv, so they do not
-# re-warn.  Split from ensure-uv to keep that one cheap enough for every target.
-# Any mismatch warns, not only older: a newer uv resolves the lock with a
-# different resolver than CI's pin, so artifacts built with it are not the
-# byte-reproducible ones `make build-repro` proves against the pin.
+# Version drift only matters where uv resolves the environment (setup, build,
+# add-dep) or produces a shipped artifact (sbom); the day-to-day gates run
+# against an already-synced .venv, so they do not re-warn.  Split from
+# ensure-uv to keep that one cheap enough for every target. Any mismatch
+# fails, not only older: a newer uv resolves the lock with a different
+# resolver than CI's pin, so artifacts built with it are not the
+# byte-reproducible ones `make build-repro` proves against the pin -- and
+# `verify-dist` already refuses a buildinfo whose recorded uv differs from
+# the installed one, so a drifted build could never verify anyway. Set
+# UV_VERSION explicitly to build with a non-CI uv.
 warn-uv-version: ensure-uv
 	@set -eu; \
 	uv_out=$$(uv --version); \
 	uv_ver=$$(printf '%s\n' "$$uv_out" | awk '{print $$2}'); \
 	if [ "$$uv_ver" != "$(UV_VERSION)" ]; then \
-	  echo "WARNING: uv $$uv_ver differs from CI pin UV_VERSION=$(UV_VERSION)."; \
-	  echo "Sync/build usually still works; align to the pin when you can (https://docs.astral.sh/uv/)."; \
+	  echo "ERROR: uv $$uv_ver differs from CI pin UV_VERSION=$(UV_VERSION)."; \
+	  echo "A different uv resolves the lock differently and ships bytes CI" \
+	    "cannot reproduce (see 'make verify-dist'). Align to the pin" \
+	    "(https://docs.astral.sh/uv/), or build with it explicitly:"; \
+	  echo "  make <target> UV_VERSION=$$uv_ver"; \
 	  echo "To silence this check: make setup UV_VERSION=$$uv_ver"; \
+	  exit 1; \
 	fi
 
 ensure-resembl: ensure-uv

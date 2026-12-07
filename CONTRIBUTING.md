@@ -23,7 +23,7 @@ build/coverage`); the full gates run in CI.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
-| **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; a uv version different from the pin warns (older or newer) |
+| **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; `make setup`/`build`/`sbom`/`add-dep` fail when the uv version differs from the pin (older or newer); pass `UV_VERSION=<installed>` to use another uv explicitly |
 | **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
 | sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v6.0.0`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
 | **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, `make biome`, and `make vnu` | fails, naming bash |

@@ -460,7 +460,14 @@ def build_bom(
         # across machines and dates (reproducible-builds.org).  A BOM without
         # a timestamp is valid, but a release artifact should name when the
         # inventory was taken; the build clock is not reproducible, so the
-        # caller supplies the epoch.
+        # caller supplies the epoch. ``main`` bounds the epoch to the
+        # datetime range; a direct caller passing a larger one gets a
+        # ValueError here instead of a corrupt timestamp.
+        if not 0 <= created_epoch <= 253402300799:  # 9999-12-31T23:59:59Z
+            raise ValueError(
+                f"created_epoch {created_epoch} is outside the 1970..9999 range "
+                "a CycloneDX timestamp can name"
+            )
         metadata["timestamp"] = datetime.fromtimestamp(created_epoch, UTC).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
@@ -495,11 +502,19 @@ def main(argv: list[str] | None = None) -> int:
     epoch_raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
     # ASCII digits in datetime range only (see check_env_source_date_epoch):
     # ``isdigit`` alone admits non-ASCII digits ``int()`` rejects and digit
-    # strings past year 9999 that ``fromtimestamp`` rejects.
+    # strings past year 9999 that ``fromtimestamp`` rejects. 12 digits admit
+    # 999999999999 (year 33658), past 9999-12-31 (253402300799), so the bound
+    # is the epoch value itself, not the digit count.
     _significant = epoch_raw.lstrip("0") if epoch_raw.isascii() else ""
-    if not (epoch_raw.isascii() and epoch_raw.isdecimal() and len(_significant) <= 12):
+    if not (
+        epoch_raw.isascii()
+        and epoch_raw.isdecimal()
+        and len(_significant) <= 12
+        and int(_significant or "0") <= 253402300799
+    ):
         print(
-            f"error: SOURCE_DATE_EPOCH must be set to decimal UTC seconds, got {epoch_raw!r}",
+            f"error: SOURCE_DATE_EPOCH must be set to decimal UTC seconds "
+            f"in 0..253402300799 (1970..9999), got {epoch_raw!r}",
             file=sys.stderr,
         )
         return 1

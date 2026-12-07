@@ -55,8 +55,8 @@ def _makefile_prereqs(target: str) -> set[str]:
     return set(match.group("deps").split())
 
 
-# Prereqs that transitively reach ensure-uv.  setup/build/sbom check the uv
-# version as well, so they route through warn-uv-version instead.
+# Prereqs that transitively reach ensure-uv.  setup/build/sbom/add-dep pin
+# the uv version as well, so they route through warn-uv-version instead.
 _UV_PREFLIGHTS = {"ensure-uv", "warn-uv-version", "ensure-resembl"}
 
 
@@ -2596,6 +2596,37 @@ unshare() {
         assert _UV_PREFLIGHTS & _makefile_prereqs(target), (
             f"make {target} runs uv without a preflight"
         )
+
+    def test_uv_pin_fails_on_version_drift(self) -> None:
+        """warn-uv-version must exit 1 on a mismatch, not warn and ship.
+
+        ``build`` records the installed uv in dist/rebrew.buildinfo and
+        ``verify-dist`` refuses a record that differs from the installed
+        uv, so a warned-but-built drifted artifact could never verify --
+        and a second builder on the pin would hash-diff it as
+        non-reproducible. The gate that resolves the lock or ships an
+        artifact is ``setup``/``build``/``sbom``/``add-dep``; day-to-day
+        gates on an already-synced venv keep the cheap ``ensure-uv`` only.
+        A subprocess run proves the exit code the recipe text only claims.
+        """
+        import subprocess
+
+        for target in ("setup", "build", "sbom", "add-dep"):
+            assert "warn-uv-version" in _makefile_prereqs(target), target
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nwarn-uv-version:", 1)[1].split("\nensure-resembl:", 1)[0]
+        assert "exit 1" in recipe
+        assert "ERROR: uv" in recipe
+        result = subprocess.run(
+            ["make", "--no-print-directory", "warn-uv-version", "UV_VERSION=9.9.9"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        assert result.returncode != 0, (result.stdout, result.stderr)
+        assert "differs from CI pin" in result.stdout + result.stderr
 
     def test_uv_target_discovery_finds_every_recipe_caller(self) -> None:
         """The derived set must not silently go empty and pass the gate above."""
