@@ -103,7 +103,10 @@ def metadata_fingerprint(
                 )
                 if time.time_ns() - stat.st_mtime_ns < 2_000_000_000:
                     try:
-                        member = (*member, hashlib.sha256(Path(entry.path).read_bytes()).hexdigest())
+                        member = (
+                            *member,
+                            hashlib.sha256(Path(entry.path).read_bytes()).hexdigest(),
+                        )
                     except OSError:
                         member = (*member, "unreadable")
                 result.append(member)
@@ -168,8 +171,8 @@ def _delete_record(doc: Any, keys: tuple[str, ...]) -> None:
 
 
 _PARSED_MEMBERS_MAX = 8
-_PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int], str], dict[str, Any]] = BoundedLRU(
-    _PARSED_MEMBERS_MAX
+_PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int], str], dict[str, Any]] = (
+    BoundedLRU(_PARSED_MEMBERS_MAX)
 )
 
 

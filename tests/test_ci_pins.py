@@ -1904,6 +1904,21 @@ class TestCiPins:
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
         assert "Before a PR: make all && make check && make build" in text
 
+    def test_makefile_ensure_rust_rejects_broken_rustc(self) -> None:
+        """A present-but-broken rustc must fail ensure-rust, not warn empty.
+
+        POSIX sh reports a pipeline's status from awk, so the old
+        ``rustc --version | awk`` read a failing rustc (e.g. an
+        unwritable ``RUSTUP_HOME``) as an empty version, warned
+        ``rustc  differs``, and let ``make setup`` fail later inside
+        maturin with no pointer at the toolchain.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nensure-rust:\n", 1)[1].split("\n\n", 1)[0]
+        assert "rustc --version | awk" not in recipe
+        assert "rustc_out=$$(rustc --version" in recipe
+        assert "does not run" in recipe
+
     def test_makefile_test_one_runs_without_nasm(self) -> None:
         """Single-file loop must not hard-fail on nasm; the nasm tests skip on their own."""
         assert "warn-nasm" in _makefile_prereqs("test-one")

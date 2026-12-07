@@ -2238,9 +2238,7 @@ def _save_report(
             from rebrew.formats.binary_loader import load_binary
 
             _info = load_binary(Path(cfg.target_binary))
-            _secs = [
-                (sec.va, sec.file_offset, sec.raw_size) for sec in _info.sections.values()
-            ]
+            _secs = [(sec.va, sec.file_offset, sec.raw_size) for sec in _info.sections.values()]
             _bin = _info.data
         except OSError, ValueError, KeyError, AttributeError:
             _bin = b""

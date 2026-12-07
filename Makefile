@@ -347,6 +347,9 @@ ensure-patch:
 # invoke with an unactionable error, so gate it here.
 # Presence is hard; version drift only warns (like uv/bun), so a
 # newer toolchain that still builds the sdist does not block `make setup`.
+# A present-but-broken rustc (failing `--version`, empty parse) is hard too:
+# POSIX sh reports the pipeline status of awk, so without this check it
+# warned `rustc  differs` and `make setup` failed later inside maturin.
 ensure-rust:
 	@set -eu; \
 	if ! command -v cargo >/dev/null 2>&1 || ! command -v rustc >/dev/null 2>&1; then \
@@ -355,14 +358,28 @@ ensure-rust:
 	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
 	  exit 1; \
 	fi; \
-	rust_ver=$$(rustc --version | awk '{print $$2}'); \
+	if ! rustc_out=$$(rustc --version 2>&1); then \
+	  echo "ERROR: rustc on PATH does not run ('$$rustc_out'). 'make setup' needs a working Rust toolchain to build python-flirt from source."; \
+	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
+	  exit 1; \
+	fi; \
+	rust_ver=$$(printf '%s\n' "$$rustc_out" | awk '{print $$2}'); \
+	if [ -z "$$rust_ver" ]; then \
+	  echo "ERROR: could not parse a version from 'rustc --version' ('$$rustc_out'). 'make setup' needs a working Rust toolchain to build python-flirt from source."; \
+	  echo "Install Rust $(RUST_VERSION) + maturin $(MATURIN_VERSION), then re-run: e.g. rustup toolchain install $(RUST_VERSION) / pacman -S rust"; \
+	  exit 1; \
+	fi; \
 	if [ "$$rust_ver" != "$(RUST_VERSION)" ]; then \
 	  echo "WARNING: rustc $$rust_ver differs from pin RUST_VERSION=$(RUST_VERSION) (rust-toolchain.toml). python-flirt usually still builds; upgrade when you can."; \
 	fi; \
 	if command -v maturin >/dev/null 2>&1; then \
-	  maturin_ver=$$(maturin --version | awk '{print $$2}'); \
-	  if [ "$$maturin_ver" != "$(MATURIN_VERSION)" ]; then \
-	    echo "WARNING: maturin $$maturin_ver differs from pin MATURIN_VERSION=$(MATURIN_VERSION). python-flirt usually still builds; upgrade when you can."; \
+	  if maturin_out=$$(maturin --version 2>&1); then \
+	    maturin_ver=$$(printf '%s\n' "$$maturin_out" | awk '{print $$2}'); \
+	    if [ -n "$$maturin_ver" ] && [ "$$maturin_ver" != "$(MATURIN_VERSION)" ]; then \
+	      echo "WARNING: maturin $$maturin_ver differs from pin MATURIN_VERSION=$(MATURIN_VERSION). python-flirt usually still builds; upgrade when you can."; \
+	    fi; \
+	  else \
+	    echo "WARNING: maturin on PATH does not run ('$$maturin_out'); 'make setup' builds python-flirt with uv's pinned maturin."; \
 	  fi; \
 	fi
 
