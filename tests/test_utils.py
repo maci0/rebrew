@@ -1926,6 +1926,36 @@ class TestInterruptiblePool:
         with interruptible_pool(3) as ex:
             assert sorted(ex.map(lambda i: i * 2, range(4))) == [0, 2, 4, 6]
 
+    def test_every_job_runs_exactly_once_at_every_batch_size(self) -> None:
+        """Every submitted job runs exactly once, in order, at every size.
+
+        ``executor.map`` is the banded form behind the multi-stub GA run;
+        a job dropped, duplicated, or reordered would silently lose or
+        repeat a stub.  Sizes span fewer jobs than workers, equal, and
+        many more, plus the empty batch; the pool is reused across
+        batches so a worker left holding stale batch state would show.
+        """
+        import threading
+
+        from rebrew.utils import interruptible_pool
+
+        lock = threading.Lock()
+        seen: list[int] = []
+
+        def _job(i: int) -> int:
+            with lock:
+                seen.append(i)
+            return i
+
+        with interruptible_pool(4) as ex:
+            for size in (0, 1, 3, 4, 5, 37):
+                seen.clear()
+                jobs = list(range(size))
+                assert list(ex.map(_job, jobs)) == jobs
+                with lock:
+                    assert sorted(seen) == jobs
+                    assert len(seen) == size
+
 
 class TestSweepStaleTempDirs:
     """A hard-killed run strands its sandbox; the next run must reclaim it."""

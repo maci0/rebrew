@@ -91,6 +91,45 @@ def test_count_window_vector_path_matches_scalar(monkeypatch: pytest.MonkeyPatch
     assert bs._count_window(reference, bytes(built), 0, len(built)) == scalar
 
 
+def test_count_window_vector_path_matches_scalar_across_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Vector and scalar counts agree across chunk and short-tail boundaries.
+
+    The vector path chunks at _COMPARE_CHUNK_BYTES and the window can end
+    mid-chunk; both must match a scalar reference computed lane-for-lane
+    over random bytes, including an all-zero reference (informative 0).
+    """
+    import random
+
+    import rebrew.binary.score as bs
+
+    rng = random.Random(11)
+    lengths = (
+        bs._VECTOR_COMPARE_MIN_BYTES + 3,
+        bs._COMPARE_CHUNK_BYTES + 7,
+        2 * bs._COMPARE_CHUNK_BYTES + 5,
+    )
+    for length in lengths:
+        reference = bytes(rng.randrange(256) for _ in range(length))
+        mutable = bytearray(reference)
+        for i in range(0, length, 7):
+            mutable[i] ^= 0xFF
+        built = bytes(mutable)
+        want = (
+            sum(1 for i in range(length) if reference[i] == built[i]),
+            sum(1 for i in range(length) if reference[i] != 0 and reference[i] == built[i]),
+            sum(1 for i in range(length) if reference[i] != 0),
+        )
+        monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1 << 30)
+        assert bs._count_window(reference, built, 0, length) == want
+        monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1)
+        assert bs._count_window(reference, built, 0, length) == want
+    zeros = bytes(bs._VECTOR_COMPARE_MIN_BYTES + 1)
+    monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1)
+    assert bs._count_window(zeros, zeros, 0, len(zeros)) == (len(zeros), 0, 0)
+
+
 def test_count_window_clips_a_window_past_the_images(monkeypatch: pytest.MonkeyPatch) -> None:
     """A section window reaching past either buffer stops at the common end."""
     import rebrew.binary.score as bs

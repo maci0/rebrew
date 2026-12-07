@@ -152,6 +152,82 @@ class TestAggregateSimilarity:
         m = score_matrix([sig] * 600, [sig] * 300)
         assert m[599, 299] == 100.0
 
+    def test_count_agreement_table_path_matches_direct_on_every_lane(self) -> None:
+        """The distinct-pair table gather must equal the direct ratio lanes.
+
+        ``score_matrix`` rounds to six decimals, which can hide a lane the
+        table gather misroutes, so the table path is compared here against
+        the direct form (``_pair_ratio``) on every lane, including the
+        non-finite and negative counts ``_ratio`` cleans to zero.  Sizes are
+        chosen so the table path is taken (>= _COUNT_TABLE_MIN_CELLS cells
+        with enough reuse) and a short batch exercises the direct path.
+        """
+        import numpy as np
+
+        from rebrew.binary.similarity import _count_agreement, _pair_ratio
+
+        vals = [0.0, 1.0, 2.0, 5.0, -1.0, float("nan"), float("inf")]
+        for size in (3, 120):
+            a = np.array([vals[i % len(vals)] for i in range(size)], dtype=float)
+            b = np.array([vals[(i + 3) % len(vals)] for i in range(size)], dtype=float)
+            want = 0.2 * _pair_ratio(a[:, None], b[None, :]) * 100.0
+            assert np.array_equal(_count_agreement(a, b), want)
+
+    def test_score_matrix_histogram_lanes_match_scalar_cosine(self) -> None:
+        """Every histogram lane must match the scalar cosine form exactly.
+
+        ``score_matrix`` is the shared vectorised path behind
+        ``similarity_score``/``_cosine``; a lane that drifts (wrong norm,
+        dropped mnemonic, transposed matrix) changes scores gated at
+        ``--min-score``.  Compared lane-for-lane against a scalar cosine
+        plus the two count ratios, on random and edge inputs (empty and
+        disjoint histograms, zero counts) — not only through the final
+        rounded aggregate.
+        """
+        import math
+        import random
+
+        import numpy as np
+
+        from rebrew.compare.similar import _ratio
+
+        rng = random.Random(7)
+        vocab = [f"op{i}" for i in range(12)]
+
+        def sig() -> dict:
+            hist = {
+                m: rng.randint(0, 5)
+                for m in rng.sample(vocab, rng.randint(0, 6))
+                if rng.random() < 0.8
+            }
+            return {
+                "histogram": hist,
+                "calls": rng.choice([0, 1, 4]),
+                "branches": rng.choice([0, 2]),
+            }
+
+        def scalar(sa: dict, sb: dict) -> float:
+            ha, hb = sa["histogram"], sb["histogram"]
+            dot = sum(ha.get(m, 0) * hb.get(m, 0) for m in ha.keys() | hb.keys())
+            na = math.sqrt(sum(v * v for v in ha.values()))
+            nb = math.sqrt(sum(v * v for v in hb.values()))
+            cos = dot / (na * nb) if na > 0 and nb > 0 else 0.0
+            cos = min(1.0, max(0.0, cos))
+            return round(
+                0.6 * cos * 100.0
+                + 0.2 * _ratio(sa["calls"], sb["calls"]) * 100.0
+                + 0.2 * _ratio(sa["branches"], sb["branches"]) * 100.0,
+                6,
+            )
+
+        for _ in range(30):
+            a = [sig() for _ in range(rng.randint(1, 9))]
+            b = [sig() for _ in range(rng.randint(1, 9))]
+            got = score_matrix(a, b)
+            want = np.array([[scalar(x, y) for y in b] for x in a], dtype=float)
+            assert got.shape == want.shape
+            assert np.array_equal(got, want)
+
     def test_undecodable_skipped(self) -> None:
         a = [
             _fn(0x1000, 100, "f1", MOV_RET),
