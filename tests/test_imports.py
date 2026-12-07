@@ -99,11 +99,14 @@ class TestParseImportTable:
         # IAT slots land right after the stub code inside .text.
         assert "MessageBoxA" in table.values()
         assert "GetProcAddress" in table.values()
+        assert len(table) >= 2, "expected at least the two named imports"
         for va in table:
             assert va >= IMAGE_BASE
 
     def test_named_imports_carry_no_ordinal(self, pe_path: Path) -> None:
-        assert all(record["ordinal"] is None for record in parse_imports(pe_path))
+        records = parse_imports(pe_path)
+        assert records, "expected named import records to check ordinals against"
+        assert all(record["ordinal"] is None for record in records)
 
     @pytest.mark.parametrize("pe32_plus", [False, True])
     def test_ordinal_only_import_is_reported(self, tmp_path: Path, pe32_plus: bool) -> None:
@@ -1117,6 +1120,7 @@ class TestParseFailureIsNotMemoized:
 
     def test_in_place_rewrite_with_restored_mtime_reparses(self, tmp_path, monkeypatch) -> None:
         import os
+        import time
 
         from rebrew.formats import import_table
 
@@ -1132,6 +1136,16 @@ class TestParseFailureIsNotMemoized:
         monkeypatch.setattr(import_table, "_parse_imports", _ok)
         assert import_table.parse_imports(target) == [record]
         old = target.stat()
+        # The cache key leans on ctime_ns to catch this rewrite; on filesystems
+        # with coarse ctime ticks a rewrite in the same tick is indistinguishable
+        # from no rewrite. Wait for the tick to advance, else skip explicitly.
+        for _ in range(500):
+            os.utime(target, None)
+            if target.stat().st_ctime_ns != old.st_ctime_ns:
+                break
+            time.sleep(0.01)
+        else:
+            pytest.skip("filesystem ctime_ns does not advance")
         target.write_bytes(b"MZ" + b"\x01" * 64)
         os.utime(target, ns=(old.st_atime_ns, old.st_mtime_ns))
         after = target.stat()
@@ -1140,6 +1154,7 @@ class TestParseFailureIsNotMemoized:
             old.st_size,
             old.st_ino,
         )
+        assert after.st_ctime_ns != old.st_ctime_ns
         assert import_table.parse_imports(target) == [record]
         assert calls["n"] == 2
 

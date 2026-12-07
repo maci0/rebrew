@@ -322,8 +322,16 @@ class TestFingerprintBundle:
             "rich_header_hash",
             "section_entropies",
         } <= set(bundle)
-        assert "tlsh" not in bundle or isinstance(bundle["tlsh"], str)
-        assert "ssdeep" not in bundle or isinstance(bundle["ssdeep"], str)
+        # Fuzzy-hash keys appear only when their optional backend is
+        # importable, and then hold a string (hash() may degrade to None on
+        # too-short input, but mini_pe.exe is above the TLSH minimum).
+        import importlib.util
+
+        for key, module in (("tlsh", "tlsh"), ("ssdeep", "ppdeep")):
+            if importlib.util.find_spec(module) is None:
+                assert key not in bundle, module
+            else:
+                assert isinstance(bundle[key], str), module
 
     def test_mini_pe_values(self) -> None:
         bundle = fingerprint_bundle(MINI_PE)

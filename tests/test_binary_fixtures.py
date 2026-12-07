@@ -49,7 +49,9 @@ def test_fixtures_match_generator() -> None:
     """Checked-in fixture bytes are byte-identical to the generator output."""
     from tools.gen_fixtures import build_all
 
-    for name, expected in build_all().items():
+    generated = build_all()
+    assert generated, "generator produced no fixtures — the drift check would be vacuous"
+    for name, expected in generated.items():
         path = FIXTURES / name
         assert path.exists(), f"missing fixture {name} — run make gen-fixtures"
         assert path.read_bytes() == expected, (

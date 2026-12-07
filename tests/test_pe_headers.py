@@ -227,6 +227,10 @@ def _exercise_pe_headers(blob: bytes) -> None:
 
     e_lfanew = pe_lfanew(blob)
     assert e_lfanew is None or e_lfanew >= 0
+    # A table that fits was parsed: layout must agree with that verdict, so a
+    # regression returning None for every input cannot pass vacuously.
+    if e_lfanew is not None and e_lfanew + 0x18 <= len(blob):
+        assert pe_layout(blob) is not None
 
     layout = pe_layout(blob)
     if layout is not None:
@@ -244,6 +248,9 @@ def _exercise_pe_headers(blob: bytes) -> None:
             assert hit == listed, (name, hit, listed)
 
     fields = read_pe_header_fields(blob)
+    # fields is None exactly when there is no PE signature: a reader that
+    # started returning None for valid PEs would skip every assertion below.
+    assert (fields is None) == (e_lfanew is None)
     if fields is not None:
         assert type(fields) is dict
         for label, value in fields.items():
@@ -263,7 +270,8 @@ def _exercise_pe_headers(blob: bytes) -> None:
     patch_map = dict.fromkeys(patch_labels[:4], 0x11)
     patched = patch_pe_headers(blob, patch_map)
     assert len(patched) == len(blob)
-    if fields is not None and pe_lfanew(blob) is not None:
+    if fields is not None:
+        assert pe_lfanew(blob) is not None
         again_fields = read_pe_header_fields(patched)
         assert again_fields is not None
         from rebrew.formats.pe_headers import _FIELD_SPECS
@@ -294,10 +302,15 @@ def _exercise_pe_headers(blob: bytes) -> None:
 
     assert _pe_checksum(blob) == _spec_checksum(blob)
     patched_fields = read_pe_header_fields(patched)
-    if patched_fields is not None and "checksum" in patched_fields:
+    # patch_pe_headers recomputes the checksum whenever the field fits, so a
+    # readable checksum on the patched copy must equal the spec value.
+    if patched_fields is not None and e_lfanew + 0x58 + 4 <= len(patched):
+        assert "checksum" in patched_fields
         assert patched_fields["checksum"] == _spec_checksum(patched)
     rows = header_parity(blob, patched)
     assert isinstance(rows, list)
+    # Parity is empty exactly when either side has no readable fields.
+    assert (rows == []) == (fields is None or patched_fields is None)
     if fields is not None and patched_fields is not None:
         # Parity must agree with a direct field comparison, not merely be
         # shaped: each row's match flag is the equality of the two maps.

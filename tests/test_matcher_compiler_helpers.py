@@ -32,7 +32,8 @@ class TestGenerateFlagCombinations:
 
     def test_combinations_are_valid_flag_strings(self) -> None:
         combos = generate_flag_combinations("targeted", "msvc-6.0")
-        for c in combos[:20]:
+        assert combos, "expected flag combinations for msvc-6.0"
+        for c in combos:
             assert c.startswith("/") or c == ""
 
     def test_watcom_profile_uses_watcom_flags(self) -> None:

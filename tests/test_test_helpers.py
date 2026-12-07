@@ -860,10 +860,13 @@ class TestMultiUnchangedStatusCachePatch:
             "compile_to_obj",
             lambda *a, **k: (str(tmp_path / "f.obj"), ""),
         )
+        # Obj bytes differ from the target in 3 of 12 positions, matching the
+        # smart_reloc_compare stub below; classify recomputes the percent and
+        # delta from the byte diff, so identical bytes would pin delta=0.
         monkeypatch.setattr(
             testmod,
             "parse_obj_symbol_and_relocs",
-            lambda *a, **k: (b"\x90" * 12, {}, []),
+            lambda *a, **k: (b"\x90" * 9 + b"\x00" * 3, {}, []),
         )
         # Same status as the annotation → should_promote_status refuses.
         monkeypatch.setattr(
@@ -887,7 +890,10 @@ class TestMultiUnchangedStatusCachePatch:
         args, kwargs = patched[0]
         assert args[1] == 0x1000
         assert args[2] == "NEAR_MATCHING"
-        assert kwargs.get("delta") is not None
+        assert args[3] == 9  # 9 of 12 bytes match
+        assert args[4] == 12
+        assert kwargs["delta"] == 3
+        assert kwargs["match_percent"] == 75.0
 
 
 class TestRefusedPromotionSkipsCache:

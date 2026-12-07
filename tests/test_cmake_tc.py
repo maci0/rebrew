@@ -643,10 +643,17 @@ def test_resolve_spec_rejects_dosbox_image() -> None:
     with pytest.raises(typer.Exit):
         _resolve_spec("mingw-16.2.0")
 
-    # every wine image spec that declares a tool_root resolves.
-    for name, spec in TOOLCHAINS.items():
-        if spec.image is not None and spec.runtime == "wine" and spec.tool_root:
-            assert _resolve_spec(name) is spec, name
+    # Every wine image spec that declares a tool_root resolves. Collect first
+    # so an empty registry (or a runtime rename) cannot pass vacuously.
+    wine_specs = {
+        name: spec
+        for name, spec in TOOLCHAINS.items()
+        if spec.image is not None and spec.runtime == "wine" and spec.tool_root
+    }
+    assert "msvc-6.0" in wine_specs, "expected the default profile among wine specs"
+    assert "borland-3.1" not in wine_specs, "dosbox profile must not classify as wine"
+    for name, spec in wine_specs.items():
+        assert _resolve_spec(name) is spec, name
 
 
 @pytest.mark.parametrize("mode", ["cl", "link", "lib"])

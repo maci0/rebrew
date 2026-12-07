@@ -3073,3 +3073,13 @@ class TestRegistryFollowsTheCatalogue:
                 if ours != theirs
             ]
         assert disagree == []
+        # Profiles whose spec leaves bits unset (e.g. msvc-6.0) are covered via
+        # the manifest alone: arch determines word size across every row, so a
+        # row-side bits drift on such a profile breaks the mapping.
+        arch_bits: dict[str, set[int]] = {}
+        for row in rows.values():
+            if row.get("bits") is not None:
+                arch_bits.setdefault(str(row.get("arch")), set()).add(row["bits"])
+        assert arch_bits["x86"] == {32}, arch_bits["x86"]
+        assert arch_bits["x86_64"] == {64}, arch_bits["x86_64"]
+        assert all(len(values) == 1 for values in arch_bits.values()), arch_bits
