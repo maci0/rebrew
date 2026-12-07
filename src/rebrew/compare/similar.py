@@ -114,6 +114,7 @@ def _ratio(a: int, b: int) -> float:
     (``NaN >= m`` is always False) and its JSON output (``NaN`` is not
     valid JSON).
     """
+
     def _clean(v: float) -> float | int:
         if isinstance(v, bool):
             return 0

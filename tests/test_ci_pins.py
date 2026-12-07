@@ -2009,6 +2009,23 @@ unshare() {
         # target only runs when a contributor asks for it by name.
         assert "vnu" not in _makefile_prereqs("setup")
 
+    def test_java_is_preflighted_for_make_vnu(self) -> None:
+        """``make vnu`` needs a JDK; doctor/setup must name it before the install.
+
+        CONTRIBUTING lists ``java`` as the prerequisite for ``make vnu``
+        and the W3C gate, and the CI test job installs a JDK for exactly
+        that. Locally nothing checked it: ``make doctor`` reported a host
+        ready for every other documented step, ``make setup`` stayed
+        silent, and the first mention of java was the helper failing
+        mid-install. Like the other warn-level host tools, a missing JDK
+        warns (the HTML tests skip without vnu) but doctor names it.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        assert "command -v java" in text
+        assert "warn-java" in _makefile_prereqs("vnu")
+        assert "warn-java" in _makefile_prereqs("setup")
+        assert "warn-java" in text.split("for check in", 1)[1].split("do \\", 1)[0]
+
     def test_pr_check_installs_the_built_wheel(self) -> None:
         """The wheel smoke install is a CI gate; pr-check has to run it locally.
 

@@ -3,7 +3,7 @@
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
 	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check c-unoptimized-check \
-	warn-vnu \
+	warn-vnu warn-java \
 	vnu biome \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
 	smoke-wheel \
@@ -450,12 +450,24 @@ warn-vnu:
 	  echo "  make vnu    # then eval the line it prints"; \
 	fi
 
+# `make vnu` runs the validator jar on `java`; without a JDK the install
+# fails with no pointer at the host tool. Preflight it here, and name it in
+# doctor/setup, so a contributor can fix the host before reaching vnu.
+# Warn-level in doctor/setup: the jar is optional locally (the HTML tests
+# skip without it), but the host is not ready for the documented vnu step.
+warn-java:
+	@set -eu; \
+	if ! command -v java >/dev/null 2>&1; then \
+	  echo "WARNING: java not on PATH; 'make vnu' needs a JDK to run the W3C validator (the HTML tests skip without vnu)."; \
+	  echo "Install a JDK before running make vnu: e.g. apt install default-jdk / pacman -S jdk-openjdk / dnf install java-latest-openjdk"; \
+	fi
+
 # Install the pinned W3C validator into the local cache and print the PATH
 # line that picks it up.  A thin wrapper over the CI helper: the version and
 # sha256 pins are asserted there, and a second copy of them here is the drift
 # the pin exists to prevent.  Nothing is installed implicitly — a contributor
 # opts in by running the target.
-vnu: ensure-bash
+vnu: ensure-bash warn-java
 	@set -eu; \
 	dir=$$(bash tools/ci_install_vnu.sh); \
 	echo "vnu installed; add this to your shell to run the HTML gate:"; \
@@ -478,7 +490,7 @@ clone-resembl: ensure-bash
 	RESEMBL_REF=$(RESEMBL_REF) RESEMBL_SHA=$(RESEMBL_SHA) bash tools/ci_clone_resembl.sh "$(RESEMBL_DIR)"
 
 # Setup the development environment
-setup: ensure-resembl ensure-bash warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-uv-version
+setup: ensure-resembl ensure-bash warn-nasm warn-bun warn-patch warn-unshare-build ensure-rust warn-java warn-uv-version
 	bash tools/ci_uv_sync.sh $(UV_SYNC_FLAGS)
 	uv run --frozen pre-commit install
 
@@ -569,7 +581,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu warn-java ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
@@ -586,6 +598,7 @@ doctor:
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
 	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
+	    warn-java) label='java on PATH (JDK for make vnu)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
 	  esac; \
 	  case $$check in \

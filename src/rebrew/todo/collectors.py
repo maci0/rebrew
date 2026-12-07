@@ -529,9 +529,11 @@ def collect_prover_candidates(
             # queuing a corrupt row as a perfect match.
             # Compare before isfinite: a huge-int cache value clamps to
             # 100.0 instead of raising OverflowError out of isfinite.
-            if isinstance(match_pct, bool) or (
-                isinstance(match_pct, float) and not math.isfinite(match_pct)
-            ) or match_pct <= 0:
+            if (
+                isinstance(match_pct, bool)
+                or (isinstance(match_pct, float) and not math.isfinite(match_pct))
+                or match_pct <= 0
+            ):
                 match_pct = 0.0
             elif match_pct >= 100:
                 match_pct = 100.0

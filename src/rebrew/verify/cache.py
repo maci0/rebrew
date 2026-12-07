@@ -243,7 +243,7 @@ def _clamp_percent(value: float) -> float:
             return 0.0
         if value >= 100:
             return 100.0
-    except (OverflowError, TypeError):
+    except OverflowError, TypeError:
         return 0.0
     return float(value)
 

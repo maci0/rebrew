@@ -482,8 +482,7 @@ class SqliteStore:
         # ``.REBREW/…`` sorts below ``.rebrew/`` and counts as provisioned,
         # as before. Both arms are index range searches on the autoindex.
         row = connection.execute(
-            "SELECT 1 FROM metadata_documents "
-            "WHERE path < '.rebrew/' OR path >= '.rebrew0' LIMIT 1"
+            "SELECT 1 FROM metadata_documents WHERE path < '.rebrew/' OR path >= '.rebrew0' LIMIT 1"
         ).fetchone()
         return row is not None
 
