@@ -381,15 +381,6 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     raise ValueError(f"no layout package under {root / 'layout'} (run rebrew build layout first)")
 
 
-def data_section_of(bin_path: Path) -> Any:
-    """The reference binary's ``.data`` ``SectionInfo``, or None without one.
-
-    One load serves the raw bytes, base, size and byte order a caller needs
-    together (inline-strings asked for all three and paid three loads).
-    """
-    return load_binary(bin_path).sections.get(".data")
-
-
 def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, str]:
     """``(raw bytes, base VA, raw size, byte order)`` from one binary load.
 
@@ -423,23 +414,6 @@ def _data_raw_and_byte_order(bin_path: Path) -> tuple[bytes, str]:
 def data_raw_from_binary(bin_path: Path) -> bytes:
     """The reference's raw .data bytes."""
     return _data_raw_and_byte_order(bin_path)[0]
-
-
-def data_section_base(bin_path: Path) -> int | None:
-    """The reference binary's .data section VA, or None without one.
-
-    Same loader and section as :func:`data_raw_from_binary`, so the base and
-    the raw bytes it indexes always describe the same selected binary even
-    when the project layout package belongs to another target.
-    """
-    sec = data_section_of(bin_path)
-    return sec.va if sec is not None else None
-
-
-def data_raw_size(bin_path: Path) -> int | None:
-    """The reference binary's .data raw size, or None without the section."""
-    sec = data_section_of(bin_path)
-    return sec.raw_size if sec is not None else None
 
 
 def data_byte_order(bin_path: Path) -> str:
@@ -1344,7 +1318,7 @@ def typed_array_literal(ctype: str, data: bytes, byte_order: str = "<") -> tuple
     Byte-sized elements keep :func:`hex_list`'s raw-byte layout; wider
     elements are formatted per element so ``int arr[3]`` emits three ints
     instead of twelve bytes under an inflated dimension.  *byte_order* is the
-    target's ``struct`` prefix (:func:`data_byte_order`).
+    target's ``struct`` prefix.
 
     Raises ``ValueError`` when an element has no valid C89 literal
     (a non-finite float/double — ``nan``/``inf`` are not constant

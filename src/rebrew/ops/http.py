@@ -402,7 +402,7 @@ class OpsServer(ThreadingHTTPServer):
             return entry
 
     def _idempotency_complete(
-        self, key: str, entry: _IdempotencyEntry, status: int, reply: bytes, headers: dict[str, str]
+        self, entry: _IdempotencyEntry, status: int, reply: bytes, headers: dict[str, str]
     ) -> None:
         """Publish *entry*'s reply for replay and drop the oldest past the cap."""
         with self._idempotency_lock:
@@ -831,9 +831,9 @@ class OpsHandler(BaseHTTPRequestHandler):
         claim = getattr(self, "_idempotency_claim", None)
         if claim is None:
             return
-        key, entry = claim
+        _key, entry = claim
         server = typing.cast("OpsServer", self.server)
-        server._idempotency_complete(key, entry, status, body, dict(headers or {}))
+        server._idempotency_complete(entry, status, body, dict(headers or {}))
         self._idempotency_claim = None
 
     def _abandon_idempotency(self) -> None:
