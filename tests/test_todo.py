@@ -1318,6 +1318,25 @@ class TestJsonOutput:
         assert d["difficulty"] == 3
         assert d["status"] == "NEAR_MATCHING"
 
+    def test_to_dict_nonfinite_reads_unmeasured(self) -> None:
+        # A hand-edited verify cache (match_percent=nan) reaches this row
+        # past VerifyCacheEntry.from_dict's type check; json_print rejects
+        # NaN/Infinity, so a corrupt row must serialize as 0.0.
+        item = TodoItem(
+            category=CAT_FIX_DELTA,
+            roi_score=float("inf"),
+            va=0x1000,
+            name="func",
+            size=100,
+            filename="a.c",
+            description="",
+            command="",
+            match_percent=float("nan"),
+        )
+        d = item.to_dict()
+        assert d["roi_score"] == 0.0
+        assert d["match_percent"] == 0.0
+
 
 # ---------------------------------------------------------------------------
 # empty project / setup steps

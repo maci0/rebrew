@@ -248,6 +248,18 @@ class TestPairingAndInventory:
             ("0x1e", "0x64", "global-mnemonics")
         ]
 
+    def test_global_search_zero_size_never_perfect_match(self) -> None:
+        # 0.8*0 <= 0 <= 1.25*0 passes the size gate and SequenceMatcher
+        # scores two empty mnemonic lists 1.0; an empty function matches
+        # nothing.
+        zero = Instructions((), (), (), 0)
+        assert (
+            pairing_candidates(
+                {10: zero}, {100: zero}, set(), [], min_score=0, min_gap=0, global_search=True
+            )
+            == []
+        )
+
     def test_callers_keep_conflicts_and_link_order_pairs_balanced_siblings(self) -> None:
         body = Instructions(("ret",), (b"\xc3",), ((),), 1)
 

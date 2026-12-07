@@ -181,7 +181,8 @@ def pairing_candidates(
                             source,
                         )
                         for source in source_vas
-                        if 0.8 * donors[source].size <= size <= 1.25 * donors[source].size
+                        if donors[source].size > 0
+                        and 0.8 * donors[source].size <= size <= 1.25 * donors[source].size
                     ),
                     reverse=True,
                 )
@@ -235,7 +236,10 @@ def global_pair_candidates(
     for source, left in donors.items():
         matcher = SequenceMatcher(None, (), left.mnemonics, autojunk=False)
         for destination, right in destinations.items():
-            if not 0.8 * left.size <= right.size <= 1.25 * left.size:
+            # A zero-size side (directly constructed Instructions) would
+            # pass 0 <= 0 <= 0 and score SequenceMatcher([], []) as a
+            # perfect 100.0 match; an empty function matches nothing.
+            if left.size <= 0 or not 0.8 * left.size <= right.size <= 1.25 * left.size:
                 continue
             matcher.set_seq1(right.mnemonics)
             if 100 * matcher.quick_ratio() < min_score - min_gap:

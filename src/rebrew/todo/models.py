@@ -92,9 +92,15 @@ class TodoItem:
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for JSON output."""
+        # A hand-edited verify cache can carry match_percent=nan/inf past
+        # VerifyCacheEntry.from_dict's type check into this row; emit 0.0
+        # (unmeasured) instead of a NaN that json_print(allow_nan=False)
+        # rejects and ranking treats as a perfect score. roi_score gets
+        # the same guard: round(inf, 1) would emit bare Infinity.
+        roi_score = round(self.roi_score, 1) if math.isfinite(self.roi_score) else 0.0
         d: dict[str, Any] = {
             "category": self.category,
-            "roi_score": round(self.roi_score, 1),
+            "roi_score": roi_score,
             "va": f"0x{self.va:08x}",
             "name": self.name,
             "size": self.size,
@@ -111,7 +117,7 @@ class TodoItem:
         if self.status:
             d["status"] = self.status
         if self.match_percent is not None:
-            d["match_percent"] = self.match_percent
+            d["match_percent"] = self.match_percent if math.isfinite(self.match_percent) else 0.0
         if self.mutations:
             d["mutations"] = self.mutations
         if self.blocker:
