@@ -40,15 +40,15 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 010 | [Shared multi-version sources (`src/shared` + per-target defines)](010-shared-multi-version-sources.md) *(amended by [030](030-address-only-source.md): address anchors replaced the `// FUNCTION:` marker)* |
 | 011 | [Toolchain build source moves to the sibling recompile-toolchains checkout](011-external-toolchains-checkout.md) |
 | 012 | [Metadata store tiers (canonical vs derived vs cache)](012-metadata-store-tiers.md) (see [METADATA.md](../METADATA.md)) *(amended by [023](023-markers-toml-single-source.md), [030](030-address-only-source.md), [031](031-live-coverage-views.md), [033](033-consolidated-source-evidence.md), [034](034-metadata-storage-backends.md), [035](035-metadata-replication.md); [030](030-address-only-source.md) superseded [023](023-markers-toml-single-source.md))* |
-| 013 | [Byte-level library detection against linked archives (`rebrew library match`)](013-lib-match.md) *(amended by [028](028-cli-domains-and-explicit-operations.md))* |
-| 014 | [The CLI is a component graph (`rebrew.app.plugin` + `rebrew.app.builtins`)](014-component-composition.md) |
+| 013 | [Byte-level library detection against linked archives](013-lib-match.md) *(amended by [028](028-cli-domains-and-explicit-operations.md); current route is `rebrew library match`)* |
+| 014 | [The CLI is a component graph](014-component-composition.md) |
 | 015 | [Compile backends: local docker images plus the recompile service](015-compile-backends.md) *(amended by [016](016-image-backed-native-profiles.md), [032](032-experimental-unshare.md))* |
 | 016 | [Image-backed native compiler profiles (gcc-14.2.0, clang-18.1.8, mingw-16.2.0, watcom-2.0-win16)](016-image-backed-native-profiles.md) *(amended by [017](017-standardized-toolchain-names.md))* |
-| 017 | [Standardized toolchain profile names (`<image-family>-<version>`)](017-standardized-toolchain-names.md) *(`msvc-7.0` now builds VC 7.0 RTM like `msvc-7.0-rtm`; see [TOOLCHAIN.md](../TOOLCHAIN.md))* |
-| 018 | [Single-file verify scope and baseline (`rebrew verify <file.c> --compare`)](018-single-file-verify.md) |
-| 019 | [Todo blocked category (`rebrew todo -c blocked`)](019-todo-blocked.md) *(superseded by [025](025-remove-todo-blocked-lens.md))* |
-| 020 | [Init scaffolding skill (`rebrew-init`)](020-init-skill.md) |
-| 021 | [Batch container compiles (`compile_batch_objs` / `precompile_batch`)](021-batch-compiles.md) |
+| 017 | [Standardized toolchain profile names](017-standardized-toolchain-names.md) *(`msvc-7.0` now builds VC 7.0 RTM like `msvc-7.0-rtm`; see [TOOLCHAIN.md](../TOOLCHAIN.md))* |
+| 018 | [Single-file verify scope and baseline](018-single-file-verify.md) |
+| 019 | [Todo blocked category](019-todo-blocked.md) *(superseded by [025](025-remove-todo-blocked-lens.md))* |
+| 020 | [Init scaffolding skill](020-init-skill.md) |
+| 021 | [Batch container compiles](021-batch-compiles.md) *(amended 2026-10-11 for nested sources; see status line)* |
 | 022 | [Shared single-file imports (`source import-related --shared`)](022-shared-single-file-imports.md) *(amended by [030](030-address-only-source.md))* |
 | 023 | [Markers: TOML single source (pure-C sources)](023-markers-toml-single-source.md) *(superseded by [030](030-address-only-source.md))* |
 | 024 | [PROVEN is not matched and not sticky](024-proven-is-not-matched.md) |
