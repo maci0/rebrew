@@ -239,9 +239,22 @@ def _run(cmd: str, cwd: Path) -> tuple[int, str]:
 
 
 def check_command_idempotency(cmd: str, cwd: Path) -> tuple[bool, str]:
-    """Run *cmd* twice and return (identical, diff_explanation)."""
+    """Run *cmd* twice and return (identical, diff_explanation).
+
+    Exit 1 is a mismatch outcome, not an error (the JSON contract), so a
+    read-only command may legitimately exit 1 with identical output on
+    both runs.  Any other nonzero exit identical on both runs is a broken
+    command, not determinism: it earns no PASS, or a gate goes green on a
+    command that never worked.
+    """
     code1, out1 = _run(cmd, cwd)
     code2, out2 = _run(cmd, cwd)
+    if code1 not in (0, 1) or code2 not in (0, 1):
+        return (
+            False,
+            f"command failed on both runs (exit {code1}, then {code2}): "
+            "identical failure output proves no determinism",
+        )
     if code1 != code2:
         return (
             False,
@@ -285,8 +298,8 @@ def outputs_identical(cmd: str, cwd: Path) -> bool:
     """Run *cmd* twice and return True when the JSON outputs match.
 
     The ``verify`` report's timestamp is normalized away.  Exit codes are
-    compared too, so a command that fails the same way both times is still
-    deterministic.
+    compared too, so a mismatch-outcome exit (1) identical on both runs
+    still counts; an error exit (2+) never does.
     """
     ok, _ = check_command_idempotency(cmd, cwd)
     return ok

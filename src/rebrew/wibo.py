@@ -6,8 +6,8 @@ them: ``init --install-wibo`` drops the flag for an image-backed profile, and
 ``toolchain install-wibo`` downloads it but leaves the docker-backed config
 untouched.  What survives is the legacy host-runner case — a toolchain
 registered without an ``image`` whose ``compiler.command`` names a wibo binary.
-This module finds such a binary (``find_wibo``) or downloads and verifies the
-latest release asset from GitHub (``download_wibo``).
+This module finds such a binary (``find_wibo``) or downloads the pinned
+release asset from GitHub (``download_wibo``).
 """
 
 from __future__ import annotations
@@ -30,7 +30,17 @@ class WiboError(RebrewError, RuntimeError):
     """Wibo lookup/download failure (unsupported host, bad release payload, bad download)."""
 
 
-_WIBO_API_URL = "https://api.github.com/repos/decompals/wibo/releases/latest"
+_WIBO_VERSION = "1.2.0"
+_WIBO_API_URL = f"https://api.github.com/repos/decompals/wibo/releases/tags/{_WIBO_VERSION}"
+#: Asset digests for ``_WIBO_VERSION``, verified by ``download_wibo`` against
+#: the bytes it fetched.  The release metadata's own ``digest`` field is a
+#: second source of truth, so a republished asset with a rewritten digest in
+#: the metadata could pass on its own say-so; the in-tree pins stop that.
+#: Bump both together when moving the version.
+_WIBO_SHA256: dict[str, str] = {
+    "wibo-i686": "2575d3b0a2f408b2c2b0850db56f1af5d005a138394a6774eba77b6708ecc304",
+    "wibo-x86_64": "13f86a2d618f0dbe67179d349625345eabf9b46450295cb4c904e49f6aff85af",
+}
 _WIBO_DEFAULT_PATH = Path("tools/wibo")
 
 #: Hosts GitHub release assets may resolve to.  A compromised or MITM'd
@@ -44,8 +54,8 @@ _WIBO_DOWNLOAD_HOSTS = frozenset(
         "release-assets.githubusercontent.com",
     }
 )
-#: The metadata GET stays on the API host. ``/releases/latest`` answers 302
-#: to the tag URL on the same host; an off-host hop would substitute the digest.
+#: The metadata GET stays on the API host. The tag URL answers 302 to the
+#: release URL on the same host; an off-host hop would substitute the digest.
 _WIBO_METADATA_HOSTS = frozenset({"api.github.com"})
 
 
@@ -157,10 +167,10 @@ def _trusted_wibo_metadata_url(url: str) -> str:
 
 
 def _read_release_metadata() -> dict[str, Any]:
-    """Fetch and parse latest release metadata from GitHub.
+    """Fetch and parse the pinned release metadata from GitHub.
 
     Redirects are followed only while each hop stays on ``api.github.com``.
-    ``/releases/latest`` is a same-host 302; an off-host ``Location`` would
+    The tag URL is a same-host 302; an off-host ``Location`` would
     substitute the JSON that supplies the asset digest.
     """
     body, current = _get_with_trusted_redirects(
@@ -182,13 +192,17 @@ def _read_release_metadata() -> dict[str, Any]:
 
 
 def download_wibo(dest: Path) -> str:
-    """Download latest wibo release binary to *dest* and return release tag_name.
+    """Download the pinned wibo release binary to *dest* and return its tag.
 
     Raises WiboError if the asset is not found, download fails,
-    or SHA-256 verification fails.
+    or SHA-256 verification fails against the in-tree ``_WIBO_SHA256`` pin.
     """
     release = _read_release_metadata()
     tag_name = str(release.get("tag_name", ""))
+    if tag_name != _WIBO_VERSION:
+        raise WiboError(
+            f"wibo release tag {tag_name!r} does not match the pinned {_WIBO_VERSION!r}"
+        )
     asset_name = _wibo_asset_name()
     assets_raw = release.get("assets", [])
     if not isinstance(assets_raw, list):
@@ -215,6 +229,18 @@ def download_wibo(dest: Path) -> str:
     ):
         raise WiboError(f"wibo release asset has malformed SHA256 digest: {asset_name}")
     expected_sha256 = expected_sha256.lower()
+    # The metadata digest only corroborates: the in-tree pin is what the
+    # fetched bytes must match, so a republished asset (or a rewritten
+    # metadata digest) cannot silently substitute a different binary.
+    pinned_sha256 = _WIBO_SHA256.get(asset_name)
+    if pinned_sha256 is None:
+        raise WiboError(f"no in-tree SHA256 pin for wibo asset: {asset_name}")
+    if expected_sha256 != pinned_sha256:
+        raise WiboError(
+            f"wibo release digest does not match the in-tree pin for {asset_name}: "
+            f"metadata {expected_sha256}, pin {_WIBO_VERSION} {pinned_sha256}"
+        )
+    expected_sha256 = pinned_sha256
     # Validate before the GET so a poisoned browser_download_url never leaves
     # the process (SSRF against link-local / intranet listeners).
     download_url = _trusted_wibo_download_url(download_url)

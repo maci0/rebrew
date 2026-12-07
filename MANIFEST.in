@@ -33,5 +33,10 @@ global-exclude *.py[cod]
 global-exclude __pycache__
 global-exclude .coverage
 global-exclude *.cover
+# Local environment files carry credentials; the committed example is a
+# template, not a config, and must not ship as if it were one.
+global-exclude .env
+global-exclude .env.*
+global-exclude *.env
 # Subpackage contributor docs — runtime package-data is explicit in pyproject.
 recursive-exclude src/rebrew AGENTS.md

@@ -1139,11 +1139,11 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 	[ $$# -eq 1 ] && [ -f "$$1" ] || { echo "ERROR: expected exactly one wheel in dist/ (run 'make build')"; exit 1; }; \
 	wheel=$$1; \
 	rm -rf .sdist-check; mkdir .sdist-check; \
+	trap 'rm -rf .sdist-check' EXIT; \
 	umask 022 && SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 \
 	  uv build --wheel --offline --no-sources --no-create-gitignore --out-dir .sdist-check --build-constraints build-constraints.txt \
 	  --require-hashes "$$sdist"; \
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl; \
-	rm -rf .sdist-check
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl
 
 # Install the existing wheel into a throwaway venv. Check package assets
 # including py.typed and each installed skill's SKILL.md, import rebrew,
@@ -1171,6 +1171,16 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	for f in dist/*.whl; do set -- "$$@" "$$f"; done; \
 	[ $$# -eq 1 ] && [ -f "$$1" ] || { echo "ERROR: expected exactly one wheel in dist/ (run 'make build')"; exit 1; }; \
 	wheel=$$1; \
+	if command -v sha256sum >/dev/null 2>&1; then \
+	  sha() { sha256sum "$$1" | cut -d' ' -f1; }; \
+	elif command -v shasum >/dev/null 2>&1; then \
+	  sha() { shasum -a 256 "$$1" | cut -d' ' -f1; }; \
+	else \
+	  echo "ERROR: no sha256sum or shasum on PATH (cannot check the wheel against dist/rebrew.buildinfo)"; exit 1; \
+	fi; \
+	RECORDED=$$(sed -n "s/^wheel-sha256=//p" dist/rebrew.buildinfo | head -n 1); \
+	[ -n "$$RECORDED" ] || { echo "ERROR: dist/rebrew.buildinfo has no wheel-sha256 line" >&2; exit 1; }; \
+	[ "$$RECORDED" = "$$(sha "$$wheel")" ] || { echo "ERROR: wheel-sha256: buildinfo records $$RECORDED, the wheel on disk hashes to $$(sha "$$wheel")" >&2; exit 1; }; \
 	rm -rf .venv-pkg; \
 	uv venv --python $(PYTHON_PIN) .venv-pkg; \
 	UV_PROJECT_ENVIRONMENT=.venv-pkg bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \

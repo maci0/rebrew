@@ -1448,6 +1448,10 @@ class TestSdistManifest:
             assert f"prune {tree}" in text, tree
         assert "recursive-exclude src/rebrew AGENTS.md" in text
         assert "global-exclude .coverage" in text
+        # Local environment files carry credentials: the sdist is built from
+        # a dirty tree, so they must stay out even when present.
+        assert "global-exclude .env" in text
+        assert "global-exclude .env.*" in text
         for doc in ("CHANGELOG.md", "SECURITY.md"):
             assert f"include {doc}" in text, doc
 

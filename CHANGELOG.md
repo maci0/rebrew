@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Fixed
+
+- Pin the wibo download: `download_wibo` fetched the floating `latest`
+  release and trusted the metadata digest it carried, so two installs on
+  different days could land different runners and a republished asset
+  passed on its own say-so. It now fetches the pinned `_WIBO_VERSION`
+  (1.2.0) and verifies the asset against the in-tree `_WIBO_SHA256` pin
+  (the metadata digest only corroborates); `smoke-wheel` verifies the
+  wheel against `dist/rebrew.buildinfo` before installing it,
+  `sdist-check` always cleans `.sdist-check/` (trap on exit) and the
+  sdist excludes local env files, and the idempotency check no longer
+  passes a read-only command that fails identically (exit 2+) on both
+  runs.
+
 ## [6.114.0] - 2026-12-07
 
 ### Removed

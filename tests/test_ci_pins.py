@@ -2066,6 +2066,24 @@ unshare() {
         assert ".venv-pkg/bin/rebrew --help" in recipe
         # A missing artifact must be named, not globbed literally into uv.
         assert '[ -f "$$1" ]' in recipe
+        # The bytes installed are the bytes the buildinfo describes: a
+        # standalone run on a tampered dist/ must not smoke-install whatever
+        # wheel happens to sit there.
+        assert "wheel-sha256" in recipe
+        assert recipe.index("wheel-sha256") < recipe.index("uv pip install")
+
+    def test_wibo_download_is_pinned(self) -> None:
+        """``download_wibo`` must not fetch a floating ``latest`` release.
+
+        The metadata digest corroborates the in-tree pin; it cannot be the
+        only check, or a republished asset with a rewritten metadata digest
+        passes on its own say-so and every host silently changes runner.
+        """
+        wibo = (ROOT / "src/rebrew/wibo.py").read_text(encoding="utf-8")
+        assert "releases/latest" not in wibo
+        assert "_WIBO_VERSION" in wibo
+        assert "_WIBO_SHA256" in wibo
+        assert "releases/tags/" in wibo
 
     def test_clone_resembl_preflights_bash(self) -> None:
         """``tools/ci_clone_resembl.sh`` is bash; the target says so, the shell does not."""

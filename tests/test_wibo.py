@@ -54,12 +54,12 @@ def _release_payload(digest: str) -> str:
     """Build the GitHub release metadata payload used by download_wibo tests."""
     return json.dumps(
         {
-            "tag_name": "v0.9.0",
+            "tag_name": wibo_mod._WIBO_VERSION,
             "assets": [
                 {
                     "name": "wibo-x86_64",
                     "browser_download_url": (
-                        "https://github.com/decompals/wibo/releases/download/v0.9.0/wibo-x86_64"
+                        f"https://github.com/decompals/wibo/releases/download/{wibo_mod._WIBO_VERSION}/wibo-x86_64"
                     ),
                     "digest": f"sha256:{digest}",
                 }
@@ -68,8 +68,14 @@ def _release_payload(digest: str) -> str:
     )
 
 
+def _pin_wibo(monkeypatch: pytest.MonkeyPatch, digest: str) -> None:
+    """Pin the in-tree wibo digest to *digest* so a fake binary verifies."""
+    monkeypatch.setattr(wibo_mod, "_WIBO_SHA256", {"wibo-x86_64": digest, "wibo-i686": digest})
+
+
 def _mock_wibo_http(monkeypatch: pytest.MonkeyPatch, payload: str, binary: bytes) -> None:
     """Patch platform + httpx.stream so download_wibo fetches *payload*/*binary*."""
+    _pin_wibo(monkeypatch, hashlib.sha256(binary).hexdigest())
     monkeypatch.setattr(sys, "platform", "linux", raising=False)
     monkeypatch.setattr("platform.machine", lambda: "x86_64")
 
@@ -144,7 +150,7 @@ class TestDownloadWibo:
         _mock_wibo_http(monkeypatch, _release_payload(digest), fake_binary)
 
         version = download_wibo(dest)
-        assert version == "v0.9.0"
+        assert version == wibo_mod._WIBO_VERSION
         assert dest.read_bytes() == fake_binary
         mode = dest.stat().st_mode
         assert mode & stat.S_IXUSR
@@ -154,8 +160,38 @@ class TestDownloadWibo:
     ) -> None:
         dest = tmp_path / "tools" / "wibo"
         _mock_wibo_http(monkeypatch, _release_payload("0" * 64), b"wrong-binary")
+        # Payload digest and pin agree (both zero); the fetched bytes do not.
+        _pin_wibo(monkeypatch, "0" * 64)
 
         with pytest.raises(RuntimeError, match="SHA256 mismatch"):
+            download_wibo(dest)
+        assert not dest.exists()
+
+    def test_metadata_digest_off_pin_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A republished asset whose metadata digest moved off the pin."""
+        dest = tmp_path / "tools" / "wibo"
+        binary = b"republished-binary"
+        _mock_wibo_http(monkeypatch, _release_payload(hashlib.sha256(binary).hexdigest()), binary)
+        _pin_wibo(monkeypatch, "0" * 64)
+
+        with pytest.raises(RuntimeError, match="does not match the in-tree pin"):
+            download_wibo(dest)
+        assert not dest.exists()
+
+    def test_release_tag_off_pin_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A newer ``latest`` tag must not ride the pinned digest table."""
+        dest = tmp_path / "tools" / "wibo"
+        binary = b"newer-wibo"
+        payload = _release_payload(hashlib.sha256(binary).hexdigest()).replace(
+            wibo_mod._WIBO_VERSION, "9.9.9"
+        )
+        _mock_wibo_http(monkeypatch, payload, binary)
+
+        with pytest.raises(RuntimeError, match="does not match the pinned"):
             download_wibo(dest)
         assert not dest.exists()
 
@@ -183,7 +219,7 @@ class TestDownloadWibo:
 
     def test_missing_asset_raises(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         dest = tmp_path / "tools" / "wibo"
-        payload = json.dumps({"tag_name": "v0.9.0", "assets": []})
+        payload = json.dumps({"tag_name": wibo_mod._WIBO_VERSION, "assets": []})
 
         monkeypatch.setattr(sys, "platform", "linux", raising=False)
         monkeypatch.setattr("platform.machine", lambda: "x86_64")
@@ -281,7 +317,9 @@ class TestDownloadWiboErrors:
     def test_assets_not_a_list(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
             "httpx.stream",
-            lambda _method, url, **kw: self._meta({"tag_name": "v1", "assets": "nope"}),
+            lambda _method, url, **kw: self._meta(
+                {"tag_name": wibo_mod._WIBO_VERSION, "assets": "nope"}
+            ),
         )
         with pytest.raises(RuntimeError, match="assets is not a list"):
             wibo_mod.download_wibo(tmp_path / "wibo")
@@ -291,7 +329,7 @@ class TestDownloadWiboErrors:
             "httpx.stream",
             lambda _method, url, **kw: self._meta(
                 {
-                    "tag_name": "v1",
+                    "tag_name": wibo_mod._WIBO_VERSION,
                     "assets": [
                         {"name": wibo_mod._wibo_asset_name(), "digest": "sha256:" + "ab" * 32}
                     ],
@@ -306,7 +344,7 @@ class TestDownloadWiboErrors:
             "httpx.stream",
             lambda _method, url, **kw: self._meta(
                 {
-                    "tag_name": "v1",
+                    "tag_name": wibo_mod._WIBO_VERSION,
                     "assets": [
                         {
                             "name": wibo_mod._wibo_asset_name(),
@@ -328,7 +366,7 @@ class TestDownloadWiboErrors:
         dest = tmp_path / "tools" / "wibo"
         payload = json.dumps(
             {
-                "tag_name": "v0.9.0",
+                "tag_name": wibo_mod._WIBO_VERSION,
                 "assets": [
                     {
                         "name": "wibo-x86_64",
@@ -348,6 +386,7 @@ class TestDownloadWiboErrors:
 
         monkeypatch.setattr(sys, "platform", "linux", raising=False)
         monkeypatch.setattr("platform.machine", lambda: "x86_64")
+        _pin_wibo(monkeypatch, "ab" * 32)
         monkeypatch.setattr("httpx.stream", _fake_httpx_stream)
 
         with pytest.raises(RuntimeError, match="not a trusted GitHub https host"):
@@ -362,7 +401,7 @@ class TestDownloadWiboErrors:
             if "api.github.com" in url:
                 return self._meta(
                     {
-                        "tag_name": "v1",
+                        "tag_name": wibo_mod._WIBO_VERSION,
                         "assets": [
                             {
                                 "name": wibo_mod._wibo_asset_name(),
@@ -376,6 +415,9 @@ class TestDownloadWiboErrors:
                 )
             raise httpx.HTTPError("dl failed")
 
+        monkeypatch.setattr(sys, "platform", "linux", raising=False)
+        monkeypatch.setattr("platform.machine", lambda: "x86_64")
+        _pin_wibo(monkeypatch, "ab" * 32)
         monkeypatch.setattr("httpx.stream", stream)
         with pytest.raises(RuntimeError, match="Failed to download wibo asset"):
             wibo_mod.download_wibo(tmp_path / "wibo")
@@ -423,7 +465,7 @@ class TestTrustedRedirects:
         assert fetched == [_WIBO_API_URL]
 
     def test_metadata_same_host_redirect_is_followed(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """``/releases/latest`` is a same-host 302; that hop must still parse."""
+        """The tag URL is a same-host 302; that hop must still parse."""
         tag_url = "https://api.github.com/repos/decompals/wibo/releases/123"
         fetched: list[str] = []
 

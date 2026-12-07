@@ -65,6 +65,20 @@ class TestOutputsIdentical:
         _install_rebrew(tmp_path, monkeypatch, 'echo "plain text"')
         assert outputs_identical("status --json", tmp_path)
 
+    def test_identical_error_exit_is_not_deterministic(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Exit 2 on both runs proves nothing: the command is broken."""
+        _install_rebrew(tmp_path, monkeypatch, 'echo \'{"error": "boom"}\'; exit 2')
+        assert not outputs_identical("status --json", tmp_path)
+
+    def test_identical_mismatch_exit_is_deterministic(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Exit 1 is a mismatch outcome (JSON contract), not an error."""
+        _install_rebrew(tmp_path, monkeypatch, "echo '{\"matched\": false}'; exit 1")
+        assert outputs_identical("status --json", tmp_path)
+
 
 class TestCliArgEdgeCases:
     def test_cwd_without_value_errors(self, capsys) -> None:
