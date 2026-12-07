@@ -1025,6 +1025,24 @@ def test_mz_file_size_exact_512_multiple(tmp_path: Path) -> None:
     assert code == bytes.fromhex("55 8b ec 5d c3")
 
 
+def test_mz_load_module_starts_at_header_paragraphs(tmp_path: Path) -> None:
+    """DOS loads from e_cparhdr * 16 even when the relocation table runs past it."""
+    import struct
+
+    from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
+
+    data = bytearray(1024)
+    data[0:2] = b"MZ"
+    struct.pack_into("<H", data, 4, 2)  # cp = 2 pages
+    struct.pack_into("<H", data, 6, 4)  # crlc = 4 entries, 0x1C..0x2C
+    struct.pack_into("<H", data, 8, 2)  # cparhdr = 0x20 bytes
+    struct.pack_into("<H", data, 0x18, 0x1C)  # lfarlc
+    data[0x20:0x30] = bytes(range(0x10, 0x20))
+    exe = tmp_path / "mzreloc.exe"
+    exe.write_bytes(bytes(data))
+    assert extract_bytes_at_va(load_binary(exe), 0, 16) == bytes(range(0x10, 0x20))
+
+
 def test_mz_code_size_clamped_to_truncated_file(tmp_path: Path) -> None:
     """A header claiming more pages than the file holds (truncated copy) must
     not report a code region past EOF."""

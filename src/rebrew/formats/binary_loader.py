@@ -1741,8 +1741,8 @@ def is_mz(path: str | Path) -> bool:
 def parse_mz_header(path: str | Path) -> dict[str, int]:
     """Parse a DOS MZ header, returning the code-region geometry.
 
-    Returns ``code_offset`` (file offset where the code starts — after the
-    header and relocation table), ``code_size`` (remaining file bytes),
+    Returns ``code_offset`` (file offset where the load module starts:
+    ``e_cparhdr * 16``, the end of the header paragraphs), ``code_size`` (remaining file bytes),
     ``entry_va`` (the CS:IP entry expressed as a linear ``segment*16+offset``
     address, the classic DOS convention used for function VAs), and
     ``va_base`` (linear address of ``code_offset`` — the first code byte's
@@ -1764,8 +1764,6 @@ def parse_mz_header(path: str | Path) -> dict[str, int]:
     if len(head) < 0x40 or head[:2] != b"MZ":
         raise _unparseable(path, "an MZ executable")
     cparhdr = int.from_bytes(head[0x08:0x0A], "little")
-    crlc = int.from_bytes(head[0x06:0x08], "little")
-    lfarlc = int.from_bytes(head[0x18:0x1A], "little")
     cs = int.from_bytes(head[0x16:0x18], "little")  # e_cs — NOT e_ss (0x0E)!
     ip = int.from_bytes(head[0x14:0x16], "little")
     cblp = int.from_bytes(head[0x02:0x04], "little")
@@ -1784,23 +1782,14 @@ def parse_mz_header(path: str | Path) -> dict[str, int]:
     # code region must not run past EOF.
     actual_size = Path(path).stat().st_size
     file_size = min(file_size, actual_size) if file_size else actual_size
-    header_size = cparhdr * 16
-    # The code region starts at the end of the header paragraphs — the MZ
-    # loader maps the file from cparhdr*16 onward as the load image.  The
-    # relocation table (at lfarlc, crlc entries) usually lives INSIDE the
-    # header area; only when it extends past the header does the code
-    # effectively start after it.  (The old `header_size + crlc*4` skipped
-    # the first crlc*4 bytes even when the table fit in the header —
-    # shifting every function VA by that amount.)
-    code_offset = max(header_size, lfarlc + crlc * 4)
-    if lfarlc == 0:
-        # No relocation table — code starts right after the header.
-        code_offset = header_size
-    # A truncated or forged header can place the code region past EOF (a
-    # header paragraph count or relocation pointer beyond the file).  Clamp
-    # it to the last byte so every consumer of the offset (section
-    # file_offset, text_raw_offset) stays inside the image.
-    code_offset = min(code_offset, actual_size)
+    # The load module starts at the end of the header paragraphs whatever
+    # e_lfarlc says: DOS maps the file from cparhdr*16 onward, so a relocation
+    # table that runs past the header is part of the image, and mz_code_spans
+    # addresses relocation sites from the same origin.  A truncated or forged
+    # header can place it past EOF; clamp it to the last byte so every
+    # consumer of the offset (section file_offset, text_raw_offset) stays
+    # inside the image.
+    code_offset = min(cparhdr * 16, actual_size)
     code_size = max(0, file_size - code_offset)
     entry_va = (cs * 16 + ip) & REAL_MODE_ADDRESS_MASK
     return {
@@ -1814,7 +1803,7 @@ def parse_mz_header(path: str | Path) -> dict[str, int]:
 def _load_mz(path: Path) -> BinaryInfo:
     """Build a BinaryInfo for a plain DOS MZ executable.
 
-    The code region (after the header + relocation table) becomes a single
+    The load module (everything after the header paragraphs) becomes a single
     pseudo ``.text`` section in segment-relative linear space: ``VA(F) =
     F - code_offset``, so the header's code segment ``e_cs`` lands at
     linear ``e_cs*16`` and the entry at ``e_cs*16 + e_ip`` — matching the

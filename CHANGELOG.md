@@ -46,6 +46,12 @@
 
 ### Fixed
 
+- A DOS MZ executable's VA 0 is file offset `e_cparhdr * 16`, where DOS
+  starts the load module, also when the relocation table runs past the
+  header paragraphs. Rebrew started VA 0 at the table's end in that case,
+  so every section VA, the entry VA and `mz_code_spans` (which addresses
+  relocation sites from `e_cparhdr * 16`) disagreed by the difference.
+  (D-engines10-1405)
 - The per-file address-comment dialect reads `[targets.<name>].module` and
   `[project].shared_dir` as `load_config` does. A module the loader trims
   (`"SERVER "`) or replaces by the derived name (a non-string) keyed no
