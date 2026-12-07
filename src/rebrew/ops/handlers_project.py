@@ -1068,7 +1068,11 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
             raise invalid_request("retained security source is unreadable") from None
         verify_files()
         for finding in findings:
-            path = project_file(root, finding["file"].removeprefix(str(root) + "/"), "source")
+            path = project_file(
+                root,
+                finding["file"].removeprefix(str(root) + os.sep).removeprefix(str(root) + "/"),
+                "source",
+            )
             if path not in expected:
                 raise invalid_request("security finding escapes the retained snapshot")
             finding["file"] = path.relative_to(root).as_posix()

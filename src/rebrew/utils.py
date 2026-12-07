@@ -2207,6 +2207,16 @@ def file_handle_lock(lock_fh: IO[str], *, shared: bool = False) -> Generator[Non
     """
     if fcntl is not None:
         fcntl.flock(lock_fh, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+    elif shared:
+        # msvcrt.locking has no shared mode: every lock is exclusive. Taking
+        # an exclusive lock here would still be correct (just slower), but
+        # silently upgrading a reader to a writer can deadlock a caller that
+        # already holds an exclusive lock on another handle in this process,
+        # so fail loudly instead of changing the lock's kind.
+        raise OSError(
+            f"could not lock {getattr(lock_fh, 'name', '<handle>')}: "
+            "shared locks are not supported on Windows"
+        )
     else:
         import msvcrt
 

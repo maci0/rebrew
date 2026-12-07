@@ -44,6 +44,31 @@ def test_every_rebrew_module_imports() -> None:
     assert failures == []
 
 
+def test_shared_file_lock_refuses_on_windows(tmp_path: Path) -> None:
+    """``file_handle_lock(shared=True)`` must not silently take ``LK_LOCK``.
+
+    ``msvcrt.locking`` has no shared mode, so the Windows branch previously
+    ignored *shared* and took an exclusive lock. The platforms job runs
+    this probe on Linux/macOS/Windows, pinning that drift where POSIX
+    hosts take ``LOCK_SH`` and Windows hosts refuse loudly instead.
+    """
+    from rebrew.utils import file_handle_lock
+
+    handle = (tmp_path / "probe.lock").open("a+", encoding="utf-8")
+    try:
+        if os.name == "posix":
+            with file_handle_lock(handle, shared=True):
+                pass
+        else:
+            with (
+                pytest.raises(OSError, match="shared locks are not supported"),
+                file_handle_lock(handle, shared=True),
+            ):
+                pass
+    finally:
+        handle.close()
+
+
 def _exchange_trees(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:
     """A staged tree and an installed project tree under *tmp_path*/*name*."""
     base = tmp_path / name
