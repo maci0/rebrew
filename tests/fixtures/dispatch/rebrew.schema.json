@@ -197,6 +197,16 @@
         403
       ]
     },
+    "idempotency-key-in-progress": {
+      "status": [
+        409
+      ]
+    },
+    "idempotency-key-reused": {
+      "status": [
+        409
+      ]
+    },
     "import-table-unreadable": {
       "status": [
         422
@@ -335,6 +345,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -698,6 +718,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -1407,6 +1437,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -2315,6 +2355,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -2461,6 +2511,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -2618,6 +2678,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -4019,6 +4089,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -4174,6 +4254,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -4270,6 +4360,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -4486,6 +4586,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -5004,6 +5114,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -5183,6 +5303,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -5763,6 +5893,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -5974,6 +6114,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -6120,6 +6270,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -6359,6 +6519,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -6730,6 +6900,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -6859,6 +7039,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -6967,6 +7157,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -7232,6 +7432,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -7640,6 +7850,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -7886,6 +8106,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -8124,6 +8354,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -8481,6 +8721,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -8868,6 +9118,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "import-table-unreadable": {
           "status": [
             422
@@ -9045,6 +9305,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -9350,6 +9620,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -9479,6 +9759,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -9724,6 +10014,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -9887,6 +10187,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -10206,6 +10516,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -11335,6 +11655,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -11480,6 +11810,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -11721,6 +12061,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -11818,6 +12168,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -11980,6 +12340,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -12411,6 +12781,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -13394,6 +13774,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -13595,6 +13985,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -13922,6 +14322,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-project-config": {
           "status": [
             400
@@ -14045,6 +14455,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-request": {
@@ -14335,6 +14755,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -14507,6 +14937,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -14743,6 +15183,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -15670,6 +16120,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {
@@ -17046,6 +17506,16 @@
             403
           ]
         },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
+          ]
+        },
         "invalid-request": {
           "status": [
             400,
@@ -17244,6 +17714,16 @@
         "host-not-allowed": {
           "status": [
             403
+          ]
+        },
+        "idempotency-key-in-progress": {
+          "status": [
+            409
+          ]
+        },
+        "idempotency-key-reused": {
+          "status": [
+            409
           ]
         },
         "invalid-project-config": {

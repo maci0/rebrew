@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import math
 import threading
@@ -33,6 +34,11 @@ from rebrew.ops.core import (
     ENGINE_ERROR,
     EXITS,
     HOST_NOT_ALLOWED,
+    IDEMPOTENCY_HEADER,
+    IDEMPOTENCY_KEY_IN_PROGRESS,
+    IDEMPOTENCY_KEY_REUSED,
+    IDEMPOTENCY_MAX_ENTRIES,
+    IDEMPOTENCY_RETENTION_SECONDS,
     INVALID_REQUEST,
     LATENCY_BUCKETS_MS,
     MAX_CONNECTIONS,
@@ -91,6 +97,21 @@ _AUTH_MAX_PEERS = 4096
 #: to loopback aliases until one finishes (mirrors ops staging's DNS slots).
 _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
+
+
+#: One claimed ``Idempotency-Key``: in flight (``done`` unset) or holding the
+#: completed reply a byte-identical retry replays.  ``fingerprint`` binds the
+#: key to its op/path and body so reuse with another request is refused.
+class _IdempotencyEntry:
+    __slots__ = ("done", "fingerprint", "headers", "reply", "status", "when")
+
+    def __init__(self, fingerprint: bytes) -> None:
+        self.fingerprint = fingerprint
+        self.done = threading.Event()
+        self.status: int | None = None
+        self.reply: bytes | None = None
+        self.headers: dict[str, str] | None = None
+        self.when: float | None = None
 
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
@@ -252,6 +273,8 @@ class OpsServer(ThreadingHTTPServer):
             self._per_op: dict[str, dict[str, float]] = {}
             self._auth_fail_lock = threading.Lock()
             self._auth_fails: dict[str, tuple[int, float]] = {}
+            self._idempotency_lock = threading.Lock()
+            self._idempotency: dict[str, _IdempotencyEntry] = {}
         except BaseException:
             # TCPServer has already bound and activated its socket. A failure in
             # post-bind setup must not leave that descriptor behind for a caller
@@ -352,6 +375,58 @@ class OpsServer(ThreadingHTTPServer):
             self._draining = True
             self._idle.wait_for(lambda: self._active == 0, timeout=timeout)
             return self._active
+
+    def _idempotency_claim(self, key: str, fingerprint: bytes) -> _IdempotencyEntry | None:
+        """Claim *key* for one run, or return the entry a retry must answer from.
+
+        ``None`` means this request owns the run.  A completed entry with the
+        same fingerprint replays; a different fingerprint, or an in-flight
+        same-fingerprint duplicate, is refused by the caller (409) rather
+        than run twice.  Expired completed replies are dropped first, so the
+        ledger cannot grow without bound.
+        """
+        now = ops_binding("time", time).monotonic()
+        with self._idempotency_lock:
+            expired = [
+                name
+                for name, entry in self._idempotency.items()
+                if entry.when is not None and now - entry.when > IDEMPOTENCY_RETENTION_SECONDS
+            ]
+            for name in expired:
+                del self._idempotency[name]
+            entry = self._idempotency.get(key)
+            if entry is None:
+                entry = _IdempotencyEntry(fingerprint)
+                self._idempotency[key] = entry
+                return None
+            return entry
+
+    def _idempotency_complete(
+        self, key: str, entry: _IdempotencyEntry, status: int, reply: bytes, headers: dict[str, str]
+    ) -> None:
+        """Publish *entry*'s reply for replay and drop the oldest past the cap."""
+        with self._idempotency_lock:
+            entry.status = status
+            entry.reply = reply
+            entry.headers = dict(headers)
+            entry.when = ops_binding("time", time).monotonic()
+            entry.done.set()
+            completed = [
+                (item.when or 0.0, name)
+                for name, item in self._idempotency.items()
+                if item.when is not None
+            ]
+            excess = len(completed) - IDEMPOTENCY_MAX_ENTRIES
+            if excess > 0:
+                for _when, name in sorted(completed)[:excess]:
+                    del self._idempotency[name]
+
+    def _idempotency_abandon(self, key: str, entry: _IdempotencyEntry) -> None:
+        """Drop an entry whose run raised before a reply existed to replay."""
+        with self._idempotency_lock:
+            if self._idempotency.get(key) is entry:
+                del self._idempotency[key]
+            entry.done.set()
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
         # A non-finite or negative latency poisons every aggregate:
@@ -563,6 +638,7 @@ class ProgressStream:
         if (retry := headers.get("Retry-After")) is not None:
             head["retry_after"] = int(retry)
         last = msgspec.json.encode(head)[:-1] + b', "reply": ' + reply + b"}\n"
+        self._handler._complete_idempotency(status, reply, headers)
         self._handler._free_slot()
         self._handler.wfile.write(last)
         self._handler._record_answer(status)
@@ -577,11 +653,14 @@ class OpsHandler(BaseHTTPRequestHandler):
     _request_started: float = 0.0
     #: This request holds one of ``OpsServer.slots``; see :meth:`_free_slot`.
     _holds_slot: bool = False
+    #: The ``(key, entry)`` this request claimed, until its reply publishes it.
+    _idempotency_claim: tuple[str, _IdempotencyEntry] | None = None
 
     @override
     def handle_one_request(self) -> None:  # (http.server API)
         self._request_started = time.perf_counter()
         self.request_id = next_request_id()
+        self._idempotency_claim = None
         self.path = ""
         stamp_request(self.request_id)
         super().handle_one_request()
@@ -729,6 +808,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         *,
         content_type: str = _JSON_CONTENT_TYPE,
     ) -> None:
+        self._complete_idempotency(status, body, headers)
         self._free_slot()
         self._response_size = len(body)
         self.send_response(status)
@@ -743,6 +823,27 @@ class OpsHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def _complete_idempotency(
+        self, status: int, body: bytes, headers: Mapping[str, str] | None
+    ) -> None:
+        """Publish this call's reply to its idempotency entry, once."""
+        claim = getattr(self, "_idempotency_claim", None)
+        if claim is None:
+            return
+        key, entry = claim
+        server = typing.cast("OpsServer", self.server)
+        server._idempotency_complete(key, entry, status, body, dict(headers or {}))
+        self._idempotency_claim = None
+
+    def _abandon_idempotency(self) -> None:
+        """Drop this call's idempotency entry when no reply was produced."""
+        claim = getattr(self, "_idempotency_claim", None)
+        if claim is None:
+            return
+        key, entry = claim
+        typing.cast("OpsServer", self.server)._idempotency_abandon(key, entry)
+        self._idempotency_claim = None
 
     def _request_error_body(self, code: str, detail: str, status: int) -> bytes:
         name = urlsplit(self.path).path.removeprefix("/")
@@ -921,6 +1022,46 @@ class OpsHandler(BaseHTTPRequestHandler):
         referer = self.headers.get("Referer")
         return referer is not None and bool(referer.strip())
 
+    def _idempotency_gate(self, server: OpsServer, name: str, body: bytes) -> bool:
+        """Claim the call's ``Idempotency-Key``; replay or refuse a duplicate.
+
+        Returns False when this request is answered here and must not run:
+        a completed same-request entry replays its stored reply, a key reused
+        with another request is refused, and an in-flight duplicate is
+        refused so two same-key calls never run the op at once.  Calls
+        without a key run unchanged.
+        """
+        key = self.headers.get(IDEMPOTENCY_HEADER)
+        if not key:
+            return True
+        fingerprint = hashlib.sha256(name.encode() + b"\0" + body).digest()
+        existing = server._idempotency_claim(key, fingerprint)
+        if existing is None:
+            with server._idempotency_lock:
+                self._idempotency_claim = (key, server._idempotency[key])
+            return True
+        if existing.fingerprint != fingerprint:
+            self._refuse(
+                IDEMPOTENCY_KEY_REUSED,
+                "the Idempotency-Key was already used for a different request",
+                409,
+            )
+            return False
+        if not existing.done.is_set() or existing.reply is None:
+            self._refuse(
+                IDEMPOTENCY_KEY_IN_PROGRESS,
+                "the call with this Idempotency-Key is still running",
+                409,
+            )
+            return False
+        self._send(
+            typing.cast("int", existing.status),
+            existing.reply,
+            existing.headers,
+            content_type=_JSON_CONTENT_TYPE,
+        )
+        return False
+
     def _answer(self, server: OpsServer) -> None:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         # CSRF defense-in-depth happens in _post before auth; this guard keeps
@@ -966,6 +1107,8 @@ class OpsHandler(BaseHTTPRequestHandler):
             chunks.append(chunk)
             remaining -= len(chunk)
         body = b"".join(chunks)
+        if not self._idempotency_gate(server, urlsplit(self.path).path.removeprefix("/"), body):
+            return
         answered = threading.Event()
         watcher = threading.Thread(
             target=self._watch_caller, args=(cancellation, answered), daemon=True
@@ -985,8 +1128,10 @@ class OpsHandler(BaseHTTPRequestHandler):
                 server.config, urlsplit(self.path).path.removeprefix("/"), body
             )
         except EXITS:
+            self._abandon_idempotency()
             raise
         except BaseException:  # no call ends without a reply
+            self._abandon_idempotency()
             logger.exception("%s answer failed trace_id=%s", self.request_id, trace_id())
             server.record_unhandled()
             status = 500

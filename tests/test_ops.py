@@ -8105,6 +8105,123 @@ class TestCallerOpTable:
             assert server.drain(WAIT_SECONDS) == 0
         assert (first[0], second[0]) == (200, 200), second
 
+    def test_a_replayed_idempotency_key_replays_the_reply_without_rerunning(
+        self,
+    ) -> None:
+        """A retry after a lost response replays the stored reply.
+
+        The backend's clients retry a POST whose reply was lost after the op
+        committed its writes (and, for a compiling op, billed remote
+        compiles). Without a dedup key each retry re-runs the op. With one,
+        the second execution returns the first reply and the op runs once.
+        """
+        from rebrew.ops import OpsServer, WorkerConfig
+
+        calls = 0
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            return 200, json.dumps({"calls": calls}).encode()
+
+        def post(port: int, key: str, body: bytes = b"{}") -> tuple[int, bytes]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(
+                    "POST",
+                    "/engine.echo",
+                    body=body,
+                    headers={
+                        "Authorization": f"Bearer {TOKEN}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": key,
+                    },
+                )
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            try:
+                assert post(port, "call-1") == (200, b'{"calls": 1}')
+                assert post(port, "call-1") == (200, b'{"calls": 1}')
+                assert post(port, "call-2") == (200, b'{"calls": 2}')
+                # Same key, different body: a caller bug, not a replay.
+                status, reply = post(port, "call-1", b'{"changed": true}')
+                assert status == 409
+                assert json.loads(reply)["error"] == "idempotency-key-reused"
+            finally:
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert calls == 2
+
+    def test_concurrent_duplicate_key_gets_one_run_and_one_in_progress_refusal(
+        self,
+    ) -> None:
+        """Two same-key requests at once never both run the op."""
+        from rebrew.ops import OpsServer, WorkerConfig
+
+        calls = 0
+        entered = threading.Event()
+        release = threading.Event()
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            entered.set()
+            assert release.wait(WAIT_SECONDS)
+            return 200, b'{"done": true}'
+
+        def post(port: int) -> tuple[int, bytes]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(
+                    "POST",
+                    "/engine.echo",
+                    body=b"{}",
+                    headers={
+                        "Authorization": f"Bearer {TOKEN}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": "call-1",
+                    },
+                )
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            replies: list[tuple[int, bytes]] = []
+            first = threading.Thread(target=lambda: replies.append(post(port)))
+            first.start()
+            try:
+                assert entered.wait(WAIT_SECONDS)
+                status, reply = post(port)
+                assert status == 409
+                assert json.loads(reply)["error"] == "idempotency-key-in-progress"
+            finally:
+                release.set()
+                first.join(WAIT_SECONDS)
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert replies == [(200, b'{"done": true}')]
+        assert calls == 1
+
 
 class TestDecompilersOffered:
     """The engine offers only the decompilers that can run here, says so in

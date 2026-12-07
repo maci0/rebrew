@@ -2,6 +2,8 @@
 
 ### Added
 
+- `rebrew ops serve` accepts an optional `Idempotency-Key` header: a retry with the same key and byte-identical body replays the first reply instead of re-running the op, so a lost response cannot re-bill remote compiles or re-apply writes. A key reused with a different body (`idempotency-key-reused`) or still in flight (`idempotency-key-in-progress`) is refused 409. Completed replies are retained one hour, at most 1024.
+
 - `--no-color` (and `NO_COLOR`, per no-color.org) now disables color in help and text output (`rebrew.cli.disable_color` / `honor_no_color_env`, `rebrew.app.main`); `FORCE_COLOR=0` is honored the same way. No command or flag is removed or renamed.
 
 ### Performance

@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "7644b79f689eac9f67171705b6a172c55799b641b07fbd08785d47c001cb7517"
+DISPATCH_SCHEMA_SHA256 = "d184e2852634b3fbd8329c174b9d71e187460f86ce67b744b892f2700fc6bebe"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -285,6 +285,17 @@ BUSY_RETRY_AFTER_SECONDS = 5
 #: Request header naming the seconds the caller waits for the call; ``serve``
 #: cancels the call once they pass.
 TIMEOUT_HEADER = "X-Rebrew-Timeout"
+
+#: Request header naming one logical call across its retries.  ``serve``
+#: replays the first reply for a repeated key with a byte-identical body
+#: instead of running the op again, so a reply lost after the op committed
+#: cannot bill or write twice.  Optional: no key runs as before.
+IDEMPOTENCY_HEADER = "Idempotency-Key"
+#: Seconds a completed ``Idempotency-Key`` reply is retained for replay.
+#: Bounds the dedup ledger; a retry after this window re-runs the op.
+IDEMPOTENCY_RETENTION_SECONDS = 3600.0
+#: Completed replies retained at most, whatever the window holds.
+IDEMPOTENCY_MAX_ENTRIES = 1024
 
 #: Seconds of its deadline a child command keeps to finish and print its
 #: report: the call deadline it gets in ``REBREW_CALL_DEADLINE``
@@ -739,6 +750,10 @@ HOST_NOT_ALLOWED = "host-not-allowed"
 CROSS_ORIGIN = "cross-origin"
 METHOD_NOT_ALLOWED = "method-not-allowed"
 AUTH_THROTTLED = "auth-throttled"
+#: An ``Idempotency-Key`` reused with a different request (409).
+IDEMPOTENCY_KEY_REUSED = "idempotency-key-reused"
+#: The same ``Idempotency-Key`` is in flight (409).
+IDEMPOTENCY_KEY_IN_PROGRESS = "idempotency-key-in-progress"
 
 #: Every refusal code an op or the HTTP transport answers, and the statuses it is
 #: answered with.  The dispatch schema publishes it as ``errors``
@@ -754,6 +769,8 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     METHOD_NOT_ALLOWED: (405,),
     UNAUTHORIZED: (401,),
     AUTH_THROTTLED: (429,),
+    IDEMPOTENCY_KEY_REUSED: (409,),
+    IDEMPOTENCY_KEY_IN_PROGRESS: (409,),
     HOST_NOT_ALLOWED: (403,),
     CROSS_ORIGIN: (403,),
     ENGINE_ERROR: (500,),
@@ -792,6 +809,8 @@ DISPATCH_PROBLEMS = frozenset(
         METHOD_NOT_ALLOWED,
         UNAUTHORIZED,
         AUTH_THROTTLED,
+        IDEMPOTENCY_KEY_REUSED,
+        IDEMPOTENCY_KEY_IN_PROGRESS,
         HOST_NOT_ALLOWED,
         CROSS_ORIGIN,
         ENGINE_ERROR,
