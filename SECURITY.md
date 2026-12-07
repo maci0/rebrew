@@ -388,6 +388,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `revision > 0` / `schema_version = 1` CHECK `NOT VALID` and validates
   it in the same transaction (a violating row rolls the upgrade back).
   Queries have a 30-second statement timeout and diagnostics are redacted.
+  The `(project, path text_pattern_ops)` prefix index is likewise rebuilt
+  when the catalog shows it missing, invalid, or over the wrong
+  columns/opclasses (`_ensure_prefix_index` in
+  `src/rebrew/metadata/pgsql.py`), instead of trusting `IF NOT EXISTS` to
+  repair a same-name index.
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries
   `typeof(path) = 'text'` (plus an embedded-NUL refusal) and the
   `_PATH_CHECK`, `typeof(revision) = 'integer'` with `revision > 0`, and
@@ -457,7 +462,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
-- **Same-stat rewrite freshness.** Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the verify cache, source/headers fingerprints, and metadata parsed-member cache revalidate by SHA-256 content hash (or bypass the cache) instead of stat alone, so pre-rewrite bytes/verdicts are not served as current; a file changed mid-read is not memoized (`_VERIFY_CACHE_RACY_NS`/`content_hash` in `src/rebrew/verify/cache.py`, `_RACY_NS` in `src/rebrew/verify/hash.py`, `metadata_fingerprint`/`_parsed_member` in `src/rebrew/metadata/files.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path.
+- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (`_RACY_NS` in `src/rebrew/verify/hash.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
@@ -482,3 +487,38 @@ These are checked behaviors, not guarantees beyond their stated scope.
   read or its COFF/ELF parse fails, instead of degrading string/label
   resolution in silence. The fallback COFF `parse is None` in
   `_extract_string_symbols` and `_extract_local_labels` still return `{}` silently.
+- **Untrusted terminal names.** One-line table cells/verdicts render
+  symbol/module/file/status names through `untrusted_ident` in
+  `src/rebrew/utils.py` (markup escaped, invisible/control characters as
+  `\xNN`, line breaks escaped so a name cannot fabricate an extra line);
+  block text uses `untrusted_text`/`untrusted_literal`.
+- **Job-compile socket spelling at consumers.** `REBREW_JOB_COMPILE_SOCKET`
+  is refused unless it is exactly `/run/rebrew-job/owner.sock`, both in
+  `cfg effective` (`check_env_job_compile_socket` in
+  `src/rebrew/config/env.py`) and at the compile consumers in
+  `src/rebrew/compiler/compile.py`, so a misspelling cannot silently
+  disable the recompile-key gate and fall back to TCP.
+- **Ops non-UTF-8 disk names.** A successful ops answer carrying a lone
+  surrogate (a non-UTF-8 filename decoded `surrogateescape`) is refused
+  as a 500 in `dispatch` (`_has_lone_surrogate` in
+  `src/rebrew/ops/__init__.py`); an `error_body` detail replaces each
+  surrogate with U+FFFD before encoding (`src/rebrew/ops/core.py`), and
+  compiling-op refusals keep their `remote_compile` totals, including
+  the transport engine-failure 500 (`_request_error_body` in
+  `src/rebrew/ops/http.py`).
+- **Backup carry for exports and transfer snapshots.** Metadata backup
+  bundles carry in-tree `coverage-*.toml` exports and TOML-backend
+  `.before-transfer` snapshots beside each store
+  (`extra_durable_sources` in `src/rebrew/metadata/sqlite.py`); durable
+  sources not carried are named (`uncarried_backup_references`) instead
+  of being silently dropped. An absolute `--output` outside the tree
+  remains the operator's separate copy.
+- **Latency, coverage-percent, and token-estimate guards.** Ops and
+  dashboard latency aggregation drops a non-finite/negative clock step
+  to 0.0 (`OpsServer.record_request` in `src/rebrew/ops/http.py`,
+  `log_request` in `src/rebrew/coverage/dashboard.py`); the catalog
+  `coveragePercent` is floored, not rounded (`floor_pct` in
+  `src/rebrew/catalog/grid.py` / `src/rebrew/utils.py`); the LLM prompt
+  token estimate ceils (`_request_token_ceiling` in
+  `src/rebrew/matching/llm_seed.py`), so a partial token is reserved,
+  not floored away.
