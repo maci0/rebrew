@@ -53,9 +53,22 @@ globalThis.fetch = async (path) => {
 					: url.pathname === "/api/history"
 						? url.searchParams.get("q") === "nope"
 							? { total: 0, history: [] }
-							: { total: 1, history: [["0x401000", "func_a", "STUB", "EXACT", "2026-01-01T00:00:00Z"]] }
+							: {
+									total: 1,
+									history: [
+										[
+											"0x401000",
+											"func_a",
+											"STUB",
+											"EXACT",
+											"2026-01-01T00:00:00Z",
+										],
+									],
+								}
 						: {
-								sections: [[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
+								sections: [
+									[".text", 64, 66, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+								],
 							};
 	return { ok: true, json: async () => body };
 };
@@ -177,6 +190,9 @@ assert.ok(
 // through the same empty-message path by loading with no matching stub row.
 el("hq").value = "nope";
 await loadHistory();
-assert.match(el("history-empty").innerHTML, /No history entries match this search/);
+assert.match(
+	el("history-empty").innerHTML,
+	/No history entries match this search/,
+);
 assert.match(el("history-empty").innerHTML, /Clear search/);
 assert.doesNotMatch(el("history-empty").innerHTML, /empty-r-history/);

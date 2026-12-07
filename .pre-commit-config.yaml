@@ -23,10 +23,13 @@ repos:
       - id: end-of-file-fixer
       - id: check-merge-conflict
       - id: check-json
+        # G-prefixed fuzz seed (selector byte + JSON rows), not a JSON document.
+        exclude: ^tests/fixtures/pdb_catalog/ghidra_data_labels\.json$
       - id: check-yaml
       - id: check-toml
-        # deliberately truncated input for the metadata TOML reader tests
-        exclude: ^tests/fixtures/metadata_doc/truncated\.toml$
+        # deliberately truncated input for the metadata TOML reader tests,
+        # plus the binary-garbage project-config fuzz seed.
+        exclude: ^(tests/fixtures/metadata_doc/truncated\.toml|tests/fixtures/project_config/garbage\.toml)$
       - id: mixed-line-ending
         args: [--fix=lf]
 

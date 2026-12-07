@@ -4,7 +4,7 @@ Detail for intake steps 5-8. The core loop (doctor, FLIRT, coverage, initial
 triage) stays in SKILL.md; load this when assessing scope or generating
 first skeletons. Skeleton flags, batch exclusions, `--decomp-body`
 validation, and the decompiled-body caution: `rebrew-workflow` SS2
-([§2](../rebrew-workflow/SKILL.md#2-skeleton-and-investigate)).
+([§2](../../rebrew-workflow/SKILL.md#2-skeleton-and-investigate)).
 
 ## 5. Infer compilation units
 
