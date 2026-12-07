@@ -1,6 +1,6 @@
 # RFC-001: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (2026-11-30).
+- **Status**: Accepted (2026-11-30), recorded in [ADR-036](../adr/036-supervised-tenant-parsers.md).
   Stages [(a)](#fork-server-stage-a), [(b)](#stage-b) and [(d)](#stage-d)
   shipped in this checkout. [(c)](#stage-c) is partial.
 - **Date**: 2026-12-01 (proposal recorded)

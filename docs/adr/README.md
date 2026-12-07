@@ -32,14 +32,14 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 002 | [NE function enumeration: Borland markers vs MSVC-style segments](002-ne-function-enumeration.md) |
 | 003 | [NE import parsing degrades to module list, never fabricates](003-ne-imports-degrade-to-modules.md) |
 | 004 | [Intake re-discovery prunes only exact auto-stubs](004-intake-prunes-stale-stubs.md) *(amended by [030](030-address-only-source.md))* |
-| 005 | [Toolchain detection: backend order + NE marker family + linker fallback](005-toolchain-detection.md) |
+| 005 | [Toolchain detection: backend order, NE marker family, linker fallback](005-toolchain-detection.md) |
 | 006 | [Standardized toolchain invocation (docker-first, host fallback)](006-toolchain-standardization.md) *(amended by [007](007-complete-containerization-reproducibility.md), [008](008-docker-only-execution.md), [011](011-external-toolchains-checkout.md), [016](016-image-backed-native-profiles.md); packaged profiles now use images)* |
 | 007 | [Complete containerization + unified byte-reproducibility gate](007-complete-containerization-reproducibility.md) *(amended by [011](011-external-toolchains-checkout.md), [016](016-image-backed-native-profiles.md); see status lines)* |
 | 008 | [Docker-only toolchain execution (no host wine/dosbox)](008-docker-only-execution.md) *(amended by [016](016-image-backed-native-profiles.md), [032](032-experimental-unshare.md); see status lines)* |
-| 009 | [Cross-target function import](009-cross-target-import.md) *(amended by [022](022-shared-single-file-imports.md), [024](024-proven-is-not-matched.md), [028](028-cli-domains-and-explicit-operations.md), [030](030-address-only-source.md); current route is `rebrew source import-related`)* |
+| 009 | [Cross-target function import (`rebrew source import-related`)](009-cross-target-import.md) *(amended by [022](022-shared-single-file-imports.md), [024](024-proven-is-not-matched.md), [028](028-cli-domains-and-explicit-operations.md), [030](030-address-only-source.md); current route is `rebrew source import-related`)* |
 | 010 | [Shared multi-version sources (`src/shared` + per-target defines)](010-shared-multi-version-sources.md) *(amended by [030](030-address-only-source.md): address anchors replaced the `// FUNCTION:` marker)* |
 | 011 | [Toolchain build source moves to the sibling recompile-toolchains checkout](011-external-toolchains-checkout.md) |
-| 012 | [Metadata store tiers: canonical vs derived vs cache](012-metadata-store-tiers.md) (see [METADATA.md](../METADATA.md)) *(amended by [023](023-markers-toml-single-source.md), [030](030-address-only-source.md), [031](031-live-coverage-views.md), [033](033-consolidated-source-evidence.md), [034](034-metadata-storage-backends.md), [035](035-metadata-replication.md); [030](030-address-only-source.md) superseded [023](023-markers-toml-single-source.md))* |
+| 012 | [Metadata store tiers (canonical vs derived vs cache)](012-metadata-store-tiers.md) (see [METADATA.md](../METADATA.md)) *(amended by [023](023-markers-toml-single-source.md), [030](030-address-only-source.md), [031](031-live-coverage-views.md), [033](033-consolidated-source-evidence.md), [034](034-metadata-storage-backends.md), [035](035-metadata-replication.md); [030](030-address-only-source.md) superseded [023](023-markers-toml-single-source.md))* |
 | 013 | [Byte-level library detection against linked archives (`rebrew library match`)](013-lib-match.md) *(amended by [028](028-cli-domains-and-explicit-operations.md))* |
 | 014 | [The CLI is a component graph (`rebrew.app.plugin` + `rebrew.app.builtins`)](014-component-composition.md) |
 | 015 | [Compile backends: local docker images plus the recompile service](015-compile-backends.md) *(amended by [016](016-image-backed-native-profiles.md), [032](032-experimental-unshare.md))* |
@@ -50,7 +50,7 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 020 | [Init scaffolding skill (`rebrew-init`)](020-init-skill.md) |
 | 021 | [Batch container compiles (`compile_batch_objs` / `precompile_batch`)](021-batch-compiles.md) |
 | 022 | [Shared single-file imports (`source import-related --shared`)](022-shared-single-file-imports.md) *(amended by [030](030-address-only-source.md))* |
-| 023 | [Markers: TOML single source](023-markers-toml-single-source.md) *(superseded by [030](030-address-only-source.md))* |
+| 023 | [Markers: TOML single source (pure-C sources)](023-markers-toml-single-source.md) *(superseded by [030](030-address-only-source.md))* |
 | 024 | [PROVEN is not matched and not sticky](024-proven-is-not-matched.md) |
 | 025 | [Remove the todo blocked lens](025-remove-todo-blocked-lens.md) |
 | 026 | [One installed CLI for routine commands](026-unified-cli-entry-point.md) *(amended by [027](027-build-hooks-under-umbrella.md))* |
@@ -63,3 +63,4 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 033 | [Source evidence shares the function metadata store](033-consolidated-source-evidence.md) |
 | 034 | [Managed metadata storage backends](034-metadata-storage-backends.md) *(amended by [035](035-metadata-replication.md))* |
 | 035 | [Ordered metadata reads and durable replicated writes](035-metadata-replication.md) |
+| 036 | [Supervised subprocesses for tenant parsers](036-supervised-tenant-parsers.md) |
