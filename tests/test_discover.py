@@ -836,6 +836,19 @@ class TestEhFrame:
         assert [va for va, _s, _n in kept] == [0x401000, 0x401020]
 
 
+def test_elf_symbols_warns_on_unreadable_binary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from rebrew.binary.discover import elf_function_symbols
+
+    missing = tmp_path / "absent.elf"
+    with caplog.at_level(logging.WARNING, logger="rebrew.binary.discover"):
+        assert elf_function_symbols(missing) == []
+    assert "elf symbols discoverer" in caplog.text and str(missing) in caplog.text
+
+
 def test_a_stripped_elf_is_discovered_from_its_unwind_records(tmp_path: Path) -> None:
     """Every function of 8+ bytes of a stripped ELF, at its exact start and size."""
     import shutil

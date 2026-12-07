@@ -74,7 +74,8 @@ def _is_pe_file(path: Path) -> bool:
 
     try:
         return bool(lief.is_pe(str(path)))
-    except Exception:
+    except Exception as exc:
+        log.warning("LIEF is_pe probe failed for %s: %s", path, exc)
         return False
 
 
@@ -367,7 +368,11 @@ def section_entropies(path: str | Path) -> list[dict[str, object]]:
     try:
         info = load_binary(p)
         raw = info.data
-    except Exception:
+    except Exception as exc:
+        # A readable file LIEF did not recognize as a PE still owes an
+        # explanation when the generic loader rejects it too; "no sections"
+        # is the answer for a format with no sections, not for a failed read.
+        log.warning("section_entropies: cannot load %s: %s", p, exc)
         return []
     out: list[dict[str, object]] = []
     for name, section in info.sections.items():
@@ -409,7 +414,8 @@ def _fuzzy_hashes(path: Path) -> dict[str, str | None]:
         return {}
     try:
         raw = path.read_bytes()
-    except OSError:
+    except OSError as exc:
+        log.warning("fuzzy hashes: cannot read %s: %s", path, exc)
         return {}
     out: dict[str, str | None] = {}
     if tlsh_mod is not None:

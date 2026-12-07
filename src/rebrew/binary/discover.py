@@ -351,7 +351,10 @@ def elf_function_symbols(binary: Path) -> list[tuple[int, int, str]]:
             if previous is None or (size > previous[0]):
                 found[va] = (size, name)
         return [(va, size, name) for va, (size, name) in sorted(found.items())]
-    except OSError, ValueError, TypeError:
+    except (OSError, ValueError, TypeError) as exc:
+        # Same signal as the eh_frame/pdata discoverers: a failure to read
+        # the image must not look like "no ELF symbols".
+        logger.warning("elf symbols discoverer: cannot read %s: %s", binary, exc)
         return []
 
 

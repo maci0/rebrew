@@ -300,6 +300,19 @@ class TestSectionEntropies:
         path.write_text("not a binary\n", encoding="utf-8")
         assert section_entropies(path) == []
 
+    def test_unloadable_path_warns_instead_of_silent_empty(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A directory exists (so the missing-file early return does not apply)
+        # but cannot load as a binary: the [] answer must carry the cause.
+        import logging
+
+        target = tmp_path / "adir"
+        target.mkdir()
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.fingerprints"):
+            assert section_entropies(target) == []
+        assert "cannot load" in caplog.text and str(target) in caplog.text
+
 
 class TestFingerprintBundle:
     def test_required_keys(self) -> None:
