@@ -440,7 +440,13 @@ class TestHistory:
                 for i in range(HISTORY_RETENTION + 50)
             ],
         }
-        doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
+        # Pin *now* after every carried stamp: the default fresh stamp is
+        # wall-clock (or SOURCE_DATE_EPOCH under bare pytest), which can
+        # sort before the seed and be dropped as the oldest row instead.
+        fresh_now = datetime.fromisoformat(_minute_stamp(HISTORY_RETENTION + 50))
+        doc = tomllib.loads(
+            render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous, now=fresh_now)
+        )
         history = doc["history"]
         # 10050 carried + 1 new, capped at HISTORY_RETENTION.
         assert len(history) == HISTORY_RETENTION
