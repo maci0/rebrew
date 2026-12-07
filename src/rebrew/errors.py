@@ -128,18 +128,28 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
     return exc
 
 
-def _json_safe(value: Any) -> Any:
+def _json_safe(value: Any, _seen: frozenset[int] = frozenset()) -> Any:
     """Convert paths, mapping keys, and nested containers to JSON-friendly values.
 
     Paths and mapping keys become strings. Lists, tuples, sets, and frozen sets
     become lists of converted values. Other values pass through unchanged.
+    A container that (transitively) contains itself renders as ``None`` at
+    the cycle point rather than recursing until ``RecursionError``: error
+    fields are caller-constructed, so a self-referential one must still
+    serialize.
     """
     if isinstance(value, PurePath):
         return str(value)
     if isinstance(value, Mapping):
-        return {str(k): _json_safe(v) for k, v in value.items()}
+        if id(value) in _seen:
+            return None
+        seen = _seen | {id(value)}
+        return {str(k): _json_safe(v, seen) for k, v in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
-        return [_json_safe(v) for v in value]
+        if id(value) in _seen:
+            return None
+        seen = _seen | {id(value)}
+        return [_json_safe(v, seen) for v in value]
     return value
 
 

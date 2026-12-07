@@ -492,17 +492,14 @@ def show(
     doc, _ = load_toml(json_mode=json_output)
 
     if key is None:
-        if json_output:
-            import tomllib
+        # Redact only after a plain round-trip so credential values never
+        # leave the process via stdout (the round-trip also drops comments).
+        import tomllib
 
-            raw_doc = tomllib.loads(tomlkit.dumps(doc))
+        raw_doc = tomllib.loads(tomlkit.dumps(doc))
+        if json_output:
             json_print(_redact_secrets(raw_doc))
         else:
-            # tomlkit.dumps keeps comments; redact only after a plain round-trip
-            # so credential values never leave the process via stdout.
-            import tomllib
-
-            raw_doc = tomllib.loads(tomlkit.dumps(doc))
             print(tomlkit.dumps(_redact_secrets(raw_doc)))
         return
 

@@ -40,6 +40,9 @@ log = logging.getLogger(__name__)
 _REBREW_DIR = ".rebrew"
 _GA_RUNS_FILE = "ga_runs.jsonl"
 
+#: Cap on ``.1``/``.2`` backup generations searched for a free rotation slot.
+_GA_BACKUP_ROTATION_MAX = 1000
+
 #: Serializes in-process appends to ``ga_runs.jsonl``.  Parallel
 #: ``match batch -j N`` stubs all call :func:`record_ga_run`; O_APPEND is
 #: only atomic for writes ≤ PIPE_BUF, and a buffered text write of a large
@@ -1002,13 +1005,19 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
             # directory must not destroy the previous point-in-time copy.
             rotated = dest.with_name(dest.name + ".1")
             if rotated.is_file() and rotated.read_bytes() != previous:
-                n = 1
-                while True:
+                # Bound the rotation search: suffixes are distinct files,
+                # but an unbounded scan would run until the filesystem
+                # rejects an overlong name instead of failing cleanly.
+                for n in range(1, _GA_BACKUP_ROTATION_MAX + 1):
                     candidate = dest.with_name(f"{dest.name}.{n + 1}")
                     if not candidate.is_file() or candidate.read_bytes() == previous:
                         rotated = candidate
                         break
-                    n += 1
+                else:
+                    raise ValueError(
+                        f"GA run log backup rotation exhausted at {dest} "
+                        f"({_GA_BACKUP_ROTATION_MAX} generations)"
+                    )
             if not rotated.is_file() or rotated.read_bytes() != previous:
                 atomic_write_bytes(rotated, previous, mode=0o644)
         atomic_write_bytes(dest, payload, mode=0o644)

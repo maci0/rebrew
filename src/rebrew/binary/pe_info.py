@@ -252,21 +252,24 @@ def _to_int(value: Any) -> int | None:
     ``OverflowError``.  ``bool`` follows the module's existing rule
     (read as 0/1).
     """
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if math.isfinite(value) and value.is_integer() else None
-    try:
-        return int(value)
-    except TypeError, ValueError, OverflowError:
-        inner = getattr(value, "value", None)
-    if inner is not None:
-        return _to_int(inner)
-    return None
+    seen: set[int] = set()
+    while True:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value) if math.isfinite(value) and value.is_integer() else None
+        try:
+            return int(value)
+        except TypeError, ValueError, OverflowError:
+            inner = getattr(value, "value", None)
+        if inner is None or id(value) in seen:
+            return None
+        seen.add(id(value))
+        value = inner
 
 
 def _text(value: Any) -> str:
@@ -447,9 +450,11 @@ _NE_SEG_DATA = 0x0001
 
 def _ne_description(data: bytes, offset: int, size: int) -> str | None:
     """First entry of the non-resident name table: the module description, when present."""
-    if size == 0 or offset + 1 > len(data):
+    if size <= 1 or offset + 1 > len(data):
         return None
-    length = data[offset]
+    # *size* is the whole table extent (length byte included); a corrupt
+    # length byte must not read past it into the following entries/file.
+    length = min(data[offset], size - 1)
     text = data[offset + 1 : offset + 1 + length]
     return decode_binary_name(text) if text else None
 

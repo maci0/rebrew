@@ -894,11 +894,15 @@ def _drop_pointer_array_name(text: str) -> str:
     as in ``sizeof(char (*row)[4])`` or ``sizeof(int (*table[2])[3])``,
     is removed so the bound can fold.
     """
-    while True:
+    # Each rewrite drops one identifier, so the text strictly shrinks;
+    # *len(text)* passes bound the loop even if a future rewrite does not.
+    for _ in range(len(text) + 1):
         rewritten = _drop_one_pointer_array_name(text)
         if rewritten == text:
             return text
+        assert len(rewritten) < len(text)
         text = rewritten
+    return text
 
 
 def _drop_parenthesized_array_name(text: str) -> str:
