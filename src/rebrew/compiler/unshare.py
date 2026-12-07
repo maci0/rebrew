@@ -233,7 +233,15 @@ def _helper(root: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     partial = directory / "runner.partial"
     try:
-        build_env = dict(os.environ)
+        # Cut to the native-compiler allowlist (PATH/HOME/TMPDIR) plus the
+        # pinned build clock: ambient CPATH/C_INCLUDE_PATH/CPATH-family vars
+        # (and a caller CFLAGS-free env) would change the helper bytes
+        # without changing the manifest's cc=/epoch= provenance.  Reuse
+        # native_compiler_env so direct and unshare builds share one rule;
+        # epoch already validated above via source_date_epoch().
+        from rebrew.compiler.toolchain import native_compiler_env
+
+        build_env = native_compiler_env(os.environ)
         build_env.update(
             {
                 "SOURCE_DATE_EPOCH": epoch,

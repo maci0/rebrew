@@ -505,12 +505,17 @@ jobs:
           subject-path: |
             dist/*.whl
             dist/*.tar.gz
-      # Attest the CycloneDX SBOM separately.
+      # Attest the CycloneDX SBOM and the buildinfo manifest beside the
+      # wheel/sdist: an unattested SBOM/buildinfo can be swapped after
+      # upload without breaking the wheel attestation, so provenance
+      # must cover every shipped file in dist/ (wheel, sdist, SBOM,
+      # buildinfo), not only the archives.
       - name: Attest SBOM provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             dist/rebrew.cdx.json
+            dist/rebrew.buildinfo
 
   # Contract smoke: CLI surfaces for the high-value gates documented in docs/CI.md.
   # These do not require a target binary: only that the options exist and help text

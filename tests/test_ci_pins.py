@@ -500,7 +500,9 @@ class TestCiPins:
             if "dist/rebrew.cdx.json" in str(step.get("with", {}).get("subject-path", ""))
         )
         assert re.fullmatch(r"[0-9a-f]{40}", sbom_attest["uses"].split("@", 1)[1])
-        assert sbom_attest["with"]["subject-path"].strip() == "dist/rebrew.cdx.json"
+        assert sbom_attest["with"]["subject-path"].strip() == (
+            "dist/rebrew.cdx.json\ndist/rebrew.buildinfo"
+        )
         # No other job in either workflow may carry a write grant.
         for name, job in ci["jobs"].items():
             if name == "package":
