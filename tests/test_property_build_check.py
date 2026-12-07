@@ -142,9 +142,18 @@ def test_cmake_file_api_rejects_non_list_and_bool_fields(idx: Any) -> None:
         result = parse_cmake_file_api(root)
     if result is None:
         return
-    # A bool/scalar fragment container yields no tokens; a bool index yields no source.
-    if isinstance(idx, bool) or not isinstance(idx, int):
-        assert result["sources"].get("src/a.c", set()) in (set(), {"/O2", "/Gd"}) or True
+    # A bool index must not alias group 1 (or 0): the source is dropped.
+    # A non-int / out-of-range index likewise yields no source. Only an
+    # in-range int index (0 here; 1 is out of range for the single group)
+    # keeps the source, with tokens only when fragments are a real list.
+    if isinstance(idx, bool) or not isinstance(idx, int) or idx != 0:
+        assert result["sources"] == {}, (idx, result)
+        assert result["order"] == [], (idx, result)
+    else:
+        # idx == 0: source kept; fragments == idx (an int, not a list)
+        # yield no tokens.
+        assert result["sources"] == {"src/a.c": set()}, result
+        assert result["order"] == ["src/a.c"], result
     for tokens in result["sources"].values():
         assert all(isinstance(tok, str) for tok in tokens)
 

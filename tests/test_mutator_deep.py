@@ -326,15 +326,18 @@ class TestArrayStructDeep:
         src = "x = arr[i];\ny = arr[j];"
         result = mut_change_array_index_order(src, random.Random(42))
         assert result is not None
-        # One subscript is rewritten to index[array] form; the other stays.
-        assert "i[arr]" in result or "j[arr]" in result
+        # Exactly one subscript (seed 42: the first) is rewritten.
+        assert "i[arr]" in result, result
+        assert "arr[j];" in result, result
         assert result != src
 
     def test_ptr_access(self) -> None:
         src = "x = obj->field1;\ny = obj->field2;"
         result = mut_struct_vs_ptr_access(src, random.Random(42))
         assert result is not None
-        assert "(*obj).field1" in result or "(*obj).field2" in result
+        # Seed 42 rewrites the first access; the second keeps -> form.
+        assert "(*obj).field1" in result, result
+        assert "obj->field2" in result, result
         assert result != src
 
 
@@ -449,14 +452,17 @@ class TestRedundantParensKeywords:
                 applied += 1
                 assert "(if)" not in result
                 assert "(return)" not in result
-                assert "(x)" in result or "((x))" in result
+                # src already contains (x); only the double wrap proves a
+                # paren was added around the condition identifier.
+                assert "((x))" in result, result
         assert applied >= 1, "redundant-parens must apply at least once over 50 seeds"
 
     def test_wraps_identifier(self) -> None:
         src = "x = myvar + 1;"
         result = mut_add_redundant_parens(src, random.Random(42))
         assert result is not None
-        assert "(myvar)" in result or "(x)" in result
+        # Seed 42 wraps the LHS identifier x, not myvar.
+        assert result == "(x) = myvar + 1;", result
         assert result != src
 
 

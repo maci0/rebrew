@@ -173,7 +173,7 @@ def test_mut_ast_add_cast() -> None:
     source = "void foo() { int a = b; }"
     rng = random.Random(42)
     res = mut_add_cast(source, rng)
-    assert "(int)b" in res or "(unsigned int)b" in res
+    assert res == "void foo() { int a = (int)b; }", res
 
 
 def test_mut_ast_remove_cast() -> None:
@@ -358,7 +358,8 @@ def test_mut_ast_change_array_index_order() -> None:
     source = "int main() { arr[0] = 1; arr[idx] = 2; }"
     rng = random.Random(42)
     res = mut_change_array_index_order(source, rng)
-    assert "0[arr]" in res or "idx[arr]" in res
+    # Seed 42 rewrites the first subscript; the second keeps arr[idx].
+    assert res == "int main() { 0[arr] = 1; arr[idx] = 2; }", res
 
 
 def test_mut_ast_struct_vs_ptr_access() -> None:
@@ -372,7 +373,7 @@ def test_mut_ast_change_return_type() -> None:
     source = "int main() { return 0; }"
     rng = random.Random(42)
     res = mut_change_return_type(source, rng)
-    assert "char main()" in res or "short main()" in res or "long main()" in res
+    assert res == "char main() { return 0; }", res
 
 
 def test_mut_ast_split_cmp_chain() -> None:

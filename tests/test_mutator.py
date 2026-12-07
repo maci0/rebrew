@@ -1192,14 +1192,17 @@ class TestExtractElseBody:
         src = "if (cond) {\n    a = 1;\n} else {\n    b = 2;\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
-        assert "!(cond)" in result or "!cond" in result
+        assert "if (!(cond))" in result, result
         assert "return 0;" in result
 
     def test_negated_cond_simplifies(self) -> None:
         src = "if (!flag) {\n    a = 1;\n} else {\n    b = 2;\n}"
         result = mut_extract_else_body(src, _rng())
         assert result is not None
-        assert "flag" in result
+        # Negation cancels: !(!flag) -> flag. Require the cancelled form,
+        # not a bare identifier that also occurs in (unmutated) src.
+        assert "if (flag)" in result, result
+        assert "!flag" not in result.split("\n")[0], result
 
     def test_no_else(self) -> None:
         # No else clause — should return None
@@ -1379,8 +1382,8 @@ class TestSwapAdjacentStmts:
         src = "void f() {\n    a = 1;\n    b = 2;\n}"
         result = mut_swap_adjacent_stmts(src, _rng())
         assert result is not None
-        assert "b = 2;" in result
-        assert "a = 1;" in result
+        # Both statements occur in src; only order proves the swap.
+        assert result.index("b = 2;") < result.index("a = 1;"), result
 
     def test_dependent_skipped(self) -> None:
         src = "void f() {\n    a = foo();\n    b = a + 1;\n}"
@@ -1403,7 +1406,9 @@ class TestGuardClause:
         src = "int f() {\n    if (x) {\n        y = 1;\n        return 1;\n    }\n    return 0;\n}"
         result = mut_guard_clause(src, _rng())
         assert result is not None
-        assert "!(x)" in result or "!x" in result
+        # Seeded form is if (!(x)); `!x` alone would also match a mutant
+        # that negates without parenthesizing a compound condition.
+        assert "if (!(x))" in result, result
         assert "return 0;" in result
         assert "return 1;" in result
 
@@ -2177,7 +2182,10 @@ class TestCallConvInsertionKeepsBody:
         result = mut_toggle_calling_convention(src, _rng())
         assert result is not None
         assert "return x + 1" in result
-        assert ("__cdecl" in result) or ("__stdcall" in result)
+        # Seeded (_rng) toggle inserts __cdecl; accepting either convention
+        # would hide a toggle that inserts the wrong one.
+        assert "__cdecl f" in result, result
+        assert "__stdcall" not in result, result
         assert quick_validate(result)
 
 

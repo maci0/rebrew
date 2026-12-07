@@ -57,8 +57,8 @@ class TestCommuteBitwiseOps:
         src = "void f() {\n    x = (w >> 8) | (w << 8);\n}"
         res = mut_commute_bit_or(src, _rng())
         assert res is not None
-        assert "(w << 8)" in res
-        assert "(w >> 8)" in res
+        # Both operands occur in src too; only order proves the swap.
+        assert res.index("(w << 8)") < res.index("(w >> 8)"), res
 
 
 # ---------------------------------------------------------------------------
@@ -71,14 +71,14 @@ class TestCommuteGeneralArith:
         src = "void f() {\n    *lpDest = (WORD)((w >> 8) + (w << 8));\n}"
         res = mut_commute_add_general(src, _rng())
         assert res is not None
-        # The swap should put (w << 8) before (w >> 8)
-        assert "(w << 8)" in res
+        # The swap should put (w << 8) before (w >> 8); both occur in src.
+        assert res.index("(w << 8)") < res.index("(w >> 8)"), res
 
     def test_swap_complex_mul(self) -> None:
         src = "void f() {\n    x = (a + 1) * (b + 2);\n}"
         res = mut_commute_mul_general(src, _rng())
         assert res is not None
-        assert "(b + 2)" in res
+        assert res.index("(b + 2)") < res.index("(a + 1)"), res
 
     def test_no_swap_identical_add(self) -> None:
         src = "void f() {\n    x = a + a;\n}"
@@ -264,8 +264,9 @@ class TestMutDummyStackVars:
         res = mut_dummy_stack_vars(src, random.Random(42))
         assert res is not None  # clean source never collides with _spad_N
         assert res != src
-        # A padded declaration was injected at the body start.
-        assert "volatile int _spad_" in res or "volatile char _spad_" in res
+        # Seed 42 injects the char[20] pad; the int form is covered by the
+        # seed sweep below (test_injected_size_matches_volatile_char_array).
+        assert "volatile char _spad_3[20];" in res, res
         # The function definition and original body are preserved.
         assert "int foo(void) {" in res
         assert "return 1;" in res
