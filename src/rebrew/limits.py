@@ -28,5 +28,5 @@ NO_DELTA = 9999
 #: The largest offset or address a splat config may give: int64, which holds every
 #: PE32 and PE32+ offset and VA and is the width of the backend's fields.  The
 #: parser (``rebrew.buildsys.splat_config``) refuses a larger one and the
-#: ``rebrew.splat_parse`` reply schema states it.
+#: ``rebrew.ops.replies`` schema states it.
 SPLAT_MAX_INT = (1 << 63) - 1
