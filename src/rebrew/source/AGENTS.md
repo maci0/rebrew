@@ -23,4 +23,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- Source discovery and layout helpers stay library-only; CLI commands do not get imported by library modules.
+- Library (non-command) modules never import CLI command modules.

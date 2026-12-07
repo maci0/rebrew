@@ -15,4 +15,4 @@ Externals (the only allowed imports from other Rebrew packages): `c_syntax.parse
 
 ## Contracts
 
-- Library submodules (`models.py`, `collectors.py`, `render.py`) remain free of CLI `app`/`main_entry` definitions and never import `__init__.py` or CLI command modules.
+- `__init__.py` owns the CLI; `models.py`, `collectors.py`, and `render.py` never import it or CLI command modules.

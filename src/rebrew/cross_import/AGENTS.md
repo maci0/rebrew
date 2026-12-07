@@ -16,4 +16,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- Library submodules (`matching.py`, `importer.py`) stay free of CLI `app`/`main_entry` imports and never import `__init__.py`.
+- `__init__.py` owns the CLI (`app`/`main_entry()`); `matching.py` and `importer.py` never import it.

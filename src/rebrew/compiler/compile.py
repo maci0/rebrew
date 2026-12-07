@@ -87,6 +87,12 @@ from rebrew.compiler.linked import (
     section_for_va,
 )
 from rebrew.compiler.result import (
+    NEAR_MATCH_DEN as NEAR_MATCH_DEN,
+)
+from rebrew.compiler.result import (
+    NEAR_MATCH_NUM as NEAR_MATCH_NUM,
+)
+from rebrew.compiler.result import (
     NEAR_MATCH_THRESHOLD as NEAR_MATCH_THRESHOLD,
 )
 from rebrew.compiler.result import (
@@ -3611,6 +3617,8 @@ __all__ = [
     "CALL_DEADLINE_ENV",
     "CALL_REMAINING_ENV",
     "LISTING_TIMEOUT_SECONDS",
+    "NEAR_MATCH_DEN",
+    "NEAR_MATCH_NUM",
     "NEAR_MATCH_THRESHOLD",
     "REMOTE_COMPILES_ENV",
     "CompareResult",

@@ -14,8 +14,7 @@ if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
     from rebrew.verify.cache import VerifyCacheEntry
 
-lazy from rebrew.compiler.compile import NEAR_MATCH_THRESHOLD
-lazy from rebrew.compiler.result import NEAR_MATCH_DEN, NEAR_MATCH_NUM
+lazy from rebrew.compiler.compile import NEAR_MATCH_DEN, NEAR_MATCH_NUM, NEAR_MATCH_THRESHOLD
 lazy from rebrew.config import inventory_path_for
 lazy from rebrew.metadata.functions import GA_CEILING_PREFIX
 lazy from rebrew.naming import (

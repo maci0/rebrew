@@ -38,5 +38,4 @@ Externals (the only allowed imports from other Rebrew packages): `angr_analysis`
 
 ## Contracts
 
-- Library modules cannot import command modules, including inside function
-  bodies. `tools/check_layering.py` enforces the runtime import boundary.
+- Library (non-command) modules cannot import command modules, including inside function bodies.
