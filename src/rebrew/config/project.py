@@ -567,6 +567,8 @@ class ProjectConfig:
                     f"cache_backend {self.cache_backend!r} is not a registered backend "
                     f"(known: {', '.join(known_backends)})"
                 )
+        if self.execution_backend and self.execution_backend not in COMPILER_EXECUTION_BACKENDS:
+            raise ConfigError(f"{EXECUTION_BACKEND_ERROR} (got {self.execution_backend!r})")
         if self.default_jobs is not None and not 1 <= self.default_jobs <= MAX_PROJECT_JOBS:
             raise ConfigError(f"project.jobs ({self.default_jobs}) must be 1..{MAX_PROJECT_JOBS}")
         if (
