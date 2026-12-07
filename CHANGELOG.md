@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.116.0] - 2026-12-07
+
 ### Fixed
 
 - Limit the idempotency sweep to commands that can succeed on the fixture.
