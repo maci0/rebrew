@@ -91,8 +91,11 @@ reaches only the Resembl clone steps through the composite action's
 
 The `package` job alone adds `attestations: write` and `id-token: write`.
 Its `actions/attest-build-provenance` steps record SLSA build provenance
-for the wheel, sdist, and `dist/rebrew.cdx.json` under the workflow's
-Sigstore identity. A maintainer attaches the verified files to a GitHub
+for the wheel, sdist, the SBOM (`dist/rebrew.cdx.json`), and the
+buildinfo (`dist/rebrew.buildinfo`) under the workflow's
+Sigstore identity, and the job runs only when the lint, test,
+platforms, pre-commit, and cli-contract jobs pass (`needs:` in
+`ci.yml`). A maintainer attaches the verified files to a GitHub
 release by hand. The attestation identifies what CI built. Distribution
 uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release).
 
@@ -209,11 +212,15 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   container and into cache identity, not executed on the host. The
   separate `[compiler] runner` project setting names the host runner
   for image-less compiles, as above.
-- The dashboard per-request access log carries no client/peer address
-  (commit c2cff8869). Host-refusal, over-capacity, and unhandled-error
-  log lines still record the escaped peer address for investigation;
-  ops worker refusal/error lines do the same. Treat retained logs as
-  holding those addresses.
+- Neither the dashboard nor the ops worker records a client/peer
+  address in its retained logs (commit 220a03009): the dashboard
+  per-request access line (`log_message` in
+  `src/rebrew/coverage/dashboard.py`) and the ops refusal/error lines
+  (`_refuse_connection`, `handle_error`, `_check_host` in
+  `src/rebrew/ops/http.py`) carry the request id, the escaped `Host`
+  where one was refused, and a traceback, but no peer address.
+  The dashboard's more specific Host-refusal, over-capacity, and
+  unhandled-error lines follow the same rule.
 - BinSync overlay checks source, signature, and comment targets. Prototype
   imports update the signature through the AST and apply the importer's
   source-tree check. `load_artifact` and `load_many` in `binsync/serial.py`
@@ -251,11 +258,16 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   COFF parser, or host `objconv` on an OMF profile). It is not published into
   the compile cache: the service response has no image id, so a later run
   compiles again instead of replaying those bytes (`_cache_key_for` in
-  `src/rebrew/compiler/compile.py`). The artifact body is capped at 32 MiB
-  (`_MAX_ARTIFACT_BYTES` in `src/rebrew/compiler/recompile_client.py`,
-  declared-length and buffered-length checked before the object is written to
-  disk and parsed, after the GET has buffered the body, so memory is not
-  bounded). The compile
+  `src/rebrew/compiler/compile.py`). Replies are read through a cap
+  while streaming (`_read_capped` in
+  `src/rebrew/compiler/recompile_client.py`, over
+  `read_capped_body` in `src/rebrew/utils.py`): the compile reply is
+  capped at 16 MiB (`_MAX_COMPILE_REPLY_BYTES`), the artifact at
+  32 MiB (`_MAX_ARTIFACT_BYTES`), and the features/compilers
+  discovery replies at their smaller caps, so a hostile or oversized
+  body is refused without being held whole in memory; a client
+  without a streaming `stream` method has already buffered its body,
+  and only then is the buffered length checked. The compile
   cache `size_limit` still bounds locally compiled objects only, and that
   limit is project-supplied: the 500 MiB default (`_DEFAULT_SIZE_LIMIT` in
   `src/rebrew/compiler/cache.py`) is replaced by `[cache] size_limit_mib` from
@@ -323,7 +335,8 @@ These are checked behaviors, not guarantees beyond their stated scope.
 
 - **PostgreSQL schema validation.** `PgsqlStore._present` checks the exact
   columns, primary key, and the CHECK constraints (`_PATH_CHECK` on
-  `path`, `revision > 0`, `schema_version = 1`). It caches successful
+  `path`, including the trailing `/.` and `/..` segments the v4 form
+  missed, `revision > 0`, `schema_version = 1`). It caches successful
   checks per connection and revalidates on a fresh connection. An advisory
   lock serializes first-use DDL. Queries have a 30-second statement timeout
   and diagnostics are redacted.
@@ -337,8 +350,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `src/rebrew/config/constants.py` is `validate_http_url`-checked in
   `env_knob_parsers` / `env_knob_errors` (reported by `rebrew cfg
   effective`, including child-command knobs such as `REBREW_RUNNER`,
-  `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`, and
-  `REBREW_JOB_COMPILE_SOCKET`), and `src/rebrew/telemetry.py`
+  `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`,
+  `REBREW_CALL_REMAINING` (the monotonic remaining-seconds companion
+  that wins when both are set, so a wall-clock step cannot shift a
+  child's deadline), and `REBREW_JOB_COMPILE_SOCKET`), and
+  `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
   plain `http` (above).
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
