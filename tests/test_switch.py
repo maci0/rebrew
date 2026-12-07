@@ -126,6 +126,22 @@ class TestFindSwitches:
         pe = tmp_path / "absent.exe"  # does not exist
         assert find_switches(_cfg(pe), TEXT_VA) == []
 
+    def test_missing_binary_warns_not_debug_only(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An unreadable binary must warn at the default level.
+
+        A DEBUG-only record is dropped at WARNING, so the CLI printed the
+        same "No jump-table dispatch found" for a failed read as for a
+        readable function with none — an exhaustive negative that never ran.
+        """
+        import logging
+
+        pe = tmp_path / "absent.exe"
+        with caplog.at_level(logging.WARNING, logger="rebrew.binary.switch"):
+            assert find_switches(_cfg(pe), TEXT_VA) == []
+        assert any("switch dispatch read failed" in r.message for r in caplog.records)
+
     @pytest.mark.parametrize("window", ["0", "-1"])
     def test_cli_rejects_non_positive_window(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, window: str

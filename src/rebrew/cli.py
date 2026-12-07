@@ -1959,7 +1959,16 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     function_entries=_func_entries,
                 )
             except Exception:  # per-file parse noise in a scan
-                log.debug("Skipping %s during source resolution", src, exc_info=True)
+                # WARNING, not DEBUG: a skipped file is invisible at the
+                # default level, and the scan then falls through to stem
+                # matching — which can bind the wrong file (the hazard the
+                # stem passes below document) with nothing in the log saying
+                # the VA-matching file was skipped.
+                log.warning(
+                    "Skipping %s during source resolution (VA match may be missed)",
+                    src,
+                    exc_info=True,
+                )
                 continue
             for a in annos:
                 if a.va == va_int:

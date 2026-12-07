@@ -405,3 +405,36 @@ class TestSignatureSetup:
         data = cli_payload(result)
         assert data["copied"] == (0 if matched_only else 1)
         assert data["linkage"] == ("static" if matched_only else "")
+
+    def test_crt_linkage_failure_warns_not_debug_only(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A detection failure must warn, not vanish at DEBUG.
+
+        ``""`` is also the legitimate no-CRT answer; a DEBUG-only record
+        left a broken detector indistinguishable from a CRT-less binary,
+        keeping every CRT-ish signature with no operator-visible reason.
+        """
+        import logging
+
+        import rebrew.library.flirt as flirt
+        from rebrew.library.flirt import _detect_crt_linkage
+
+        # A missing binary is handled inside detect_toolchain (string-evidence
+        # fallback, already WARNING there); force the unexpected-raise path
+        # this handler owns so the test pins its level, not the detector's.
+        def _boom(_path: Path) -> None:
+            raise RuntimeError("detector exploded")
+
+        cfg = SimpleNamespace(target_binary=tmp_path / "absent.dll")
+        orig = flirt.__dict__.get("detect_toolchain")
+        import rebrew.toolchain_detect as td
+
+        td.detect_toolchain = _boom  # type: ignore[assignment]
+        try:
+            with caplog.at_level(logging.WARNING, logger="rebrew.library.flirt"):
+                assert _detect_crt_linkage(cfg) == ""
+        finally:
+            if orig is not None:
+                td.detect_toolchain = orig  # type: ignore[assignment]
+        assert any("CRT linkage detection failed" in r.message for r in caplog.records)

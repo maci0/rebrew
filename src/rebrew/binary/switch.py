@@ -76,8 +76,13 @@ def find_switches(cfg: Any, va: int, window: int = 512) -> list[dict[str, Any]]:
     try:
         raw = extract_raw_bytes(cfg.target_binary, va, window)
     except Exception:  # missing/unreadable binary → no dispatch
-        logging.getLogger(__name__).debug(
-            "switch dispatch read failed at 0x%x from %s",
+        # WARNING, not DEBUG: at the default level a DEBUG record is dropped,
+        # so an unreadable binary printed the same "No jump-table dispatch
+        # found" as a readable one with none — a failed read masquerading as
+        # an exhaustive negative. The empty result still stands (best-effort
+        # recon), but the failure is visible to the operator.
+        logging.getLogger(__name__).warning(
+            "switch dispatch read failed at 0x%x from %s; reporting no dispatch",
             va,
             cfg.target_binary,
             exc_info=True,

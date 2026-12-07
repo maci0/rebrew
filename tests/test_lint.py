@@ -618,6 +618,48 @@ class TestW016Section:
         result = lint_file(f)
         assert not any((c == "W016" for _, c, _ in result.warnings))
 
+    def test_w016_unreadable_binary_warns_not_debug_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A disabled W016 resolver must warn once, not vanish at DEBUG.
+
+        The resolver returns "" for every VA when the binary cannot be read,
+        so each SECTION-less binding warned W016 with no reason; at DEBUG
+        the "cannot be read" cause never reached the operator. Driven
+        through the batch CLI, which is where the resolver is wired.
+        """
+        import logging
+
+        from typer.testing import CliRunner
+
+        from rebrew.lint import app
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "server.dll"\n\n'
+            '[targets."server.dll"]\nbinary = "server.dll"\nmodule = "SERVER"\n'
+            'reversed_dir = "src"\n',
+            encoding="utf-8",
+        )
+        src = tmp_path / "src"
+        src.mkdir()
+        write_source(
+            src / "g_foo.c",
+            "/* ADDRESS: SERVER 0x10050000 */\nint g_foo;\n",
+            encoding="utf-8",
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-data.toml",
+            'format = 2\n["SERVER.0x10050000"]\nsize = 4\n',
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        with caplog.at_level(logging.WARNING, logger="rebrew.lint"):
+            result = CliRunner().invoke(app, ["--json"])
+        payload = cli_payload(result)
+        codes = {w["code"] for e in payload["files"] for w in e["warnings"]}
+        assert "W016" in codes
+        assert any("W016 section lookup disabled" in r.message for r in caplog.records)
+
 
 class TestPrintSummary:
     def test_summary_counters_populated(self, tmp_path: Path) -> None:

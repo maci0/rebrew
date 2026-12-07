@@ -351,7 +351,13 @@ def main(
                     _starts = [r[0] for r in _ranges]
                 except Exception as exc:
                     # W016 stays warn-only; record why every VA resolves to no section.
-                    log.debug("W016 section lookup disabled: %s cannot be read: %s", _bin_path, exc)
+                    # WARNING, not DEBUG: this fires once per batch on the first
+                    # SECTION-less binding, and at DEBUG an operator saw only
+                    # "no section" warnings with no reason — the resolver being
+                    # disabled by an unreadable binary was invisible.
+                    log.warning(
+                        "W016 section lookup disabled: %s cannot be read: %s", _bin_path, exc
+                    )
                     _ranges = []
                     _starts = []
             idx = bisect.bisect_right(_starts, va) - 1

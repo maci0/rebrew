@@ -928,6 +928,39 @@ class TestResolveSourceArg:
         # Returns Path("no_such_func") which doesn't exist — caller handles it
         assert result == Path("no_such_func")
 
+    def test_va_scan_skip_warns_not_debug_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A file skipped during the VA scan must warn, not vanish at DEBUG.
+
+        The scan falls through to stem matching after a skip, which can bind
+        the wrong file; at DEBUG nothing said the VA-matching file was
+        skipped. Force one file's binding read to raise.
+        """
+        import logging
+
+        import rebrew.cli as cli_mod
+
+        src = tmp_path / "target_func.c"
+        write_source(
+            src,
+            "/* ADDRESS: GAME 0x1000 */\nint f(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"GAME.0x1000": {"kind": "FUNCTION"}},
+        )
+        real = cli_mod.read_source_bindings
+
+        def _boom(path: Path, **kw: object) -> object:
+            if path == src:
+                raise RuntimeError("unparseable source")
+            return real(path, **kw)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(cli_mod, "read_source_bindings", _boom)
+        with caplog.at_level(logging.WARNING, logger="rebrew.cli"):
+            result = resolve_source_arg(self._cfg(tmp_path), "0x1000")
+        assert any("during source resolution" in r.message for r in caplog.records)
+        assert result == Path("0x1000")
+
 
 class TestSelectAnnotation:
     """select_annotation: resolve the source, pick the annotation, parse --va."""

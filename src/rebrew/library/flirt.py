@@ -516,8 +516,11 @@ def _detect_crt_linkage(cfg: Any) -> str:
     except Exception:
         # Unknown linkage keeps every CRT-ish sig (see ``_matched_sig_names``);
         # log so a real detection failure is not mistaken for "no CRT".
-        logging.getLogger(__name__).debug(
-            "CRT linkage detection failed for %s",
+        # WARNING, not DEBUG: "" is also the legitimate no-CRT answer, and a
+        # DEBUG record is dropped at the default level, leaving a failed
+        # detection indistinguishable from a binary with no CRT linkage.
+        logging.getLogger(__name__).warning(
+            "CRT linkage detection failed for %s; keeping every CRT-ish signature",
             getattr(cfg, "target_binary", "?"),
             exc_info=True,
         )
