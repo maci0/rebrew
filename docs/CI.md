@@ -35,8 +35,9 @@ tools and retries apt failures. Lint and test install `build-essential`
 for the python-flirt sdist build; lint also installs `clang-format` and `clang-tidy`. The test job adds `default-jdk` for vnu and
 `nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
 native runner tests. Its disposable runner enables unprivileged user
-namespaces and probes them before testing. Rebrew leaves host policy changes
-to the operator on local machines.
+namespaces and probes them before testing. It also installs `jq` for the
+previous-run lookup that restores per-test timings. Rebrew leaves host policy
+changes to the operator on local machines.
 
 The test job installs Bun for dashboard interactions and W3C Nu for HTML
 validation. `make test` requires Bun. Bare pytest skips dashboard scripts

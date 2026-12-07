@@ -172,21 +172,23 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      # The eight steps below are gated to the pinned 3.15.2 leg (seven plain
+      # The nine steps below are gated to the pinned 3.15.2 leg (eight plain
       # gates plus the timings upload's `always() &&` gate). On any other
       # leg they are skipped by the runner before a job starts, which prints
       # nothing: name the skip and its reason here so a widened matrix cannot
       # read as having run the coverage gate.
       - name: Report coverage steps skipped on this matrix leg
         if: matrix.python-version != '3.15.2'
+        env:
+          MATRIX_PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
-          echo "SKIPPED-CI-COVERAGE-GATE: eight steps gated to python 3.15.2"
-          echo "(vnu cache and install, per-test timings restore and report,"
+          echo "SKIPPED-CI-COVERAGE-GATE: nine steps gated to python 3.15.2"
+          echo "(vnu cache and install, jq install and per-test timings lookup,"
           echo "make coverage, per-test timings upload, fixture freshness,"
           echo "idempotency sweep)"
           echo "do not run on python"
-          echo "${{ matrix.python-version }}; the 3.15.2 leg runs them"
+          echo "${MATRIX_PYTHON_VERSION}; the 3.15.2 leg runs them"
       - name: Cache vnu
         # The archive is ~66 MB and the helper is idempotent, so a warm cache
         # turns the install step into a no-op.  Keyed on the helper rather
@@ -220,27 +222,44 @@ jobs:
           bin_dir="$(bash tools/ci_install_vnu.sh)"
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
           "$bin_dir/vnu" --version
+      - name: Install jq (coverage-timings lookup)
+        # `gh api` carries its own jq (--jq below), but the resolve step
+        # also pins this host tool explicitly: assuming the runner image
+        # keeps shipping it is the failure mode toolchain-sync already
+        # refuses, and a missing binary here would degrade the timings
+        # restore to byte-size balancing on every run with no red step.
+        if: matrix.python-version == '3.15.2'
+        run: |
+          set -euo pipefail
+          bash tools/ci_apt_install.sh jq
+          jq --version
       - name: Resolve previous coverage-timings run
         # The restore below needs the last run on this branch that
         # uploaded coverage-timings; no API lookup means the first-party
         # download-artifact can only see this run (whose upload has not
         # happened yet), so resolve it here and pass it via $GITHUB_ENV.
-        # jq is on the runner image (the platforms job installs it
-        # explicitly for the same reason). Failures degrade to an empty
-        # id: the report step names the skip and shards balance by size.
+        # Branch and run id reach the shell through env, never through
+        # ${{ }} interpolation inside the script: a branch name is
+        # attacker-controlled on a fork PR and `$(...)` in it would run
+        # before the first command. `gh api -f` URL-encodes the branch
+        # query value; `--argjson` binds the run id as a number, not
+        # script text. Failures degrade to an empty id: the report step
+        # names the skip and shards balance by size.
         if: matrix.python-version == '3.15.2'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ github.head_ref || github.ref_name }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW_NAME: ${{ github.workflow }}
         run: |
           set -euo pipefail
           prev=""
           if command -v gh >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-            branch="${{ github.head_ref || github.ref_name }}"
-            api="repos/${{ github.repository }}/actions/workflows/"
-            api="${api}${{ github.workflow }}/runs"
-            api="${api}?head_branch=${branch}&status=completed&per_page=10"
-            prev="$(gh api "$api" \
-              --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id] | first // empty" \
+            prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
+              -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
+              --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
+              --argjson current "${CURRENT_RUN_ID}" \
               2>/dev/null || true)"
           fi
           printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
@@ -618,7 +637,10 @@ jobs:
   # matches the public contract. Full verify/round-trip runs live in workspace CI.
   cli-contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # 15, not 10: cold-cache `uv sync --locked` plus three `rebrew --help`
+    # imports and the full test_clispec.py file. At 10 a cold cache killed
+    # the run inside sync, which reads as a contract failure that never ran.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

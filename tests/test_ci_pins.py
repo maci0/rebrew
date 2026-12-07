@@ -289,6 +289,7 @@ class TestCiPins:
             # defect when the cause is a cold cache or a slow index.
             ("lint", 20),  # `uv sync --all-extras` installs angr, then `uv audit` queries PyPI
             ("package", 30),  # five build/resolve cycles plus a clean-venv smoke install
+            ("cli-contract", 15),  # cold-cache sync, three help imports, full clispec file
         ],
     )
     def test_heavy_jobs_get_a_timeout_above_their_work(self, job: str, floor: int) -> None:
@@ -726,6 +727,22 @@ class TestCiPins:
         )
         assert steps.index(resolve) < steps.index(restore)
         assert "previous-run" in resolve["run"]
+        # The branch name is attacker-controlled on a fork PR: interpolated
+        # into the script it runs as shell before the first command, and
+        # raw in the query string a `&` or `#` corrupts the lookup. It
+        # reaches the shell only through env, `gh api -f` URL-encodes it,
+        # and the run id binds as a number via --argjson, not script text.
+        assert "${{" not in resolve["run"], resolve["run"]
+        assert resolve["env"]["HEAD_BRANCH"] == "${{ github.head_ref || github.ref_name }}"
+        assert resolve["env"]["CURRENT_RUN_ID"] == "${{ github.run_id }}"
+        assert '-f "head_branch=${HEAD_BRANCH}"' in resolve["run"]
+        assert "--argjson current" in resolve["run"]
+        jq_install = next(
+            step for step in steps if step["name"] == "Install jq (coverage-timings lookup)"
+        )
+        assert steps.index(jq_install) < steps.index(resolve)
+        assert "bash tools/ci_apt_install.sh jq" in jq_install["run"]
+        assert "jq --version" in jq_install["run"]
         assert job["permissions"]["actions"] == "read"
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
         assert upload["with"]["name"] == "coverage-timings"
@@ -863,7 +880,7 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Nine test-job steps carry a ``3.15.2`` leg gate (eight plain, plus
+        Ten test-job steps carry a ``3.15.2`` leg gate (nine plain, plus
         the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -881,13 +898,15 @@ class TestCiPins:
         )
         assert notice["if"] == "matrix.python-version != '3.15.2'"
         assert "SKIPPED-CI-COVERAGE-GATE:" in notice["run"]
+        assert "${{" not in notice["run"], notice["run"]
+        assert notice["env"]["MATRIX_PYTHON_VERSION"] == "${{ matrix.python-version }}"
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Eight plain gates plus the timings upload (`always() &&`): the
+        # Nine plain gates plus the timings upload (`always() &&`): the
         # upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 9, [step["name"] for step in gated]
+        assert len(gated) == 10, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:
@@ -2499,7 +2518,9 @@ unshare() {
         # the source tree and the gate would pass on files the wheel never
         # shipped. Both installed-interpreter lines carry the same env scrub
         # as the sync/install lines above them.
-        assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/python tools/smoke_wheel_install.py" in recipe
+        assert (
+            "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/python tools/smoke_wheel_install.py" in recipe
+        )
         assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/rebrew --help" in recipe
 
     def test_wibo_download_is_pinned(self) -> None:
@@ -3197,7 +3218,7 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 10, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 11, ci
         for pkg in (
             "nasm",
             "shellcheck",
