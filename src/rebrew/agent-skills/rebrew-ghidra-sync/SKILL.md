@@ -10,7 +10,7 @@ description: >-
   "BinSync", "ReVa", "what changed in Ghidra", "names only in Ghidra",
   "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state",
   "pull data labels from Ghidra", "create functions in Ghidra",
-  "Ghidra bookmarks".
+  "Ghidra bookmarks", "rebrew sync", "rebrew binsync".
   Use rebrew-workflow for local C edits.
 license: MIT
 ---

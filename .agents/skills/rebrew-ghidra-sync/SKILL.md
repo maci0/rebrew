@@ -10,7 +10,7 @@ description: >-
   "BinSync", "ReVa", "what changed in Ghidra", "names only in Ghidra",
   "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state",
   "pull data labels from Ghidra", "create functions in Ghidra",
-  "Ghidra bookmarks".
+  "Ghidra bookmarks", "rebrew sync", "rebrew binsync".
   Use rebrew-workflow for local C edits.
 license: MIT
 ---
@@ -56,7 +56,7 @@ selection, see [state-repo.md](references/state-repo.md).
 BinSync field sync requires declib; without it, push, pull, summary and watch
 exit 2. Reinstall from the same source you installed Rebrew from (a bare
 `rebrew[binsync]` resolves the latest release, not your build):
-`uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git'`
+`uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@vX.Y.Z'` (pin to your installed release tag)
 (for a downloaded wheel, `rebrew[binsync] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl`),
 or `uv sync --extra binsync` from a checkout. Reinstall only when the user
 authorizes dependency changes; otherwise report the requirement. Structural

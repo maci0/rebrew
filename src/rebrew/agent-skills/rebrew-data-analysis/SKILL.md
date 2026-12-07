@@ -8,7 +8,7 @@ description: >-
   "XX rows", "missing_globals", "relocation mismatch", "BSS gap",
   "vtable/dispatch table", "data layout", "type conflict",
   "data drift", "DISPLACED global", "verify data bytes", "data verdict",
-  "duplicate storage", "header consolidation", "one owner per global".
+  "duplicate storage", "header consolidation", "one owner per global", "rebrew data", "rebrew verify --data".
   Use rebrew-ghidra-sync for external data imports and rebrew-workflow for
   function bodies.
 license: MIT

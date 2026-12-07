@@ -4,7 +4,7 @@ description: >-
   Resolve stalled or near Rebrew byte matches (stuck, NEAR_MATCHING, make it
   EXACT) with structural diffs, compiler flag sweeps, GA, statement/qualifier
   search, symbolic proving, library flag overrides, and objdiff export.
-  Trigger: "stuck byte match", "run GA / flag sweep", "function won't match",
+  Trigger: "stuck byte match", "run GA / flag sweep", "function won't match", "rebrew match", "rebrew prove", "rebrew diagnose near/drift/gap",
   "prove this function", "make this function EXACT", "objdiff",
   "diagnose near/drift/gap", "run match batch", "statement search",
   "qualifier sweep", "compare toolchains", "climb this function".
