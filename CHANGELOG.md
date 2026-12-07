@@ -2,6 +2,8 @@
 
 ### Changed
 
+- **Breaking:** `rebrew.binary.sections` no longer re-exports `iter_sources`;
+  import it from `rebrew.source.discovery`. (D-engines10-1411)
 - A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)
 - **Breaking:** the dispatch schema declares the `rebrew.splat_parse` reply and states the bound its parser enforces: `minimum` 0 and `maximum` 2^63-1 (`rebrew.limits.SPLAT_MAX_INT`, moved there from `rebrew.buildsys.splat_config`) on `rom_end` and on every segment's `rom_start`, `rom_end`, `vram` and `bss_size` and subsegment's `rom_start`. The worker checks its replies against the bound too. (D-engines10-1601)
 - **Breaking:** `rebrew.c_syntax.fixup.fixup_source` takes one argument,

@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 lazy import unicodedata
 lazy from pathlib import Path
 
-from rebrew.source.discovery import iter_sources as iter_sources
 lazy from rebrew.config import ProjectConfig
 
 logger = logging.getLogger(__name__)
