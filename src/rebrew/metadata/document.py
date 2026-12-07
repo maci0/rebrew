@@ -203,7 +203,13 @@ def _read_doc_cache(
         return None
     try:
         payload = json.loads(cache_path.read_text(encoding="utf-8"))
-    except OSError, ValueError, TypeError:
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, TypeError) as exc:
+        # A present-but-unreadable sidecar is not a cold cache: every read
+        # would re-parse the TOML and re-try the sidecar, invisible to the
+        # operator.  Name it once per failure, like the verify cache does.
+        logger.warning("ignoring unreadable metadata doc cache %s: %s", cache_path, exc)
         return None
     if (
         not isinstance(payload, dict)

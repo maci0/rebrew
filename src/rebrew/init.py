@@ -300,9 +300,16 @@ def _load_scaffold_manifest(cwd: Path) -> dict[str, str]:
     An unreadable or foreign manifest yields no entries, which leaves every
     file on disk untouched rather than guessing what rebrew owns.
     """
+    manifest = cwd / _SCAFFOLD_MANIFEST
     try:
-        data = json.loads(read_json_text(cwd / _SCAFFOLD_MANIFEST))
-    except OSError, ValueError:
+        data = json.loads(read_json_text(manifest))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        # An existing-but-unreadable manifest is not "nothing owned": the
+        # refresh below leaves every file in place, so a corrupt manifest
+        # silently disables pruning of files rebrew no longer ships.
+        logger.warning("scaffold manifest %s unreadable (%s); nothing pruned", manifest, exc)
         return {}
     files = data.get("files") if isinstance(data, dict) else None
     if not isinstance(files, dict):

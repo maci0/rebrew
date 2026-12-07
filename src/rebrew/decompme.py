@@ -625,7 +625,18 @@ def read_uploads(root: Path) -> dict[str, dict[str, str]]:
     """
     try:
         raw = _uploads_path(root).read_text(encoding="utf-8")
-    except OSError, UnicodeError:
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError) as exc:
+        # An existing-but-unreadable ledger is not an empty one: the next
+        # upload would create a duplicate scratch the operator never asked
+        # for.  Say so, as the corrupt-JSON branch below already does.
+        log.warning(
+            "decomp.me upload ledger %s is unreadable (%s); ignoring it — "
+            "the next upload will create a duplicate scratch",
+            _uploads_path(root),
+            exc,
+        )
         return {}
     try:
         data = msgspec.json.decode(raw)
