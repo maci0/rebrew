@@ -138,8 +138,9 @@ class TestBinsyncExportBasic:
         monkeypatch.setattr(export, "local_sync_records", records)
         out = tmp_path / "state"
         if not matching:
-            with pytest.raises(StopIteration):
-                export.export_state(cfg, out, dry_run=True)
+            result = export.export_state(cfg, out, dry_run=True)
+            assert result["functions"] == 0
+            assert result["warnings"] == ["0x10001000 has no local sync record (foo.c); skipped"]
             return
         result = export.export_state(cfg, out, dry_run=False)
         assert result["functions"] == 1

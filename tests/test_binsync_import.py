@@ -1560,7 +1560,7 @@ class TestNonAsciiDefinitionRejected:
 
 def test_keys_by_va_keeps_the_first_canonical_key_per_va() -> None:
     """The index finds what the per-VA scan found: exact kind, ``0x`` lowercase hex."""
-    from rebrew.binsync.importer import _keys_by_va
+    from rebrew.binsync.state import keys_by_va as _keys_by_va
 
     records: dict[str, dict[str, Any]] = {
         "function.game.0x401000": {},

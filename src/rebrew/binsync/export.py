@@ -31,6 +31,7 @@ lazy from rebrew.binsync.git import run_git
 lazy from rebrew.binsync.state import (
     acknowledge_sync,
     artifact_hash,
+    keys_by_va,
     load_sync_baseline,
     local_sync_records,
     merge_sync_record,
@@ -539,10 +540,7 @@ def export_state(
         if f"struct.{name}" not in local_records
     )
     exported_from: dict[int, str] = {}
-    function_keys: dict[str, list[str]] = {}
-    for key in local_records:
-        if key.startswith("function."):
-            function_keys.setdefault(key.rsplit(".", 1)[1], [key])
+    function_keys = keys_by_va(local_records, "function")
     for entry in all_func_entries:
         va = entry.va  # type: ignore[attr-defined]
         name = getattr(entry, "symbol", "") or getattr(entry, "name", "") or f"func_{va:08x}"
@@ -554,9 +552,13 @@ def export_state(
             )
         exported_from[va] = origin_file
 
-        key = next(iter(function_keys.get(f"0x{va:x}", [])))
-        fields = merged_records.get(key)
+        key = function_keys.get(va, "")
+        fields = merged_records.get(key) if key else None
         if fields is None:
+            if not key:
+                identity_warnings.append(
+                    f"0x{va:08x} has no local sync record ({origin_file}); skipped"
+                )
             continue  # remote removal needs explicit resolution; do not resurrect it
         own_name = str(getattr(entry, "name", "") or "")
         if own_name and not is_safe_c_ident(own_name) and not isinstance(entry, _CatalogFunction):

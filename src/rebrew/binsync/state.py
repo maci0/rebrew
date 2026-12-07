@@ -597,6 +597,22 @@ def sync_key(kind: str, module: str, va: int) -> str:
     return f"{kind}.{preset_module_key(module)}.0x{va:x}"
 
 
+def keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
+    """``{va: sync key}`` for the *kind* records, the first key per VA."""
+    keys: dict[int, str] = {}
+    for key in records:
+        _, _, va_text = key.rpartition(".")
+        if not key.startswith(f"{kind}.") or not va_text.startswith("0x"):
+            continue
+        try:
+            va = int(va_text, 16)
+        except ValueError:
+            continue
+        if va_text == f"0x{va:x}":
+            keys.setdefault(va, key)
+    return keys
+
+
 def local_sync_records(
     cfg: ProjectConfig, entries: Sequence[Any] | None = None
 ) -> dict[str, dict[str, Any]]:

@@ -45,6 +45,7 @@ lazy from rebrew.binsync.state import (
     expand_type_aliases,
     has_state_data,
     index_local_and_catalog,
+    keys_by_va,
     load_binsync_comments,
     load_binsync_enums,
     load_binsync_state,
@@ -133,26 +134,6 @@ def is_meaningful(name: str) -> bool:
 
 #: Global fields a BinSync ``GlobalVariable`` carries (declib has no section).
 _GLOBAL_SYNC_FIELDS: tuple[str, ...] = ("name", "type", "size")
-
-
-def _keys_by_va(records: dict[str, dict[str, Any]], kind: str) -> dict[int, str]:
-    """``{va: sync key}`` for the *kind* records, the first key per VA.
-
-    Built once per pass: looking each VA up by scanning every key made an
-    import O(functions x records).
-    """
-    keys: dict[int, str] = {}
-    for key in records:
-        _, _, va_text = key.rpartition(".")
-        if not key.startswith(f"{kind}.") or not va_text.startswith("0x"):
-            continue
-        try:
-            va = int(va_text, 16)
-        except ValueError:
-            continue
-        if va_text == f"0x{va:x}":
-            keys.setdefault(va, key)
-    return keys
 
 
 def _global_changes(record: dict[str, Any], bs_entry: dict[str, Any]) -> dict[str, Any]:
@@ -1065,7 +1046,7 @@ def import_state(
     # stamps, no origins) and a repeated pull is a no-op.
     from rebrew.metadata.data import get_data_entry
 
-    local_global_keys = _keys_by_va(before_sync, "global")
+    local_global_keys = keys_by_va(before_sync, "global")
     for va, bs_entry in sorted(globals_by_va.items()):
         bs_name = bs_entry.get("name", "")
         if not bs_name or not is_meaningful(bs_name):
@@ -1271,7 +1252,7 @@ def import_state(
                     skipped += 1
 
     # Per-instruction comments live only in the lossless metadata comments store.
-    incoming_function_keys = _keys_by_va(incoming_sync, "function")
+    incoming_function_keys = keys_by_va(incoming_sync, "function")
     for va, entry in funcs_by_va.items():
         original = incoming_sync.get(incoming_function_keys.get(va, ""), {})
         if "comments" in original and "comments" not in entry:
@@ -1279,7 +1260,7 @@ def import_state(
                 a: c for a, c in comments_by_addr.items() if c.get("func_addr") != va
             }
     comments_by_func = _route_comments(comments_by_addr, local_by_va, module)
-    local_function_keys = _keys_by_va(before_sync, "function")
+    local_function_keys = keys_by_va(before_sync, "function")
     for owner_va in sorted(comments_by_func):
         func_comments = comments_by_func[owner_va]
         owner = local_by_va.get(owner_va)
