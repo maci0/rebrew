@@ -312,6 +312,11 @@ _HTTP_ERROR_CODES: dict[int, str] = {
 }
 # Seconds a keep-alive connection may sit idle before its handler thread exits.
 _KEEPALIVE_IDLE_TIMEOUT_S = 30.0
+# Resolver threads that may remain blocked after a timed-out lookup: a hung
+# getaddrinfo cannot be cancelled, so retain at most this many and fall back
+# to loopback aliases until one finishes (mirrors ops staging's DNS slots).
+_DNS_RESOLUTION_LIMIT = 4
+_DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
 # The bootstrap JSON shares the initial congestion window with the HTML shell
@@ -1217,14 +1222,28 @@ def _local_interface_ips() -> set[str]:
     _result: list[Any] = []
     _error: list[BaseException] = []
 
+    if not _DNS_SLOTS.acquire(blocking=False):
+        log.warning(
+            "dashboard: local interface resolution skipped (%d hung); "
+            "host allow-list falls back to loopback aliases",
+            _DNS_RESOLUTION_LIMIT,
+        )
+        return set()
+
     def _resolve() -> None:
         try:
             _result.append(socket.getaddrinfo(socket.gethostname(), None))
         except BaseException as exc:
             _error.append(exc)
+        finally:
+            _DNS_SLOTS.release()
 
     _thread = threading.Thread(target=_resolve, daemon=True)
-    _thread.start()
+    try:
+        _thread.start()
+    except BaseException:
+        _DNS_SLOTS.release()
+        raise
     _thread.join(10)
     if _thread.is_alive():
         log.warning(

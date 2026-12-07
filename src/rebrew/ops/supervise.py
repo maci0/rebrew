@@ -367,16 +367,23 @@ def _probe_capabilities() -> Supervision:
         return supervision
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
-    probe = context.Process(
-        target=_probe_child,
-        args=(
-            sender,
-            sorted({ceilings.cpu_seconds for ceilings in DECLARED_CEILINGS}, reverse=True),
-            sorted({ceilings.address_space_bytes for ceilings in DECLARED_CEILINGS}, reverse=True),
-        ),
-        daemon=True,
-    )
-    probe.start()
+    try:
+        probe = context.Process(
+            target=_probe_child,
+            args=(
+                sender,
+                sorted({ceilings.cpu_seconds for ceilings in DECLARED_CEILINGS}, reverse=True),
+                sorted(
+                    {ceilings.address_space_bytes for ceilings in DECLARED_CEILINGS}, reverse=True
+                ),
+            ),
+            daemon=True,
+        )
+        probe.start()
+    except BaseException:
+        receiver.close()
+        sender.close()
+        raise
     sender.close()
     probe_deadline = _monotonic() + PROBE_TIMEOUT_SECONDS
     try:
@@ -668,26 +675,33 @@ def _answer_in_child(
     environment.update(telemetry.child_environment())
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
-    child = context.Process(
-        target=_child_main,
-        args=(
-            sender,
-            config,
-            name,
-            run,
-            ceilings,
-            request,
-            answer,
-            deadline,
-            logging.getLogger().getEffectiveLevel(),
-            remote,
-            environment,
-            sink is not None,
-        ),
-        name=f"rebrew {name}",
-        daemon=True,
-    )
-    child.start()
+    try:
+        child = context.Process(
+            target=_child_main,
+            args=(
+                sender,
+                config,
+                name,
+                run,
+                ceilings,
+                request,
+                answer,
+                deadline,
+                logging.getLogger().getEffectiveLevel(),
+                remote,
+                environment,
+                sink is not None,
+            ),
+            name=f"rebrew {name}",
+            daemon=True,
+        )
+        child.start()
+    except BaseException:
+        # No child owns the pipe yet: close both ends so a forkserver that
+        # refuses every child cannot leak one descriptor pair per call.
+        receiver.close()
+        sender.close()
+        raise
     sender.close()
     message: tuple[Any, ...] | None = None
     try:

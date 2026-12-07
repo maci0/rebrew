@@ -574,7 +574,7 @@ def end_mcp_session(client: McpHttpClient, endpoint: str, session_id: str) -> No
             headers={**MCP_HEADERS, "Mcp-Session-Id": session_id},
             timeout=MCP_SESSION_END_TIMEOUT_S,
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError) as exc:
         # WARNING, not DEBUG: Python drops a DEBUG record without a
         # DEBUG-configured handler, so at DEBUG this failure left no trace at
         # all.  It is the one fault on this path with no other symptom — the

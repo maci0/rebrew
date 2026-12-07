@@ -86,6 +86,12 @@ _AUTH_FAIL_DELAY_S = 1.0
 _AUTH_FAIL_WINDOW_S = 60.0
 _AUTH_MAX_PEERS = 4096
 
+#: Resolver threads that may remain blocked after a timed-out lookup: a hung
+#: getaddrinfo cannot be cancelled, so retain at most this many and fall back
+#: to loopback aliases until one finishes (mirrors ops staging's DNS slots).
+_DNS_RESOLUTION_LIMIT = 4
+_DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
+
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     """Host-header values the ops server must answer (DNS-rebinding guard).
@@ -102,7 +108,9 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
     if wildcard:
         # getaddrinfo blocks with no timeout: a hung resolver would pin server
         # startup for the kernel timeout, so resolve on a thread and fall back
-        # to loopback aliases (see DNS_TIMEOUT_SECONDS).
+        # to loopback aliases (see DNS_TIMEOUT_SECONDS). A timed-out resolver
+        # cannot be cancelled, so retain at most _DNS_RESOLUTION_LIMIT of
+        # them and fall back until one finishes.
         _result: list[Any] = []
         _error: list[BaseException] = []
 
@@ -113,11 +121,27 @@ def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
                 _result.append(_socket.getaddrinfo(_socket.gethostname(), None))
             except BaseException as exc:
                 _error.append(exc)
+            finally:
+                _DNS_SLOTS.release()
 
         _thread = threading.Thread(target=_resolve, daemon=True)
-        _thread.start()
-        _thread.join(DNS_TIMEOUT_SECONDS)
-        if _thread.is_alive():
+        _started = _DNS_SLOTS.acquire(blocking=False)
+        if not _started:
+            logger.warning(
+                "ops: local interface resolution skipped (%d hung); "
+                "host allow-list falls back to loopback aliases",
+                _DNS_RESOLUTION_LIMIT,
+            )
+        else:
+            try:
+                _thread.start()
+            except BaseException:
+                _DNS_SLOTS.release()
+                raise
+            _thread.join(DNS_TIMEOUT_SECONDS)
+        if not _started:
+            pass
+        elif _thread.is_alive():
             logger.warning(
                 "ops: local interface resolution timed out after %ss; "
                 "host allow-list falls back to loopback aliases",
