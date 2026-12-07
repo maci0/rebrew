@@ -89,6 +89,8 @@ PREFIX_BYTES = 32
 
 Index = dict[str, list[tuple[str, bytes, set[int]]]]
 
+_FO_OUTPUT_RE = re.compile(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))')
+
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
     "  # Compare against one static library\n"
@@ -520,7 +522,7 @@ def vendored_objects(
     for entry in entries:
         if not isinstance(entry, dict) or marker not in str(entry.get("file", "")):
             continue
-        match = re.search(r'[/\\]Fo(?::\s*)?(?:"([^"]+)"|([^\s"]+))', str(entry.get("command", "")))
+        match = _FO_OUTPUT_RE.search(str(entry.get("command", "")))
         if match is None:
             continue
         produced = config_path(match.group(1) or match.group(2))

@@ -373,13 +373,20 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     raise ValueError(f"no layout package under {root / 'layout'} (run rebrew build layout first)")
 
 
-def data_raw_from_binary(bin_path: Path) -> bytes:
-    """The reference's raw .data bytes."""
+def _data_raw_and_byte_order(bin_path: Path) -> tuple[bytes, str]:
+    """(.data raw bytes, byte-order prefix) from one binary load."""
     info = load_binary(bin_path)
     sec = info.sections.get(".data")
     if sec is None:
         raise ValueError("no .data section in the reference binary")
-    return info.data[sec.file_offset : sec.file_offset + sec.raw_size]
+    return info.data[sec.file_offset : sec.file_offset + sec.raw_size], (
+        ">" if info.endian == "big" else "<"
+    )
+
+
+def data_raw_from_binary(bin_path: Path) -> bytes:
+    """The reference's raw .data bytes."""
+    return _data_raw_and_byte_order(bin_path)[0]
 
 
 def data_section_base(bin_path: Path) -> int | None:
@@ -1413,8 +1420,7 @@ def own_data_globals(
     (``rebrew build symbol-stubs``).
     """
     data_base, raw_end, _section_end = layout_geometry(root / "rebrew-project.toml", target=target)
-    orig = data_raw_from_binary(bin_path)
-    byte_order = data_byte_order(bin_path)
+    orig, byte_order = _data_raw_and_byte_order(bin_path)
     toml = data_symbols(metadata, module=_target_module(root, _converge_target(root, target)))
     stub_resolved = stub_file.resolve()
     files = [f for f in scan_files(src_dir, shared_dir) if f.resolve() != stub_resolved]
@@ -1702,8 +1708,7 @@ def fix_ownership(
     data_base, raw_end, _section_end = layout_geometry(
         root / "rebrew-project.toml", target=build_target
     )
-    orig = data_raw_from_binary(bin_path)
-    byte_order = data_byte_order(bin_path)
+    orig, byte_order = _data_raw_and_byte_order(bin_path)
     files = scan_files(src_dir, shared_dir)
 
     owner: dict[str, Path] = {}

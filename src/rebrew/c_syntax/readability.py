@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+lazy import bisect
 lazy import re
 lazy import subprocess
 lazy from collections import Counter
@@ -21,6 +22,8 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog="[bold]Examples:[/bold]\n\n  rebrew source check-readability --base HEAD --json",
 )
+
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -64,7 +67,7 @@ def changed_lines(root: Path, base: str) -> dict[Path, set[int] | None]:
             name,
         )
         lines: set[int] = set()
-        for start, count in re.findall(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", patch, re.M):
+        for start, count in _HUNK_RE.findall(patch):
             first = int(start)
             lines.update(range(first, first + int(count or "1")))
         if lines:
@@ -124,9 +127,12 @@ def _findings(
         raw = path.read_bytes()
         sites = pointer_cast_literals(raw.decode("utf-8", errors="surrogateescape"))
         counts = Counter((site.function, site.value) for site in sites)
+        # One newline-offset scan answers every site's line; recounting the
+        # prefix per site was O(file x sites).
+        newline_offsets = [i for i, byte in enumerate(raw) if byte == 10]
         casts = []
         for site in sites:
-            line = raw.count(b"\n", 0, site.start) + 1
+            line = bisect.bisect_left(newline_offsets, site.start) + 1
             if counts[site.function, site.value] == 1 and (selected is None or line in selected):
                 casts.append((site, line))
         for cfg in targets:

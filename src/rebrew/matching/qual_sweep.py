@@ -71,10 +71,11 @@ app = typer.Typer(
     ),
 )
 
-#: (label, pattern, replacement) — each must keep the declaration legal and
-#: the function semantically identical.
-QUALIFIERS: list[tuple[str, str, str]] = [
-    ("volatile", r"\A(\s*)(?!(?:.*\bvolatile\b))(?=\S)", r"\1volatile "),
+#: (label, compiled pattern, replacement) — each must keep the declaration legal and
+#: the function semantically identical. Compiled once: `variants` runs per
+#: declaration per round, and string patterns re-look-up the re cache each call.
+QUALIFIERS: list[tuple[str, re.Pattern[str], str]] = [
+    ("volatile", re.compile(r"\A(\s*)(?!(?:.*\bvolatile\b))(?=\S)", re.MULTILINE), r"\1volatile "),
 ]
 
 
@@ -109,7 +110,7 @@ def variants(decl: str) -> list[tuple[str, str]]:
     body = _strip_literals(decl).strip()
     out = []
     for label, pat, repl in QUALIFIERS:
-        new = re.sub(pat, repl, decl, count=1, flags=re.M)
+        new = pat.sub(repl, decl, count=1)
         if _strip_literals(new).strip() != body:
             out.append((label, new))
     return out
