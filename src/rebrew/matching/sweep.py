@@ -418,6 +418,7 @@ def run_single_flag_sweep(
             cfg=p.cfg,
             deadline=deadline,
             clock=clock,
+            section_va=p.va_int,
         )
     except ValueError as exc:
         error_exit(str(exc), json_mode=json_output)
@@ -570,6 +571,7 @@ def run_flag_sweep(
             cfg=cfg,
             deadline=deadline,
             clock=clock,
+            section_va=va_int,
         )
     except ValueError as exc:
         # A POSIX profile without a registered flag set has no safe axes to
@@ -770,14 +772,21 @@ def run_single_toolchain_sweep(
             pointer_size=ptr_size,
         )
         score_val: float = score.total
-        matched, count, total, _relocs, _inv = smart_reloc_compare(
-            obj[: len(p.target_bytes)],
-            p.target_bytes,
-            res.reloc_offsets,
+        # As compile_and_compare compares: typed records (a REL32 call is checked against its
+        # callee) over the common prefix, and a candidate of another length never matches;
+        # the byte count is out of the longer side (D-engines10-1206).
+        common = min(len(obj), len(p.target_bytes))
+        matched, count, _total, _relocs, _inv = smart_reloc_compare(
+            obj[:common],
+            p.target_bytes[:common],
+            res.typed_relocs or res.reloc_offsets,
             name_to_va=name_to_va,
             section_va=p.va_int,
             iat_region=iat_region,
+            check_known_bindings=bool(getattr(p.cfg, "check_known_bindings", False)),
         )
+        total = max(len(obj), len(p.target_bytes))
+        matched = matched and len(obj) == len(p.target_bytes)
         results.append((score_val, matched, count, total, profile))
 
     results.sort(key=lambda r: (r[0], r[4]))
@@ -859,6 +868,7 @@ def run_single_toolchain_flag_sweep(
             extra_include_dirs=[str(p.seed_c.parent.resolve())],
             profile=profile,
             cfg=p.cfg,
+            section_va=p.va_int,
         )
         best_score, best_flags = results[0] if results else (float("inf"), "")
         rows.append(

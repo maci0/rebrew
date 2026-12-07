@@ -916,6 +916,7 @@ def flag_sweep(
     deadline: float | None = None,
     *,
     clock: Callable[[], float] | None = None,
+    section_va: int | None = None,
 ) -> list[tuple[float, str]]:
     """Sweep compiler flags to find the best match.
 
@@ -940,13 +941,16 @@ def flag_sweep(
         profile: Compiler profile id ("msvc-6.0", "watcom-2.0-win32", "msvc-1.52", ...) —
             selects the flag set and (for toolchain-backed profiles) the
             compile runner.
-        cfg: Optional project config for toolchain-backed compile routing.
+        cfg: Optional project config for toolchain-backed compile routing and the
+            catalog each candidate's relocations are checked against.
         deadline: *clock* value after which no further combination is
             started; ``None`` means no wall-clock bound.  Combinations
             already in flight still finish.
         clock: Time source the deadline is read from.  Injecting it lets a
             replayed run bound the sweep by virtual time instead of by
             however long the compiles happen to take.
+        section_va: VA of the target function, so a candidate's PC-relative call is
+            checked against its callee; ``None`` leaves such calls unchecked.
 
     """
     from concurrent.futures import FIRST_COMPLETED, wait
@@ -980,12 +984,19 @@ def flag_sweep(
     # Pre-compute target normalization and mnemonics once for all workers.
     # Match the GA's disassembly mode and relocation width, including 16-bit targets.
     sweep_cs_mode, sweep_ptr_size = _sweep_scoring_params(cfg)
-    mips_bindings: dict[str, int] | None = None
-    if cfg is not None and getattr(cfg, "arch", "") in {"mips32", "mips64"}:
-        from rebrew.compare.coff_reloc import build_name_to_va
+    # With a project, each candidate's relocations are checked against the catalog the way
+    # ``rebrew test`` checks them, so a candidate naming the wrong callee or global never
+    # scores as exact (D-engines10-1206).  MIPS also scores only the validated slots.
+    mips = cfg is not None and getattr(cfg, "arch", "") in {"mips32", "mips64"}
+    bindings: dict[str, int] | None = None
+    iat_region: frozenset[int] | None = None
+    if cfg is not None:
+        from rebrew.compare.coff_reloc import build_iat_region, build_name_to_va
 
-        mips_bindings = build_name_to_va(cfg)
-        sweep_ptr_size = 4
+        bindings = build_name_to_va(cfg)
+        iat_region = build_iat_region(cfg)
+        if mips:
+            sweep_ptr_size = 4
 
     pre_norm_target, pre_target_mnems = precompute_target(target_bytes, cs_mode=sweep_cs_mode)
 
@@ -1012,13 +1023,13 @@ def flag_sweep(
             cfg=cfg,
         )
         if res.ok and res.obj_bytes:
-            offsets: dict[int, str] | list[int] | None = res.reloc_offsets
-            mips_match = True
-            if mips_bindings is not None:
-                from rebrew.compare.coff_reloc import smart_reloc_compare
+            from rebrew.compare.coff_reloc import smart_reloc_compare
 
-                mips_match, _, _, offsets, _ = smart_reloc_compare(
-                    res.obj_bytes, target_bytes, res.typed_relocs or [], name_to_va=mips_bindings
+            offsets: dict[int, str] | list[int] | None = res.reloc_offsets
+            binds = True
+            if bindings is not None and mips:
+                binds, _, _, offsets, _ = smart_reloc_compare(
+                    res.obj_bytes, target_bytes, res.typed_relocs or [], name_to_va=bindings
                 )
             score = score_candidate(
                 target_bytes,
@@ -1029,7 +1040,21 @@ def flag_sweep(
                 cs_mode=sweep_cs_mode,
                 pointer_size=sweep_ptr_size,
             )
-            if not mips_match:
+            if bindings is not None and not mips and score.total < EXACT_SCORE_THRESHOLD:
+                # Only a would-be exact candidate needs the check; it must also be whole.
+                binds = (
+                    len(res.obj_bytes) == len(target_bytes)
+                    and smart_reloc_compare(
+                        res.obj_bytes,
+                        target_bytes,
+                        res.typed_relocs or res.reloc_offsets,
+                        name_to_va=bindings,
+                        section_va=section_va,
+                        iat_region=iat_region,
+                        check_known_bindings=bool(getattr(cfg, "check_known_bindings", False)),
+                    )[0]
+                )
+            if not binds:
                 return max(score.total, EXACT_SCORE_THRESHOLD), flags
             return score.total, flags
         if res.error_msg:

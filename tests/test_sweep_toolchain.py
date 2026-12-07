@@ -14,6 +14,7 @@ class _FakeRes:
         self.ok = True
         self.obj_bytes = obj
         self.reloc_offsets = []
+        self.typed_relocs = None
 
 
 def _make_params() -> SimpleNamespace:
@@ -124,7 +125,7 @@ def test_toolchain_sweep_orders_best_first(monkeypatch, capsys) -> None:
     )
     monkeypatch.setattr(
         "rebrew.matching.sweep.smart_reloc_compare",
-        lambda obj, tgt, rel, name_to_va=None, section_va=None, iat_region=None: (
+        lambda obj, tgt, rel, name_to_va=None, section_va=None, iat_region=None, **kw: (
             obj == tgt,
             len(obj),
             len(tgt),

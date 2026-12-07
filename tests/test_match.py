@@ -2596,6 +2596,7 @@ class TestFlagSweepDeadline:
         params = SimpleNamespace(
             seed_src=seed_c.read_text(encoding="utf-8"),
             target_bytes=b"\x00\x01",
+            va_int=0x401000,
             cl=["cl.exe"],
             inc=[tmp_path],
             cflags="",

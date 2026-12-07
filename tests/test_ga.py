@@ -1,6 +1,7 @@
 """Tests for GA, flag sweeps, and batch matching."""
 
 import json
+import struct
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -1267,6 +1268,9 @@ class TestFlagSweepIncludeDirs:
         monkeypatch.setattr("rebrew.matcher.compiler.build_candidate_obj_only", _fake_build)
         monkeypatch.setattr("rebrew.matcher.scoring.score_candidate", _fake_score)
         monkeypatch.setattr("rebrew.matcher.scoring.precompute_target", _fake_precompute)
+        # With a config the sweep checks bindings against the catalog; none is needed here.
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_name_to_va", lambda _cfg: {})
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset())
         flag_sweep(
             "int f(void){return 0;}",
             b"\x55\x8b\xec\x5d\xc3",
@@ -1302,6 +1306,7 @@ class TestFlagSweepIncludeDirs:
         p = SimpleNamespace(
             seed_src="int f(void){return 0;}",
             target_bytes=b"\xc3",
+            va_int=0x401000,
             cl="cl",
             inc="",
             cflags="/O2",
@@ -1342,6 +1347,7 @@ class TestFlagSweepIncludeDirs:
         p = SimpleNamespace(
             seed_src="int f(void){return 0;}",
             target_bytes=b"\xc3",
+            va_int=0x401000,
             cl="cl",
             inc="",
             cflags="/O2",
@@ -1380,6 +1386,7 @@ class TestFlagSweepIncludeDirs:
         p = SimpleNamespace(
             seed_src="int f(void){return 0;}",
             target_bytes=b"\xc3",
+            va_int=0x401000,
             cl="cl",
             inc="",
             cflags="/O2",
@@ -2127,6 +2134,7 @@ class TestFlagSweepJsonShape:
         p = SimpleNamespace(
             seed_src="int f(void){return 0;}",
             target_bytes=b"\xc3",
+            va_int=0x401000,
             cl="cl",
             inc="",
             cflags="/O2",
@@ -2144,6 +2152,94 @@ class TestFlagSweepJsonShape:
         assert data["results"][0]["exact"] is True
         assert data["results"][1]["exact"] is False
         assert "exact" in data["results"][0]
+
+
+class TestSweepsCheckBindings:
+    """The toolchain and flag sweeps claim a match only where the comparison ``rebrew test``
+    runs agrees: right callee, whole candidate (D-engines10-1206).  The compile seam
+    returns a fixed object, so no compiler runs."""
+
+    _VA, _EXT, _OTHER = 0x401000, 0x402000, 0x403000
+    _CALL_EXT_OBJ = b"\xe8\x00\x00\x00\x00\xc3"  # call _ext (COFF REL32, addend 0); ret
+
+    def _target(self, callee: int) -> bytes:
+        return b"\xe8" + struct.pack("<i", callee - (self._VA + 5)) + b"\xc3"
+
+    def _seam(self, monkeypatch: pytest.MonkeyPatch, obj: bytes) -> SimpleNamespace:
+        from rebrew.compare.coff_reloc import CoffRelocRecord
+        from rebrew.matcher.core import BuildResult
+
+        result = BuildResult(
+            ok=True,
+            obj_bytes=obj,
+            reloc_offsets={1: "_ext"},
+            typed_relocs=[CoffRelocRecord(1, 0x14, "_ext")],
+        )
+        monkeypatch.setattr(
+            "rebrew.compare.coff_reloc.build_name_to_va",
+            lambda _cfg: {"_ext": self._EXT, "_other": self._OTHER},
+        )
+        monkeypatch.setattr("rebrew.compare.coff_reloc.build_iat_region", lambda _cfg: frozenset())
+        monkeypatch.setattr("rebrew.matching.sweep.build_iat_region", lambda _cfg: frozenset())
+        monkeypatch.setattr("rebrew.compiler.compile.remote_installed_compilers", lambda _cfg: None)
+        monkeypatch.setattr(
+            "rebrew.matcher.compiler.build_candidate_obj_only", lambda *a, **k: result
+        )
+        return SimpleNamespace(
+            compiler_profile="msvc-6.0", compile_timeout=60, arch="x86_32", pointer_size=4
+        )
+
+    @pytest.mark.parametrize(
+        ("case", "matched", "total"),
+        [("right callee", True, 6), ("wrong callee", False, 6), ("longer", False, 12)],
+    )
+    def test_toolchain_sweep(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        case: str,
+        matched: bool,
+        total: int,
+    ) -> None:
+        import json
+
+        from rebrew.matching.sweep import run_single_toolchain_sweep
+
+        obj = self._CALL_EXT_OBJ + (b"\x33\xc0\x40\x5d\xc3\xc3" if case == "longer" else b"")
+        cfg = self._seam(monkeypatch, obj)
+        callee = self._OTHER if case == "wrong callee" else self._EXT
+        p = SimpleNamespace(
+            cfg=cfg,
+            seed_src="",
+            seed_c=Path("probe.c"),
+            cflags="",
+            symbol="_f",
+            msvc_env=None,
+            cc=None,
+            target_bytes=self._target(callee),
+            va_int=self._VA,
+        )
+        run_single_toolchain_sweep(p, True, only="msvc-6.0")
+        rows = json.loads(capsys.readouterr().out)["results"]
+        assert rows, "no msvc-6.0 profile was swept"
+        assert {(row["matched"], row["bytes"].split("/")[1]) for row in rows} == {
+            (matched, str(total))
+        }
+        if matched:
+            assert {row["bytes"] for row in rows} == {f"{total}/{total}"}
+
+    @pytest.mark.parametrize(("callee", "exact"), [("_ext", True), ("_other", False)])
+    def test_flag_sweep(self, monkeypatch: pytest.MonkeyPatch, callee: str, exact: bool) -> None:
+        from rebrew.matcher.compiler import flag_sweep
+        from rebrew.matcher.core import EXACT_SCORE_THRESHOLD
+
+        cfg = self._seam(monkeypatch, self._CALL_EXT_OBJ)
+        target = self._target(self._EXT if callee == "_ext" else self._OTHER)
+        results = flag_sweep(
+            "", target, "cl", "", "", "_f", 1, tier="quick", cfg=cfg, section_va=self._VA
+        )
+        assert results
+        assert {score < EXACT_SCORE_THRESHOLD for score, _flags in results} == {exact}
 
 
 def _fail_result() -> Any:
