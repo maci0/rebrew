@@ -24,7 +24,7 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import parse_int_literal, preset_module_key, read_json_text
+lazy from rebrew.utils import is_racy_stat, parse_int_literal, preset_module_key, read_json_text
 
 # ---------------------------------------------------------------------------
 # Ghidra function loader
@@ -269,14 +269,27 @@ def _freeze_inventory(
 
 
 def _inventory_fingerprint(path: str) -> str:
-    """``mtime_ns:ctime_ns:size:ino`` for *path*, or ``""`` when unreadable / unset."""
+    """``mtime_ns:ctime_ns:size:ino`` for *path*, or ``""`` when unreadable / unset.
+
+    Inside the racily-clean window the stat identity cannot tell a
+    same-size rewrite apart, so the content hash joins the fingerprint
+    (the ``binary_fingerprint`` / ``project_toml`` rule): a fingerprint
+    minted fresh differs from its aged form, which is a miss, never a
+    wrong hit.
+    """
     if not path:
         return ""
     try:
         st = Path(path).stat()
     except OSError:
         return ""
-    return f"{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}"
+    fingerprint = f"{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}"
+    if is_racy_stat(st.st_mtime_ns):
+        import contextlib
+
+        with contextlib.suppress(OSError):
+            fingerprint += f":{Path(path).read_bytes().hex()}"
+    return fingerprint
 
 
 def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:

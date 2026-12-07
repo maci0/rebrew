@@ -89,13 +89,25 @@ def _cache_key(binary_path: Path) -> str | None:
 
     Change time is part of the identity: an in-place rewrite that restores
     the old mtime keeps the inode and size, and the cached import table would
-    then describe bytes the image no longer has.
+    then describe bytes the image no longer has.  Inside the racily-clean
+    window the stat identity cannot tell a same-size rewrite apart, so the
+    content hash joins the key (the ``binary_fingerprint`` rule): a digest
+    minted fresh differs from its aged form, which is a miss, never a
+    wrong hit.
     """
     try:
         st = binary_path.stat()
     except OSError:
         return None
-    return f"{binary_path.resolve()}:{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
+    key = f"{binary_path.resolve()}:{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
+    from rebrew.utils import is_racy_stat, sha256_file
+
+    if is_racy_stat(st.st_mtime_ns):
+        import contextlib
+
+        with contextlib.suppress(OSError):
+            key += f":{sha256_file(binary_path)}"
+    return key
 
 
 def _parse_imports(binary_path: Path) -> list[dict[str, Any]] | None:

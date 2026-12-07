@@ -832,7 +832,9 @@ class TestImportsMark:
         assert entry["kind"] == "LIBRARY"
         assert entry["symbol"] == "MessageBoxA"
         assert entry["name"] == "MessageBoxA"
-        assert entry["file"] == "SERVER/library_imports.h"
+        # LIBRARY identities resolve against the project root, like the
+        # retired-rebind path: the header lives at src/SERVER/…
+        assert entry["file"] == "src/SERVER/library_imports.h"
 
     @pytest.mark.parametrize(
         ("encoding", "comment"),

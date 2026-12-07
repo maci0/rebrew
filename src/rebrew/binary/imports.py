@@ -164,7 +164,11 @@ def mark_import_stubs(
         if not existing.strip():
             atomic_write_text(out_file, _IMPORTS_BANNER, encoding=encoding or "utf-8")
 
-        file_rel = identity_file(out_file, metadata_dir)
+        # LIBRARY identities resolve against the project root, not the
+        # metadata root, because that is where the header lives.  Rows
+        # recorded metadata-relative never match the header under a
+        # project-root scan, so a second mark re-records the same stub.
+        file_rel = identity_file(out_file, cfg.root)
         # One identity edit for the whole set: the per-stub writer loads and
         # rewrites the store for every VA, so a binary with hundreds of imports
         # paid a full TOML read/write per stub.

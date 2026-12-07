@@ -1409,7 +1409,7 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
 # its own equal-valued dict to a caller that then keys a cache on it.  The
 # lock covers the lookup and the publish only: the parse (unavoidably slow)
 # stays outside it.
-_CoverageKey = tuple[Path, tuple[tuple[str, int, int, int, int], ...]]
+_CoverageKey = tuple[Path, tuple[tuple[str, int, int, int, int, str], ...]]
 _ALL_CACHE_LOCK = threading.Lock()
 #: Directories retained at once.  A dashboard process serves one project, and a
 #: batch that walks several still reuses each until the oldest falls out.
@@ -1427,8 +1427,8 @@ _ALL_INFLIGHT: dict[_CoverageKey, threading.Event] = {}
 _ALL_WAIT_TIMEOUT_S = 30.0
 
 
-def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int], ...]:
-    """``(name, mtime_ns, size, ino, ctime_ns)`` for every ``coverage-*.toml`` in the directory.
+def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], ...]:
+    """``(name, mtime_ns, size, ino, ctime_ns, digest)`` per ``coverage-*.toml``.
 
     Sorted, because a directory listing's order is not a fact about the files.
     Retry a scan if the directory changes during enumeration; rename-over can
@@ -1447,17 +1447,29 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int], ...]:
     without a visible mtime/size change: inode catches a same-size rename-over
     inside one mtime tick (a ``cp -p`` restore, a git checkout of a restored
     file, a coarse-timestamp filesystem), and change time catches an in-place
-    rewrite that restores the old mtime.
+    rewrite that restores the old mtime.  Inside the racily-clean window even
+    inode/ctime cannot separate a same-tick in-place rewrite, so the content
+    digest joins each entry (the ``binary_fingerprint`` rule).
     """
-    stable_candidate: tuple[tuple[str, int, int, int, int], ...] | None = None
+    from rebrew.utils import is_racy_stat, sha256_file
+
+    stable_candidate: tuple[tuple[str, int, int, int, int, str], ...] | None = None
     for _ in range(3):
-        entries: list[tuple[str, int, int, int, int]] = []
+        entries: list[tuple[str, int, int, int, int, str]] = []
         for path in db_directory.glob(f"{_FILENAME_PREFIX}*{_FILENAME_SUFFIX}"):
             try:
                 st = path.stat()
             except OSError:
                 continue
-            entries.append((path.name, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns))
+            digest = ""
+            if is_racy_stat(st.st_mtime_ns):
+                try:
+                    digest = sha256_file(path)
+                except OSError:
+                    digest = ""
+            entries.append(
+                (path.name, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, digest)
+            )
         # A concurrent rename-over can remove a name from the glob's view while
         # the replacement is not visible yet.  Enumerate independently: a name
         # set that disagrees means the scan is incomplete, whatever the clock
@@ -1521,7 +1533,7 @@ def load_all_coverage_from(db_directory: Path) -> dict[str, CoverageSnapshot]:
 
     snapshots: dict[str, CoverageSnapshot] = {}
     try:
-        for name, _mtime_ns, _size, _ino, _ctime_ns in key[1]:
+        for name, _mtime_ns, _size, _ino, _ctime_ns, _digest in key[1]:
             # NFC: lookups and the writer use the NFC config target name, but a
             # decomposing filesystem (HFS+/APFS) lists the file NFD.
             target = unicodedata.normalize(

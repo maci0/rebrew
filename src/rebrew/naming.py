@@ -565,7 +565,10 @@ def load_existing_vas(src_dir: str | Path, cfg: ProjectConfig | None = None) -> 
     # project's shared root when cfg says this directory is the target tree).
     for hfile in iter_library_headers(src_path, cfg):
         lib_entries = library_bindings_for_file(
-            hfile, metadata_dir=metadata_dir, function_entries=function_entries
+            hfile,
+            metadata_dir=metadata_dir,
+            function_entries=function_entries,
+            project_root=getattr(cfg, "root", None),
         )
         for entry in lib_entries:
             if entry.va < min_valid_va_for(cfg):

@@ -992,10 +992,15 @@ def function_rows_for_file(
     rows = [
         row for row in _file_index_rows(function_entries, rel) if row[2].get("kind") != "LIBRARY"
     ]
+    # LIBRARY identities are written in two namespaces: project-relative by
+    # the retired-rebind path, metadata-relative by the import mark writer.
+    # Both spellings name this file; ``library_bindings_for_file`` decides a
+    # VA is already covered, so the stored spelling must match one of them.
+    seen = {(row[0], row[1]) for row in rows}
     rows.extend(
         row
         for row in _file_index_rows(function_entries, project_rel)
-        if row[2].get("kind") == "LIBRARY"
+        if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen
     )
     return rows
 
@@ -1008,9 +1013,14 @@ def _indexed_function_rows(
 ) -> list[tuple[str, int, dict[str, Any]]]:
     rel = _relative_posix(filepath, metadata_dir)
     project_rel = rel if project_root == metadata_dir else _relative_posix(filepath, project_root)
-    return [row for row in index.get(rel, ()) if row[2].get("kind") != "LIBRARY"] + [
-        row for row in index.get(project_rel, ()) if row[2].get("kind") == "LIBRARY"
+    non_library = [row for row in index.get(rel, ()) if row[2].get("kind") != "LIBRARY"]
+    seen = {(row[0], row[1]) for row in non_library}
+    library = [
+        row
+        for row in index.get(project_rel, ())
+        if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen
     ]
+    return non_library + library
 
 
 def file_backed_by_metadata(
@@ -1110,6 +1120,7 @@ def _function_annotations_from_metadata(
     anchored_prototypes: dict[str, str] | None = None,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     rows: list[tuple[str, int, dict[str, Any]]] | None = None,
+    library_only: bool = False,
 ) -> list[SourceBinding]:
     """Function rows from ``rebrew-functions.toml`` whose ``file`` matches."""
     from rebrew.metadata.functions import apply_metadata_entry, load_metadata
@@ -1123,6 +1134,19 @@ def _function_annotations_from_metadata(
         rows = function_rows_for_file(
             filepath, metadata_dir, entries_by_key, project_root=project_root
         )
+        if library_only and project_root is not None and Path(project_root) != Path(metadata_dir):
+            # Headers carry LIBRARY rows written in both namespaces:
+            # project-relative (the rebind path, the current mark writer)
+            # and metadata-relative (rows recorded by the earlier mark
+            # writer).  A library header is never a compiled source, so the
+            # metadata-relative spelling counts here and only here; the
+            # compiled-source namespace guard in ``function_rows_for_file``
+            # is unchanged.
+            seen = {(row[0], row[1]) for row in rows}
+            for row in _file_index_rows(entries_by_key, _relative_posix(filepath, metadata_dir)):
+                if row[2].get("kind") == "LIBRARY" and (row[0], row[1]) not in seen:
+                    rows.append(row)
+                    seen.add((row[0], row[1]))
 
     rel = rel_display_path(filepath, base_dir)
     results: list[SourceBinding] = []
@@ -1984,6 +2008,7 @@ def library_bindings_for_file(
     *,
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None,
     inventory_only: bool = False,
+    project_root: Path | None = None,
 ) -> list[SourceBinding]:
     """Read library identities from metadata; a header carries no inventory state."""
     if metadata_dir is None:
@@ -1995,8 +2020,10 @@ def library_bindings_for_file(
             None,
             None,
             metadata_dir,
+            project_root=project_root,
             function_entries=function_entries,
             prototypes_needed=not inventory_only,
+            library_only=True,
         )
         if a.kind == "LIBRARY"
     ]

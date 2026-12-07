@@ -176,14 +176,18 @@ def _project_source(cfg: Any, source: Path | None) -> str | None:
 
 @functools.lru_cache(maxsize=256)
 def _fenced_naked_note_cached(
-    path_key: str, _mtime_ns: int, _size: int, _ino: int, _ctime_ns: int
+    path_key: str, _mtime_ns: int, _size: int, _ino: int, _ctime_ns: int, _digest: str = ""
 ) -> str:
     """Fence probe keyed by (path, mtime, size, inode, ctime) for multi-function TUs.
 
     Path alone would keep a stale "fenced" / "unfenced" answer after an
     in-process edit (verify --watch, test→verify loops).  The stat key matches
     :func:`rebrew.utils.read_source_text`'s memo so the note tracks the file,
-    including an in-place rewrite that restores the old mtime.
+    including an in-place rewrite that restores the old mtime.  Inside the
+    racily-clean window the stat identity cannot tell a same-size rewrite
+    apart, so a content digest joins the key (the ``binary_fingerprint``
+    rule); a digest minted fresh differs from its aged form, which is a
+    miss, never a wrong hit.
     """
     try:
         from rebrew.utils import read_source_text
@@ -213,8 +217,16 @@ def _fenced_naked_note(cfile: Path) -> str:
         path_key = str(cfile.resolve())
     except OSError:
         path_key = str(cfile)
+    from rebrew.utils import is_racy_stat, sha256_file
+
+    digest = ""
+    if is_racy_stat(st.st_mtime_ns):
+        try:
+            digest = sha256_file(cfile)
+        except OSError:
+            digest = ""
     return _fenced_naked_note_cached(
-        path_key, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns
+        path_key, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, digest
     )
 
 
