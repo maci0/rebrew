@@ -1,6 +1,6 @@
 # ADR-032: Explicit local execution and experimental rootless namespaces
 
-- **Status**: Accepted. Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands).
+- **Status**: Accepted. Amends [ADR-008](008-docker-only-execution.md) (adds Podman/unshare backends beside Docker; no-host-fallback stands). The `edera`/`sbx` containerd-shim backends shipped under this selector later; see [compile backends](../TOOLCHAIN.md#compile-backends).
 - **Date**: 2026-10
 
 > [Warm sessions](../TOOLCHAIN.md#warm-wine-sessions-for-cmake-builds) let
@@ -17,10 +17,13 @@ explicit and comparison evidence must identify the backend.
 
 ## Decision
 
-Add `[compiler] execution_backend = "docker" | "podman" | "unshare"`, inherited
+Add `[compiler] execution_backend = "docker" | "podman" | "unshare" | "edera" | "sbx"`, inherited
 by targets with ordinary compiler override precedence. An omitted setting keeps
 `REBREW_CONTAINER_RUNTIME`, normally Docker. Keep `runner` for compiler loaders.
-The remote recompile service remains a separate backend; unshare conflicts with it.
+The remote recompile service remains a separate backend; `unshare`, `edera`, and
+`sbx` conflict with it. `edera`/`sbx` run image-backed profiles through
+`nerdctl` and their containerd shims with local image digests, `--pull=never`,
+and no compiler networking; see the [toolchain guide](../TOOLCHAIN.md#experimental-edera-and-docker-sbx-backends).
 
 Ship unshare as an experimental opt-in for unprivileged Linux x86_64 and pinned
 32-bit MSVC/Wine images. Build the packaged C helper lazily using system json-c.

@@ -57,10 +57,10 @@ provenance and per-file atomicity.
 
 ## Functional Requirements
 
-**Status (2026-09):** `rebrew binsync` ships eight subcommands: `export` /
-`import` exchange raw state, `push` / `pull` add the Git steps, and `init` /
-`diff` / `overlay` / `summary` are shared.  Conflict accept-flags
-(`--accept-binsync` / `--accept-local`) ship on pull/import.  Declib
+**Status (2026-09, subcommand count corrected):** `rebrew binsync` ships nine
+subcommands: `export` / `import` exchange raw state, `push` / `pull` add the
+Git steps, and `init` / `diff` / `overlay` / `summary` are shared.  Conflict
+accept-flags (`--accept-binsync` / `--accept-local`) ship on push/pull/import.  Declib
 serialization ships (`rebrew[binsync]`), including structs with fields,
 enums, typedefs, `LOCALS`, and per-instruction `COMMENTS`.
 

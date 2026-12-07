@@ -1,6 +1,6 @@
 # ADR-034: Managed metadata storage backends
 
-- **Status**: Amended by [ADR-035](035-metadata-replication.md)
+- **Status**: Amended by [ADR-035](035-metadata-replication.md) (ordered multi-backend reads and replicated writes; PostgreSQL is an additional backend)
 - **Date**: 2026-10
 
 > See [the metadata guide](../METADATA.md) for current backends and routing.
@@ -30,7 +30,7 @@ persistence rather than a relational query API or a performance guarantee.
 Writers take the project-config lock before selecting and locking storage.
 SQLite uses a reentrant transaction across all logical stores in one database;
 the database is mode 0444 at rest. Readers and previews never create storage.
-Both backends retain domain validation and earned-STATUS rules.
+All backends retain domain validation and earned-STATUS rules.
 
 `rebrew metadata migrate` previews and validates all documents, optionally checks
 a reviewed input digest, copies and verifies the destination, then changes the

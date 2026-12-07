@@ -346,6 +346,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "source.discovery",
             "source.rename_ops",
             "status",
+            "status_colors",
             "status_style",
             "telemetry",
             "theme",
