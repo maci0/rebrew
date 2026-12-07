@@ -77,6 +77,17 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
     # A repeat must redo the work and return the full result, not a shortcut:
     # exact equality, not merely non-emptiness, so an emptied/truncated or
     # first-variant-only repeat fails instead of reading as a speedup.
+    # Every case in CASES must be pinned here: an unpinned case fell through
+    # to ``first != []`` only, so a workload returning one variant (or an
+    # empty first variant) passed as a speedup.
+    covered = set(_EXPECTED_INNER) | {
+        "parse_cache",
+        "mask_conventions",
+        "asm_tokens",
+        "include_scan",
+        "named_string_reuse",
+    }
+    assert covered == set(scans.CASES), "every bench_source_scans case needs an exact-shape pin"
     for case in scans.CASES:
         run = scans.workload(case, tmp_path)
         first = run()
@@ -85,6 +96,14 @@ def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
             variants, inner = _EXPECTED_INNER[case]
             assert len(first) == variants, case
             assert all(len(variant) == inner for variant in first), case
+        elif case == "parse_cache":
+            assert len(first) == 200, case
+            assert all(count == 501 for count in first), case
+        elif case in ("asm_tokens", "include_scan"):
+            # 5 variants of masked/rebased text; each must be a non-empty
+            # string so a first-variant-only or emptied repeat fails.
+            assert len(first) == 5, case
+            assert all(isinstance(variant, str) and variant for variant in first), case
         elif case == "named_string_reuse":
             assert len(first.inlined) == 30, case
             assert set(first.inlined.values()) == {1}, case

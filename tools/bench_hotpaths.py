@@ -131,7 +131,11 @@ def bench_annotation_parsing() -> dict[str, Any]:
         def run() -> None:
             # C syntax caches are shared by normal scans.
             annos = read_source_bindings(src, metadata_dir=None)
-            assert len(annos) == 200
+            # Names and addresses, not only the count: 200 placeholder
+            # bindings would pass ``len == 200`` while timing no parse.
+            assert [(a.name, a.va) for a in annos] == [
+                (f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)
+            ]
 
         return {"ops": 200, **measure(run, repeat=10, reset=_clear_parse_caches)}
 
@@ -151,7 +155,9 @@ def bench_metadata_load() -> dict[str, Any]:
         def run() -> None:
             clear_metadata_cache()
             entries = load_metadata(meta_dir)
-            assert len(entries) == 500
+            # Full content, not only the count: a loader returning 500
+            # placeholder rows would pass ``len == 500`` while timing nothing.
+            assert entries == rows, "metadata load returned wrong rows"
 
         return {"ops": 500, **measure(run, repeat=10)}
 
@@ -244,7 +250,11 @@ def bench_verify_cache() -> dict[str, Any]:
 
     def run() -> None:
         data = cache.to_dict()
-        assert VerifyCache.from_dict(data).entries is not None
+        # Exact round-trip: a shortcut ``from_dict`` returning an empty or
+        # partial cache must fail here, not read as a speedup. ``is not None``
+        # passed for any dict, including ``{}``.
+        restored = VerifyCache.from_dict(data)
+        assert restored.entries == entries, "verify cache round-trip lost entries"
 
     return {"ops": 500, **measure(run, repeat=10)}
 
@@ -281,7 +291,11 @@ def bench_cfg_blocks() -> dict[str, Any]:
     candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
     sink: list[Any] = []
     row = measure(lambda: sink.append(cfg_similarity(target, candidate)), repeat=31)
-    assert sink and sink[-1]["matched_blocks"] == 512, sink[-1:]
+    # Every timed run (warm-up + 31 samples), not only the last: a shortcut
+    # serving the first result and returning early later would still pass a
+    # last-only check while timing nothing.
+    assert len(sink) == 32, "every timed run must repeat the comparison"
+    assert all(entry["matched_blocks"] == 512 for entry in sink), sink[:1]
     return {"ops": 1, **row}
 
 
@@ -317,8 +331,10 @@ def bench_signature_search() -> dict[str, Any]:
             repeat=41,
             reset=reset_signature_search,
         )
-        assert sink and sink[-1], "find_similar returned no ranked rows"
+        # Every timed run (warm-up + 41 samples) must return ranked rows: a
+        # last-only check lets an early-return shortcut pass as a speedup.
         assert len(sink) == 42, "every timed run must repeat the search"
+        assert all(sink), "find_similar returned no ranked rows on a timed run"
         return {"ops": len(rows), **row}
 
 
@@ -549,8 +565,11 @@ def bench_compile_cache() -> dict[str, Any]:
                 cc.put(k, b)
 
             def run() -> None:
-                for k in keys:
-                    assert cc.get(k) is not None
+                for k, b in zip(keys, blobs, strict=True):
+                    # Exact bytes, not only presence: a ``get`` returning a
+                    # constant/truncated blob would pass ``is not None``
+                    # while timing no cache read.
+                    assert cc.get(k) == b
 
             return {"ops": len(keys), **measure(run, repeat=5)}
         finally:
@@ -594,8 +613,15 @@ def bench_verify_cached() -> dict[str, Any]:
                 sink.append(entry_headers_fp(cfg, p, "/O2"))
 
         row = measure(run, repeat=5, reset=clear_source_memo)
-        assert sink and all(sink), "verify_cached results must be non-empty hashes"
+        # Distinct per source, not merely non-empty: 500 copies of one hash
+        # would pass ``all(sink)`` while every source after the first went
+        # unread. Each run appends source hash then header fingerprint.
         assert len(sink) == len(paths) * 2 * 6, "every timed run must hash every source"
+        assert all(sink), "verify_cached results must be non-empty hashes"
+        source_hashes = sink[0::2]
+        assert len(set(source_hashes[-len(paths) :])) == len(paths), (
+            "verify_cached timed runs must hash distinct sources"
+        )
         return {"ops": len(paths), **row}
 
 
@@ -790,6 +816,18 @@ def main() -> int:
                 "comparison baseline is missing workloads: "
                 + ", ".join(sorted(missing))
                 + " (fewer results than cases; refusing to compare a short baseline)"
+            )
+        # The reverse direction: a workload in the saved report that the
+        # current runner no longer has (renamed or dropped) must not pass
+        # silently. ``benchmark_sha256`` already binds the file bytes, so
+        # this is belt-and-braces for a hand-edited or stale baseline whose
+        # scenario set shrank while its fingerprint was kept.
+        dropped = [n for n in saved if n not in _BENCHES]
+        if dropped:
+            parser.error(
+                "comparison baseline lists workloads the current runner dropped: "
+                + ", ".join(sorted(dropped))
+                + " (a dropped or renamed scenario must not pass silently)"
             )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True

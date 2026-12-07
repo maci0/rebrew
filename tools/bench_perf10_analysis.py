@@ -138,7 +138,10 @@ def bench_depgraph_build() -> dict[str, Any]:
             "timed run; tree-sitter parser and capstone handles stay primed; "
             "every timed result kept in a sink and counted",
         )
-        assert len(sink) >= 2, "every timed run must reach build_graph"
+        # One pre-check run above + one warm-up + REPEAT timed runs inside
+        # measure. ``>= 2`` passed if every timed repeat skipped the work
+        # after a memo shortcut.
+        assert len(sink) == REPEAT + 2, "every timed run must reach build_graph"
         assert all(g == tuple(expected) for g in sink)
         out["dimensions"] = {
             "files": DEP_FILES,
@@ -246,7 +249,8 @@ def bench_struct_extract_recover() -> dict[str, Any]:
             "tree-sitter parser and compiled regexes stay primed; "
             "every timed result kept in a sink and counted",
         )
-        assert len(sink) >= 2, "every timed run must reach the extractors"
+        # One pre-check run + one warm-up + REPEAT timed runs (see above).
+        assert len(sink) == REPEAT + 2, "every timed run must reach the extractors"
         assert all(g == tuple(expected) for g in sink)
         out["dimensions"] = {
             "header_structs": STRUCT_COUNT,

@@ -335,12 +335,23 @@ def _make_scan(rng: random.Random) -> tuple[Any, dict[str, dict[str, Any]]]:
 
 
 def _reset_type_size_memo() -> None:
-    """Clear the per-spelling size memo where the build has one."""
+    """Clear the per-spelling size memo; refuse the run if it is absent.
+
+    The workload claims cold per-sample timing. A build whose
+    ``estimate_type_size`` lost its ``lru_cache`` would silently time warm
+    memo hits under that claim; an attribute fetched with a ``getattr``
+    default cannot distinguish "no memo" from "memo not cleared". Fail
+    loudly instead of reporting a cold figure for warm work.
+    """
     from rebrew.data.layout import estimate_type_size
 
     clear = getattr(estimate_type_size, "cache_clear", None)
-    if clear is not None:
-        clear()
+    if clear is None:
+        raise RuntimeError(
+            "estimate_type_size has no cache_clear: cannot run the claimed cold "
+            "data_inventory workload; refusing to report warm figures as cold"
+        )
+    clear()
 
 
 def bench_data_inventory() -> dict[str, Any]:

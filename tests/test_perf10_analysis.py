@@ -12,11 +12,22 @@ from rebrew.depgraph import build_graph
 from tools import bench_perf10_analysis as bench
 
 
-def _once(fn: Any, *, cache_state: str, repeat: int = 0, reset: Any = None) -> dict[str, Any]:
-    """Stand-in for ``measure`` that runs the workload once without timing."""
+def _once(
+    fn: Any, *, cache_state: str, repeat: int | None = None, reset: Any = None
+) -> dict[str, Any]:
+    """Stand-in for ``measure`` that runs the workload ``repeat`` times untimed.
+
+    Mirrors the real ``measure`` call pattern (one warm-up, then ``repeat``
+    timed runs, each preceded by ``reset``) so sink-count assertions in the
+    workloads see the same number of runs as a real benchmark. Workloads
+    call ``measure`` without ``repeat``, so like the real default this uses
+    ``bench.REPEAT`` when ``repeat`` is omitted.
+    """
+    runs = bench.REPEAT if repeat is None else repeat
     fn()
-    if reset is not None:
-        reset()
+    for _ in range(runs):
+        if reset is not None:
+            reset()
         fn()
     return {"cache_state": cache_state}
 
