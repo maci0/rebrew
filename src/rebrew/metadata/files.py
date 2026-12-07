@@ -181,9 +181,12 @@ def clear_parsed_members() -> None:
     _PARSED_MEMBERS.clear()
 
 
-def _load_member(path: Path) -> dict[str, Any]:
+def _load_member(path: Path, raw: bytes | None = None) -> dict[str, Any]:
     """Parse one metadata TOML file through :func:`rendered_toml.loads`."""
-    return rendered_toml.loads(read_toml_text(path))
+    if raw is None:
+        return rendered_toml.loads(read_toml_text(path))
+    # utf-8-sig strips a BOM, matching read_toml_text.
+    return rendered_toml.loads(raw.decode("utf-8-sig"))
 
 
 def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
@@ -191,16 +194,18 @@ def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[s
     # Same-size rewrite inside one stat tick shares this fingerprint, and an
     # aged file's stat cannot tell a rewrite with a restored mtime from the
     # bytes the cached parse was made from.  Hash the content on every read
-    # so the key always names the bytes.
+    # so the key always names the bytes.  The hashed bytes are the parsed
+    # bytes: a second read only raced the key against the parse.
     try:
-        content = hashlib.sha256(path.read_bytes()).hexdigest()
+        raw = path.read_bytes()
     except OSError:
-        content = "unreadable"
+        raw = None
+    content = hashlib.sha256(raw).hexdigest() if raw is not None else "unreadable"
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:
         return cached
-    document = _load_member(path)
+    document = _load_member(path, raw)
     return _PARSED_MEMBERS.replace_where(key, document, lambda k: k[0] == path)
 
 

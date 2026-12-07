@@ -289,10 +289,10 @@ class TestParsedMemberReset:
         parses = 0
         orig_load = files._load_member
 
-        def counting_load(path: Path) -> Any:
+        def counting_load(path: Path, raw: bytes | None = None) -> Any:
             nonlocal parses
             parses += 1
-            return orig_load(path)
+            return orig_load(path, raw)
 
         files._load_member = counting_load
         try:

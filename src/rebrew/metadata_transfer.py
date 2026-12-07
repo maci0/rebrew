@@ -316,9 +316,14 @@ def _snapshot_destination(
         # the current snapshot aside before writing the new one: the
         # sidecar is the only copy of what a transfer replaced, and
         # overwriting it discards that copy (see restore_ga_runs).
-        if target.is_file() and target.read_bytes() == data:
-            continue
-        if target.exists():
+        held: bytes | None = None
+        if target.is_file():
+            held = target.read_bytes()
+            if held == data:
+                continue
+        if held is not None:
+            _rotate_snapshot(target, held)
+        elif target.exists():
             _rotate_snapshot(target, target.read_bytes())
         atomic_write_bytes(target, data, mode=0o444)
         if target.read_bytes() != data:
