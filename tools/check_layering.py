@@ -848,6 +848,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     "workspace": frozenset(
         {
             "errors",
+            "utils",
         }
     ),
 }

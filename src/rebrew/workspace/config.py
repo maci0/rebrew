@@ -96,9 +96,14 @@ def read_config(root: Path | str) -> dict[str, Any]:
     """
     path = Path(root) / CONFIG_NAME
     try:
-        # utf-8-sig strips a Windows-editor BOM tomllib rejects; this leaf
-        # package may not import rebrew.utils for its cached loader.
-        return tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        # Lazy import: utils is the leaf layer and may not import this
+        # package at module scope, but this read_config path may import
+        # the shared stat-fingerprint TOML memo at call time. Without it,
+        # target loops (read_config once, load_config per target) parsed
+        # the same file N+1 times.
+        from rebrew.utils import load_tomllib
+
+        return load_tomllib(path)
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as exc:
