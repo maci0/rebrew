@@ -472,10 +472,18 @@ class SqliteStore:
 
     @staticmethod
     def _provisioned(connection: sqlite3.Connection) -> bool:
-        # ``LIKE`` is case-insensitive for ASCII, so ``.REBREW/…`` would be
-        # mistaken for internal state; compare the prefix literally.
+        # ``substr(path, 1, 8) != '.rebrew/'`` cannot use the ``path`` UNIQUE
+        # index and scans every row when only internal documents exist.
+        # ``path < '.rebrew/'`` catches shorter/less paths (including a path
+        # that is a prefix of the literal); ``path >= '.rebrew0'`` catches
+        # paths diverging above '/' (0x2F) at the prefix position. Together
+        # they are the exact complement of ``substr(path, 1, 8) = '.rebrew/'``
+        # under BINARY collation (the column default), case-sensitively:
+        # ``.REBREW/…`` sorts below ``.rebrew/`` and counts as provisioned,
+        # as before. Both arms are index range searches on the autoindex.
         row = connection.execute(
-            "SELECT 1 FROM metadata_documents WHERE substr(path, 1, 8) != '.rebrew/' LIMIT 1"
+            "SELECT 1 FROM metadata_documents "
+            "WHERE path < '.rebrew/' OR path >= '.rebrew0' LIMIT 1"
         ).fetchone()
         return row is not None
 
