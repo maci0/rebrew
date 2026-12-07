@@ -626,7 +626,15 @@ def main(
         )
         from rebrew.binary.gate import layout_fingerprint
 
-        fingerprint = layout_fingerprint(cfg.target_binary)
+        try:
+            fingerprint = layout_fingerprint(cfg.target_binary)
+        except ValueError as exc:
+            # Layout was just generated from this binary, so it loaded above;
+            # a fingerprint failure here must not silently omit the file
+            # (freshness would read "unknown" forever) — say so and continue
+            # with the rest of the package rather than aborting the write.
+            log.warning("could not fingerprint %s for layout freshness: %s", cfg.target_binary, exc)
+            fingerprint = ""
         if fingerprint:
             atomic_write_text(pkg_dir / "layout.fingerprint", fingerprint + "\n")
             written.append(str(pkg_dir / "layout.fingerprint"))

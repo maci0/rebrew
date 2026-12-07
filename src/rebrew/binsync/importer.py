@@ -1580,7 +1580,12 @@ def _local_type_names(cfg: ProjectConfig, *, files: list[Path] | None = None) ->
                 names.update(_declared_type_names(text))
             for text in extract_type_definitions(path):
                 names.update(_declared_type_names(text))
-        except OSError:
+        except OSError as exc:
+            log.warning(
+                "binsync: skipping unreadable local definition file %s: %s",
+                path,
+                exc,
+            )
             continue
     return names
 

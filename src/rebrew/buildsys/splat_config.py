@@ -74,6 +74,7 @@ multiple documents, and duplicate mapping keys.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -108,6 +109,8 @@ if TYPE_CHECKING:
 
 
 lazy from rebrew.cli import console
+
+log = logging.getLogger(__name__)
 
 #: This importer supports the win32 splat segment and asset vocabulary.
 SUPPORTED_PLATFORM = "win32"
@@ -1343,7 +1346,8 @@ def _file_annotated_vas(path: Path, cache: dict[Path, set[int]] | None = None) -
 
     try:
         found = {a.va for a in read_source_bindings(path)}
-    except OSError, ValueError:
+    except (OSError, ValueError) as exc:
+        log.warning("splat import: could not read bindings in %s: %s", path, exc)
         found = set()
     if cache is not None:
         cache[path] = found

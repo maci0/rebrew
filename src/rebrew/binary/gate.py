@@ -197,7 +197,10 @@ def layout_fingerprint(binary_path: Path) -> str:
     Covers the PE headers through the section table plus each section's
     VA/size/raw-size triple — the facts the committed ``layout/<target>/``
     scaffolding must match.  Section *contents* are excluded (content drift
-    is the function/data verifiers' job).  Returns "" when unreadable.
+    is the function/data verifiers' job).  Raises :class:`ValueError` when
+    the binary cannot be loaded or its PE layout cannot be read, naming
+    *binary_path*: an empty sentinel would read as "freshness unknown" to
+    callers and silently pass a gate scaffolded against another binary.
     """
     import hashlib
 
@@ -205,15 +208,15 @@ def layout_fingerprint(binary_path: Path) -> str:
         from rebrew.formats.binary_loader import load_binary
 
         info = load_binary(binary_path)
-    except OSError, ValueError:
-        return ""
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot load {binary_path}: {exc}") from exc
     h = hashlib.sha256()
     if info.format == "pe":
         from rebrew.formats.pe_headers import SECTION_ENTRY_SIZE, pe_layout
 
         layout = pe_layout(info.data)
         if layout is None or len(layout.sections) != layout.number_of_sections:
-            return ""
+            raise ValueError(f"cannot read PE layout of {binary_path}")
         header_end = layout.section_table_offset + layout.number_of_sections * SECTION_ENTRY_SIZE
         h.update(info.data[:header_end])
     for name in sorted(info.sections):
@@ -254,9 +257,21 @@ def check_layout_freshness(pkg_dir: Path, binary_path: Path) -> dict[str, Any]:
             "actual": None,
             "error": f"cannot read {fingerprint_file}: {exc}",
         }
-    actual = layout_fingerprint(binary_path)
-    if not actual:
-        return {"match": True, "status": "unknown", "expected": expected, "actual": None}
+    try:
+        actual = layout_fingerprint(binary_path)
+    except ValueError as exc:
+        # A stored fingerprint exists but the reference binary cannot be
+        # fingerprinted: freshness is unproven, not unknown.  Reporting it
+        # as "unknown" (match) would pass the gate for a package built
+        # against a different binary — the same failure the unreadable-file
+        # arm above already refuses.
+        return {
+            "match": False,
+            "status": "unreadable",
+            "expected": expected,
+            "actual": None,
+            "error": str(exc),
+        }
     match = expected == actual
     return {
         "match": match,
