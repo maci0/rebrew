@@ -83,10 +83,39 @@ _FEATURES_PATH = "/api/v1/features"
 #: Longest features reply read; the document is a few dozen bytes.
 _MAX_FEATURES_BYTES = 64 * 1024
 
-#: Cache only advertised features so a service upgrade needs no restart.
-_feature_services: dict[str, set[str]] = {}
+#: Seconds a features listing is kept.  A service upgrade/downgrade must be
+#: seen without a process restart: a positive answer kept forever would keep
+#: sending include bundles to a service that stopped accepting them (400
+#: ``bundles_unsupported``, terminal), and a downgrade is exactly when the
+#: bundle path must stop.  Same window as the compilers listing below.
+_FEATURES_WINDOW_SECONDS = 30.0
+
+#: Base URL -> advertised feature names (bounded TTL cache).  The full set —
+#: including the empty set — is cached, so probing an old service costs one
+#: request per window, not one per compile; errors are never cached.
 _FEATURE_SERVICES_MAX = 8
+
+
+def _new_feature_services_cache() -> TTLCache[str, frozenset[str]]:
+    """Build a bounded TTL cache for ``GET /api/v1/features`` answers.
+
+    Uses a lambda timer so tests monkeypatching ``time.monotonic`` on this
+    module control cache expiry dynamically.
+    """
+    return TTLCache(
+        maxsize=_FEATURE_SERVICES_MAX,
+        ttl=_FEATURES_WINDOW_SECONDS,
+        timer=lambda: time.monotonic(),
+    )
+
+
+_feature_services: TTLCache[str, frozenset[str]] = _new_feature_services_cache()
 _feature_services_lock = threading.Lock()
+#: One features refresh per base URL, so parallel compile workers expiring
+#: together send one request, not one each.
+_feature_inflight: dict[str, threading.Event] = {}
+#: Bounds one wait, not the whole refresh: a live leader keeps owning the read.
+_FEATURES_WAIT_TIMEOUT_S = 30.0
 
 #: Where the service lists its compilers and whether this deployment can run
 #: each (recompile ``docs/API.md``, ``GET /api/v1/compilers``).
@@ -901,9 +930,34 @@ def accepts_include_bundles(base_url: str, *, client: HttpClient) -> bool:
 
 def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
     url = base_url.rstrip("/")
-    with _feature_services_lock:
-        if feature in _feature_services.get(url, ()):
-            return True
+    while True:
+        with _feature_services_lock:
+            try:
+                return feature in _feature_services[url]
+            except KeyError:
+                pass
+            event = _feature_inflight.get(url)
+            if event is None:
+                event = threading.Event()
+                _feature_inflight[url] = event
+                break
+        # A peer owns this refresh.  Re-check after every bounded wait rather
+        # than sending a duplicate probe when the leader is merely slow.
+        event.wait(timeout=_FEATURES_WAIT_TIMEOUT_S)
+    try:
+        supported = _read_supported_features(url, client)
+        with _feature_services_lock:
+            _feature_services[url] = supported
+        return feature in supported
+    finally:
+        with _feature_services_lock:
+            if _feature_inflight.get(url) is event:
+                del _feature_inflight[url]
+        event.set()
+
+
+def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
+    """One read of :data:`_FEATURES_PATH`, for :func:`_accepts_feature`."""
     try:
         # A TypeError from a stand-in whose get() takes no timeout kwarg is
         # indistinguishable from a transport TypeError here; production
@@ -921,7 +975,7 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
         ) from exc
     try:
         if reply.status_code == 404:
-            return False
+            return frozenset()
         if reply.status_code != 200:
             raise RecompileError(
                 f"recompile service returned HTTP {reply.status_code} for {_FEATURES_PATH}",
@@ -943,13 +997,9 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
     features = body.get("features") if isinstance(body, dict) else None
     if not isinstance(features, list):
         raise RecompileError(f"recompile {_FEATURES_PATH} has no feature list", kind="protocol")
-    supported = {name for name in (INCLUDE_BUNDLES_FEATURE, _PE_RUNNER_FEATURE) if name in features}
-    if supported:
-        with _feature_services_lock:
-            if len(_feature_services) >= _FEATURE_SERVICES_MAX:
-                _feature_services.clear()
-            _feature_services.setdefault(url, set()).update(supported)
-    return feature in supported
+    return frozenset(
+        name for name in (INCLUDE_BUNDLES_FEATURE, _PE_RUNNER_FEATURE) if name in features
+    )
 
 
 def installed_compilers(base_url: str, *, client: HttpClient) -> frozenset[str] | None:

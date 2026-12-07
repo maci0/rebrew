@@ -480,6 +480,12 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
         _drop_memo_for(path_key)
         _VERIFY_CACHE_MEMO[key] = raw
         _VERIFY_CACHE_MEMO_HASH[key] = content_hash
+        # The memo is an LRU of 8 paths; its eviction does not reach the hash
+        # dict, so prune hashes whose memo entry fell out — otherwise a
+        # long-lived process touching many roots retains one orphan per
+        # evicted fingerprint forever.
+        for stale in [k for k in _VERIFY_CACHE_MEMO_HASH if k not in _VERIFY_CACHE_MEMO]:
+            _VERIFY_CACHE_MEMO_HASH.pop(stale, None)
     return copy.deepcopy(raw) if isolate and raw is not None else raw
 
 

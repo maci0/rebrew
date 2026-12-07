@@ -1429,8 +1429,15 @@ def backend_state(name: str, *, endpoint: str | None) -> BackendState:
         event.wait(timeout=_STATE_WAIT_TIMEOUT_S)
     try:
         state = _check(name, endpoint)
+        now = time.monotonic()
         with _states_lock:
-            _states[key] = (time.monotonic(), state)
+            _states[key] = (now, state)
+            # Expired rows are re-probed on next ask, so retaining them only
+            # grows the map by every endpoint ever probed in this process.
+            for stale in [
+                k for k, (checked, _s) in _states.items() if now - checked >= STATE_WINDOW_SECONDS
+            ]:
+                del _states[stale]
         return state
     finally:
         with _states_lock:

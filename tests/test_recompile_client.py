@@ -2200,6 +2200,74 @@ class TestBundleServiceCache:
         assert f"http://service-{rc._FEATURE_SERVICES_MAX + 1}" in rc._feature_services
         rc._feature_services.clear()
 
+    def test_feature_answer_expires_with_its_window(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import rebrew.compiler.recompile_client as rc
+
+        monkeypatch.setattr(rc, "_feature_services", rc._new_feature_services_cache())
+        monkeypatch.setattr(rc, "_feature_inflight", {})
+        now = [1000.0]
+        monkeypatch.setattr("rebrew.compiler.recompile_client.time.monotonic", lambda: now[0])
+        advertised: list[Any] = [[rc.INCLUDE_BUNDLES_FEATURE]]
+        calls = 0
+
+        class Client:
+            def get(self, url: str, **_kwargs: Any) -> _Resp:
+                nonlocal calls
+                calls += 1
+                return _Resp(200, json_body={"features": advertised[0]})
+
+        client = Client()
+        assert rc.accepts_include_bundles("http://svc", client=client)
+        now[0] += 29.0
+        # Downgraded inside the window: still the cached answer, no new probe.
+        advertised[0] = []
+        assert rc.accepts_include_bundles("http://svc", client=client)
+        assert calls == 1
+        now[0] += 2.0
+        # Past the window the downgrade is seen.
+        assert not rc.accepts_include_bundles("http://svc", client=client)
+        assert calls == 2
+
+    def test_concurrent_first_probes_send_one_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        from thread_util import join_all
+
+        import rebrew.compiler.recompile_client as rc
+
+        monkeypatch.setattr(rc, "_feature_services", rc._new_feature_services_cache())
+        monkeypatch.setattr(rc, "_feature_inflight", {})
+        calls = 0
+        calls_lock = threading.Lock()
+        started = threading.Event()
+        release = threading.Event()
+
+        class Client:
+            def get(self, url: str, **_kwargs: Any) -> _Resp:
+                nonlocal calls
+                with calls_lock:
+                    calls += 1
+                started.set()
+                release.wait(timeout=10)
+                return _Resp(200, json_body={"features": [rc.INCLUDE_BUNDLES_FEATURE]})
+
+        client = Client()
+        results: list[bool] = []
+
+        def probe() -> None:
+            results.append(rc.accepts_include_bundles("http://svc", client=client))
+
+        threads = [threading.Thread(target=probe) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        assert started.wait(timeout=10)
+        release.set()
+        join_all(threads)
+        assert results == [True] * 4
+        assert calls == 1
+
 
 @pytest.mark.parametrize(
     "features, confirmed", [([], None), (["pe-runner"], "wine"), (["pe-runner"], "zine")]
