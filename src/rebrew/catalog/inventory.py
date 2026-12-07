@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+lazy import bisect
 lazy import hashlib
 lazy from datetime import datetime
 lazy from typing import Any
@@ -271,8 +272,9 @@ def repair_inventory_extents(
                 raise ValueError("derived coverage rows cannot establish native inventory extents")
             retired.append({"va": f"0x{va:x}", "row": row, "reason": reason.strip()})
         if retire_list:
+            _retire_set = set(retire_list)
             document = [
-                row for row, va in zip(document, row_vas, strict=True) if va not in retire_list
+                row for row, va in zip(document, row_vas, strict=True) if va not in _retire_set
             ]
         binary = load_binary(cfg.target_binary)
 
@@ -289,6 +291,7 @@ def repair_inventory_extents(
             return len(sections) == 1
 
         merged: list[dict[str, Any]] = []
+        _merged_tail_ids: set[int] = set()
         for head_va, tail_va in merge_list:
             if head_va not in rows:
                 raise ValueError(f"merge address 0x{head_va:x} is absent from inventory")
@@ -342,7 +345,16 @@ def repair_inventory_extents(
                     f"merge head 0x{head_va:x}+{head_size} does not end at tail 0x{tail_va:x}"
                 )
             new_size = tail_va + tail_size - head_va
-            if any(head_va < va < head_va + new_size and va != tail_va for va in rows):
+            _sorted_vas = sorted(rows)
+            _nxt = bisect.bisect_right(_sorted_vas, head_va)
+            if (
+                _nxt < len(_sorted_vas)
+                and _sorted_vas[_nxt] != tail_va
+                and _sorted_vas[_nxt] < head_va + new_size
+            ):
+                raise ValueError("merge must stop before the next inventory start")
+            _after = bisect.bisect_right(_sorted_vas, tail_va)
+            if _after < len(_sorted_vas) and tail_va + tail_size > _sorted_vas[_after]:
                 raise ValueError("merge must stop before the next inventory start")
             if not complete_span(head_va, new_size):
                 raise ValueError(
@@ -366,7 +378,9 @@ def repair_inventory_extents(
                 raise ValueError("extent_history must be an array of evidence tables")
             head_row["extent_history"] = [*history, event]
             head_row["size"] = new_size
-            document = [row for row in document if row is not tail_row]
+            # Defer the document rebuild: chained merges would otherwise
+            # re-scan the whole document per pair (O(merges x rows)).
+            _merged_tail_ids.add(id(tail_row))
             del rows[tail_va]
             merged.append(
                 {
@@ -376,6 +390,10 @@ def repair_inventory_extents(
                     "new_size": new_size,
                 }
             )
+
+        if _merged_tail_ids:
+            document = [row for row in document if id(row) not in _merged_tail_ids]
+            row_vas = [va for va in row_vas if va in rows]
 
         unknown = set(updates) - rows.keys()
         if unknown and not add_missing:
@@ -392,6 +410,25 @@ def repair_inventory_extents(
             row_vas.insert(index, va)
         starts = sorted(rows)
         following = dict(zip(starts, [*starts[1:], None], strict=True))
+        # Prefix-max of effective ends (admitted rows use their update size)
+        # so the unknown-overlap check below is O(log n) per admission
+        # instead of rescanning every row. Successors past va are already
+        # excluded by the next-start check, leaving only predecessors.
+        _prefix_end: list[int] = []
+        _running = -1
+        for _sva in starts:
+            _srow = rows[_sva]
+            _ssize = (
+                updates[_sva]
+                if _sva in updates
+                else (
+                    int(_srow["size"])
+                    if isinstance(_srow["size"], int)
+                    else parse_int_literal(str(_srow["size"]))
+                )
+            )
+            _running = max(_running, _sva + _ssize)
+            _prefix_end.append(_running)
         changed = []
         for va, size in sorted(updates.items()):
             row = rows[va]
@@ -403,20 +440,9 @@ def repair_inventory_extents(
             if next_va is not None and va + size > next_va:
                 raise ValueError(f"0x{va:x}+{size} overlaps next inventory start 0x{next_va:x}")
             if va in unknown:
-                for other_va, other in rows.items():
-                    if other_va in updates:
-                        other_size = updates[other_va]
-                    else:
-                        raw_size = other["size"]
-                        other_size = (
-                            int(raw_size)
-                            if isinstance(raw_size, int)
-                            else parse_int_literal(str(raw_size))
-                        )
-                    if other_va != va and va < other_va + other_size and other_va < va + size:
-                        raise ValueError(
-                            f"0x{va:x}+{size} overlaps inventory extent 0x{other_va:x}"
-                        )
+                _pred = bisect.bisect_left(starts, va)
+                if _pred > 0 and _prefix_end[_pred - 1] > va:
+                    raise ValueError(f"0x{va:x}+{size} overlaps inventory extent")
             old_size = (
                 None
                 if va in unknown

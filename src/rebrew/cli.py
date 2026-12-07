@@ -2034,38 +2034,49 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # `foo.c`, so the wrong file was compiled and its VA got the STATUS write.
     arg_norm = unicodedata.normalize("NFC", source_arg)
     arg_p = Path(arg_norm)
-
-    for src in sources:
-        if (
-            unicodedata.normalize("NFC", str(src)) == arg_norm
-            or unicodedata.normalize("NFC", src.as_posix()) == arg_norm
-        ):
-            return src
-        try:
-            rel = unicodedata.normalize("NFC", str(src.relative_to(src_dir)))
-            if (
-                rel == arg_norm
-                or unicodedata.normalize("NFC", src.relative_to(src_dir).as_posix()) == arg_norm
-            ):
-                return src
-        except ValueError, TypeError:
-            pass
-
-    for src in sources:
-        if (
-            unicodedata.normalize("NFC", src.name) == arg_norm
-            or unicodedata.normalize("NFC", src.name) == arg_p.name
-        ):
-            return src
-
     target_stem = arg_p.stem if arg_norm.casefold().endswith((".c", ".cpp", ".cxx")) else arg_norm
-    for src in sources:
-        if unicodedata.normalize("NFC", src.stem) == target_stem:
-            return src
     arg_stem = target_stem.lstrip("_")
+    # One pass, priority preserved: exact/full/name beats exact-stem beats
+    # underscore-stem. First match per tier wins (sources is pre-sorted).
+    _exact: Path | None = None
+    _stem: Path | None = None
+    _under: Path | None = None
     for src in sources:
-        if unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
-            return src
+        if _exact is None:
+            if (
+                unicodedata.normalize("NFC", str(src)) == arg_norm
+                or unicodedata.normalize("NFC", src.as_posix()) == arg_norm
+            ):
+                _exact = src
+            else:
+                try:
+                    _rel = src.relative_to(src_dir)
+                    if (
+                        unicodedata.normalize("NFC", str(_rel)) == arg_norm
+                        or unicodedata.normalize("NFC", _rel.as_posix()) == arg_norm
+                    ) or (
+                        unicodedata.normalize("NFC", src.name) == arg_norm
+                        or unicodedata.normalize("NFC", src.name)
+                        == unicodedata.normalize("NFC", arg_p.name)
+                    ):
+                        _exact = src
+                except ValueError, TypeError:
+                    if unicodedata.normalize("NFC", src.name) == arg_norm or unicodedata.normalize(
+                        "NFC", src.name
+                    ) == unicodedata.normalize("NFC", arg_p.name):
+                        _exact = src
+        if _stem is None and unicodedata.normalize("NFC", src.stem) == target_stem:
+            _stem = src
+        if _under is None and unicodedata.normalize("NFC", src.stem).lstrip("_") == arg_stem:
+            _under = src
+        if _exact is not None and _stem is not None and _under is not None:
+            break
+    if _exact is not None:
+        return _exact
+    if _stem is not None:
+        return _stem
+    if _under is not None:
+        return _under
 
     if va_int is None:
         from rebrew.source.rename_ops import c_name_from_symbol

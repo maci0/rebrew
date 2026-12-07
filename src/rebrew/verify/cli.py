@@ -1336,6 +1336,7 @@ def main(
             # Only the acknowledged raw link counts: a postlinked image that copied sections
             # from the reference would place every record by construction.
             image_identical=raw_link
+            and built_path.stat().st_size == Path(cfg.target_binary).stat().st_size
             and built_path.read_bytes() == Path(cfg.target_binary).read_bytes(),
         )
         data_report["link_map"] = str(map_path) if built_symbols is not None else None

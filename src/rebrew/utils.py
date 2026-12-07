@@ -74,12 +74,12 @@ lazy from collections.abc import Callable, Generator, Sequence
 
 from cachetools import LRUCache
 from rich.console import Console
-from rich.table import Table
 lazy import httpx
 lazy import tomlkit
 lazy from rich.console import ConsoleOptions, RenderResult
 lazy from rich.errors import MarkupError
 lazy from rich.markup import escape as rich_escape
+lazy from rich.table import Table
 lazy from rich.text import Text
 lazy from tomlkit import TOMLDocument
 lazy from tomlkit.exceptions import InternalParserError, ParseError
@@ -87,6 +87,24 @@ lazy from tomlkit.exceptions import InternalParserError, ParseError
 from rebrew.errors import ConfigError
 
 logger = logging.getLogger(__name__)
+
+#: Connect-stage ``httpx`` failures, built on first use: resolving the
+#: exception tuple at import dragged httpx (~70ms) into every ``rebrew``
+#: startup, including commands that never touch the network.
+_NEVER_SENT_HTTP_CACHE: tuple[type[BaseException], ...] | None = None
+
+
+def _never_sent_http() -> tuple[type[BaseException], ...]:
+    global _NEVER_SENT_HTTP_CACHE
+    if _NEVER_SENT_HTTP_CACHE is None:
+        _NEVER_SENT_HTTP_CACHE = (
+            httpx.ConnectError,
+            httpx.ConnectTimeout,
+            httpx.PoolTimeout,
+            httpx.ProxyError,
+        )
+    return _NEVER_SENT_HTTP_CACHE
+
 
 #: A C89 identifier: ASCII only.  ``str.isidentifier()`` follows Python's
 #: Unicode rules and accepts ``café`` or ``名前``, which MSVC6-era compilers
@@ -362,6 +380,8 @@ class TerminalTable(Table):
 
     @override
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        from rich.table import Table as _Table
+
         columns = self.columns
         if not columns:
             return
@@ -391,7 +411,7 @@ class TerminalTable(Table):
             yield from super().__rich_console__(console, options)
             return
 
-        stacked = Table(
+        stacked = _Table(
             title=self.title,
             caption=self.caption,
             title_style=self.title_style,
@@ -3102,14 +3122,16 @@ def retry_log_detail(exc: BaseException) -> str:
 
 
 #: Connect-stage ``httpx`` failures: the request never reached the server, so
+#: (factory :func:`_never_sent_http`; see its module-level note for why the
+#: tuple is not resolved at import time.)
 #: re-sending cannot duplicate a committed side effect (a decomp.me scratch, a
 #: billed LLM prompt). Every other failure stays single-shot.
-_NEVER_SENT_HTTP = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
+_NEVER_SENT_HTTP = _never_sent_http  # factory, resolved on first use
 
 
 def never_sent(exc: BaseException) -> bool:
     """Whether *exc* proves the request never left the client (see :data:`_NEVER_SENT_HTTP`)."""
-    return isinstance(exc, _NEVER_SENT_HTTP)
+    return isinstance(exc, _NEVER_SENT_HTTP())
 
 
 def close_response(resp: Any) -> None:
