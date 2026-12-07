@@ -234,7 +234,8 @@ traceback using the request's `trace_id`.
 histogram with `LATENCY_BUCKETS_MS` at 100, 1000, 10000 and 60000 ms, plus `+Inf`.
 Per-operation counters use the registered operation name or `/unknown`:
 `rebrew_ops_per_op_requests_total`, `rebrew_ops_per_op_server_errors_total`,
-`rebrew_ops_per_op_client_errors_total` and `rebrew_ops_per_op_latency_ms_total`.
+`rebrew_ops_per_op_client_errors_total`, `rebrew_ops_per_op_latency_ms_total`
+and `rebrew_ops_per_op_latency_ms_max`.
 `GET` and `HEAD` are the supported methods on `/health` and `/metrics`.
 The responses contain UTF-8 payloads (`application/json; charset=utf-8`, [`ops/http.py`](../src/rebrew/ops/http.py) `_JSON_CONTENT_TYPE`), with headers only for `HEAD`.
 Other methods on these routes return 405 with `Allow: GET, HEAD`.

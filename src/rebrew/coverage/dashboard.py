@@ -1729,6 +1729,10 @@ class _Handler(BaseHTTPRequestHandler):
     #: route that degraded moderately on every request moves the mean
     #: while the worst case stays pinned by the same outlier.
     _latency_ms_total: ClassVar[float] = 0.0
+    #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``:
+    #: the global mean/slowest cannot say which route degraded, and the
+    #: slow-request WARNING names one request but no aggregate does.
+    _per_route: ClassVar[dict[str, dict[str, float]]] = {}
 
     @classmethod
     def reset_served_totals(cls) -> None:
@@ -1742,6 +1746,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
             cls._latency_ms_total = 0.0
+            cls._per_route = {}
 
     def _respond(self, method: str) -> None:
         # getattr: requestline is set by parse_request, and a handler built
@@ -2161,6 +2166,28 @@ class _Handler(BaseHTTPRequestHandler):
             type(self)._latency_ms_total += elapsed_ms
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 type(self)._slow_requests += 1
+            route = urlparse(getattr(self, "path", "") or "").path
+            route = route if route in _KNOWN_ROUTES else "/unknown"
+            entry = type(self)._per_route.setdefault(
+                route,
+                {
+                    "requests": 0.0,
+                    "server_errors": 0.0,
+                    "client_errors": 0.0,
+                    "latency_ms_total": 0.0,
+                    "latency_ms_max": 0.0,
+                    "slow_requests": 0.0,
+                },
+            )
+            entry["requests"] += 1
+            entry["latency_ms_total"] += elapsed_ms
+            entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
+            if elapsed_ms >= _SLOW_REQUEST_MS:
+                entry["slow_requests"] += 1
+            if status >= 500:
+                entry["server_errors"] += 1
+            elif status >= 400:
+                entry["client_errors"] += 1
         if elapsed_ms >= _SLOW_REQUEST_MS:
             # An outlier, not a fault: the access line already reports the
             # status, and this reports the one number that says the route is
@@ -2251,6 +2278,22 @@ def served_totals() -> dict[str, Any]:
                 if _Handler._requests
                 else 0.0
             ),
+            "per_route": {
+                route: {
+                    "requests": int(entry["requests"]),
+                    "server_errors": int(entry["server_errors"]),
+                    "client_errors": int(entry["client_errors"]),
+                    "latency_ms_total": round(entry["latency_ms_total"], 1),
+                    "latency_ms_max": round(entry["latency_ms_max"], 1),
+                    "latency_ms_avg": (
+                        round(entry["latency_ms_total"] / entry["requests"], 1)
+                        if entry["requests"]
+                        else 0.0
+                    ),
+                    "slow_requests": int(entry["slow_requests"]),
+                }
+                for route, entry in sorted(_Handler._per_route.items())
+            },
         }
     totals["active_connections"] = active_connections()
     return totals

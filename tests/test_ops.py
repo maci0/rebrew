@@ -8402,8 +8402,10 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         server.record_request(200, float("nan"))
         server.record_request(200, float("inf"))
         server.record_request(200, -5.0)
-        server.record_request(200, 10.0)
-        metrics, buckets, _per_op = server.metrics_snapshot()
+        server.record_request(200, 10.0, "/ping")
+        metrics, buckets, per_op = server.metrics_snapshot()
+        assert per_op["/ping"]["latency_ms_max"] == 10.0
+        assert per_op["/ping"]["latency_ms"] == 10.0
         assert metrics["request_count"] == 4
         assert math.isfinite(metrics["latency_ms_avg"])  # type: ignore[arg-type]
         assert metrics["latency_ms_avg"] == 2.5

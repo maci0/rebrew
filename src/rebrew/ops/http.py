@@ -327,10 +327,18 @@ class OpsServer(ThreadingHTTPServer):
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(
-                op, {"count": 0.0, "server_errors": 0.0, "client_errors": 0.0, "latency_ms": 0.0}
+                op,
+                {
+                    "count": 0.0,
+                    "server_errors": 0.0,
+                    "client_errors": 0.0,
+                    "latency_ms": 0.0,
+                    "latency_ms_max": 0.0,
+                },
             )
             entry["count"] += 1
             entry["latency_ms"] += elapsed_ms
+            entry["latency_ms_max"] = max(entry["latency_ms_max"], elapsed_ms)
             if code >= 500:
                 entry["server_errors"] += 1
             elif code >= 400:
@@ -1039,6 +1047,12 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# TYPE rebrew_ops_per_op_latency_ms_total counter",
                 *(
                     f'rebrew_ops_per_op_latency_ms_total{{op="{op}"}} {entry["latency_ms"]:.3f}'
+                    for op, entry in sorted(per_op.items())
+                ),
+                "# HELP rebrew_ops_per_op_latency_ms_max Maximum latency per op, in milliseconds.",
+                "# TYPE rebrew_ops_per_op_latency_ms_max gauge",
+                *(
+                    f'rebrew_ops_per_op_latency_ms_max{{op="{op}"}} {entry.get("latency_ms_max", 0.0):.3f}'
                     for op, entry in sorted(per_op.items())
                 ),
             ]

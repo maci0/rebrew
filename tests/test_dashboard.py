@@ -4485,6 +4485,13 @@ class TestSlowRequestLine:
             assert totals["slow_requests"] == 3
             assert totals["latency_ms_total"] >= 3 * _SLOW_REQUEST_MS
             assert totals["latency_ms_avg"] >= _SLOW_REQUEST_MS / 2
+            # Handler has no ``path`` in this unit harness, so all traffic
+            # lands in /unknown and still carries a per-route breakdown.
+            unknown = totals["per_route"]["/unknown"]
+            assert unknown["requests"] == 4
+            assert unknown["slow_requests"] == 3
+            assert unknown["latency_ms_max"] >= _SLOW_REQUEST_MS
+            assert unknown["latency_ms_avg"] >= _SLOW_REQUEST_MS / 2
         finally:
             _Handler.reset_served_totals()
 
