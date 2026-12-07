@@ -1509,9 +1509,11 @@ def _validate_extra(source: Path) -> None:
         finally:
             check.close()
         return
-    elif source.suffix.casefold() == ".json":
+    elif source.suffix.casefold() == ".json" or source.name.casefold().endswith(".toml.json"):
         # All JSON extras must parse as JSON objects. The uploads ledger
         # reader validates claim-token entries when it reads the ledger.
+        # `.toml.json` (`verify_baseline.toml.json`) is JSON despite the
+        # TOML infix, so it validates here, not as TOML below.
         if source.name == "decompme-uploads.json":
             _validate_uploads_ledger(source)
         elif source.name == ".rebrew-installed.json":
@@ -1977,8 +1979,15 @@ def extra_durable_sources(root: Path) -> list[Path]:
         sources.extend(sorted(p for p in targets_dir.rglob("verify_baseline.toml") if _kept(p)))
         # The per-target JSON sidecar of a carried verify cache rides with
         # it, exactly as the root sidecar does below; leaving it behind
-        # costs a re-parse, never a wrong verdict.
+        # costs a re-parse, never a wrong verdict.  The baseline has no
+        # JSON writer today, but restore clears a baseline sidecar the
+        # same way (below), so a stray beside a carried baseline rides
+        # too — a cleared-but-never-restored sidecar would silently
+        # lose bytes a manual copy kept.
         sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.json") if _kept(p)))
+        sources.extend(
+            sorted(p for p in targets_dir.rglob("verify_baseline.toml.json") if _kept(p))
+        )
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
@@ -2133,6 +2142,27 @@ def extra_durable_sources(root: Path) -> list[Path]:
             and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
             and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
         ]
+    # `.rebrew/` is hidden, so the walk above never descends into it, but
+    # it is a legitimate `--output` choice (`coverage export --output
+    # .rebrew`): the exports there carry status history import-history
+    # may not have merged yet.  Sweep its top level explicitly instead
+    # of walking the whole run-state tree (compile cache included).
+    # The `coverage-<target>.toml.lock` write-lock sidecars beside them
+    # are flock files, not snapshots: the `.toml` suffix test keeps them
+    # out (their name ends `.lock`), as `_kept` does for other sidecars.
+    rebrew_dir = root / ".rebrew"
+    if rebrew_dir.is_dir():
+        sources.extend(
+            sorted(
+                p
+                for p in rebrew_dir.iterdir()
+                if p.is_file()
+                and p.name.casefold().startswith("coverage-")
+                and p.suffix.casefold() == ".toml"
+                and _kept(p)
+                and p not in sources
+            )
+        )
     # TOML-backend transfer snapshots sit beside each store
     # (`<store>.toml.before-transfer` plus rotated `.1`, `.2` siblings,
     # written by metadata_transfer._snapshot_destination): the only copy
@@ -2156,6 +2186,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
         sources.append(verify_json)
+    # Root baseline sidecar: no current writer, but restore clears one
+    # beside a restored baseline (below), so it must ride the bundle
+    # to be restorable at all.
+    baseline_json = root / Path(str(_VERIFY_BASELINE_REL) + ".json")
+    if _kept(baseline_json):
+        sources.append(baseline_json)
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
         sources.append(flirt_ledger)
@@ -2963,8 +2999,17 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
         # the same), never a reason to fail the restore.
         installed_set = set(installed)
         for path in installed:
-            if path.name in ("verify_cache.toml", "verify_baseline.toml"):
-                sidecar = path.with_suffix(".json")
+            # `with_suffix` on `verify_baseline.toml` yields
+            # `verify_baseline.json`, not the carried
+            # `verify_baseline.toml.json`: clear both spellings so a
+            # stale sidecar in either form cannot survive a restore
+            # whose bundle carried neither.
+            sidecars = (
+                (path.with_suffix(".json"), Path(str(path) + ".json"))
+                if path.name == "verify_baseline.toml"
+                else (path.with_suffix(".json"),)
+            )
+            for sidecar in sidecars:
                 if sidecar not in installed_set:
                     with contextlib.suppress(OSError):
                         sidecar.unlink(missing_ok=True)
@@ -3436,8 +3481,15 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         # A restored TOML cache invalidates only a sidecar from the previous live tree.
         installed = set(_installed)
         for path in _installed:
-            if path.name in ("verify_cache.toml", "verify_baseline.toml"):
-                sidecar = path.with_suffix(".json")
+            # `with_suffix` on `verify_baseline.toml` yields
+            # `verify_baseline.json`, not the carried
+            # `verify_baseline.toml.json`: clear both spellings.
+            sidecars = (
+                (path.with_suffix(".json"), Path(str(path) + ".json"))
+                if path.name == "verify_baseline.toml"
+                else (path.with_suffix(".json"),)
+            )
+            for sidecar in sidecars:
                 if sidecar not in installed:
                     with contextlib.suppress(OSError):
                         sidecar.unlink(missing_ok=True)

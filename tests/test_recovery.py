@@ -752,6 +752,45 @@ class TestSqliteBackup:
         assert _snapshot.read_text(encoding="utf-8") == "format = 2\n"
         assert _rotated.read_text(encoding="utf-8") == "format = 1\n"
 
+    def test_hidden_coverage_export_and_baseline_sidecars_ride_along(self, tmp_path: Path) -> None:
+        # `coverage export --output .rebrew` puts history-carrying
+        # snapshots in a hidden dir the coverage walk skips; they must
+        # still ride the bundle (their `.lock` flock sidecars must not).
+        # A baseline JSON sidecar (`verify_baseline.toml.json`) likewise
+        # rides: restore clears a stale one beside a restored baseline,
+        # so a sidecar only cleared would never come back.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        export = tmp_path / ".rebrew" / "coverage-SERVER.toml"
+        export.parent.mkdir(parents=True, exist_ok=True)
+        export.write_text("format = 1\n", encoding="utf-8")
+        (tmp_path / ".rebrew" / "coverage-SERVER.toml.lock").write_text("", encoding="utf-8")
+        baseline = tmp_path / ".rebrew" / "targets" / "abc123" / "verify_baseline.toml"
+        baseline.parent.mkdir(parents=True, exist_ok=True)
+        baseline.write_text("target = 'game'\n", encoding="utf-8")
+        sidecar = baseline.with_name("verify_baseline.toml.json")
+        sidecar.write_text('{"stale": 1}\n', encoding="utf-8")
+        root_baseline = tmp_path / ".rebrew" / "verify_baseline.toml"
+        root_baseline.write_text("target = 'game'\n", encoding="utf-8")
+        root_sidecar = tmp_path / ".rebrew" / "verify_baseline.toml.json"
+        root_sidecar.write_text('{"stale": 2}\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        manifest = verify_backup_manifest(bundle)
+        assert ".rebrew/coverage-SERVER.toml" in manifest
+        assert ".rebrew/coverage-SERVER.toml.lock" not in manifest
+        assert ".rebrew/targets/abc123/verify_baseline.toml.json" in manifest
+        assert ".rebrew/verify_baseline.toml.json" in manifest
+        export.unlink()
+        sidecar.unlink()
+        root_sidecar.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert export.read_text(encoding="utf-8") == "format = 1\n"
+        assert sidecar.read_text(encoding="utf-8") == '{"stale": 1}\n'
+        assert root_sidecar.read_text(encoding="utf-8") == '{"stale": 2}\n'
+        checked = verify_backup_bundle(bundle)["checked"]
+        assert ".rebrew/coverage-SERVER.toml" in checked
+
     def test_restore_clears_stale_journal_and_verify_sidecar(self, tmp_path: Path) -> None:
         # A killed writer's rollback journal belongs to the pre-restore
         # database; left beside the restored file SQLite would replay it
