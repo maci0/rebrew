@@ -575,6 +575,44 @@ class TestPackagingMetadata:
         )
         assert "python" in target_block.lower()
 
+    def test_dispatch_schema_digest_in_notes_matches_code(self) -> None:
+        """A digest quoted in the notes must be the digest the code ships.
+
+        ``DISPATCH_SCHEMA_SHA256`` moved twice while notes were staged for
+        one release; the summary entry still named the first move's digest,
+        so a client refreshing against the notes pinned a schema the worker
+        no longer served. Between tags the staged block is ``[Unreleased]``;
+        at the cut it is ``[<version>]``.
+        """
+        from rebrew.ops.core import DISPATCH_SCHEMA_SHA256
+
+        last_tag = _last_tag()
+        tagged = re.search(
+            r'^DISPATCH_SCHEMA_SHA256\s*=\s*"([0-9a-f]{64})"',
+            _at_ref(last_tag, "src/rebrew/ops/core.py"),
+            flags=re.M,
+        )
+        if tagged is None:
+            pytest.skip(f"no DISPATCH_SCHEMA_SHA256 at {last_tag}")
+        if tagged.group(1) == DISPATCH_SCHEMA_SHA256:
+            return
+
+        target_block = _notes_block(
+            last_tag, f"the dispatch schema moved to {DISPATCH_SCHEMA_SHA256}"
+        )
+        quoted = set(re.findall(r"\b[0-9a-f]{64}\b", target_block))
+        assert any(
+            line.startswith("- **Breaking:**") and DISPATCH_SCHEMA_SHA256 in line
+            for line in target_block.splitlines()
+        ), (
+            f"DISPATCH_SCHEMA_SHA256 moved to {DISPATCH_SCHEMA_SHA256} (was "
+            f"{tagged.group(1)} at {last_tag}) with no **Breaking:** entry naming it"
+        )
+        assert tagged.group(1) not in quoted, (
+            f"notes still quote the retired digest {tagged.group(1)}; "
+            "refresh the DISPATCH_SCHEMA_SHA256 entry"
+        )
+
     def test_removed_install_extra_since_last_tag_is_breaking_in_unreleased(self) -> None:
         """Removing an install extra requires a ``**Breaking:**`` entry.
 

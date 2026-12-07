@@ -2,6 +2,8 @@
 
 ### Changed
 
+- **Breaking:** `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`: `(partition, score, moves, compile_count, exhausted)`, where 6.116.0 returned four. A caller unpacking `final, best, moves, compiles` now raises `ValueError`; unpack five values, or index `[0]` to `[3]` when the flag is not needed. (D-engines12-004)
+- **Breaking:** the coverage dashboard's `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` and `rebrew.coverage.dashboard_assets.APP_JS` are the rendered page and script (dashboard card names, accessible names, `type="button"` on generated buttons), `rebrew.coverage.progress_svg.MAP_COLORS` colors `PENDING` `#5a6b7a` where it was `#394a59` (the progress SVG also carries counts in `<desc>`), `rebrew.app.builtins.DOMAIN_COMPONENTS` drops the two-sentence help of the `inline-strings` source component to one sentence, and `rebrew.metadata.files.metadata_fingerprint` entries gain a sixth element, a content digest, when the file was modified within two seconds of the read, so a same-stat rewrite is not served stale: a caller comparing entries element by element across the change must compare the five stat fields. Refresh any snapshot holding the old literals; no import moves.
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
   binary that does not exist with `sections: null` and `unread`
   `[{"section": "sections", "reason": "missing"}]`
@@ -14,11 +16,12 @@
   failure was swallowed and `imports` answered empty. IAT callees then carry
   no name. `rebrew.binary.describe` no longer exposes `parse_import_table`;
   import it from `rebrew.formats.import_table`. (D-engines10-1407)
-- **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`, and
-  the module `rebrew.metadata.model` that defined it is gone: nothing raised
-  it once `MetadataEntry` was removed. The metadata writers in
-  `rebrew.metadata.functions` raise `ValueError` for a rejected field, as
-  before. (D-engines10-1810)
+- **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`:
+  nothing raised it once `MetadataEntry` was removed, and the module
+  `rebrew.metadata.model` that defined it is gone with it (see the
+  `MetadataEntry` entry below). Catch `ValueError` instead: the metadata
+  writers in `rebrew.metadata.functions` raise it for a rejected field, as
+  they did before. (D-engines10-1810)
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a
   target binary whose sections cannot be read (truncated, malformed, or not
   an executable) with `sections: null` and the new required `unread` list
@@ -91,7 +94,7 @@
   config made it raise on every `rebrew.analyze` call, answered `[]`), so the
   `rebrew.analyze` reply no longer has it, and `functions` is `null` without
   a scan. `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-203)
-- **Breaking:** `rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256` and `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256` are `6e976514b32afbcd73928f97cc775e3e27e569003a750aee72795a8f330ccc76`, the digest of the dispatch schema with the `rebrew.splat_parse` reply bounds, `invalid-project-config` on `apply_candidate` and `flag_search`, `import-table-unreadable` on `rebrew.imports` and the `rebrew.analyze` `unread` list above. Refresh dispatch clients against it. (D-engines10-1601, D-engines10-217, D-engines10-202, D-engines10-203)
+- **Breaking:** `rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256` and `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256` are `8439ac29215bf59f107751a72473c938210cde11c33e5932051f2caffef7d131`, the digest of the dispatch schema with the `rebrew.splat_parse` reply bounds, `invalid-project-config` on `apply_candidate` and `flag_search`, `import-table-unreadable` on `rebrew.imports`, the `rebrew.analyze`, `rebrew.describe` and `rebrew.data_list` `unread` lists above, and the `missing` unread reason for a target binary that does not exist. Refresh dispatch clients against it. (D-engines10-1601, D-engines10-217, D-engines10-202, D-engines10-203, D-engines10-1407, D-engines10-1809)
 - 6.116.0 changed the text form of `rebrew --version` from `rebrew <version>` to `rebrew <version> [<build mode>]` (`standard`, or `optimized` under `python -O`), without an entry. The text form is for people; a program reads `rebrew -o json --version`, whose `version` field holds the release (`{"name", "version", "build_mode"}`). (D-engines12-303)
 - `rebrew.status.collect` and `rebrew.status.render` call their own functions and console instead of looking each one up on `rebrew.status` at every call, so a module that assigns one of those attributes on the package no longer changes what every concurrent `rebrew.coverage_report` or `rebrew.report` computes in the ops worker. The private aliases `rebrew.status._load_verify_info`, `_load_cache_raw`, `_compute_text_size`, `_attach_file_similarity`, `_target_binary`, `_initialized_data_ranges` and `_render_terminal`, kept only for tests, are removed; tests patch `rebrew.status.collect` and `rebrew.status.render`. (D-engines10-1008)
 - **Breaking:** the function registry reads one source, the target's inventory. Every caller passed `build_function_registry` the same `function_structure.json` that its `funcs` rows came from, so the "ghidra" pass merged that file with itself. The old `list: N, ghidra: N, both: N` lines of `rebrew coverage catalog` and `rebrew verify` and the catalog summary's `Both tools` counted one file twice, and the size arbitration between the two always compared a size with itself. `build_function_registry(funcs, cfg, bin_path=None)` no longer takes `ghidra_path`; `count_detection_sources` is replaced by `count_inventory` (inventory functions, IAT thunks); `RegistryEntry` loses `ghidra_name`; `build_catalog_data`'s `counts` is `{"inventory", "thunks"}`. Modules that imported `inventory_path_for` only to pass it no longer re-export it (import it from `rebrew.config`), and `rebrew.catalog.registry` no longer re-exports `has_back_jumps` or `trim_trailing_padding` (import them from `rebrew.binary.sections`). Both commands print `inventory: N functions (thunks: M)`, and `catalog --summary` prints `Inventory functions: N, IAT thunks: M` in place of the tool-detection block and `Size disagree`. In the coverage document, `functions[].detected_by` lists only `list` (and `exports`), `size_by_tool` only the `list` size, `ghidra_name` is `""`, and `size_reason` is `list` or `none`; a VA in `r2_bogus_vas` now has no size instead of the same bogus size read back from the file. `rebrew sync create-functions` requests every sized inventory function, where the self-merge left it nothing to request; Ghidra answers "already exists" for those it has, which counts as applied. (D-engines10-1007)
@@ -123,15 +126,6 @@
 
 ### Fixed
 
-- Metadata backups now carry the SQLite `.before-transfer` destination
-  snapshots (`extra_durable_sources`, validated on restore like a database
-  backup), refuse a backup destination inside the project tree
-  (`_require_off_tree` in `backup_metadata_toml`/`backup_metadata_database`;
-  the transfer snapshot path uses `snapshot_metadata_database` directly),
-  and `rebrew doctor` no longer claims an outside-tree target binary or
-  BinSync state dir rides in the bundle — it warns to back them up
-  separately, matching `_config_relpaths`.
-
 - `rebrew.project_archive.unpack_project_archive` refuses a damaged zip with
   `ProjectArchiveError` instead of leaking `zipfile`'s `OSError` (a member
   offset past EOF), `NotImplementedError` (an unknown zip version) or
@@ -141,6 +135,15 @@
   harness (`tests/test_property_project_archive.py`,
   `tests/fuzz_project_archive.py`, over committed tar/zip seeds) pins the
   unpack-or-refuse contract.
+
+- Metadata backups now carry the SQLite `.before-transfer` destination
+  snapshots (`extra_durable_sources`, validated on restore like a database
+  backup), refuse a backup destination inside the project tree
+  (`_require_off_tree` in `backup_metadata_toml`/`backup_metadata_database`;
+  the transfer snapshot path uses `snapshot_metadata_database` directly),
+  and `rebrew doctor` no longer claims an outside-tree target binary or
+  BinSync state dir rides in the bundle — it warns to back them up
+  separately, matching `_config_relpaths`.
 
 - Metadata backups carry the per-target `verify_cache.json` sidecar, fail
   before publishing when a carried durable extra no longer parses, and
@@ -255,7 +258,8 @@
 - On the SQLite metadata backend, listing the stores under a directory (rename inputs, contracts and anchors inputs, organization, `metadata_inputs`) returns only that directory's documents: `src/` listed `SRC/` too, since SQLite's `LIKE` ignores ASCII case. The prefix test is now an exact, case-sensitive range on the path key, as the TOML backend is case-sensitive. (D-engines12-001)
 - On the PostgreSQL metadata backend, the flat listing of a nested metadata directory returns its documents. It returned none: PostgreSQL's `substr` is 1-based, so the check for a further `/` started at the slash after the directory and matched every child. A PostgreSQL project whose `metadata_dir` is not the project root had empty rename, contracts, anchors and organization inputs, so a stale rename plan still applied. (D-engines12-002)
 - `rebrew prove`'s `strrchr`, `strcspn` and `strpbrk` models stop at a byte that may be NUL where it is NUL: they read such a symbolic byte as string body and scanned to the definite NUL after it, so a reimplementation that also ignored the earlier NUL could be reported PROVEN. Each result is now folded with the NUL condition, as the `strlen` model is. `strspn` already stopped there. (D-engines12-003)
-- `rebrew match partitions` reports `budget_exhausted` (and the "compile budget ran out" warning) only when scoring a candidate broke `--max-compiles`. A cap below the initial scoring with no candidate to score reported a cut search that had converged. `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`. (D-engines12-004)
+- `rebrew match partitions` reports `budget_exhausted` (and the "compile budget ran out" warning) only when scoring a candidate broke `--max-compiles`. A cap below the initial scoring with no candidate to score reported a cut search that had converged; the `exhausted` flag behind it is
+  the fifth return value named under Changed. (D-engines12-004)
 - `rebrew match toolchains`, `rebrew match flags` and op `rebrew.flag_search` claim a match only where `rebrew test`'s comparison agrees. The toolchain sweep compared the candidate cut to the target's length with the offset-to-symbol map, so a candidate calling another function, or one longer than the target, read `matched: true` with `N/N` bytes; it now compares the typed relocations (a call is checked against its callee) and a candidate of another length never matches, its byte count out of the longer side. The flag sweep scored a wrong-callee candidate 0.0 (`exact: true`); with a project, each would-be exact candidate is now checked against the catalog, and `rebrew.matcher.compiler.flag_sweep` takes the function's `section_va` for it. (D-engines10-1206)
 - `tests/test_ops.py::TestHttpTransport::test_health_and_metrics` runs on a server of its own and checks exact counts (first `/health` reports `requests: 0`, the next `/metrics` 1). On the class-shared server it required an earlier test to have reached that server first, which xdist does not guarantee, and it failed a pre-push run.
 - `rebrew build postlink --fix pe-metadata` refuses (exit 2, built file unchanged) to move the DOS stub when a built section's raw data starts below the reference's `SizeOfHeaders`, naming both offsets. It zero-filled the header block out to the reference value over the start of that section (a built image linked with a smaller FileAlignment lost the first bytes of `.text`) and reported success. (D-engines10-1609)
