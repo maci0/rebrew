@@ -171,6 +171,54 @@ class TestLiveProjectCoverage:
                 cfg, TrustedCoverage((TrustedVerification("src/other.c", 0x401000, 1, "EXACT", 1),))
             )
 
+    @pytest.mark.parametrize(
+        ("status", "match_count", "accepted"),
+        [
+            ("NEAR_MATCHING", 1, False),
+            ("NEAR_MATCH", 0, True),
+            ("near_matching", 0, True),
+            ("PROVEN", 0, False),
+            ("SKIP", 0, False),
+        ],
+    )
+    def test_trusted_bind_canonicalizes_and_rejects_partial_full_matches(
+        self, tmp_path: Path, status: str, match_count: int, accepted: bool
+    ) -> None:
+        from rebrew.config import load_config
+        from rebrew.coverage.project import trusted_project_coverage
+        from rebrew.workspace.status import TrustedCoverage, TrustedVerification
+
+        _project(tmp_path)
+        (tmp_path / "src" / "function_structure.json").write_text(
+            json.dumps([{"va": 0x401000, "size": 1, "name": "foo"}])
+        )
+        cfg = load_config(tmp_path, target="good")
+        verdict = TrustedCoverage(
+            (TrustedVerification("src/function.c", 0x401000, 1, status, match_count),)
+        )
+        if accepted:
+            result = trusted_project_coverage(cfg, verdict).functions[0].status
+            assert result == "NEAR_MATCHING"
+        else:
+            with pytest.raises(ValueError, match="unsupported or unbound"):
+                trusted_project_coverage(cfg, verdict)
+
+    def test_trusted_bind_rejects_bool_counts(self, tmp_path: Path) -> None:
+        from rebrew.config import load_config
+        from rebrew.coverage.project import trusted_project_coverage
+        from rebrew.workspace.status import TrustedCoverage, TrustedVerification
+
+        _project(tmp_path)
+        (tmp_path / "src" / "function_structure.json").write_text(
+            json.dumps([{"va": 0x401000, "size": 1, "name": "foo"}])
+        )
+        cfg = load_config(tmp_path, target="good")
+        verdict = TrustedCoverage(
+            (TrustedVerification("src/function.c", 0x401000, 1, "EXACT", True),)
+        )
+        with pytest.raises(ValueError, match="unsupported or unbound"):
+            trusted_project_coverage(cfg, verdict)
+
     def test_trusted_report_accounts_library_code_apart(self, tmp_path: Path) -> None:
         """Library rows leave the original code's totals; only a trusted verdict verifies one.
 

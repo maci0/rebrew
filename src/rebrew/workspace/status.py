@@ -65,15 +65,25 @@ class TrustedCoverage:
         if any(counts[va] != 1 for va in records):
             raise ValueError("ambiguous trusted verification binding")
         for record in self.records:
+            # Canonicalize first: a worker verdict may arrive as a persisted
+            # spelling (lower-case / the NEAR_MATCH alias) that every other
+            # read folds, so it must not be rejected here for its spelling.
+            status = canonical_status(record.status) if type(record.status) is str else ""
             if (
-                record.status not in {"EXACT", "RELOC", "SIZE_MISMATCH", "STUB", "NEAR_MATCHING"}
+                (status not in PARTIAL_COMPARISON_STATUSES and status not in MATCHED_STATUSES)
+                or type(record.va) is not int
+                or type(record.size) is not int
+                or type(record.match_count) is not int
                 or record.size <= 0
                 or inventory.get(record.va) != record.size
                 or not 0 <= record.match_count <= record.size
-                or (record.status in {"EXACT", "RELOC"} and record.match_count != record.size)
-                or (
-                    record.status in {"STUB", "NEAR_MATCHING"} and record.match_count == record.size
-                )
+                or (status in MATCHED_STATUSES and record.match_count != record.size)
+                # A partial verdict with no differing byte is a byte match
+                # mislabelled, as in comparison_verdict_valid and
+                # canonical_verification_records (both also bound obj_size,
+                # which this record does not carry).
+                or (status == "STUB" and record.match_count == record.size)
+                or (status == "NEAR_MATCHING" and record.match_count == record.size)
             ):
                 raise ValueError("unsupported or unbound trusted verification")
         bound: set[int] = set()
@@ -97,7 +107,7 @@ class TrustedCoverage:
             result.append(
                 replace(
                     entry,
-                    status=rec.status if (matched and rec is not None) else "UNKNOWN",
+                    status=canonical_status(rec.status) if (matched and rec is not None) else "UNKNOWN",
                     size=rec.size
                     if (matched and rec is not None)
                     else max(inventory.get(entry.va, 0), 0),
