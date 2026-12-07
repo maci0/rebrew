@@ -41,6 +41,7 @@ lazy from rebrew.source.discovery import files_with_ext
 lazy from rebrew.utils import atomic_write_text as atomic_write_text
 lazy from rebrew.utils import (
     fold_ident,
+    is_racy_stat,
     join_source_lines,
     load_tomllib,
     parse_c_integer_literal,
@@ -243,15 +244,22 @@ def _obj_table(
         key = (str(obj), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     except OSError:
         return _parse_obj_sections_and_symbols(obj)
-    with _OBJ_TABLE_LOCK:
-        hit = _OBJ_TABLE_CACHE.get(key)
-        if hit is not None:
-            return hit
+    # Inside the racily-clean window a same-size rewrite shares this key
+    # while its bytes differ: never trust or publish a stat-keyed parse
+    # there (``utils.is_racy_stat``); a fresh ctime covers restored-mtime
+    # swaps the same way ``compiler.compile`` guards its native memo.
+    racy = is_racy_stat(st.st_mtime_ns) or is_racy_stat(st.st_ctime_ns)
+    if not racy:
+        with _OBJ_TABLE_LOCK:
+            hit = _OBJ_TABLE_CACHE.get(key)
+            if hit is not None:
+                return hit
     parsed = _parse_obj_sections_and_symbols(obj)
-    with _OBJ_TABLE_LOCK:
-        if len(_OBJ_TABLE_CACHE) >= 1024:
-            _OBJ_TABLE_CACHE.clear()
-        _OBJ_TABLE_CACHE[key] = parsed
+    if not racy:
+        with _OBJ_TABLE_LOCK:
+            if len(_OBJ_TABLE_CACHE) >= 1024:
+                _OBJ_TABLE_CACHE.clear()
+            _OBJ_TABLE_CACHE[key] = parsed
     return parsed
 
 

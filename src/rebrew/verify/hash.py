@@ -713,11 +713,15 @@ def _source_body(
     """
     global _SOURCE_MEMO_BYTES
     key = (path_str, mtime_ns, size, ino, ctime_ns)
-    with _SOURCE_MEMO_LOCK:
-        hit = _SOURCE_MEMO.get(key)
-        if hit is not None:
-            _SOURCE_MEMO.move_to_end(key)
-            return hit
+    # Inside the racily-clean window a same-stat rewrite can hide behind
+    # this key: never trust or publish the memo there (see ``_is_racy``).
+    racy = _is_racy(mtime_ns)
+    if not racy:
+        with _SOURCE_MEMO_LOCK:
+            hit = _SOURCE_MEMO.get(key)
+            if hit is not None:
+                _SOURCE_MEMO.move_to_end(key)
+                return hit
     from rebrew.utils import cached_source_bytes
 
     # The annotation scan just read these bytes. Reuse them instead of a
@@ -726,16 +730,17 @@ def _source_body(
     if data is None:
         data = Path(path_str).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    with _SOURCE_MEMO_LOCK:
-        if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
-            _SOURCE_MEMO.move_to_end(key)
-            return _SOURCE_MEMO[key]
-        _SOURCE_MEMO[key] = (data, digest)
-        _SOURCE_MEMO_BYTES += len(data)
-        # Keep the newest entry even if its source alone exceeds the budget.
-        while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
-            _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
-            _SOURCE_MEMO_BYTES -= len(evicted)
+    if not racy:
+        with _SOURCE_MEMO_LOCK:
+            if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
+                _SOURCE_MEMO.move_to_end(key)
+                return _SOURCE_MEMO[key]
+            _SOURCE_MEMO[key] = (data, digest)
+            _SOURCE_MEMO_BYTES += len(data)
+            # Keep the newest entry even if its source alone exceeds the budget.
+            while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
+                _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
+                _SOURCE_MEMO_BYTES -= len(evicted)
     return data, digest
 
 

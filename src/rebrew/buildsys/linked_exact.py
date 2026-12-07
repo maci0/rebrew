@@ -82,7 +82,11 @@ def image_sha256(path: Path) -> str:
     if not stat.S_ISREG(st.st_mode):  # a FIFO blocks the read, a device never ends
         raise OSError(f"{resolved} is not a regular file")
     key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    if not is_racy_stat(st.st_ctime_ns):
+    # A stat-keyed digest published inside the racily-clean window can be
+    # served later for same-key bytes edited in that window (coarse ctime
+    # tick): skip both lookup and publish there, as the lookup already did.
+    racy = is_racy_stat(st.st_ctime_ns)
+    if not racy:
         with _hash_lock:
             cached = _hash_memo.get(key)
         if cached is not None:
@@ -92,10 +96,11 @@ def image_sha256(path: Path) -> str:
         while chunk := fh.read(_HASH_CHUNK):
             digest.update(chunk)
     value = digest.hexdigest()
-    with _hash_lock:
-        if key not in _hash_memo and len(_hash_memo) >= _HASH_MEMO_MAX:
-            _hash_memo.pop(next(iter(_hash_memo)))
-        _hash_memo[key] = value
+    if not racy:
+        with _hash_lock:
+            if key not in _hash_memo and len(_hash_memo) >= _HASH_MEMO_MAX:
+                _hash_memo.pop(next(iter(_hash_memo)))
+            _hash_memo[key] = value
     return value
 
 

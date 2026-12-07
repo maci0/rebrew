@@ -33,7 +33,7 @@ lazy from typing import Any
 lazy import msgspec
 
 from rebrew.utils import BoundedLRU
-lazy from rebrew.utils import atomic_write_bytes, file_lock, parse_int_literal
+lazy from rebrew.utils import atomic_write_bytes, file_lock, is_racy_stat, parse_int_literal
 
 log = logging.getLogger(__name__)
 
@@ -347,16 +347,23 @@ def _source_sha(path: Path) -> str:
         st = path.stat()
     except OSError:
         return ""
+    # Inside the racily-clean window a same-size rewrite can share this key
+    # with the bytes the memo holds (``utils.is_racy_stat``): never trust or
+    # publish a stat-keyed digest there, or an edited source reads as the
+    # bytes a win was recorded against.
+    racy = is_racy_stat(st.st_mtime_ns)
     key = (str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    hit = _SOURCE_SHA_CACHE.get(key)
-    if hit is not None:
-        return hit
+    if not racy:
+        hit = _SOURCE_SHA_CACHE.get(key)
+        if hit is not None:
+            return hit
     try:
         with path.open("rb") as fh:
             digest = hashlib.file_digest(fh, "sha256").hexdigest()
     except OSError:
         return ""
-    _SOURCE_SHA_CACHE.put(key, digest)
+    if not racy:
+        _SOURCE_SHA_CACHE.put(key, digest)
     return digest
 
 

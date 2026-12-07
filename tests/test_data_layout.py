@@ -1077,6 +1077,25 @@ def test_converge_layout_missing_output_names_target(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_obj_table_same_tick_rewrite_reparses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A same-size in-place rewrite inside the racily-clean window must not
+    serve the parse of the previous bytes from the stat-keyed memo."""
+    import rebrew.data.layout as layout
+
+    monkeypatch.setattr(
+        layout,
+        "_parse_obj_sections_and_symbols",
+        lambda p: ({"v": p.read_text(encoding="utf-8")}, {}, ()),
+    )
+    obj = tmp_path / "x.obj"
+    obj.write_text("AAAA", encoding="utf-8")
+    assert layout._obj_table(obj)[0]["v"] == "AAAA"
+    obj.write_text("BBBB", encoding="utf-8")
+    assert layout._obj_table(obj)[0]["v"] == "BBBB"
+
+
 def test_obj_section_symbols_raises_on_bad_object(tmp_path: Path) -> None:
     from rebrew.data.layout import obj_section_symbols
 

@@ -486,10 +486,14 @@ class TestLinkMapPlacement:
 
 
 class TestImageHashMemo:
-    def test_hash_memo_is_bounded(self, tmp_path: Path) -> None:
+    def test_hash_memo_is_bounded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Rebuilt images must not retain one digest per revision forever."""
         import rebrew.buildsys.linked_exact as linked_exact
 
+        # Fresh files sit inside the racily-clean window and are hashed but
+        # never published to the stat-keyed memo; force aged stats here so
+        # the bound itself is what is exercised.
+        monkeypatch.setattr(linked_exact, "is_racy_stat", lambda _ns: False)
         linked_exact._hash_memo.clear()
         paths = []
         for index in range(linked_exact._HASH_MEMO_MAX + 2):
