@@ -387,8 +387,14 @@ def global_name_and_type(
     cfg: Any,
     va: int,
     filepath: str,
+    *,
+    cache: dict[Path, Any] | None = None,
 ) -> tuple[str | None, str | None]:
-    """Resolve a canonical data identity to its actual C declaration."""
+    """Resolve a canonical data identity to its actual C declaration.
+
+    *cache* (batch callers) memoizes per-file bindings and parsed externs,
+    so N globals in one file cost one parse instead of N full scans.
+    """
     from rebrew.c_syntax.parser import find_extern_variables
     from rebrew.metadata.bindings import DATA_KINDS, read_source_bindings
     from rebrew.source.discovery import iter_sources
@@ -404,11 +410,17 @@ def global_name_and_type(
         else iter_sources(Path(directory), cfg)
     )
     for path in paths:
-        bindings = read_source_bindings(
-            path,
-            metadata_dir=getattr(cfg, "metadata_dir", None),
-            project_root=getattr(cfg, "root", None),
-        )
+        if cache is not None and path in cache:
+            bindings, variables = cache[path]
+        else:
+            bindings = read_source_bindings(
+                path,
+                metadata_dir=getattr(cfg, "metadata_dir", None),
+                project_root=getattr(cfg, "root", None),
+            )
+            variables = None
+            if cache is not None:
+                cache[path] = (bindings, None)
         matching = [
             b
             for b in bindings
@@ -418,8 +430,11 @@ def global_name_and_type(
         ]
         if not matching:
             continue
-        text, _ = read_source_text(path)
-        variables = {v.name: v for v in find_extern_variables(text, include_definitions=True)}
+        if variables is None:
+            text, _ = read_source_text(path)
+            variables = {v.name: v for v in find_extern_variables(text, include_definitions=True)}
+            if cache is not None:
+                cache[path] = (bindings, variables)
         for binding in matching:
             variable = variables.get(binding.name)
             if variable is not None:
@@ -460,12 +475,13 @@ def resolve_global_types(
             exc_info=True,
         )
 
+    _cache: dict[Path, Any] = {}
     for e in global_entries:
         va = getattr(e, "va", 0)
         if va in va_to_type:
             continue
         filepath = getattr(e, "filepath", "")
-        _decl_name, found_type = global_name_and_type(cfg, va, filepath)
+        _decl_name, found_type = global_name_and_type(cfg, va, filepath, cache=_cache)
         if found_type:
             va_to_type[va] = found_type
             continue
@@ -489,6 +505,7 @@ def resolve_global_names(
     Falls back to ``g_<hex>`` when the declaration cannot be resolved.
     """
     va_to_name: dict[int, str] = {}
+    _cache: dict[Path, Any] = {}
     for e in global_entries:
         va = getattr(e, "va", 0)
         existing = getattr(e, "symbol", "") or getattr(e, "name", "")
@@ -496,7 +513,7 @@ def resolve_global_names(
             va_to_name[va] = existing
             continue
         filepath = getattr(e, "filepath", "")
-        decl_name, _ = global_name_and_type(cfg, va, filepath)
+        decl_name, _ = global_name_and_type(cfg, va, filepath, cache=_cache)
         if decl_name:
             va_to_name[va] = decl_name
         else:

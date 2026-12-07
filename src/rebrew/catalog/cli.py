@@ -203,6 +203,9 @@ def run_catalog(
             if reg["canonical_size"] > 0 and reg["canonical_size"] > e["size"]:
                 stale.add(e["filepath"])
 
+        from rebrew.metadata.functions import load_metadata
+
+        _entries = load_metadata(cfg.metadata_dir, deepcopy=False)
         updated = 0
         skipped = 0
         for cfile in iter_sources(reversed_dir, cfg):
@@ -213,6 +216,7 @@ def run_catalog(
                 target_name=target_module(cfg),
                 metadata_dir=cfg.metadata_dir,
                 project_root=getattr(cfg, "root", None),
+                function_entries=_entries,
             )
             for ann in parsed:
                 va = ann.va

@@ -1842,15 +1842,23 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     # One directory walk, reused by the VA scan and every stem pass below.
     sources = iter_sources(src_dir, cfg)
 
+    # Snapshot both stores once for the whole scan: passing no snapshot made
+    # each read_source_bindings below re-resolve and re-fingerprint them.
+    _func_entries: dict[tuple[str, int], dict[str, Any]] | None = None
+    _needed = va_int is not None
+    metadata_root = getattr(cfg, "metadata_dir", None)
+    if _needed and metadata_root:
+        from rebrew.metadata.functions import load_metadata as _lm
+
+        _func_entries = _lm(metadata_root, deepcopy=False)
+
     if va_int is not None:
         tm = target_module(cfg)
         from rebrew.function_providers import bind_compiled_source
         from rebrew.metadata.bindings import SourceBinding
-        from rebrew.metadata.functions import load_metadata
         from rebrew.utils import preset_module_key
 
-        metadata_root = getattr(cfg, "metadata_dir", None)
-        identities = load_metadata(metadata_root, deepcopy=False) if metadata_root else {}
+        identities = _func_entries or {}
         for (module, address), identity in identities.items():
             if (
                 address == va_int
@@ -1871,6 +1879,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     target_name=tm,
                     metadata_dir=cfg.metadata_dir,
                     project_root=getattr(cfg, "root", None),
+                    function_entries=_func_entries,
                 )
             except Exception:  # per-file parse noise in a scan
                 logging.debug("Skipping %s during source resolution", src, exc_info=True)
@@ -1925,6 +1934,10 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
 
         want = fold_ident(arg_norm.strip())
         tm = target_module(cfg)
+        if _func_entries is None and metadata_root:
+            from rebrew.metadata.functions import load_metadata as _lm2
+
+            _func_entries = _lm2(metadata_root, deepcopy=False)
         for src in sources:
             try:
                 annos = read_source_bindings(
@@ -1932,6 +1945,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     target_name=tm,
                     metadata_dir=getattr(cfg, "metadata_dir", None),
                     project_root=getattr(cfg, "root", None),
+                    function_entries=_func_entries,
                 )
             except OSError, ValueError:
                 logging.debug("Skipping %s during source resolution", src, exc_info=True)
