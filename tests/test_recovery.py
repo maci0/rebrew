@@ -2237,9 +2237,12 @@ class TestRestoreSidecarDurability:
         assert cache.read_text(encoding="utf-8") == '[entries]\n"x" = 1\n'
         assert not sidecar.exists()
 
-    def test_verify_backup_credits_live_tree_receipt(
+    def test_verify_backup_leaves_no_receipt(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        # A read-only drill copies nothing off-tree, so it must not
+        # mint a fresh receipt: doctor would read it as fresh-backup
+        # evidence for a store that may have changed since the bundle.
         _project(tmp_path, backend="toml")
         (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -2248,5 +2251,5 @@ class TestRestoreSidecarDurability:
         assert backup_receipt_age(tmp_path) is None
         monkeypatch.chdir(tmp_path)
         verify_backup_bundle(bundle)
-        age = backup_receipt_age(tmp_path)
-        assert age is not None and age[1] == "toml" and age[0] < 60
+        assert backup_receipt_age(tmp_path) is None
+        assert backup_receipt_age(bundle) is None

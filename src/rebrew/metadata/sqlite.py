@@ -1859,18 +1859,12 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
         if source.relative_to(root_dir) in verified:
             _validate_extra(source)
     result["checked"] = sorted(str(rel) for rel in verified)
-    # A passed drill is restore evidence: credit the live tree doctor
-    # reads (the project enclosing the drill's cwd) with a fresh receipt
-    # so its freshness test sees the verification.  Best-effort: a drill
-    # run on a fresh host has no enclosing project and writes nothing,
-    # and a receipt failure must never fail a good drill.  The bundle's
-    # own config is deliberately not credited — drilling a copied bundle
-    # must not stamp the copy as the live tree's backup.
-    from rebrew.workspace.config import walk_up_to_root
-
-    found = walk_up_to_root(Path.cwd())
-    if found is not None:
-        _record_backup_receipt(found, backend=str(result["backend"]), files=int(result["files"]))
+    # A passed drill writes no receipt.  The receipt records a backup
+    # publish instant for doctor's RPO freshness test; a read-only drill
+    # copies nothing off-tree, so crediting the live tree would forge
+    # backup evidence for a store that may have changed since the
+    # bundle was taken (and doctor would then pass it as fresh).
+    # Restore evidence stays in the drill's exit code and output.
     return result
 
 
@@ -2689,19 +2683,24 @@ class _StagedBackup:
                 assert stage is not None and published is not None
                 verify_backup_manifest(stage)
 
-                # Fsync the bundle directory before publishing: the manifest
+                # Fsync the bundle directories before publishing: the manifest
                 # is written inside the caller body, and a rename that lands
                 # before the directory entries are durable exits the
                 # TemporaryDirectory cleanup with an empty/manifest-lacking
                 # generation visible at *published* after a crash. The parent
                 # fsync after the rename (below) only makes the rename itself
                 # durable; it cannot retroactively persist the entries.
-                with contextlib.suppress(OSError):
-                    fd = os.open(stage, os.O_RDONLY)
-                    try:
-                        os.fsync(fd)
-                    finally:
-                        os.close(fd)
+                # Deepest first: a subdirectory's entry in its parent is
+                # durable only once the parent is fsynced, so syncing the
+                # root alone leaves nested names (``.rebrew/…``) crash-lost.
+                _dirs = [stage, *(p for p in stage.rglob("*") if p.is_dir())]
+                for _dir in sorted(_dirs, key=lambda p: len(p.parts), reverse=True):
+                    with contextlib.suppress(OSError):
+                        fd = os.open(_dir, os.O_RDONLY)
+                        try:
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
                 # Identical rerun: converge on the generation already
                 # published (the canonical bundle, or an earlier uuid
                 # sibling); the staged duplicate dies with the staging tree.
