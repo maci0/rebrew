@@ -2360,6 +2360,92 @@ class TestRunVerification:
         assert len(deferred) == 7
         assert {r["va"] for r in results} == {f"0x{0x1000 + i:08x}" for i in range(7)}
 
+    def test_parallel_output_matches_serial_for_odd_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Banded verify must equal the one-thread output byte for byte.
+
+        Odd counts (fewer rows than workers, more rows than workers) with a
+        failure mixed in: the threaded run's sorted JSON rows, counts and
+        sorted deferred fixes must match the serial run exactly, and the
+        threaded run must really use worker threads (else it compares the
+        serial path with itself).  Each entry is verified exactly once per
+        run.
+        """
+        from rebrew.verify.cli import run_verification
+
+        main_thread = threading.get_ident()
+        for count in (1, 2, 5, 7):
+            results_map = {
+                0x1000 + i * 0x1000: {
+                    "matched": i % 2 == 0,
+                    "status": "EXACT" if i % 2 == 0 else "STUB",
+                    "delta": i if i % 2 else 0,
+                    "message": f"m{i}",
+                }
+                for i in range(count)
+            }
+            self._patch(monkeypatch, results_map)
+            seen: list[int] = []
+            seen_lock = threading.Lock()
+            worker_threads: set[int] = set()
+
+            def _counting_verify(
+                e,
+                cfg,
+                cache=None,
+                name_to_va=None,
+                context=None,
+                *,
+                _seen=seen,
+                _lock=seen_lock,
+                _threads=worker_threads,
+                _results=results_map,
+                **kw,
+            ):
+                with _lock:
+                    _seen.append(e.va)
+                    _threads.add(threading.get_ident())
+                r = _results.get(e.va, {})
+                from rebrew.compiler.compile import CompareResult
+
+                return CompareResult(
+                    matched=r.get("matched", True),
+                    status=r.get("status", "EXACT"),
+                    match_percent=r.get("match_percent", 100.0),
+                    delta=r.get("delta", 0),
+                    obj_bytes=b"\x90" * 8,
+                    reloc_offsets=[],
+                    message=r.get("message", ""),
+                )
+
+            monkeypatch.setattr("rebrew.verify.cli.verify_entry", _counting_verify)
+            entries = [_ann(0x1000 + i * 0x1000) for i in range(count)]
+            cfg = _cfg(tmp_path)
+            parallel = run_verification(
+                entries, cfg, jobs=3, total=count, cached_count=0, json_output=True
+            )
+            parallel_seen = list(seen)
+            if count > 1:
+                assert worker_threads - {main_thread}
+            seen.clear()
+            serial = run_verification(
+                entries, cfg, jobs=1, total=count, cached_count=0, json_output=True
+            )
+            assert sorted(seen) == sorted(parallel_seen) == sorted(e.va for e in entries)
+
+            def _norm(out):
+                p, f, fd, rows, deferred = out
+                return (
+                    p,
+                    f,
+                    [(e.va, msg) for e, msg in fd],
+                    rows,
+                    [(e.va, status, delta) for e, status, delta in deferred],
+                )
+
+            assert _norm(parallel) == _norm(serial)
+
     def test_interrupted_pool_keeps_batch_objects_for_its_workers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
