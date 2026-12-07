@@ -89,7 +89,6 @@ if TYPE_CHECKING:
     from rebrew.metadata.bindings import BindingConflictError as BindingConflictError
     from rebrew.metadata.bindings import SourceRefusal as SourceRefusal
     from rebrew.metadata.functions import LibraryOverrideError as LibraryOverrideError
-    from rebrew.metadata.model import MetadataValidationError as MetadataValidationError
     from rebrew.metadata.replication import MetadataConflictError as MetadataConflictError
     from rebrew.metadata.sqlite import MetadataStorageError as MetadataStorageError
     from rebrew.metadata.sqlite import MetadataUnavailableError as MetadataUnavailableError
@@ -298,7 +297,6 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "MetadataSetError": ("rebrew.metadata_sets", "MetadataSetError"),
     "MetadataStorageError": ("rebrew.metadata.sqlite", "MetadataStorageError"),
     "MetadataUnavailableError": ("rebrew.metadata.sqlite", "MetadataUnavailableError"),
-    "MetadataValidationError": ("rebrew.metadata.model", "MetadataValidationError"),
     "Msvc16Error": ("rebrew.compiler.msvc16", "Msvc16Error"),
     "NeParseError": ("rebrew.formats.ne_loader", "NeParseError"),
     "NoDecompilationError": ("rebrew.c_syntax.struct_recover", "NoDecompilationError"),
@@ -412,7 +410,6 @@ __all__ = [
     "MetadataSetError",
     "MetadataStorageError",
     "MetadataUnavailableError",
-    "MetadataValidationError",
     "Msvc16Error",
     "NeParseError",
     "NoDecompilationError",

@@ -63,7 +63,7 @@
         <mxCell id="toml" value="&lt;b&gt;rebrew-project.toml&lt;/b&gt;&lt;br&gt;targets, compiler profile, paths&lt;br&gt;config/project.py → ProjectConfig" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#3b82f6;fontColor=#1e3a5f;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="206" width="260" height="80" as="geometry"/>
         </mxCell>
-        <mxCell id="meta" value="&lt;b&gt;Function metadata&lt;/b&gt;&lt;br&gt;rebrew-functions.toml (TOML backend)&lt;br&gt;TOML mode 0444, locked atomic writes&lt;br&gt;metadata/functions.py + metadata/model.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="meta" value="&lt;b&gt;Function metadata&lt;/b&gt;&lt;br&gt;rebrew-functions.toml (TOML backend)&lt;br&gt;TOML mode 0444, locked atomic writes&lt;br&gt;metadata/functions.py" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffedd5;strokeColor=#ea580c;fontColor=#7c2d12;align=center;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="302" width="260" height="90" as="geometry"/>
         </mxCell>
         <mxCell id="bin" value="&lt;b&gt;target binary&lt;/b&gt;&lt;br&gt;PE / ELF / Mach-O (LIEF); NE / DOS MZ (native)&lt;br&gt;formats/binary_loader.py → bytes at VA" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e2e8f0;strokeColor=#475569;fontColor=#1e293b;align=center;fontSize=11;" vertex="1" parent="1">

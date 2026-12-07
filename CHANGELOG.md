@@ -2,6 +2,11 @@
 
 ### Changed
 
+- **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`, and
+  the module `rebrew.metadata.model` that defined it is gone: nothing raised
+  it once `MetadataEntry` was removed. The metadata writers in
+  `rebrew.metadata.functions` raise `ValueError` for a rejected field, as
+  before. (D-engines10-1810)
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a
   target binary whose sections cannot be read (truncated, malformed, or not
   an executable) with `sections: null` and the new required `unread` list

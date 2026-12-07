@@ -15,7 +15,6 @@ from rebrew.compiler.recompile_client import RecompileError
 from rebrew.compiler.toolchain import ToolchainError
 from rebrew.errors import RebrewError
 from rebrew.ghidra import McpApplyAborted, McpError
-from rebrew.metadata.model import MetadataValidationError
 from rebrew.registry import RegistryError
 from rebrew.workspace import WorkspaceNotFound
 
@@ -95,7 +94,6 @@ class TestRebrewErrorBase:
             RegistryError,
             McpError,
             McpApplyAborted,
-            MetadataValidationError,
             WorkspaceNotFound,
         ],
     )
@@ -106,7 +104,6 @@ class TestRebrewErrorBase:
         """Consumers catching the pre-2.7 stdlib base keep working."""
         assert issubclass(ToolchainError, RuntimeError)
         assert issubclass(RegistryError, RuntimeError)
-        assert issubclass(MetadataValidationError, ValueError)
         assert issubclass(McpApplyAborted, RuntimeError)
         assert issubclass(WorkspaceNotFound, FileNotFoundError)
 

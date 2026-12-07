@@ -20,7 +20,6 @@ package. Follow [field ownership](../../../docs/METADATA.md) and the root
 | `lazydoc.py` | Parses edited TOML records on demand, caches values by exact record text, and falls back to a full parse when the document cannot be split safely |
 | `rendered_toml.py` | `loads`: fast TOML loader backed by `rtoml.loads`, with `tomllib.loads` fallback on parse errors |
 | `records.py` | Record boundaries of a logical document, shared by backends and diffs |
-| `model.py` | `MetadataValidationError` |
 | `anchors.py` | Configurable address comments bound to the next declaration; C stays AST-based |
 | `pascal.py` | Delphi string/comment masking and implementation routine headings, no ABI inference |
 | `bindings.py` | `SourceBinding`, joining current addresses with canonical metadata |
