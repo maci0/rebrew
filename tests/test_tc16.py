@@ -65,6 +65,29 @@ class TestTc16Compile:
             compile_c("int x;\n", tmp_path)
 
 
+class TestFindStagedObjectUnicode:
+    def test_nfd_object_matches_nfc_staged_name(self, tmp_path: Path) -> None:
+        from rebrew.compiler.dosbox import find_staged_object
+
+        (tmp_path / "cafe\u0301.OBJ").write_bytes(b"x")
+        found = find_staged_object(tmp_path, "CAFÉ.C")
+        assert found is not None
+        assert found.name == "cafe\u0301.OBJ"
+
+    def test_sharp_s_object_matches_expanded_staged_name(self, tmp_path: Path) -> None:
+        from rebrew.compiler.dosbox import find_staged_object
+
+        (tmp_path / "STRASSE.OBJ").write_bytes(b"x")
+        assert find_staged_object(tmp_path, "straße.C") is not None
+
+    def test_drop_stale_object_unifies_spellings(self, tmp_path: Path) -> None:
+        from rebrew.compiler.dosbox import _drop_stale_object
+
+        (tmp_path / "cafe\u0301.OBJ").write_bytes(b"x")
+        _drop_stale_object(tmp_path, "CAFÉ")
+        assert list(tmp_path.iterdir()) == []
+
+
 class TestHeadlessDosbox:
     """DOSBox must run fully headless — the dummy video/audio drivers are
     the guarantee that a compile never pops a window or touches audio."""

@@ -12,6 +12,7 @@ lazy from collections.abc import Sequence
 from rebrew.errors import RebrewError
 lazy from rebrew.compiler.dosbox import make_sandbox_dir, read_uppercase
 lazy from rebrew.compiler.toolchain import ToolchainError, get_toolchain, run_toolchain
+lazy from rebrew.utils import fold_ident
 
 if TYPE_CHECKING:
     from rebrew.formats.ne_loader import NeFunction
@@ -155,13 +156,19 @@ def compile_ne(
         log = read_uppercase(sandbox, "dccout.txt") or result.stdout
         if result.returncode != 0:
             raise Delphi16Error(f"DCC failed:\n{log}\n{result.stderr}")
-        stem = Path(staged_name).stem.upper()
-        executable = next((p for p in sandbox.iterdir() if p.name.upper() == f"{stem}.EXE"), None)
+        # Fold (NFC + casefold), not upper: DCC FAT-uppercases its output,
+        # but an NFD host name uppercases differently from its NFC spelling.
+        stem = fold_ident(Path(staged_name).stem)
+        executable = next(
+            (p for p in sandbox.iterdir() if fold_ident(p.name) == f"{stem}.exe"), None
+        )
         if executable is None:
             raise Delphi16Error(f"DCC produced no executable:\n{log}")
         map_path = None
         if map_file:
-            map_path = next((p for p in sandbox.iterdir() if p.name.upper() == f"{stem}.MAP"), None)
+            map_path = next(
+                (p for p in sandbox.iterdir() if fold_ident(p.name) == f"{stem}.map"), None
+            )
             if map_path is None:
                 raise Delphi16Error(f"DCC produced no requested map:\n{log}")
     except BaseException:

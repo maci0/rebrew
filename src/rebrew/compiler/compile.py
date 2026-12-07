@@ -2425,13 +2425,15 @@ def compile_to_obj(
             )
         obj_file = workdir / obj_name
         if arg_style == "dos" and not obj_file.exists():
-            # The DOSBox wrappers FAT-uppercase the object (T.OBJ).
-            stem = Path(obj_name).stem
+            # The DOSBox wrappers FAT-uppercase the object (T.OBJ).  Fold
+            # (NFC + casefold), not upper: an NFD name from a macOS volume
+            # uppercases to a different string than its NFC spelling.
+            stem = fold_ident(Path(obj_name).stem)
             obj_file = next(
                 (
                     p
                     for p in workdir.iterdir()
-                    if p.suffix.upper() == ".OBJ" and p.stem.upper() == stem.upper()
+                    if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
                 ),
                 obj_file,
             )

@@ -1196,6 +1196,30 @@ def _counting_remote_compiles(
         remove_temp_dir(directory)
 
 
+def _has_lone_surrogate(value: Any) -> bool:
+    """Whether *value* carries a lone surrogate (U+D800-U+DFFF) in any string.
+
+    ``json.loads`` accepts ``"\\ud800"`` escapes and hands back a str no
+    UTF-8 encoder accepts: downstream ``.encode("utf-8")`` size checks,
+    ``msgspec.json.encode`` replies, and atomic TOML writes all raise
+    ``UnicodeEncodeError`` deep inside an op instead of a 400 at the door.
+    """
+    # Iterative: a body nested past the recursion limit (refused by
+    # parse_request below, not here) must not blow the stack in the guard.
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
 def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str, Any]:
     if len(body) > MAX_REQUEST_BYTES:
         detail = f"request exceeds {MAX_REQUEST_BYTES} bytes"
@@ -1209,6 +1233,8 @@ def _run_op(config: WorkerConfig, name: str, op: Op, body: bytes) -> Mapping[str
     except RecursionError:
         # The caller's malformed body, not an engine fault: a 400 like any other.
         raise invalid_request("request JSON is nested too deeply") from None
+    if _has_lone_surrogate(raw):
+        raise invalid_request("request JSON carries a lone surrogate")
     try:
         request: Any = parse_request(op.request, raw)
     except RecursionError:

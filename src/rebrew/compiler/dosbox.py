@@ -18,7 +18,7 @@ lazy import subprocess
 lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import fold_ident, run_process_group
 
 _DOSBOX_CONF_HEADER = "[sdl]\nfullscreen=false\n\n[cpu]\ncycles=fixed 30000\n\n[autoexec]\n"
 
@@ -357,18 +357,29 @@ def stage_tree_source(
 
 
 def find_staged_object(sandbox: Path, staged_name: str = STAGED_SOURCE_NAME) -> Path | None:
-    """The ``.OBJ`` the staged *staged_name* produced, or ``None``."""
-    stem = Path(staged_name).stem.upper()
+    """The ``.OBJ`` the staged *staged_name* produced, or ``None``.
+
+    DOSBox FAT-uppercases the name it writes, but macOS reports the host name
+    back NFD while the staged name is NFC (or vice versa): ``str.upper``
+    keeps the NFD combining accent (``CAFE\u0301``) distinct from NFC
+    ``CAFÉ``, so an upper-only compare misses the object DOSBox produced.
+    :func:`fold_ident` (NFC + casefold) unifies both spellings and sharp-s.
+    """
+    stem = fold_ident(Path(staged_name).stem)
     return next(
-        (p for p in sandbox.iterdir() if p.suffix.upper() == ".OBJ" and p.stem.upper() == stem),
+        (
+            p
+            for p in sandbox.iterdir()
+            if fold_ident(p.suffix) == ".obj" and fold_ident(p.stem) == stem
+        ),
         None,
     )
 
 
 def _drop_stale_object(sandbox: Path, stem: str) -> None:
-    upper = stem.upper()
+    folded = fold_ident(stem)
     for stale in sandbox.iterdir():
-        if stale.suffix.upper() == ".OBJ" and stale.stem.upper() == upper:
+        if fold_ident(stale.suffix) == ".obj" and fold_ident(stale.stem) == folded:
             stale.unlink()
 
 
