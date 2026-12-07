@@ -78,11 +78,22 @@ def measure(fn: Callable[[], Any], *, before: Callable[[], None]) -> dict[str, A
     # A zero/non-finite median means the workload did no work or the clock
     # failed; a ratio over it reads as infinite. Refuse, as bench_hotpaths does.
     cpu_median = statistics.median(cpu)
-    if not cpu_median or not math.isfinite(cpu_median):
-        raise RuntimeError(f"non-positive CPU median ({cpu_median!r}); refusing to report a rate")
+    wall_median = statistics.median(wall)
+    if (
+        not math.isfinite(cpu_median)
+        or cpu_median <= 0
+        or not math.isfinite(wall_median)
+        or wall_median <= 0
+        or not all(math.isfinite(s) and s > 0 for s in cpu)
+        or not all(math.isfinite(s) and s > 0 for s in wall)
+    ):
+        raise RuntimeError(
+            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            "refusing to report a rate"
+        )
     return {
         "cpu_seconds_median": cpu_median,
-        "wall_seconds_median": statistics.median(wall),
+        "wall_seconds_median": wall_median,
         "cpu_samples": cpu,
         "wall_samples": wall,
     }

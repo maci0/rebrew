@@ -25,6 +25,14 @@ class TestMeasurement:
         assert result["cpu_seconds"] == 20 / 1e9
         assert result["wall_seconds"] == 2000 / 1e9
 
+    def test_measure_refuses_negative_median(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        cpu = iter([100, 0])
+        wall = iter([0, 10])
+        monkeypatch.setattr("tools.bench_hotpaths.time.process_time_ns", lambda: next(cpu))
+        monkeypatch.setattr("tools.bench_hotpaths.time.perf_counter_ns", lambda: next(wall))
+        with pytest.raises(RuntimeError, match="refusing to report a rate"):
+            bench.measure(lambda: None, repeat=1)
+
     def test_json_is_a_complete_report_and_can_be_compared(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

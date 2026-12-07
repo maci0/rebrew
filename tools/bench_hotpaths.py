@@ -71,9 +71,23 @@ def measure(
         fn()
         cpu.append((time.process_time_ns() - c0) / 1e9)
         wall.append((time.perf_counter_ns() - w0) / 1e9)
+    cpu_median = statistics.median(cpu)
+    wall_median = statistics.median(wall)
+    if (
+        not math.isfinite(cpu_median)
+        or cpu_median <= 0
+        or not math.isfinite(wall_median)
+        or wall_median <= 0
+        or not all(math.isfinite(s) and s > 0 for s in cpu)
+        or not all(math.isfinite(s) and s > 0 for s in wall)
+    ):
+        raise RuntimeError(
+            f"non-positive or non-finite timed median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            "refusing to report a rate"
+        )
     return {
-        "cpu_seconds": statistics.median(cpu),
-        "wall_seconds": statistics.median(wall),
+        "cpu_seconds": cpu_median,
+        "wall_seconds": wall_median,
         "cpu_samples": cpu,
         "wall_samples": wall,
     }

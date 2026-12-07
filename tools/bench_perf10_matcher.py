@@ -314,16 +314,25 @@ def _measure(wl: dict[str, Any]) -> dict[str, Any]:
         cpu.append(c1 - c0)
         wall.append(w1 - w0)
     cpu_median = int(statistics.median(cpu))
-    if cpu_median <= 0:
+    wall_median = int(statistics.median(wall))
+    if (
+        cpu_median <= 0
+        or wall_median <= 0
+        or not all(s > 0 for s in cpu)
+        or not all(s > 0 for s in wall)
+        or cpu_median != statistics.median(cpu)
+        or wall_median != statistics.median(wall)
+    ):
         raise RuntimeError(
-            f"{wl['name']}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
+            f"{wl['name']}: non-positive CPU/wall median (cpu={cpu_median!r}, wall={wall_median!r}); "
+            "refusing to report a rate"
         )
     return {
         "dimensions": wl["dimensions"],
         "cache_state": wl["cache_state"],
         "result_sha256": digest,
         "cpu_ns": {"median": cpu_median, "samples": cpu},
-        "wall_ns": {"median": int(statistics.median(wall)), "samples": wall},
+        "wall_ns": {"median": wall_median, "samples": wall},
     }
 
 
