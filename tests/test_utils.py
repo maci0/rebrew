@@ -639,6 +639,21 @@ class TestSafeShlexSplit:
             "/O2",
         ]
 
+    def test_windows_path_backslashes_kept(self) -> None:
+        """POSIX shlex eats backslash escapes; compiler flags carry Windows paths."""
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"/I C:\Users\a\src /O2") == ["/I", r"C:\Users\a\src", "/O2"]
+        assert safe_shlex_split(r"/IC:\foo\bar.h") == [r"/IC:\foo\bar.h"]
+        assert safe_shlex_split(r'/O2 /I"C:\My Dir\inc"') == ["/O2", r"/IC:\My Dir\inc"]
+
+    def test_escaped_space_and_backslash_still_collapse(self) -> None:
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"-I/opt/My\ Tools/inc") == ["-I/opt/My Tools/inc"]
+        assert safe_shlex_split(r"a\\b") == [r"a\b"]
+        assert safe_shlex_split(r'"C:\\a"') == [r"C:\a"]
+
 
 class TestWatchFiles:
     def test_failed_run_reported_then_continues(

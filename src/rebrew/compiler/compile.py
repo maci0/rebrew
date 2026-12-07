@@ -1128,7 +1128,11 @@ class RemoteCompiles:
         closed = self.ledger.with_name(f"{self.ledger.name}.closed")
         if not self.ledger.exists() and closed.exists():
             return _ledger_totals(closed.read_text(encoding="ascii"))
-        self.ledger.rename(closed)
+        # ``os.replace``, not ``Path.rename``: rename refuses an existing
+        # destination on Windows (a recreated ledger closed twice raises
+        # ``FileExistsError`` there, and silently discards the first
+        # ledger's totals on POSIX). Replace makes both hosts agree.
+        os.replace(self.ledger, closed)
         return _ledger_totals(closed.read_text(encoding="ascii"))
 
     def totals(self) -> dict[str, int]:

@@ -63,7 +63,6 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 from typing import IO, Any, override
-lazy import shlex
 lazy import signal
 lazy import subprocess
 lazy import time
@@ -2335,13 +2334,21 @@ def file_lock(lock_path: Path, *, shared: bool = False) -> Generator[None]:
 def _has_windows_path(command: str) -> bool:
     """Whether *command* carries a Windows-style path (plain checks).
 
-    A drive-letter path, a UNC prefix, or a dot segment after a separator,
-    quote, equals sign or colon.  POSIX paths match none of these, so only
-    Windows-authored commands take the MSVC split on a POSIX host.
+    A drive-letter path, a UNC prefix at a token boundary, or a dot segment
+    after a separator, quote, equals sign or colon.  POSIX paths match none
+    of these, so only Windows-authored commands take the MSVC split on a
+    POSIX host; a doubled backslash mid-token (``a\\\\b``) is an escaped
+    backslash for the POSIX split, not a UNC prefix.
     """
     backslash = chr(92)
-    if backslash * 2 in command:
-        return True
+    start = 0
+    while True:
+        index = command.find(backslash * 2, start)
+        if index < 0:
+            break
+        if index == 0 or command[index - 1] in " \t\"'=:":
+            return True
+        start = index + 1
     for index, ch in enumerate(command):
         if ch != backslash:
             continue
@@ -2364,41 +2371,115 @@ def _windows_command_split(command: str) -> list[str] | None:
     ``-I..\\include``, ``C:\\tools\\cl.exe`` — silently loses every
     backslash (``C:sdkinclude``).  The command lines rebrew splits are
     compiler commands written for the MSVC rule set (the join side already
-    uses :func:`subprocess.list2cmdline`), where ``"`` groups a spaced path,
-    may follow a flag prefix (``/I"C:\\Program Files\\sdk"``), and backslash
-    never escapes.  Returns ``None`` on unbalanced quotes so the caller keeps
-    the legacy ``str.split()`` fallback, quotes and all.
+    uses :func:`subprocess.list2cmdline`), where ``"`` groups a spaced path
+    and may follow a flag prefix (``/I"C:\\Program Files\\sdk"``).  Outside
+    double quotes a backslash never escapes; inside them ``\\\\`` halves,
+    matching the :func:`subprocess.list2cmdline` round-trip (a quoted path
+    ending in ``\\`` is emitted with the backslash doubled so the closing
+    quote is not swallowed as content).  A token-initial ``'`` also groups,
+    so a ``shlex.join``-quoted spaced path (``'C:\\My Tools\\cl.exe'``)
+    survives; a mid-token apostrophe (``C:\\Bob's\\sdk``) stays literal.
+    Returns ``None`` on unbalanced quotes so the caller keeps the legacy
+    ``str.split()`` fallback, quotes and all.
     """
     out: list[str] = []
     current: list[str] = []
     started = False
-    in_quotes = False
-    for ch in command:
-        if ch == '"':
-            in_quotes = not in_quotes
-            started = True
-        elif ch in " \t" and not in_quotes:
+    quote: str | None = None
+    index = 0
+    while index < len(command):
+        ch = command[index]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            elif quote == '"' and ch == "\\" and command[index + 1 : index + 2] == "\\":
+                current.append("\\")
+                index += 1
+            else:
+                current.append(ch)
+        elif ch in " \t":
             if started:
                 out.append("".join(current))
                 current = []
                 started = False
+        elif ch == '"' or (ch == "'" and not started):
+            quote = ch
+            started = True
         else:
             current.append(ch)
             started = True
-    if in_quotes:
+        index += 1
+    if quote is not None:
         return None
     if started:
         out.append("".join(current))
     return out
 
 
+def _shlex_split_keeping_backslashes(command: str) -> list[str]:
+    """``shlex.split`` with a backslash preserved unless it escapes ``"`` or ``\\``.
+
+    POSIX ``shlex`` eats every backslash outside quotes (``C:\\a\\b`` →
+    ``C:ab``), which mangles the Windows paths compiler flags routinely
+    carry (``/I C:\\inc``, a vendored ``C:\\BIN\\CL.EXE`` command) on every
+    host, not only Windows. Inside double quotes POSIX keeps the backslash
+    except before ``$``, `` ` ``, ``"``, ``\\`` and newline; the rule here
+    keeps the same ``"``/``\\`` escapes (so a quoted path ending in ``\\``
+    still ends the quote correctly) and preserves every other backslash.
+    Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
+    """
+    tokens: list[str] = []
+    current: list[str] = []
+    started = False
+    quote: str | None = None
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote is not None:
+            if char == quote:
+                quote = None
+            elif char == "\\" and quote == '"' and command[index + 1 : index + 2] in ('"', "\\"):
+                index += 1
+                current.append(command[index])
+            else:
+                current.append(char)
+        elif char in ("'", '"'):
+            quote = char
+            started = True
+        elif char.isspace():
+            if started:
+                tokens.append("".join(current))
+                current = []
+                started = False
+        elif char == "\\" and command[index + 1 : index + 2] in ("\\", " ", "\t"):
+            # ``\\`` halves; ``\ ``/``\t`` is an escaped space in Unix flags
+            # (``-I/opt/My\ Tools``). A backslash before any other character
+            # is a Windows separator and stays literal.
+            current.append(command[index + 1])
+            started = True
+            index += 1
+        else:
+            current.append(char)
+            started = True
+        index += 1
+    if quote is not None:
+        raise ValueError("No closing quotation")
+    if started:
+        tokens.append("".join(current))
+    return tokens
+
+
 def safe_shlex_split(command: str) -> list[str]:
-    """Split a shell command string, falling back to str.split() on parse errors.
+    """Split a compiler command string, falling back to str.split() on parse errors.
 
     Handles unbalanced quotes in compiler commands gracefully.  Windows
     hosts, and Windows-style paths (a drive-letter ``C:\\`` or a leading
     ``..\\``) on any host, split with the MSVC backslash-literal rules above
-    instead of POSIX ``shlex`` rules that delete the separators.
+    instead of POSIX ``shlex`` rules that delete the separators.  Any other
+    command uses :func:`_shlex_split_keeping_backslashes`: backslashes are
+    kept (flags carry Windows paths on claimed-Windows hosts too, and POSIX
+    ``shlex`` would eat every separator in one), while ``\\\\`` and ``\\ ``
+    still collapse as escapes.
     """
     if os.name == "nt" or _has_windows_path(command):
         windows = _windows_command_split(command)
@@ -2406,7 +2487,7 @@ def safe_shlex_split(command: str) -> list[str]:
             return windows
         return command.split()
     try:
-        return shlex.split(command)
+        return _shlex_split_keeping_backslashes(command)
     except ValueError:
         return command.split()
 

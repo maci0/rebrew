@@ -2318,6 +2318,24 @@ class TestCountedOnlyWhenStored:
         with pytest.raises(FileNotFoundError):
             remote.begin()
 
+    def test_close_after_recreate_replaces_closed_ledger(self, tmp_path: Path) -> None:
+        """Windows ``Path.rename`` refuses an existing destination.
+
+        A ledger recreated at the same path and closed again must
+        replace the earlier ``.closed`` file on every host, not raise
+        ``FileExistsError`` (Windows) or silently discard it (POSIX
+        rename replaces; the totals must be the new ledger's either way).
+        """
+        from rebrew.compiler.compile import RemoteCompiles
+
+        ledger = tmp_path / "ledger"
+        ledger.touch()
+        remote = RemoteCompiles(ledger)
+        remote.begin()
+        remote.close()
+        ledger.write_text("+ 0123456789abcdef\n", encoding="ascii")
+        assert remote.close()["unsettled"] == 1
+
     def test_duplicate_record_counts_the_call_once(self, tmp_path: Path) -> None:
         from rebrew.compiler.compile import RemoteCompiles, _ledger_totals
 
