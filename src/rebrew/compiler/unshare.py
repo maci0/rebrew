@@ -1243,9 +1243,7 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             # Own session so the timeout paths below can kill the child's
             # whole group, not only its leader: a bare ``child.kill()``
             # orphaned the wrapped command's grandchildren.
-            child = subprocess.Popen(
-                command, env=child_env, start_new_session=os.name == "posix"
-            )
+            child = subprocess.Popen(command, env=child_env, start_new_session=os.name == "posix")
         except BaseException:
             # No child to reap: stop accepting before the finally closes the
             # pool, so an in-flight connection cannot start a sandbox under

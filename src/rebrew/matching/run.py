@@ -1091,9 +1091,7 @@ def _filter_recently_run(
         from rebrew.config import source_date_epoch
 
         epoch = source_date_epoch()
-        end = (
-            datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
-        )
+        end = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
     cutoff = end - timedelta(hours=hours)

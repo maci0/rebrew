@@ -209,8 +209,9 @@ preview = false
 # while tests/ is only partially mypy-checked.
 #
 # Deliberately off: D203/D213 (conflict with D211), D300 (formatter),
-# ISC001/ISC002 (ruff format), PT004/PT005 (deprecated upstream), and RET504
-# (a named intermediate reads better than an inlined comprehension).
+# ISC001/ISC002 (ruff format), PT004/PT005 (deprecated upstream). RET504 is
+# selected (tree-clean 2026-12); drop it here only with a named readability
+# counterexample.
 # PERF403, C416 and C402 disagree on `{k: v for k, v in it}`: index the parsed
 # rows instead (layout_meta). The pylint PLR*/PLW*/PLC* rows below are the
 # zero-finding subset of pylint rules. Individual TRY*/S*/PT*/PTH* rules
@@ -251,7 +252,7 @@ select = [
     "FURB161", "FURB162", "FURB163", "FURB164", "FURB166", "FURB168", "FURB169",
     "FURB154", "FURB171", "FURB177", "FURB181", "FURB187", "FURB192", "FLY002",
     "PERF101", "PERF102", "PERF203", "PERF402", "PERF403",
-    "RET501", "RET502", "RET503", "RET505", "RET506",
+    "RET501", "RET502", "RET503", "RET504", "RET505", "RET506",
     "RET507", "RET508",
     "PIE790", "PIE794", "PIE796", "PIE800", "PIE804", "PIE807", "PIE808", "PIE810",
     "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ANN204", "ANN205", "ANN206",
@@ -292,7 +293,7 @@ select = [
     "DTZ005", "DTZ011", "RUF018", "SIM108", "SIM110",
     "ASYNC100", "ASYNC105", "ASYNC109", "ASYNC110", "ASYNC115", "ASYNC116", "ASYNC210",
     "ASYNC212", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC230", "ASYNC240", "ASYNC250",
-    "ASYNC251", "ASYNC119", "D415", "D420",
+    "ASYNC251", "ASYNC119", "ASYNC401", "D415", "D420",
     "AIR003", "AIR004", "AIR201", "AIR202", "AIR304", "AIR321",
     "PLE0100", "PLE0101", "PLE0115", "PLE0116", "PLE0117", "PLE0118", "PLE0211",
     "PLE0237", "PLE0241", "PLE0302", "PLE0303", "PLE0304", "PLE0305", "PLE0307",
@@ -303,12 +304,13 @@ select = [
     "D300",
 ]
 # E501: formatter owns wrapping (line-length=100).  B008: Typer Option/Argument
-# defaults are intentional function calls in signatures.  B901/B903/ASYNC401:
-# preview findings owned by later passes (generator return values are
-# StopIteration payloads; the B903 classes are test doubles; ASYNC401 is a
-# raises-group style preference) -- listed here so the preview ratchet stays
-# blocking for every other code instead of silently uncovered.
-ignore = ["E501", "B008", "B901", "B903", "ASYNC401"]
+# defaults are intentional function calls in signatures.  B901/B903: preview
+# findings owned by later passes (generator return values are StopIteration
+# payloads; the B903 class is a test double) -- listed here so the preview
+# ratchet stays blocking for every other code instead of silently uncovered.
+# ASYNC401 is selected but waived under tests/ (see per-file-ignores): it is
+# clean on src/+tools/ and fires only on test raises-group style.
+ignore = ["E501", "B008", "B901", "B903"]
 
 [tool.ruff.lint.per-file-ignores]
 # The codes below are selected globally but waived under tests/: each is
@@ -318,7 +320,7 @@ ignore = ["E501", "B008", "B901", "B903", "ASYNC401"]
 # instead of leaving the code unselected keeps the shipped tree gated;
 # drop an entry as tests/ comes clean, mirroring the mypy allowlist ratchet.
 "tests/**" = [
-    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG005", "D415",
+    "ANN001", "ANN002", "ANN003", "ANN201", "ANN202", "ARG005", "ASYNC401", "D415",
     "FURB148", "FURB152", "PLW1510", "PLW1514", "PTH108", "PYI036", "RUF043",
 ]
 # archives.py matches raw NUL bytes (`b"\0|/\n"`); `rb"\0|/\n"` would match a
