@@ -40,6 +40,7 @@
   `rebrew.analyze` reply no longer has it, and `functions` is `null` without
   a scan. `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-203)
 - **Breaking:** `rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256` and `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256` are `6e976514b32afbcd73928f97cc775e3e27e569003a750aee72795a8f330ccc76`, the digest of the dispatch schema with the `rebrew.splat_parse` reply bounds, `invalid-project-config` on `apply_candidate` and `flag_search`, `import-table-unreadable` on `rebrew.imports` and the `rebrew.analyze` `unread` list above. Refresh dispatch clients against it. (D-engines10-1601, D-engines10-217, D-engines10-202, D-engines10-203)
+- 6.116.0 changed the text form of `rebrew --version` from `rebrew <version>` to `rebrew <version> [<build mode>]` (`standard`, or `optimized` under `python -O`), without an entry. The text form is for people; a program reads `rebrew -o json --version`, whose `version` field holds the release (`{"name", "version", "build_mode"}`). (D-engines12-303)
 
 ### Fixed
 
