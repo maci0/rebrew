@@ -1466,9 +1466,9 @@ class TestCompoundAssignToggle:
     def test_no_match(self) -> None:
         assert mut_compound_assign_toggle("x = 5;", _rng()) is None
 
-    def test_subtraction_multiterm_rejected(self) -> None:
-        """x -= y - z != x = x - y - z — non-commutative operator with multi-term RHS."""
-        assert mut_compound_assign_toggle("x -= y - z;", _rng()) is None
+    def test_subtraction_multiterm_grouped(self) -> None:
+        """x -= y - z is x = x - (y - z); x = x - y - z is (x - y) - z, no compound form."""
+        assert mut_compound_assign_toggle("x -= y - z;", _rng()) == "x = x - (y - z);"
         assert mut_compound_assign_toggle("x = x - y - z;", _rng()) is None
 
     def test_simple_subtraction_allowed(self) -> None:
@@ -1859,11 +1859,16 @@ class TestSwitchToIfChain:
 
 class TestSplitSwitch:
     def test_splits_switch_once(self) -> None:
-        result = mut_split_switch(SWITCH_SOURCE, _rng())
+        source = SWITCH_SOURCE.replace("WM_COMMAND", "1").replace("WM_INITDIALOG", "2")
+        result = mut_split_switch(source.replace("WM_INITMENU", "3"), _rng())
         assert result is not None
         assert result.count("switch") == 2
         assert "if (" in result
         assert "else" in result
+
+    def test_named_case_values_refused(self) -> None:
+        """The ``<=`` pivot needs values it can order; names are not read."""
+        assert mut_split_switch(SWITCH_SOURCE, _rng()) is None
 
     def test_needs_three_cases(self) -> None:
         two_case = "void f(int x) { switch(x) { case 1: break; case 2: break; } }"
@@ -2152,7 +2157,7 @@ class TestReorderElseIf:
         result = mut_reorder_elseif(src, _rng())
         assert result is not None
         # The swapped second branch is guarded: when both hold, A still wins.
-        assert "if (b && !(a)) { return 2; }" in result
+        assert "if ((b) && !(a)) { return 2; }" in result
         assert "else if (a) { return 1; }" in result
         assert "else { return 3; }" in result
         assert quick_validate(result)
@@ -2163,7 +2168,7 @@ class TestReorderElseIf:
         src = "int f(int a, int b) {\n    if (a) { return 1; } else if (b) { return 2; }\n}"
         result = mut_reorder_elseif(src, _rng())
         assert result is not None
-        assert "if (b && !(a)) { return 2; }" in result
+        assert "if ((b) && !(a)) { return 2; }" in result
         assert "else if (a) { return 1; }" in result
         assert quick_validate(result)
 

@@ -430,10 +430,12 @@ def mut_if_false_to_bitand(s: str, rng: random.Random) -> str | None:
 def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
     """Swap two branches in an else-if chain.
 
-    ``if (a) A else if (b) B else C`` → ``if (b && !(a)) B else if (a) A else C``.
+    ``if (a) A else if (b) B else C`` → ``if ((b) && !(a)) { B } else if (a) { A } else C``.
     The second branch must be guarded with ``!(a)`` (a plain swap runs B when
     both hold, changing the result) and any trailing ``else`` must be
-    preserved (a bare swap silently dropped it).
+    preserved (a bare swap silently dropped it).  Both conditions keep their
+    parentheses (``b || c`` would bind to ``&&``) and both branches are
+    braced (an inner ``if`` in B would take the ``else``).
     """
     b_source = encode_source(s)
 
@@ -445,15 +447,15 @@ def mut_reorder_elseif(s: str, rng: random.Random) -> str | None:
 
         replacement = (
             b"if ("
-            + cond2[1:-1]
+            + cond2
             + b" && !"
             + cond1
             + b") "
-            + cons2
+            + brace_block(cons2)
             + b" else if "
             + cond1
             + b" "
-            + cons1
+            + brace_block(cons1)
         )
         tail = captures.get("tail")
         if tail is not None:
@@ -1453,17 +1455,17 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
     if caps is None:
         return None
 
-    cond = b_source[caps["cond"].start_byte + 1 : caps["cond"].end_byte - 1]
     if_body = b_source[caps["if_body"].start_byte + 1 : caps["if_body"].end_byte - 1]
     else_body = b_source[caps["else_body"].start_byte + 1 : caps["else_body"].end_byte - 1]
 
-    cond_stripped = cond.strip()
-    if cond_stripped.startswith(b"!") and not cond_stripped.startswith(b"!="):
-        neg_cond = cond_stripped[1:].strip()
-        if neg_cond.startswith(b"(") and neg_cond.endswith(b")"):
-            neg_cond = neg_cond[1:-1]
+    cond = caps["cond"].named_children[0]
+    argument = cond.child_by_field_name("argument")
+    if cond.type == "unary_expression" and argument is not None and cond.children[0].type == "!":
+        if argument.type == "parenthesized_expression":
+            argument = argument.named_children[0]
+        neg_cond = b_source[argument.start_byte : argument.end_byte]
     else:
-        neg_cond = b"!(" + cond_stripped + b")"
+        neg_cond = b"!(" + b_source[cond.start_byte : cond.end_byte] + b")"
 
     replacement = (
         b"if ("
@@ -1475,6 +1477,10 @@ def mut_extract_else_body(s: str, rng: random.Random) -> str | None:
         + b"\n    }"
         + if_body
     )
+    parent = caps["expr"].parent
+    if parent is not None and parent.type != "compound_statement":
+        # An ``else if`` arm or a bare loop body: unbraced, A would leave it.
+        replacement = brace_block(replacement)
     result = b_source[: caps["expr"].start_byte] + replacement + b_source[caps["expr"].end_byte :]
     return decode_source(result)
 
@@ -1723,6 +1729,10 @@ def mut_swap_adjacent_stmts(s: str, rng: random.Random) -> str | None:
     return decode_source(result)
 
 
+#: ``!name``, ``!p->f`` or ``!s.f``: a condition whose ``!`` covers all of it.
+_RE_NEGATED_NAME = re.compile(rb"!\s*\w+(?:(?:->|\.)\w+)*")
+
+
 def mut_guard_clause(s: str, rng: random.Random) -> str | None:
     """Extract guard clause.
 
@@ -1741,10 +1751,8 @@ def mut_guard_clause(s: str, rng: random.Random) -> str | None:
     ret_true = m.group(4).strip()
     ret_false = m.group(5).strip()
 
-    if cond.startswith(b"!"):
-        neg = cond[1:].strip().lstrip(b"(").rstrip(b")")
-    else:
-        neg = b"!(" + cond + b")"
+    # The regex keeps ``)`` out of the condition, so only ``!name`` is a whole negation.
+    neg = cond[1:].strip() if _RE_NEGATED_NAME.fullmatch(cond) else b"!(" + cond + b")"
 
     replacement = (
         indent
@@ -1776,6 +1784,7 @@ def mut_invert_loop_direction(s: str, rng: random.Random) -> str | None:
     limit = b_source[caps["limit"].start_byte : caps["limit"].end_byte]
     body = b_source[caps["body"].start_byte : caps["body"].end_byte]
 
+    limit = operand_bytes(b_source, caps, "limit")
     replacement = (
         b"for (" + var + b" = " + limit + b" - 1; " + var + b" >= 0; " + var + b"--) " + body
     )
@@ -1815,14 +1824,11 @@ def mut_compound_assign_toggle(s: str, rng: random.Random) -> str | None:
         base_op = op.rstrip(b"=").strip()
         if not base_op:
             base_op = b"+"
-        # Safety: reject subtraction with multi-term RHS
-        if base_op == b"-" and (b"+" in rhs or b"-" in rhs):
-            return None
+        rhs = operand_bytes(b_source, caps, "rhs")
         replacement = var + b" = " + var + b" " + base_op + b" " + rhs + b";"
     else:
+        # The right operand of the binary already binds tighter than its operator.
         base_op = b_source[caps["op"].start_byte : caps["op"].end_byte]
-        if base_op == b"-" and (b"+" in rhs or b"-" in rhs):
-            return None
         replacement = var + b" " + base_op + b"= " + rhs + b";"
 
     target = capture(caps, "expr") or capture(caps, "stmt")

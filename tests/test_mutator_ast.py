@@ -217,7 +217,7 @@ def test_mut_ast_reorder_elseif() -> None:
     rng = random.Random(42)
     res = mut_reorder_elseif(source, rng)
     # Swapped branches are guarded so the both-true outcome is preserved.
-    assert "if (b && !(a))" in res and "else if (a)" in res
+    assert "if ((b) && !(a))" in res and "else if (a)" in res
 
 
 def test_mut_ast_bitand_to_if_false() -> None:

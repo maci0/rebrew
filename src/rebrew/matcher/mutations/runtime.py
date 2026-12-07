@@ -44,6 +44,7 @@ __all__ = [
     "find_function_body_insert_pos",
     "first_caps",
     "get_target_range",
+    "grouped_bytes",
     "operand_bytes",
     "pick_match",
     "query_cursor",
@@ -118,14 +119,18 @@ def cap1(match_or_captures: Any, name: str) -> Any:
 
 
 def case_value_text(source: bytes, case_node: ts.Node) -> bytes | None:
-    """Text of the case value: the last child before ``:`` in a ``case_statement``."""
-    value: bytes | None = None
+    """The case value (last child before ``:`` in a ``case_statement``) as an operand.
+
+    Parenthesized unless postfix-safe (:func:`grouped_bytes`), so it can stand
+    on either side of a comparison.
+    """
+    value: ts.Node | None = None
     for child in case_node.children:
         if child.type == ":":
             break
         if child.type != "case":
-            value = source[child.start_byte : child.end_byte].strip()
-    return value
+            value = child
+    return None if value is None else grouped_bytes(source, value)
 
 
 #: Expressions that bind at least as tightly as a postfix operator, so they
@@ -149,14 +154,19 @@ POSTFIX_PARENTS = frozenset(
 )
 
 
-def operand_bytes(source: bytes, captures: dict[str, ts.Node], name: str) -> bytes:
-    """Capture *name*'s bytes, parenthesized unless already postfix-safe.
+def grouped_bytes(source: bytes, node: ts.Node) -> bytes:
+    """*node*'s bytes, parenthesized unless already postfix-safe.
 
     Splicing a subexpression into a tighter context (a cast or ``i + 1`` as
     a subscript base) without grouping silently changes what it computes.
     """
-    text = cap_bytes(source, captures, name)
-    return text if captures[name].type in POSTFIX_SAFE else b"(" + text + b")"
+    text = source[node.start_byte : node.end_byte]
+    return text if node.type in POSTFIX_SAFE else b"(" + text + b")"
+
+
+def operand_bytes(source: bytes, captures: dict[str, ts.Node], name: str) -> bytes:
+    """Capture *name*'s bytes, grouped as :func:`grouped_bytes` does."""
+    return grouped_bytes(source, captures[name])
 
 
 def under_postfix(node: ts.Node) -> bool:
@@ -350,6 +360,7 @@ def commute_operands(
         right = cap_bytes(b_source, captures, "right")
         if left == right:
             return cap_bytes(b_source, captures, "expr")
-        return right + b" " + op_str + b" " + left
+        # A left operand of the same level (``a / b`` in ``a / b * c``) re-associates on the right.
+        return right + b" " + op_str + b" " + operand_bytes(b_source, captures, "left")
 
     return decode_changed(apply_query_once(b_source, query, _repl, rng), s)

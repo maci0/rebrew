@@ -1814,7 +1814,7 @@ def bench_mutation_apply() -> dict[str, Any]:
     # above while timing no mutation. Digest over the seeded run.
     import hashlib
 
-    _expected_mut = "d88ef6dc6fa9ffa41be80bf46f647f5d3430b24adf896dc24302e8963bea1a5e"
+    _expected_mut = "2459927b889a14daa2d39761083aba97dea1c61ee4efe03e75b5304399b821b6"
     for run_index in range(6):
         chunk = sink[run_index * 200 : (run_index + 1) * 200]
         assert hashlib.sha256("\n".join(chunk).encode()).hexdigest() == _expected_mut, (

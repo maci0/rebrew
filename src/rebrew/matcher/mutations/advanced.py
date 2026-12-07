@@ -26,6 +26,7 @@ from rebrew.matcher.mutations.queries import (
     LazyQuery,
 )
 lazy from rebrew.matcher.mutations.runtime import (
+    brace_block,
     cap1,
     capture,
     find_function_body_insert_pos,
@@ -211,7 +212,11 @@ def mut_extract_condition_to_var(s: str, rng: random.Random) -> str | None:
 
     new_stmt_str = out[stmt_start:bin_start] + var_name + out[bin_end:stmt_end]
 
-    return decode_source(out[:stmt_start] + inline_assign + new_stmt_str + out[stmt_end:])
+    hoisted = inline_assign + new_stmt_str
+    if stmt.parent is not None and stmt.parent.type != "compound_statement":
+        # An ``else if`` arm or a bare loop body: unbraced, the ``if`` would leave it.
+        hoisted = brace_block(hoisted)
+    return decode_source(out[:stmt_start] + hoisted + out[stmt_end:])
 
 
 def mut_loop_condition_extraction(s: str, rng: random.Random) -> str | None:
@@ -337,6 +342,8 @@ def mut_toggle_dllimport(s: str, rng: random.Random) -> str | None:
 _MEMCPY_RE = re.compile(
     rb"memcpy\s*\(\s*([^,]+),\s*([^,]+),\s*(\d+)\s*\)\s*;",
 )
+#: A bare name, the only operand ``mut_loop_to_memcpy`` reads back.
+_RE_NAME = re.compile(rb"\w+")
 
 
 def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
@@ -351,8 +358,11 @@ def mut_memcpy_to_loop(s: str, rng: random.Random) -> str | None:
         return None
 
     m = rng.choice(matches)
-    dst = m.group(1).strip()
-    src = m.group(2).strip()
+    # ``(char*)buf + i`` casts before adding: the cast must cover the whole pointer.
+    dst, src = (
+        g if _RE_NAME.fullmatch(g) else b"(" + g + b")"
+        for g in (m.group(1).strip(), m.group(2).strip())
+    )
     n = m.group(3).strip()
     idx = rng.randint(0, 999)
     var = f"_ci_{idx}".encode()
