@@ -2249,7 +2249,9 @@ class TestAccounting:
         assert sum(report.status_bytes.values()) + report.padding_bytes == report.total_text_bytes
         assert report.to_dict()["accounted_text_bytes"] == 28
 
-    @pytest.mark.parametrize(("built_text", "matched"), [(None, 0), (b"AB", 1), (b"A0", 2)])
+    # A range is credited whole or not at all, like a function: "AB" reproduces "A" by
+    # chance, not the data (D-engines12-304).
+    @pytest.mark.parametrize(("built_text", "matched"), [(None, 0), (b"AB", 0), (b"A0", 2)])
     def test_embedded_data_in_a_function_gap(
         self, tmp_path: Path, built_text: bytes | None, matched: int
     ) -> None:

@@ -73,6 +73,7 @@
   wrapper whose result depends on it no longer proves. (D-engines10-045)
 - `rebrew build round-trip` (op `rebrew.build`) links a call in an i386 ELF object (`R_386_PC32`, `R_386_PLT32`) to its callee, measuring from the slot as the addend's -4 requires. The splice left such calls unlinked, so a function `rebrew test` matched was reported `compile_drift`. MIPS and PowerPC records already decode by their own table. (D-engines10-1205)
 - Op `rebrew.import_archive` refuses a zip member compressed with LZMA, bzip2 or zstd whose data is damaged with 422 `project-import-refused` (`the archive is damaged (<codec error>)`), as it refuses the same damage inside a compressed tar. It answered 500 `engine-error` with the codec's raw message. (D-engines12-301, reopening D-engines10-1001)
+- `rebrew status` with `raw_link` credits an embedded-data range (a jump table, a literal pool, adjacent ones merged) in `embedded_data_matched_bytes` only when the raw link reproduces every byte of it, as a function is credited whole or not at all. It counted each equal byte, so a table whose built copy points elsewhere was credited for the high address bytes it shares. (D-engines12-304)
 
 ## [6.116.0] - 2026-12-07
 

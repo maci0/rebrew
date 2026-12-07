@@ -884,7 +884,8 @@ def _text_gap_ranges(
 def _matching_embedded_bytes(
     cfg: ProjectConfig, reference: BinaryInfo, ranges: list[tuple[int, int]]
 ) -> int:
-    """Only credit embedded data reproduced at its reference VA in the configured raw link."""
+    """Credit embedded data reproduced at its reference VA in the configured raw link: a range
+    counts whole when every byte is equal, else not at all, as a function does."""
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     raw_link = getattr(cfg, "raw_link", None)
@@ -908,8 +909,8 @@ def _matching_embedded_bytes(
             continue
         expected = extract_bytes_at_va(reference, lo, hi - lo, trim_padding=False)
         actual = extract_bytes_at_va(built, lo, hi - lo, trim_padding=False)
-        if expected is not None and actual is not None and len(actual) == len(expected) == hi - lo:
-            matched += sum(a == b for a, b in zip(expected, actual, strict=True))
+        if expected is not None and len(expected) == hi - lo and actual == expected:
+            matched += hi - lo
     return matched
 
 
