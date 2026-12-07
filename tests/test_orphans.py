@@ -399,8 +399,26 @@ class TestOrphansDrop:
         _mock_cfg(tmp_path, monkeypatch)
         _write_project(tmp_path)
         res = CliRunner().invoke(app, ["drop", "0x9999"])
-        assert res.exit_code != 0
+        assert res.exit_code == 0, res.output
         assert "nothing to drop" in res.output
+
+    def test_drop_retry_is_noop_success(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        first = CliRunner().invoke(app, ["drop", "0x2000"])
+        assert first.exit_code == 0, first.output
+        retry = CliRunner().invoke(app, ["drop", "0x2000"])
+        assert retry.exit_code == 0, retry.output
+        assert "Already dropped" in retry.output
+        assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
+        retry_json = CliRunner().invoke(app, ["drop", "0x2000", "--json"])
+        assert retry_json.exit_code == 0, retry_json.output
+        assert cli_payload(retry_json)["dropped"] == 0
 
     def test_drop_dry_run_keeps_block(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -637,7 +655,7 @@ class TestSupportFileOrphans:
         assert self._purposes(tmp_path) == before - {("reversed/shim.c", "SERVER")}
         assert (tmp_path / "reversed" / "shim.c").exists()
 
-    def test_drop_support_refuses_a_file_without_a_purpose_in_this_module(
+    def test_drop_support_without_purpose_in_this_module_is_noop(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from rebrew.orphans import app
@@ -647,6 +665,8 @@ class TestSupportFileOrphans:
         self._register(tmp_path)
         foo = str(tmp_path / "reversed" / "foo.c")
         res = CliRunner().invoke(app, ["drop", foo, "--support", "--json"])
-        assert res.exit_code == 2, res.output
-        assert "No support-file purpose for reversed/foo.c in SERVER" in cli_payload(res)["error"]
+        assert res.exit_code == 0, res.output
+        payload = cli_payload(res)
+        assert payload["dropped"] == 0
+        assert payload["file"] == "reversed/foo.c"
         assert ("reversed/gone.c", "GOLD") in self._purposes(tmp_path)

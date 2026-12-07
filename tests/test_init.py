@@ -730,7 +730,7 @@ class TestInit:
         assert not (tmp_path / "tools").exists()
 
     def test_idempotency_guard(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """main() exits with code 1 if rebrew-project.toml already exists."""
+        """main() refuses only a foreign/unparseable rebrew-project.toml."""
         monkeypatch.chdir(tmp_path)
         (tmp_path / "rebrew-project.toml").write_text("existing", encoding="utf-8")
         with pytest.raises(Exit):
@@ -742,6 +742,22 @@ class TestInit:
                 json_output=False,
                 write_completion_scripts=False,
             )
+
+    def test_rerun_is_noop_success(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A second init in an initialized directory converges: exit 0, no rewrite."""
+        monkeypatch.chdir(tmp_path)
+        kwargs: dict[str, Any] = {
+            "target_name": "t",
+            "binary_name": "t.exe",
+            "compiler_profile": "msvc-6.0",
+            "install_wibo": False,
+            "json_output": False,
+            "write_completion_scripts": False,
+        }
+        main(**kwargs)
+        toml_before = (tmp_path / "rebrew-project.toml").read_bytes()
+        main(**kwargs)  # rerun must not raise
+        assert (tmp_path / "rebrew-project.toml").read_bytes() == toml_before
 
     def test_unknown_compiler_profile(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -412,10 +412,16 @@ def drop(
     fn_hit = bool(get_entry(cfg.metadata_dir, va_int, module))
     data_hit = bool(get_data_entry(cfg.metadata_dir, va_int, module))
     if not fn_hit and not data_hit:
-        error_exit(
-            f"No metadata block for {module} 0x{va_int:x} — nothing to drop",
-            json_mode=json_output,
-        )
+        # Deleting by id is naturally idempotent: a retry (rerun, replayed
+        # script) finds the block already gone and succeeds with
+        # ``dropped: 0`` instead of failing the retry as an error.
+        if json_output:
+            json_print({"module": module, "va": f"0x{va_int:x}", "stores": "", "dropped": 0})
+        else:
+            console.print(
+                f"[dim]Already dropped:[/dim] {module} 0x{va_int:x} block (nothing to drop)"
+            )
+        return
     stores = "/".join(
         s for s, hit in (("rebrew-functions.toml", fn_hit), ("rebrew-data.toml", data_hit)) if hit
     )
@@ -462,10 +468,20 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
         None,
     )
     if record is None:
-        error_exit(
-            f"No support-file purpose for {stored} in {module} — nothing to drop",
-            json_mode=json_output,
-        )
+        # Same retry contract as the VA drop above: already gone is success.
+        if json_output:
+            json_print(
+                {"file": stored, "module": module, "purpose": "", "dropped": 0, "dry_run": dry_run}
+            )
+        elif dry_run:
+            console.print(
+                f"  [dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
+            )
+        else:
+            console.print(
+                f"[dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
+            )
+        return
     dropped = (
         0
         if dry_run

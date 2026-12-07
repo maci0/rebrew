@@ -1917,9 +1917,13 @@ def source_backup(
     """
     backup_dir.mkdir(parents=True, exist_ok=True)
     stem = filename_component(label or path.stem)
+    # Content-addressed names, no pid: a rerun (new process) with the same
+    # pre-image converges on the same backup instead of minting a fresh
+    # ``.<pid>.`` file per attempt, so the backup dir stays bounded by the
+    # distinct pre-images rather than by the retry count.
     if keep:
         digest = hashlib.sha256(text.encode(encoding, errors="surrogateescape")).hexdigest()[:12]
-        backup_path = backup_dir / f"{path.name}.{stem}.{os.getpid()}.{digest}.orig"
+        backup_path = backup_dir / f"{path.name}.{stem}.{digest}.orig"
     else:
         backup_path = backup_dir / f"{path.name}.{stem}.{os.getpid()}.orig"
     # Never replace an existing backup for the same pid: a retry after a
@@ -1934,8 +1938,12 @@ def source_backup(
             pass
         # Existing different content: suffix to preserve both. Scan for
         # identical content first (already backed up), else take next free.
+        # ``keep`` names are content-addressed, so a same-digest collision
+        # means identical bytes and the loop below yields the existing file;
+        # the ``n`` suffix only fires for the pid-named non-keep form.
         for n in range(1, 1000):
-            candidate = backup_dir / f"{path.name}.{stem}.{os.getpid()}.{n}.orig"
+            suffix = f".{n}" if not keep else f".{os.getpid()}.{n}"
+            candidate = backup_dir / f"{path.name}.{stem}{suffix}.orig"
             if not candidate.exists():
                 backup_path = candidate
                 break

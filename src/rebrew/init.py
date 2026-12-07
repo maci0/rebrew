@@ -1221,7 +1221,24 @@ def main(
         return
 
     if toml_path.exists():
-        error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)
+        # Convergent rerun: a second ``init`` in an initialized directory is
+        # a no-op success, so setup scripts and retries can re-run it.
+        # A foreign or unparseable file still refuses rather than silently
+        # claiming someone else's project.
+        try:
+            existing_toml = read_project_toml(toml_path)
+        except Exception:
+            existing_toml = None
+        if existing_toml is None:
+            error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)
+        if json_output:
+            json_print({"already_initialized": True, "path": str(toml_path), "target": target_name})
+        else:
+            console.print(f"[green]Already initialized:[/green] {toml_path} exists; nothing to do.")
+            console.print(
+                "[dim]Use 'rebrew init --refresh-agents' to refresh generated instructions.[/dim]"
+            )
+        return
 
     # Interactive onboarding wizard: TTY-only, off under --json/--no-input/--no-wizard.
     # Only parameters NOT passed explicitly on the CLI are prompted; direct
