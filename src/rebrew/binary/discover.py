@@ -51,7 +51,13 @@ from rebrew.cli import (
     resolve_binary_arg,
     select_output_fields,
 )
-lazy from rebrew.binary.analysis import direct_call_target, is_function_opener, iter_instructions
+lazy from rebrew.binary.analysis import (
+    direct_call_target,
+    is_function_opener,
+    is_x86_padding_bytes,
+    iter_instructions,
+    x86_multibyte_nop_len,
+)
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.utils import atomic_write_text, file_lock, read_json_text, run_process_group
@@ -535,7 +541,7 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
                 if raw[j] in (0xCC, 0x90):
                     j += 1
                     continue
-                nop_len = _multibyte_nop_len(raw, j) if raw[j] in (0x0F, 0x66) else 0
+                nop_len = x86_multibyte_nop_len(raw, j) if raw[j] in (0x0F, 0x66) else 0
                 if nop_len:
                     j += nop_len
                     continue
@@ -562,34 +568,9 @@ def _capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
     return funcs
 
 
-_PAD = {0xCC, 0x90}
-
-_MULTIBYTE_NOP_PREFIXES = frozenset({(0x0F, 0x1F), (0x0F, 0x0D), (0x66, 0x90), (0x66, 0x0F)})
-
-
 def _multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
-    """Length of the multi-byte NOP at ``raw[i:]`` via Capstone, or 0.
-
-    Rejects register-direct ``mod == 0b11`` encodings (not documented padding).
-    """
-    n = len(raw)
-    if i + 1 >= n or (raw[i], raw[i + 1]) not in _MULTIBYTE_NOP_PREFIXES:
-        return 0
-    if raw[i] == 0x66 and raw[i + 1] == 0x90:
-        return 2
-    if i + 2 >= n or (raw[i + 2] >> 6) == 0b11:
-        return 0
-    import capstone
-
-    from rebrew.binary.analysis import capstone_handle
-
-    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
-    chunk = bytes(raw[i : min(n, i + 15)])
-    for insn in md.disasm(chunk, 0, count=1):
-        if insn.mnemonic in ("nop", "prefetchw", "prefetch"):
-            return int(insn.size)
-        return 0
-    return 0
+    """Length of the multi-byte NOP at ``raw[i:]`` via Capstone, or 0."""
+    return x86_multibyte_nop_len(raw, i)
 
 
 def _is_padding(info: Any, va: int, end: int) -> bool:
@@ -612,19 +593,7 @@ def _is_padding(info: Any, va: int, end: int) -> bool:
             exc,
         )
         return False
-    i = 0
-    while i < len(raw):
-        b = raw[i]
-        if b in _PAD:
-            i += 1
-            continue
-        if b in (0x0F, 0x66) and i + 1 < len(raw):
-            nop_len = _multibyte_nop_len(raw, i)
-            if nop_len:
-                i += nop_len
-                continue
-        return False
-    return True
+    return is_x86_padding_bytes(raw)
 
 
 #: Warn once when a failed read makes a prologue or padding test inconclusive.

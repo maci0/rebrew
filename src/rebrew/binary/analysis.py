@@ -287,6 +287,55 @@ def capstone_handle(
     return md
 
 
+_X86_PAD_BYTES = frozenset({0xCC, 0x90})
+
+_X86_MULTIBYTE_NOP_PREFIXES = frozenset({(0x0F, 0x1F), (0x0F, 0x0D), (0x66, 0x90), (0x66, 0x0F)})
+
+
+def x86_multibyte_nop_len(raw: bytes | bytearray, i: int) -> int:
+    """Length of the multi-byte x86 NOP at ``raw[i:]`` via Capstone, or 0.
+
+    Rejects register-direct ``mod == 0b11`` encodings (not documented padding).
+    """
+    n = len(raw)
+    if i + 1 >= n or (raw[i], raw[i + 1]) not in _X86_MULTIBYTE_NOP_PREFIXES:
+        return 0
+    if raw[i] == 0x66 and raw[i + 1] == 0x90:
+        return 2
+    if i + 2 >= n or (raw[i + 2] >> 6) == 0b11:
+        return 0
+    import capstone
+
+    md = capstone_handle(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
+    chunk = bytes(raw[i : min(n, i + 15)])
+    for insn in md.disasm(chunk, 0, count=1):
+        if insn.mnemonic in ("nop", "prefetchw", "prefetch"):
+            return int(insn.size)
+        return 0
+    return 0
+
+
+def is_x86_padding_bytes(raw: bytes | bytearray) -> bool:
+    """True when *raw* is nothing but x86 alignment fill.
+
+    Single-byte INT3/NOP plus Capstone-decoded multi-byte NOP forms; a bare
+    ``0x0F`` opcode is a real instruction, never padding.
+    """
+    i = 0
+    while i < len(raw):
+        b = raw[i]
+        if b in _X86_PAD_BYTES:
+            i += 1
+            continue
+        if b in (0x0F, 0x66) and i + 1 < len(raw):
+            nop_len = x86_multibyte_nop_len(raw, i)
+            if nop_len:
+                i += nop_len
+                continue
+        return False
+    return True
+
+
 def resolve_capstone(value: str | int) -> int:
     """Resolve a capstone constant-name string ("CS_MODE_32") or int to an int."""
     if isinstance(value, int):

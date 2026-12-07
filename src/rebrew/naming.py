@@ -20,7 +20,7 @@ lazy import capstone
 if TYPE_CHECKING:
     from rebrew.catalog import FunctionEntry
 
-lazy from rebrew.binary.analysis import capstone_handle
+lazy from rebrew.binary.analysis import capstone_handle, is_x86_padding_bytes
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
@@ -403,7 +403,6 @@ def load_data(
             filtered = []
             for func in ghidra_funcs:
                 raw = None
-                # shortcut: checks short single-byte x86 fill. Decode other padding if needed.
                 if (
                     func.va not in protected
                     and func.name in ("", f"fcn.{func.va:08x}")
@@ -416,7 +415,7 @@ def load_data(
                     and func.va + func.size in starts
                 ):
                     raw = extract_bytes_at_va(info, func.va, func.size, trim_padding=False)
-                if raw is None or len(raw) != func.size or raw.strip(b"\x90\xcc"):
+                if raw is None or len(raw) != func.size or not is_x86_padding_bytes(raw):
                     filtered.append(func)
             ghidra_funcs = filtered
     return ghidra_funcs, existing, covered_vas
