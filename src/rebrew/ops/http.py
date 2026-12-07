@@ -68,6 +68,11 @@ _SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
 )
 _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+#: The one JSON media type this server answers with, charset included (the
+#: dashboard and the overload reply spell it the same way).  Requests are
+#: only accepted with media type ``application/json`` (any parameter), but
+#: replies are always UTF-8 JSON, so the parameter is stated, not inherited.
+_JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
@@ -273,7 +278,7 @@ class OpsServer(ThreadingHTTPServer):
             "HTTP/1.1 503 Service Unavailable",
             f"Date: {formatdate(usegmt=True)}",
             f"Retry-After: {BUSY_RETRY_AFTER_SECONDS}",
-            "Content-Type: application/json; charset=utf-8",
+            f"Content-Type: {_JSON_CONTENT_TYPE}",
             f"Content-Length: {len(body)}",
             "Connection: close",
             f"X-Request-Id: {request_id}",
@@ -609,7 +614,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         self._response_size = len(body)
         self.send_response(status)
         self.send_header("Connection", "close")
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", _JSON_CONTENT_TYPE)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -626,7 +631,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         body: bytes,
         headers: Mapping[str, str] | None = None,
         *,
-        content_type: str = "application/json",
+        content_type: str = _JSON_CONTENT_TYPE,
     ) -> None:
         self._free_slot()
         self.send_response(status)

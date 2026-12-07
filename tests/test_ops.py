@@ -6503,6 +6503,31 @@ class TestHttpTransport:
         finally:
             connection.close()
 
+    def test_json_answers_carry_the_charset(self, slot_free_server: tuple[int, Path]) -> None:
+        """Every JSON answer names UTF-8, like the dashboard and the 503 path.
+
+        The health payload, op replies and refusals share one media-type
+        spelling; a routed answer without the charset would leave a strict
+        client to guess the encoding of a body that is always UTF-8 JSON.
+        """
+        port, _workspace = slot_free_server
+        auth = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}
+        for method, path, headers, body, status in (
+            ("GET", "/health", auth, None, 200),
+            ("GET", "/rebrew.fingerprint", auth, None, 405),
+            ("POST", "/nope", auth, b"{}", 404),
+            ("POST", "/rebrew.fingerprint", auth, b"{}", 400),
+        ):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                response.read()
+                assert response.status == status, path
+                assert response.getheader("Content-Type") == "application/json; charset=utf-8", path
+            finally:
+                connection.close()
+
     def test_unknown_method_is_refused_like_get(self, slot_free_server: tuple[int, Path]) -> None:
         """A method with no do_* handler (TRACE/FOO) is 405/404, not 501."""
         port, _workspace = slot_free_server
