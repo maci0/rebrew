@@ -313,7 +313,7 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
   retiring them. See [coverage history](COVERAGE_DOCUMENT.md).
 
 The bundle also includes regenerable caches such as `verify_cache.toml`,
-the legacy root `verify_cache.json`, name maps, scan roles, extern names,
+the root and per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
 and parsed metadata under `.rebrew/metadata-doc/`. Use the manual copy
 procedure below for the equivalent recovery set.
 
@@ -331,7 +331,9 @@ The target binary named by each `[targets.*].binary` is the
 non-regenerable reference the whole project verifies against. TOML and SQLite
 backups include existing binaries whose configured paths are project-relative
 and contain no `..` component. Absolute paths and parent-relative paths are
-skipped. `rebrew doctor`'s Backup readiness check names the reference when present.
+skipped. `rebrew doctor`'s Backup readiness check names a skipped reference
+as not carried and warns; back it up separately. A carried durable extra that
+no longer parses fails the backup before anything is published.
 
 Back up source trees separately: the metadata backup command does not walk C or
 Pascal source directories. Both TOML and SQLite bundles include

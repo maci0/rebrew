@@ -1008,22 +1008,50 @@ class TestRedundantCflagsMoved:
 class TestBackupReadiness:
     """The doctor reports whether the durable stores can be backed up."""
 
-    def _cfg(self, tmp_path: Path, backend: str = "toml"):
+    def _cfg(
+        self,
+        tmp_path: Path,
+        backend: str = "toml",
+        *,
+        binary: str = "game.exe",
+        binsync_state_dir: str = "",
+    ):
         (tmp_path / "src").mkdir(exist_ok=True)
         extra = (
             '\n[metadata.pgsql]\ndsn = "service=rebrew"\nproject = "game"\n'
             if backend == "pgsql"
             else ""
         )
+        sync_line = f'\nbinsync_state_dir = "{binsync_state_dir}"' if binsync_state_dir else ""
         (tmp_path / "rebrew-project.toml").write_text(
             '[project]\ndefault_target = "game"\nshared_dir = ""\n'
-            '[targets.game]\nbinary = "game.exe"\nreversed_dir = "src"\n'
-            'module = "GAME"\n'
+            f'[targets.game]\nbinary = "{binary}"\nreversed_dir = "src"\n'
+            f'module = "GAME"{sync_line}\n'
             f'[metadata]\nbackend = "{backend}"\n{extra}'
         )
         from rebrew.config import load_config
 
         return load_config(tmp_path)
+
+    def test_absolute_target_binary_warns_not_carried(self, tmp_path: Path) -> None:
+        # An absolute binary path is skipped by the backup bundle; doctor
+        # must not claim it rides in the bundle.
+        outside = tmp_path / "elsewhere.exe"
+        outside.write_bytes(b"MZ")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        result = check_backup_readiness(self._cfg(tmp_path, binary=str(outside)))
+        assert result.status == WARN, result.message
+        assert "not carried" in result.message
+        assert "rides in" not in result.message
+
+    def test_absolute_binsync_dir_warns_not_carried(self, tmp_path: Path) -> None:
+        state = tmp_path / "absstate"
+        state.mkdir()
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        result = check_backup_readiness(self._cfg(tmp_path, binsync_state_dir=str(state)))
+        assert result.status == WARN, result.message
+        assert "BinSync" in result.message
+        assert "not carried" in result.message
 
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1047,8 +1075,9 @@ class TestBackupReadiness:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         binsync = tmp_path / "binsync_state"
         binsync.mkdir()
-        cfg = self._cfg(tmp_path)
-        cfg.binsync_state_dir = str(binsync)
+        # Carried only when the config names it project-relative; setting
+        # the cfg attribute alone does not put it in the bundle.
+        cfg = self._cfg(tmp_path, binsync_state_dir="binsync_state")
         result = check_backup_readiness(cfg)
         assert result.status == OK, result.message
         assert "BinSync" in result.message

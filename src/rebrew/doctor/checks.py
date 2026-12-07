@@ -1152,11 +1152,33 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             name="Backup readiness",
             status=WARN,
             message="PostgreSQL backend has no rebrew-side backup command" + snapshot_note,
-            fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore) "
-            "plus `rebrew metadata backup` for the project files.",
+            fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
+            "the project-file copy is a manual tree copy, not `rebrew metadata backup`.",
         )
     root = Path(cfg.root)
-    from rebrew.metadata.sqlite import extra_durable_sources, toml_store_trees
+    from rebrew.metadata.sqlite import (
+        binsync_state_relpaths,
+        extra_durable_sources,
+        target_binary_relpaths,
+        toml_store_trees,
+        uncarried_backup_references,
+    )
+
+    skipped_binaries, skipped_sync = uncarried_backup_references(root)
+    skipped_note = " ".join(
+        [
+            *(
+                f"Target binary {p} is not regenerable and is not carried by the backup "
+                "bundle (absolute or parent-relative path) — back it up separately."
+                for p in skipped_binaries
+            ),
+            *(
+                f"BinSync state dir {p} is not carried by the backup bundle "
+                "(absolute or parent-relative path) — back it up separately."
+                for p in skipped_sync
+            ),
+        ]
+    )
 
     if backend == "sqlite":
         database = root / "rebrew-metadata.sqlite3"
@@ -1172,20 +1194,35 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         binary_note = (
             f" Target binary {Path(binary).name} is not regenerable — "
             "it rides in the SQLite backup bundle; copy the bundle off-tree."
-            if binary is not None and Path(binary).exists()
+            if binary is not None
+            and Path(binary).exists()
+            and Path(binary).resolve().is_relative_to(root.resolve())
+            and Path(binary) in {root / rel for rel in target_binary_relpaths(root)}
             else ""
         )
         binsync_dir = getattr(cfg, "binsync_state_dir", "") or ""
+        carried_sync = {root / rel for rel in binsync_state_relpaths(root)}
         binsync_note = (
             f" + BinSync state dir {binsync_dir} (rides in the backup bundle)"
-            if binsync_dir and Path(binsync_dir).expanduser().is_dir()
+            if binsync_dir
+            and Path(binsync_dir).expanduser().is_dir()
+            and Path(binsync_dir) in carried_sync
+            else ""
+        )
+        fix = (
+            "Back up the skipped reference(s) separately, or make their paths "
+            "project-relative so the bundle carries them."
+            if skipped_note
             else ""
         )
         return CheckResult(
             name="Backup readiness",
-            status=OK,
+            status=OK if not skipped_note else WARN,
             message=f"SQLite database + {extras} .rebrew/ extra(s) back up with "
-            f"`rebrew metadata backup --dir <off-tree>`{binsync_note}" + binary_note,
+            f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
+            + binary_note
+            + (f" {skipped_note}" if skipped_note else ""),
+            fix=fix,
         )
     # The target binary is not regenerable from anything rebrew holds:
     # an operator who loses it loses the reference the whole project
@@ -1193,7 +1230,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
     # stores so the gap is visible before the tree is lost.
     binary = getattr(cfg, "target_binary", None)
     binary_note = ""
-    if binary is not None and Path(binary).exists():
+    if (
+        binary is not None
+        and Path(binary).exists()
+        and Path(binary) in {root / rel for rel in target_binary_relpaths(root)}
+    ):
         binary_note = (
             f" Target binary {Path(binary).name} is not regenerable — "
             "it rides in the TOML backup bundle; copy the bundle off-tree."
@@ -1203,19 +1244,33 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         return CheckResult(
             name="Backup readiness",
             status=WARN,
-            message=f"No managed TOML stores under {root}" + binary_note,
+            message=f"No managed TOML stores under {root}"
+            + binary_note
+            + (f" {skipped_note}" if skipped_note else ""),
             fix="Create them with `rebrew intake` or restore an existing backup.",
         )
     extras = len(extra_durable_sources(root))
     binsync_dir = getattr(cfg, "binsync_state_dir", "") or ""
+    carried_sync = {root / rel for rel in binsync_state_relpaths(root)}
     binsync_note = (
         f" + BinSync state dir {binsync_dir} (rides in the backup bundle)"
-        if binsync_dir and Path(binsync_dir).expanduser().is_dir()
+        if binsync_dir
+        and Path(binsync_dir).expanduser().is_dir()
+        and Path(binsync_dir) in carried_sync
+        else ""
+    )
+    fix = (
+        "Back up the skipped reference(s) separately, or make their paths "
+        "project-relative so the bundle carries them."
+        if skipped_note
         else ""
     )
     return CheckResult(
         name="Backup readiness",
-        status=OK,
+        status=OK if not skipped_note else WARN,
         message=f"{len(trees)} TOML store tree(s) + {extras} .rebrew/ extra(s) back up with "
-        f"`rebrew metadata backup --dir <off-tree>`{binsync_note}" + binary_note,
+        f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
+        + binary_note
+        + (f" {skipped_note}" if skipped_note else ""),
+        fix=fix,
     )

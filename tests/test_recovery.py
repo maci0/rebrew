@@ -828,6 +828,25 @@ def test_reused_backup_directory_preserves_earlier_generation(
     assert not (restored / relative).exists()
 
 
+def test_backup_warns_inside_project_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # An in-tree destination shares the tree's failure domain; the text
+    # CLI warns (JSON stays parseable) but still writes the backup.
+    project = tmp_path / "project"
+    project.mkdir()
+    config = _project(project, "toml")
+    metadata_store(project / "rebrew-functions.toml", backend="toml", root=project).write(
+        {"format": 3}, "test"
+    )
+    monkeypatch.setattr("rebrew.metadata_cli.require_config", lambda **kwargs: config)
+    from typer.testing import CliRunner
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["metadata", "backup", "--dir", str(project / "inside")])
+    assert result.exit_code == 0, result.output
+    assert "inside the project tree" in result.output
+    assert (project / "inside").exists()
+
+
 @pytest.mark.parametrize("backend", ["sqlite", "toml"])
 def test_backup_and_restore_accept_relative_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
@@ -925,6 +944,34 @@ class TestBackupManifest:
         assert roles.read_text(encoding="utf-8") == (
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n'
         )
+
+    def test_per_target_verify_json_sidecar_rides_along(self, tmp_path: Path) -> None:
+        # The per-target parsed-JSON sidecar belongs with its TOML cache,
+        # exactly as the root sidecar does; backing up only the TOML
+        # left a restored per-target cache to re-parse.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        namespace = tmp_path / ".rebrew" / "targets" / "abc123"
+        namespace.mkdir(parents=True)
+        (namespace / "verify_cache.toml").write_text("entries = {}\n", encoding="utf-8")
+        sidecar = namespace / "verify_cache.json"
+        sidecar.write_text('{"version": 2}\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        rel = ".rebrew/targets/abc123/verify_cache.json"
+        assert rel in verify_backup_manifest(bundle)
+        sidecar.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert sidecar.read_text(encoding="utf-8") == '{"version": 2}\n'
+
+    def test_corrupt_durable_extra_fails_backup_before_publish(self, tmp_path: Path) -> None:
+        # A bundle that restore would refuse must not be published as if
+        # it were a good backup: the backup names the corrupt extra.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        state = tmp_path / ".rebrew" / "ghidra_sync_state.json"
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text("not json\n", encoding="utf-8")
+        with pytest.raises(MetadataStorageError, match="ghidra_sync_state"):
+            backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        assert not (tmp_path / "off-tree").exists()
 
     def test_metadata_doc_cache_rides_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")

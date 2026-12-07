@@ -193,10 +193,17 @@ def backup_cmd(
             raise ValueError(
                 "PostgreSQL backups require pg_dump; include the project files separately"
             )
+        dest_dir = dest_dir.resolve()
+        if not json_output and dest_dir.is_relative_to(Path(cfg.root).resolve()):
+            console.print(
+                f"[yellow]warning: backup destination {dest_dir} is inside the project tree; "
+                "it shares the tree's failure domain — copy the bundle off-tree "
+                "for a real backup[/yellow]"
+            )
         if getattr(cfg, "metadata_backend", "toml") == "sqlite":
-            dest = backup_metadata_database(Path(cfg.root), dest_dir.resolve())
+            dest = backup_metadata_database(Path(cfg.root), dest_dir)
         else:
-            dest = backup_metadata_toml(Path(cfg.root), dest_dir.resolve())
+            dest = backup_metadata_toml(Path(cfg.root), dest_dir)
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     if json_output:

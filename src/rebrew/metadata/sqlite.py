@@ -27,6 +27,7 @@ __all__ = [
     "SqliteStore",
     "backup_metadata_database",
     "backup_metadata_toml",
+    "binsync_state_relpaths",
     "extra_durable_sources",
     "metadata_database_documents",
     "metadata_paths",
@@ -37,7 +38,9 @@ __all__ = [
     "restore_metadata_toml",
     "rotate_preserved_copy",
     "snapshot_metadata_database",
+    "target_binary_relpaths",
     "toml_store_trees",
+    "uncarried_backup_references",
     "verify_backup_manifest",
 ]
 
@@ -969,7 +972,7 @@ def rotate_preserved_copy(target: Path, held: bytes) -> None:
 def _is_in_binsync_state(root: Path, source: Path) -> bool:
     """Whether *source* sits under a configured BinSync state dir at *root*."""
     rel = source.relative_to(root)
-    return any(rel == b or b in rel.parents for b in _binsync_state_relpaths(root))
+    return any(rel == b or b in rel.parents for b in binsync_state_relpaths(root))
 
 
 def _write_backup_manifest(bundle: Path, files: list[tuple[str, bytes]]) -> None:
@@ -1097,6 +1100,10 @@ def extra_durable_sources(root: Path) -> list[Path]:
     if targets_dir.is_dir():
         sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.toml") if _kept(p)))
         sources.extend(sorted(p for p in targets_dir.rglob("verify_baseline.toml") if _kept(p)))
+        # The per-target JSON sidecar of a carried verify cache rides with
+        # it, exactly as the root sidecar does below; leaving it behind
+        # costs a re-parse, never a wrong verdict.
+        sources.extend(sorted(p for p in targets_dir.rglob("verify_cache.json") if _kept(p)))
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
@@ -1235,12 +1242,51 @@ def _config_relpaths(root: Path, key: str, *, want_dir: bool) -> list[Path]:
     return sorted(set(rels))
 
 
-def _binsync_state_relpaths(root: Path) -> list[Path]:
+def binsync_state_relpaths(root: Path) -> list[Path]:
     """Project-relative BinSync state-dir paths named by the project config."""
     return _config_relpaths(root, "binsync_state_dir", want_dir=True)
 
 
-def _target_binary_relpaths(root: Path) -> list[Path]:
+def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Configured reference paths a metadata backup bundle does not carry.
+
+    Only project-relative, ``..``-free paths that exist are carried
+    (:func:`_config_relpaths`); an absolute or parent-relative target
+    binary or BinSync state dir is skipped silently. ``rebrew doctor``
+    names those here so the gap is visible before the tree is lost.
+    Returns ``(binaries, binsync_dirs)`` as configured.
+    """
+    config = root / _PROJECT_CONFIG_NAME
+    if not config.is_file():
+        return (), ()
+    try:
+        raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+    except ValueError, OSError:
+        return (), ()
+    targets = raw.get("targets")
+    if not isinstance(targets, dict):
+        return (), ()
+    carried_binary = set(_config_relpaths(root, "binary", want_dir=False))
+    carried_sync = set(_config_relpaths(root, "binsync_state_dir", want_dir=True))
+    binaries: list[Path] = []
+    sync_dirs: list[Path] = []
+    for table in targets.values():
+        if not isinstance(table, dict):
+            continue
+        for key, carried, found in (
+            ("binary", carried_binary, binaries),
+            ("binsync_state_dir", carried_sync, sync_dirs),
+        ):
+            entry = table.get(key)
+            if not isinstance(entry, str) or not entry.strip():
+                continue
+            rel = Path(entry.strip())
+            if rel not in carried and (root / rel).exists() and rel not in found:
+                found.append(rel)
+    return tuple(binaries), tuple(sync_dirs)
+
+
+def target_binary_relpaths(root: Path) -> list[Path]:
     """Project-relative target binaries named by the project config."""
     return _config_relpaths(root, "binary", want_dir=False)
 
@@ -1293,6 +1339,10 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
     trees = toml_store_trees(root)
     config = _project_config(root)
     extras = extra_durable_sources(root)
+    # A durable extra that no longer parses would restore-fail later; fail
+    # the backup now, before anything is staged, naming the file.
+    for extra in extras:
+        _validate_extra(extra)
     if not trees:
         raise FileNotFoundError(f"no metadata stores at {root}")
     collections = {
@@ -1309,9 +1359,9 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         sources = [path for store in sorted(collections) for path in metadata_paths(store)]
         if config is not None:
             sources.append(config)
-        for rel in _target_binary_relpaths(root):
+        for rel in target_binary_relpaths(root):
             sources.append(root / rel)
-        for rel in _binsync_state_relpaths(root):
+        for rel in binsync_state_relpaths(root):
             sources.extend(sorted(p for p in (root / rel).rglob("*") if p.is_file()))
         sources.extend(extras)
         with _staged_backup(backup_dir / TOML_BACKUP_DIRNAME) as (bundle, published):
@@ -1365,10 +1415,10 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             collections.add(
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
             )
-    for rel in _target_binary_relpaths(bundle) if has_config else ():
+    for rel in target_binary_relpaths(bundle) if has_config else ():
         if rel in verified and rel not in planned:
             planned.append(rel)
-    for rel in _binsync_state_relpaths(bundle) if has_config else ():
+    for rel in binsync_state_relpaths(bundle) if has_config else ():
         planned.extend(
             entry
             for entry in sorted(verified)
@@ -1543,7 +1593,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     with _staged_backup(backup_dir, nested=True) as (bundle, published):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
-        for rel in _target_binary_relpaths(root):
+        for rel in target_binary_relpaths(root):
             payload = (root / rel).read_bytes()
             copied = bundle / rel
             atomic_write_bytes(copied, payload, mode=0o444)
@@ -1552,6 +1602,11 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             written.append((str(rel), payload))
         config = _project_config(root)
         extras = ([config] if config is not None else []) + extra_durable_sources(root)
+        # As in the TOML backup: refuse to publish a bundle whose durable
+        # extras no longer parse; restore would reject them later.
+        for extra in extras:
+            if extra != config:
+                _validate_extra(extra)
         for extra in extras:
             payload = extra.read_bytes()
             copied_extra = bundle / extra.relative_to(root)
@@ -1560,7 +1615,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
             if copied_extra.read_bytes() != payload:
                 raise MetadataStorageError(f"{copied_extra}: backup verification failed")
             written.append((str(extra.relative_to(root)), payload))
-        for rel in _binsync_state_relpaths(root):
+        for rel in binsync_state_relpaths(root):
             for source in sorted(p for p in (root / rel).rglob("*") if p.is_file()):
                 payload = source.read_bytes()
                 copied_file = bundle / source.relative_to(root)
@@ -1613,10 +1668,10 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
         # uploads ledger / Ghidra JSON as JSON objects, rest as TOML.
         _validate_extra(_src)
         _siblings.append((_src, root / _src.relative_to(_backup_root)))
-    for rel in _target_binary_relpaths(_backup_root) if config is not None else ():
+    for rel in target_binary_relpaths(_backup_root) if config is not None else ():
         if rel in verified and (_backup_root / rel, root / rel) not in _siblings:
             _siblings.append((_backup_root / rel, root / rel))
-    for rel in _binsync_state_relpaths(_backup_root) if config is not None else ():
+    for rel in binsync_state_relpaths(_backup_root) if config is not None else ():
         for entry in sorted(verified):
             pair = (_backup_root / entry, root / entry)
             if entry.is_relative_to(rel) and pair not in _siblings:
