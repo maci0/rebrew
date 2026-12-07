@@ -1493,43 +1493,13 @@ FAVICON_ETAG = f'"{FAVICON_VERSION}"'
 FAVICON_URL = f"{FAVICON_PATH}?v={FAVICON_VERSION}"
 
 
-def _dashboard_status_css() -> str:
-    """Status text rules indented for the dashboard shell.
-
-    The shell ships inside a fixed cold-load byte budget, so the shared
-    generator keeps the six machine verdicts on one error-red rule.
-    """
-    return status_text_css("  ")
-
-
-def _dashboard_status_forced() -> str:
-    """One forced-colors rule so status marks follow the system palette.
-
-    Every mark carries the shared ``st`` class, so this stays one selector
-    however many statuses the mark table holds.
-    """
-    return "    .st { color: CanvasText; font-weight: 700; }"
-
-
-def _style_for_wire(style: str) -> str:
-    """Collapse the inline stylesheet's line breaks onto one line for the wire.
-
-    The shell source keeps one declaration per line for the reader editing
-    it; a browser reads the same rules with the newlines as whitespace, and
-    every break costs bytes on the congestion-window flight that gates
-    first paint. Joining with a single space preserves the descendant
-    combinators and media-query whitespace CSS needs, so the joined copy
-    is the same stylesheet.
-    """
-    return " ".join(line.strip() for line in style.splitlines() if line.strip())
-
-
 # The heading carries the same ink title band the report pages open on, bled to
 # the page edge by the negative margin that matches ``body``'s own inset, so the
 # two HTML surfaces read as one tool.  Its padding matches the report header's.
 # The shell links the content-hashed URL, so only that URL is cached immutable.
-INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", _dashboard_status_css()).replace(
-    "__STATUS_FORCED__", _dashboard_status_forced()
+# One forced-colors rule suffices: every mark carries the shared ``st`` class.
+INDEX_HTML = INDEX_HTML.replace("__STATUS_CSS__", status_text_css("  ")).replace(
+    "__STATUS_FORCED__", "    .st { color: CanvasText; font-weight: 700; }"
 )
 # Token references resolve to their theme values, so the shell is one file.
 INDEX_HTML = inline(INDEX_HTML)
@@ -1542,7 +1512,9 @@ _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")
 INDEX_HTML = (
     INDEX_HTML[:_style_start]
-    + _style_for_wire(INDEX_HTML[_style_start:_style_end])
+    + " ".join(
+        line.strip() for line in INDEX_HTML[_style_start:_style_end].splitlines() if line.strip()
+    )
     + INDEX_HTML[_style_end:]
 )
 del _style_start, _style_end

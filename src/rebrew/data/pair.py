@@ -179,11 +179,6 @@ _INTEGER_TYPES = {1: "unsigned char", 2: "unsigned short", 4: "int"}
 _FLOAT_TYPES = {4: "float", 8: "double"}
 
 
-def _address_label(va: int) -> str:
-    """The project's label for an unnamed address: ``g_`` plus lowercase, unpadded hex."""
-    return f"g_{va:x}"
-
-
 def _evidenced_row(label: str, accesses: list[OperandPair]) -> dict[str, Any] | None:
     """Size and type a row can take from how the paired instructions access its address.
 
@@ -254,7 +249,7 @@ def plan_pairs(
             rec.update(a_row=f"0x{new_start:08x}", b_row=f"0x{hb[0]:08x}")
         else:
             rec["action"] = "unnamed"
-            row = _evidenced_row(_address_label(p.a), accesses) if name_unnamed else None
+            row = _evidenced_row(f"g_{p.a:x}", accesses) if name_unnamed else None
             if row is not None:
                 created_a = _create(row, "create-a", p.a, rows_a, sections_a)
                 created_b = _create(row, "create-b", p.b, rows_b, sections_b)

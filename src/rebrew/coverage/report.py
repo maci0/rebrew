@@ -145,16 +145,6 @@ _STATUS_CLASSES: dict[str, str] = {
 }
 
 
-def _status_forced_selectors() -> str:
-    """Forced-colors selector for the status text rules.
-
-    Every status mark carries the shared ``st`` class, so one selector
-    covers the whole vocabulary — a per-status list would have to be
-    re-spelled whenever the mark table grows.
-    """
-    return "  .st"
-
-
 @cache
 def _template_env() -> Environment:
     return Environment(
@@ -192,7 +182,7 @@ def _stylesheet() -> str:
         _render_template(
             "report.css.j2",
             status_text_css=status_text_css(),
-            status_forced=_status_forced_selectors(),
+            status_forced="  .st",
         )
     )
     css = _CSS_COMMENT_RE.sub("", css)
