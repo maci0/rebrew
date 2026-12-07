@@ -2428,7 +2428,7 @@ def _windows_command_split(command: str) -> list[str] | None:
 
 
 def _shlex_split_keeping_backslashes(command: str) -> list[str]:
-    """``shlex.split`` with a backslash preserved unless it escapes ``"`` or ``\\``.
+    """``shlex.split`` with a backslash preserved unless it escapes ``"``, ``\\``, space, or tab.
 
     POSIX ``shlex`` eats every backslash outside quotes (``C:\\a\\b`` →
     ``C:ab``), which mangles the Windows paths compiler flags routinely
@@ -2437,6 +2437,8 @@ def _shlex_split_keeping_backslashes(command: str) -> list[str]:
     except before ``$``, `` ` ``, ``"``, ``\\`` and newline; the rule here
     keeps the same ``"``/``\\`` escapes (so a quoted path ending in ``\\``
     still ends the quote correctly) and preserves every other backslash.
+    Outside quotes ``\\``, ``\\ `` and ``\\<tab>`` still collapse, so an
+    escaped space in a Unix flag (``-I/opt/My\\ Tools``) stays one token.
     Unbalanced quotes raise ``ValueError``, like ``shlex.split``.
     """
     tokens: list[str] = []
@@ -2489,8 +2491,8 @@ def safe_shlex_split(command: str) -> list[str]:
     instead of POSIX ``shlex`` rules that delete the separators.  Any other
     command uses :func:`_shlex_split_keeping_backslashes`: backslashes are
     kept (flags carry Windows paths on claimed-Windows hosts too, and POSIX
-    ``shlex`` would eat every separator in one), while ``\\\\`` and ``\\ ``
-    still collapse as escapes.
+    ``shlex`` would eat every separator in one), while ``\\\\``, ``\\ `` and
+    ``\\<tab>`` still collapse as escapes.
     """
     if os.name == "nt" or _has_windows_path(command):
         windows = _windows_command_split(command)

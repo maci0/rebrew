@@ -7,7 +7,7 @@ See [`AGENTS.md`](../AGENTS.md) for contributor conventions and layout and
 
 Use Python 3.15.2 (`.python-version`); the package requires Python 3.15+.
 Ruff targets Python 3.15, including deferred annotations and unparenthesized
-exception lists. Byte comparisons intentionally use `map(strict=False)` when
+exception lists. Byte comparisons intentionally use `zip(..., strict=False)` when
 only the shared prefix contributes matches.
 
 `uv lock --upgrade` selects the latest stable versions permitted by upstream

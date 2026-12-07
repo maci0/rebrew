@@ -412,9 +412,9 @@ def resolve_compiler_env(
         may be None if the cache database cannot be opened.
 
     """
-    # shlex.join, not " ".join: consumers re-split with shlex, and a compiler
-    # path containing a space was split into two argv elements ("Compiler not
-    # found").  shlex.join round-trips through shlex.split exactly.
+    # shlex.join, not " ".join: consumers re-split with safe_shlex_split, and a
+    # compiler path containing a space was split into two argv elements
+    # ("Compiler not found").  shlex.join round-trips through that split.
     cl_cmd = shlex.join(resolve_cl_command(cfg))
 
     inc_dir = compiler_dir(cfg.compiler_includes)
