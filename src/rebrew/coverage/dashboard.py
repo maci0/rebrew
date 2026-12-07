@@ -467,10 +467,6 @@ def _byte_count(value: Any) -> int:
     return value
 
 
-#: Fold ASCII letters only so search preserves distinctions in non-ASCII text.
-_ASCII_FOLD = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-
-
 def _va_query(term: str) -> int | None:
     """Integer address when *term* is hex, else ``None``.
 
@@ -492,16 +488,16 @@ def _va_query(term: str) -> int | None:
 
 
 def _fold(text: str) -> str:
-    """ASCII fold of one search field. Empty stays empty (SQL NULL matched nothing).
+    """Case-fold one search field. Empty stays empty (SQL NULL matched nothing).
 
     NFC first so an NFD spelling (macOS volume / NFD query) matches the NFC
-    stored name by byte equality after folding; ASCII folding alone leaves
-    ``CAFÉ`` (NFC) and ``CAFE\\u0301`` (NFD) distinct.
+    stored name; ``casefold`` (not ``lower``/ASCII-only folding) then unifies
+    ``CAFÉ`` with ``café`` and ``STRASSE`` with ``straße``, which an ASCII
+    fold left distinct. Matches :func:`rebrew.utils.fold_ident`.
     """
     if not text:
         return ""
-    normalized = unicodedata.normalize("NFC", text)
-    return normalized.lower() if normalized.isascii() else normalized.translate(_ASCII_FOLD)
+    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _folded_match(needle: str, wanted_va: int | None, va: int, name: str, symbol: str = "") -> bool:

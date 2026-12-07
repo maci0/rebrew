@@ -157,7 +157,9 @@ def _patch(root: Path, raw: bytes, strip: int) -> dict[Path, tuple[bytes, bytes]
 
 
 def _body_view(raw: bytes) -> tuple[list[tuple[str, bytes]], list[bytes], list[bytes]]:
-    parsed = ParsedSource.parse(raw.decode("utf-8"))
+    # Legacy cp1252/Shift-JIS bytes round-trip via surrogateescape; a bare
+    # UTF-8 decode crashes on the first non-ASCII comment/string byte.
+    parsed = ParsedSource.parse(raw.decode("utf-8", errors="surrogateescape"))
     if parsed.tree.root_node.has_error:
         raise ValueError("source contains a C syntax error")
     bodies = []
@@ -263,7 +265,12 @@ def main(
         files = [
             {
                 "file": path.relative_to(root).as_posix(),
-                "diff": rewrite_diff(path, root, old.decode(), new.decode()),
+                "diff": rewrite_diff(
+                    path,
+                    root,
+                    old.decode("utf-8", errors="surrogateescape"),
+                    new.decode("utf-8", errors="surrogateescape"),
+                ),
             }
             for path, (old, new) in sorted(changes.items())
         ]

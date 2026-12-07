@@ -2203,15 +2203,15 @@ class TestLiteralSearch:
         assert dashboard.functions("t", q="_no_symbol")["total"] == 0
 
     def test_search_folds_ascii_only(self, literal_dashboard: Dashboard) -> None:
-        """Search folds ASCII case. The query ``ss`` leaves ``ß`` unmatched."""
+        """Search case-folds (NFC + casefold), including non-ASCII text."""
         dashboard = literal_dashboard
         assert dashboard.functions("t", q="FUNC_A")["total"] == 1
-        # ``str.casefold`` would match this; the ASCII fold must not.
-        assert dashboard.functions("t", q="ß")["total"] == 0
+        # casefold expands ß to ss, so the ss row matches (fold_ident semantics).
+        assert dashboard.functions("t", q="ß")["total"] == 1
         assert dashboard.functions("t", q="FUNC")["total"] == 3
         assert dashboard.functions("t", q="my_FUNC_thing")["total"] == 1
         assert dashboard.functions("t", q="Äbc")["total"] == 1
-        assert dashboard.functions("t", q="äbc")["total"] == 0
+        assert dashboard.functions("t", q="äbc")["total"] == 1
 
     def test_fold_cache_rejects_identity_collision(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from types import SimpleNamespace
@@ -2319,6 +2319,16 @@ class TestLiteralSearch:
         assert dashboard.functions("server_dll", q="func%")["total"] == 0
         assert dashboard.functions("server_dll", q="func_")["total"] == 2
         assert dashboard.functions("server_dll", q="func_a")["total"] == 1
+
+
+class TestFold:
+    def test_non_ascii_casefold_and_nfd(self) -> None:
+        from rebrew.coverage.dashboard import _fold
+
+        assert _fold("CAFÉ") == _fold("café")
+        assert _fold("CAFE\u0301") == _fold("café")
+        assert _fold("STRASSE") == _fold("straße")
+        assert _fold("") == ""
 
 
 class TestVaQuery:

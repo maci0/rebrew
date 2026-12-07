@@ -316,7 +316,9 @@ def _unprototyped_compatible(key: str, other: str) -> bool:
             typ = node.child_by_field_name("type")
             if typ is None:
                 return False
-            spelling = raw[typ.start_byte : typ.end_byte].decode().split()
+            spelling = (
+                raw[typ.start_byte : typ.end_byte].decode("utf-8", errors="surrogateescape").split()
+            )
             if typ.type == "type_identifier" or any(
                 word in {"float", "char", "short", "_Bool"} for word in spelling
             ):

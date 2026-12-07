@@ -101,6 +101,13 @@ class TestReviewFixes:
             assert cli_payload(accepted)["applied"]
             assert source.read_text() == _AFTER
 
+    def test_legacy_encoded_source_preview(self, tmp_path: Path) -> None:
+        # cp1252 byte 0xE9 in a comment: bare UTF-8 decode crashed _body_view/diff.
+        from rebrew.source.review_fixes import _body_view
+
+        bodies, _outside, _data = _body_view(b"int f(void) { return 1; } // caf\xe9\n")
+        assert bodies and b"return 1" in bodies[0][1]
+
     def test_static_data_is_outside_the_import_scope(self, tmp_path: Path) -> None:
         cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, target_name="main", module="MAIN")
         (tmp_path / "rebrew-project.toml").write_text("[targets.main]\n")
