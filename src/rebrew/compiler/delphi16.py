@@ -122,7 +122,7 @@ def compile_ne(
     else:
         base = Path(workdir)
         base.mkdir(parents=True, exist_ok=True)
-    sandbox = Path(tempfile.mkdtemp(prefix="build-", dir=base))
+    sandbox = Path(tempfile.mkdtemp(prefix="delphi16-build-", dir=base))
     try:
         (sandbox / staged_name).write_bytes(payload)
         if stage_siblings and source_exists:

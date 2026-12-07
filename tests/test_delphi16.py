@@ -122,6 +122,17 @@ class TestCompileNe:
         ).read_bytes() == b"/uC:\\DELPHI\\LIB\r\n;\xff legacy configuration\r\n"
         assert not (sandbox / "DCC.EXE").exists()
 
+    def test_explicit_workdir_sandbox_uses_swept_prefix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # An abandoned explicit-workdir sandbox must be reclaimable by the
+        # stale sweep, whose filter is _TEMP_DIR_PREFIXES ("delphi16-").
+        source = tmp_path / "HELLO.DPR"
+        source.write_text("program Hello; begin end.")
+        _fake_runner(monkeypatch)
+        result = compile_ne(source, tmp_path / "work")
+        assert result.exe_path.parent.name.startswith("delphi16-")
+
     def test_each_call_has_fresh_inputs_and_outputs(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
