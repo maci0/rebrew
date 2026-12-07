@@ -919,6 +919,12 @@ def move_data_entry(
     carries an address anchor for *old_va* (update or remove that anchor
     before moving the canonical row).  Returns the move as
     ``{module, from, to, name, status_was}``; *dry_run* checks without writing.
+
+    A rerun after the move already landed (lost reply, job retry) converges:
+    no row at *old_va* with a row already at *new_va* returns that move
+    without writing, so a replay succeeds instead of failing on the
+    vanished source.  The returned ``status_was`` is the row's current
+    status, which the first move already dropped.
     """
     from rebrew.config import address_comments_for_file
     from rebrew.metadata.bindings import address_pairs
@@ -941,9 +947,26 @@ def move_data_entry(
         doc = load_metadata_for_write(path, "data metadata", known_fields=DATA_METADATA_FIELDS)
         index = build_metadata_key_index(doc)
         old_key = index.get((module, old_va))
+        new_key = index.get((module, new_va))
+        # Converge a replayed move: the row already sits at new_va and its
+        # source slot is empty, so the first run landed.  A distinct row
+        # still occupying new_va is the refusal below, not a replay.
+        if (
+            (old_key is None or old_key not in doc)
+            and new_key is not None
+            and new_key in doc
+            and isinstance(doc[new_key], dict)
+        ):
+            landed = doc[new_key]
+            return {
+                "module": module,
+                "from": f"0x{old_va:x}",
+                "to": f"0x{new_va:x}",
+                "name": landed.get("name"),
+                "status_was": landed.get("status"),
+            }
         if old_key is None or old_key not in doc:
             raise ValueError(f"no data row at {module}.0x{old_va:x}")
-        new_key = index.get((module, new_va))
         if new_key is not None and new_key in doc:
             raise ValueError(f"{new_key} already holds a data row")
         entry = doc[old_key]
