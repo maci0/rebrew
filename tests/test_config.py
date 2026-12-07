@@ -3104,6 +3104,30 @@ reversed_dir = "src/other"
         assert load_config(tmp_path).metadata_dir == store_root
         assert load_config(tmp_path, target="other").metadata_dir == store_root
 
+    def test_pgsql_source_root_check_keeps_a_backslash_in_the_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.metadata.pgsql import PgsqlStore
+
+        root = tmp_path / "c\\d"
+        (root / "src" / "game").mkdir(parents=True)
+        _make_project(
+            root,
+            """[project]
+default_target = "game"
+[targets.game]
+binary = "game.exe"
+reversed_dir = "src/game"
+[metadata]
+backend = "pgsql"
+[metadata.pgsql]
+dsn = "service=rebrew"
+project = "game"
+""",
+        )
+        monkeypatch.setattr(PgsqlStore, "exists", lambda store: store.path.parent == root / "src")
+        assert load_config(root).metadata_dir == root / "src"
+
     @pytest.mark.parametrize("shared", ["shared", "src/shared"])
     def test_pgsql_checks_source_roots_when_metadata_root_is_resolved(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared: str

@@ -412,6 +412,28 @@ class TestInit:
         assert cfg.target_binary == tmp_path / 'a"b' / "original" / 'x"y.exe'
         assert cfg.reversed_dir == tmp_path / 'a"b' / "src" / 't"q'
 
+    def test_project_root_with_a_backslash_loads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """On POSIX a backslash is an ordinary name character in the root."""
+        from rebrew.config import load_config
+
+        project = tmp_path / "c\\d"
+        project.mkdir()
+        monkeypatch.chdir(project)
+        main(
+            target_name="main",
+            binary_name="game.exe",
+            compiler_profile="msvc-6.0",
+            install_wibo=False,
+            json_output=False,
+            write_completion_scripts=False,
+        )
+        cfg = load_config(project)
+        assert cfg.root == project
+        assert cfg.reversed_dir == project / "src" / "main"
+        assert cfg.shared_dir == project / "src" / "shared"
+
     def test_target_without_a_module_writes_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

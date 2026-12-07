@@ -414,7 +414,7 @@ class ProjectConfig:
                 self.root,
                 normalized_targets(raw["targets"]),
                 self.target_name,
-                self.shared_dir,
+                raw.get("project", {}).get("shared_dir", "src/shared"),
                 metadata_root=outermost,
             )
         return outermost
@@ -1275,7 +1275,7 @@ def load_config(
         **load_lint_settings(project_raw),
     )
 
-    validate_source_directories(root, targets_dict, target, shared_dir)
+    validate_source_directories(root, targets_dict, target, shared_dir_raw)
 
     # Auto-detect CRT sources if not explicitly configured
     if not cfg.crt_sources:
