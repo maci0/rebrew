@@ -1050,7 +1050,7 @@ def _option(name: str, annotation: type, declaration: Any) -> TyperOption:
     return option
 
 
-@functools.cache
+@functools.lru_cache(maxsize=16)
 def _global_option(name: str) -> TyperOption:
     """One shared build of an injected ``--version``/``--verbose``/``--quiet``/``--no-color`` option.
 

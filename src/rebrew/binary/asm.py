@@ -1701,6 +1701,14 @@ def _nasm_present() -> bool:
     return True
 
 
+#: Seconds a positive nasm/renderer probe is trusted: the reported renderer
+#: keys a backend's cached listings, so a nasm installed (or removed) after
+#: the first probe must repoint within one window instead of never.
+_NASM_PROBE_TTL_S = 30.0
+_nasm_present_at: float | None = None
+_listing_renderer_at: float | None = None
+
+
 def _nasm_on_path() -> bool:
     """Whether nasm resolves on ``PATH``.
 
@@ -1708,11 +1716,18 @@ def _nasm_on_path() -> bool:
     installing nasm mid-process is picked up instead of freezing ``db``-bytes
     listings for the process lifetime.
     """
-    if _nasm_present.cache_info().currsize:
-        return True
+    global _nasm_present_at
+    import time
+
+    if _nasm_present.cache_info().currsize and _nasm_present_at is not None:
+        if time.monotonic() - _nasm_present_at < _NASM_PROBE_TTL_S:
+            return True
+        _nasm_present.cache_clear()
+        _nasm_present_at = None
     if shutil.which("nasm") is None:
         return False
     _nasm_present()
+    _nasm_present_at = time.monotonic()
     return True
 
 
@@ -1747,11 +1762,19 @@ def listing_renderer() -> str:
     A ``nasm-none`` answer is not memoized; the next call retries the probe,
     so installing nasm (or it answering again) is picked up mid-process.
     """
-    if _listing_renderer_cached.cache_info().currsize:
-        return _listing_renderer_cached()
+    global _listing_renderer_at
+    import time
+
+    if _listing_renderer_cached.cache_info().currsize and _listing_renderer_at is not None:
+        if time.monotonic() - _listing_renderer_at < _NASM_PROBE_TTL_S:
+            return _listing_renderer_cached()
+        _listing_renderer_cached.cache_clear()
+        _listing_renderer_at = None
     result = _listing_renderer_cached()
     if result.endswith("+nasm-none"):
         _listing_renderer_cached.cache_clear()
+    else:
+        _listing_renderer_at = time.monotonic()
     return result
 
 

@@ -1525,7 +1525,7 @@ class TestSwapToolchainImage:
                 raise ToolchainError("rollback tag operation failed")
 
         def replace_image() -> None:
-            tc._image_presence[key] = True
+            tc._image_presence[key] = 0.0
             tc._toolchain_digest_cache[key] = "sha256:OLD"
             if op_fails:
                 raise ToolchainError("original image update failed", retryable=True)
@@ -1549,7 +1549,7 @@ class TestSwapToolchainImage:
         from rebrew.compiler.toolchain import swap_toolchain_image
 
         state, _calls = self._fake_docker(monkeypatch, "sha256:OLD")
-        toolchain_mod._image_presence[(toolchain_mod.container_runtime(), self.TAG)] = True
+        toolchain_mod._image_presence[(toolchain_mod.container_runtime(), self.TAG)] = 0.0
         toolchain_mod._toolchain_digest_cache[(toolchain_mod.container_runtime(), self.TAG)] = (
             "deadbeef0000"
         )
@@ -2884,6 +2884,28 @@ class TestDockerAvailableCache:
         assert calls["n"] == 2
         # Positive hit is memoized — no third inspect.
         assert tc.docker_available() is True
+        assert calls["n"] == 2
+
+    def test_positive_answer_expires_after_ttl(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A daemon stopped after a positive probe must not stay available forever."""
+        import time
+
+        import rebrew.compiler.toolchain as tc
+
+        monkeypatch.setattr(tc, "_runtime_availability", {})
+        calls = {"n": 0}
+
+        def _run(cmd, **kwargs):  # type: ignore[no-untyped-def]
+            calls["n"] += 1
+            return _FakeProc(0 if calls["n"] == 1 else 1)
+
+        monkeypatch.setattr(tc, "run_process_group", _run)
+        assert tc.docker_available() is True
+        assert tc.docker_available() is True
+        assert calls["n"] == 1
+        runtime = tc.container_runtime()
+        tc._runtime_availability[runtime] = time.monotonic() - tc._RUNTIME_PROBE_TTL_S - 1
+        assert tc.docker_available() is False
         assert calls["n"] == 2
 
     def test_positive_answer_is_keyed_by_runtime(self, monkeypatch: pytest.MonkeyPatch) -> None:

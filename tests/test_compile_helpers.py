@@ -486,12 +486,12 @@ class TestInvalidateToolchainDigest:
         toolchain_mod._image_presence.clear()
         toolchain_mod._runtime_availability.clear()
         toolchain_mod._runtime_on_path_cache.clear()
-        toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] = True
-        toolchain_mod._image_presence[(container_runtime(), "rebrew/gcc:14.2.0-linux-x64")] = True
-        toolchain_mod._runtime_availability[container_runtime()] = None
+        toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] = 0.0
+        toolchain_mod._image_presence[(container_runtime(), "rebrew/gcc:14.2.0-linux-x64")] = 0.0
+        toolchain_mod._runtime_availability[container_runtime()] = 0.0
         toolchain_mod.invalidate_toolchain_digest("rebrew/msvc:6.0-win32")
         assert (container_runtime(), "rebrew/msvc:6.0-win32") not in toolchain_mod._image_presence
-        assert toolchain_mod._image_presence[(container_runtime(), "rebrew/gcc:14.2.0-linux-x64")]
+        assert (container_runtime(), "rebrew/gcc:14.2.0-linux-x64") in toolchain_mod._image_presence
         toolchain_mod.invalidate_toolchain_digest()
         assert toolchain_mod._image_presence == {}
         assert toolchain_mod._runtime_availability == {}
@@ -821,7 +821,7 @@ class TestInvalidateToolchainDigest:
         assert image_present("rebrew/msvc:6.0-win32") is False
         assert (container_runtime(), "rebrew/msvc:6.0-win32") not in toolchain_mod._image_presence
         assert image_present("rebrew/msvc:6.0-win32") is True
-        assert toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] is True
+        assert toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] is not None
         assert calls["n"] == 2
 
     def test_image_present_inspect_timeout_is_retryable(self, monkeypatch) -> None:

@@ -82,9 +82,14 @@ _DOCKER_MEMO_LOCK = threading.Lock()
 #: one boolean for "docker" must not answer a later "podman" (or custom path)
 #: probe.  Values are insertion-ordered so the bound evicts the oldest runtime.
 _RUNTIME_CACHE_MAX = 64
-_runtime_availability: dict[str, None] = {}
+#: Seconds a positive runtime/presence probe is trusted before re-inspect:
+#: an image deleted or a daemon stopped outside rebrew must become visible
+#: within one window, not never (the digest cache already refreshes at every
+#: admission boundary).  Matches the other 30s service windows in this repo.
+_RUNTIME_PROBE_TTL_S = 30.0
+_runtime_availability: dict[str, float] = {}
 #: Positive-only memo for the ``PATH`` lookup of each container runtime.
-_runtime_on_path_cache: dict[tuple[str, str], None] = {}
+_runtime_on_path_cache: dict[tuple[str, str], float] = {}
 
 #: How a :class:`ToolchainError` arose — callers branch on this instead of
 #: matching message substrings.
@@ -731,12 +736,27 @@ def toolchain_link_candidates(profile: str) -> list[str]:
     return ["/".join(cl.split("/")[1:3]) for cl, _, _ in _MSVC_LAYOUTS.get(profile, ())]
 
 
-def _remember_runtime(cache: dict[Any, None], key: Any) -> None:
+def _remember_runtime(cache: dict[Any, float], key: Any) -> None:
     """Retain one positive runtime probe, evicting the oldest past the cap."""
+    import time
+
     cache.pop(key, None)
-    cache[key] = None
+    cache[key] = time.monotonic()
     while len(cache) > _RUNTIME_CACHE_MAX:
         cache.pop(next(iter(cache)))
+
+
+def _runtime_probe_fresh(cache: dict[Any, float], key: Any) -> bool:
+    """True when a positive probe for *key* is inside :data:`_RUNTIME_PROBE_TTL_S`."""
+    import time
+
+    checked = cache.get(key)
+    if checked is None:
+        return False
+    if time.monotonic() - checked < _RUNTIME_PROBE_TTL_S:
+        return True
+    cache.pop(key, None)
+    return False
 
 
 def docker_available(runtime: str | None = None) -> bool:
@@ -749,7 +769,7 @@ def docker_available(runtime: str | None = None) -> bool:
     """
     selected_runtime = container_runtime(runtime)
     with _DOCKER_MEMO_LOCK:
-        if selected_runtime in _runtime_availability:
+        if _runtime_probe_fresh(_runtime_availability, selected_runtime):
             return True
     try:
         r = run_process_group(
@@ -769,11 +789,13 @@ def docker_available(runtime: str | None = None) -> bool:
     return ok
 
 
-#: Positive-only presence memo ((runtime, tag) → True).  Misses and inspect failures are
-#: never stored: caching ``False`` after a transient daemon blip / external
-#: ``docker pull`` would keep reporting absent until process exit.
+#: Positive-only presence memo ((runtime, tag) → checked-at).  Misses and
+#: inspect failures are never stored: caching ``False`` after a transient
+#: daemon blip / external ``docker pull`` would keep reporting absent until
+#: process exit.  A positive expires after :data:`_RUNTIME_PROBE_TTL_S` so an
+#: image removed outside rebrew is not served as present for the process life.
 #: Mutated under :data:`_DOCKER_MEMO_LOCK` (verify/GA workers share it).
-_image_presence: dict[tuple[str, str], bool] = {}
+_image_presence: dict[tuple[str, str], float] = {}
 _IMAGE_PRESENCE_MAX = 64
 
 #: Cached full docker image ids (``sha256:`` plus 64 hex) for compile-cache
@@ -857,7 +879,7 @@ def runtime_on_path() -> bool:
     name = container_runtime()
     key = (name, os.environ.get("PATH", ""))
     with _DOCKER_MEMO_LOCK:
-        if key in _runtime_on_path_cache:
+        if _runtime_probe_fresh(_runtime_on_path_cache, key):
             return True
     ok = shutil.which(name) is not None
     if ok:
@@ -1093,7 +1115,7 @@ def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = Non
     key = (selected_runtime, tag)
     if use_cache:
         with _DOCKER_MEMO_LOCK:
-            if _image_presence.get(key):
+            if _runtime_probe_fresh(_image_presence, key):
                 return True
     if not docker_available(selected_runtime):
         return False
@@ -1124,10 +1146,12 @@ def image_present(tag: str, use_cache: bool = True, *, runtime: str | None = Non
     present = r.returncode == 0
     with _DOCKER_MEMO_LOCK:
         if present:
+            import time
+
             if len(_image_presence) >= _IMAGE_PRESENCE_MAX and key not in _image_presence:
                 oldest = next(iter(_image_presence))
                 _image_presence.pop(oldest, None)
-            _image_presence[key] = True
+            _image_presence[key] = time.monotonic()
         else:
             # Drop a stale positive if the image vanished under us.
             _image_presence.pop(key, None)

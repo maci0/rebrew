@@ -1240,6 +1240,8 @@ def function_extent_from_bytes(
         if md is None:
             md = capstone.Cs(cs_arch, cs_mode)
             cache[key] = md
+            while len(cache) > 16:
+                cache.pop(next(iter(cache)))
         return md
 
     # The disassembler arch/mode
