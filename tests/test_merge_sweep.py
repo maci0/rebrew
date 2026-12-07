@@ -175,7 +175,7 @@ class TestSearchPartitions:
             ((A,), (B,)): 10,
             ((A, B),): 14,
         }
-        final, best, moves, compiles = search_partitions(
+        final, best, moves, compiles, _ = search_partitions(
             initial, _score_of(values), {A: {B}}, {}, {}
         )
         assert final == [[A, B]]
@@ -187,7 +187,7 @@ class TestSearchPartitions:
     def test_merge_rejected_without_improvement(self) -> None:
         initial = [[A], [B]]
         values = {((A,), (B,)): 10, ((A, B),): 9}
-        final, best, moves, _ = search_partitions(initial, _score_of(values), {A: {B}}, {}, {})
+        final, best, moves, _, _ = search_partitions(initial, _score_of(values), {A: {B}}, {}, {})
         assert final == [[A], [B]]
         assert best == 10
         assert moves == []
@@ -195,7 +195,7 @@ class TestSearchPartitions:
     def test_split_accepted_on_tie(self) -> None:
         initial = [[A, B]]
         values = {((A, B),): 10, ((A,), (B,)): 10}
-        final, best, moves, _ = search_partitions(
+        final, best, moves, _, _ = search_partitions(
             initial, _score_of(values), {}, {}, {(A, B): "large_nonpadding"}
         )
         assert final == [[A], [B]]
@@ -209,7 +209,7 @@ class TestSearchPartitions:
             ((A, B, C),): 12,
             ((A, B), (C,)): 15,
         }
-        final, best, moves, _ = search_partitions(
+        final, best, moves, _, _ = search_partitions(
             initial,
             _score_of(values),
             {A: {B}},
@@ -229,7 +229,7 @@ class TestSearchPartitions:
             calls += 1
             return (10 if len(partition) == 2 else 9), 1
 
-        _, _, _, _ = search_partitions(initial, score, {A: {B}}, {}, {})
+        _, _, _, _, _ = search_partitions(initial, score, {A: {B}}, {}, {})
         # initial + merged candidate; a revisit would add more calls
         assert calls == 2
 
@@ -240,7 +240,7 @@ class TestSearchPartitions:
         def pricey(partition: list[list[int]]) -> tuple[int, int]:
             return 10, 3  # one partition costs 3 compiler runs
 
-        _, _, _, compiles = search_partitions(initial, pricey, {A: {B}}, {}, {}, max_compiles=4)
+        _, _, _, compiles, _ = search_partitions(initial, pricey, {A: {B}}, {}, {}, max_compiles=4)
         # initial (3) fits; the merged candidate (+3 = 6) exceeds 4
         assert compiles == 6
 
@@ -251,7 +251,7 @@ class TestSearchPartitions:
             ((A, B), (C,)): 11,
             ((A,), (B, C)): 12,
         }
-        _, _, moves, compiles = search_partitions(
+        _, _, moves, compiles, _ = search_partitions(
             initial, _score_of(values), {A: {B}, B: {C}}, {}, {}, max_compiles=2
         )
         # initial + first candidate fit the cap; scoring the second
@@ -263,13 +263,25 @@ class TestSearchPartitions:
         """A cap the initial scoring already exceeds still returns its score."""
         initial = [[A], [B]]
         values = {((A,), (B,)): 10, ((A, B),): 11}
-        partition, score, moves, compiles = search_partitions(
+        partition, score, moves, compiles, _ = search_partitions(
             initial, _score_of(values, cost=3), {A: {B}}, {}, {}, max_compiles=2
         )
         assert partition == [[A], [B]]
         assert score == 10
         assert moves == []
         assert compiles == 6  # initial (3) plus the aborting merge candidate (3)
+
+    @pytest.mark.parametrize(("call_map", "exhausted"), [({}, False), ({A: {B}}, True)])
+    def test_exhausted_only_when_a_candidate_breaks_the_cap(
+        self, call_map: dict[int, set[int]], exhausted: bool
+    ) -> None:
+        """An initial score over the cap with no candidate left to score converged: the
+        budget did not cut the search (D-engines12-004)."""
+        values = {((A,), (B,)): 10, ((A, B),): 11}
+        *_, was_exhausted = search_partitions(
+            [[A], [B]], _score_of(values, cost=3), call_map, {}, {}, max_compiles=2
+        )
+        assert was_exhausted is exhausted
 
     def test_on_accept_receives_every_move(self) -> None:
         initial = [[A], [B]]

@@ -186,7 +186,7 @@ def search_partitions(
     max_passes: int = DEFAULT_MAX_PASSES,
     max_compiles: int | None = None,
     on_accept: Callable[[dict[str, Any]], None] | None = None,
-) -> tuple[list[list[int]], int, list[dict[str, Any]], int]:
+) -> tuple[list[list[int]], int, list[dict[str, Any]], int, bool]:
     """Hill-climb *initial* toward the highest-scoring TU partition.
 
     Phase A merges adjacent cluster pairs sharing a call edge or string;
@@ -195,8 +195,10 @@ def search_partitions(
     compiler_invocations)``; the invocation count is charged against
     *max_compiles*, so the cap counts real compiler runs, not partitions.
     Scores memoize per partition key so a revisited shape never recompiles.
-    Returns ``(partition, score, moves, compile_count)`` where each move
-    records its phase, kind, affected VAs, reason, and scores.
+    Returns ``(partition, score, moves, compile_count, exhausted)`` where each move
+    records its phase, kind, affected VAs, reason, and scores, and *exhausted* is
+    whether the cap stopped the search (scoring a candidate broke it); an initial
+    score over the cap with nothing left to score is not exhausted.
     """
     memo: dict[tuple[tuple[int, ...], ...], int] = {}
     compiles = 0
@@ -285,8 +287,8 @@ def search_partitions(
             if not changed:
                 break
     except _BudgetExhausted:
-        pass
-    return current, best, moves, compiles
+        return current, best, moves, compiles, True
+    return current, best, moves, compiles, False
 
 
 def _member_symbol(ann: Any) -> str:
@@ -808,7 +810,7 @@ def main(
             f"{move['before']} -> {move['after']} bytes"
         )
 
-    final, best, moves, compiles = search_partitions(
+    final, best, moves, compiles, budget_exhausted = search_partitions(
         initial,
         scorer,
         call_map,
@@ -835,8 +837,6 @@ def main(
     if audit is not None:
         atomic_write_text(Path(audit), json.dumps(audit_log, indent=2) + "\n")
 
-    # The search counts the compile that broke the cap before it stops.
-    budget_exhausted = compiles > cap
     payload = {
         "clusters": len(final),
         "initial_clusters": len(initial),
