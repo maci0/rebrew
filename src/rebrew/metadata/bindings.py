@@ -1079,6 +1079,9 @@ class _DefinitionPrototypes:
             text = ""
         self._lines = split_source_lines(text)
         self._found = function_signatures(text) if text else {}
+        # Joined once, lazily: ``_line_signature`` used to re-join the whole
+        # file per missing name (O(names x bytes)).
+        self._joined: str | None = None
 
     def get(self, name: str) -> str:
         """The signature of *name*'s definition, or ``""``."""
@@ -1092,7 +1095,9 @@ class _DefinitionPrototypes:
         lines = self._lines
         # A line matches only through "name(" or "name (" (one space before
         # the parenthesis is dropped), so without either the scan finds none.
-        text = "\n".join(lines)
+        if self._joined is None:
+            self._joined = "\n".join(lines)
+        text = self._joined
         if f"{name}(" not in text and f"{name} (" not in text:
             return ""
         for index, line in enumerate(lines):

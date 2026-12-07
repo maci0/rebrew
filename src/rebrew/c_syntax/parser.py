@@ -1471,6 +1471,10 @@ def find_function_name_in_node(declarator: Any, source_bytes: bytes) -> str | No
 
 def find_declarator_name(declarator: Any, source_bytes: bytes) -> str | None:
     """Walk a declarator to find the variable/function name identifier."""
+    # Fast path: the common extern is a bare identifier; the generator
+    # walk below would allocate a frame per node for no search.
+    if declarator.type == "identifier":
+        return node_text(declarator, source_bytes)
 
     def step(declarator: Any) -> Generator[Any, str | None, str | None]:
         if declarator.type == "identifier":
@@ -1643,7 +1647,15 @@ def _grouped_calling_convention(node: Any, source_bytes: bytes) -> str:
     it. ``const`` after the star is not this prefix. An empty string when
     the declarator has no calling convention.
     """
-    matched = _GROUPED_CALLING_CONVENTION_RE.search(node_text(node, source_bytes))
+    # Only a parenthesized declarator can spell ``( <cc> *``; a plain
+    # identifier/pointer/array cannot, so skip the decode + regex there.
+    # Nested forms (``(*cb)`` inside an array declarator) keep the search.
+    if node.type == "identifier":
+        return ""
+    text = node_text(node, source_bytes)
+    if node.type != "parenthesized_declarator" and "(" not in text:
+        return ""
+    matched = _GROUPED_CALLING_CONVENTION_RE.search(text)
     if matched is None:
         return ""
     convention = matched.group(1).strip()
@@ -2416,7 +2428,11 @@ def find_extern_variables(
                         )
                         if inner:
                             decl = _unwrap_grouping(inner)
-                    stars = _pointee_array_stars(decl)
+                    # ``(*name)[N]`` needs an outer array declarator; a bare
+                    # identifier/pointer/init-declarator cannot match, so only
+                    # walk the chain when the shape allows it (same for the
+                    # ``(*name[N])[M]`` grouped check below).
+                    stars = _pointee_array_stars(decl) if decl.type == "array_declarator" else None
                     if stars:
                         name = _variable_name(decl, src_bytes)
                         if name is None:
@@ -2436,7 +2452,9 @@ def find_extern_variables(
                     # ``(*name[N])[M]`` is N pointers to M elements. The
                     # outer brackets are the pointee, so reading them as
                     # the object's array dropped the pointers.
-                    grouped = _pointer_array_to_array(decl)
+                    grouped = (
+                        _pointer_array_to_array(decl) if decl.type == "array_declarator" else None
+                    )
                     if grouped:
                         depth, object_array = grouped
                         name = _variable_name(decl, src_bytes)
