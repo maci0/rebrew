@@ -37,7 +37,6 @@ lazy from pathlib import Path
 import typer
 from rich.theme import Theme
 from typer.core import TyperGroup, TyperOption
-lazy from rich.console import Console
 lazy from typer import rich_utils
 lazy from typer._click import globals as typer_click_globals
 lazy from typer._click.core import Command as TyperBaseCommand
@@ -62,6 +61,7 @@ from rebrew.theme import RICH_STYLES
 from rebrew.utils import (
     STDOUT_CONSOLES,
     console,
+    make_stdout_console,
     parse_int_literal,
     redact_log_personal_data,
     untrusted_ident,
@@ -1072,7 +1072,7 @@ def _print_version(ctx: TyperContext, _param: TyperParameter, value: bool) -> No
     if json_mode_active():
         json_print({"name": "rebrew", "version": __version__, "build_mode": build_mode})
     else:
-        Console().print(f"rebrew {__version__} \\[{build_mode}]")
+        make_stdout_console().print(f"rebrew {__version__} \\[{build_mode}]")
     ctx.exit(EXIT_OK)
 
 
