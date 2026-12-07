@@ -2130,6 +2130,15 @@ class TestCiPins:
         assert {"ensure-resembl", "warn-nasm"} <= _makefile_prereqs("setup")
         assert "Before a PR: make all && make check && make build" in text
 
+    def test_makefile_add_dep_caps_new_floors(self) -> None:
+        """`uv add` default writes an uncapped floor (`name>=X`), which
+        `test_package_metadata` then rejects; `--bounds major` writes the
+        ceiling alongside the floor so the helper cannot create the
+        invalid state the gate exists to refuse."""
+        text = MAKEFILE.read_text(encoding="utf-8")
+        recipe = text.split("\nadd-dep: warn-uv-version\n", 1)[1].split("\n\n", 1)[0]
+        assert "uv add --bounds major $(ADD_DEP_SPEC)" in recipe
+
     def test_makefile_ensure_rust_rejects_broken_rustc(self) -> None:
         """A present-but-broken rustc must fail ensure-rust, not warn empty.
 

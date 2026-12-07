@@ -6,6 +6,7 @@
 
 ### Performance
 
+- **Fixed:** `make add-dep` now passes `--bounds major` to `uv add`, so a new floor is written with its major ceiling; the previous uncapped floor was rejected by the package-metadata gate on the next test run.
 - The dashboard shell and report stylesheets now squeeze dead CSS whitespace at build time (`theme.squeeze_css`: space around `;,{}>` and after colons, quoted strings and descendant combinators kept). Entry flight drops from 12033 to 12006 bytes zstd (12575 to 12519 gzip); each report page head drops 66 gzip bytes. No rule changes.
 - Status marks now use the short `s-` CSS class prefix on the dashboard shell and every report page, not `status-`. The cold entry flight drops from 12003 to 11994 bytes zstd (12540 to 12534 gzip), and the report stylesheet from 1712 to 1709 zstd, inside the same 13600 B wire budget.
 - **Fixed:** CI now installs the pinned Rust toolchain (`tools/ci_install_rust.sh`, `RUST_VERSION` 1.99.1) before `uv sync` builds the python-flirt sdist, instead of taking whatever rustup the runner image carried; `make rust` installs the same pin locally, and `tests/test_ci_pins.py` holds the Makefile, helper, and `rust-toolchain.toml` in step.

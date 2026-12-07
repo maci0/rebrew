@@ -63,9 +63,10 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 
 ## Adding a dependency
 
-Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs `uv add`
-to update `pyproject.toml` and `uv.lock` together. `make setup` and lockfile
-gates reject drift with `--locked`. Use
+Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs
+`uv add --bounds major` to update `pyproject.toml` and `uv.lock` together
+(the major cap keeps the written floor inside the ceiling the metadata
+gate requires). `make setup` and lockfile gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.
 

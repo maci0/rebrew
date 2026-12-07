@@ -177,7 +177,7 @@ help:
 	@printf '%s\n' \
 		'  make doctor             # check setup, test and lint prerequisites' \
 		'  make setup              # uv sync (locked + extras + similarity) + pre-commit/pre-push hooks' \
-		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add <spec> (pyproject.toml + uv.lock), then the license-table step' \
+		'  make add-dep ADD_DEP_SPEC=<spec>  # uv add --bounds major <spec> (pyproject.toml + uv.lock), then the license-table step' \
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
@@ -590,10 +590,10 @@ add-dep: warn-uv-version
 	  echo "usage: make add-dep ADD_DEP_SPEC='<package-spec>'"; \
 	  echo "  e.g. make add-dep ADD_DEP_SPEC='rapidfuzz'"; \
 	  echo "       make add-dep ADD_DEP_SPEC='--dev pytest-timeout'"; \
-	  echo "Wraps 'uv add', which writes pyproject.toml and uv.lock together."; \
+	  echo "Wraps 'uv add --bounds major', which writes pyproject.toml and uv.lock together."; \
 	  exit 2; \
 	fi
-	uv add $(ADD_DEP_SPEC)
+	uv add --bounds major $(ADD_DEP_SPEC)
 	@echo ""
 	@echo "next: record the new distribution's declared license in tools/licenses.py"
 	@echo "      (name==version -> the License-Expression / License / Classifier"
