@@ -481,7 +481,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   child's deadline; a negative value for either is refused as a
   malformed knob, not read as an already-expired budget, by
   `check_env_unix_time` in `src/rebrew/config/env.py`, commit
-  ce10f3bb4), and `REBREW_JOB_COMPILE_SOCKET`), and
+  ce10f3bb4; a remaining budget over one year or a deadline more than
+  one year ahead is likewise refused there and in `call_deadline`
+  (`src/rebrew/compiler/compile.py`), commit a0397440d), and
+  `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
   plain `http` (above); `configure()` warns on a non-loopback `http://`
@@ -745,3 +748,37 @@ These are checked behaviors, not guarantees beyond their stated scope.
   BUILD_PATH_PREFIX_MAP=$(CURDIR)=.` and unset ambient
   `PYTHONPATH`/`GIT_*` (commit bda662835), so help/clispec/SBOM bytes do
   not depend on the caller's locale or checkout path.
+- **Ops knob ceilings at cfg, CLI and object construction.**
+  `REBREW_OPS_CONCURRENCY` / `REBREW_OPS_MAX_JOBS` /
+  `REBREW_WORKER_MAX_JOBS` refuse above 1024 (`MAX_OPS_CONCURRENCY` in
+  `src/rebrew/config/constants.py`), and `REBREW_OPS_MAX_DOWNLOAD`
+  refuses above 16 GiB (`MAX_OPS_DOWNLOAD_BYTES`): enforced by
+  `check_env_ops_positive_int` in `src/rebrew/config/env.py` (reported by
+  `rebrew cfg effective`), by Typer `max=` on
+  `--concurrency`/`--max-jobs`/`--max-download` in
+  `src/rebrew/ops/__init__.py`, by `worker_jobs_limit` in
+  `src/rebrew/config/project.py`, and by the worker config
+  post-init check in `src/rebrew/ops/core.py` (non-int/bool/out-of-range
+  refused as `OpsError`) — a mistyped huge value cannot become a
+  semaphore count, thread-pool size or disk-fill budget past the cap
+  (commit a0397440d).
+- **GA score saturation.** `Score.total` (`src/rebrew/matcher/core.py`)
+  saturates a huge-int overflow to plus/minus `sys.float_info.max`,
+  `GACheckpoint.from_dict` saturates a hand-edited NaN/inf/huge
+  `best_score` (a NaN best reads as unbeatable, so `best.c` never
+  updates), and `_compute_fitness` (`src/rebrew/matching/ga.py`) saturates
+  a corrupt cached fitness and the `total + excess` sum — memo/checkpoint
+  fitness stays finite, so strict JSON (`json_print` `allow_nan=False`)
+  stays emit-able (commit c1aed8e08).
+- **`python-flirt` wheel partition.** The FLIRT binding has no PyPI
+  release; its one direct-URL logical pin in `pyproject.toml` is spelled
+  once per artifact with a `#sha256=` fragment matching `uv.lock` —
+  prebuilt cp315 wheels (linux x86_64/aarch64, macOS arm64, win_amd64)
+  plus the sdist as the fallback — with mutually exclusive, exhaustive
+  environment markers, so exactly one artifact is active per environment
+  and a qualified host never falls back to building the Rust sdist
+  (commit 5f423b3ac; gate
+  `test_flirt_direct_urls_cover_each_environment_exactly_once` in
+  `tests/test_packaging.py`). A zero-hit partition would drop the binding
+  with only a warning from `src/rebrew/library/flirt.py`, which is why the
+  partition is asserted, not assumed.
