@@ -49,7 +49,7 @@ _TRACK = TOKENS["pressed"]
 _TEXT = TOKENS["ink"]
 _MUTED = TOKENS["faint"]
 _MARK = TOKENS["mark"]
-_RADIUS = "2"
+_RADIUS = TOKENS["radius"][:-2]
 # The font stack's own quotes stay out of the attribute: one family name,
 # generic name only, so the SVG stays well-formed in any renderer.
 _FONT = "monospace"
