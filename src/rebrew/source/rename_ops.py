@@ -82,6 +82,8 @@ _LINKER_OPTION_RE = re.compile(
     r'(?<!\S)/(INCLUDE|ALTERNATENAME|EXPORT):("[^"\r\n]*"|[^\s"]+)', re.I
 )
 
+_DECORATED_SYMBOL_RE = re.compile(r"[$?A-Za-z_][$?A-Za-z0-9_@]*")
+
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(
     {
@@ -1559,9 +1561,7 @@ def _data_row_names(
 
 def is_decorated_symbol(name: str) -> bool:
     """An MSVC linker identifier rather than a C source identifier."""
-    return re.fullmatch(r"[$?A-Za-z_][$?A-Za-z0-9_@]*", name) is not None and not is_valid_new_name(
-        name
-    )
+    return _DECORATED_SYMBOL_RE.fullmatch(name) is not None and not is_valid_new_name(name)
 
 
 def plan_header_row_rename(

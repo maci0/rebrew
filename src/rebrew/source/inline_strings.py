@@ -904,10 +904,13 @@ def inline_raw_addresses(
     # Count both raw numbers and named placeholders in source and headers.
     uses: dict[int, int] = dict.fromkeys(wanted, 0)
     for path in sorted(source_paths):
-        raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
-            raise ValueError(f"source changed during review: {path}")
-        text = raw.decode(detect_source_encoding(raw), errors="replace")
+        if path in selected:
+            text = selected[path][0]
+        else:
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() != snapshots[str(path)]:
+                raise ValueError(f"source changed during review: {path}")
+            text = raw.decode(detect_source_encoding(raw), errors="replace")
         tree, parsed = parse_c_source(mask_msvc_syntax(text))
         pending = [(node, parsed) for node in iter_c_nodes(tree.root_node)]
         if spans := msvc_asm_spans(text):

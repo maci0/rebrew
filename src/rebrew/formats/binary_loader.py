@@ -887,11 +887,27 @@ _PE_LAYOUT_FIELDS = (
 )
 _PE_LAYOUT_CACHE_LIMIT = 1 << 20
 
+#: Digest of this module and ``binary_model``'s source, computed once per
+#: process: ``_load_regular`` folds it into every PE-layout cache key, and
+#: re-reading both files on every uncached parse was pure overhead.
+_extractor_digest: str | None = None
+
+
+def _extractor_identity() -> str:
+    global _extractor_digest
+    if _extractor_digest is None:
+        digest = hashlib.sha256()
+        digest.update(Path(__file__).read_bytes())
+        from rebrew.formats import binary_model
+
+        digest.update(Path(binary_model.__file__).read_bytes())
+        _extractor_digest = digest.hexdigest()
+    return _extractor_digest
+
 
 def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
     """Reuse LIEF's PE layout when the complete input and parser identity match."""
     from rebrew import __version__
-    from rebrew.formats import binary_model
 
     if fmt not in ("auto", "pe"):
         return _parse_regular(path, fmt)
@@ -908,14 +924,11 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
             entry = cache / (hashlib.sha256(os.fsencode(resolved)).hexdigest() + ".cache")
             # A development install keeps one release number across commits,
             # so the extractor's source retires layouts written by other code.
-            extractor = hashlib.sha256()
-            for module_file in (__file__, binary_model.__file__):
-                extractor.update(Path(module_file).read_bytes())
             key = [
                 hashlib.sha256(data).hexdigest(),
                 lief_version,
                 __version__,
-                extractor.hexdigest(),
+                _extractor_identity(),
                 fmt,
             ]
             cache_input = entry, key
