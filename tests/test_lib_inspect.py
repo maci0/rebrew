@@ -310,6 +310,9 @@ class TestStockExtraction:
         real_run = subprocess.run
 
         def container(argv: list[str], **kwargs: Any) -> Any:
+            if not any(a.endswith(":/out") for a in argv):
+                # Image-id inspect (stock currency proof): answer with an id.
+                return SimpleNamespace(returncode=0, stdout="sha256:" + "ab" * 32 + "\n", stderr="")
             out = next(a.split(":/out")[0] for a in argv if a.endswith(":/out"))
             script = argv[argv.index("-c") + 1].replace("/out/", f"{out}/")
             args = argv[argv.index("-c") + 2 :]
@@ -343,6 +346,8 @@ class TestStockExtraction:
         real_run = subprocess.run
 
         def container(argv: list[str], **kwargs: Any) -> Any:
+            if argv[1:3] == ["image", "inspect"]:
+                return SimpleNamespace(returncode=0, stdout="sha256:" + "ab" * 32 + "\n", stderr="")
             script = argv[argv.index("-c") + 1]
             args = [
                 str(lib_dir) if a.endswith("/VC98/Lib") else a for a in argv[argv.index("-c") + 2 :]

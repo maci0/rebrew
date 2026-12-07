@@ -578,10 +578,60 @@ def stock_lib_dir(profile: str, name: str) -> tuple[str, str]:
     return spec.image, str(Path(spec.tool_root).parent / "Lib")
 
 
+def _stock_dest_current(dest: Path, *, profile: str, name: str) -> bool | None:
+    """Whether *dest* is proven to be *name* from the profile's current image.
+
+    True when the digest sidecar records *dest*'s md5 under the current
+    image id (the same key :func:`assert_library_is_stock` uses); False when
+    the image id is readable but the sidecar has no such entry or the bytes
+    differ — the tag was rebuilt/retagged since extraction, or the copy was
+    hand-edited — so the cached archive predates the current image.  None
+    when identity cannot be read (no runtime, host-only profile, inspect
+    failure): the caller then falls back to structural validity alone,
+    preserving the offline reuse contract.
+    """
+    from rebrew.compiler.toolchain import ToolchainError, runtime_on_path
+
+    if not runtime_on_path():
+        return None
+    try:
+        image, lib_dir = stock_lib_dir(profile, name)
+    except ToolchainError:
+        return None
+    image_id = _stock_image_id(container_runtime(), image)
+    if not image_id:
+        return None
+    recorded = _stock_digests(dest.parent / STOCK_DIGEST_CACHE).get(f"{image_id}|{lib_dir}|{name}")
+    if recorded is None:
+        return False
+    try:
+        local = hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+    except OSError:
+        return False
+    return local == recorded
+
+
+def stock_lib_current(dest: Path, *, profile: str, name: str) -> bool:
+    """Whether the cached archive at *dest* may be served as current stock.
+
+    Structural validity (:func:`stock_lib_valid`) plus, when the profile
+    image's identity is readable, the digest proof of
+    :func:`_stock_dest_current`: an archive extracted from a previous image
+    under the same tag is stale stock, not current stock.  When identity is
+    unreadable the structural answer stands, matching the offline skip.
+    """
+    return (
+        stock_lib_valid(dest) and _stock_dest_current(dest, profile=profile, name=name) is not False
+    )
+
+
 def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     """Extract *name* from the profile's image into *dest* when it is absent.
 
-    An existing file is reused only when :func:`stock_lib_valid` accepts it.
+    An existing file is reused only when :func:`stock_lib_valid` accepts it
+    and it is not proven stale against the current image
+    (:func:`stock_lib_current`); a proven-stale copy is re-extracted and its
+    digest recorded so later runs can prove currency without a container.
     A fresh extraction is staged beside *dest* and renamed over it, so a
     killed copy never becomes the cached archive in the first place.
 
@@ -598,7 +648,7 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
         runtime_on_path,
     )
 
-    if stock_lib_valid(dest):
+    if stock_lib_current(dest, profile=profile, name=name):
         return True
     runtime = container_runtime()
     if not runtime_on_path():
@@ -657,6 +707,20 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     except OSError as exc:
         staging.unlink(missing_ok=True)
         raise ToolchainError(f"cannot publish {name} to {dest}: {exc}", kind="invocation") from exc
+    # Record the extracted bytes under the current image id, so the next run
+    # can prove this copy is the current image's stock (and a retag, which
+    # changes the id, reads as a sidecar miss and re-extracts).  Unreadable
+    # identity simply leaves the structural-only path in place.
+    image_id = _stock_image_id(runtime, image)
+    if image_id:
+        try:
+            digest = hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+        except OSError:
+            digest = ""
+        if digest:
+            _store_stock_digest(
+                dest.parent / STOCK_DIGEST_CACHE, f"{image_id}|{lib_dir}|{name}", digest
+            )
     return True
 
 

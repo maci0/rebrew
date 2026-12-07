@@ -487,6 +487,14 @@ class TestLibraryFingerprintWalk:
         )
 
         proj, lib, fn = _tree(tmp_path)
+        # Age the whole watched chain past the racy-stat window: fresh dirs
+        # are deliberately re-walked (a same-tick creation could hide), so
+        # the memo-hit assertions below need steady-state timestamps.
+        import time
+
+        aged = time.time_ns() - 10_000_000_000
+        for d in (proj, proj / "refs", lib, fn):
+            os.utime(d, ns=(aged, aged))
         clear_library_override_cache()
         calls = {"n": 0}
         real = metadata.nearest_library_metadata_path

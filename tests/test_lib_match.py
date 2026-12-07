@@ -804,6 +804,88 @@ class TestStockLib:
             lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB")
         assert not dest.exists()
 
+    def test_ensure_stock_lib_reextracts_after_image_retag(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A tag rebuilt under the same profile must not serve the old image's bytes.
+
+        The cache path is keyed by profile, so validity alone outlived the
+        extraction's image; the digest sidecar (keyed by image id) is what
+        proves currency, and a miss under the current id re-extracts and
+        records the new bytes so the next call reuses them container-free.
+        """
+        import hashlib
+
+        import rebrew.library.match as lm
+
+        self._runtime(monkeypatch)
+        dest = tmp_path / ".scratch" / "libcmt_stock.LIB"
+        dest.parent.mkdir()
+        dest.write_bytes(b"!<arch>\n")
+        image_id = "sha256:" + "ab" * 32
+        monkeypatch.setattr(lm, "_stock_image_id", lambda runtime, image: image_id)
+        runs: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+            runs.append(list(argv))
+            (dest.parent / argv[-1]).write_bytes(b"!<arch>\n")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(lm, "run_process_group", fake_run)
+        assert lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB") is True
+        assert len(runs) == 1
+        recorded = lm._stock_digests(dest.parent / lm.STOCK_DIGEST_CACHE)
+        key = f"{image_id}|/opt/msvc6.0-sp6/VC98/Lib|LIBCMT.LIB"
+        assert recorded[key] == hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+        # Proven current now: a second call reuses without a container run.
+        assert lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB") is True
+        assert len(runs) == 1
+
+    def test_ensure_stock_lib_reextracts_a_hand_edited_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Bytes that no longer match the recorded digest are not reused as stock."""
+        import rebrew.library.match as lm
+
+        self._runtime(monkeypatch)
+        dest = tmp_path / ".scratch" / "libcmt_stock.LIB"
+        dest.parent.mkdir()
+        dest.write_bytes(b"!<arch>\n")
+        monkeypatch.setattr(lm, "_stock_image_id", lambda runtime, image: "sha256:" + "ab" * 32)
+        lm._store_stock_digest(
+            dest.parent / lm.STOCK_DIGEST_CACHE,
+            f"{'sha256:' + 'ab' * 32}|/opt/msvc6.0-sp6/VC98/Lib|LIBCMT.LIB",
+            "0" * 32,
+        )
+        runs: list[list[str]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+            runs.append(list(argv))
+            (dest.parent / argv[-1]).write_bytes(b"!<arch>\n")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        monkeypatch.setattr(lm, "run_process_group", fake_run)
+        assert lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB") is True
+        assert len(runs) == 1
+
+    def test_ensure_stock_lib_reuses_without_readable_image_id(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Unreadable identity keeps the offline structural reuse contract."""
+        import rebrew.library.match as lm
+
+        self._runtime(monkeypatch)
+        dest = tmp_path / ".scratch" / "libcmt_stock.LIB"
+        dest.parent.mkdir()
+        dest.write_bytes(b"!<arch>\n")
+        monkeypatch.setattr(lm, "_stock_image_id", lambda runtime, image: None)
+
+        def fail_run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+            raise AssertionError("container must not run for a structurally valid copy")
+
+        monkeypatch.setattr(lm, "run_process_group", fail_run)
+        assert lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB") is True
+
     def test_ensure_stock_lib_timeout_kills_container(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

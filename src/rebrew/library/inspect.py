@@ -212,7 +212,7 @@ def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Pat
     extracted from the toolchain image.
     """
     from rebrew.compiler.toolchain import ToolchainError
-    from rebrew.library.match import ensure_stock_lib, stock_lib_valid
+    from rebrew.library.match import ensure_stock_lib, stock_lib_current
 
     given = Path(library)
     if given.is_file():
@@ -240,7 +240,7 @@ def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Pat
         return path
     for name in (spec, spec.upper()):
         cached = stock_lib_cache(cfg.root, name, cfg.compiler_profile)
-        if stock_lib_valid(cached):
+        if stock_lib_current(cached, profile=cfg.compiler_profile, name=name):
             return cached
     cached = stock_lib_cache(cfg.root, spec, cfg.compiler_profile)
     try:
