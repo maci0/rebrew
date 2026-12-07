@@ -687,7 +687,7 @@ test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-u
 # so unrelated files still run.
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-extras
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest $(T) $(FLAGS) -v --tb=short
+		uv run --frozen pytest $(T) $(FLAGS) -v -rs --tb=short
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
 # [tool.slipcover] fail_under, so the floor is passed on the command line.

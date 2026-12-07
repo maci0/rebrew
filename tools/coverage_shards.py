@@ -156,10 +156,11 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     zero.  Classnames resolve through :func:`_resolve_classname`; a case
     whose file cannot be found contributes nothing rather than a guessed
     path, so stale records for deleted files never invent a load.  Cases
-    dropped for an unresolvable classname or an unparseable ``time``
-    are counted and named once per record on stderr: a stale record
-    (deleted file, renamed module, corrupt time) must not silently
-    demote its files to the median load.
+    dropped for an unresolvable classname or a missing, empty or
+    unparseable ``time`` are counted and named once per record on
+    stderr: a stale record (deleted file, renamed module, corrupt
+    time) must not silently demote its files to the median load, and a
+    case carrying no time must not be credited as a measured zero load.
     """
     weights: dict[Path, float] = {}
     for record in sorted(out_dir.glob("junit-*.xml")):
@@ -174,9 +175,10 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             if path is None:
                 dropped += 1
                 continue
+            raw_time = case.get("time")
             try:
-                seconds = float(case.get("time") or 0)
-            except ValueError:
+                seconds = float(raw_time)  # type: ignore[arg-type]
+            except TypeError, ValueError:
                 dropped += 1
                 continue
             weights[path] = weights.get(path, 0.0) + seconds

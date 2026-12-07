@@ -251,6 +251,30 @@ def test_recorded_weights_name_dropped_cases(
     assert "dropped 2 testcase(s) in junit-0.xml" in err
 
 
+def test_recorded_weights_drop_missing_or_empty_time(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A case with no ``time`` attribute (or an empty one) is not a
+    # measured zero load: crediting it as 0.0 silently piles its file
+    # onto the least loaded shard next run.  It drops like an
+    # unparseable time and is named once per record.
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_beta.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        "<testsuites><testsuite>"
+        '<testcase classname="tests.test_alpha" name="test_a"/>'
+        '<testcase classname="tests.test_beta" name="test_b" time=""/>'
+        '<testcase classname="tests.test_alpha" name="test_c" time="2"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {tmp_path / "tests" / "test_alpha.py": 2.0}
+    err = capsys.readouterr().err
+    assert "dropped 2 testcase(s) in junit-0.xml" in err
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
