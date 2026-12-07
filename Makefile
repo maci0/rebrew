@@ -732,24 +732,33 @@ format: ensure-uv
 format-check: ensure-uv
 	uv run --frozen ruff format --check . --exclude docs
 
-# Verify the sole shipped C source is clang-formatted (see .clang-format).
+# Verify every shipped C source is clang-formatted (see .clang-format),
+# derived from `find src -name '*.c'` like c-unoptimized-check, so a new
+# shipped .c enters without a hand-kept list.
 # Warns and skips when clang-format is absent, matching the other native
 # gates; CI installs it so the check is blocking there.
 clang-format-check:
 	@set -eu; \
 	if command -v clang-format >/dev/null 2>&1; then \
-	  clang-format --dry-run --Werror src/rebrew/compiler/unshare_runner.c; \
+	  set -- $$(find src -name '*.c' -print); \
+	  [ "$$#" -gt 0 ]; \
+	  clang-format --dry-run --Werror "$$@"; \
 	else \
 	  echo "WARNING: clang-format not on PATH; skipping C format check (see warn-clang-format)."; \
 	fi
 
-# Static analysis for the sole shipped C source (see .clang-tidy).
+# Static analysis for every shipped C source (see .clang-tidy), from the
+# same `find src -name '*.c'` set.
 # Warns and skips when clang-tidy is absent, matching the other native
 # gates; CI installs it so the check is blocking there.
 clang-tidy-check:
 	@set -eu; \
 	if command -v clang-tidy >/dev/null 2>&1; then \
-	  clang-tidy src/rebrew/compiler/unshare_runner.c -- -std=c11; \
+	  set -- $$(find src -name '*.c' -print); \
+	  [ "$$#" -gt 0 ]; \
+	  for c_src in "$$@"; do \
+	    clang-tidy $$c_src -- -std=c11; \
+	  done; \
 	else \
 	  echo "WARNING: clang-tidy not on PATH; skipping C analysis check (see warn-clang-tidy)."; \
 	fi

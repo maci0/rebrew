@@ -2363,6 +2363,26 @@ unshare() {
         for name in shipped:
             assert name in result.stdout, name
 
+    def test_shipped_c_format_and_tidy_gates_derive_their_file_set(self) -> None:
+        """clang-format/tidy must cover every shipped .c, not one hand-kept name.
+
+        ``c-unoptimized-check`` derives its set from ``find src -name '*.c'``;
+        the format and tidy gates named ``unshare_runner.c`` by hand, so a
+        second shipped .c would pass both unformatted and unanalysed while
+        every gate stayed green. Pin the same derivation here, and that no
+        shipped file is hard-coded in either recipe.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        shipped = {p.name for p in (ROOT / "src").rglob("*.c")}
+        assert shipped, "no shipped C source under src/"
+        for target in ("clang-format-check", "clang-tidy-check"):
+            assert target in _makefile_prereqs("all"), target
+            assert target in _makefile_prereqs("check"), target
+            recipe = text.split(f"\n{target}:\n", 1)[1].split("\n\n", 1)[0]
+            assert "find src -name '*.c'" in recipe, target
+            for name in shipped:
+                assert name not in recipe, f"{name} hard-coded in {target}"
+
     def test_c_unoptimized_check_runs_in_the_lint_job(self) -> None:
         """The -O0 gate must run in CI, not only under local `make all`.
 
