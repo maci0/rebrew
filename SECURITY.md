@@ -42,7 +42,13 @@ for listeners, trusted inputs, and mitigations.
 Use trusted backup and restore paths. A TOML restore replaces the live project
 configuration and can change metadata and service settings for later runs.
 Restore checks file digests against the bundle's manifest and preserves the
-old store as `.before-restore`. The recovery guide lists which files the bundle
+old store as `.before-restore`; since commit bc5f2dc07 those displaced
+database copies ride every later bundle (`_BEFORE_RESTORE_GLOB` in
+`src/rebrew/metadata/sqlite.py`), so the only copy of restore-replaced rows
+is not the one file a backup used to exclude. `rebrew metadata backup` on a
+PostgreSQL-backed project refuses rather than exiting 0 over a TOML/SQLite
+tree-scan guess (commit b7d28ec8c), and a drill of such a bundle refuses
+instead of passing. The recovery guide lists which files the bundle
 covers and what to back up separately. For PostgreSQL, use the database's
 backup tools. See [backup and restore](docs/METADATA.md#backup-and-restore).
 
@@ -127,7 +133,10 @@ step to fetch. Every artifact-path uv call (`Makefile` `build` /
 buildinfo records `python-managed=true` (commit ab45c2fbd), so a system
 CPython reporting the same version string with a different zlib cannot
 silently change the attested bytes; a direct `uv build` outside `make`
-is outside that pin. The job runs only when the lint, test,
+is outside that pin. The build backend itself is pinned to the
+`.python-version` interpreter (`[build-system] requires-python`,
+commit 09b53b5a6), so a build never silently resolves a different
+interpreter than the package declares. The job runs only when the lint, test,
 platforms, pre-commit, and cli-contract jobs pass (`needs:` in
 `ci.yml`). A maintainer attaches the verified files to a GitHub
 release by hand. The attestation identifies what CI built. Distribution
@@ -396,12 +405,19 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   for their implementations. Ops `download_file` additionally follows
   the worker's IP-pinning policy below.
 
-  `REBREW_OTLP_ENDPOINT` is operator environment configuration. `telemetry.configure`
-  refuses plain `http` to a non-loopback host (commit 066b0f54c): the endpoint
-  must be `https`, or `http` to `localhost`/`127.0.0.1`/`::1`; a non-loopback
-  `http` endpoint raises `ValueError` at `configure()` (called by
-  `configure_from_env` in the CLI, ops serve, and dashboard serve paths, which
-  refuse at startup). Spans exclude source and credentials.
+  `REBREW_OTLP_ENDPOINT` is operator environment configuration.
+  `telemetry.configure` **refuses** plain `http://` to a non-loopback host
+  (commit 066b0f54c, `src/rebrew/telemetry.py`): the endpoint must be `https`,
+  or `http` to `localhost`/`127.0.0.1`/`::1`; hosts other than those must use
+  `https`, and a non-loopback `http` endpoint raises `ValueError` at
+  `configure()` (called by `configure_from_env` in the CLI, ops serve, and
+  dashboard serve paths, which refuse at startup). Loopback `http` stays
+  allowed for a local dev collector. The `cfg effective` knob check
+  (`_otlp_endpoint` in `src/rebrew/config/env.py`) shape-checks the URL
+  only (`validate_http_url`), so a plaintext remote endpoint is refused at
+  use, not at config time. Spans sent over `https` still carry trace and
+  span IDs, operation names and status codes to that collector; they
+  exclude source and credentials.
 
   The wibo asset is limited to 64 MiB (`_MAX_WIBO_DOWNLOAD_BYTES`).
   The release digest must contain 64 hexadecimal digits and is lowercased
@@ -496,7 +512,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `strip_bidi_format` after NFC normalization and before casefold/IDNA, so a
   spelling variant does not bypass the allow-list. Ops error/reply text is
   bidi-stripped the same way (`error_body` and `bounded` in
-  `src/rebrew/ops/core.py`).
+  `src/rebrew/ops/core.py`), and since commit 2eba2f1ad those two also run
+  `redact_log_personal_data` (emails, URL query/fragment/userinfo, home
+  paths) on refusal detail, so an exception naming the analyst or a
+  credentialed URL cannot ride the refusal reply verbatim; the ghidra MCP
+  span copy truncates through the same redaction (commit 301fe54ae,
+  `src/rebrew/ghidra/client.py`).
 - **OTLP endpoint validation at startup.** `OTLP_ENDPOINT_ENV` in
   `src/rebrew/config/constants.py` is `validate_http_url`-checked in
   `env_knob_parsers` / `env_knob_errors` (reported by `rebrew cfg
@@ -519,9 +540,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   programmatic values), and `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. `validate_http_url` admits
-  plain `http` at the knob-check layer, but `telemetry.configure`
-  (commit 066b0f54c) refuses `http://` to a non-loopback host outright —
-  loopback `http` stays allowed, anything else must be `https`.
+  plain `http` at the knob-check layer (that check is shape-only), but
+  `telemetry.configure` (commit 066b0f54c, above) additionally refuses
+  `http://` to a non-loopback host outright — loopback `http` stays
+  allowed, anything else must be `https`.
   The same knob table also validates `TRACEPARENT` (version-00,
   non-zero ids; blank valid), `SSL_CERT_FILE`/`SSL_CERT_DIR`
   (existing absolute file/directory; blank valid), `REBREW_XVFB_AUTH`
@@ -564,10 +586,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   commit c44a6d85f). A BinSync peer name is
   refused unless it is one plain path component under the peers root
   (`_peer_dir` in `src/rebrew/binsync/repo.py`).
-- **Target names and flag splitting.** `validate_target_name` in
-  `src/rebrew/config/schema.py` refuses DOS-device stems, trailing dots and
-  Windows-forbidden characters in target names (NFC-normalized, collisions
-  refused), and `safe_shlex_split` in `src/rebrew/utils.py` keeps backslashes
+- **Target names, identity paths and flag splitting.** `validate_target_name` in
+  `src/rebrew/config/schema.py` refuses DOS-device stems, trailing dots,
+  Windows-forbidden characters and invisible (bidi-format/zero-width/tag)
+  characters in target names (NFC-normalized, collisions refused, commit
+  25c3bbeb5); `portable_path_parts` in `src/rebrew/utils.py` likewise refuses
+  any metadata identity path part carrying such a character, so
+  `validate_identity_file` refuses it at every binder sink. `safe_shlex_split` in `src/rebrew/utils.py` keeps backslashes
   in Windows-spelled flag paths instead of silently rewriting the argv. A dash-leading relative path reaching a host tool (rizin, kuna, objconv, llvm-pdbutil, 7z, diec, `patch`) is spelled `./`-prefixed by `argv_operand` in `src/rebrew/utils.py` (commit 7237d6bde), container callers pass `--` before the image/target, `make -q` gets `--` before its objects, and `ToolchainSpec` in `src/rebrew/compiler/toolchain_spec.py` refuses a dash-leading toolchain image outright.
   `pe_runner_name` in `src/rebrew/config/env.py` recognizes `wine.exe` /
   backslash-spelled runner names at every recognition site.
