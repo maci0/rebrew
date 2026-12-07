@@ -108,6 +108,11 @@ class DoctorReport:
         """Number of checks with warnings."""
         return sum(1 for c in self.checks if c.status == WARN)
 
+    @property
+    def skip_count(self) -> int:
+        """Number of checks skipped."""
+        return sum(1 for c in self.checks if c.status == SKIP)
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict for JSON output."""
         return {
@@ -117,6 +122,7 @@ class DoctorReport:
                 "pass": self.pass_count,
                 "fail": self.fail_count,
                 "warn": self.warn_count,
+                "skip": self.skip_count,
             },
             "checks": [c.to_dict() for c in self.checks],
         }

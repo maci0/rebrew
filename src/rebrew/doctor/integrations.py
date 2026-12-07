@@ -860,6 +860,8 @@ def render_doctor(report: DoctorReport) -> None:
         parts.append(f"[red]{report.fail_count} failed[/red]")
     if report.warn_count:
         parts.append(f"[yellow]{report.warn_count} warnings[/yellow]")
+    if report.skip_count:
+        parts.append(f"[dim]{report.skip_count} skipped[/dim]")
 
     border = "green" if report.passed else "red"
     panel = Panel(

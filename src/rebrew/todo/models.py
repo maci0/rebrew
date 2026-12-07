@@ -130,11 +130,44 @@ TODO_FIELDS = tuple(TodoItem.__dataclass_fields__)
 
 
 def select_item_fields(items: list[TodoItem], selected: list[str] | None) -> list[dict[str, Any]]:
-    """Project JSON rows without changing pagination or envelope metadata."""
+    """Project JSON rows without changing pagination or envelope metadata.
+
+    ``to_dict`` omits unset optional fields, but an explicit ``--fields``
+    selection must still emit every requested key (``None``/``0``/``""``/``[]``
+    as appropriate) so consumers see a stable schema.
+    """
     rows = [item.to_dict() for item in items]
     if selected is None:
         return rows
-    return [{name: row[name] for name in selected if name in row} for row in rows]
+    defaults: dict[str, Any] = {
+        "category": "",
+        "roi_score": 0.0,
+        "va": "0x00000000",
+        "name": "",
+        "size": 0,
+        "filename": "",
+        "description": "",
+        "command": "",
+        "byte_delta": None,
+        "difficulty": 0,
+        "status": "",
+        "match_percent": None,
+        "mutations": [],
+        "blocker": "",
+        "impact_bytes": 0,
+        "affected_functions": 0,
+    }
+    projected: list[dict[str, Any]] = []
+    for row in rows:
+        out: dict[str, Any] = {}
+        for name in selected:
+            if name in row:
+                out[name] = row[name]
+            elif name in defaults:
+                default = defaults[name]
+                out[name] = list(default) if isinstance(default, list) else default
+        projected.append(out)
+    return projected
 
 
 def item_domain(item: TodoItem) -> str:

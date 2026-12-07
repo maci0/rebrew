@@ -1567,7 +1567,7 @@ class TestDoctorExitCode:
         assert payload == {
             "target": "t",
             "passed": True,
-            "summary": {"pass": 1, "fail": 0, "warn": 0},
+            "summary": {"pass": 1, "fail": 0, "warn": 0, "skip": 0},
             "checks": [{"name": "rebrew-project.toml", "status": "pass", "message": "ok"}],
         }
 
