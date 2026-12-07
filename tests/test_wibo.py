@@ -155,6 +155,37 @@ class TestDownloadWibo:
         mode = dest.stat().st_mode
         assert mode & stat.S_IXUSR
 
+    def test_rerun_with_pinned_dest_skips_fetch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Second execution with pinned bytes at dest makes no network call."""
+        dest = tmp_path / "tools" / "wibo"
+        fake_binary = b"fake-wibo-binary"
+        digest = hashlib.sha256(fake_binary).hexdigest()
+        _mock_wibo_http(monkeypatch, _release_payload(digest), fake_binary)
+        assert download_wibo(dest) == wibo_mod._WIBO_VERSION
+
+        def _boom(*_args: object, **_kwargs: object) -> None:
+            raise AssertionError("second run fetched instead of reusing pinned dest")
+
+        monkeypatch.setattr("httpx.stream", _boom)
+        assert download_wibo(dest) == wibo_mod._WIBO_VERSION
+        assert dest.read_bytes() == fake_binary
+
+    def test_wrong_bytes_at_dest_refetch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A dest holding other bytes is not the idempotency key: fetch proceeds."""
+        dest = tmp_path / "tools" / "wibo"
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(b"stale-other-binary")
+        fake_binary = b"fake-wibo-binary"
+        digest = hashlib.sha256(fake_binary).hexdigest()
+        _mock_wibo_http(monkeypatch, _release_payload(digest), fake_binary)
+
+        assert download_wibo(dest) == wibo_mod._WIBO_VERSION
+        assert dest.read_bytes() == fake_binary
+
     def test_sha256_verification_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

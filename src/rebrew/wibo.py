@@ -191,12 +191,31 @@ def _read_release_metadata() -> dict[str, Any]:
     return data
 
 
+def _dest_matches_pin(dest: Path, asset_name: str) -> bool:
+    """Whether *dest* already holds the pinned bytes for *asset_name*."""
+    pinned = _WIBO_SHA256.get(asset_name)
+    if pinned is None:
+        return False
+    try:
+        data = dest.read_bytes()
+    except OSError:
+        return False
+    return hashlib.sha256(data).hexdigest() == pinned.lower()
+
+
 def download_wibo(dest: Path) -> str:
     """Download the pinned wibo release binary to *dest* and return its tag.
+
+    A rerun (``rebrew init --install-wibo`` after a crash before the TOML
+    guard lands, or a retried ``install-wibo``) whose *dest* already holds
+    the pinned bytes returns the pinned tag without re-fetching: the pin is
+    the idempotency key, so the second execution changes nothing.
 
     Raises WiboError if the asset is not found, download fails,
     or SHA-256 verification fails against the in-tree ``_WIBO_SHA256`` pin.
     """
+    if _dest_matches_pin(dest, _wibo_asset_name()):
+        return _WIBO_VERSION
     release = _read_release_metadata()
     tag_name = str(release.get("tag_name", ""))
     if tag_name != _WIBO_VERSION:
