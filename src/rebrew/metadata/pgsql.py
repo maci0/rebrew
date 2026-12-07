@@ -21,14 +21,35 @@ lazy from rebrew.utils import load_tomllib
 
 _CONNECTIONS = threading.local()
 _TABLE = "public.rebrew_metadata_documents"
+#: Canonical-key CHECK on ``path``: the writer emits
+#: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
+#: ``..`` segment); mirror the SQLite v4 CHECK and the isolated-database
+#: reader so a hand-inserted key cannot surface through ``documents()``.
+_PATH_CHECK = (
+    "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
+    "AND position('//' IN path) = 0 AND path NOT LIKE '%/./%' "
+    "AND path NOT LIKE '%/../%' AND path <> '.' AND path <> '..' "
+    "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
+)
 _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
     project TEXT NOT NULL,
-    path TEXT NOT NULL,
+    path TEXT NOT NULL CHECK ({_PATH_CHECK}),
     content TEXT NOT NULL,
     revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
     schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version = 1),
     PRIMARY KEY (project, path)
 )"""
+#: Prefix-search support for ``documents()``: the primary key's btree serves
+#: ``LIKE 'prefix/%'`` only under a C collation; under any other collation
+#: PostgreSQL cannot derive a range from LIKE, so the listing scans the
+#: project's rows.  ``text_pattern_ops`` indexes byte order regardless of
+#: collation, which is what the prefix and range predicates need.
+_INDEX = (
+    f"CREATE INDEX IF NOT EXISTS rebrew_metadata_documents_path_prefix "
+    f"ON {_TABLE} (project, path text_pattern_ops)"
+)
+_PATH_CHECK_DEF = f"CHECK ({_PATH_CHECK})"
+_PATH_CHECK_NAME = "rebrew_metadata_documents_path_check"
 
 
 def validate_pgsql_settings(raw: Any) -> None:
@@ -191,12 +212,61 @@ class PgsqlStore:
             "ORDER BY pg_get_constraintdef(oid)",
             (_TABLE,),
         ).fetchall()
-        if sorted(str(defn) for (defn,) in check_defs) != [
+        expected_checks = [
             "CHECK ((revision > 0))",
             "CHECK ((schema_version = 1))",
-        ]:
+            # The canonical-key CHECK ``_DDL`` creates; PostgreSQL prints it
+            # verbatim (no simplification of the conjuncts), so an exact
+            # match is the drift test.  A table predating it is rejected
+            # here and rebuilt by the transaction's migration below.
+            _PATH_CHECK_DEF,
+        ]
+        if sorted(str(defn) for (defn,) in check_defs) != sorted(expected_checks):
             raise MetadataStorageError("unsupported PostgreSQL metadata schema")
+        # The prefix index is a performance aid, not an integrity boundary:
+        # a pre-existing table is upgraded by the transaction path, but a
+        # missing or invalid index must not brick reads, so it is not
+        # validated here.
         return True
+
+    def _upgrade_schema(self, connection: Any) -> None:
+        """Bring a pre-CHECK table up to ``_DDL`` plus the prefix index, in place.
+
+        Runs inside the caller's transaction under the first-use advisory
+        lock.  The canonical-key CHECK is added ``NOT VALID`` and then
+        validated: validation scans existing rows and fails if any violates
+        it, which raises and rolls the whole transaction back, leaving the
+        table untouched (reject, never drop rows).  A table already carrying
+        the CHECK keeps it (validation is a no-op then); the index creation
+        is idempotent either way.
+        """
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
+        present_checks = {
+            str(defn)
+            for (defn,) in connection.execute(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conrelid = to_regclass(%s) AND contype = 'c'",
+                (_TABLE,),
+            ).fetchall()
+        }
+        try:
+            if _PATH_CHECK_DEF not in present_checks:
+                connection.execute(
+                    f"ALTER TABLE {_TABLE} ADD CONSTRAINT {_PATH_CHECK_NAME} "
+                    f"CHECK ({_PATH_CHECK}) NOT VALID"
+                )
+            connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {_PATH_CHECK_NAME}")
+        except MetadataStorageError:
+            raise
+        except Exception as exc:
+            raise MetadataStorageError("unsupported PostgreSQL metadata schema") from exc
+        connection.execute(_INDEX)
+        try:
+            cache = getattr(connection, "_rebrew_present_cache", None)
+            if isinstance(cache, dict):
+                cache.pop(id(connection), None)
+        except AttributeError, TypeError:
+            pass
 
     def _row(self) -> tuple[str, int] | None:
         with self._connection() as connection:
@@ -314,10 +384,20 @@ class PgsqlStore:
                 return
             with self._connection() as connection, connection.transaction():
                 connection.execute("SET LOCAL lock_timeout = '30s'")
-                if not self._present(connection):
+                try:
+                    present = self._present(connection)
+                except MetadataStorageError:
+                    # A table predating the canonical-key CHECK (or the
+                    # prefix index): upgrade in place under the same
+                    # advisory lock that serializes first-use DDL, then
+                    # re-validate — any other drift still raises.
+                    self._upgrade_schema(connection)
+                    present = self._present(connection)
+                if not present:
                     # Serialize first-use DDL across projects sharing the same database.
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
                     connection.execute(_DDL)
+                    connection.execute(_INDEX)
                     # Clear any connection-local schema validation after DDL.
                     try:
                         cache = getattr(connection, "_rebrew_present_cache", None)
@@ -350,28 +430,33 @@ class PgsqlStore:
             if not self._present(connection):
                 return ()
             prefix = self.path.parent.relative_to(self.root).as_posix()
-            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            # Half-open ranges on the (project, path) key, SQLite-branch
+            # parity: ``path`` in [``prefix``/ , ``prefix``0) is exactly the
+            # paths under ``prefix/`` (``/`` is 0x2F, ``0`` 0x30), case-
+            # sensitive and wildcard-free — no LIKE, so no escaping and no
+            # collation-dependent scan; the planner turns these into index
+            # ranges on the primary key or the pattern-ops prefix index.
             if prefix == ".":
-                query = (
+                rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
                     "ORDER BY path"
                     if recursive
                     else "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND position('/' in path) = 0 ORDER BY path"
-                )
-                rows = connection.execute(query, (self.project,)).fetchall()
+                    "AND position('/' in path) = 0 ORDER BY path",
+                    (self.project,),
+                ).fetchall()
             elif recursive:
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND (path = %s OR path LIKE %s ESCAPE '\\') ORDER BY path",
-                    (self.project, prefix, escaped + "/%"),
+                    "AND ((path >= %s AND path < %s) OR path = %s) ORDER BY path",
+                    (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
             else:
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND path LIKE %s ESCAPE '\\' "
+                    "AND path >= %s AND path < %s "
                     "AND position('/' in substr(path, length(%s) + 2)) = 0 ORDER BY path",
-                    (self.project, escaped + "/%", prefix),
+                    (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
         result = []
         for (raw_key,) in rows:
@@ -379,9 +464,13 @@ class PgsqlStore:
             if key == ".rebrew/metadata-replication.toml":
                 continue
             path = self.root / key
+            # SQLite branch parity: writer keys are canonical — nonempty, no
+            # empty/``.``/``..`` segment.  ``""`` has ``position('/' in '') = 0``
+            # and surfaced as the project root on a flat listing.
             if (
-                Path(key).is_absolute()
-                or ".." in Path(key).parts
+                not key
+                or any(part in ("", ".", "..") for part in key.split("/"))
+                or Path(key).is_absolute()
                 or not path.resolve().is_relative_to(self.root)
             ):
                 raise MetadataStorageError("invalid PostgreSQL metadata path")

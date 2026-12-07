@@ -189,7 +189,7 @@ class TestBackendContract:
         assert kept == sorted(rows)
 
     def test_v2_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
-        from rebrew.metadata.sqlite import _EXPECTED_DDL
+        from rebrew.metadata.sqlite import _V3_DDL
 
         path = tmp_path / DATABASE_FILENAME
         rows = (
@@ -199,7 +199,7 @@ class TestBackendContract:
         )
         with sqlite3.connect(path) as connection:
             connection.execute("PRAGMA user_version = 2")
-            connection.execute(_EXPECTED_DDL)
+            connection.execute(_V3_DDL)
             connection.executemany(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
                 rows,
@@ -211,18 +211,80 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone() == (3,)
+            # The v2 upgrade chains through v3 to the current v4 DDL, which
+            # only stores ``user_version`` and the table DDL — the path tail
+            # indexes are present either way.
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
             indexes = {
                 name
                 for (name,) in connection.execute(
                     "SELECT name FROM sqlite_master WHERE type='index'"
                 ).fetchall()
             }
+            ddl = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()[0]
         assert {
             "metadata_documents_path_tail17",
             "metadata_documents_path_tail18",
             "metadata_documents_path_tail22",
         } <= indexes
+        assert "CHECK (path <> ''" in " ".join(ddl.split())
+
+    def test_v3_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V3_DDL, _is_upgradable_v3
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 3")
+            connection.execute(_V3_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v3(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+
+    def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
+        # A v3 database already holding a row the v4 CHECK forbids must fail
+        # closed: the rebuild's copy INSERT violates the CHECK, the
+        # transaction rolls back, and the v3 rows survive untouched.
+        from rebrew.metadata.sqlite import _V3_DDL
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 3")
+            connection.execute(_V3_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        with pytest.raises(MetadataStorageError):
+            store.read("test")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
 
     def test_path_tail_lengths_cover_every_managed_name(self) -> None:
         from rebrew.metadata.files import METADATA_FILENAMES
@@ -298,16 +360,30 @@ class TestBackendContract:
         assert root_store.documents() == (root_store.path,)
         path = tmp_path / DATABASE_FILENAME
         path.chmod(0o644)
-        with sqlite3.connect(path) as connection:
+        # The canonical-key CHECK refuses the row at insert time; the
+        # read-side rejection for rows already present (a v3 database) is
+        # covered by ``test_v3_schema_with_noncanonical_key_is_rejected``.
+        with sqlite3.connect(path) as connection, pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 "INSERT INTO metadata_documents(path, revision, content) "
                 "VALUES ('../evil.toml', 1, 'x')"
             )
-        # Outside every parent filter the invalid row is invisible here;
-        # a recursive root scan returns it and must reject it.
         assert src_store.documents() == (src_store.path,)
-        with pytest.raises(MetadataStorageError, match="invalid metadata path"):
-            root_store.documents(recursive=True)
+        assert root_store.documents(recursive=True) != ()
+
+    def test_noncanonical_document_key_is_rejected(self, tmp_path: Path) -> None:
+        # A hand-inserted row whose key is not a canonical relative path
+        # (``''`` resolves to the project root and passed the resolve check)
+        # is refused by the canonical-key CHECK at insert time.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection, pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES ('', 1, 'x')"
+            )
 
     def test_documents_match_the_directory_exactly(self, tmp_path: Path) -> None:
         """``src/`` does not list ``SRC/`` (SQLite ``LIKE`` folds ASCII case), and ``_`` or
