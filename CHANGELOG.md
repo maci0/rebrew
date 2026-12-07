@@ -5,6 +5,9 @@
   groups): the group-floor gate exempted every ` @ ` spec, so an unhashed
   group URL would have passed every pinning gate while a republished asset at
   the same URL resolved silently.
+- **Fixed:** the report stylesheet now styles `h3` from the shared type tokens
+  instead of the browser default, and the progress SVG titles use sentence case
+  like every HTML heading instead of all-caps micro-labels.
 - **Changed:** the `tlsh`/`ppdeep` optional-backend install hint in
   `docs/CLI.md` now carries major-ceiling bounds (`tlsh>=4.0,<5`,
   `ppdeep>=3.5,<4`) instead of a floating `uv pip install tlsh ppdeep`.

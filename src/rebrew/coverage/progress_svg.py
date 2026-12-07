@@ -127,7 +127,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         f'<g font-family="{_FONT}">',
         f'<rect x="24" y="16" width="26" height="18" rx="{_RADIUS}" fill="{_TEXT}"/>',
         f'<text x="37" y="32" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="-0.6" fill="{_MARK}">0x</text>',
-        f'<text x="58" y="32" font-size="18" fill="{_TEXT}">FUNCTION MAP</text>',
+        f'<text x="58" y="32" font-size="18" fill="{_TEXT}">Function map</text>',
         f'<text x="691" y="32" text-anchor="end" font-size="12" fill="{_MUTED}">{_svg_text(date)}</text>',
         f'<text x="24" y="55" font-size="12" fill="{_MUTED}">One block per function · left to right, in address order</text>',
     ]
@@ -228,7 +228,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f'height="10" fill="{color}"/>'
             )
 
-    text(24, 33, "DATA VERIFICATION" if data else "RECONSTRUCTION METRICS", 19, _TEXT)
+    text(24, 33, "Data verification" if data else "Reconstruction metrics", 19, _TEXT)
     text(691, 32, date, 12, anchor="end")
     text(
         24,
