@@ -48,9 +48,7 @@ from rebrew.cli import EXPECTED_DIGEST_HELP, TargetOption, console, json_print, 
 lazy from rebrew.c_syntax.parser import parse_c_source
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.data.layout import (
-    data_raw_from_binary,
-    data_raw_size,
-    data_section_base,
+    data_section_info,
     layout_geometry,
 )
 lazy from rebrew.metadata.data import (
@@ -1121,14 +1119,15 @@ def main(
         error_exit(f"reference binary not found: {bin_path}", json_mode=json_output)
 
     try:
-        orig = data_raw_from_binary(bin_path)
+        orig, section_base, binary_raw_size, _byte_order = data_section_info(bin_path)
+        if binary_raw_size is None:
+            raise ValueError("no .data section in the reference binary")
     except (OSError, ValueError) as exc:
         error_exit(str(exc), json_mode=json_output)
     # The selected target's layout package wins when its .data raw size
     # matches the selected binary; existence alone can describe another
     # target. Otherwise the base is the binary section that supplied orig.
     data_base: int | None = None
-    binary_raw_size = data_raw_size(bin_path)
     try:
         layout_base, layout_raw_end, _section_end = layout_geometry(
             cfg.root / "rebrew-project.toml", cfg.target_name
@@ -1138,7 +1137,7 @@ def main(
     except OSError, ValueError:
         data_base = None
     if data_base is None:
-        data_base = data_section_base(bin_path)
+        data_base = section_base
     if data_base is None:
         error_exit(
             f"neither a layout package nor a .data section was found for {bin_path}",

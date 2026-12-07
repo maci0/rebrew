@@ -52,6 +52,7 @@ lazy from rebrew.compare.coff_reloc import (
     UnresolvedSymbolError,
     apply_coff_relocations,
     build_symbol_resolver,
+    build_symbol_resolver_with_extras,
 )
 lazy from rebrew.compiler.compile import compile_to_obj
 lazy from rebrew.config import ProjectConfig, target_module
@@ -500,6 +501,8 @@ def _make_resolver(
     funcs_by_va: dict[int, str],
     data_by_name: dict[str, int],
     local_labels: dict[str, int] | None = None,
+    *,
+    _catalog_resolver: Callable[[str], int | None] | None = None,
 ) -> Callable[[str], int | None]:
     """Build a symbol resolver with local-label + Ghidra name-encoded-VA fallbacks.
 
@@ -516,7 +519,7 @@ def _make_resolver(
     arbitrary symbol names as VAs.
     """
 
-    _resolve = build_symbol_resolver(funcs_by_va, data_by_name)
+    _resolve = _catalog_resolver or build_symbol_resolver(funcs_by_va, data_by_name)
     _local = local_labels or {}
 
     def resolve_va(symbol: str) -> int | None:
@@ -610,6 +613,10 @@ def _run_round_trip(
             fn.cflags.append(define)
 
     funcs_by_va, data_by_name = _load_catalogs(cfg)
+    # Catalog indexes are run-constant; only the small string-symbol map varies
+    # per function. Bind them once instead of re-indexing every catalog entry
+    # (and copy-merging the data map) per spliced function.
+    catalog_factory = build_symbol_resolver_with_extras(funcs_by_va, data_by_name)
 
     mismatches: list[dict[str, str | None]] = []
     skipped_catalog: list[dict[str, str | None]] = []  # entries we can't splice due to catalog gaps
@@ -640,9 +647,12 @@ def _run_round_trip(
                     info = load_binary(cfg.target_binary)
                 resolved = _resolve_string_symbols_in_target(info.data, str_syms, info.sections)
                 extra_string_syms.update(resolved)
-            merged_data = dict(data_by_name)
-            merged_data.update(extra_string_syms)
-            resolve_va = _make_resolver(funcs_by_va, merged_data, local_labels)
+            resolve_va = _make_resolver(
+                funcs_by_va,
+                data_by_name,
+                local_labels,
+                _catalog_resolver=catalog_factory(extra_string_syms),
+            )
             try:
                 patched = apply_coff_relocations(
                     text,

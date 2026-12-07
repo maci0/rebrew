@@ -267,31 +267,25 @@ class UnresolvedSymbolError(RebrewError, Exception):
         self.symbol = symbol
 
 
-def build_symbol_resolver(
-    funcs_by_va: dict[int, str],
-    data_by_name: dict[str, int],
-) -> Callable[[str], int | None]:
-    """Compose a symbol → VA resolver from the function catalog + data metadata.
-
-    Function names win on collision: a data label can never shadow a function
-    name (caught in lint elsewhere). MSVC-style leading underscores in the
-    caller's query are stripped on lookup.
-    """
-    by_name = {name: va for va, name in funcs_by_va.items()}
-    # Also index by stripped form for tolerant lookup across leading underscore
-    # mangling variants (MSVC adds `_` to __cdecl names; C source-level `__ftol`
-    # appears in the COFF symbol table as `___ftol`).  Skip empty keys that
-    # would collide with bare-underscore symbols.
+def _stripped_index(by_name: dict[str, int]) -> dict[str, int]:
+    """``name.lstrip("_") -> va`` for *by_name*; skip empty stripped keys."""
     by_stripped: dict[str, int] = {}
     for name, va in by_name.items():
         stripped = name.lstrip("_")
         if stripped:
             by_stripped[stripped] = va
-    data_by_stripped: dict[str, int] = {}
-    for name, va in data_by_name.items():
-        stripped = name.lstrip("_")
-        if stripped:
-            data_by_stripped[stripped] = va
+    return by_stripped
+
+
+def _resolver_from_indexes(
+    by_name: dict[str, int],
+    by_stripped: dict[str, int],
+    data_by_name: dict[str, int],
+    data_by_stripped: dict[str, int],
+    extra_data_by_name: dict[str, int] | None = None,
+    extra_data_by_stripped: dict[str, int] | None = None,
+) -> Callable[[str], int | None]:
+    """Symbol → VA lookup over prebuilt indexes (see :func:`build_symbol_resolver`)."""
 
     def resolve(symbol: str) -> int | None:
         # Functions win over data labels; within each, the exact spelling
@@ -303,6 +297,10 @@ def build_symbol_resolver(
         va = _resolve_exact_then_stripped(data_by_name, symbol)
         if va is not None:
             return va if va != AMBIGUOUS_VA else None
+        if extra_data_by_name is not None:
+            va = _resolve_exact_then_stripped(extra_data_by_name, symbol)
+            if va is not None:
+                return va if va != AMBIGUOUS_VA else None
         # Names indexed only under a stripped spelling (MSVC adds a second
         # leading underscore for some __cdecl variants) are a last resort.
         stripped = symbol.lstrip("_")
@@ -312,9 +310,73 @@ def build_symbol_resolver(
             return (
                 data_by_stripped[stripped] if data_by_stripped[stripped] != AMBIGUOUS_VA else None
             )
+        if extra_data_by_stripped is not None and stripped in extra_data_by_stripped:
+            return (
+                extra_data_by_stripped[stripped]
+                if extra_data_by_stripped[stripped] != AMBIGUOUS_VA
+                else None
+            )
         return None
 
     return resolve
+
+
+def build_symbol_resolver(
+    funcs_by_va: dict[int, str],
+    data_by_name: dict[str, int],
+    *,
+    extra_data_by_name: dict[str, int] | None = None,
+) -> Callable[[str], int | None]:
+    """Compose a symbol → VA resolver from the function catalog + data metadata.
+
+    Function names win on collision: a data label can never shadow a function
+    name (caught in lint elsewhere). MSVC-style leading underscores in the
+    caller's query are stripped on lookup.
+
+    *extra_data_by_name* (round-trip's per-function string symbols) is consulted
+    after *data_by_name* and before the stripped-form fallback, so callers need
+    not copy-merge it into *data_by_name* once per function.
+    """
+    by_name = {name: va for va, name in funcs_by_va.items()}
+    # Also index by stripped form for tolerant lookup across leading underscore
+    # mangling variants (MSVC adds `_` to __cdecl names; C source-level `__ftol`
+    # appears in the COFF symbol table as `___ftol`).  Skip empty keys that
+    # would collide with bare-underscore symbols.
+    return _resolver_from_indexes(
+        by_name,
+        _stripped_index(by_name),
+        data_by_name,
+        _stripped_index(data_by_name),
+        extra_data_by_name,
+        _stripped_index(extra_data_by_name) if extra_data_by_name is not None else None,
+    )
+
+
+def build_symbol_resolver_with_extras(
+    funcs_by_va: dict[int, str],
+    data_by_name: dict[str, int],
+) -> Callable[[dict[str, int]], Callable[[str], int | None]]:
+    """Bind catalog indexes once; each call adds one per-function extra map.
+
+    Round-trip rebuilds a resolver per function whose only varying part is a
+    small string-symbol map, so indexing the whole catalog per call was pure
+    overhead.  The returned factory indexes only *extra_data_by_name*.
+    """
+    by_name = {name: va for va, name in funcs_by_va.items()}
+    by_stripped = _stripped_index(by_name)
+    data_by_stripped = _stripped_index(data_by_name)
+
+    def factory(extra_data_by_name: dict[str, int]) -> Callable[[str], int | None]:
+        return _resolver_from_indexes(
+            by_name,
+            by_stripped,
+            data_by_name,
+            data_by_stripped,
+            extra_data_by_name,
+            _stripped_index(extra_data_by_name),
+        )
+
+    return factory
 
 
 # Mask set per (binary identity, configured thunks).  The batch paths ask

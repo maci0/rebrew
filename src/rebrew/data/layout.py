@@ -372,6 +372,34 @@ def layout_geometry(project_toml: Path, target: str | None = None) -> tuple[int,
     raise ValueError(f"no layout package under {root / 'layout'} (run rebrew build layout first)")
 
 
+def data_section_of(bin_path: Path) -> Any:
+    """The reference binary's ``.data`` ``SectionInfo``, or None without one.
+
+    One load serves the raw bytes, base, size and byte order a caller needs
+    together (inline-strings asked for all three and paid three loads).
+    """
+    return load_binary(bin_path).sections.get(".data")
+
+
+def data_section_info(bin_path: Path) -> tuple[bytes, int | None, int | None, str]:
+    """``(raw bytes, base VA, raw size, byte order)`` from one binary load.
+
+    Raw bytes are empty when there is no ``.data`` section; callers that
+    require the section raise via :func:`data_raw_from_binary` instead.
+    """
+    info = load_binary(bin_path)
+    sec = info.sections.get(".data")
+    byte_order = ">" if info.endian == "big" else "<"
+    if sec is None:
+        return b"", None, None, byte_order
+    return (
+        info.data[sec.file_offset : sec.file_offset + sec.raw_size],
+        sec.va,
+        sec.raw_size,
+        byte_order,
+    )
+
+
 def _data_raw_and_byte_order(bin_path: Path) -> tuple[bytes, str]:
     """(.data raw bytes, byte-order prefix) from one binary load."""
     info = load_binary(bin_path)
@@ -395,13 +423,13 @@ def data_section_base(bin_path: Path) -> int | None:
     the raw bytes it indexes always describe the same selected binary even
     when the project layout package belongs to another target.
     """
-    sec = load_binary(bin_path).sections.get(".data")
+    sec = data_section_of(bin_path)
     return sec.va if sec is not None else None
 
 
 def data_raw_size(bin_path: Path) -> int | None:
     """The reference binary's .data raw size, or None without the section."""
-    sec = load_binary(bin_path).sections.get(".data")
+    sec = data_section_of(bin_path)
     return sec.raw_size if sec is not None else None
 
 
