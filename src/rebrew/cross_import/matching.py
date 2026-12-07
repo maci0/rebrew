@@ -656,6 +656,8 @@ def interior_preview_rows(
     writes no file, records no alias; a VA with no inventory head below it
     reports null head fields and zero external callers.
     """
+    from bisect import bisect_right
+
     from rebrew.binary.analysis import scan_references
     from rebrew.catalog.loaders import load_function_structure
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
@@ -686,12 +688,18 @@ def interior_preview_rows(
                 }
             )
         return rows, hashlib.sha256(b"").hexdigest()
+    # One full scan for every VA: scan_references(target_va=...) disassembles
+    # the whole code section per call, so the per-VA loop below was N full
+    # disassemblies.  Index the single result by target instead.
+    callers_by_target: dict[int, list[int]] = {}
+    wanted = set(vas)
+    if wanted:
+        for ref in scan_references(info):
+            if ref.to_va in wanted and ref.kind in ("call", "jmp"):
+                callers_by_target.setdefault(ref.to_va, []).append(ref.from_va)
     for va in sorted(set(vas)):
-        head_va: int | None = None
-        for start in starts:
-            if start > va:
-                break
-            head_va = start
+        head_index = bisect_right(starts, va) - 1
+        head_va = starts[head_index] if head_index >= 0 else None
         if head_va is None:
             rows.append(
                 {
@@ -711,14 +719,10 @@ def interior_preview_rows(
         if head_size > 0:
             head_end = head_va + head_size
         else:
-            following = [s for s in starts if s > head_va]
-            head_end = following[0] if following else va
+            head_end = starts[head_index + 1] if head_index + 1 < len(starts) else va
         head_offset = va - head_va
-        refs = scan_references(info, target_va=va)
         external_callers = sum(
-            1
-            for ref in refs
-            if ref.kind in ("call", "jmp") and not (head_va <= ref.from_va < head_end)
+            1 for from_va in callers_by_target.get(va, ()) if not (head_va <= from_va < head_end)
         )
         prologue = _looks_like_prologue(extract_bytes_at_va(info, va, 16, trim_padding=False))
         row: dict[str, Any] = {

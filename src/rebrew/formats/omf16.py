@@ -297,6 +297,8 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
     # leading underscore (``void far *pascal f(...)`` → ``F``), while the
     # C-level name is lowercase — match that dialect too.
     candidates += [symbol.strip("_").upper()]
+    # First occurrence wins, matching list.index() on duplicate names.
+    name_index: dict[str, int] | None = None
     for name in candidates:
         if name in mod.publics:  # unoptimized dialect
             off = mod.publics[name]
@@ -305,9 +307,13 @@ def _match_symbol(mod: Omf16Module, symbol: str) -> tuple[bytes | None, dict[int
                 if other > off and other < end:
                     end = other
             return mod.code[off:end], code_relocs(mod.code, off, end)
-        if name in mod.names:  # optimized dialect: order-mapped records
-            idx = mod.names.index(name)
-            if idx < len(mod.code_records):
+        if mod.names:  # optimized dialect: order-mapped records
+            if name_index is None:
+                name_index = {}
+                for index, candidate in enumerate(mod.names):
+                    name_index.setdefault(candidate, index)
+            idx = name_index.get(name)
+            if idx is not None and idx < len(mod.code_records):
                 rec = mod.code_records[idx]
                 return rec, code_relocs(rec, 0, len(rec))
     return None, {}

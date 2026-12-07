@@ -1861,7 +1861,11 @@ def batch_extract_nasm(
 
     entries = []
     for cfile in iter_sources(reversed_dir, cfg):
-        if cfile.resolve().is_relative_to(resolved_output):
+        if cfile.is_absolute():
+            inside_output = cfile.is_relative_to(resolved_output)
+        else:
+            inside_output = cfile.resolve().is_relative_to(resolved_output)
+        if inside_output:
             continue
         for info in _parse_annotations(
             cfile, metadata_dir=cfg.metadata_dir, target_name=target_module(cfg)
