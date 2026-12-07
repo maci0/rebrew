@@ -80,6 +80,9 @@ class Span:
     attributes: dict[str, Attribute] = field(default_factory=dict)
     error: str | None = None
     end_ns: int = 0
+    # Monotonic instant at open, for duration only: wall-clock steps must not
+    # shrink or stretch the span, while OTLP wire times stay epoch nanos.
+    _start_mono_ns: int = 0
 
     def set(self, key: str, value: Attribute) -> None:
         """Record one attribute."""
@@ -132,7 +135,15 @@ def span(
         trace_id, parent_id = parent.trace_id, parent.span_id
     else:
         trace_id, parent_id = os.urandom(16).hex(), ""
-    opened = Span(name, kind, trace_id, os.urandom(8).hex(), parent_id, time.time_ns())
+    opened = Span(
+        name,
+        kind,
+        trace_id,
+        os.urandom(8).hex(),
+        parent_id,
+        time.time_ns(),
+        _start_mono_ns=time.monotonic_ns(),
+    )
     token = _current.set(opened)
     try:
         yield opened
@@ -141,9 +152,11 @@ def span(
         raise
     finally:
         _current.reset(token)
-        # OTLP requires epoch nanos, so the wall clock is correct here; clamp
-        # against an NTP step-back so end never precedes start on the wire.
-        opened.end_ns = max(opened.start_ns, time.time_ns())
+        # OTLP requires epoch nanos, so wire times stay wall-clock; duration
+        # comes from the monotonic clock so an NTP/manual step during the
+        # span cannot zero or inflate it. Anchor end at start + elapsed.
+        elapsed_ns = max(0, time.monotonic_ns() - opened._start_mono_ns)
+        opened.end_ns = opened.start_ns + elapsed_ns
         exporter = _current_exporter()
         if exporter is not None:
             exporter.submit(opened)

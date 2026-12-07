@@ -91,6 +91,32 @@ def test_span_continues_the_inbound_traceparent(collector: _Collector) -> None:
     assert _attributes(server) == {"http.response.status_code": "200"}
 
 
+def test_span_duration_survives_a_wall_clock_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Duration is monotonic elapsed, not wall difference.
+
+    An NTP/manual step back during a span clamped the wall-clock end to the
+    start (zero duration); a step forward inflated it. The wire stamps stay
+    epoch nanos, anchored at start plus monotonic elapsed.
+    """
+    wall = [1_000_000_000_000]
+    mono = [0]
+
+    class _FakeTime:
+        @staticmethod
+        def time_ns() -> int:
+            return wall[0]
+
+        @staticmethod
+        def monotonic_ns() -> int:
+            return mono[0]
+
+    monkeypatch.setattr(telemetry, "time", _FakeTime)
+    with telemetry.span("op") as opened:
+        mono[0] = 2_000_000_000
+        wall[0] = wall[0] - 5_000_000_000 + 2_000_000_000
+    assert opened.end_ns - opened.start_ns == 2_000_000_000
+
+
 def test_invalid_traceparent_starts_a_new_trace_and_failure_is_an_error(
     collector: _Collector,
 ) -> None:

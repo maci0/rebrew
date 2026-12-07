@@ -1245,7 +1245,7 @@ class TestCheckBinsyncState:
             ("", WARN, "unchecked"),
             ("0", WARN, "not been committed"),
             ("946684800", WARN, "not been committed"),
-            ("4102444800", OK, "ready"),
+            ("4102444800", WARN, "future-dated"),
         ],
     )
     def test_commit_timestamp(

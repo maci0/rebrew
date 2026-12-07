@@ -49,6 +49,11 @@ logger = logging.getLogger(__name__)
 #: BinSync state dir with no commit for longer than this is reported stale.
 _BINSYNC_STALE_AFTER = timedelta(days=14)
 
+#: A last-commit instant further ahead than this is a skewed/future stamp,
+#: not a fresh relay: without the bound it silences the staleness check for
+#: the whole future interval.
+_BINSYNC_FUTURE_TOLERANCE = timedelta(days=1)
+
 _STATUS_ICONS = {
     OK: "\u2705",
     FAIL: "\u274c",
@@ -410,6 +415,16 @@ def check_binsync_state(cfg: ProjectConfig) -> CheckResult:
         # Absolute elapsed time between UTC instants: DST on the host cannot
         # shrink or stretch the threshold.
         age = datetime.now(UTC) - last
+        if age < -_BINSYNC_FUTURE_TOLERANCE:
+            return CheckResult(
+                name="BinSync sync",
+                status=WARN,
+                message=f"BinSync state dir {state} has a future-dated last commit "
+                f"({last.date().isoformat()}) — clock skew or a forged "
+                "GIT_COMMITTER_DATE; staleness cannot be judged from it",
+                fix="Check the committing host's clock, or make a fresh "
+                "commit with a correct date.",
+            )
         if age > _BINSYNC_STALE_AFTER:
             return CheckResult(
                 name="BinSync sync",
