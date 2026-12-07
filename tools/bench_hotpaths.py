@@ -334,7 +334,11 @@ def bench_signature_search() -> dict[str, Any]:
         # Every timed run (warm-up + 41 samples) must return ranked rows: a
         # last-only check lets an early-return shortcut pass as a speedup.
         assert len(sink) == 42, "every timed run must repeat the search"
-        assert all(sink), "find_similar returned no ranked rows on a timed run"
+        # A 1-row shortcut passes ``all(sink)`` (non-empty list) while timing
+        # no ranking. Require the full per-run row count, not truthiness.
+        assert all(len(result) == 10 for result in sink), (
+            "find_similar returned a truncated ranking on a timed run"
+        )
         return {"ops": len(rows), **row}
 
 
@@ -359,11 +363,23 @@ def bench_binary_similarity() -> dict[str, Any]:
                 }
             )
 
+    sink: list[Any] = []
+
     def run() -> None:
         m = score_matrix(sigs_a, sigs_b)
         assert m.shape == (600, 600)
+        sink.append(m)
 
-    return {"ops": 600 * 600, **measure(run, repeat=5)}
+    row = measure(run, repeat=5)
+    # A zero/constant matrix has the right shape while timing no scoring.
+    # Require non-trivial values on every timed run (warm-up + 5 samples).
+    assert len(sink) == 6, "every timed run must repeat the scoring"
+    for m in sink:
+        assert float(m.max()) > 0 and float(m.mean()) > 1.0, "score_matrix returned no scores"
+        assert len({round(float(v), 6) for v in m.ravel()[::997]}) > 10, (
+            "score_matrix returned a constant matrix"
+        )
+    return {"ops": 600 * 600, **row}
 
 
 def bench_ga_scoring() -> dict[str, Any]:
@@ -404,7 +420,21 @@ def bench_ga_scoring() -> dict[str, Any]:
 
     row = measure(run, repeat=5)
     assert len(sink) == len(candidates) * 6
+    # Every candidate in every timed run must score: a constant-score
+    # shortcut (same score regardless of input) passes a bare ``> 0``
+    # predicate. Require the real spread across candidates.
     assert all(s.byte_score > 0 or s.mnemonic_score > 0 for s in sink)
+    # Per timed run, not pooled over the sink: pooled distinct values are
+    # satisfied by the untimed warm-up alone while every timed run returns
+    # one constant score.
+    for run_index in range(1, 6):
+        chunk = sink[run_index * len(candidates) : (run_index + 1) * len(candidates)]
+        assert len({s.byte_score for s in chunk}) >= 3, (
+            f"byte_score is constant in timed run {run_index}"
+        )
+        assert len({round(s.mnemonic_score, 9) for s in chunk}) >= 3, (
+            f"mnemonic_score is constant in timed run {run_index}"
+        )
     return {"ops": len(candidates), **row}
 
 
@@ -445,9 +475,13 @@ def bench_parse_tree() -> dict[str, Any]:
         )
 
         def run() -> None:
-            # C syntax caches are shared by normal scans.
+            # C syntax caches are shared by normal scans. Full names and
+            # addresses, not only the count: 1000 placeholder bindings would
+            # pass ``len == 1000`` while timing no parse/merge.
             anns = read_source_bindings(src, metadata_dir=meta_dir)
-            assert len(anns) == 1000
+            assert [(a.name, a.va) for a in anns] == [
+                (f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)
+            ]
 
         return {"ops": 1000, **measure(run, repeat=5, reset=_clear_parse_caches)}
 
@@ -475,6 +509,14 @@ def bench_diff_structural() -> dict[str, Any]:
     row = measure(run, repeat=5)
     assert len(sink) == 2 * len(candidates) * 6
     assert all(s["summary"]["total"] > 0 for s in sink[::2])
+    # Structural results must vary by candidate: a constant similarity
+    # passes the ``total > 0`` check while timing no comparison.
+    structural = sink[1::2]
+    for run_index in range(6):
+        chunk = structural[run_index * len(candidates) : (run_index + 1) * len(candidates)]
+        assert len({s.structural_ratio for s in chunk}) >= 3, (
+            f"structural_similarity is constant in run {run_index}"
+        )
     return {"ops": len(candidates), **row}
 
 
@@ -495,7 +537,9 @@ def bench_registry_build() -> dict[str, Any]:
                 {"va": e.va, "size": e.size, "name": e.name} for e in load_function_structure(fl)
             ]
             reg = build_function_registry(funcs, None)
-            assert len(reg) >= 2000
+            # Exact registry size, not a floor: a registry padded with
+            # placeholder entries (or built from one row) passes ``>=``.
+            assert len(reg) == 2000, f"registry holds {len(reg)} entries, want 2000"
 
         return {"ops": 2000, **measure(run, repeat=5, reset=clear_structure_json_cache)}
 
@@ -547,7 +591,9 @@ def bench_status_aggregation() -> dict[str, Any]:
 
         def run() -> None:
             report = collect_status(cfg)
-            assert report.total_functions >= 500
+            # Exact count, not a floor: a report padded to exceed 500 would
+            # pass ``>=`` while timing no aggregation.
+            assert report.total_functions == 500
 
         return {"ops": 500, **measure(run, repeat=5, reset=_clear_parse_caches)}
 
@@ -616,12 +662,17 @@ def bench_verify_cached() -> dict[str, Any]:
         # Distinct per source, not merely non-empty: 500 copies of one hash
         # would pass ``all(sink)`` while every source after the first went
         # unread. Each run appends source hash then header fingerprint.
+        # Every run (warm-up + 5 timed), not only the last: a shortcut
+        # serving distinct hashes once then a constant would still pass a
+        # last-run-only check while timing nothing.
         assert len(sink) == len(paths) * 2 * 6, "every timed run must hash every source"
         assert all(sink), "verify_cached results must be non-empty hashes"
-        source_hashes = sink[0::2]
-        assert len(set(source_hashes[-len(paths) :])) == len(paths), (
-            "verify_cached timed runs must hash distinct sources"
-        )
+        for run_index in range(6):
+            start = run_index * len(paths) * 2
+            run_hashes = sink[start : start + len(paths) * 2 : 2]
+            assert len(set(run_hashes)) == len(paths), (
+                f"verify_cached timed run {run_index} must hash distinct sources"
+            )
         return {"ops": len(paths), **row}
 
 
@@ -650,7 +701,20 @@ def bench_mutation_apply() -> dict[str, Any]:
 
     row = measure(run, repeat=5)
     assert len(sink) == 200 * 6
-    assert any(out != src for out in sink)
+    # Every timed run (warm-up + 5 samples) must mutate: ``any`` over the
+    # whole sink passes if only the warm-up mutated and timed runs returned
+    # the source unchanged. Require a mutated majority per run and distinct
+    # outputs overall (a constant-input shortcut repeats one output).
+    for run_index in range(6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert sum(1 for out in chunk if out != src) > 100, (
+            f"mutation_apply timed run {run_index} returned the source unchanged"
+        )
+    # Per timed run: pooled distinct outputs are satisfied by the warm-up
+    # alone while timed runs repeat one output.
+    for run_index in range(1, 6):
+        chunk = sink[run_index * 200 : (run_index + 1) * 200]
+        assert len(set(chunk)) > 10, f"mutate_code outputs are constant in timed run {run_index}"
     return {"ops": 200, **row}
 
 

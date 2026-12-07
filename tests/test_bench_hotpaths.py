@@ -102,6 +102,56 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "refusing to benchmark under -O" in capsys.readouterr().err
 
+    def test_ga_scoring_rejects_constant_score_shortcut(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A timed-run shortcut returning one constant score per candidate
+        # passes a bare ``> 0`` predicate while timing no scoring. Per-run
+        # spread assertions must refuse it.
+        import dataclasses
+
+        import rebrew.matcher.scoring as scoring
+
+        orig = scoring.score_candidate
+        calls = {"n": 0}
+
+        def fake(target: Any, cand: Any, *args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(target, cand, *args, **kwargs)
+            if calls["n"] <= 400:  # warm-up run: real work
+                return result
+            return dataclasses.replace(result, byte_score=42.0, mnemonic_score=42.0)
+
+        monkeypatch.setattr(scoring, "score_candidate", fake)
+        with pytest.raises(AssertionError, match="constant in timed run"):
+            bench.bench_ga_scoring()
+
+    def test_binary_similarity_rejects_zero_matrix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import numpy as np
+
+        import rebrew.binary.similarity as similarity
+
+        monkeypatch.setattr(similarity, "score_matrix", lambda a, b: np.zeros((600, 600)))
+        with pytest.raises(AssertionError, match="no scores"):
+            bench.bench_binary_similarity()
+
+    def test_signature_search_rejects_truncated_ranking(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.compare.similar as similar
+
+        orig = similar.find_similar
+        calls = {"n": 0}
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(*args, **kwargs)
+            return result if calls["n"] <= 1 else result[:1]
+
+        monkeypatch.setattr(similar, "find_similar", fake)
+        with pytest.raises(AssertionError, match="truncated ranking"):
+            bench.bench_signature_search()
+
     def test_rejects_unrelated_wall_time_baselines(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

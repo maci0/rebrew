@@ -124,10 +124,14 @@ def bench_depgraph_build() -> dict[str, Any]:
         def reset() -> None:
             # Cold per sample: without this, repeats time parse-memo hits
             # (build_graph re-parses the same bytes; measured 312ms cold vs
-            # 77ms warm) and a parse regression reads as flat.
+            # 77ms warm) and a parse regression reads as flat. Refuse a build
+            # whose memo clear is absent: a missing clear would silently
+            # time warm memo hits under the cold claim below.
             from rebrew.c_syntax.parser import clear_parse_caches
             from rebrew.utils import clear_source_text_memo
 
+            if not callable(clear_parse_caches) or not callable(clear_source_text_memo):
+                raise RuntimeError("cache clear missing: refusing warm-as-cold timing")
             clear_parse_caches()
             clear_source_text_memo()
 
@@ -238,8 +242,12 @@ def bench_struct_extract_recover() -> dict[str, Any]:
         def reset() -> None:
             # Cold per sample: parse_decomp_for_structs memoizes by text, so
             # warm repeats skip the extraction this workload exists to time.
+            # Refuse a build without the clear: timing warm memo hits under
+            # the cold claim below would read a regression as flat.
             from rebrew.c_syntax.parser import clear_parse_caches
 
+            if not callable(clear_parse_caches):
+                raise RuntimeError("clear_parse_caches missing: refusing warm-as-cold timing")
             clear_parse_caches()
 
         out = measure(

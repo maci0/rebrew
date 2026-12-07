@@ -8,6 +8,8 @@ The nested reports use CPU seconds in `cpu_samples` (analysis, metadata and work
 
 CPU time excludes descheduling; it does not make a shared host immune to frequency changes, cache contention or garbage-collection effects. The unchanged `binding_resolution_inventory` control varied by 1.44×. Small differences, including metadata loading, remain unconfirmed. These component timings do not establish whole-command gains.
 
+The three unchanged controls (`archive_members`, `struct_extract_recover`, `binding_resolution_inventory`) are verdicts, not decorations: `archive_members` (44.92 to 40.19 ms, 1.12x) and `struct_extract_recover` (56.02 to 56.41 ms, 0.99x) sit inside the control spread, so gains of that size on other rows read as inconclusive, not as speedups. Only rows clearing the control spread (e.g. `omf16_relocs`, `data_inventory`, `score_candidate_heuristic`) support a retained-gain verdict; rows below it (`metadata_cold_load_validate` 1.04x, `todo_rank` 1.08x, `depgraph_build` 1.11x) are unconfirmed.
+
 | Workload | Input | Before CPU ms | After CPU ms | Interpretation |
 |---|---|---:|---:|---|
 | `depgraph_build` | 120 files, 480 functions, 2,874 edges | 132.06 | 118.84 | Retained: fewer AST walks |

@@ -273,6 +273,9 @@ def bench_todo_rank() -> dict[str, Any]:
         run,
         cache_state="warm: deferred imports and the angr probe primed by one untimed run",
     )
+    # Every timed repeat must reproduce the pinned ranking: a memo shortcut
+    # serving stale items would otherwise report a speedup for skipped work.
+    assert summarize(run()) == (items, categories, digest), "timed repeat ranking differs"
     out["dimensions"] = {
         "metadata_rows": len(existing),
         "verify_entries": len(verify),
