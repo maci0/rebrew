@@ -1912,7 +1912,10 @@ class TestCiPins:
         build = MAKEFILE.read_text(encoding="utf-8")
         build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
         assert "uv_ver=$$(uv --version); \\" in build
-        assert 'py_ver=$$("$$(uv python find $(PYTHON_PIN))" --version); \\' in build
+        assert (
+            'py_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" --version); \\'
+            in build
+        )
         block = build.split('echo "name=rebrew"', 1)[1]
         for line in block.splitlines():
             if line.lstrip().startswith("echo "):
@@ -1940,13 +1943,20 @@ class TestCiPins:
         ``.venv`` or ``/usr/bin/python3``.  ``normalize_sdist.py`` rewrites the
         archives with that interpreter's zlib, so a host on another patch could
         ship bytes the ``python=`` line in ``dist/rebrew.buildinfo`` does not
-        describe.  Every ``--no-project`` invocation goes through
+        describe.  Version alone is not the pin either: a system 3.15.2 reports
+        the same string with a different zlib, so every artifact-path uv call
+        (build, run, venv, python find) also passes ``--managed-python`` -- the
+        uv-managed CPython CI installs and buildinfo now records.  Every
+        ``--no-project`` invocation goes through
         ``$(UV_RUN_TOOLS)``, which pins ``--python`` to ``.python-version``, the
         same pin ``uv build`` resolves its isolated build env from.
         """
         text = MAKEFILE.read_text(encoding="utf-8")
         assert "PYTHON_PIN := $(shell cat .python-version)" in text
-        assert "UV_RUN_TOOLS := uv run --no-project --offline --python $(PYTHON_PIN)" in text
+        assert (
+            "UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)" in text
+        )
+        assert "UV_RUN_MANAGED := --managed-python --offline" in text
         assert "$(shell cat .python-version)" not in text.split("UV_RUN_TOOLS :=", 1)[1]
         recipes = text.split("help:\n", 1)[1]
         invocations = re.findall(r"(?m)^\s*(?P<cmd>[^#\n]*\$\(UV_RUN_TOOLS\)[^\n]*)$", recipes)
@@ -1956,7 +1966,7 @@ class TestCiPins:
         assert "uv run --no-project" not in recipes
         # The manifest records the pinned interpreter, not whatever
         # `uv python find` discovers beside the checkout.
-        assert "uv python find $(PYTHON_PIN)" in text
+        assert "uv python find --managed-python --offline $(PYTHON_PIN)" in text
         assert "uv python find)" not in text
 
     def test_makefile_build_writes_buildinfo_and_cleans_residue(self) -> None:
@@ -1966,7 +1976,7 @@ class TestCiPins:
         # Clean before building too: setuptools packs leftover build/lib files
         # into the wheel.
         assert text.index("rm -rf build rebrew.egg-info") < text.index(
-            "uv build --sdist --offline --no-sources --no-create-gitignore --out-dir dist"
+            "uv build --sdist --managed-python --offline --no-sources --no-create-gitignore --out-dir dist"
         )
         # setuptools pin must be read from pyproject.toml, not hardcoded —
         # otherwise bumping build-system.requires leaves a lying buildinfo.

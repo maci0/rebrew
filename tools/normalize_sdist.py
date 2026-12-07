@@ -67,6 +67,12 @@ _ZIP_COMPRESS_LEVEL = 6
 # create_system 3 marks external_attr as a Unix mode.  Pin it so the bytes
 # do not depend on whether the normalizer itself ran on Windows.
 _ZIP_CREATE_UNIX = 3
+# Fix the creator/extract versions too: a fresh ZipInfo defaults
+# create_version to the running interpreter's DEFAULT_VERSION, so an
+# entry a non-Unix (or older/newer) builder stamped reads back at a
+# different version than a Unix one even when every other field is
+# pinned. 20 is the ZIP level deflate requires (2.0) with no ZIP64.
+_ZIP_CREATE_VERSION = 20
 
 
 def _unsafe_member_name(name: str) -> bool:
@@ -231,6 +237,8 @@ def normalize_wheel(path: Path, epoch: int) -> None:
                 info = zipfile.ZipInfo(filename=name, date_time=date_time)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.create_system = _ZIP_CREATE_UNIX
+                info.create_version = _ZIP_CREATE_VERSION
+                info.extract_version = _ZIP_CREATE_VERSION
                 kind = stat.S_IFDIR if is_dir else stat.S_IFREG
                 # Same collapsing rule as the sdist: keep the executable
                 # bit an entry carried, drop every other mode bit that

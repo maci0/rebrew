@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** artifact builds (`make build`, `make sdist-check`, `make smoke-wheel`) now pin `--managed-python` on every uv interpreter call (`uv build`, `uv run --no-project`, `uv venv`, `uv python find`), so a system 3.15.2 reporting the same version string with a different zlib cannot silently produce different bytes; `dist/rebrew.buildinfo` records `python-managed=true`. The wheel normalizer also pins ZIP creator/extract versions to 20, so a non-Unix-built entry normalizes to the same bytes as a Unix-built one.
 - **Fixed:** `rebrew.ops.replies` no longer imports `SiteDataKind` from the `rebrew coverage report` command: the closed vocabulary lives in library module `rebrew.coverage.site_data` (`SITE_DATA_KINDS` alongside it), which the command re-exports, so the layering gate passes with no deferred edge.
 - **Fixed:** `tools/validate_skill_commands.py` now fails when the packaged
   agent-skills tree is missing instead of printing `[SKIP]` and passing: a

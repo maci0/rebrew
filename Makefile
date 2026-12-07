@@ -172,9 +172,16 @@ override SOURCE_DATE_EPOCH := $(or $(SOURCE_DATE_EPOCH),0)
 # isolated build env, so the environment that builds the wheel and the one
 # that normalizes it are the same interpreter; a host without it fails loud
 # instead of silently substituting another.  --offline keeps the no-network
-# promise the sbom and normalizer recipes already made.
+# promise the sbom and normalizer recipes already made.  --managed-python
+# pins the uv-managed CPython (the one CI installs and caches): a system
+# 3.15.2 reports the same version string but carries a different zlib,
+# so the version pin alone left flavor floating while buildinfo recorded
+# only the version line.  Every uv-build invocation passes it too, so the
+# isolated build env, the normalizer, and the smoke-wheel venv are one
+# interpreter, not three that report alike.
 PYTHON_PIN := $(shell cat .python-version)
-UV_RUN_TOOLS := uv run --no-project --offline --python $(PYTHON_PIN)
+UV_RUN_MANAGED := --managed-python --offline
+UV_RUN_TOOLS := uv run --no-project $(UV_RUN_MANAGED) --python $(PYTHON_PIN)
 
 help:
 	@printf '%s\n' \
@@ -1021,10 +1028,10 @@ build: warn-uv-version
 	fi
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv build --sdist --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
+		uv build --sdist --managed-python --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-		uv build --wheel --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
+		uv build --wheel --managed-python --offline --no-sources --no-create-gitignore --out-dir dist --build-constraints build-constraints.txt --require-hashes
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		BUILD_PATH_PREFIX_MAP=$(CURDIR)=. SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/normalize_sdist.py dist/*.tar.gz dist/*.whl
 	@rm -rf build rebrew.egg-info src/rebrew.egg-info
@@ -1056,7 +1063,7 @@ build: warn-uv-version
 	tmpinfo=dist/.rebrew.buildinfo.tmp; \
 	trap 'rm -f "$$tmpinfo"' EXIT; \
 	uv_ver=$$(uv --version); \
-	py_ver=$$("$$(uv python find $(PYTHON_PIN))" --version); \
+	py_ver=$$("$$(uv python find --managed-python --offline $(PYTHON_PIN))" --version); \
 	{ \
 	  echo "name=rebrew"; \
 	  echo "version=$$ver"; \
@@ -1073,6 +1080,7 @@ build: warn-uv-version
 	  echo "uv-version=$(UV_VERSION)"; \
 	  echo "python=$$py_ver"; \
 	  echo "python-version=$(PYTHON_PIN)"; \
+	  echo "python-managed=true"; \
 	  echo "setuptools=$$st"; \
 	  echo "build-constraints-sha256=$$bsum"; \
 	  echo "uv-lock-sha256=$$lksum"; \
@@ -1311,7 +1319,7 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 	rm -rf .sdist-check; mkdir .sdist-check; \
 	trap 'rm -rf .sdist-check' EXIT; \
 	umask 022 && env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
-	  uv build --wheel --offline --no-sources --no-create-gitignore --out-dir .sdist-check --build-constraints build-constraints.txt \
+	  uv build --wheel --managed-python --offline --no-sources --no-create-gitignore --out-dir .sdist-check --build-constraints build-constraints.txt \
 	  --require-hashes "$$sdist"; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 $(UV_RUN_TOOLS) python tools/check_sdist_wheel.py "$$wheel" .sdist-check/*.whl
@@ -1330,7 +1338,7 @@ sdist-check: ensure-uv dist/rebrew.buildinfo
 # file rule: the wheel this installs must be the one in dist/, not one this
 # run rebuilt (see require-dist).
 #
-# `uv venv --python $(PYTHON_PIN)`, not a bare `uv venv`: the bare form takes
+# `uv venv $(UV_RUN_MANAGED) --python $(PYTHON_PIN)`, not a bare `uv venv`: the bare form takes
 # whatever interpreter uv discovers first, so the artifact was smoke-installed
 # on a different patch than the one `make build` recorded as `python=` in
 # dist/rebrew.buildinfo, and a host with 3.15 ahead of the pin read the gate as
@@ -1353,7 +1361,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	[ -n "$$RECORDED" ] || { echo "ERROR: dist/rebrew.buildinfo has no wheel-sha256 line" >&2; exit 1; }; \
 	[ "$$RECORDED" = "$$(sha "$$wheel")" ] || { echo "ERROR: wheel-sha256: buildinfo records $$RECORDED, the wheel on disk hashes to $$(sha "$$wheel")" >&2; exit 1; }; \
 	rm -rf .venv-pkg; \
-	uv venv --python $(PYTHON_PIN) .venv-pkg; \
+	uv venv --managed-python --offline --python $(PYTHON_PIN) .venv-pkg; \
 	export UV_PROJECT_ENVIRONMENT=.venv-pkg; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 bash tools/ci_uv_sync.sh --frozen --no-dev --no-default-groups --no-install-project; \
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \

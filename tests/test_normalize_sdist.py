@@ -358,6 +358,27 @@ class TestArchiveOnDiskMode:
     def _mode(path: Path) -> int:
         return stat.S_IMODE(path.stat().st_mode)
 
+    def test_non_unix_creator_entry_normalizes_to_same_bytes(self, tmp_path: Path) -> None:
+        """A wheel built with create_system 0 carries no Unix mode bits.
+
+        The normalizer rewrites every entry as Unix (create_system 3) so the
+        bytes do not depend on the builder host; the creator/extract
+        versions must be pinned too, or a non-Unix entry reads back at a
+        different version than the Unix one the same source produced.
+        """
+        unix_wheel, dos_wheel = tmp_path / "unix.whl", tmp_path / "dos.whl"
+        for wheel, create_system in ((unix_wheel, 3), (dos_wheel, 0)):
+            with zipfile.ZipFile(wheel, "w") as zf:
+                info = zipfile.ZipInfo(filename="rebrew/a.py", date_time=(2020, 1, 2, 3, 4, 6))
+                info.create_system = create_system
+                info.create_version = 45
+                info.extract_version = 45
+                info.external_attr = (stat.S_IFREG | 0o644) << 16
+                zf.writestr(info, b"print('a')\n")
+
+        assert _run(unix_wheel, dos_wheel).returncode == 0
+        assert unix_wheel.read_bytes() == dos_wheel.read_bytes()
+
     def test_wheel_is_readable_after_normalize(self, tmp_path: Path) -> None:
         wheel = tmp_path / "pkg.whl"
         _write_wheel(wheel, mode=0o644, date=(2020, 1, 2, 3, 4, 6), reverse=False)
