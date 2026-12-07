@@ -64,8 +64,19 @@ def stamp_now(now: datetime | None, *, timespec: str = "auto") -> str:
 
     A naive *now* is interpreted as UTC. Stored stamps include an offset, as
     required by :func:`parse_stamp`.
+
+    Without *now*, ``SOURCE_DATE_EPOCH`` (the reproducible-builds epoch
+    :func:`rebrew.matcher.solutions.utc_now_iso` already honors) pins the
+    stamp, so a replayed metadata write lands byte-identical store bytes
+    instead of a fresh wall-clock ``updated_at`` / ``changed_at``.
     """
-    moment = now or datetime.now(UTC)
+    if now is None:
+        from rebrew.config import source_date_epoch
+
+        epoch = source_date_epoch()
+        moment = datetime.fromtimestamp(int(epoch), UTC) if epoch is not None else datetime.now(UTC)
+    else:
+        moment = now
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     return moment.astimezone(UTC).isoformat(timespec=timespec)

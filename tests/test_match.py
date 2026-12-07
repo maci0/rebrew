@@ -1461,6 +1461,46 @@ class TestUpdateStubToMatched:
         assert bak.read_text(encoding="utf-8") == original
         assert "return 99;" in f.read_text(encoding="utf-8")
 
+    def test_injected_now_pins_promotion_and_cflags_stamps(self, tmp_path: Path) -> None:
+        """A replayed match must land identical store bytes.
+
+        The batch driver already injects ``now`` for ``solved_at``/``ts``; the
+        metadata STATUS/CFLAGS writes it drives must take the same instant
+        instead of reading the wall clock per write.
+        """
+        from datetime import UTC, datetime
+
+        from rebrew.matching.batch import update_cflags_annotation, update_stub_to_matched
+        from rebrew.metadata.functions import get_entry
+
+        instant = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+        f = tmp_path / "stub.c"
+        write_source(
+            f,
+            "/* ADDRESS: SERVER 0x10002000 */\nint second(void) { return 2; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x10002000": {"kind": "FUNCTION"}},
+            metadata_dir=tmp_path,
+        )
+        assert update_stub_to_matched(
+            f,
+            "int second(void) { return 42; }\n",
+            self._stub("0x10002000"),
+            metadata_dir=tmp_path,
+            now=instant,
+        )
+        entry = get_entry(tmp_path, 0x10002000, module="SERVER")
+        assert entry["status"] == "RELOC"
+        assert entry["updated_at"] == "2026-01-02T03:04:05+00:00"
+        assert entry["updated_by"] == "match"
+
+        assert update_cflags_annotation(
+            f, "/O1 /Gz", metadata_dir=tmp_path, module="SERVER", va=0x10002000, now=instant
+        )
+        entry = get_entry(tmp_path, 0x10002000, module="SERVER")
+        assert entry["cflags"] == "/O1 /Gz"
+        assert entry["updated_at"] == "2026-01-02T03:04:05+00:00"
+
 
 class TestFlagSweepMatchValidation:
     """A flag-sweep "exact" is reloc-masked only — the batch driver must

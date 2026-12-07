@@ -367,3 +367,23 @@ class TestReviewedNativeIdentity:
                 expected_inputs={obj: "a" * 64},
             )
         assert (cfg.metadata_dir / "rebrew-functions.toml").read_bytes() == before
+
+    def test_receipt_epoch_pins_reviewed_at(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from datetime import UTC, datetime
+
+        from rebrew.metadata.native_identity import native_identity_receipt
+
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        receipt = native_identity_receipt("_helper", 4, "a" * 64, "b" * 64, {}, {}, "review")
+        assert receipt["reviewed_at"] == "1970-01-01T00:00:00+00:00"
+        receipt = native_identity_receipt(
+            "_helper",
+            4,
+            "a" * 64,
+            "b" * 64,
+            {},
+            {},
+            "review",
+            now=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        )
+        assert receipt["reviewed_at"] == "2026-01-02T03:04:05+00:00"

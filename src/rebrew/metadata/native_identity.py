@@ -12,6 +12,7 @@ lazy from rebrew.metadata.document import (
     parse_stamp,
     resolve_metadata_key,
     stamp_format,
+    stamp_now,
 )
 lazy from rebrew.metadata.functions import (
     FUNCTION_IDENTITY_FIELDS,
@@ -135,8 +136,15 @@ def native_identity_receipt(
     bindings: dict[str, int],
     claim: dict[str, str],
     reason: str,
+    *,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Construct a validated receipt after strict full-extent proof succeeds."""
+    """Construct a validated receipt after strict full-extent proof succeeds.
+
+    *now* fixes ``reviewed_at`` (default: :func:`stamp_now`, which honors
+    ``SOURCE_DATE_EPOCH``), so a replayed review publishes the same receipt
+    bytes instead of a fresh wall-clock instant.
+    """
     return validate_native_identity(
         {
             "symbol": symbol,
@@ -146,6 +154,6 @@ def native_identity_receipt(
             "bindings": bindings,
             "claim": claim,
             "reason": reason,
-            "reviewed_at": datetime.now(UTC).isoformat(),
+            "reviewed_at": stamp_now(now),
         }
     )

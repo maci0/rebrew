@@ -689,7 +689,11 @@ def _run_one_stub_ga(
                     # unserialized against every metadata writer.
                     with metadata_write_lock(cfg.metadata_dir, METADATA_FILENAME):
                         spliced_ok = update_stub_to_matched(
-                            filepath, best_src, stub, metadata_dir=cfg.metadata_dir
+                            filepath,
+                            best_src,
+                            stub,
+                            metadata_dir=cfg.metadata_dir,
+                            now=now() if now is not None else None,
                         )
                         if matched and not spliced_ok:
                             # Distinguish "not confirmed" (reloc validation
@@ -717,6 +721,7 @@ def _run_one_stub_ga(
                                 metadata_dir=cfg.metadata_dir,
                                 module=stub.module,
                                 va=int(stub.va, 16),
+                                now=now() if now is not None else None,
                             )
                 except (RuntimeError, OSError) as e:
                     console.print(
@@ -1788,6 +1793,7 @@ def _run_batch_flag_sweep(
                     metadata_dir=cfg.metadata_dir,
                     module=stub.module,
                     va=int(stub.va, 16),
+                    now=now() if now is not None else None,
                 )
             except Exception as exc:  # metadata write failure must not abort batch
                 log.warning("CFLAGS write failed for %s: %s", stub.symbol, exc, exc_info=True)
@@ -1801,6 +1807,7 @@ def _run_batch_flag_sweep(
                     va=int(stub.va, 16),
                     clear_blockers=True,
                     updated_by="match",
+                    now=now() if now is not None else None,
                 )
             except (OSError, ValueError) as exc:
                 log.warning("STATUS write failed for %s — not promoting: %s", stub.symbol, exc)

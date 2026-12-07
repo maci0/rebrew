@@ -14,6 +14,7 @@ from pathlib import Path
 lazy import shutil
 lazy import tempfile
 lazy from collections.abc import Callable
+lazy from datetime import datetime
 lazy from operator import attrgetter
 lazy from typing import Any
 
@@ -311,6 +312,7 @@ def update_cflags_annotation(
     *,
     module: str | None = None,
     va: int | None = None,
+    now: datetime | None = None,
 ) -> bool:
     """Update the ``cflags`` for a function — writes to the metadata.
 
@@ -322,7 +324,8 @@ def update_cflags_annotation(
 
     Returns True if the metadata was updated, False when the file has no
     unique function binding or the CFLAGS were already current (a successful
-    no-op).
+    no-op).  *now* fixes the ``updated_at`` stamp, so a replayed match run
+    lands the same store bytes (see :func:`rebrew.metadata.functions.stamp_provenance`).
     """
     from rebrew.metadata.functions import get_entry, update_field
 
@@ -350,7 +353,7 @@ def update_cflags_annotation(
     if entry.get("cflags", "") == new_cflags:
         return False
 
-    update_field(meta_root, va, "cflags", new_cflags, module=module, updated_by="match")
+    update_field(meta_root, va, "cflags", new_cflags, module=module, updated_by="match", now=now)
     return True
 
 
@@ -368,7 +371,12 @@ def _pragmas_outside(raw: bytes, start: int, end: int) -> list[bytes]:
 
 
 def update_stub_to_matched(
-    filepath: Path, best_src: str, stub: StubInfo, metadata_dir: Path | None = None
+    filepath: Path,
+    best_src: str,
+    stub: StubInfo,
+    metadata_dir: Path | None = None,
+    *,
+    now: datetime | None = None,
 ) -> bool:
     """Replace STUB source with matched source and update STATUS.
 
@@ -388,7 +396,8 @@ def update_stub_to_matched(
     Returns True when the splice landed, the file was rewritten, and STATUS
     was promoted; False when the stub's VA does not bind to exactly one C
     definition in the file, or the champion holds no definition of that name
-    (the file is left untouched).
+    (the file is left untouched).  *now* fixes the STATUS write's
+    ``updated_at`` stamp, so a replayed match lands the same store bytes.
     """
     bak_path = filepath.with_suffix(".c.bak")
 
@@ -475,7 +484,9 @@ def update_stub_to_matched(
     meta_root = metadata_dir or filepath.parent
     promoted = False
     try:
-        promoted = update_source_status(meta_root, "RELOC", module, va_int, updated_by="match")
+        promoted = update_source_status(
+            meta_root, "RELOC", module, va_int, updated_by="match", now=now
+        )
     except (OSError, ValueError) as exc:
         # The .c now holds a matched body under a STUB status.  The next
         # test/verify would demote it back and blame the source, so put the
