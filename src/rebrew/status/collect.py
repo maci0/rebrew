@@ -10,6 +10,7 @@ from typing import Any
 lazy import bisect
 lazy import json
 lazy import math
+lazy from collections.abc import Callable
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 
@@ -48,6 +49,7 @@ __all__ = [
     "collect_status",
     "compare_file_bytes",
     "compute_text_size",
+    "copied_span_index",
     "cut_range",
     "data_byte_coverage",
     "effective_status",
@@ -1191,11 +1193,44 @@ def postlink_copied_ranges(cfg: ProjectConfig) -> list[tuple[int, int]]:
 
 
 def span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-    """True when ``[va, va + size)`` sits entirely inside a copied range."""
+    """True when ``[va, va + size)`` sits entirely inside a copied range.
+
+    *copied* is walked per data row by the status/todo collectors over a
+    2-range list today, so the linear scan is the right shape; callers
+    passing a long range list sort it once and probe with
+    :func:`copied_span_index` instead.
+    """
     if size <= 0:
         return False
     end = va + size
     return any(lo <= va and end <= hi for lo, hi in copied)
+
+
+def copied_span_index(
+    copied: list[tuple[int, int]],
+) -> Callable[[int, int], bool]:
+    """Return an O(log n) ``span_is_copied`` probe over *copied*, sorted once.
+
+    The closure captures the sorted ranges and their starts; each probe
+    binary-searches the last range starting at or before ``va`` — the only
+    range that can contain ``[va, va+size)`` when ranges are disjoint.
+    Overlapping ranges fall back to the linear predicate so a probe whose
+    containing range is not the last starter still answers correctly.
+    """
+    ordered = sorted(copied)
+    starts = [lo for lo, _hi in ordered]
+    disjoint = all(ordered[i][1] <= ordered[i + 1][0] for i in range(len(ordered) - 1))
+
+    def contains(va: int, size: int) -> bool:
+        if size <= 0 or not ordered:
+            return False
+        end = va + size
+        if not disjoint:
+            return any(lo <= va and end <= hi for lo, hi in ordered)
+        index = bisect.bisect_right(starts, va) - 1
+        return index >= 0 and end <= ordered[index][1]
+
+    return contains
 
 
 def collect_status(
@@ -1546,7 +1581,7 @@ def collect_status(
     )
 
     data_spans: dict[str, list[tuple[int, int]]] = {"verified": [], "drift": [], "unchecked": []}
-    copied = postlink_copied_ranges(cfg)
+    copied_contains = copied_span_index(postlink_copied_ranges(cfg))
     embedded: list[tuple[int, int]] = []
     for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items():
         if not module_visible_to_target(module, cfg):
@@ -1564,7 +1599,7 @@ def collect_status(
         if not fields.get("name"):
             continue
         size = data_symbol_size(fields, arch=getattr(cfg, "arch", "x86_32"))
-        if span_is_copied(va, size, copied):
+        if copied_contains(va, size):
             continue
         verdict = str(fields.get("status") or "").strip().upper() if trusted is None else ""
         bucket = data_status_bucket(verdict)

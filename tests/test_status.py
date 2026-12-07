@@ -1999,6 +1999,37 @@ class TestCollectStatusSizeFallback:
         assert report.matched_bytes == 100
 
 
+class TestCopiedSpanIndex:
+    def test_matches_linear_scan(self) -> None:
+        from rebrew.status.collect import copied_span_index, span_is_copied
+
+        copied = [(0x2000, 0x2100), (0x1000, 0x1080), (0x3000, 0x3200)]
+        contains = copied_span_index(copied)
+        for va, size in [
+            (0x1000, 0x80),
+            (0x1040, 0x40),
+            (0x1040, 0x41),
+            (0x1080, 0x10),
+            (0x2000, 0x100),
+            (0x9000, 0x10),
+            (0x1000, 0),
+        ]:
+            assert contains(va, size) == span_is_copied(va, size, copied)
+
+    def test_overlapping_ranges_fall_back(self) -> None:
+        from rebrew.status.collect import copied_span_index, span_is_copied
+
+        copied = [(0, 100), (50, 60), (200, 300)]
+        contains = copied_span_index(copied)
+        for va, size in [(10, 5), (55, 3), (95, 10), (250, 10), (150, 5)]:
+            assert contains(va, size) == span_is_copied(va, size, copied)
+
+    def test_empty(self) -> None:
+        from rebrew.status.collect import copied_span_index
+
+        assert not copied_span_index([])(0x1000, 0x10)
+
+
 class TestDataByteCoverage:
     def test_cut_range_drops_a_copied_span(self) -> None:
         from rebrew.status.collect import cut_range

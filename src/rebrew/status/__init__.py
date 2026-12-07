@@ -60,6 +60,9 @@ from rebrew.status.collect import (
     compute_text_size as compute_text_size,
 )
 from rebrew.status.collect import (
+    copied_span_index as copied_span_index,
+)
+from rebrew.status.collect import (
     data_byte_coverage as data_byte_coverage,
 )
 from rebrew.status.collect import (

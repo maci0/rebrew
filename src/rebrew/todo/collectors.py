@@ -25,7 +25,7 @@ lazy from rebrew.naming import (
     inside_annotated_vas,
     parse_byte_delta,
 )
-lazy from rebrew.status.collect import find_built_image, span_is_copied
+lazy from rebrew.status.collect import copied_span_index, find_built_image
 lazy from rebrew.utils import console, truncate_text, try_parse_int
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
@@ -82,7 +82,6 @@ def _default_angr_available() -> bool:
         return False
 
 
-_default_span_is_copied = span_is_copied
 _default_find_built_image = find_built_image
 
 
@@ -840,7 +839,8 @@ def collect_data_drift(
 
     items: list[TodoItem] = []
     copied = copied_ranges_fn(cfg) if copied_ranges_fn is not None else []
-    is_copied = span_is_copied_fn or _default_span_is_copied
+    copied_contains = copied_span_index(copied)
+    is_copied = span_is_copied_fn or (lambda va, size, _copied: copied_contains(va, size))
     if data_entries is None:
         data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     for (module, va), fields in data_entries.items():
