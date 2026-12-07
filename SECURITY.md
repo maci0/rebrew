@@ -42,7 +42,7 @@ backup tools. See [backup and restore](docs/METADATA.md#backup-and-restore).
 The ops `rebrew.import_archive` operation unpacks an uploaded tar/zip
 project archive member-by-member under entry, byte, header, and name
 bounds, writes regular files and directories only, refuses links,
-devices, FIFOs, absolute or `..` names, and damaged zip directories,
+devices, FIFOs, absolute or `..` names, and damaged zip directories or truncated/forged tar/zip records,
 does not write `.rebrew` engine-state members, and refuses an imported
 config that sets compiler `command`/`runner`/`execution_backend`/
 `recompile_url`, a non-TOML metadata backend, or `raw_link`. Nothing
@@ -342,6 +342,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
+- **Same-stat rewrite freshness.** Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the verify cache, source/headers fingerprints, and metadata parsed-member cache revalidate by SHA-256 content hash (or bypass the cache) instead of stat alone, so pre-rewrite bytes/verdicts are not served as current; a file changed mid-read is not memoized (`_VERIFY_CACHE_RACY_NS`/`content_hash` in `src/rebrew/verify/cache.py`, `_RACY_NS` in `src/rebrew/verify/hash.py`, `metadata_fingerprint`/`_parsed_member` in `src/rebrew/metadata/files.py`). Older files keep the stat fast path.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
