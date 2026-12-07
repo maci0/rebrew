@@ -64,9 +64,8 @@ Reinstall from Git with its URL.
 uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'
 ```
 
-Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. On a
-platform without a JPype wheel for Python 3.15, BinSync's JPype dependency builds
-from source and needs a JDK, Apache Ant, and C build tools. See [BinSync setup](https://github.com/maci0/rebrew/blob/main/docs/BINSYNC_INTEGRATION.md).
+Use `rebrew[binsync]` for BinSync, or `rebrew[prove,binsync]` for both. See
+[BinSync setup](https://github.com/maci0/rebrew/blob/main/docs/BINSYNC_INTEGRATION.md).
 
 Install `rebrew[pgsql]` and system `libpq` for the
 [PostgreSQL metadata backend](https://github.com/maci0/rebrew/blob/main/docs/METADATA.md#postgresql).

@@ -21,7 +21,7 @@ uv selects Python from `.python-version`.
 | **nasm** | | asm round-trip tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
-| **JDK**, **Apache Ant**, cc/make | | JPype source build for `binsync` (`declib` → `pyghidra` → `jpype1`). The lock has CPython 3.15 wheels for glibc Linux x86_64, AArch64 and i686, macOS universal2, and Windows AMD64. | `uv sync` fails if it needs to build JPype from source |
+| **JDK** (`java`) | | `make vnu` and the W3C HTML gate (`tests/html_validate.py`) | `make vnu` fails naming java; the HTML tests skip locally (CI installs a JDK) |
 | **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns |
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails |
