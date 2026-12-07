@@ -4433,6 +4433,34 @@ class TestServedCounters:
         assert totals["not_modified"] == 1
         assert totals["server_errors"] == 0
 
+    def test_latency_buckets_count_each_request_once(self) -> None:
+        """Histogram buckets give percentiles the mean/max cannot.
+
+        Without buckets a route degraded to p95-only is invisible behind
+        one outlier pinning ``slowest_ms``.
+        """
+        from rebrew.coverage.dashboard import LATENCY_BUCKETS_MS, _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        try:
+            handler = _Handler.__new__(_Handler)
+            handler.client_address = ("127.0.0.1", 8000)
+            handler.requestline = "GET /api/targets HTTP/1.1"
+            handler._request_id = "r1"
+            handler.log_message = lambda *a, **k: None  # type: ignore[method-assign]
+            handler._request_started = time.perf_counter() - 0.05
+            handler.log_request(200, 1024)
+            handler._request_started = time.perf_counter() - 20.0
+            handler.log_request(200, 1024)
+            totals = served_totals()
+            buckets = totals["latency_buckets"]
+            assert len(buckets) == len(LATENCY_BUCKETS_MS)
+            assert sum(buckets) == 2
+            assert buckets[0] >= 1  # 50ms lands in the first bound
+            assert buckets[3] == 1  # 20s lands in the 60000ms bound
+        finally:
+            _Handler.reset_served_totals()
+
     def test_reset_zeroes_every_total(self) -> None:
         from rebrew.coverage.dashboard import _Handler, served_totals
 
@@ -5065,6 +5093,9 @@ class TestHealthRoute:
         assert "rebrew_dashboard_server_errors_total 3" in body
         assert "rebrew_dashboard_latency_ms_max 41.3" in body
         assert "rebrew_dashboard_trace_spans_failed_total" in body
+        assert "rebrew_dashboard_trace_spans_queued" in body
+        assert "# TYPE rebrew_dashboard_latency histogram" in body
+        assert "rebrew_dashboard_latency_count " in body
 
     def test_metrics_404_off_the_server(self, dashboard: Dashboard) -> None:
         """Without wired totals there is nothing truthful to expose."""

@@ -7117,7 +7117,7 @@ def test_handler_timeout_is_counted_and_named(
 def test_export_stats_are_zero_without_an_exporter() -> None:
     from rebrew import telemetry
 
-    assert telemetry.export_stats() == {"dropped": 0, "failed": 0}
+    assert telemetry.export_stats() == {"queued": 0, "dropped": 0, "failed": 0}
 
 
 # ---------------------------------------------------------------------------

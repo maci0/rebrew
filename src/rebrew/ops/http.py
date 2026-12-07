@@ -1073,6 +1073,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "busy_refusals": snapshot.get("busy_refusals", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
+                    "trace_spans_queued": telemetry.export_stats()["queued"],
                     "trace_spans_dropped": telemetry.export_stats()["dropped"],
                     "trace_spans_failed": telemetry.export_stats()["failed"],
                 }
@@ -1122,6 +1123,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_trace_spans_failed_total Finished spans lost to a failed export POST.",
                 "# TYPE rebrew_ops_trace_spans_failed_total counter",
                 f"rebrew_ops_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+                "# HELP rebrew_ops_trace_spans_queued Finished spans waiting for export.",
+                "# TYPE rebrew_ops_trace_spans_queued gauge",
+                f"rebrew_ops_trace_spans_queued {telemetry.export_stats()['queued']}",
                 "# HELP rebrew_ops_latency Latency of answered ops requests, in milliseconds.",
                 "# TYPE rebrew_ops_latency histogram",
                 # The last bound is infinity, written +Inf as the exposition format spells it: one +Inf bucket.

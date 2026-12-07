@@ -854,6 +854,8 @@ components:
         - active_connections
         - trace_spans_dropped
         - trace_spans_failed
+        - trace_spans_queued
+        - latency_buckets
       properties:
         failures:
           type: object
@@ -981,6 +983,19 @@ components:
           description: >-
             Finished spans lost to a failed export POST to the collector.
             Zero when no collector is configured.
+        trace_spans_queued:
+          type: integer
+          minimum: 0
+          description: >-
+            Finished spans waiting for export right now. A gauge: the
+            saturation signal that precedes `trace_spans_dropped`.
+        latency_buckets:
+          type: array
+          items: { type: integer, minimum: 0 }
+          description: >-
+            Non-cumulative latency histogram counts (one per bound:
+            100, 1000, 10000, 60000 ms, +Inf), so a scrape can compute
+            percentiles rather than only mean and maximum.
 
     Summary:
       type: object

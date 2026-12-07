@@ -244,6 +244,11 @@ class _Exporter:
                     )
 
     @property
+    def queued_spans(self) -> int:
+        """Finished spans waiting for export right now; ``qsize`` is approximate."""
+        return self._queue.qsize()
+
+    @property
     def dropped_spans(self) -> int:
         """How many finished spans were dropped because the queue was full."""
         with self._lock:
@@ -363,17 +368,25 @@ def _current_exporter() -> _Exporter | None:
 
 
 def export_stats() -> dict[str, int]:
-    """Spans the exporter has lost, or zeroes when export is not configured.
+    """Spans the exporter has queued or lost, or zeroes when export is off.
 
-    ``dropped`` is the queue-full count and ``failed`` the count lost to a
-    failed export POST.  A request path reports success and latency on its own;
-    neither number says whether the traces that should explain it ever left
-    the process, so the servers' health and metrics surfaces carry these.
+    ``queued`` is the spans waiting for export right now, a gauge, and the
+    saturation signal that precedes ``dropped``: a queue filling toward
+    ``QUEUE_SIZE`` means the collector is losing the race before spans are
+    dropped.  ``dropped`` is the queue-full count and ``failed`` the count
+    lost to a failed export POST.  A request path reports success and
+    latency on its own; neither number says whether the traces that should
+    explain it ever left the process, so the servers' health and metrics
+    surfaces carry these.
     """
     exporter = _current_exporter()
     if exporter is None:
-        return {"dropped": 0, "failed": 0}
-    return {"dropped": exporter.dropped_spans, "failed": exporter.export_failed_spans}
+        return {"queued": 0, "dropped": 0, "failed": 0}
+    return {
+        "queued": exporter.queued_spans,
+        "dropped": exporter.dropped_spans,
+        "failed": exporter.export_failed_spans,
+    }
 
 
 def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:

@@ -350,6 +350,10 @@ _DNS_RESOLUTION_LIMIT = 4
 _DNS_SLOTS = threading.BoundedSemaphore(_DNS_RESOLUTION_LIMIT)
 # Elapsed time at which a request is logged and counted as slow.
 _SLOW_REQUEST_MS = 500.0
+#: Latency histogram upper bounds in ms for the request metric, mirroring
+#: the ops server: without buckets an operator gets only mean and maximum,
+#: so a p95 degradation hidden behind one outlier is invisible.
+LATENCY_BUCKETS_MS = (100.0, 1000.0, 10000.0, 60000.0, float("inf"))
 # The bootstrap JSON shares the initial congestion window with the HTML shell
 # and client script, so it uses the same compression settings as those assets.
 _BOOTSTRAP_PATH = "/api/bootstrap"
@@ -1088,6 +1092,7 @@ class Dashboard:
             # leaving the process: request totals say nothing about a
             # collector that stopped accepting them.
             payload.update(
+                trace_spans_queued=telemetry.export_stats()["queued"],
                 trace_spans_dropped=telemetry.export_stats()["dropped"],
                 trace_spans_failed=telemetry.export_stats()["failed"],
             )
@@ -1780,6 +1785,8 @@ class _Handler(BaseHTTPRequestHandler):
     #: route that degraded moderately on every request moves the mean
     #: while the worst case stays pinned by the same outlier.
     _latency_ms_total: ClassVar[float] = 0.0
+    #: Non-cumulative latency histogram counts, one per ``LATENCY_BUCKETS_MS`` bound.
+    _latency_ms_buckets: ClassVar[list[int]] = [0] * len(LATENCY_BUCKETS_MS)
     #: Per-route counters, bounded by ``_KNOWN_ROUTES`` plus ``/unknown``:
     #: the global mean/slowest cannot say which route degraded, and the
     #: slow-request WARNING names one request but no aggregate does.
@@ -1797,6 +1804,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
             cls._latency_ms_total = 0.0
+            cls._latency_ms_buckets = [0] * len(LATENCY_BUCKETS_MS)
             cls._per_route = {}
 
     def _respond(self, method: str) -> None:
@@ -2234,6 +2242,12 @@ class _Handler(BaseHTTPRequestHandler):
                 type(self)._not_modified += 1
             type(self)._slowest_ms = max(type(self)._slowest_ms, elapsed_ms)
             type(self)._latency_ms_total += elapsed_ms
+            for _index, _bound in enumerate(LATENCY_BUCKETS_MS):
+                if elapsed_ms <= _bound:
+                    type(self)._latency_ms_buckets[_index] += 1
+                    break
+            else:
+                type(self)._latency_ms_buckets[-1] += 1
             if elapsed_ms >= _SLOW_REQUEST_MS:
                 type(self)._slow_requests += 1
             route = urlparse(getattr(self, "path", "") or "").path
@@ -2356,6 +2370,7 @@ def served_totals() -> dict[str, Any]:
                 if _Handler._requests
                 else 0.0
             ),
+            "latency_buckets": list(_Handler._latency_ms_buckets),
             "per_route": {
                 route: {
                     "requests": int(entry["requests"]),
@@ -2374,6 +2389,7 @@ def served_totals() -> dict[str, Any]:
             },
         }
     totals["active_connections"] = active_connections()
+    totals["trace_spans_queued"] = telemetry.export_stats()["queued"]
     return totals
 
 
@@ -2419,6 +2435,18 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         "# HELP rebrew_dashboard_trace_spans_failed_total Finished spans lost to a failed export POST.",
         "# TYPE rebrew_dashboard_trace_spans_failed_total counter",
         f"rebrew_dashboard_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+        "# HELP rebrew_dashboard_trace_spans_queued Finished spans waiting for export.",
+        "# TYPE rebrew_dashboard_trace_spans_queued gauge",
+        f"rebrew_dashboard_trace_spans_queued {telemetry.export_stats()['queued']}",
+        "# HELP rebrew_dashboard_latency Latency of answered requests, in milliseconds.",
+        "# TYPE rebrew_dashboard_latency histogram",
+        *(
+            f'rebrew_dashboard_latency_bucket{{le="{"+Inf" if bound == float("inf") else bound}"}} '
+            f"{sum(totals.get('latency_buckets', [])[: i + 1])}"
+            for i, bound in enumerate(LATENCY_BUCKETS_MS)
+        ),
+        f"rebrew_dashboard_latency_count {totals['requests']}",
+        f"rebrew_dashboard_latency_sum {totals['latency_ms_total']:.1f}",
         "# HELP rebrew_dashboard_per_route_requests_total Requests per route (bounded by the served set).",
         "# TYPE rebrew_dashboard_per_route_requests_total counter",
         *(
