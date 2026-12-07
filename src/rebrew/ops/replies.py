@@ -1393,10 +1393,10 @@ class TypeConflict(TypedDict):
 
 
 class DataListUnreadSection(TypedDict):
-    """The binary's sections could not be read; ``sections`` is null."""
+    """The binary's sections were not read (it is missing or could not be parsed); ``sections`` is null."""
 
     section: Literal["sections"]
-    reason: Literal["scan-failed"]
+    reason: Literal["scan-failed", "missing"]
 
 
 class DataListReply(TypedDict):

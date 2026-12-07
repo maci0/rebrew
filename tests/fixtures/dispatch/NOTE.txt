@@ -93,3 +93,5 @@ in the local fixture unless a backend source is named.
   whose computation raised is null, not an empty list.
 - Made data_list's sections nullable and added required unread (section,
   reason): a binary whose sections cannot be read answers sections null.
+- Added the reason missing to data_list's unread: a target binary that
+  does not exist answers sections null, not an empty table.

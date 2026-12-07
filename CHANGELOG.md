@@ -2,6 +2,12 @@
 
 ### Changed
 
+- **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
+  binary that does not exist with `sections: null` and `unread`
+  `[{"section": "sections", "reason": "missing"}]`
+  (`rebrew.binary.analyze.MISSING`), where they answered `sections: {}`, the
+  same reply as a binary without data sections. The dispatch schema adds the
+  reason `missing`; `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-1809)
 - **Breaking:** `rebrew binary function --json` and `rebrew.describe` name
   `imports` in `unread` (reason `scan-failed`) when the target's import table
   cannot be read (truncated, malformed, or not an executable), where the

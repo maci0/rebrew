@@ -29,10 +29,11 @@ select terminal views.
  "unread": []}
 ```
 
-When the target binary exists but its sections cannot be read, `sections` is
-`null` and `unread` is `[{"section": "sections", "reason": "scan-failed"}]`;
-globals then carry no section. An empty `sections` with empty `unread` means
-the binary has no data sections or is absent.
+When the target binary's sections are not read, `sections` is `null` and
+`unread` is `[{"section": "sections", "reason"}]`: reason `missing` when the
+binary does not exist, `scan-failed` when it cannot be parsed. Globals then
+carry no section. An empty `sections` with empty `unread` means the binary has
+no data sections.
 
 `defined_in` lists source storage definitions, including tentative definitions and
 initialized externs. `declared_in` lists all source/header declaration sites,

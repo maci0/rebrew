@@ -4061,11 +4061,11 @@ Use `rebrew data <operation> --help` for exact arguments and examples.
 Inventory globals and report section summaries or conflicts.
 The `Annotated %` column is the share of each section covered by the union
 of annotated type-sized spans.
-When the target binary exists but its sections cannot be read, `--json`
-answers `sections: null` and names it in `unread`
-(`[{"section": "sections", "reason": "scan-failed"}]`, as in
-[`rebrew binary analyze`](#rebrew-binary-analyze)); globals then carry no
-section. `rebrew.data_list` answers this reply.
+When the target binary's sections are not read, `--json` answers
+`sections: null` and names it in `unread` (`[{"section": "sections",
+"reason"}]`, as in [`rebrew binary analyze`](#rebrew-binary-analyze)): reason
+`missing` when the binary does not exist, `scan-failed` when it cannot be
+parsed. Globals then carry no section. `rebrew.data_list` answers this reply.
 
 
 ```bash

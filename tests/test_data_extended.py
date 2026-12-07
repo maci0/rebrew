@@ -819,14 +819,19 @@ class TestDataCli:
         assert (error["kind"], error["message"]) == ("usage", "invalid storage_kind 'bogus'")
         assert not (tmp_path / "rebrew-data.toml").exists()
 
-    def test_json_output(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_json_names_a_missing_binary_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A target binary that does not exist answered `sections: {}`, a healthy-looking empty."""
         cfg = _cfg(tmp_path)
         self._write_global(cfg)
         result = self._invoke(tmp_path, monkeypatch, ["list", "--json"])
         assert result.exit_code == 0
         data = cli_payload(result)
         assert "g_counter" in data["globals"]
-        assert (data["sections"], data["unread"]) == ({}, [])
+        assert not cfg.target_binary.exists()
+        assert data["sections"] is None
+        assert data["unread"] == [{"section": "sections", "reason": "missing"}]
 
     def test_json_names_sections_of_an_unreadable_binary_unread(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

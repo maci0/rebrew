@@ -5633,7 +5633,8 @@
               "properties": {
                 "reason": {
                   "enum": [
-                    "scan-failed"
+                    "scan-failed",
+                    "missing"
                   ],
                   "type": "string"
                 },

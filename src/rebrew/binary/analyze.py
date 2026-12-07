@@ -494,6 +494,9 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
 #: ``unread`` reason: the section's scan raised, so the section is null.
 SCAN_FAILED = "scan-failed"
 
+#: ``unread`` reason: the file the section is read from does not exist, so the section is null.
+MISSING = "missing"
+
 
 def standalone_config(binary: Path) -> Any:
     """The stand-in config :func:`build_dossier` reads for *binary* outside a project.
