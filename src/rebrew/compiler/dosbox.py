@@ -350,7 +350,13 @@ def stage_tree_source(
         if link.is_symlink() and link.resolve() != target.resolve():
             link.unlink()
         if not link.exists():
-            link.symlink_to(target, target_is_directory=True)
+            try:
+                link.symlink_to(target, target_is_directory=True)
+            except OSError:
+                # Windows without Developer Mode (and exFAT/network mounts)
+                # cannot create symlinks; DOSBox still needs the tree files,
+                # so copy them in instead of failing the 16-bit compile.
+                shutil.copytree(target, link)
     (sandbox / staged_name).write_bytes(staged_bytes)
     _drop_stale_object(sandbox, Path(staged_name).stem)
     return src_name

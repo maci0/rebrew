@@ -85,6 +85,26 @@ class TestCompileC:
             compile_c(src, tmp_path / "sandbox")
 
 
+class TestStageTreeSource:
+    def test_symlink_failure_copies_tree(self, tmp_path: Path, monkeypatch) -> None:
+        """Windows without Developer Mode cannot symlink; staging copies."""
+        from rebrew.compiler.dosbox import stage_tree_source
+
+        tree = tmp_path / "tree"
+        for sub in ("BIN", "INCLUDE", "LIB"):
+            (tree / sub).mkdir(parents=True)
+            (tree / sub / "tool.exe").write_bytes(b"fake")
+        sandbox = tmp_path / "sandbox"
+
+        def _no_symlink(self, target, target_is_directory=False):  # noqa: ANN001, ANN202
+            raise OSError(22, "Invalid argument")
+
+        monkeypatch.setattr(Path, "symlink_to", _no_symlink)
+        stage_tree_source(sandbox, tree, "int f(void) { return 1; }\n")
+        assert (sandbox / "BIN" / "tool.exe").read_bytes() == b"fake"
+        assert (sandbox / "SRC.C").is_file()
+
+
 class TestDosboxRunner:
     def test_run_dosbox_writes_conf(self, tmp_path: Path, monkeypatch) -> None:
         from rebrew.compiler.dosbox import run_dosbox

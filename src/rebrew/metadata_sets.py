@@ -351,7 +351,7 @@ def carry_metadata(capture: Path, target: Path, into: Path) -> None:
             documents[relative] = text if fresh is None else _merged_registry(relative, text, fresh)
     if not any(Path(path).name == _REGISTRY for path in documents):
         raise MetadataSetError(f"carried metadata holds no {_REGISTRY}")
-    config = tomlkit.parse((target / "rebrew-project.toml").read_text(encoding="utf-8"))
+    config = tomlkit.parse((target / "rebrew-project.toml").read_text(encoding="utf-8-sig"))
     config.pop("metadata", None)
     atomic_write_text(into / "rebrew-project.toml", tomlkit.dumps(config), encoding="utf-8")
     written = []

@@ -26,6 +26,8 @@ lazy from typing import Any
 
 lazy import tomlkit
 
+lazy from rebrew.utils import RESERVED_WINDOWS_STEMS
+
 from rebrew import __version__
 
 log = logging.getLogger(__name__)
@@ -109,10 +111,19 @@ def sanitize_name(name: str) -> str:
     NFC first, like every other name sanitizer in the tree: without it an
     NFD struct name (``cafe\\u0301``) and its NFC spelling sanitize to
     different file names, splitting one struct across two artifacts.
+
+    A DOS device stem (``CON``, ``NUL``, ...) gains a trailing underscore:
+    the sanitized name becomes ``structs/<name>.toml`` on disk, and Win32
+    resolves ``CON.toml`` to the console device, discarding the write.
+    Only the stem matters, so the check runs on the sanitized text before
+    the ``.toml`` suffix joins it -- mirroring ``avoid_windows_reserved``.
     """
     import unicodedata
 
-    return _SANITIZE_RE.sub("_", unicodedata.normalize("NFC", name))
+    cleaned = _SANITIZE_RE.sub("_", unicodedata.normalize("NFC", name))
+    if cleaned.upper() in RESERVED_WINDOWS_STEMS:
+        return cleaned + "_"
+    return cleaned
 
 
 # ---------------------------------------------------------------------------

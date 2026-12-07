@@ -192,6 +192,13 @@ class TestMakeFilenameWindowsReserved:
     def test_symbol_sanitization_not_guarded(self) -> None:
         assert sanitize_name("aux") == "aux"
 
+    def test_binsync_sanitize_name_guards_device_stems(self) -> None:
+        from rebrew.binsync.serial import sanitize_name as binsync_sanitize_name
+
+        assert binsync_sanitize_name("CON") == "CON_"
+        assert binsync_sanitize_name("nul") == "nul_"
+        assert binsync_sanitize_name("MyStruct") == "MyStruct"
+
 
 class TestDetectUnmatchablePatterns:
     def _run(self, monkeypatch, raw: bytes, size: int, name: str = "") -> str | None:
