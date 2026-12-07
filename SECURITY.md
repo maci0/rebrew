@@ -77,8 +77,10 @@ Operators control these trust boundaries.
   names match registered scratch prefixes under the cache base selected by
   `XDG_CACHE_HOME`. Project sweeps in `.rebrew/climb` and `.rebrew/qualsweep`
   derive a confined prefix from the function's symbol. Eligibility uses
-  the newest subtree mtime, a 24-hour age threshold, and a one-hour
-  clock-step allowance.
+  the newest subtree mtime, a 24-hour age threshold (`STALE_TEMP_DIR_AGE_S` in
+  `src/rebrew/compiler/temp_dirs.py`), and a clock-step tolerance of half the
+  threshold (floored at 1 hour, capped at 12 hours — 36 hours at the default,
+  commit cb56c9ec3); a future newest mtime is never swept.
 - **Headless X displays.** Rebrew starts Xvfb with a private
   MIT-MAGIC-COOKIE-1 file (0600, owned by this user), scrubbing
   secret-bearing variables (names ending `_API_KEY`/`_SECRET`/`_TOKEN`,
@@ -451,7 +453,17 @@ These are checked behaviors, not guarantees beyond their stated scope.
   when the catalog shows it missing, invalid, or over the wrong
   columns/opclasses (`_ensure_prefix_index` in
   `src/rebrew/metadata/pgsql.py`), instead of trusting `IF NOT EXISTS` to
-  repair a same-name index.
+  repair a same-name index. The `(project, (right(path, N)))` path-tail
+  expression indexes (`_TAIL_INDEXES` for N in 17/18/22, commit 5fcfe8002)
+  are rebuilt on the same terms: `_index_row_ok` pins the `project,`
+  column and `text_ops,` opclass lists and the `(project, (right(path, N)))`
+  definition shape, so a same-name index on `path` alone, on the expression
+  alone, or with the wrong opclass is dropped and recreated rather than
+  trusted (commit bcc254e73). They back `provisioned_documents_named` /
+  `named_documents_token`, so a pgsql-backed project's library lookups
+  memoize instead of re-walking the tree per lookup.
+- **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` likewise fails loud rather than warn-and-drop.
+- **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads.
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries
   `typeof(path) = 'text'` (plus an embedded-NUL refusal) and the
   `_PATH_CHECK`, `typeof(revision) = 'integer'` with `revision > 0`, and
@@ -595,7 +607,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.rebrew` members skipped). Before anything replaces a workspace project it
   refuses configs that would run or reach something or keep metadata off TOML,
   requires exactly one in-archive target binary hashing to the request
-  `sha256`, confines every target, and captures the readset. See
+  `sha256`, confines every target, applies the same settings/`raw_link`
+  refusal to every nested `rebrew-project.toml` below the unpack root
+  (commit 8e1603671), and captures the readset. See
   [`project_archive.py`](src/rebrew/project_archive.py) and the ops handler in
   `src/rebrew/ops/handlers_analysis.py`.
 - **Toolchain 7z extraction.** `validate_7z_listing` in
@@ -612,7 +626,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   spawning. Tar unpacking (`toolchain_cli/vendor.py` `safe_extract_tar`,
   `compiler/unshare.py` `_unpack`) refuses absolute/drive members and
   maps unreadable archives to `ToolchainError`/`UnshareError`;
-  `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`, and
+  `tests/fuzz_toolchain_tar.py`, `tests/fuzz_unshare_tar.py`,
+  `tests/fuzz_include_specs.py` (preprocessor `#include` scanner,
+  commit a31cc6f41), `tests/fuzz_pdb_export.py` (PDB CodeView identity
+  reader and C type mapper, commit 576b501c0), and
   `tests/fuzz_c_ast.py`, `tests/fuzz_rich_header.py` (Rich-header decoder over the DOS stub) and `tests/fuzz_pe_image.py` are the coverage-guided harnesses for these parsers.
 - **Ops idempotency reclaim.** An ops `Idempotency-Key` claim still held
   when the handler produces no reply is freed (`_abandon_idempotency` in
