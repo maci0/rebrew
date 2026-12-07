@@ -10,9 +10,10 @@
 #   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
 #   fixing them is a code change, not a config change.
 # bugprone-signed-bitwise passes tree-clean and stays enabled.
-# misc-unused-parameters/-const-correctness verified zero-finding
-# with clang-tidy --checks=<check> on this file (2026-12); other misc-*
-# / readability-* checks (braces, magic numbers) still fire and stay off.
+# misc-unused-parameters/-const-correctness and the misc-*/readability-*
+# tail below verified zero-finding with clang-tidy --checks=<check> on
+# this file (2026-12); checks that still fire (braces-around-statements,
+# magic-numbers, isolate-declaration, identifier-length) stay off.
 # - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
 #   bounded idiom here (sizes are sizeof buffers / checked returns);
 #   the analyzer's C11 _s replacements do not exist on glibc/Linux.
@@ -27,6 +28,17 @@ Checks: >
   -bugprone-suspicious-string-compare,
   portability-*,
   misc-unused-parameters,
-  misc-const-correctness
+  misc-const-correctness,
+  misc-redundant-expression,
+  misc-unused-using-decls,
+  misc-unsafe-implicit-cast,
+  misc-use-internal-linkage,
+  misc-suspicious-semicolon,
+  readability-const-return-type,
+  readability-duplicate-include,
+  readability-inconsistent-declaration-parameter-name,
+  readability-misleading-indentation,
+  readability-redundant-declaration,
+  readability-simplify-boolean-expr
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*compiler/unshare_runner\.c$'

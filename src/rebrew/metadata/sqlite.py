@@ -1411,9 +1411,10 @@ def extra_durable_sources(root: Path) -> list[Path]:
         if parent != root and _PROJECT_CONFIG_NAME in _files:
             folders[:] = []
             continue
-        if any(_kept(parent / rel) for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL)) or (
-            parent / ".rebrew" / "metadata-doc"
-        ).is_dir():
+        if (
+            any(_kept(parent / rel) for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL))
+            or (parent / ".rebrew" / "metadata-doc").is_dir()
+        ):
             cache_dirs.add(parent)
         folders[:] = [
             folder

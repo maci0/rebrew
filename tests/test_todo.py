@@ -2569,9 +2569,7 @@ class TestProverCandidateFiltering:
         items = _collect_prover_candidates(existing, {0x1000: 50}, {})
         assert len(items) == 1
 
-    def test_bonus_uses_exact_counts_below_threshold(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_bonus_uses_exact_counts_below_threshold(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Float percent rounds a just-below-3/5 ratio up to 60.0; the prover
         bonus must follow the exact counts, as classification does."""
         from types import SimpleNamespace as SN

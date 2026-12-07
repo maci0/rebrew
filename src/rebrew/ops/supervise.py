@@ -414,7 +414,9 @@ def capabilities() -> Supervision:
                 "and was terminated"
             )
         else:
-            lacking.append(f"the probe child exited with status {probe.exitcode} before it reported")
+            lacking.append(
+                f"the probe child exited with status {probe.exitcode} before it reported"
+            )
         supervision = Supervision(lacking=tuple(lacking))
     else:
         probed_lacking, cpu_seconds, address_space_bytes = report

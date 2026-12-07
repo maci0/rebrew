@@ -1181,13 +1181,7 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         # Count matches extra_durable_sources: latest *.toml plus rotated
         # *.toml.<n> copies; rglob("*.toml") alone undercounts the latter.
         snapshot_count = (
-            len(
-                [
-                    p
-                    for p in snapshot_dir.rglob("*")
-                    if p.is_file() and ".toml" in p.suffixes
-                ]
-            )
+            len([p for p in snapshot_dir.rglob("*") if p.is_file() and ".toml" in p.suffixes])
             if snapshot_dir.is_dir()
             else 0
         )
