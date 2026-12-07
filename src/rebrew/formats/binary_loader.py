@@ -519,6 +519,12 @@ def cache_pe_layouts() -> Token[bool]:
     return _cache_pe_layouts.set(True)
 
 
+def clear_binary_cache() -> None:
+    """Drop memoized parsed binaries, so the next load re-parses from disk."""
+    with _load_binary_lock:
+        _load_binary_cache.clear()
+
+
 # Bounded memo for :func:`iat_slot_vas` (IAT slot VAs).  Keyed on
 # ``resolved:mtime_ns:ctime_ns:size:ino`` so a rebuilt binary at the same path
 # is re-scanned, including a same-size rename-over in one mtime tick and an

@@ -195,7 +195,19 @@ def main() -> None:
         run = workload(args.case, Path(directory))
         first = run()
         output = json.dumps(first, sort_keys=True, default=_serialize).encode()
-        timing = measure(run, repeat=9)
+        # Some workloads memoize per source text (parse, signature, extern,
+        # mask). ``measure`` warms once untimed, which would fill those memos
+        # and leave every timed sample a memo hit; clear them before each
+        # timed repeat instead, so the timed work is the scan itself.
+
+        def _reset_caches() -> None:
+            from rebrew.c_syntax.parser import clear_parse_caches
+            from rebrew.utils import clear_source_text_memo
+
+            clear_parse_caches()
+            clear_source_text_memo()
+
+        timing = measure(run, repeat=9, reset=_reset_caches)
         # The timed runs must reproduce the untimed output exactly: a drifted
         # or emptied repeat would otherwise pass as a speedup.
         again = json.dumps(run(), sort_keys=True, default=_serialize).encode()

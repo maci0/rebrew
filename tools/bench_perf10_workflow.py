@@ -229,17 +229,21 @@ def bench_todo_rank() -> dict[str, Any]:
     existing, size_by_va, name_by_va, verify, callees = _make_todo_inputs(rng)
 
     def run() -> list[Any]:
-        return rank_by_impact(
-            collect_active_functions(
-                existing,
-                size_by_va,
-                name_by_va,
-                verify,
-                callees,
-                effective_status_fn=effective_status,
-                prover_available_fn=prover_available,
-            )
+        import copy
+
+        # rank_by_impact mutates items in place (impact_bytes,
+        # affected_functions, and appends to first.description); copy them
+        # so every timed repeat ranks fresh items, not last run's leftovers.
+        collected = collect_active_functions(
+            existing,
+            size_by_va,
+            name_by_va,
+            verify,
+            callees,
+            effective_status_fn=effective_status,
+            prover_available_fn=prover_available,
         )
+        return rank_by_impact([copy.copy(item) for item in collected])
 
     def summarize(ranked: list[Any]) -> tuple[int, dict[str, int], str]:
         counts: dict[str, int] = {}

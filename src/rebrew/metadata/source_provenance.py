@@ -46,6 +46,7 @@ __all__ = [
     "SOURCE_PROVENANCE_FILENAME",
     "AssemblyProvenance",
     "SourceFilePurpose",
+    "clear_source_read_cache",
     "consolidate_source_metadata",
     "document_assembly",
     "function_definition_hashes",
@@ -106,6 +107,12 @@ _READ_CACHE: dict[
     tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]],
 ] = {}
 _READ_CACHE_LOCK = threading.Lock()
+
+
+def clear_source_read_cache() -> None:
+    """Drop memoized source reads, so the next read re-parses the store."""
+    with _READ_CACHE_LOCK:
+        _READ_CACHE.clear()
 
 
 def _read(

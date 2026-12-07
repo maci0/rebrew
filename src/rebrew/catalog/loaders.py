@@ -42,6 +42,19 @@ _structure_json_chars = 0
 _structure_json_cache_lock = threading.Lock()
 
 
+def clear_structure_json_cache() -> None:
+    """Drop decoded ``function_structure.json`` payloads; the next load re-reads."""
+    global _structure_json_chars
+    with _structure_json_cache_lock:
+        _structure_json_cache.clear()
+        _structure_json_chars = 0
+    with _function_list_cache_lock:
+        _function_list_cache.clear()
+        _function_vas_cache.clear()
+        _sorted_vas_cache.clear()
+        _function_by_va_cache.clear()
+
+
 def _structure_json(path: Path) -> list[Any]:
     """Decoded ``function_structure.json`` payload for *path*, once per revision.
 

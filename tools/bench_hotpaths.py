@@ -288,8 +288,21 @@ def bench_signature_search() -> dict[str, Any]:
             module="SERVER",
         )
         sink: list[Any] = []
-        row = measure(lambda: sink.append(find_similar(cfg, 0x401000)), repeat=41)
+
+        def reset_signature_search() -> None:
+            from rebrew.catalog.loaders import clear_structure_json_cache
+            from rebrew.formats.binary_loader import clear_binary_cache
+
+            clear_binary_cache()
+            clear_structure_json_cache()
+
+        row = measure(
+            lambda: sink.append(find_similar(cfg, 0x401000)),
+            repeat=41,
+            reset=reset_signature_search,
+        )
         assert sink and sink[-1], "find_similar returned no ranked rows"
+        assert len(sink) == 42, "every timed run must repeat the search"
         return {"ops": len(rows), **row}
 
 
@@ -437,7 +450,7 @@ def bench_registry_build() -> dict[str, Any]:
     """load_function_structure + build_function_registry over 2000 entries."""
     import json as _json
 
-    from rebrew.catalog.loaders import load_function_structure
+    from rebrew.catalog.loaders import clear_structure_json_cache, load_function_structure
     from rebrew.catalog.registry import build_function_registry
 
     rows = [{"va": 0x401000 + i * 16, "size": 32 + i % 16, "name": f"f_{i}"} for i in range(2000)]
@@ -452,7 +465,7 @@ def bench_registry_build() -> dict[str, Any]:
             reg = build_function_registry(funcs, None)
             assert len(reg) >= 2000
 
-        return {"ops": 2000, **measure(run, repeat=5)}
+        return {"ops": 2000, **measure(run, repeat=5, reset=clear_structure_json_cache)}
 
 
 def bench_status_aggregation() -> dict[str, Any]:
@@ -526,7 +539,7 @@ def bench_verify_cached() -> dict[str, Any]:
     """The incremental verify cache-hit check over 500 sources (source hash +
     header fingerprint — the per-entry cost of an incremental `rebrew verify`)."""
     from rebrew.config import ProjectConfig
-    from rebrew.verify.hash import entry_headers_fp, source_hash
+    from rebrew.verify.hash import clear_source_memo, entry_headers_fp, source_hash
 
     with tempfile.TemporaryDirectory() as d:
         src_dir = Path(d) / "src"
@@ -541,12 +554,17 @@ def bench_verify_cached() -> dict[str, Any]:
             paths.append(p)
         cfg = ProjectConfig(root=Path(d), compiler_includes=src_dir)
 
+        sink: list[str] = []
+
         def run() -> None:
             for p in paths:
-                source_hash(p)
-                entry_headers_fp(cfg, p, "/O2")
+                sink.append(source_hash(p))
+                sink.append(entry_headers_fp(cfg, p, "/O2"))
 
-        return {"ops": len(paths), **measure(run, repeat=5)}
+        row = measure(run, repeat=5, reset=clear_source_memo)
+        assert sink and all(sink), "verify_cached results must be non-empty hashes"
+        assert len(sink) == len(paths) * 2 * 6, "every timed run must hash every source"
+        return {"ops": len(paths), **row}
 
 
 def bench_mutation_apply() -> dict[str, Any]:
@@ -651,6 +669,7 @@ def bench_source_purposes() -> dict[str, Any]:
     from rebrew.metadata.source_provenance import (
         AssemblyProvenance,
         SourceFilePurpose,
+        clear_source_read_cache,
         load_source_files,
         replace_source_metadata,
     )
@@ -667,6 +686,7 @@ def bench_source_purposes() -> dict[str, Any]:
 
         def read() -> None:
             for _ in range(100):
+                clear_source_read_cache()
                 records = load_source_files(root)
                 assert len(records) == 20
 
