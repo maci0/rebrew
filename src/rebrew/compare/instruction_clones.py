@@ -361,7 +361,10 @@ def load_function_units(
     """
     registry = _registry(cfg)
     cs_arch, cs_mode = _cs_pair(cfg)
-    units: list[FunctionUnit] = []
+    # Collect the eligible functions first, then read their bytes in one
+    # batch: per-function extract_raw_bytes re-resolved and re-scanned the
+    # section table for every function in the pass.
+    eligible: list[tuple[int, int, str]] = []
     skipped = 0
     for va, entry in sorted(registry.items()):
         if entry.get("is_thunk"):
@@ -369,17 +372,23 @@ def load_function_units(
         size = int(entry.get("canonical_size", 0))
         if size <= 0:
             continue
-        if len(units) >= limit:
+        if len(eligible) >= limit:
             skipped += 1
             continue
-        unit = _unit_for(
-            cfg,
-            va,
-            size,
-            str(entry.get("list_name") or entry.get("ghidra_name") or ""),
-            cs_arch,
-            cs_mode,
+        eligible.append((va, size, str(entry.get("list_name") or entry.get("ghidra_name") or "")))
+    from rebrew.formats.binary_loader import extract_bytes_many
+
+    codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])
+    units: list[FunctionUnit] = []
+    for (va, size, name), code in zip(eligible, codes, strict=True):
+        if not code:
+            continue
+        units.append(
+            FunctionUnit(
+                va=va,
+                size=size,
+                name=name,
+                instructions=normalized_instructions(code, va, cs_arch, cs_mode),
+            )
         )
-        if unit is not None:
-            units.append(unit)
     return units, skipped

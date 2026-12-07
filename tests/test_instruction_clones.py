@@ -129,6 +129,59 @@ class TestClusterUnits:
         assert clusters == []
 
 
+class TestLoadFunctionUnitsBatch:
+    def test_batch_reads_binary_once_and_keeps_units(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """load_function_units reads every function's bytes in one batch."""
+        from rebrew.compare import instruction_clones as clones
+        from rebrew.formats import binary_loader
+
+        code = PROLOGUE + EPILOGUE
+        info = _pe_batch_info(code)
+        loads = 0
+
+        def counting_load(path: object) -> object:
+            nonlocal loads
+            loads += 1
+            return info
+
+        monkeypatch.setattr(binary_loader, "load_binary", counting_load)
+        registry = {
+            0x1000: {"canonical_size": len(code), "list_name": "a"},
+            0x1100: {"canonical_size": len(code), "list_name": "b"},
+            0x1200: {"canonical_size": 0, "list_name": "empty"},
+            0x1300: {"canonical_size": len(code), "is_thunk": True, "list_name": "thunk"},
+        }
+        monkeypatch.setattr(clones, "_registry", lambda cfg: registry)
+        cfg = SimpleNamespace(target_binary=None, capstone_arch=None, capstone_mode=None)
+        # _cs_pair reads getattr defaults; None values would leak into capstone,
+        # so drop them to exercise the defaults instead.
+        del cfg.capstone_arch
+        del cfg.capstone_mode
+        units, skipped = clones.load_function_units(cfg)
+        assert [u.name for u in units] == ["a", "b"]
+        assert skipped == 0
+        assert loads == 1
+
+
+def _pe_batch_info(code: bytes) -> object:
+    from rebrew.formats.binary_model import BinaryInfo, SectionInfo
+
+    return BinaryInfo(
+        path=None,
+        format="pe",
+        image_base=0x1000,
+        text_va=0x1000,
+        text_size=len(code),
+        text_raw_offset=0,
+        sections={
+            ".text": SectionInfo(
+                name=".text", va=0x1000, size=0x1000, file_offset=0, raw_size=0x1000
+            )
+        },
+        _data=code + b"\x00" * (0x1000 - len(code)),
+    )
+
+
 class TestDeltaOverResembl:
     """These two functions are the delta over ``resembl``; do not reimplement either there.
 

@@ -59,7 +59,7 @@ lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.errors import RebrewError
 lazy from rebrew.formats.binary_loader import load_binary, va_to_file_offset
 lazy from rebrew.formats.binary_model import BinaryInfo, SectionInfo
-lazy from rebrew.matcher.parsers import parse_obj_relocs_full, parse_obj_symbol_bytes
+lazy from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
 lazy from rebrew.metadata.bindings import iter_source_bindings, resolve_symbol
 lazy from rebrew.metadata.functions import load_metadata
 lazy from rebrew.source.discovery import iter_sources
@@ -250,22 +250,108 @@ def _compile_and_extract(
             return b"", [], {}, {}, "not_run", f"not run (service unavailable): {errors[0]}"
         return b"", [], {}, {}, "compile_drift", err or "compile failed"
 
-    text, _reloc_offsets = parse_obj_symbol_bytes(obj_path, fn.symbol)
+    text, _reloc_offsets, relocs = parse_obj_symbol_and_relocs(obj_path, fn.symbol)
     if text is None:
         return b"", [], {}, {}, "compile_drift", f"symbol {fn.symbol} not found in .obj"
-    relocs = parse_obj_relocs_full(obj_path, fn.symbol)
-    str_syms = _extract_string_symbols(obj_path, {r.symbol for r in relocs})
-    # Only the function's own referenced labels may be mapped — sibling
-    # functions' $L labels share the section but not this function's layout.
-    local_labels = _extract_local_labels(
-        obj_path, fn.symbol, fn.va, referenced={r.symbol for r in relocs}
-    )
+    str_syms, local_labels = _extract_from_obj(obj_path, fn.symbol, fn.va, relocs)
     return bytes(text), relocs, str_syms, local_labels, "", ""
 
 
 def _sg_key(name: str) -> str:
     """Normalize MSVC ``$SG`` / ``_$SG`` symbol names for membership tests."""
     return name.lstrip("_")
+
+
+def _coff_string_symbols(coff: Any, symbol_names: set[str]) -> dict[str, bytes]:
+    """String-constant bytes from an already-parsed COFF model.
+
+    ``symbol_names`` are the reloc-side spellings; the result keys on those.
+    """
+    sg_by_key: dict[str, str] = {}
+    for s in symbol_names:
+        if "$SG" in s:
+            sg_by_key[_sg_key(s)] = s
+        elif s.startswith("??_C@"):
+            sg_by_key[s] = s
+    if not sg_by_key:
+        return {}
+    out: dict[str, bytes] = {}
+    for sym in coff.symbols:
+        reloc_name = sg_by_key.get(_sg_key(str(sym.name or "")))
+        if reloc_name is None or sym.section is None:
+            continue
+        sec_data = bytes(sym.section.content)
+        start = sym.value
+        if start < 0 or start >= len(sec_data):
+            continue
+        # Include the NUL terminator so target search cannot match a prefix.
+        end = sec_data.find(b"\x00", start)
+        content = sec_data[start:] if end < 0 else sec_data[start : end + 1]
+        if content:
+            out[reloc_name] = content
+    return out
+
+
+def _coff_local_labels(
+    coff: Any, fn_symbol: str, fn_va: int, referenced: set[str] | None
+) -> dict[str, int]:
+    """Dollar-label VAs from an already-parsed COFF model (see `_extract_local_labels`)."""
+    fn_sym = next((s for s in coff.symbols if str(s.name or "") == fn_symbol), None)
+    if fn_sym is None or fn_sym.section is None:
+        return {}
+    fn_sec = fn_sym.section.name
+    fn_off = fn_sym.value
+    out: dict[str, int] = {}
+    for sym in coff.symbols:
+        name = str(sym.name or "")
+        if not name.startswith("$") or sym.section is None:
+            continue
+        if sym.section.name != fn_sec:
+            continue
+        if referenced is not None and name not in referenced:
+            continue
+        out[name] = fn_va + (sym.value - fn_off)
+    return out
+
+
+def _extract_from_obj(
+    obj_path: str | Path, fn_symbol: str, fn_va: int, relocs: list[CoffRelocRecord]
+) -> tuple[dict[str, bytes], dict[str, int]]:
+    """String symbols + local labels for one compiled .obj, in one parse.
+
+    A splice set compiles one .obj per function; parsing it three times
+    (symbol bytes, relocs, then these two extractions) tripled the LIEF
+    cost of every function. COFF -- the round-trip path -- parses once here;
+    ELF keeps its single string pass and has no dollar labels; anything else
+    (Mach-O/OMF/unknown) falls back to the per-helper paths.
+    """
+    referenced = {r.symbol for r in relocs}
+    try:
+        with open(obj_path, "rb") as fh:
+            magic = fh.read(4)
+    except OSError:
+        return {}, {}
+    if magic == b"\x7fELF":
+        return _extract_elf_string_symbols(obj_path, referenced), {}
+    from rebrew.matcher.parsers import _detect_obj_format_data
+
+    if _detect_obj_format_data(magic) != "coff":
+        return _extract_string_symbols(obj_path, referenced), _extract_local_labels(
+            obj_path, fn_symbol, fn_va, referenced=referenced
+        )
+    import lief
+
+    try:
+        coff = lief.COFF.parse(str(obj_path))
+    except Exception:
+        return {}, {}
+    if coff is None:
+        return {}, {}
+    # Only the function's own referenced labels may be mapped -- sibling
+    # functions' labels share the section but not this function's layout.
+    return _coff_string_symbols(coff, referenced), _coff_local_labels(
+        coff, fn_symbol, fn_va, referenced
+    )
 
 
 def _extract_elf_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dict[str, bytes]:

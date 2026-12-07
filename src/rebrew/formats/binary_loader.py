@@ -29,6 +29,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
+lazy import bisect
 lazy import hashlib
 lazy import importlib.metadata
 lazy import io
@@ -1003,6 +1004,43 @@ def extract_raw_bytes(binary_path: Path, va: int, size: int) -> bytes:
         raise ValueError("Requested size must be non-negative")
     info = load_binary(binary_path)
     return extract_bytes_at_va(info, va, size, trim_padding=False) or b""
+
+
+def extract_bytes_many(binary_path: Path, requests: list[tuple[int, int]]) -> list[bytes]:
+    """Raw bytes for many ``(va, size)`` requests against one binary.
+
+    Batch sibling of :func:`extract_raw_bytes`: loads the binary once and
+    bisects the VA-sorted section table per request instead of re-resolving
+    and re-scanning per function. Results are byte-identical, request order
+    included: a miss, a BSS tail, and a past-the-image read all yield ``b""``
+    exactly as the single-request path does (``extract_bytes_at_va(...,
+    trim_padding=False) or b""``). A negative size raises, as there.
+    """
+    if not requests:
+        return []
+    for _va, size in requests:
+        if size < 0:
+            raise ValueError("Requested size must be non-negative")
+    info = load_binary(binary_path)
+    sections = sorted(info.sections.values(), key=lambda s: s.va)
+    starts = [s.va for s in sections]
+    extents = [section_extent(s) for s in sections]
+    data = info.data
+    out: list[bytes] = []
+    for va, size in requests:
+        idx = bisect.bisect_right(starts, va) - 1
+        chunk = b""
+        if 0 <= idx < len(sections) and va < starts[idx] + extents[idx]:
+            section = sections[idx]
+            offset = va - section.va
+            avail = section.raw_size - offset
+            if avail > 0:
+                max_read = min(size, avail)
+                file_pos = section.file_offset + offset
+                if file_pos >= 0 and file_pos + max_read <= len(data):
+                    chunk = data[file_pos : file_pos + max_read]
+        out.append(chunk)
+    return out
 
 
 # ---------------------------------------------------------------------------

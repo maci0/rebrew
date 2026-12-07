@@ -235,6 +235,67 @@ class TestExtractBytesAtVa:
         assert extract_raw_bytes(binary, section.va, 1) == b"\xc3"
         assert extract_raw_bytes(binary, section.va + section.raw_size, 7) == b""
 
+    def test_many_matches_raw_per_request(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """extract_bytes_many is byte-identical to per-request extract_raw_bytes."""
+        from rebrew.formats import binary_loader
+
+        binary = tmp_path / "test.bin"
+        content = b"\x00" * 0x800 + b"\xaa" * 0x100 + b"\xbb" * 0x100
+        binary.write_bytes(content)
+        info = BinaryInfo(
+            path=binary,
+            format="pe",
+            image_base=0x10000000,
+            text_va=0x10001000,
+            text_size=0x100,
+            text_raw_offset=0x400,
+            sections={
+                ".rdata": SectionInfo(
+                    name=".rdata", va=0x10002000, size=0x100, file_offset=0x500, raw_size=0x100
+                ),
+                ".text": SectionInfo(
+                    name=".text",
+                    va=0x10001000,
+                    size=0x200,
+                    file_offset=0x400,
+                    raw_size=0x100,
+                ),
+            },
+        )
+        loads = 0
+
+        def counting_load(path: Path) -> BinaryInfo:
+            nonlocal loads
+            loads += 1
+            return info
+
+        monkeypatch.setattr(binary_loader, "load_binary", counting_load)
+        requests = [
+            (0x10001000, 4),
+            (0x10001080, 8),
+            (0x10001100, 8),
+            (0x10002000, 4),
+            (0x10003000, 4),
+            (0x10001000, 0),
+        ]
+        expected = [binary_loader.extract_raw_bytes(binary, va, size) for va, size in requests]
+        loads = 0
+        assert binary_loader.extract_bytes_many(binary, requests) == expected
+        assert loads == 1
+
+    def test_many_rejects_negative_size(self, tmp_path: Path) -> None:
+        from rebrew.formats import binary_loader
+
+        with pytest.raises(ValueError, match="size"):
+            binary_loader.extract_bytes_many(tmp_path / "x.bin", [(0x1000, -1)])
+
+    def test_many_empty_requests_loads_nothing(self, tmp_path: Path) -> None:
+        from rebrew.formats import binary_loader
+
+        assert binary_loader.extract_bytes_many(tmp_path / "missing.bin", []) == []
+
     def test_va_not_in_section(self, tmp_path: Path) -> None:
         f = tmp_path / "test.bin"
         f.write_bytes(b"\x00" * 100)
