@@ -4,11 +4,7 @@ Edit this file by hand. Never overwrite it from `src/rebrew/AGENTS.md.template`.
 
 ## Documentation and comments
 
-Whenever editing documentation or comments, cut redundant wording and merge
-overlap while preserving exact meaning, scope, and precedence. Keep all
-constraints, invariants, requirements, prohibitions, exceptions, verification
-steps, paths, commands, references, statuses, and decisions. Leave functional
-code and machine-readable directives unchanged during prose edits.
+On documentation/comment edits, cut redundant wording and merge overlap, preserving meaning, scope, precedence, constraints, invariants, exceptions, verification steps, paths, commands, references, statuses, and decisions. Leave functional code and machine-readable directives unchanged.
 
 ## Overview
 
@@ -36,9 +32,7 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make gen-fixtures` after changing the fixture generator.
 - `make coverage` checks the `COV_FLOOR` line-coverage floor. Raise it only.
 
-Bare `uv run --frozen pytest` shares the pytest config. Make checks host
-prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands) and
-[test conventions](docs/DEVELOPMENT.md#test-conventions).
+Bare `uv run --frozen pytest` shares the pytest config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands) and [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
@@ -92,7 +86,7 @@ Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`). Never add `reb
 
 ## Test Patterns
 
-Never add `conftest.py`. Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None`, mock config with `SimpleNamespace`, and type config parameters as `Any`.
+Do not add fixtures to `tests/conftest.py` (its only fixture is `compiling_ops_in_process`, for supervised ops). Load `pytest_ansi_env`, `source_util`, `typer_command_cache`, `reply_paths`, and `hypothesis_profile` via `addopts`. Use `tmp_path` and inline helpers. Group tests by class, prefix helpers with `_`, annotate tests `-> None`, mock config with `SimpleNamespace`, and type config parameters as `Any`.
 
 Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binaries. `html_validate.py` runs W3C Nu against the dashboard shell and generated report pages, skipping when unavailable. Module- and session-scoped fixtures run once per xdist worker. Build expensive fixtures (analysis, wheel, rootfs) once per session under a file lock with `session_cache.build_once`. Copy before writing.
 
