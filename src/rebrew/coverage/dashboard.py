@@ -1792,6 +1792,12 @@ class _Handler(BaseHTTPRequestHandler):
     #: response to log), so without this total those requests are absent from
     #: every number ``/api/health`` and the shutdown line report.
     _timeouts: ClassVar[int] = 0
+    #: Connections refused by the in-flight cap (503 ``server_busy``), answered
+    #: before a handler thread existed, so they reach no ``log_request`` total
+    #: and are absent from every other count.  The ops server's
+    #: ``busy_refusals`` twin: the saturation signal a probe alerts on must
+    #: survive as a number, not only as one WARNING line per refused client.
+    _busy_refusals: ClassVar[int] = 0
     #: Requests past ``_SLOW_REQUEST_MS``.  ``_slowest_ms`` alone is a
     #: worst-case value: one outlier sets it for the whole run, and a route
     #: that degraded to sit just under the threshold on every request never
@@ -1820,6 +1826,7 @@ class _Handler(BaseHTTPRequestHandler):
             cls._client_errors = 0
             cls._not_modified = 0
             cls._timeouts = 0
+            cls._busy_refusals = 0
             cls._slow_requests = 0
             cls._slowest_ms = 0.0
             cls._latency_ms_total = 0.0
@@ -2397,7 +2404,8 @@ def served_totals() -> dict[str, Any]:
     carries the whole error rate (both ends of it) and the revalidation hit
     rate, not just the one half an operator would page on.  ``timeouts`` rides
     with them because a request that timed out never reaches ``log_request``
-    and so has no status in any other total.  ``slow_requests`` rides with them
+    and so has no status in any other total; ``busy_refusals`` rides with them
+    for the same reason (cap refusals are answered before a handler exists).  ``slow_requests`` rides with them
     because ``slowest_ms`` is a worst case: one outlier sets it for the whole
     run, and a route that degrades to sit just under the threshold on every
     request never moves it.  ``latency_ms_total``/``latency_ms_avg`` ride
@@ -2411,6 +2419,7 @@ def served_totals() -> dict[str, Any]:
             "client_errors": _Handler._client_errors,
             "not_modified": _Handler._not_modified,
             "timeouts": _Handler._timeouts,
+            "busy_refusals": _Handler._busy_refusals,
             "slow_requests": _Handler._slow_requests,
             "slowest_ms": round(_Handler._slowest_ms, 1),
             "latency_ms_total": round(_Handler._latency_ms_total, 1),
@@ -2466,6 +2475,9 @@ def _metrics_text(totals: dict[str, Any]) -> str:
         "# HELP rebrew_dashboard_timeouts_total Handler faults that timed out before a response was written.",
         "# TYPE rebrew_dashboard_timeouts_total counter",
         f"rebrew_dashboard_timeouts_total {totals['timeouts']}",
+        "# HELP rebrew_dashboard_busy_refusals_total Connections refused by the in-flight cap (503 server_busy), answered before a handler thread existed.",
+        "# TYPE rebrew_dashboard_busy_refusals_total counter",
+        f"rebrew_dashboard_busy_refusals_total {totals['busy_refusals']}",
         "# HELP rebrew_dashboard_slow_requests_total Requests at or over the slow threshold.",
         "# TYPE rebrew_dashboard_slow_requests_total counter",
         f"rebrew_dashboard_slow_requests_total {totals['slow_requests']}",
@@ -2573,6 +2585,8 @@ class _DashboardServer(ThreadingHTTPServer):
             _stamp_request(request_id, "")
             # No peer address, as in ``log_message``: an IP in a retained log is
             # personal data the request id and trace id already replace.
+            with _Handler._stats_lock:
+                _Handler._busy_refusals += 1
             log.warning(
                 "%s refusing connection trace_id=%s: %d already in flight (cap %d)",
                 request_id,
@@ -2813,6 +2827,7 @@ def main(
             f"{totals['server_errors']} server errors, "
             f"{totals['client_errors']} client errors, "
             f"{totals['timeouts']} timeouts, "
+            f"{totals['busy_refusals']} busy refusals, "
             f"{totals['slow_requests']} slow, "
             f"slowest {totals['slowest_ms']:.1f}ms[/dim]",
         )

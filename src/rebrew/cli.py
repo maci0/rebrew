@@ -1878,7 +1878,6 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
     when nothing matches — the caller then reports the failure with context.
     """
     import contextlib
-    import logging
 
     p = Path(source_arg)
     if p.exists() and p.is_file():
@@ -1940,7 +1939,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     function_entries=_func_entries,
                 )
             except Exception:  # per-file parse noise in a scan
-                logging.debug("Skipping %s during source resolution", src, exc_info=True)
+                log.debug("Skipping %s during source resolution", src, exc_info=True)
                 continue
             for a in annos:
                 if a.va == va_int:
@@ -2006,7 +2005,7 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     function_entries=_func_entries,
                 )
             except OSError, ValueError:
-                logging.debug("Skipping %s during source resolution", src, exc_info=True)
+                log.debug("Skipping %s during source resolution", src, exc_info=True)
                 continue
             for ann in annos:
                 if not ann.is_function:

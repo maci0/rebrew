@@ -106,6 +106,8 @@ lazy from rebrew.present import bar_plain
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_COLORS
 lazy from rebrew.utils import floor_pct, untrusted_ident
 
+log = logging.getLogger(__name__)
+
 # In multi-function output, show NEAR_MATCHING in bold yellow at this ratio.
 _NEAR_MATCHING_BOLD_THRESHOLD = 0.97
 
@@ -1807,7 +1809,7 @@ def _run_test_impl(
                 )
                 console.print(f"[dim]SIZE persisted → {int(size_val)}[/dim]")
             except Exception as exc:  # metadata write is best-effort
-                logging.warning(
+                log.warning(
                     "Could not persist SIZE for 0x%x: %s (downstream diff/diagnose near "
                     "may report an invalid size)",
                     va_int_for_promote,
@@ -1853,7 +1855,7 @@ def _run_test_impl(
                 # function, so a measurement run changes the build's flags.
                 console.print(f"[dim]CFLAGS persisted → {untrusted_ident(cflags_str)}[/dim]")
             except Exception as exc:  # metadata write is best-effort
-                logging.warning(
+                log.warning(
                     "Could not persist CFLAGS for 0x%x: %s (verify may recompile "
                     "with different flags and demote the match)",
                     va_int_for_promote,
@@ -1884,7 +1886,7 @@ def _run_test_impl(
                 )
                 console.print(f"[dim]TOOLCHAIN persisted → {untrusted_ident(toolchain)}[/dim]")
             except Exception as exc:  # metadata write is best-effort
-                logging.warning(
+                log.warning(
                     "Could not persist TOOLCHAIN for 0x%x: %s (verify may recompile "
                     "with the project default compiler)",
                     va_int_for_promote,
@@ -1963,7 +1965,7 @@ def _run_test_impl(
                 # status outranks the metadata STATUS, so patching the cache
                 # with a verdict the store refused would make `rebrew status`
                 # and `rebrew todo` report a status the store never accepted.
-                logging.warning(
+                log.warning(
                     "promotion policy refused %s for %s 0x%x: the function is "
                     "parked or classified as a documented STUB, so the verify "
                     "cache is left alone",
@@ -2633,7 +2635,7 @@ def _test_multi(
             else:
                 # Same refusal rule as the single-file path: a cache entry the
                 # store refused would outrank the metadata STATUS it never accepted.
-                logging.warning(
+                log.warning(
                     "promotion policy refused %s for %s 0x%x: the "
                     "function is parked or classified as a documented "
                     "STUB, so the verify cache is left alone",
@@ -2646,7 +2648,7 @@ def _test_multi(
             try:
                 set_fields_batch(cfg.metadata_dir, size_updates)
             except Exception as exc:  # metadata write is best-effort
-                logging.warning(
+                log.warning(
                     "Could not persist %d fixed SIZE value(s): %s (the .c still claims "
                     "the stale size)",
                     len(size_updates),
@@ -2665,7 +2667,7 @@ def _test_multi(
             try:
                 patch_verify_cache_entries(cfg, cache_patches)
             except Exception as exc:  # cache is best-effort; STATUS already persisted
-                logging.warning(
+                log.warning(
                     "Verify-cache patch failed for %d entries (status may be stale): %s",
                     len(cache_patches),
                     exc,

@@ -850,6 +850,7 @@ components:
         - client_errors
         - not_modified
         - timeouts
+        - busy_refusals
         - slow_requests
         - slowest_ms
         - latency_ms_total
@@ -911,6 +912,13 @@ components:
             never got a response, so it has no status and reaches no other
             total: a client that stopped reading mid-response is visible here
             and nowhere else.
+        busy_refusals:
+          type: integer
+          minimum: 0
+          description: >-
+            Connections refused by the in-flight cap (503 `server_busy`) since
+            the server started.  Answered before a handler thread existed, so
+            they reach no other total; this is the saturation signal.
         slow_requests:
           type: integer
           minimum: 0

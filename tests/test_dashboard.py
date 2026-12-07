@@ -4422,7 +4422,7 @@ class TestLifecycleLines:
         assert "INFO     Dashboard stopped." in rendered
         assert (
             "INFO     served 0 requests (0 revalidated), 0 server errors, "
-            "0 client errors, 0 timeouts, 0 slow, slowest 0.0ms" in rendered
+            "0 client errors, 0 timeouts, 0 busy refusals, 0 slow, slowest 0.0ms" in rendered
         )
 
     def test_a_crashed_run_is_reported_on_the_server_stream(
@@ -4722,6 +4722,30 @@ class TestConnectionTimeoutLine:
             payload = json.loads(served.handle("GET", "/api/health", {})[2])
             assert payload["timeouts"] == 4
             assert payload["slow_requests"] == 2
+        finally:
+            _Handler.reset_served_totals()
+
+    def test_busy_refusal_is_counted_where_the_probe_reads_it(self) -> None:
+        """A cap refusal never reaches a handler, so exits count it or nobody does."""
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        with _Handler._stats_lock:
+            _Handler._busy_refusals += 1
+        assert served_totals()["busy_refusals"] == 1
+        assert served_totals()["requests"] == 0
+        _Handler.reset_served_totals()
+        assert served_totals()["busy_refusals"] == 0
+
+    def test_health_reports_the_busy_refusal_total(self, dashboard: Dashboard) -> None:
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        try:
+            _Handler._busy_refusals = 3
+            served = Dashboard(dashboard.source, served=served_totals, snapshots=True)
+            payload = json.loads(served.handle("GET", "/api/health", {})[2])
+            assert payload["busy_refusals"] == 3
         finally:
             _Handler.reset_served_totals()
 

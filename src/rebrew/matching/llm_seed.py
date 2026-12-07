@@ -118,6 +118,8 @@ lazy from rebrew.utils import (
     truncate_text,
 )
 
+logger = logging.getLogger(__name__)
+
 # Cost / injection caps at the single LLM call site.
 _MAX_SOURCE_CHARS = 16_000  # ~4k tokens of C; larger functions truncate
 _MAX_RESPONSE_CHARS = 32_000
@@ -254,7 +256,7 @@ _cache_lock = threading.Lock()
 _usage_tls = threading.local()
 # Control characters (including newlines) in provider JSON fields let a
 # malicious or compromised endpoint forge log entries.  Replace them before
-# any ``logging.*`` call that interpolates untrusted response values.
+# any ``logger.*`` call that interpolates untrusted response values.
 _CTRL_CHAR_RE = KEY_CONTROL_RE
 #: Stand-in written over a secret in any text bound for a log or console.
 #: No bracket or asterisk characters: the same string can reach a Rich console
@@ -981,7 +983,7 @@ def _chat_choice_message(data: Any) -> dict[str, Any] | None:
     if not isinstance(choices, list) or not choices:
         return None
     if len(choices) > 1:
-        logging.warning(
+        logger.warning(
             "LLM response has %d choices despite n=1; using the first only",
             len(choices),
         )
@@ -994,7 +996,7 @@ def _chat_choice_message(data: Any) -> dict[str, Any] | None:
         # incomplete and the request was still billed: warn, and drop the
         # partial completion rather than feed a clipped function to the GA.
         level = logging.WARNING if finish_reason == "length" else logging.INFO
-        logging.log(
+        logger.log(
             level, "LLM choice dropped due to finish_reason=%s", sanitize_log_value(finish_reason)
         )
         return None
@@ -1007,11 +1009,11 @@ def _parse_response(data: Any) -> str:
     if isinstance(data, dict) and "error" in data:
         err = data["error"]
         err_msg = err.get("message") if isinstance(err, dict) else str(err)
-        logging.warning("LLM provider returned error envelope: %s", sanitize_log_value(err_msg))
+        logger.warning("LLM provider returned error envelope: %s", sanitize_log_value(err_msg))
     msg = _chat_choice_message(data)
     if msg is not None:
         if msg.get("refusal"):
-            logging.info("LLM seed model refused request: %s", sanitize_log_value(msg["refusal"]))
+            logger.info("LLM seed model refused request: %s", sanitize_log_value(msg["refusal"]))
             return ""
         content = msg.get("content")
         if isinstance(content, str):
@@ -1068,7 +1070,7 @@ def _log_usage(
     _record_usage(record, billed_ceiling=billed_ceiling)
     if usage:
         reported = sanitize_log_value(data.get("model") or model)
-        logging.info(
+        logger.info(
             "LLM seed usage: model=%s prompt=%s prompt_tokens=%s completion_tokens=%s "
             "total_tokens=%s latency=%.2fs seeds=%d rejected=%d",
             reported,
@@ -1081,7 +1083,7 @@ def _log_usage(
             rejected,
         )
     else:
-        logging.info(
+        logger.info(
             "LLM seed usage: model=%s prompt=%s tokens unreported latency=%.2fs "
             "seeds=%d rejected=%d",
             sanitize_log_value(data.get("model") or model) if isinstance(data, dict) else model,
@@ -1258,7 +1260,7 @@ def _warn_on_substituted_model(served: Any, requested: str) -> None:
         return
     if served.strip().lower() == requested.strip().lower():
         return
-    logging.warning(
+    logger.warning(
         "LLM provider served model %s, but %s was requested (pinned model "
         "substituted: seeding cost and results may differ)",
         sanitize_log_value(served),
@@ -1424,7 +1426,7 @@ def _request(
         # silently running the GA as if seeding had never been requested.  The
         # checked count is reported beside the total because the attempt cap
         # can leave blocks unread, and "none of them" would overclaim.
-        logging.warning(
+        logger.warning(
             "LLM seeding: response had %d fenced block(s), %d checked, none a valid %s "
             "(empty, refused, truncated, or name/prototype/C gate failed); "
             "GA continues without seeds",
@@ -1507,7 +1509,7 @@ def _send_seeds(
         exc = rs.outcome.exception() if rs.outcome is not None else None
         delay = rs.next_action.sleep if rs.next_action is not None else 0.0
         if exc is not None:
-            logging.warning(
+            logger.warning(
                 "LLM seeding connect attempt %d/%d never reached the provider (%s); "
                 "retrying in %.1fs",
                 rs.attempt_number,
@@ -1568,7 +1570,7 @@ def request_seeds(
         # nothing beats aborting a GA that has already burned hours of Wine
         # compiles over a config line.  The text quotes the offending value,
         # so it is sanitized like any other provider-controlled string.
-        logging.warning(
+        logger.warning(
             "LLM seeding misconfigured: %s — GA continues without seeds",
             sanitize_log_value(exc),
         )
@@ -1581,7 +1583,7 @@ def request_seeds(
     # against it, so any function the model invents would enter the GA.
     expect = _expected_signature(source)
     if expect is None:
-        logging.warning(
+        logger.warning(
             "LLM seeding skipped: cannot parse the source's function signature, "
             "so model output could not be validated against it"
         )
@@ -1600,7 +1602,7 @@ def request_seeds(
                     seeds.append(seed)
             # Cached seeds make no request, use no slot, and add no cost
             # record. The run total covers only paid requests.
-            logging.debug("LLM seeding: %d cached seed(s) for an identical prompt", len(seeds))
+            logger.debug("LLM seeding: %d cached seed(s) for an identical prompt", len(seeds))
             return seeds
         # Singleflight: an identical request already in flight is paid for
         # once.  False means a terminal outcome is cached; None means this
@@ -1630,7 +1632,7 @@ def _request_seed_answer(
     # Reserve an estimated cost before sending; cached prompts never reach here.
     billed_ceiling = _request_token_ceiling(source, count)
     if not _reserve_token_budget(billed_ceiling):
-        logging.warning(
+        logger.warning(
             "LLM seeding token budget exhausted (%s token(s) billed this process, "
             "one more request can cost %s; raise [llm] max_tokens or "
             "REBREW_LLM_MAX_TOKENS) — GA continues without seeds",
@@ -1642,7 +1644,7 @@ def _request_seed_answer(
         # Admitted against the token budget, then refused by the call ceiling:
         # nothing is sent, so the reservation goes back to the pool.
         _release_token_budget(billed_ceiling)
-        logging.warning(
+        logger.warning(
             "LLM seeding request budget exhausted (%s calls this process; "
             "raise [llm] max_requests or REBREW_LLM_MAX_REQUESTS) — "
             "GA continues without seeds",
@@ -1676,14 +1678,14 @@ def _request_seed_answer(
         # environment variable.
         detail = sanitize_log_value(exc, secrets=(conf.get("api_key", ""),))
         if status in _NO_RETRY_HTTP:
-            logging.warning(
+            logger.warning(
                 "LLM seeding HTTP %s (rate-limit/overload); not retrying — "
                 "GA continues without seeds: %s",
                 status,
                 detail,
             )
         else:
-            logging.warning("LLM seeding requested but failed: %s", detail)
+            logger.warning("LLM seeding requested but failed: %s", detail)
         return []
     except BaseException:
         # KeyboardInterrupt, SystemExit: no cost record follows, so hand the

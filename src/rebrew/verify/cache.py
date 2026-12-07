@@ -48,6 +48,8 @@ if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
     from rebrew.metadata.bindings import SourceBinding
 
+logger = logging.getLogger(__name__)
+
 #: Current cache schema version (flat rows).  The container changed with the
 #: rest of the stores (JSON to TOML); the row schema did not, so the version
 #: stays: a document's *shape* is what it guards.
@@ -867,7 +869,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
         try:
             raw = _read_cache_document(cache_path_for(cfg, for_read=True))
         except (OSError, ValueError) as exc:
-            logging.warning(
+            logger.warning(
                 "Could not read verify cache %s — status may be stale: %s", cache_path, exc
             )
             return
@@ -1030,7 +1032,7 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             atomic_write_text(cache_path, _dump_toml(toml_document(raw)), encoding="utf-8")
             _invalidate_verify_cache_memo(cache_path)
         except (OSError, TypeError) as exc:
-            logging.warning(
+            logger.warning(
                 "Could not patch verify cache %s — status may be stale: %s", cache_path, exc
             )
 
@@ -1058,7 +1060,7 @@ def load_verify_cache(cache_path: Path, cfg: ProjectConfig) -> VerifyCache | Non
         try:
             raw = _read_cache_document(cache_path)
         except (OSError, ValueError) as exc:
-            logging.warning("Ignoring corrupt verify cache %s: %s", cache_path, exc)
+            logger.warning("Ignoring corrupt verify cache %s: %s", cache_path, exc)
             return None
     else:
         return None
@@ -1068,7 +1070,7 @@ def load_verify_cache(cache_path: Path, cfg: ProjectConfig) -> VerifyCache | Non
         # A corrupt cache must not look like a cold start: status/todo would
         # silently fall back to metadata and the next verify would recompile
         # everything without explaining why the on-disk cache was ignored.
-        logging.warning("Ignoring corrupt verify cache %s: %s", cache_path, exc)
+        logger.warning("Ignoring corrupt verify cache %s: %s", cache_path, exc)
         return None
     # Header invalidation is per-entry via VerifyCacheEntry.headers_fp (a
     # reached-header fingerprint), checked at serve time in prepare_entries —
@@ -1227,7 +1229,7 @@ def save_verify_cache(
             binary_id(cfg) != current_binary_id
             or compiler_config_hash(cfg) != current_compiler_hash
         ):
-            logging.warning(
+            logger.warning(
                 "Verify cache %s identity changed while results were being saved; dropping this write",
                 cache_path,
             )
@@ -1239,7 +1241,7 @@ def save_verify_cache(
             try:
                 previous = _decode_nulls(tomllib.loads(read_toml_text(previous_path)))
             except (OSError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
-                logging.warning(
+                logger.warning(
                     "Could not read verify cache %s to preserve %d excluded "
                     "entries — refusing to overwrite (would erase them): %s",
                     cache_path,
@@ -1249,7 +1251,7 @@ def save_verify_cache(
                 return
             prev_entries = previous.get("entries") if isinstance(previous, dict) else None
             if not isinstance(prev_entries, dict):
-                logging.warning(
+                logger.warning(
                     "Verify cache %s has no usable entries map — refusing to "
                     "overwrite while preserving %d excluded VAs",
                     cache_path,
@@ -1259,7 +1261,7 @@ def save_verify_cache(
             if not cache_identity_matches(previous, cfg):
                 # Rows earned for another target/compiler.  Keep none of
                 # them; this run's own results are still written below.
-                logging.warning(
+                logger.warning(
                     "Verify cache %s was written for another target/compiler — "
                     "preserving none of its %d excluded VAs",
                     cache_path,
@@ -1351,7 +1353,7 @@ def save_baseline(
     path.parent.mkdir(parents=True, exist_ok=True)
     with _verify_cache_write_lock(path):
         if binary_id(cfg) != baseline["binary_id"]:
-            logging.warning(
+            logger.warning(
                 "Keeping the verify baseline because the reference changed before publication"
             )
             return

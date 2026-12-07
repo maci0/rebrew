@@ -494,7 +494,7 @@ def gen_globals_header(
                 function_entries=function_entries,
             )
         except Exception:  # one bad file must not abort the scan
-            logging.warning("Skipping %s: annotation parse failed", src, exc_info=True)
+            log.warning("Skipping %s: annotation parse failed", src, exc_info=True)
             continue
         for ann in annotations:
             if ann.is_function:
