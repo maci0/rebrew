@@ -1472,13 +1472,14 @@ class TestDemorgan:
         assert mut_demorgan("if (a && b) {}", _rng()) is None
 
     def test_chained_and_transforms(self) -> None:
-        """Chained operators — AST still matches innermost pair."""
+        """Chained operators nest left; the composite operand keeps its parens
+        so ``!a && b || !c`` cannot silently change meaning."""
         result = mut_demorgan("if (!(a && b && c)) {}", _rng())
-        assert result is None or "||" in result
+        assert result == "if ((!(a && b) || !c)) {}"
 
     def test_chained_or_transforms(self) -> None:
         result = mut_demorgan("if (!(x || y || z)) {}", _rng())
-        assert result is None or "&&" in result
+        assert result == "if ((!(x || y) && !z)) {}"
 
 
 class TestPostpreIncrement:

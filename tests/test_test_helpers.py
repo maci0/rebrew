@@ -444,8 +444,11 @@ class TestSizePersistence:
             ],
         )
         assert result.exit_code == 0, result.output
-        meta_path = tmp_path / "rebrew-functions.toml"
-        assert not meta_path.exists() or "size = 4" not in meta_path.read_text()
+        from rebrew.metadata.functions import get_entry
+
+        # --no-promote must not record the measured size: the entry keeps
+        # whatever write_source seeded (no size field at all).
+        assert "size" not in get_entry(tmp_path, 0x1000, "TEST")
 
 
 class TestFixSize:
@@ -654,8 +657,9 @@ class TestFixSize:
             ],
         )
         assert result.exit_code == 1, result.output
-        meta_path = tmp_path / "rebrew-functions.toml"
-        assert not meta_path.exists() or "size = 12" not in meta_path.read_text()
+        from rebrew.metadata.functions import get_entry
+
+        assert "size" not in get_entry(tmp_path, 0x1000, "X")
 
     def test_dry_run_previews_without_writing(self, tmp_path: Path, monkeypatch: Any) -> None:
         from typer.testing import CliRunner
@@ -688,8 +692,9 @@ class TestFixSize:
         )
         assert result.exit_code == 0, result.output
         assert "would fix SIZE 9 → 12" in result.output
-        meta_path = tmp_path / "rebrew-functions.toml"
-        assert not meta_path.exists() or "size = 12" not in meta_path.read_text()
+        from rebrew.metadata.functions import get_entry
+
+        assert "size" not in get_entry(tmp_path, 0x1000, "X")
 
     def test_fix_sizes_writes_the_va_selected_module(
         self, tmp_path: Path, monkeypatch: Any

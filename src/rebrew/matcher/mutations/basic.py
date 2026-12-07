@@ -1933,6 +1933,14 @@ def mut_demorgan(s: str, rng: random.Random) -> str | None:
     a = b_source[caps["a"].start_byte : caps["a"].end_byte]
     b = b_source[caps["b"].start_byte : caps["b"].end_byte]
 
+    # Chained !(a && b && c) nests left: @a is (a && b). Negating it bare
+    # splits on precedence (!a && b), changing meaning. Parenthesize a
+    # composite operand so the negation binds to the whole subexpression.
+    if caps["a"].type == "binary_expression":
+        a = b"(" + a + b")"
+    if caps["b"].type == "binary_expression":
+        b = b"(" + b + b")"
+
     if kind == "and":
         replacement = b"(!" + a + b" || !" + b + b")"
     else:
