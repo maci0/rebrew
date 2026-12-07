@@ -330,19 +330,34 @@ def clear_object_memo() -> None:
 
 
 def _parse_object_memoized(path: Path, data: bytes) -> Omf16Module:
-    """Decode *data* once per unchanged object; evict the oldest path past the cap."""
+    """Decode *data* once per unchanged object; evict the oldest path past the cap.
+
+    Callers get a copy: the cached module's mutable fields are shared, so
+    handing it out would let one consumer's edit poison the next lookup.
+    """
     key = str(path)
     with _OBJECT_MEMO_LOCK:
         hit = _OBJECT_MEMO.get(key)
         if hit is not None and hit[0] == data:
-            return hit[1]
+            cached = hit[1]
+            return Omf16Module(
+                code=cached.code,
+                publics=dict(cached.publics),
+                names=list(cached.names),
+                code_records=list(cached.code_records),
+            )
     mod = parse_omf16(data)
     with _OBJECT_MEMO_LOCK:
         _OBJECT_MEMO.pop(key, None)
         _OBJECT_MEMO[key] = (data, mod)
         while len(_OBJECT_MEMO) > _OBJECT_MEMO_MAX:
             _OBJECT_MEMO.pop(next(iter(_OBJECT_MEMO)))
-    return mod
+    return Omf16Module(
+        code=mod.code,
+        publics=dict(mod.publics),
+        names=list(mod.names),
+        code_records=list(mod.code_records),
+    )
 
 
 def parse_obj_omf16(

@@ -98,10 +98,21 @@ _JSON_TYPES = {
 }
 
 
+def _freeze_schema(value: Any) -> Any:
+    """Immutable twin of a decoded schema: mapping proxies and tuples."""
+    if isinstance(value, dict):
+        return types.MappingProxyType({k: _freeze_schema(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze_schema(item) for item in value)
+    return value
+
+
 @cache
-def _response_schemas() -> dict[str, object]:
+def _response_schemas() -> types.MappingProxyType[str, object]:
     contract = msgspec.json.decode(files("rebrew").joinpath("rebrew.schema.json").read_bytes())
-    return {name: op["response"] for name, op in contract["ops"].items()}
+    return types.MappingProxyType(
+        {name: _freeze_schema(op["response"]) for name, op in contract["ops"].items()}
+    )
 
 
 def reply_schema_error(name: str, reply: bytes) -> str | None:

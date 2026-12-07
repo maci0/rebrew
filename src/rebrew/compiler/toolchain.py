@@ -813,10 +813,16 @@ def invalidate_toolchain_digest(image: str | None = None) -> None:
         _toolchain_digest_generation += 1
         if image is None:
             _toolchain_digest_cache.clear()
+            _image_presence.clear()
+            _runtime_availability.clear()
+            _runtime_on_path_cache.clear()
         else:
             for key in list(_toolchain_digest_cache):
                 if key[1] == image:
                     _toolchain_digest_cache.pop(key, None)
+            for key in list(_image_presence):
+                if key[1] == image:
+                    _image_presence.pop(key, None)
     forget_image_tag(image)
 
 

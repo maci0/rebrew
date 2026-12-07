@@ -36,20 +36,32 @@ def toolchains_repo() -> Path:
     env = os.environ.get(TOOLCHAINS_DIR_ENV, "").strip()
     if env:
         return Path(env).expanduser()
-    return _sibling_toolchains_repo()
+    return _sibling_toolchains_repo_cached()
 
 
-@functools.cache
+@functools.lru_cache(maxsize=1)
 def _sibling_toolchains_repo() -> Path:
     """The checkout next to the one this module was imported from.
 
-    Cache the path once per process so status can look it up per compiled
-    entry without repeatedly resolving this file and statting its parents.
+    Cache a found checkout once per process so status can look it up per
+    compiled entry without repeatedly resolving this file and statting its
+    parents.  A missing checkout is not memoized: cloning it mid-process
+    is picked up on the next call.
     """
     for parent in Path(__file__).resolve().parents:
         if (parent / "pyproject.toml").is_file():
             return parent.parent / "recompile-toolchains"
     return Path("__no_recompile_toolchains_checkout__")
+
+
+def _sibling_toolchains_repo_cached() -> Path:
+    """Found sibling checkout, or the sentinel while none is locatable."""
+    if _sibling_toolchains_repo.cache_info().currsize:
+        return _sibling_toolchains_repo()
+    result = _sibling_toolchains_repo()
+    if result.name == "__no_recompile_toolchains_checkout__":
+        _sibling_toolchains_repo.cache_clear()
+    return result
 
 
 def vendored_path(sub: str) -> Path:

@@ -479,6 +479,24 @@ class TestInvalidateToolchainDigest:
         invalidate_toolchain_digest()
         assert _toolchain_digest_cache == {}
 
+    def test_invalidate_drops_presence_and_runtime_memos(self) -> None:
+        """A tag swap must not leave a positive presence/runtime answer behind."""
+        import rebrew.compiler.toolchain as toolchain_mod
+
+        toolchain_mod._image_presence.clear()
+        toolchain_mod._runtime_availability.clear()
+        toolchain_mod._runtime_on_path_cache.clear()
+        toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] = True
+        toolchain_mod._image_presence[(container_runtime(), "rebrew/gcc:14.2.0-linux-x64")] = True
+        toolchain_mod._runtime_availability[container_runtime()] = None
+        toolchain_mod.invalidate_toolchain_digest("rebrew/msvc:6.0-win32")
+        assert (container_runtime(), "rebrew/msvc:6.0-win32") not in toolchain_mod._image_presence
+        assert toolchain_mod._image_presence[(container_runtime(), "rebrew/gcc:14.2.0-linux-x64")]
+        toolchain_mod.invalidate_toolchain_digest()
+        assert toolchain_mod._image_presence == {}
+        assert toolchain_mod._runtime_availability == {}
+        assert toolchain_mod._runtime_on_path_cache == {}
+
     def test_cached_image_digest_skips_empty_failures(self, monkeypatch) -> None:
         """A failed inspect must not be memoized as an identity."""
         import rebrew.compiler.toolchain as toolchain_mod

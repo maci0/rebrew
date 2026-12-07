@@ -351,15 +351,9 @@ def start() -> None:
         raise OpsError(FORK_SERVER_WITHOUT_PRELOAD)
 
 
-@functools.cache
-def capabilities() -> Supervision:
-    """What this host can do for a supervised call, probed once per process.
-
-    Without the ``resource`` module or the ``forkserver`` start method (Windows) nothing
-    is probed.  Otherwise one child of the fork server, started now if it is not
-    running, sets every ceiling the ops declare and reports, and the worker checks it
-    can find and signal a call's processes.  Anything missing is logged.
-    """
+@functools.lru_cache(maxsize=1)
+def _probe_capabilities() -> Supervision:
+    """One probe of what this host can do; see :func:`capabilities`."""
     import importlib.util
 
     lacking = []
@@ -434,6 +428,27 @@ def capabilities() -> Supervision:
     if supervision.lacking or supervision.sweep or unproved:
         logger.warning("supervised ops are limited on this host: %s", supervision)
     return supervision
+
+
+def capabilities() -> Supervision:
+    """What this host can do for a supervised call, probed once per process.
+
+    Without the ``resource`` module or the ``forkserver`` start method (Windows) nothing
+    is probed.  Otherwise one child of the fork server, started now if it is not
+    running, sets every ceiling the ops declare and reports, and the worker checks it
+    can find and signal a call's processes.  Anything missing is logged.
+
+    A transient probe failure (no preload answer, no report) is not memoized:
+    the next call re-probes, so a fork server that was not ready yet does not
+    refuse every supervised op for the process lifetime.  A completed probe
+    that found real limits is memoized.
+    """
+    result = _probe_capabilities()
+    if not result.preloaded or result.lacking:
+        clear = getattr(_probe_capabilities, "cache_clear", None)
+        if clear is not None:
+            clear()
+    return result
 
 
 def _monotonic() -> float:

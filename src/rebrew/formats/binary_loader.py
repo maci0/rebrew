@@ -25,6 +25,7 @@ import functools
 import logging
 import os
 import threading
+import types
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -1449,19 +1450,20 @@ def detect_source_language(binary_path: Path) -> tuple[str, str]:
 
 @functools.cache
 def _arch_maps() -> tuple[
-    dict[lief.PE.Header.MACHINE_TYPES, str],
-    dict[lief.ELF.ARCH, str],
-    dict[lief.MachO.Header.CPU_TYPE, str],
+    types.MappingProxyType[lief.PE.Header.MACHINE_TYPES, str],
+    types.MappingProxyType[lief.ELF.ARCH, str],
+    types.MappingProxyType[lief.MachO.Header.CPU_TYPE, str],
 ]:
     """LIEF-enum-keyed ``(PE, ELF, Mach-O)`` arch maps, built on first use
     (LIEF import is deferred).
 
     Returned as one tuple so concurrent first callers never see a partly
-    built set; a racing duplicate build is harmless."""
+    built set; a racing duplicate build is harmless.  Mapping proxies keep
+    a caller from poisoning the shared tables."""
     import lief as _lf  # deferred: the 148ms native load happens here, not at import
 
     return (
-        {
+        types.MappingProxyType({
             _lf.PE.Header.MACHINE_TYPES.I386: "x86_32",
             _lf.PE.Header.MACHINE_TYPES.AMD64: "x86_64",
             _lf.PE.Header.MACHINE_TYPES.ARM: "arm32",
@@ -1474,8 +1476,8 @@ def _arch_maps() -> tuple[
             _lf.PE.Header.MACHINE_TYPES.ALPHA: "alpha",
             _lf.PE.Header.MACHINE_TYPES.ALPHA64: "alpha64",
             _lf.PE.Header.MACHINE_TYPES.IA64: "ia64",
-        },
-        {
+        }),
+        types.MappingProxyType({
             _lf.ELF.ARCH.I386: "x86_32",
             _lf.ELF.ARCH.X86_64: "x86_64",
             _lf.ELF.ARCH.ARM: "arm32",
@@ -1486,15 +1488,15 @@ def _arch_maps() -> tuple[
             _lf.ELF.ARCH.PPC64: "ppc64",
             _lf.ELF.ARCH.SH: "sh2",
             _lf.ELF.ARCH.XTENSA: "xtensa",
-        },
-        {
+        }),
+        types.MappingProxyType({
             _lf.MachO.Header.CPU_TYPE.X86: "x86_32",
             _lf.MachO.Header.CPU_TYPE.X86_64: "x86_64",
             _lf.MachO.Header.CPU_TYPE.ARM: "arm32",
             _lf.MachO.Header.CPU_TYPE.ARM64: "arm64",
             _lf.MachO.Header.CPU_TYPE.POWERPC: "ppc32",
             _lf.MachO.Header.CPU_TYPE.POWERPC64: "ppc64",
-        },
+        }),
     )
 
 

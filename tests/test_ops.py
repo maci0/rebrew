@@ -1393,6 +1393,17 @@ class TestListingRenderer:
         assert asm.listing_renderer().startswith(asm.LISTING_RENDERER + "+capstone-")
         assert (asm.LISTING_RENDERER, digest.hexdigest()) == (RECORDED_RENDERER, RECORDED_DIGEST)
 
+    def test_a_nasm_none_renderer_is_not_memoized(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Installing nasm mid-process must be picked up, not frozen as ``nasm-none``."""
+        from rebrew.binary import asm
+
+        asm._listing_renderer_cached.cache_clear()
+        asm._nasm_present.cache_clear()
+        monkeypatch.setattr(asm.shutil, "which", lambda _name: None)
+        assert asm.listing_renderer().endswith("+nasm-none")
+        monkeypatch.setattr(asm.shutil, "which", lambda _name: "/usr/bin/nasm")
+        assert not asm.listing_renderer().endswith("+nasm-none")
+
 
 class TestFunctionOps:
     def _address(self, project: Path, **extra: Any) -> dict[str, Any]:
@@ -3903,6 +3914,23 @@ class TestReconstructionOps:
         )
         status, reply = dispatch(config, "rebrew.release", b"{}")
         assert status == 200, reply
+
+    def test_a_transient_probe_failure_is_reprobed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A fork server not ready on the first probe must not refuse for the process lifetime."""
+        from rebrew.ops import supervise
+
+        answers = [supervise.Supervision(preloaded=False), supervise.Supervision()]
+        calls = {"n": 0}
+
+        def _fake_probe() -> supervise.Supervision:
+            calls["n"] += 1
+            return answers.pop(0)
+
+        _fake_probe.cache_clear = lambda: None  # type: ignore[attr-defined]
+        monkeypatch.setattr(supervise, "_probe_capabilities", _fake_probe)
+        assert not supervise.capabilities().preloaded
+        assert supervise.capabilities().preloaded
+        assert calls["n"] == 2
 
     def test_received_returns_none_past_deadline_without_blocking(self) -> None:
         """A probe child that never sends (wedged, alive) must time out, not park recv()."""

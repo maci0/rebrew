@@ -1693,19 +1693,29 @@ def _run_nasm(source: str, *, tmpdir: Path | None = None) -> bytes | None:
 
 
 @functools.lru_cache(maxsize=1)
+def _nasm_present() -> bool:
+    """Memoized positive nasm-on-PATH answer."""
+    return True
+
+
 def _nasm_on_path() -> bool:
-    """Whether nasm resolves on ``PATH``; the answer is process-invariant and
-    ``--all`` calls this once per function."""
-    return shutil.which("nasm") is not None
+    """Whether nasm resolves on ``PATH``.
+
+    Positive answers are memoized; a miss is rechecked on the next call, so
+    installing nasm mid-process is picked up instead of freezing ``db``-bytes
+    listings for the process lifetime.
+    """
+    if _nasm_present.cache_info().currsize:
+        return True
+    if shutil.which("nasm") is None:
+        return False
+    _nasm_present()
+    return True
 
 
-@functools.cache
-def listing_renderer() -> str:
-    """The renderer the listing ops report: :data:`LISTING_RENDERER` with the
-    capstone and nasm versions, which change the text without a code change
-    (without nasm every NASM instruction is ``db`` bytes):
-    ``<revision>+capstone-<version>+nasm-<version>``,
-    ``nasm-none`` when nasm is not on ``PATH`` or does not answer ``-v``."""
+@functools.lru_cache(maxsize=1)
+def _listing_renderer_cached() -> str:
+    """Memoized complete listing renderer (nasm answered ``-v``)."""
     import capstone
 
     nasm = "none"
@@ -1718,6 +1728,24 @@ def listing_renderer() -> str:
         if len(words) > 2 and words[:2] == ["NASM", "version"]:
             nasm = words[2]
     return f"{LISTING_RENDERER}+capstone-{capstone.__version__}+nasm-{nasm}"
+
+
+def listing_renderer() -> str:
+    """The renderer the listing ops report: :data:`LISTING_RENDERER` with the
+    capstone and nasm versions, which change the text without a code change
+    (without nasm every NASM instruction is ``db`` bytes):
+    ``<revision>+capstone-<version>+nasm-<version>``,
+    ``nasm-none`` when nasm is not on ``PATH`` or does not answer ``-v``.
+
+    A ``nasm-none`` answer is not memoized; the next call retries the probe,
+    so installing nasm (or it answering again) is picked up mid-process.
+    """
+    if _listing_renderer_cached.cache_info().currsize:
+        return _listing_renderer_cached()
+    result = _listing_renderer_cached()
+    if result.endswith("+nasm-none"):
+        _listing_renderer_cached.cache_clear()
+    return result
 
 
 def _roundtrip_exit_code(passed: bool, message: str) -> int:
