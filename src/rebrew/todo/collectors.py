@@ -781,7 +781,16 @@ def collect_library_candidates(
         # then recommended as a candidate, which is exactly the wrong answer
         # for a thunk or library stub the probe could not classify.
         try:
-            unmatchable = detect_unmatchable(va, size, binary_info, iat_set, ignored, name)
+            unmatchable = detect_unmatchable(
+                va,
+                size,
+                binary_info,
+                iat_set,
+                ignored,
+                name,
+                cs_arch=getattr(cfg, "capstone_arch", None),
+                cs_mode=getattr(cfg, "capstone_mode", None),
+            )
         except (TypeError, ValueError, AttributeError) as exc:
             log.warning(
                 "unmatchable probe failed for %s (0x%08x): %s", name, va, exc, exc_info=True

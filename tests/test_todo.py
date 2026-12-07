@@ -1064,6 +1064,28 @@ class TestCollectors:
             for i in _collect_library_candidates([normal], existing, cfg)
         )
 
+    def test_library_candidates_read_bytes_as_the_target_arch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A non-x86 library function whose bytes decode as x86 ``rep movsb`` is still a
+        candidate: the lane classifies with the target's architecture (D-engines10-1004)."""
+        import capstone
+
+        monkeypatch.setattr(
+            "rebrew.todo.collectors.load_target_binary", lambda cfg: SimpleNamespace()
+        )
+        monkeypatch.setattr(
+            "rebrew.naming.extract_bytes_at_va", lambda *a, **k: b"\xf3\xa4" + b"\x00" * 14
+        )
+        cfg = SimpleNamespace(
+            library_modules={"MSVCRT"},
+            capstone_arch=capstone.CS_ARCH_MIPS,
+            capstone_mode=capstone.CS_MODE_MIPS32 | capstone.CS_MODE_BIG_ENDIAN,
+        )
+        func = FunctionEntry(va=0x1000, size=16, name="_malloc")
+        items = _collect_library_candidates([func], {}, cfg)
+        assert [(i.category, i.va) for i in items] == [(CAT_IDENTIFY_LIBRARY, 0x1000)]
+
     @pytest.mark.parametrize("ambiguous", [False, True])
     def test_unattributed_library_code_is_an_identify_action(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ambiguous: bool

@@ -82,6 +82,7 @@ def detect_unmatchable(
     """Check if a function is unmatchable from C source.
 
     Returns a reason string if unmatchable, or None if it appears normal.
+    The byte patterns are x86; for another *cs_arch* only the config lists apply.
     """
     # 1. Explicit IAT thunk list from config
     if iat_thunks and va in iat_thunks:
@@ -91,8 +92,9 @@ def detect_unmatchable(
     if ignored_symbols and name in ignored_symbols:
         return f"ignored symbol: {name}"
 
-    # 3. Byte-pattern detection (requires binary)
-    if binary_info is None:
+    # 3. Byte-pattern detection (requires binary); every pattern below is x86.
+    arch = cs_arch if cs_arch is not None else capstone.CS_ARCH_X86
+    if binary_info is None or arch != capstone.CS_ARCH_X86:
         return None
 
     raw = extract_bytes_at_va(binary_info, va, max(size, 8), padding_bytes=())
@@ -117,7 +119,6 @@ def detect_unmatchable(
         return "SEH handler (fs:[0] access)"
 
     # 3d. ASM-origin CRT patterns (via disassembly to avoid false positives in immediates)
-    arch = cs_arch if cs_arch is not None else capstone.CS_ARCH_X86
     mode = cs_mode if cs_mode is not None else capstone.CS_MODE_32
     md = capstone_handle(arch, mode)
     # Disassemble only the function's OWN bytes: `raw` is `max(size, 8)` long to

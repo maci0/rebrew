@@ -2,6 +2,8 @@
 
 from types import SimpleNamespace
 
+import pytest
+
 from rebrew.naming import (
     estimate_difficulty,
     make_filename,
@@ -229,6 +231,27 @@ class TestDetectUnmatchablePatterns:
 
     def test_normal_code_returns_none(self, monkeypatch) -> None:
         assert self._run(monkeypatch, b"\x55\x8b\xec\x5d\xc3", 5) is None
+
+    @pytest.mark.parametrize(
+        ("raw", "size"),
+        [(b"\xc3\x00", 2), (b"\xff\x25\x00\x10\x00\x00\x00\x00", 8), (b"\x64\xa1" + bytes(6), 8)],
+    )
+    def test_x86_patterns_are_not_applied_to_other_arches(
+        self, monkeypatch, raw: bytes, size: int
+    ) -> None:
+        """x86 opcode bytes mean nothing in a MIPS function (D-engines10-1004)."""
+        import capstone
+
+        from rebrew.naming import detect_unmatchable
+
+        monkeypatch.setattr("rebrew.naming.extract_bytes_at_va", lambda *a, **k: raw)
+        mode = capstone.CS_MODE_MIPS32 | capstone.CS_MODE_BIG_ENDIAN
+        assert (
+            detect_unmatchable(
+                0x1000, size, SimpleNamespace(), cs_arch=capstone.CS_ARCH_MIPS, cs_mode=mode
+            )
+            is None
+        )
 
 
 class TestDetectUnmatchableConfig:
