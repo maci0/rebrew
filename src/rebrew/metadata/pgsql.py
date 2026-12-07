@@ -48,10 +48,45 @@ _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
 #: PostgreSQL cannot derive a range from LIKE, so the listing scans the
 #: project's rows.  ``text_pattern_ops`` indexes byte order regardless of
 #: collation, which is what the prefix and range predicates need.
-_INDEX = (
-    f"CREATE INDEX IF NOT EXISTS rebrew_metadata_documents_path_prefix "
-    f"ON {_TABLE} (project, path text_pattern_ops)"
-)
+_INDEX_NAME = "rebrew_metadata_documents_path_prefix"
+_INDEX_QUALIFIED = f"public.{_INDEX_NAME}"
+_INDEX = f"CREATE INDEX IF NOT EXISTS {_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops)"
+
+
+def _ensure_prefix_index(connection: Any) -> None:
+    """Create the prefix index, rebuilding it when missing, invalid or wrong.
+
+    Runs inside the caller's transaction under the first-use advisory lock.
+    ``CREATE INDEX IF NOT EXISTS`` alone cannot repair either case that
+    matters: an index left invalid by a failed build already carries the
+    name, so the create no-ops and ``documents()`` keeps scanning; and a
+    same-name index over the wrong columns/opclasses is equally inert.
+    Drop and recreate unless the catalog shows a valid index over exactly
+    ``(project, path)`` with ``text_pattern_ops`` on ``path``.
+    """
+    row = connection.execute(
+        "SELECT i.indisvalid, "
+        "(SELECT string_agg(a.attname, ',' ORDER BY k.ord) "
+        "FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord) "
+        "JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum), "
+        "(SELECT string_agg(o.opcname, ',' ORDER BY k.ord) "
+        "FROM unnest(i.indclass) WITH ORDINALITY AS k(oid, ord) "
+        "JOIN pg_opclass o ON o.oid = k.oid) "
+        "FROM pg_index i WHERE i.indrelid = to_regclass(%s) AND i.indexrelid = to_regclass(%s)",
+        (_TABLE, _INDEX_QUALIFIED),
+    ).fetchone()
+    if (
+        row is not None
+        and row[0] is True
+        and row[1] == "project,path"
+        and row[2] == "text_ops,text_pattern_ops"
+    ):
+        return
+    if row is not None:
+        connection.execute(f"DROP INDEX IF EXISTS {_INDEX_QUALIFIED}")
+    connection.execute(_INDEX)
+
+
 _PATH_CHECK_DEF = f"CHECK ({_PATH_CHECK})"
 _PATH_CHECK_NAME = "rebrew_metadata_documents_path_check"
 
@@ -251,8 +286,9 @@ class PgsqlStore:
         the same name in the same transaction (drop, add ``NOT VALID``,
         validate), so no ``_v4``/``_v5`` pair competes and a violating row
         rolls the swap back; a table already carrying the current CHECK
-        keeps it (validation is a no-op then).  The index creation is
-        idempotent either way.
+        keeps it (validation is a no-op then).  The prefix index is
+        ensured too (see :func:`_ensure_prefix_index`): a missing or
+        invalid one is dropped and rebuilt, never left to no-op.
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
         present_checks = {
@@ -296,7 +332,7 @@ class PgsqlStore:
             raise
         except Exception as exc:
             raise MetadataStorageError("unsupported PostgreSQL metadata schema") from exc
-        connection.execute(_INDEX)
+        _ensure_prefix_index(connection)
         try:
             cache = getattr(connection, "_rebrew_present_cache", None)
             if isinstance(cache, dict):
@@ -430,6 +466,15 @@ class PgsqlStore:
                     # other drift still raises.
                     self._upgrade_schema(connection)
                     present = self._present(connection)
+                if present:
+                    # ``_present`` deliberately ignores the prefix index
+                    # (a performance aid, not integrity), so a missing or
+                    # invalid one would otherwise degrade ``documents()``
+                    # to a scan forever.  Repair it here, under the same
+                    # advisory lock that serializes first-use DDL; an
+                    # already-valid index costs one catalog read.
+                    connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
+                    _ensure_prefix_index(connection)
                 if not present:
                     # Serialize first-use DDL across projects sharing the same database.
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))

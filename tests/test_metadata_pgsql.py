@@ -278,6 +278,11 @@ class TestPgsqlConfig:
             def fetchall(self) -> Any:
                 return self._rows
 
+            def fetchone(self) -> Any:
+                # No prefix-index catalog row: ``_ensure_prefix_index``
+                # creates it, which these CHECK-focused tests ignore.
+                return self._rows[0] if self._rows else None
+
         seen: list[str] = []
 
         class _Connection:
@@ -313,6 +318,11 @@ class TestPgsqlConfig:
             def fetchall(self) -> Any:
                 return self._rows
 
+            def fetchone(self) -> Any:
+                # No prefix-index catalog row: ``_ensure_prefix_index``
+                # creates it, which these CHECK-focused tests ignore.
+                return self._rows[0] if self._rows else None
+
         seen: list[str] = []
 
         class _Connection:
@@ -344,6 +354,11 @@ class TestPgsqlConfig:
             def fetchall(self) -> Any:
                 return self._rows
 
+            def fetchone(self) -> Any:
+                # No prefix-index catalog row: ``_ensure_prefix_index``
+                # creates it, which these CHECK-focused tests ignore.
+                return self._rows[0] if self._rows else None
+
         seen: list[str] = []
 
         class _Connection:
@@ -362,6 +377,48 @@ class TestPgsqlConfig:
         assert any("revision > 0" in sql for sql in adds)
         assert any("schema_version = 1" in sql for sql in adds)
         assert len(validates) == 3
+
+    def test_ensure_prefix_index_rebuilds_invalid_and_skips_valid(self) -> None:
+        # ``CREATE INDEX IF NOT EXISTS`` no-ops on an invalid same-name
+        # index (a failed build), leaving ``documents()`` scanning, and on
+        # a same-name index over the wrong columns/opclasses.  The repair
+        # must drop and recreate those, create a missing one, and leave a
+        # valid (project, path) text_pattern_ops index untouched.  The fake
+        # returns the catalog row ``_ensure_prefix_index`` keys on.
+        from rebrew.metadata import pgsql
+
+        valid = (True, "project,path", "text_ops,text_pattern_ops")
+        cases = (
+            # (catalog row, drops, creates)
+            (valid, 0, 0),
+            ((False, "project,path", "text_ops,text_pattern_ops"), 1, 1),
+            ((True, "path,project", "text_pattern_ops,text_ops"), 1, 1),
+            ((True, "project,path", "text_ops,text_ops"), 1, 1),
+            (None, 0, 1),
+        )
+        for row, drops, creates in cases:
+
+            class _Cursor:
+                def __init__(self, value: Any) -> None:
+                    self._value = value
+
+                def fetchone(self) -> Any:
+                    return self._value
+
+            seen: list[str] = []
+
+            class _Connection:
+                def execute(
+                    self, sql: str, params: Any = None, _row: Any = row, _seen: Any = seen
+                ) -> Any:
+                    _seen.append(sql)
+                    if "pg_index" in sql:
+                        return _Cursor(_row)
+                    return _Cursor(None)
+
+            pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
+            assert len([sql for sql in seen if "DROP INDEX" in sql]) == drops, row
+            assert len([sql for sql in seen if sql.startswith("CREATE INDEX")]) == creates, row
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
         # ``documents`` must push the parent filter into SQL (PK prefix
