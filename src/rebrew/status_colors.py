@@ -1,4 +1,4 @@
-"""Shared status colors, owned by relumea-brand and copied with provenance.
+"""Shared status colors, copied from the relumea-brand palette.
 
 LIGHT mirrors the web word tokens; TERMINAL balances black and white grounds.
 Keep verdicts, origin, activity and warnings semantically separate.

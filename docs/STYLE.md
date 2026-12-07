@@ -16,7 +16,7 @@ schema, and edge-case details. See the [documentation index](README.md).
 
 ## Writing rules
 
-- Apply the [prose and comment rules](../AGENTS.md#documentation-and-comments)
+- Apply the [prose and comment rules](../AGENTS.md)
   whenever editing documentation.
 - Lead with the task or contract and its command, file, field, or result.
 - Use exact spellings for command names, options, fields, and paths. Mark
