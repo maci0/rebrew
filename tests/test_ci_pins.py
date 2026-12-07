@@ -1765,6 +1765,11 @@ class TestCiPins:
             assert "--offline" in flags, flags
             assert "--no-sources" in flags, flags
             assert "--no-create-gitignore" in flags, flags
+            # `--managed-python` alone left the patch to discovery
+            # (.python-version, else an ambient UV_PYTHON / active venv):
+            # an explicit `--python $(PYTHON_PIN)` pins the isolated build
+            # env to the same interpreter UV_RUN_TOOLS and buildinfo record.
+            assert "--python $(PYTHON_PIN)" in flags, flags
 
     def test_sdist_check_does_not_rebuild_over_the_sbom(self) -> None:
         """`sdist-check` must not re-run `build` and wipe dist/.
@@ -2167,7 +2172,8 @@ class TestCiPins:
         # Clean before building too: setuptools packs leftover build/lib files
         # into the wheel.
         assert text.index("rm -rf build rebrew.egg-info") < text.index(
-            "uv build --sdist --managed-python --offline --no-sources --no-create-gitignore --out-dir dist"
+            "uv build --sdist --managed-python --python $(PYTHON_PIN) --offline"
+            " --no-sources --no-create-gitignore --out-dir dist"
         )
         # setuptools pin must be read from pyproject.toml, not hardcoded —
         # otherwise bumping build-system.requires leaves a lying buildinfo.
