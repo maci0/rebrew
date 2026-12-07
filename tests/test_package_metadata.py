@@ -632,6 +632,82 @@ class TestDeclaredScripts:
         assert name == "rebrew" or name.startswith("rebrew-"), name
 
 
+#: Module names a *test gate* may skip on, each mapped to the distribution
+#: that supplies it.  ``pytest.importorskip`` and ``find_spec`` gates hide a
+#: whole file (or test) behind one name; a typo there collects nothing and the
+#: suite stays green, so every gated name must resolve to a declared
+#: requirement.  Stdlib names (``fcntl``) are exempt below, not here.
+_GATED_TEST_IMPORTS = {
+    "angr": "prove extra",
+    "capstone": "core requirement",
+    "declib": "binsync extra",
+    "lief": "core requirement",
+    "m2c": "m2c dependency group",
+    "pefile": "transitive of angr/cle in the lock; gates one checksum test",
+    "resembl": "similarity dependency group",
+}
+
+#: Calls that gate a test file or test on one module name.  The plain
+#: function names are matched, so ``pytest.importorskip`` and
+#: ``importlib.util.find_spec`` both read; a monkeypatched ``find_spec`` with
+#: a computed argument is not a gate and is skipped.
+_GATE_HELPERS = frozenset({"importorskip", "find_spec"})
+
+
+def _gated_module_names(path: Path) -> frozenset[str]:
+    """Module names *path* gates tests on, from ``importorskip``/``find_spec`` literals."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if called not in _GATE_HELPERS or not node.args:
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str) and first.value:
+            found.add(first.value.split(".", 1)[0])
+    return frozenset(found)
+
+
+class TestGatedTestImports:
+    """Every gated test name resolves to a declared distribution.
+
+    ``pytest.importorskip("declib")`` at module scope drops the file from
+    collection when the import fails, so a misspelled or undeclared name
+    hides tests with no red anywhere.  The dev-tree import gate above
+    checks real ``import`` statements only; it cites ``declib``/``angr`` via
+    ``_OPTIONAL_IMPORTS`` for ``src/``, never for a test gate.  This is its
+    counterpart for gates: stdlib names pass, every other name must map to
+    a distribution declared in ``[project]`` or a dependency group, and the
+    table above must stay exact so a dropped requirement cannot hide behind
+    a stale allowance.
+    """
+
+    def test_every_gated_name_is_declared(self) -> None:
+        stdlib = set(sys.stdlib_module_names)
+        declared = TestDevTreeDependencies._declared_everywhere()
+        undeclared: set[str] = set()
+        gated: set[str] = set()
+        for path in sorted((ROOT / "tests").glob("test_*.py")):
+            for name in _gated_module_names(path):
+                gated.add(name)
+                if name in stdlib or name in _GATED_TEST_IMPORTS:
+                    continue
+                if name in declared or _IMPORT_NAME_TO_DISTRIBUTION.get(name, name) in declared:
+                    continue
+                undeclared.add(name)
+        assert not undeclared, (
+            "gates a test file/test on an undeclared module (add the requirement "
+            "line, or a _GATED_TEST_IMPORTS entry with its reason): "
+            f"{sorted(undeclared)}"
+        )
+        stale = sorted(
+            name for name in _GATED_TEST_IMPORTS if name not in gated and name not in stdlib
+        )
+        assert not stale, f"_GATED_TEST_IMPORTS names no live gate: {stale}"
+
+
 class TestTopLevelExports:
     """``from rebrew import *`` binds what ``__all__`` names.
 
