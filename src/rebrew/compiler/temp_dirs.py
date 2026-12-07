@@ -222,9 +222,10 @@ def sweep_stale_temp_dirs(
                         directory = Path(parent) / name
                         if directory.is_symlink():
                             continue
-                        if hasattr(os, "getuid") and directory.stat().st_uid != os.getuid():
+                        mode_uid = directory.stat()
+                        if hasattr(os, "getuid") and mode_uid.st_uid != os.getuid():
                             continue
-                        directory.chmod(directory.stat().st_mode | 0o700)
+                        directory.chmod(mode_uid.st_mode | 0o700)
             remove_tree(entry)
         except OSError as exc:
             # Busy mount, or a peer that recreated it: leave it for the next

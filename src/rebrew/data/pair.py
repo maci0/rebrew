@@ -269,15 +269,26 @@ def _check_proposals(plan: list[dict[str, Any]]) -> None:
     """Reject all colliding proposals before any metadata or source is written."""
     for side in ("a", "b"):
         proposed = [p for p in plan if p["action"] in ("create-" + side, "create-both")]
+        # Parse each range once and sweep in start order: only rows starting
+        # before the current row ends can overlap it, so the scan is the
+        # same overlapping pair set as the all-pairs check without its
+        # O(n^2) re-parsing on large proposal lists.
+        spans = sorted(
+            (
+                (
+                    start := int(p[side + "_row"], 16),
+                    start + max(try_parse_int(p.get("size")) or 1, 1),
+                    p,
+                )
+                for p in proposed
+            ),
+            key=lambda span: (span[0], span[1]),
+        )
         conflicts: set[int] = set()
-        for i, p in enumerate(proposed):
-            start = int(p[side + "_row"], 16)
-            end = start + max(try_parse_int(p.get("size")) or 1, 1)
-            for q in proposed[i + 1 :]:
-                other = int(q[side + "_row"], 16)
-                other_end = other + max(try_parse_int(q.get("size")) or 1, 1)
-                if start >= other_end or other >= end:
-                    continue
+        for i, (start, end, p) in enumerate(spans):
+            for other, _other_end, q in spans[i + 1 :]:
+                if other >= end:
+                    break
                 same = start == other and all(
                     p.get(k) == q.get(k) for k in ("name", "size", "type", "kind", "section")
                 )

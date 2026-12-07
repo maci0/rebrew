@@ -49,6 +49,13 @@ _CALLING_CONVENTIONS = frozenset(
     }
 )
 
+#: Longest-first convention order.  ``_without_calling_convention`` and
+#: ``_spell_pointer_stars`` scan it per type spelling, so the sort (and its
+#: per-call key computation) is paid once here, not on every call.
+_CALLING_CONVENTIONS_BY_LENGTH: tuple[str, ...] = tuple(
+    sorted(_CALLING_CONVENTIONS, key=len, reverse=True)
+)
+
 # Pre-compiled regex for stripping calling conventions (used by strip_cc).
 _CC_PATTERN = re.compile(
     r"\b("
@@ -529,7 +536,7 @@ def _without_calling_convention(text: str) -> str:
     ``__cdecl*row`` is ``*row``. The convention is not the name, and a
     name that only starts with the same letters stays a name.
     """
-    for convention in sorted(_CALLING_CONVENTIONS, key=len, reverse=True):
+    for convention in _CALLING_CONVENTIONS_BY_LENGTH:
         if not text.startswith(convention):
             continue
         rest = text.removeprefix(convention)
@@ -545,7 +552,7 @@ def _spell_pointer_stars(stars: str) -> str:
     Normalization glues ``__cdecl *`` into ``__cdecl*``. The convention
     stays on the pointer.
     """
-    for convention in sorted(_CALLING_CONVENTIONS, key=len, reverse=True):
+    for convention in _CALLING_CONVENTIONS_BY_LENGTH:
         rest = stars[len(convention) :]
         if stars.startswith(convention) and rest.startswith("*"):
             return f"{convention} {rest}"

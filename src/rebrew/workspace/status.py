@@ -8,6 +8,7 @@ portal statuses are not interchangeable with :data:`KNOWN_STATUSES`.
 
 from __future__ import annotations
 
+import functools
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -116,8 +117,16 @@ STATUS_ALIASES: dict[str, str] = {
 }
 
 
+@functools.lru_cache(maxsize=512)
 def canonical_status(status: str) -> str:
-    """Return *status* in its canonical (upper-case, trimmed) spelling."""
+    """Return *status* in its canonical (upper-case, trimmed) spelling.
+
+    Memoized: whole-project passes canonicalize the same handful of status
+    spellings once per function row (``effective_status`` alone does it
+    twice per row), and the fold is pure.  512 entries cover every status
+    vocabulary plus hand-edited spellings a project plausibly holds; the
+    bound keeps arbitrary strings from growing the cache without limit.
+    """
     folded = status.strip().upper()
     return STATUS_ALIASES.get(folded, folded)
 
@@ -211,9 +220,14 @@ FUZZY_STATUSES: tuple[str, ...] = ("NEAR_MATCHING", "PROVEN")
 PARTIAL_COMPARISON_STATUSES: tuple[str, ...] = ("NEAR_MATCHING", "STUB", "SIZE_MISMATCH")
 
 
+@functools.lru_cache(maxsize=4096)
 def effective_status(ann_status: str, cached: str | None) -> str:
     """Status reported for a function: *ann_status* overlaid by the verify-cache
     verdict *cached* (``None`` when uncached), both canonicalized.
+
+    Memoized over the (annotation, cached) pair: whole-project passes
+    (todo/status/coverage) ask for the same few dozen pairs per run, once
+    per function row, and the overlay is pure.
 
     Metadata PROVEN and SKIP win: ``rebrew prove`` compiles after any cached
     verdict (the next verify/test replaces PROVEN), and SKIP is user parking.
