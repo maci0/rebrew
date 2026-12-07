@@ -1,6 +1,6 @@
 # AGENTS.md: ghidra/
 
-Sync rebrew annotations with Ghidra. Field-level sync (names, comments, prototypes, structs, globals) is BinSync-primary and lives in `rebrew.binsync`; the ReVa MCP surface here covers the structural ops BinSync cannot express: function creation, bookmarks, and data pulls.
+Sync Rebrew's annotations with Ghidra. Field-level sync (names, comments, prototypes, structs, globals) is BinSync-primary and lives in `rebrew.binsync`; the ReVa MCP surface here covers the structural ops BinSync cannot express: function creation, bookmarks, and data pulls.
 
 ## Modules
 

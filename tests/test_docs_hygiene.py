@@ -945,7 +945,10 @@ def test_rule_files_name_real_cli_commands() -> None:
 
     Rule files are where an agent learns the CLI, so a command renamed or
     dropped here sends it to a failing invocation. A second word is checked
-    against that command's subcommands.
+    against that command's subcommands. Bare ``rebrew <word>`` prose (outside
+    backticks) is checked the same way: an agent cannot tell prose from a
+    command there either, so rule-file prose must say "Rebrew" (capitalised)
+    when it means the product, never "rebrew <word>".
     """
     from rebrew.app.main import app
 
@@ -953,28 +956,44 @@ def test_rule_files_name_real_cli_commands() -> None:
         g.name: g.typer_instance for g in app.registered_groups if g.name and g.typer_instance
     }
     top = {c.name for c in app.registered_commands if c.name} | set(groups)
+
+    def subs_of(group: object) -> set[str]:
+        subs = {c.name for c in group.registered_commands if c.name}  # type: ignore[attr-defined]
+        subs |= {g.name for g in group.registered_groups if g.name}  # type: ignore[attr-defined]
+        # A callback-declared subcommand reports no name; its function
+        # name is the command word.
+        subs |= {
+            c.callback.__name__.replace("_", "-")
+            for c in group.registered_commands  # type: ignore[attr-defined]
+            if c.callback is not None
+        }
+        return subs
+
+    sub_groups = {
+        name: {
+            g.name: g.typer_instance for g in group.registered_groups if g.name and g.typer_instance
+        }
+        for name, group in groups.items()
+    }
     unknown: list[str] = []
     named = 0
     for doc in RULE_FILES:
         where = doc.relative_to(ROOT)
         text = doc.read_text(encoding="utf-8")
-        for cmd, sub in re.findall(r"`rebrew ([a-z][a-z0-9-]*)(?: ([a-z][a-z0-9-]*))?", text):
+        # Backticked and bare prose alike: ``rebrew`` + up to two words.
+        for match in re.finditer(r"rebrew ([a-z][a-z0-9-]*)((?: [a-z][a-z0-9-]*){0,2})", text):
+            cmd = match.group(1)
+            words = match.group(2).split()
             named += 1
             if cmd not in top:
                 unknown.append(f"{where}: rebrew {cmd}")
-            elif sub:
-                group = groups[cmd]
-                subs = {c.name for c in group.registered_commands if c.name}
-                subs |= {g.name for g in group.registered_groups if g.name}
-                # A callback-declared subcommand reports no name; its function
-                # name is the command word.
-                subs |= {
-                    c.callback.__name__.replace("_", "-")
-                    for c in group.registered_commands
-                    if c.callback is not None
-                }
-                if sub not in subs:
-                    unknown.append(f"{where}: rebrew {cmd} {sub}")
+            elif words and cmd in groups:
+                if words[0] not in subs_of(groups[cmd]):
+                    unknown.append(f"{where}: rebrew {cmd} {words[0]}")
+                elif len(words) > 1 and words[0] in sub_groups.get(cmd, {}):
+                    nested = sub_groups[cmd][words[0]]
+                    if words[1] not in subs_of(nested):
+                        unknown.append(f"{where}: rebrew {cmd} {words[0]} {words[1]}")
 
     assert named, f"no rebrew command found in {len(RULE_FILES)} rule files; the regex is stale"
     assert not unknown, (

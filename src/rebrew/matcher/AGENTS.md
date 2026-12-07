@@ -62,8 +62,8 @@ Packaged `mut_*` ops under `mutations/` → `ALL_MUTATIONS` in `mutator.py`. New
   passed to `mutate_code` and each `mut_*` operator. Avoid module-level
   `random.*` and OS entropy beyond the unseeded run's `rng_seed`. Route compiles
   in `matching.ga`, `matching.sweep`, `compare.diff`, and `compare.stack_cmp`
-  through `compiler.build_candidate_obj_only`, including `--mutation-focus auto`
-  in `matching.ga.live_mutation_weights`. Importing the function directly
+  through the `matcher.compiler` seam (`compile_seam.build_candidate_obj_only`),
+  including `--mutation-focus auto` in `matching.ga.live_mutation_weights`. Importing the function directly
   captures it at import time and bypasses the replay seam.
 - **Budget and timestamps.** An injected `run(clock=)` determines the number of
   generations without consulting the wall clock. `solutions.utc_now_iso()`
