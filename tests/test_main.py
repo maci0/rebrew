@@ -116,6 +116,41 @@ class TestUmbrellaCli:
         assert missing.exit_code == 2
         assert "No such command 'binary missing'" in missing.stderr
 
+    @pytest.mark.parametrize("flag", [["--help"], ["-h"]])
+    def test_help_route_with_help_flag(self, flag: list[str]) -> None:
+        """``help <command> --help`` through the real entry point.
+
+        CliRunner bypasses run_cli's global-option wrapper, which used
+        to reject the leading ``help`` word before _RootGroup could
+        rewrite the route.
+        """
+        import subprocess
+        import sys
+
+        proc = subprocess.run(
+            [sys.executable, "-m", "rebrew", "help", "status", *flag],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert b"Usage:" in proc.stdout
+        root = subprocess.run(
+            [sys.executable, "-m", "rebrew", "help", *flag],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        assert root.returncode == 0, root.stderr
+        bad = subprocess.run(
+            [sys.executable, "-m", "rebrew", "help", "frobnicate", *flag],
+            capture_output=True,
+            timeout=120,
+            check=False,
+        )
+        assert bad.returncode == 2
+        assert b"No such command 'frobnicate'" in bad.stderr
+
     def test_compose_prints_discovery_warnings_via_service(self) -> None:
         """Duplicate-plugin warnings resolve CONSOLE_SERVICE through the
         context instead of the module-global console (bypass)."""

@@ -1291,6 +1291,12 @@ def _help_args(cmd: TyperBaseCommand, args: list[str], ctx: TyperContext) -> lis
         for index, token in prefix:
             if token in options:
                 next(prefix, None)
+            elif token == "help" and ctx.parent is None:  # noqa: S105 -- argv word, not a credential
+                # The root group owns the ``help <command>`` route and
+                # rewrites it to ``<command> --help`` (validating the
+                # route); this wrapper runs first, so hand the tokens
+                # through instead of rejecting ``help`` as unknown.
+                return args
             elif not token.startswith("-"):
                 if token in children:
                     return args[index:]
