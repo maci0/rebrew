@@ -749,7 +749,7 @@ where `applied` lists `{var, struct, offsets}`.
 | --- | --- | --- | --- |
 | `ADDRESS` | str | required | Function VA (hex, e.g. 0x1000d350) |
 | `--decompiler` | str | `kuna` | Decompiler backend: auto, r2ghidra, r2dec, ghidra, kuna, m2c, angr |
-| `--output` / `-o` | path | `None` | Write C to this file in text mode (default: stdout); JSON mode prints the result instead |
+| `--output` / `-o` | path | none | Write C to this file in text mode (default: stdout); JSON mode prints the result instead |
 | `--named` | flag | `False` | Apply known struct names to the output |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
