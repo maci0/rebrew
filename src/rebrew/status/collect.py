@@ -882,14 +882,15 @@ def _text_gap_ranges(
 
 
 def _matching_embedded_bytes(
-    cfg: ProjectConfig, reference: BinaryInfo, ranges: list[tuple[int, int]]
+    cfg: ProjectConfig, reference: BinaryInfo, items: list[list[tuple[int, int]]]
 ) -> int:
-    """Credit embedded data reproduced at its reference VA in the configured raw link: a range
-    counts whole when every byte is equal, else not at all, as a function does."""
+    """Credit embedded data reproduced at its reference VA in the configured raw link. Each
+    item (its pieces outside function claims) counts whole when every byte is equal, else not
+    at all, as a function does; a byte shared by overlapping items counts once."""
     from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 
     raw_link = getattr(cfg, "raw_link", None)
-    if not ranges or raw_link is None:
+    if not any(items) or raw_link is None:
         return 0
     raw_path = Path(raw_link)
     if not raw_path.is_absolute():
@@ -903,15 +904,22 @@ def _matching_embedded_bytes(
     section = built.sections.get(".text")
     if section is None:
         return 0
-    matched = 0
-    for lo, hi in ranges:
-        if not section.va <= lo < hi <= section.va + min(section.size, section.raw_size):
-            continue
+    end = section.va + min(section.size, section.raw_size)
+
+    def reproduced(lo: int, hi: int) -> bool:
+        if not section.va <= lo < hi <= end:
+            return False
         expected = extract_bytes_at_va(reference, lo, hi - lo, trim_padding=False)
         actual = extract_bytes_at_va(built, lo, hi - lo, trim_padding=False)
-        if expected is not None and len(expected) == hi - lo and actual == expected:
-            matched += hi - lo
-    return matched
+        return expected is not None and len(expected) == hi - lo and actual == expected
+
+    credited = [
+        piece
+        for pieces in items
+        if pieces and all(reproduced(lo, hi) for lo, hi in pieces)
+        for piece in pieces
+    ]
+    return sum(hi - lo for lo, hi in merge_claimed(credited))
 
 
 def _split_tail_fill(
@@ -1571,7 +1579,9 @@ def collect_status(
             piece for lo, hi in merge_claimed(embedded) for piece in unclaimed(lo, hi, claimed)
         ]
         report.embedded_data_bytes = sum(hi - lo for lo, hi in pieces)
-        report.embedded_data_matched_bytes = _matching_embedded_bytes(cfg, loaded[1], pieces)
+        report.embedded_data_matched_bytes = _matching_embedded_bytes(
+            cfg, loaded[1], [unclaimed(lo, hi, claimed) for lo, hi in embedded]
+        )
         spans.extend((lo, hi - lo) for lo, hi in pieces)
     gaps = _text_gap_ranges(cfg, spans)
     if gaps is not None:

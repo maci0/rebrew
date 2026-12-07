@@ -2274,6 +2274,23 @@ class TestAccounting:
         assert report.unattributed_bytes == 0
         assert report.unattributed_ranges == []
 
+    def test_embedded_data_credit_is_per_item(self, tmp_path: Path) -> None:
+        """A changed item does not withhold credit from a reproduced neighbour (D-engines12-304)."""
+        from bin_util import make_pe
+
+        from rebrew.metadata.data import set_data_field
+
+        cfg = _make_cfg(tmp_path, raw_link=tmp_path / "built.exe")
+        cfg.target_binary.write_bytes(make_pe(b"\xc3A0B1\x90"))
+        cfg.raw_link.write_bytes(make_pe(b"\xc3A0BX\x90"))
+        for va, size in ((0x401000, 3), (0x401003, 2)):
+            for field, value in (("section", ".text"), ("size", size), ("storage_kind", "span")):
+                set_data_field(tmp_path, va, field, value, "TEST")
+        rows = {0x401000: {"status": "EXACT", "size": "1"}}
+        report = collect_status(cfg, data=([], rows, {}))  # type: ignore[arg-type]
+        assert report.embedded_data_bytes == 4
+        assert report.embedded_data_matched_bytes == 2
+
     def test_ne_gaps_span_every_code_segment(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
