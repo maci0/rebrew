@@ -2972,9 +2972,10 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_LLM_MAX_TOKENS": "-5"})
         assert env_knob_errors({"REBREW_LLM_TIMEOUT": "2"})
         assert not env_knob_errors({"REBREW_RECOMPILE_INSECURE_CLUSTER_HOST": "a.svc"})
-        assert not env_knob_errors({"REBREW_OPS_TOKEN": "x" * 32})
-        # Byte length, not code-point count: 16 two-byte chars are 32 bytes.
-        assert not env_knob_errors({"REBREW_OPS_TOKEN": "é" * 16})
+        assert env_knob_errors({"REBREW_OPS_TOKEN": "x" * 32})
+        # Byte length, not code-point count: sixteen distinct two-byte
+        # chars are 32 bytes and pass.
+        assert not env_knob_errors({"REBREW_OPS_TOKEN": "éàüöâêîôûäëïÿæœç"})
         assert not env_knob_errors({"REBREW_OPS_ALLOWED_HOSTS": "example.com:8080"})
         # serve folds hosts (casefold + IDNA via fold_host) before the same
         # regex, so mixed-case and IDN names serve fine and must not be
@@ -3109,7 +3110,8 @@ class TestEnvKnobValidators:
         from rebrew.config import env_knob_errors
 
         assert env_knob_errors({"REBREW_JOB_TOKEN": "short"})
-        assert not env_knob_errors({"REBREW_JOB_TOKEN": "x" * 32})
+        assert env_knob_errors({"REBREW_JOB_TOKEN": "x" * 32})
+        assert not env_knob_errors({"REBREW_JOB_TOKEN": "0123456789abcdefghijklmnopqrstuv"})
         assert env_knob_errors({"REBREW_JOBS_ADDR": "0.0.0.0:8089"})
         assert env_knob_errors({"REBREW_JOBS_ADDR": "bad-addr"})
         assert env_knob_errors({"REBREW_JOBS_ADDR": "127.0.0.1:0"})

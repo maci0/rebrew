@@ -378,12 +378,20 @@ def check_env_llm_api_key(raw: str) -> None:
 def check_env_ops_token(raw: str, *, name: str = "REBREW_OPS_TOKEN") -> None:
     """Validate the trimmed ops/job bearer token.
 
-    A nonempty token must contain at least 32 UTF-8 bytes and contain no
-    control or bidi-format characters.
+    A nonempty token must contain at least 32 UTF-8 bytes, at least eight
+    distinct characters (``ops serve`` refuses a repeated low-variety value
+    such as ``"x" * 32``), and no control or bidi-format characters.  This is
+    the single owner of the rule: ``rebrew cfg effective`` reports through
+    here, so a token serve would refuse is named at config time.
     """
     stripped = raw.strip()
     if stripped and len(stripped.encode("utf-8")) < 32:
         raise ConfigError(f"{name} must contain at least 32 bytes")
+    if stripped and len(set(stripped)) < 8:
+        raise ConfigError(
+            f"{name} must not be a repeated low-variety value; "
+            "use a random token (e.g. openssl rand -hex 32)"
+        )
     if stripped:
         from rebrew.utils import strip_bidi_format
 

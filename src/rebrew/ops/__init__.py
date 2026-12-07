@@ -1584,13 +1584,14 @@ def serve_command(
     token = os.environ.get(TOKEN_ENV, "").strip()
     if not token:
         error_exit(f"{TOKEN_ENV} is not set; serve answers only bearer-authenticated calls")
-    if len(token.encode("utf-8")) < 32:
-        error_exit(f"{TOKEN_ENV} must contain at least 32 bytes")
-    if len(set(token)) < 8:
-        error_exit(
-            f"{TOKEN_ENV} must not be a repeated low-variety value; "
-            "use a random token (e.g. openssl rand -hex 32)"
-        )
+    # Single owner of the token rule (length, variety, characters) in
+    # ``config.env`` so ``rebrew cfg effective`` reports what serve refuses.
+    from rebrew.config import check_env_ops_token
+
+    try:
+        check_env_ops_token(token)
+    except ValueError as exc:
+        error_exit(str(exc))
     if workspace is None:
         error_exit("serve needs --workspace (or REBREW_OPS_WORKSPACE) to confine project paths")
     # The worker's call_references cache: made with the server, released when it stops.
