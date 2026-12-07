@@ -750,6 +750,30 @@ class TestPruneStaleStubs:
         # Re-running prune_stale_stubs is idempotent (prunes 0, touches nothing)
         assert prune_stale_stubs(tmp_path, src_dir, "TARGET", funcs, metadata_dir=meta_dir) == 0
 
+    def test_prune_snapshots_store_before_deleting(self, tmp_path: Path) -> None:
+        """Mass deletion must be recoverable: snapshot first, like orphans prune."""
+        from rebrew.intake import prune_stale_stubs
+
+        src_dir = tmp_path / "src" / "target"
+        src_dir.mkdir(parents=True)
+        meta_dir = tmp_path / "src"
+        write_source(
+            src_dir / "fcn_00401010.c",
+            "/* ADDRESS: TARGET 0x00401010 */\n\nvoid fcn_00401010(void)\n{\n    /* reason */\n}\n",
+            metadata_fields={"TARGET.0x00401010": {"kind": "STUB", "blocker": "reason"}},
+            metadata_dir=meta_dir,
+        )
+        assert (
+            prune_stale_stubs(
+                tmp_path, src_dir, "TARGET", [(0x401000, 32, "valid_fn")], metadata_dir=meta_dir
+            )
+            == 1
+        )
+        assert not (src_dir / "fcn_00401010.c").exists()
+        sidecar = meta_dir / "rebrew-functions.toml.before-restore"
+        assert sidecar.is_file()
+        assert "0x00401010" in sidecar.read_text(encoding="utf-8")
+
     def test_keeps_a_stub_the_user_wrote_into(self, tmp_path: Path) -> None:
         """A filled-in body keeps the marker head but is no longer auto-generated."""
         from rebrew.intake import prune_stale_stubs

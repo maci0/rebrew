@@ -424,6 +424,45 @@ _AUTO_STUB_BODY_RE = re.compile(
 _AUTO_STUB_FILE_RE = re.compile(r"fcn_([0-9a-fA-F]{8})\.c")
 
 
+def _snapshot_functions_store(meta_base: Path) -> None:
+    """Preserve pre-prune functions-store bytes beside the live store.
+
+    Same shapes as ``rebrew.orphans.snapshot_prune_targets`` without a
+    loaded config: SQLite rides as ``<db>.before-prune`` (rotated on a
+    differing re-run), TOML/PGSQL logical documents ride in the
+    ``<file>.before-restore`` sidecar via ``preserve_displaced``.  Raises
+    on failure so the caller can abort the prune before deleting.
+    """
+    from rebrew.metadata.sqlite import (
+        DATABASE_FILENAME,
+        preserve_displaced,
+        rotate_preserved_copy,
+        snapshot_metadata_database,
+    )
+    from rebrew.utils import atomic_write_bytes
+
+    # No explicit root: resolve exactly as delete_entries_batch does
+    # (walk up from the metadata dir), so snapshot and delete agree.
+    store = metadata_store(meta_base / "rebrew-functions.toml")
+    location = getattr(store, "location", None)
+    if isinstance(location, Path) and location.name == DATABASE_FILENAME:
+        if not location.is_file():
+            return
+        dest = location.with_name(location.name + ".before-prune")
+        previous = dest.read_bytes() if dest.is_file() else None
+        fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
+        if previous is not None and previous != fresh_bytes:
+            rotate_preserved_copy(dest, previous)
+            atomic_write_bytes(dest, fresh_bytes, mode=0o444)
+        return
+    data = store.snapshot()
+    if data is None:
+        return
+    physical = Path(location) if isinstance(location, Path) else meta_base / "rebrew-functions.toml"
+    mode = physical.stat().st_mode & 0o777 if physical.exists() else 0o444
+    preserve_displaced(physical, data, mode=mode)
+
+
 def prune_stale_stubs(
     project: Path,
     src_dir: Path,
@@ -530,6 +569,18 @@ def prune_stale_stubs(
             ):
                 continue
         stale.append((path, va))
+
+    # Snapshot the functions store before any delete, mirroring orphans
+    # prune: on SQLite/PGSQL the pruned rows exist nowhere else (a stale
+    # discovery that slipped the guards above must stay recoverable), and
+    # on TOML the sidecar keeps the pre-prune bytes.  A snapshot failure
+    # aborts the prune instead of deleting unrecoverably.
+    if stale:
+        try:
+            _snapshot_functions_store(meta_base)
+        except Exception as exc:  # abort prune, do not delete
+            logger.warning("skipping stale-stub prune: pre-prune snapshot failed: %s", exc)
+            return 0
 
     # Unlink each stub before dropping its row, but rewrite the store once:
     # a per-file delete reloads and rewrites the whole TOML, so pruning N
