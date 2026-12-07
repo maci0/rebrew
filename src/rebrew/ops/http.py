@@ -198,6 +198,11 @@ class OpsServer(ThreadingHTTPServer):
             # handler that crashes on every call leaves /health and /metrics at
             # zero errors while the process dumps tracebacks.
             self._unhandled_errors = 0
+            # Handler faults whose socket timed out before a response was
+            # written.  Like ``_unhandled_errors`` these never reach
+            # ``record_request``; like the dashboard's ``timeouts`` they count
+            # as neither client nor server error, because the peer stopped.
+            self._timeouts = 0
             self.concurrency = concurrency
             # Per-op breakdown, bounded by the op set: one entry per known op
             # plus "/unknown" for paths outside it.  Without it a metric anomaly
@@ -345,6 +350,11 @@ class OpsServer(ThreadingHTTPServer):
         with self._metrics_lock:
             self._unhandled_errors += 1
 
+    def record_timeout(self) -> None:
+        """Count a handler fault that timed out before a response was written."""
+        with self._metrics_lock:
+            self._timeouts += 1
+
     @override
     def handle_error(self, request: Any, client_address: Any) -> None:
         """Log a handler fault with its request id instead of a bare traceback.
@@ -354,8 +364,9 @@ class OpsServer(ThreadingHTTPServer):
         and no counter, so an operator cannot join it to the request that
         raised it and ``/health`` keeps reporting zero errors.  Mirrors the
         dashboard: a peer that went away is INFO with no count, a handler
-        timeout is a WARNING with no count, and anything else is an ERROR
-        with its traceback that counts as an unhandled fault.
+        timeout is a WARNING counting toward ``timeouts`` (never a status,
+        so no other total sees it), and anything else is an ERROR with its
+        traceback that counts as an unhandled fault.
         """
         exc = sys.exc_info()[1]
         req_id = request_id()
@@ -369,6 +380,7 @@ class OpsServer(ThreadingHTTPServer):
             )
             return
         if isinstance(exc, TimeoutError):
+            self.record_timeout()
             logger.warning(
                 "%s handler timed out serving %s trace_id=%s: %s",
                 req_id,
@@ -411,6 +423,7 @@ class OpsServer(ThreadingHTTPServer):
                     "in_flight": active,
                     "busy_refusals": self._busy_refusals,
                     "unhandled_errors": self._unhandled_errors,
+                    "timeouts": self._timeouts,
                     "uptime_seconds": ops_binding("time", time).monotonic() - self._started_at,
                 },
                 list(self._latency_ms_buckets),
@@ -501,6 +514,27 @@ class OpsHandler(BaseHTTPRequestHandler):
         )
 
     @override
+    def log_error(self, format: str, *args: Any) -> None:  # (http.server API)
+        """One WARNING carrying the request id for a timeout http.server reports.
+
+        ``handle_one_request`` catches a read or write that ran past
+        ``timeout`` and calls ``log_error`` before closing the connection.
+        The stdlib default routes it through ``log_message`` as an INFO
+        access line with no id and no counter, indistinguishable from a
+        served request.  Counts toward ``timeouts`` (the request never got
+        a response, so it has no status), mirroring the dashboard.
+        """
+        with contextlib.suppress(AttributeError):
+            typing.cast("OpsServer", self.server).record_timeout()
+        logger.warning(
+            "%s %s trace_id=%s: %s",
+            self.request_id,
+            escape_log_text(format),
+            trace_id(),
+            escape_log_text(" ".join(str(arg) for arg in args)),
+        )
+
+    @override
     def log_message(self, fmt: str, *args: Any) -> None:  # (http.server API)
         """Drop the stdlib's default access line: ``log_request`` already logs it.
 
@@ -560,7 +594,7 @@ class OpsHandler(BaseHTTPRequestHandler):
         # unknown path 404, matching the GET/HEAD path instead of a 501
         # that no client of an ops endpoint can act on.
         if code == 501 and self.command:  # NOT_IMPLEMENTED
-            self._not_post()
+            self._not_post_traced()
             return
         logger.log(
             logging.ERROR if code >= 500 else logging.WARNING,
@@ -637,19 +671,39 @@ class OpsHandler(BaseHTTPRequestHandler):
         )
         return False
 
-    def do_POST(self) -> None:  # (http.server API)
+    def _route(self) -> str:
+        """The bounded route label for this request's path (op, health/metrics, /unknown)."""
         name = urlsplit(self.path).path.removeprefix("/")
-        served = typing.cast("OpsServer", self.server).ops
-        route = f"/{name}" if name in served else "/unknown"  # the route is bounded by the op set
+        if name in typing.cast("OpsServer", self.server).ops:
+            return f"/{name}"
+        return f"/{name}" if name in ("health", "metrics") else "/unknown"
+
+    def _traced(self, method: str, work: Callable[[], None]) -> None:
+        """Run *work* under one KIND_SERVER span, so its access/error lines carry trace_id.
+
+        Without it a non-POST request (health/metrics probes, 404/405/403
+        refusals) logs ``trace_id=-`` and exports no span: the probe that
+        pages an operator is the one request with no trace to pivot to.
+        The span closes only after the response is written, so the access
+        line it describes is inside it.
+        """
+        opened_now = telemetry.current()
+        if opened_now is not None and opened_now.kind == telemetry.KIND_SERVER:
+            work()
+            return
+        route = self._route()
         with telemetry.span(
-            f"POST {route}",
+            f"{method} {route}",
             kind=telemetry.KIND_SERVER,
             traceparent=self.headers.get("traceparent"),
         ) as opened:
-            opened.set("http.request.method", "POST")
+            opened.set("http.request.method", method)
             opened.set("http.route", route)
             opened.set("rebrew.request_id", self.request_id)
-            self._post()
+            work()
+
+    def do_POST(self) -> None:  # (http.server API)
+        self._traced("POST", self._post)
 
     def _post(self) -> None:
         server = typing.cast("OpsServer", self.server)
@@ -880,6 +934,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "concurrency": server.concurrency,
                     "busy_refusals": snapshot.get("busy_refusals", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
+                    "timeouts": snapshot.get("timeouts", 0),
                     "trace_spans_dropped": telemetry.export_stats()["dropped"],
                     "trace_spans_failed": telemetry.export_stats()["failed"],
                 }
@@ -920,6 +975,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_unhandled_errors_total Handler faults that escaped before a response was written.",
                 "# TYPE rebrew_ops_unhandled_errors_total counter",
                 f"rebrew_ops_unhandled_errors_total {snapshot.get('unhandled_errors', 0)}",
+                "# HELP rebrew_ops_timeouts_total Handler faults that timed out before a response was written.",
+                "# TYPE rebrew_ops_timeouts_total counter",
+                f"rebrew_ops_timeouts_total {snapshot.get('timeouts', 0)}",
                 "# HELP rebrew_ops_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
                 "# TYPE rebrew_ops_trace_spans_dropped_total counter",
                 f"rebrew_ops_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
@@ -992,4 +1050,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             {"Allow": "POST"},
         )
 
-    do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_post
+    def _not_post_traced(self) -> None:
+        self._traced(self.command or "GET", self._not_post)
+
+    do_GET = do_HEAD = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_post_traced

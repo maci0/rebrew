@@ -6872,6 +6872,47 @@ def test_handler_fault_is_logged_with_its_request_id_and_counted(
     assert [entry.levelno for entry in caplog.records] == [logging.INFO]
 
 
+def test_handler_timeout_is_counted_and_named(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A socket timeout escaping a handler thread must reach a counter.
+
+    It never reaches ``record_request`` (no response was written), so
+    without counting it a fleet of slow readers leaves /health and
+    /metrics at zero timeouts while the log warns.  A peer disconnect
+    still counts nothing.
+    """
+    from rebrew.ops import OpsServer, stamp_request
+
+    server = OpsServer.__new__(OpsServer)
+    server._metrics_lock = threading.Lock()
+    server._idle = threading.Condition()
+    server._active = 0
+    server._unhandled_errors = 0
+    server._timeouts = 0
+    server._request_count = 0
+    server._error_count = 0
+    server._server_error_count = 0
+    server._client_error_count = 0
+    server._latency_ms_total = 0.0
+    server._latency_ms_max = 0.0
+    server._latency_ms_buckets = [0] * 12
+    server._busy_refusals = 0
+    server._started_at = 0.0
+    server._per_op: dict[str, Any] = {}
+
+    stamp_request("r9")
+    try:
+        raise TimeoutError("slow reader")
+    except TimeoutError:
+        with caplog.at_level(logging.WARNING, logger="rebrew.ops"):
+            server.handle_error(None, ("127.0.0.1", 9))
+    assert server._timeouts == 1
+    assert server._unhandled_errors == 0
+    assert server.metrics_snapshot()[0]["timeouts"] == 1
+    assert "r9" in caplog.text
+
+
 def test_export_stats_are_zero_without_an_exporter() -> None:
     from rebrew import telemetry
 

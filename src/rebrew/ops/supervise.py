@@ -66,11 +66,13 @@ from rebrew.ops.core import (
     OpsError,
     check_cancelled,
 )
+lazy from rebrew import telemetry
 lazy from rebrew.compiler.compile import (
     RemoteCompiles,
     counting_remote_compiles,
     current_remote_compiles,
 )
+lazy from rebrew.config.constants import OTLP_ENDPOINT_ENV
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -102,6 +104,8 @@ FORK_SERVER_WITHOUT_PRELOAD = (
 #: it runs no op and starts no command.
 CHILD_ENVIRONMENT = frozenset(
     {
+        OTLP_ENDPOINT_ENV,
+        telemetry.TRACEPARENT_ENV,
         "HOME",
         "LANG",
         "LANGUAGE",
@@ -599,6 +603,13 @@ def _answer_in_child(
         if compiling
         else {}
     )
+    # The child's own spans (a compiling child's recompile client span) export
+    # under the call's trace: the endpoint rides the scrubbed environment and
+    # the open span's traceparent is passed explicitly, because the fork
+    # server's child never sees the worker's contextvars.
+    if OTLP_ENDPOINT_ENV in os.environ:
+        environment[OTLP_ENDPOINT_ENV] = os.environ[OTLP_ENDPOINT_ENV]
+    environment.update(telemetry.child_environment())
     context = _context()
     receiver, sender = context.Pipe(duplex=False)
     child = context.Process(
@@ -809,17 +820,45 @@ def _child_main(
 
     if progress:
         PROGRESS_VAR.set(lambda done, total: send("progress", done, total))
-    with (
-        binding_conflicts() as skipped,
-        contextlib.nullcontext() if remote is None else counting_remote_compiles(remote),
-    ):
-        try:
-            reply = answer(config, name, bounded, request)
-        except OpsError as exc:
-            refusal = (str(exc), exc.code, exc.status, exc.retry_after)
-            send("refusal", *refusal, skipped, records.taken)
-        else:
-            send("reply", dict(reply), skipped, records.taken)
+    # Export this child's spans under the call's trace.  The reply is sent
+    # only after the span has closed and the exporter has flushed, so the
+    # worker cannot answer (and the child exit) before its span leaves;
+    # a failed export is counted in the child and never loses the reply.
+    from rebrew import __version__
+
+    try:
+        stop_telemetry = telemetry.configure_from_env("relumea-rebrew", __version__)
+    except ValueError:
+        # The worker validated the endpoint at serve; a direct dispatch
+        # caller may not have.  Export nothing rather than lose the reply.
+        stop_telemetry = lambda: None  # noqa: E731
+    inbound = os.environ.get(telemetry.TRACEPARENT_ENV)
+    outcome: tuple[Any, ...] | None = None
+    try:
+        with (
+            binding_conflicts() as skipped,
+            contextlib.nullcontext() if remote is None else counting_remote_compiles(remote),
+        ):
+            span_ctx = (
+                telemetry.span(name, traceparent=inbound)
+                if telemetry.valid_traceparent(inbound)
+                else contextlib.nullcontext()
+            )
+            with span_ctx:
+                try:
+                    reply = answer(config, name, bounded, request)
+                except OpsError as exc:
+                    outcome = ("refusal", str(exc), exc.code, exc.status, exc.retry_after)
+                else:
+                    outcome = ("reply", dict(reply))
+            # Records/skip snapshot read inside the with: exiting it first
+            # would lose the binding-conflict set the worker needs.
+            if outcome is not None:
+                outcome = (*outcome, skipped, records.taken)
+    finally:
+        stop_telemetry()
+    if outcome is not None:
+        send(*outcome)
     sender.close()
 
 

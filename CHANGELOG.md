@@ -126,6 +126,18 @@
 
 ### Fixed
 
+- Ops observability blind spots: a supervised (ceilings) child now exports
+  its span under the call's trace (the OTLP endpoint and `TRACEPARENT` ride
+  the scrubbed environment, the span closes and flushes before the reply
+  is sent), so a compiling child's recompile client span no longer vanishes
+  while the server span claims the trace. Handler socket timeouts count
+  toward `timeouts` in `/health` and `rebrew_ops_timeouts_total` in
+  `/metrics` (the stdlib `log_error` timeout path included), instead of
+  warning with no counter. Every ops request, not only POST, runs under a
+  `KIND_SERVER` span, so health/metrics probes and 404/405/403 refusals
+  carry `trace_id` instead of `-`. Dropped undeclared reply members log
+  with the request id and `trace_id` like every other ops line.
+
 - `rebrew.project_archive.unpack_project_archive` refuses a damaged zip with
   `ProjectArchiveError` instead of leaking `zipfile`'s `OSError` (a member
   offset past EOF), `NotImplementedError` (an unknown zip version) or

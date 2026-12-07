@@ -364,6 +364,106 @@ def test_run_rebrew_hands_its_open_span_to_the_child(
     assert (child["traceId"], child["parentSpanId"]) == (TRACE_ID, server["spanId"])
 
 
+def test_supervised_child_exports_its_span_under_the_calls_trace(
+    tmp_path: Path, collector: _Collector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ceilings op runs in a forked child: its span must still leave the worker.
+
+    The child scrubs its environment to CHILD_ENVIRONMENT, so without the
+    OTLP endpoint and the call's traceparent handed to it explicitly its
+    spans (a compiling child's recompile client span) never export, while
+    the server span claims a trace that then has a hole where the child ran.
+    Driven through _child_main directly: supervision itself (ceilings
+    proved on this host) is test_ops' subject, not telemetry's.
+    """
+    import multiprocessing
+
+    from rebrew.ops import supervise
+
+    monkeypatch.setenv("REBREW_OTLP_ENDPOINT", collector.url)
+    filestore, workspace = _worker_dirs(tmp_path)
+    from rebrew.ops.core import WorkerConfig
+
+    (tmp_path / "call").mkdir()
+    config = WorkerConfig(filestore, workspace, scratch=tmp_path / "call")
+    stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+    with telemetry.span(
+        "POST /rebrew.rename_identifier", kind=telemetry.KIND_SERVER, traceparent=INBOUND
+    ):
+        handed = telemetry.child_environment()
+        server_span_id = telemetry.current().span_id  # type: ignore[union-attr]
+    stop()
+
+    def _run(config: Any, request: Any) -> dict[str, Any]:
+        return {"ok": True}
+
+    def _answer(config: Any, name: str, run: Any, request: Any) -> dict[str, Any]:
+        return run(config, request)
+
+    monkeypatch.setattr(supervise, "OOM_SCORE_ADJ", tmp_path / "oom_score_adj")
+    receiver, sender = multiprocessing.Pipe(duplex=False)
+    ceilings = supervise.Ceilings(cpu_seconds=30, address_space_bytes=536870912)
+    environment = {"REBREW_OTLP_ENDPOINT": collector.url, **handed}
+    supervise._child_main(
+        sender,
+        config,
+        "rebrew.rename_identifier",
+        _run,
+        ceilings,
+        {},
+        _answer,
+        None,
+        20,
+        None,
+        environment,
+        False,
+    )
+    message = receiver.recv()
+    assert message[0] == "reply"
+    child = collector.named("rebrew.rename_identifier")
+    assert child["traceId"] == TRACE_ID
+    assert child["parentSpanId"] == server_span_id
+
+
+def test_non_post_request_is_a_server_span(tmp_path: Path, collector: _Collector) -> None:
+    """A health probe carries a trace like a POST: its access line names it.
+
+    Before this, GET /health (and every 404/405 refusal) logged
+    ``trace_id=-`` and exported nothing, so the probe an operator pivots
+    from was the one request with no span to open.
+    """
+    import threading
+
+    import httpx
+
+    from rebrew.ops import OpsServer, WorkerConfig
+
+    stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+    try:
+        with OpsServer(("127.0.0.1", 0), WorkerConfig(), "t" * 32, 1) as server:
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            thread.start()
+            try:
+                resp = httpx.get(
+                    f"http://127.0.0.1:{server.server_address[1]}/health",
+                    headers={"traceparent": INBOUND, "Authorization": "Bearer " + "t" * 32},
+                    timeout=5,
+                )
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+    finally:
+        stop()
+    assert resp.status_code == 200
+    server_span = collector.named("GET /health")
+    assert server_span["traceId"] == TRACE_ID
+    assert server_span["parentSpanId"] == INBOUND.split("-")[2]
+    attrs = {a["key"]: a["value"].get("stringValue") for a in server_span["attributes"]}
+    assert attrs["http.route"] == "/health"
+
+
 def test_child_environment_is_empty_outside_a_span() -> None:
     assert telemetry.child_environment() == {}
     with telemetry.span("x", traceparent=INBOUND) as opened:

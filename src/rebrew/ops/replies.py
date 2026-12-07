@@ -46,6 +46,23 @@ lazy from rebrew.limits import SPLAT_MAX_INT
 log = logging.getLogger(__name__)
 
 
+def _project_log(message: str, *args: Any) -> None:
+    """Warn with the request in flight named first, so the drop pivots by id.
+
+    ``project`` runs inside an ops request; the CorrelatedFormatter stamps
+    library records only when the package handler is attached (serve), so
+    off that path the record must carry the id itself.  ``trace_id`` rides
+    along so a dropped member joins the request's span like every other
+    ops error line.  Off-request the id is ``"-"`` and the line is unchanged
+    in shape.
+    """
+    from rebrew.ops.core import request_id as _request_id
+    from rebrew.ops.core import trace_id as _trace_id
+
+    rendered = message % args if args else message
+    log.warning("%s trace_id=%s %s", _request_id(), _trace_id(), rendered)
+
+
 class _ReplySchemaError(ValueError):
     """A reply cannot be published under the engine's dispatch schema."""
 
@@ -1925,7 +1942,7 @@ def project(value: dict[str, Any], declared: Any, where: str) -> dict[str, Any]:
         strict = os.environ.get(STRICT_REPLIES_ENV, "")
         if parse_env_bool(STRICT_REPLIES_ENV, strict, default=False):
             raise ValueError(f"{where}: undeclared reply members {', '.join(dropped)}")
-        log.warning("%s: dropped undeclared reply members %s", where, ", ".join(dropped))
+        _project_log("%s: dropped undeclared reply members %s", where, ", ".join(dropped))
     out: dict[str, Any] = {}
     for name, item in value.items():
         if name not in members:
