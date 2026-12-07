@@ -1238,6 +1238,44 @@ class TestCiPins:
             assert "--speed-time 30" in text, helper
             assert "--speed-limit 10240" in text, helper
 
+    def test_biome_helper_refuses_non_linux_x64_host(self, tmp_path: Path) -> None:
+        """The linux-x64 pin cannot exec on macOS/ARM64/Windows hosts.
+
+        A fake ``uname`` reporting Darwin/arm64 must refuse before any
+        download or exec of a cached binary, naming the supported host.
+        """
+        fake_bin = tmp_path / "fake-bin"
+        fake_bin.mkdir()
+        fake_uname = fake_bin / "uname"
+        fake_uname.write_text(
+            "#!/bin/sh\n"
+            'case "$1" in\n'
+            "  -s) echo Darwin ;;\n"
+            "  -m) echo arm64 ;;\n"
+            "  *) echo unknown ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_uname.chmod(0o755)
+        dest = tmp_path / "biome"
+        dest.mkdir()
+        env = dict(os.environ)
+        env["PATH"] = f"{fake_bin}{os.pathsep}" + env.get("PATH", "")
+        env["REBREW_BIOME_DIR"] = str(dest)
+        result = subprocess.run(
+            ["bash", str(ROOT / "tools" / "ci_install_biome.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert "biome-linux-x64" in result.stderr
+        assert "Darwin/arm64" in result.stderr
+
     def test_clone_refuses_non_resembl_dest(self, tmp_path: Path) -> None:
         """``rm -rf`` must not run against a path that is not a resembl checkout."""
         victim = tmp_path / "other"

@@ -39,6 +39,20 @@ if [[ -z "${dest}" || "${dest}" == "/" || "${dest}" == "${HOME}" ]] \
   exit 1
 fi
 
+# The pin is the linux-x64 asset only: downloading it on macOS, Windows
+# (Git Bash), or Linux aarch64 installs a binary that cannot exec, and the
+# version check below then misreports a pin mismatch. Refuse other hosts
+# upfront, before the already-installed fast path can exec a cached binary.
+host_os="$(uname -s 2>/dev/null || echo unknown)"
+host_arch="$(uname -m 2>/dev/null || echo unknown)"
+if [[ "${host_os}" != "Linux" || ( "${host_arch}" != "x86_64" && "${host_arch}" != "amd64" ) ]]; then
+  echo "ERROR: this helper installs the pinned biome-linux-x64 binary only" >&2
+  echo "host is ${host_os}/${host_arch}; supported hosts are Linux x86_64" >&2
+  echo "(CI pins ubuntu-24.04). Install the biome binary for ${host_os}/${host_arch} yourself" >&2
+  echo "and put its directory on PATH; the dashboard-JS gate skips without it." >&2
+  exit 1
+fi
+
 # checksum tool reads as an empty digest and the caller exits on the mismatch
 # below instead of installing unchecked (command substitution disables
 # errexit for the callee; SC2311).

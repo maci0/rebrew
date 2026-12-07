@@ -4041,6 +4041,22 @@ class TestReconstructionOps:
         assert refusal["detail"].endswith(f"address-space ceiling of {size} bytes: {unenforced}")
         assert "int __cdecl fwd(void)" in _call(config, "rebrew.skeleton", request)["source"]
 
+    def test_kill_call_process_tolerates_missing_pidfd(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Off Linux there is no ``os.pidfd_open``; the sweep helper is a no-op.
+
+        ``_sweep_missing`` already refuses command ops there, so a direct
+        kill attempt must not crash with AttributeError either.
+        """
+        from rebrew.ops import supervise
+
+        def _no_pidfd(_pid: int) -> int:
+            raise AttributeError("module 'os' has no attribute 'pidfd_open'")
+
+        monkeypatch.setattr(supervise.os, "pidfd_open", _no_pidfd, raising=False)
+        supervise._kill_call_process(424242, b"TMPDIR=/nonexistent")
+
     def test_a_sweep_that_fails_is_logged_and_the_call_answered_by_its_child(
         self,
         tmp_path: Path,

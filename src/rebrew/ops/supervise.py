@@ -791,7 +791,10 @@ def _kill_call_process(pid: int, marker: bytes) -> None:
     """SIGKILL *pid* through a pidfd if it still holds *marker*, and wait for it to exit."""
     try:
         pidfd = os.pidfd_open(pid)
-    except ProcessLookupError:
+    except ProcessLookupError, AttributeError:
+        # ProcessLookupError: already gone. AttributeError: no pidfd off
+        # Linux (macOS/Windows), where _sweep_missing already refuses
+        # command ops; the sweep helper stays a no-op there, not a crash.
         return
     try:
         # The pidfd names this process even if its pid is reused once it is reaped.
@@ -799,8 +802,9 @@ def _kill_call_process(pid: int, marker: bytes) -> None:
             signal.pidfd_send_signal(pidfd, signal.SIGKILL)
             # A pidfd turns readable once its process has exited.
             select.select([pidfd], [], [], SWEEP_EXIT_SECONDS)
-    except ProcessLookupError:
+    except ProcessLookupError, AttributeError:
         # It exited after the pidfd was opened; nothing is left to stop.
+        # AttributeError: no pidfd signalling off Linux (see above).
         return
     finally:
         os.close(pidfd)
