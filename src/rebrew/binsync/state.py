@@ -194,7 +194,7 @@ def load_manifest(state_dir: Path) -> dict[str, str]:
     if not manifest.exists():
         return {}
     try:
-        doc = tomlkit.parse(manifest.read_text(encoding="utf-8-sig"))
+        doc = tomlkit.parse(manifest.read_text(encoding="utf-8-sig", newline=""))
     except (OSError, ValueError, tomlkit.exceptions.TOMLKitError) as exc:
         raise ValueError(f"unparseable BinSync manifest {manifest}: {exc}") from exc
     out: dict[str, str] = {}

@@ -606,7 +606,9 @@ def load_package(pkg_dir: Path) -> LayoutMetadata:
             raise ValueError(f"layout package missing {name} (run 'rebrew build layout')")
         return _from_hex(p.read_text(encoding="utf-8"))
 
-    structured = tomlkit.parse((pkg / "rebrew-layout.toml").read_text(encoding="utf-8-sig"))
+    structured = tomlkit.parse(
+        (pkg / "rebrew-layout.toml").read_text(encoding="utf-8-sig", newline="")
+    )
     lay = _table(_field(structured, "layout", "rebrew-layout.toml"), "layout")
 
     sections: list[SectionMeta] = []

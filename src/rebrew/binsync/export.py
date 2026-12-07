@@ -821,7 +821,7 @@ def _write_manifest(
         try:
             # utf-8-sig: Windows editors may prefix EF BB BF; plain utf-8
             # leaves U+FEFF and tomlkit rejects the file (EmptyKeyError).
-            parsed = tomlkit.parse(manifest_path.read_text(encoding="utf-8-sig"))
+            parsed = tomlkit.parse(manifest_path.read_text(encoding="utf-8-sig", newline=""))
             if isinstance(parsed, dict):
                 existing = dict(parsed)
         except OSError, TypeError, ValueError, tomlkit.exceptions.TOMLKitError:

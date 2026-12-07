@@ -500,6 +500,8 @@ def load_project_toml(path: Path) -> Any:
     import tomlkit
 
     try:
+        # newline="": universal-newline reads collapse CRLF to LF, and the
+        # round-trip write in save_project_toml would restyle the whole file.
         doc = tomlkit.parse(read_toml_text(path))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"Failed to parse {path}: {exc}") from exc

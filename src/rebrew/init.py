@@ -99,7 +99,7 @@ def _agents_project_tail(path: Path) -> str:
     """Return the project-owned tail of an existing AGENTS.md, marker included."""
     if not path.is_file():
         return ""
-    text = path.read_text(encoding="utf-8-sig")
+    text = path.read_text(encoding="utf-8-sig", newline="")
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
         if line.rstrip("\r\n") == AGENTS_PROJECT_MARKER:
@@ -696,9 +696,7 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
     # Enter must take the choice the list calls the default. When the preset
     # binary is itself listed, it is that choice; otherwise the first listed
     # binary is, and the preset is reachable only through `m`.
-    default_index = next(
-        (i for i, p in enumerate(found, 1) if p.name == binary_name), 1
-    )
+    default_index = next((i for i, p in enumerate(found, 1) if p.name == binary_name), 1)
     console.print("[bold]Select the target binary:[/bold]")
     for i, label in enumerate(labels, 1):
         suffix = " (default)" if i == default_index else ""

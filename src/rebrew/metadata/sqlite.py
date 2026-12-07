@@ -1412,7 +1412,7 @@ def _validate_uploads_ledger(source: Path) -> None:
 
 def _validate_extra(source: Path) -> None:
     """Validate one ``.rebrew/`` extra durable file before it is installed."""
-    if source.name.endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
+    if source.name.casefold().endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
         # A ``--collect-pairs`` corpus: its own reader skips unparseable and
         # torn-tail lines (``matching.ga._scan_pair_keys``), and a crash can
         # leave one, so the bundle carries the bytes opaque instead of
@@ -1444,8 +1444,8 @@ def _validate_extra(source: Path) -> None:
     elif (
         source.suffix.casefold() == ".orig"
         or source.suffix.casefold() in (".sig", ".pat")
-        or source.name == "best.c"
-        or source.name.endswith(".best.c")
+        or source.name.casefold() == "best.c"
+        or source.name.casefold().endswith(".best.c")
         or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
@@ -1465,8 +1465,8 @@ def _validate_extra(source: Path) -> None:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         if (
             source.suffix.casefold() in (".orig", ".sig", ".pat")
-            or source.name == "best.c"
-            or source.name.endswith(".best.c")
+            or source.name.casefold() == "best.c"
+            or source.name.casefold().endswith(".best.c")
             or ".corrupt" in source.name
             or _PRUNE_SNAPSHOT_SUFFIX in source.name
         ):
@@ -1545,7 +1545,7 @@ def _extra_mode(source: Path) -> int:
         return _INCLUDE_CLOSURES_MODE
     if source.name == _GA_RUNS_REL.name:
         return _GA_RUNS_MODE
-    if source.name.endswith(".jsonl"):
+    if source.name.casefold().endswith(".jsonl"):
         return _COLLECT_PAIRS_MODE
     return 0o444
 
@@ -2023,13 +2023,24 @@ def extra_durable_sources(root: Path) -> list[Path]:
         sources.extend(
             sorted(
                 p
-                for p in source_backups.glob("*.orig")
-                if p.is_file() and not p.name.endswith(".before-restore")
+                for p in source_backups.iterdir()
+                if p.is_file()
+                and p.suffix.casefold() == ".orig"
+                and not p.name.casefold().endswith(".before-restore")
             )
         )
     snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
-        sources.extend(sorted(p for p in snapshots.glob("coverage-*.toml") if _kept(p)))
+        sources.extend(
+            sorted(
+                p
+                for p in snapshots.iterdir()
+                if p.is_file()
+                and p.name.casefold().startswith("coverage-")
+                and p.suffix.casefold() == ".toml"
+                and _kept(p)
+            )
+        )
     # Coverage exports land in any `--output` dir the operator chose; the
     # documented default is snapshots/ (above) and the legacy db/ dir still
     # holds the only copy of history import-history has not yet imported.
@@ -2046,8 +2057,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sources.extend(
                 sorted(
                     p
-                    for p in parent.glob("coverage-*.toml")
-                    if p.is_file() and _kept(p) and p not in sources
+                    for p in parent.iterdir()
+                    if p.is_file()
+                    and p.name.casefold().startswith("coverage-")
+                    and p.suffix.casefold() == ".toml"
+                    and _kept(p)
+                    and p not in sources
                 )
             )
         folders[:] = [
@@ -2089,7 +2104,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
             sorted(
                 p
                 for p in flirt_dir.rglob("*")
-                if p.is_file() and p.suffix in (".sig", ".pat") and _kept(p) and p not in sources
+                if (
+                    p.is_file()
+                    and p.suffix.casefold() in (".sig", ".pat")
+                    and _kept(p)
+                    and p not in sources
+                )
             )
         )
     for rel in _ga_output_dirs(root):
@@ -2100,7 +2120,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 for p in ga_root.rglob("*")
                 if _kept(p)
                 and (
-                    (p.name == "best.c" or p.name.endswith(".best.c"))
+                    (p.name.casefold() == "best.c" or p.name.casefold().endswith(".best.c"))
                     or (p.parent.name == "checkpoints" and p.suffix.casefold() == ".json")
                 )
             )

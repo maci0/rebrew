@@ -86,7 +86,11 @@ def metadata_fingerprint(
     try:
         with os.scandir(path.with_suffix(".d")) as entries:
             members = sorted(
-                (entry for entry in entries if entry.name.endswith(".toml") and entry.is_file()),
+                (
+                    entry
+                    for entry in entries
+                    if entry.name.casefold().endswith(".toml") and entry.is_file()
+                ),
                 key=lambda entry: entry.name,
             )
             for entry in members:
