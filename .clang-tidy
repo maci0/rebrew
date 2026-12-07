@@ -1,0 +1,30 @@
+# Static analysis for the sole shipped C source (compiler/unshare_runner.c).
+# The format gate (.clang-format) proves style; this proves the file stays
+# free of the bug-prone and analyzer defects it already passes. Checks that
+# still fire on the current tree stay off and are listed in Checks'
+# disabled tail, each with its reason, so enabling one is a deliberate
+# fix-then-enable step rather than silent coverage loss:
+# - bugprone-easily-swappable-parameters/-implicit-widening-*/
+#   -multi-level-implicit-pointer-conversion/-narrowing-conversions/
+#   -signed-bitwise/-suspicious-string-compare, -reserved-identifier:
+#   idiomatic C in this file (syscall narrowing, poll flags, strcmp);
+#   fixing them is a code change, not a config change.
+# - clang-analyzer-security.insecureAPI.*: snprintf/memcpy/fprintf are the
+#   bounded idiom here (sizes are sizeof buffers / checked returns);
+#   the analyzer's C11 _s replacements do not exist on glibc/Linux.
+Checks: >
+  clang-analyzer-*,-clang-analyzer-security.insecureAPI.*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-narrowing-conversions,
+  -bugprone-reserved-identifier,
+  -bugprone-signed-bitwise,
+  -bugprone-suspicious-string-compare,
+  portability-*
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*compiler/unshare_runner\.c$'
+CheckOptions:
+  - key: bugprone-suspicious-string-compare.StrictMode
+    value: true

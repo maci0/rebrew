@@ -2,7 +2,7 @@
 	gen-fixtures gen-fixtures-check gen-dispatch-schema gen-skills gen-skills-check gen-flags gen-flags-check \
 	cycles-check idempotency-check mypy audit \
 	cli-contract release-check coverage ensure-uv ensure-resembl ensure-nasm warn-nasm ensure-bun warn-bun warn-shellcheck \
-	warn-yamllint warn-biome warn-clang-format clang-format-check \
+	warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check \
 	warn-vnu \
 	vnu biome \
 	ensure-bash ensure-unshare-build ensure-patch ensure-rust warn-patch warn-unshare-build \
@@ -166,6 +166,7 @@ help:
 		'  make format             # ruff format (writes)' \
 		'  make format-check       # ruff format --check' \
 		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
+		'  make clang-tidy-check       # clang-tidy the shipped C source (warns and skips without clang-tidy)' \
 		'  make mypy               # mypy (matches CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
@@ -196,7 +197,7 @@ help:
 		'  1. Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, and json-c headers (native runner tests).' \
-		'     Local shellcheck, yamllint, clang-format, Biome, and Nu checks skip without those tools.' \
+		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \
 		'     Run make biome and make vnu for the pinned validators and follow their PATH instructions.' \
 		'  2. Clone sibling resembl at $(RESEMBL_REF) into ../resembl' \
 		'     git clone --depth 1 --branch $(RESEMBL_REF) https://github.com/maci0/resembl.git ../resembl' \
@@ -410,6 +411,17 @@ warn-clang-format:
 	  echo "  apt install clang-format / pacman -S clang-format / dnf install clang-format"; \
 	fi
 
+# The C analysis check skips itself when clang-tidy is absent, so a
+# contributor without it sees `make check` pass and CI (which installs
+# it) fail.
+warn-clang-tidy:
+	@set -eu; \
+	if ! command -v clang-tidy >/dev/null 2>&1; then \
+	  echo "WARNING: clang-tidy not on PATH; the C analysis check skips itself locally."; \
+	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
+	  echo "  apt install clang-tidy / pacman -S clang-tidy / dnf install clang-tools-extra"; \
+	fi
+
 # The dashboard JavaScript hook skips formatting and lint checks when Biome is absent.
 warn-biome:
 	@set -eu; \
@@ -556,7 +568,7 @@ warn-test-extras: ensure-uv
 doctor:
 	@set -u; \
 	rc=0; setup_rc=0; uv_rc=0; \
-	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-vnu ensure-extras; do \
+	for check in ensure-uv warn-uv-version ensure-resembl ensure-bash ensure-nasm ensure-bun ensure-unshare-build ensure-patch ensure-rust warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy warn-vnu ensure-extras; do \
 	  case $$check in \
 	    ensure-uv) label='uv on PATH' ;; \
 	    warn-uv-version) label="uv >= $(UV_VERSION) (CI pin)" ;; \
@@ -571,6 +583,7 @@ doctor:
 	    warn-yamllint) label='yamllint on PATH (pre-commit YAML hook)' ;; \
 	    warn-biome) label='biome on PATH (pre-commit dashboard-JS hook)' ;; \
 	    warn-clang-format) label='clang-format on PATH (C format check, CI lint job; make check)' ;; \
+	    warn-clang-tidy) label='clang-tidy on PATH (C analysis check, CI lint job; make check)' ;; \
 	    warn-vnu) label='vnu on PATH (W3C validation of the HTML surfaces)' ;; \
 	    ensure-extras) label="venv extras (angr with bundled Claripy, rapidfuzz/resembl)" ;; \
 	  esac; \
@@ -681,9 +694,20 @@ clang-format-check:
 	  echo "WARNING: clang-format not on PATH; skipping C format check (see warn-clang-format)."; \
 	fi
 
+# Static analysis for the sole shipped C source (see .clang-tidy).
+# Warns and skips when clang-tidy is absent, matching the other native
+# gates; CI installs it so the check is blocking there.
+clang-tidy-check:
+	@set -eu; \
+	if command -v clang-tidy >/dev/null 2>&1; then \
+	  clang-tidy src/rebrew/compiler/unshare_runner.c -- -std=c11; \
+	else \
+	  echo "WARNING: clang-tidy not on PATH; skipping C analysis check (see warn-clang-tidy)."; \
+	fi
+
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
 # ANSI cannot split option names when GITHUB_ACTIONS/FORCE_COLOR is set.
-check: warn-shellcheck warn-yamllint warn-biome warn-clang-format clang-format-check ensure-uv
+check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tidy clang-format-check clang-tidy-check ensure-uv
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pre-commit run --all-files
 
@@ -1091,7 +1115,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 	.venv-pkg/bin/rebrew --help >/dev/null
 
 # Run all non-mutating verification gates (mirrors CI lint + test +
-# cli-contract jobs: ruff, ruff format, C format check, mypy, uv audit,
+# cli-contract jobs: ruff, ruff format, C format and analysis checks, mypy, uv audit,
 # pytest under the
 # COV_FLOOR gate (CI runs `make coverage` on Python 3.15.2), fixture
 # freshness, idempotency sweep, CLI help greps, plus the
@@ -1100,7 +1124,7 @@ smoke-wheel: require-dist ensure-uv ensure-bash
 # `make check` before a PR.
 # `all` checks .agents/skills/ directly. CI covers test_skills_sync.py via make
 # coverage, and the pre-commit pytest hook covers it only on push.
-all: format-check clang-format-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
+all: format-check clang-format-check clang-tidy-check lint mypy audit coverage gen-fixtures-check gen-skills-check cycles-check layering-check idempotency-check cli-contract
 
 # Mirror CI locally. `sdist-check` and `build-repro` depend on the
 # dist/rebrew.buildinfo file rule. `smoke-wheel` installs the built wheel,

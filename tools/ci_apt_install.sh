@@ -3,7 +3,7 @@
 # when all are available. Retry transient mirror errors as in tools/ci_clone_resembl.sh.
 # Packages: nasm (assembly tests), patch (vendoring), build-essential (python-flirt),
 # pkg-config and libjson-c-dev (native runner tests), default-jdk (vnu), shellcheck,
-# yamllint and clang-format (pre-commit / make check; lint job for clang-format), jq (nightly drift checks).
+# yamllint, clang-format and clang-tidy (pre-commit / make check; lint job for both), jq (nightly drift checks).
 #
 # Usage: bash tools/ci_apt_install.sh <package>...
 # Exit 1 if update/install exhausts MAX_ATTEMPTS or a required capability stays unavailable.

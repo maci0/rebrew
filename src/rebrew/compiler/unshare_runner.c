@@ -524,6 +524,8 @@ static void apply_process(json_object *cfg) {
 static void exec_process(json_object *cfg) {
   char **argv = strings(field(field(cfg, "process"), "args")),
        **env = strings(field(field(cfg, "process"), "env"));
+  if (!argv[0])
+    reject("process args");
   if (syscall(SYS_close_range, 3u, ~0u, 0))
     fail("close_range");
   execve(argv[0], argv, env);
@@ -548,6 +550,8 @@ static pid_t start(char **argv, char **env, const char *cwd, int out, int err) {
     child_fail("process cwd");
   if (syscall(SYS_close_range, 3u, ~0u, 0))
     child_fail("close_range");
+  if (!argv || !argv[0])
+    child_fail("execve argv");
   execve(argv[0], argv, env);
   child_fail("execve");
   return -1;

@@ -2232,8 +2232,15 @@ unshare() {
             if block.splitlines()[0].strip().rstrip(":") == "pre-commit"
         )
         assert "clang-format" in pre_commit_job
-        assert pre_commit_job.index("clang-format") < pre_commit_job.index("make check")
+        assert pre_commit_job.index(
+            "bash tools/ci_apt_install.sh clang-format"
+        ) < pre_commit_job.index("run: make check")
         assert "bash tools/ci_apt_install.sh clang-format" in pre_commit_job
+        assert "clang-tidy" in pre_commit_job
+        assert pre_commit_job.index(
+            "bash tools/ci_apt_install.sh clang-tidy"
+        ) < pre_commit_job.index("run: make check")
+        assert "bash tools/ci_apt_install.sh clang-tidy" in pre_commit_job
 
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
@@ -2485,12 +2492,13 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 7, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 9, ci
         for pkg in (
             "nasm",
             "shellcheck",
             "yamllint",
             "clang-format",
+            "clang-tidy",
             "build-essential",
             "default-jdk",
         ):

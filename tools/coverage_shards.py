@@ -35,7 +35,7 @@ covers it), never treated as a zero load.
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
 """
 
-# ruff: noqa: S314 -- the only XML read is this gate's own junit output.
+# ruff: noqa: S314, S405 -- the only XML read is this gate's own junit output.
 from __future__ import annotations
 
 import argparse

@@ -32,7 +32,7 @@ hashes reject wrong bytes on every attempt.
 
 [`tools/ci_apt_install.sh`](../tools/ci_apt_install.sh) checks for existing
 tools and retries apt failures. Lint and test install `build-essential`
-for the python-flirt sdist build; lint also installs `clang-format`. The test job adds `default-jdk` for vnu and
+for the python-flirt sdist build; lint also installs `clang-format` and `clang-tidy`. The test job adds `default-jdk` for vnu and
 `nasm`, `patch`, `pkg-config`, and `libjson-c-dev` for assembly, vendor, and
 native runner tests. Its disposable runner enables unprivileged user
 namespaces and probes them before testing. Rebrew leaves host policy changes
@@ -42,8 +42,8 @@ The test job installs Bun for dashboard interactions and W3C Nu for HTML
 validation. `make test` requires Bun. Bare pytest skips dashboard scripts
 without Bun and skips HTML validation without Nu. See the
 [contributor bootstrap](../CONTRIBUTING.md#bootstrap-clean-clone).
-The pre-commit job installs `shellcheck`, `yamllint`, `clang-format`, and
-Biome. It skips the Ruff and mypy hooks because lint runs those checks
+The pre-commit job installs `shellcheck`, `yamllint`, `clang-format`,
+`clang-tidy`, and Biome. It skips the Ruff and mypy hooks because lint runs those checks
 directly.
 
 ### Test and package gates
@@ -56,7 +56,8 @@ directly.
   `--fixture-dir` when the existing directory lacks its ownership marker.
 - The lint job runs `make audit` against the lock. See the
   [security policy](../SECURITY.md) for the scope of dependency checks.
-- The lint job also runs `make clang-format-check` on the shipped C source.
+- The lint job also runs `make clang-format-check` and `make clang-tidy-check`
+  on the shipped C source.
 - Help and shell-output assertions use consistent terminal settings.
   `make test`, `make check`, and `make cli-contract` disable forced ANSI
   output, and the pytest plugin applies the same settings to
