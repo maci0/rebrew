@@ -225,7 +225,7 @@ help:
 		'Bootstrap (clean clone):' \
 		'  0. make doctor          # reports which of the steps below this host is missing' \
 		'  1. Linux x86_64 host (or WSL2 on Windows); native Windows/macOS use the CI platforms pytest only (no make).' \
-		'     Install uv $(UV_VERSION)+ (CI pin), Python 3.15+ (.python-version), nasm + bun on PATH,' \
+		'     Install uv $(UV_VERSION) exactly (CI pin; warn-uv-version rejects drift), Python per .python-version (3.15.2), nasm + bun on PATH,' \
 		'     Rust toolchain (cargo + rustc; python-flirt sdist build for make setup),' \
 		'     Bash, GNU patch (vendor tests), cc, pkg-config, and json-c headers (native runner tests).' \
 		'     Local shellcheck, yamllint, clang-format, clang-tidy, Biome, and Nu checks skip without those tools.' \

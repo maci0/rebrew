@@ -1792,6 +1792,20 @@ class TestToolchainSources:
             "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz",
         ):
             assert not is_moving_release_url(url), url
+        # Any other versionless spelling (stable/nightly/beta) is moving too:
+        # the rule is "tag names no version", not a list of seen spellings.
+        for url in (
+            "https://github.com/x/y/releases/download/stable/tool.tar.gz",
+            "https://github.com/x/y/releases/download/nightly/tool.tar.gz",
+            "https://github.com/x/y/releases/download/beta/tool.tar.gz",
+            "https://github.com/x/y/releases/download/Last-CI-build/tool.tar.gz",
+        ):
+            assert is_moving_release_url(url), url
+        for url in (
+            "https://github.com/foo/bar/releases/download/2026-11-10/x.tar.gz",
+            "https://github.com/foo/bar/releases/download/0.7/x.tar.gz",
+        ):
+            assert not is_moving_release_url(url), url
 
 
 class TestCompatLinksRemoved:
