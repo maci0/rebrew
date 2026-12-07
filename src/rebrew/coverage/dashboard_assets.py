@@ -1307,6 +1307,7 @@ INDEX_HTML = """<!doctype html>
 <style>
   [hidden] { display: none !important; }
   :root { color-scheme: light; }
+  html { scroll-padding-top: 5rem; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     background: var(--rb-sunken); color: var(--rb-ink); }
   ::selection { background: var(--rb-accent); color: var(--rb-surface); }

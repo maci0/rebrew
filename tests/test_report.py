@@ -169,6 +169,8 @@ class TestReportCli:
         assert rule in index
         assert rule in _INDEX_HTML
         assert "content-visibility:auto" in index  # defer rendering off-screen rows
+        # Skip-link target lands clear of the viewport edge (WCAG 2.4.11).
+        assert "html{scroll-padding-block-start:1rem}" in index
         from rebrew.theme import FAVICON_SVG
 
         # Prevent per-load /favicon.ico 404, and ship the mark rather than a

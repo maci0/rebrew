@@ -1,5 +1,9 @@
 
 :root { color-scheme: light; }
+/* Skip-link / fragment landing keeps the focused outline clear of the
+   viewport edge (WCAG 2.4.11): main has no sticky bar, so only the
+   outline offset needs room. */
+html { scroll-padding-block-start: 1rem; }
 body { font-family: var(--rb-sans); line-height: var(--rb-leading-body);
        margin: 0; background: var(--rb-sunken); color: var(--rb-ink); }
 ::selection { background: var(--rb-accent); color: var(--rb-surface); }
