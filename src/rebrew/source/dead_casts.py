@@ -680,7 +680,12 @@ def _sdk_overlay(sdk: Path) -> Path:
                 ],
             }
 
-        path.write_text(
+        # Atomic publish: the overlay lives beside the SDK, so parallel
+        # drop-dead-casts workers (or a second process) share this path.
+        # An in-place write leaves a truncated JSON a peer's clang reads
+        # mid-write; atomic_write_bytes renames a complete file over it.
+        atomic_write_bytes(
+            path,
             json.dumps(
                 {
                     "version": 0,
@@ -688,9 +693,7 @@ def _sdk_overlay(sdk: Path) -> Path:
                     "use-external-names": False,
                     "roots": [directory(sdk, str(sdk))],
                 }
-            ),
-            encoding="utf-8",
-            newline="",
+            ).encode("utf-8"),
         )
     return path
 
