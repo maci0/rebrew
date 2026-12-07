@@ -9,6 +9,12 @@ member the code builds that the declaration does not name is dropped and logged.
 A reply that carries the verdict of a remote compile that never ran names why with
 :data:`NotRunReason`, a closed set, and its error's structured fields
 (:class:`NotRunError`), never the compile client's message.
+
+``Required`` members are always present; ``NotRequired`` members are
+present only when the underlying result carries them (see
+``RESULT_FIELDS`` in ``rebrew.verify.cache`` for ``VerifyRow``). Adding
+a member here without publishing it through ``project`` drops it at
+runtime, so declare and build it together.
 """
 
 import base64

@@ -326,7 +326,7 @@ functions unnamed.
 **Unstated architecture.** Rebrew skips files whose ReconDB `arch` is absent
 or empty by default. To load them, use `--with-unknown-arch`, or
 `include_unknown_architecture` on the `rebrew.identify_library` op or in
-`rebrew.library.identify.identify_libraries`. Those matches report
+`rebrew.library.identify.collect_candidates`. Those matches report
 `signature_file` and `architecture_not_stated: true`. `rebrew library identify`
 keeps them as evidence and writes no library entries from them.
 

@@ -335,9 +335,7 @@ inversion, stack frame padding, and argument evaluation order.
 | `mut_dummy_stack_vars` | Insert `volatile int __pad_N = 0;` at function top | Grows stack frame past MSVC6 alignment thresholds (4/8/12/16/20/24/32/48/64 bytes), changing prologue strategy between `push ecx`/`push edx` and `sub esp, N` |
 | `mut_extract_complex_args` | `F(g(x), a+b)` → `tmp1 = g(x); F(tmp1, a+b);` | Extracting nested calls and complex expressions from function arguments changes C evaluation order, which MSVC6 respects strictly: affects which value is in which register at the `push` sequence |
 
-> Note: `mut_pragma_optimize`/`mut_pragma_optimize_remove` and `mut_loop_convert`
-> were removed; `mutate_code` operates on the function body only (never the
-> preamble, so the pragma pair could not fire), and `mut_loop_convert` duplicated
+> Note: `mut_loop_convert` was removed. It duplicated
 > `mut_while_to_dowhile`/`mut_for_to_while`/`mut_while_to_for` while its
 > do-while → while branch silently changed semantics.
 

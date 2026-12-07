@@ -1,4 +1,15 @@
-"""Typed wire request dataclasses for ``rebrew.ops``."""
+"""Typed wire request dataclasses for ``rebrew.ops``.
+
+Each frozen dataclass is one op's request. Field names and required
+fields follow the backend's Go types, so a rename here is a wire
+breaking change, not a refactor. ``project_dir`` is absolute and,
+under ``serve``, must resolve inside the workspace (see
+``rebrew.ops``); ``sha256`` selects the retained target whose binary
+has that hash. Optional fields default empty. Requests are built only through
+``rebrew.ops.core.parse_request``, which refuses unknown and missing
+fields before strict ``msgspec`` conversion; do not construct them
+from untrusted JSON directly.
+"""
 
 from __future__ import annotations
 
