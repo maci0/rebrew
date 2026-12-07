@@ -23,6 +23,7 @@ lazy from urllib.parse import urlsplit
 lazy import msgspec
 
 from rebrew.ops.core import (
+    AUTH_THROTTLED,
     BUSY_RETRY_AFTER_SECONDS,
     CALLER_GONE,
     CANCEL_POLL_SECONDS,
@@ -74,6 +75,16 @@ _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action
 #: only accepted with media type ``application/json`` (any parameter), but
 #: replies are always UTF-8 JSON, so the parameter is stated, not inherited.
 _JSON_CONTENT_TYPE = "application/json; charset=utf-8"
+
+#: Authentication throttling: after this many consecutive bearer failures
+#: from one peer, further attempts are refused 429 without a compare and
+#: sleep for a bounded delay first. The ops token is high-entropy and the
+#: transport is normally loopback/mesh-only, but a non-loopback bind must
+#: not offer unlimited online guesses (compare_digest is instant).
+_AUTH_FAIL_BURST = 5
+_AUTH_FAIL_DELAY_S = 1.0
+_AUTH_FAIL_WINDOW_S = 60.0
+_AUTH_MAX_PEERS = 4096
 
 
 def allowed_hosts_for(host: str, port: int) -> frozenset[str]:
@@ -215,6 +226,8 @@ class OpsServer(ThreadingHTTPServer):
             # cannot say which op is slow or failing; the access line names the
             # op but no counter does.
             self._per_op: dict[str, dict[str, float]] = {}
+            self._auth_fail_lock = threading.Lock()
+            self._auth_fails: dict[str, tuple[int, float]] = {}
         except BaseException:
             # TCPServer has already bound and activated its socket. A failure in
             # post-bind setup must not leave that descriptor behind for a caller
@@ -367,6 +380,33 @@ class OpsServer(ThreadingHTTPServer):
         """Count a handler fault that timed out before a response was written."""
         with self._metrics_lock:
             self._timeouts += 1
+
+    def _auth_throttled(self, peer: str) -> bool:
+        """True when *peer* exhausted its bearer-failure burst inside the window."""
+        now = ops_binding("time", time).monotonic()
+        with self._auth_fail_lock:
+            entry = self._auth_fails.get(peer)
+            if entry is None:
+                return False
+            count, stamp = entry
+            if now - stamp > _AUTH_FAIL_WINDOW_S:
+                del self._auth_fails[peer]
+                return False
+            return count >= _AUTH_FAIL_BURST
+
+    def _record_auth_failure(self, peer: str) -> None:
+        now = ops_binding("time", time).monotonic()
+        with self._auth_fail_lock:
+            entry = self._auth_fails.get(peer)
+            count = 1 if entry is None or now - entry[1] > _AUTH_FAIL_WINDOW_S else entry[0] + 1
+            if len(self._auth_fails) >= _AUTH_MAX_PEERS and peer not in self._auth_fails:
+                oldest = min(self._auth_fails, key=lambda key: self._auth_fails[key][1])
+                del self._auth_fails[oldest]
+            self._auth_fails[peer] = (count, now)
+
+    def _clear_auth_failures(self, peer: str) -> None:
+        with self._auth_fail_lock:
+            self._auth_fails.pop(peer, None)
 
     @override
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -762,8 +802,24 @@ class OpsHandler(BaseHTTPRequestHandler):
                 {"Allow": "GET, HEAD"},
             )
             return
+        peer = str(self.client_address[0]) if self.client_address else "-"
+        if server._auth_throttled(peer):
+            ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
+            logger.warning(
+                "%s rejected unauthenticated request trace_id=%s",
+                self.request_id,
+                trace_id(),
+            )
+            self._refuse(
+                AUTH_THROTTLED,
+                "too many authentication failures; retry later",
+                429,
+                {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
+            )
+            return
         given = self.headers.get("Authorization", "").encode("utf-8")
         if not hmac.compare_digest(given, f"Bearer {server.token}".encode()):
+            server._record_auth_failure(peer)
             logger.warning(
                 "%s rejected unauthenticated request trace_id=%s",
                 self.request_id,
@@ -771,6 +827,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             )
             self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
             return
+        server._clear_auth_failures(peer)
         with server._idle:
             admitted = not server._draining and server.slots.acquire(blocking=False)
             if admitted:
@@ -945,12 +1002,24 @@ class OpsHandler(BaseHTTPRequestHandler):
             return
         path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
+            _peer = str(self.client_address[0]) if self.client_address else "-"
+            if server._auth_throttled(_peer):
+                ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
+                self._refuse(
+                    AUTH_THROTTLED,
+                    "too many authentication failures; retry later",
+                    429,
+                    {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
+                )
+                return
             if not hmac.compare_digest(
                 self.headers.get("Authorization", "").encode("utf-8"),
                 f"Bearer {server.token}".encode(),
             ):
+                server._record_auth_failure(_peer)
                 self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
                 return
+            server._clear_auth_failures(_peer)
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
             if path == "/health":
                 payload = {

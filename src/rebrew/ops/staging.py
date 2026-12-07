@@ -92,20 +92,46 @@ _IPV4_EMBEDDING_NETS = (
     ipaddress.IPv6Network("::/96"),
 )
 
+#: 6to4 (2002::/16) carries the IPv4 endpoint in bits 16-48, not the low 32.
+_SIXTOFOUR_NET = ipaddress.IPv6Network("2002::/16")
+
+#: Teredo (2001:0000::/32) carries the peer IPv4 (obfuscated) in the low 32.
+_TEREDO_NET = ipaddress.IPv6Network("2001::/32")
+
 
 def _embedded_ipv4_is_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """Whether the IPv4 address an IPv6 address carries, if any, is public.
 
     ``is_global`` counts NAT64 and IPv4-compatible addresses as global whatever
     they embed, and a NAT64 gateway forwards ``64:ff9b::a00:1`` to ``10.0.0.1``.
+    6to4 and Teredo carry a peer/endpoint IPv4 the same way: a 6to4 relay
+    forwards to the embedded endpoint, and a Teredo peer is that peer.
     """
     if not isinstance(ip, ipaddress.IPv6Address):
         return True
     if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped.is_global
+    if ip in _SIXTOFOUR_NET:
+        embedded = ip.sixtofour
+        return embedded is not None and _is_public_unicast(embedded)
+    if ip in _TEREDO_NET:
+        peer = ip.teredo
+        return peer is not None and _is_public_unicast(peer[1])
     if any(ip in net for net in _IPV4_EMBEDDING_NETS):
-        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF).is_global
+        return _is_public_unicast(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     return True
+
+
+def _is_public_unicast(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """A globally routable unicast address: not multicast or unspecified.
+
+    ``is_global`` alone counts multicast (``ff02::1``) as global, so a
+    download pin must also refuse non-unicast forms. Reserved is not refused
+    here: the NAT64 well-known prefix (``64:ff9b::/96``) reports reserved
+    yet its embedded-IPv4 check above decides whether the gateway forwards
+    somewhere public.
+    """
+    return ip.is_global and not ip.is_multicast and not ip.is_unspecified
 
 
 def check_download_host(hostname: str) -> str:
@@ -165,7 +191,7 @@ def check_download_host(hostname: str) -> str:
             ip = ipaddress.ip_address(address)
         except ValueError:
             raise OpsError("url host cannot be resolved") from None
-        if not ip.is_global or not _embedded_ipv4_is_global(ip):
+        if not _is_public_unicast(ip) or not _embedded_ipv4_is_global(ip):
             raise invalid_request("url host must be a public address")
         if not pinned:
             pinned = address
@@ -242,6 +268,18 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
             into.open("wb") as out,
         ):
             if response.status_code != 200:
+                # Redirects are never followed (follow_redirects=False): a
+                # Location naming a private/link-local host must not become
+                # an SSRF pivot even if a future client follows them, so a
+                # redirect target is validated before it is refused here.
+                if 300 <= response.status_code < 400:
+                    location = response.headers.get("Location", "")
+                    if location:
+                        target = urlsplit(location)
+                        if target.scheme == "https" and target.hostname:
+                            check_download_host(target.hostname)
+                        # Details never carry the URL (query is a credential).
+                        raise OpsError(f"url answered HTTP {response.status_code}")
                 # Upstream 5xx is a server failure the caller cannot fix by
                 # changing the request (retry later), not a 400 client error.
                 if response.status_code >= 500:

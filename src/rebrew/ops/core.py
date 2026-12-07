@@ -269,7 +269,7 @@ MAX_SKIPPED_RECORD_KEYS = 256
 #: SHA-256 of the dispatch schema this engine serves
 #: (``tests/fixtures/dispatch/rebrew.schema.json``), answered by ``rebrew.release``;
 #: a test holds it to the file, so a schema change updates it in the same commit.
-DISPATCH_SCHEMA_SHA256 = "be8896836c2214d5045ba3253e18eda5c0935b4eaae8ccdc258e2529af7baf5c"
+DISPATCH_SCHEMA_SHA256 = "7644b79f689eac9f67171705b6a172c55799b641b07fbd08785d47c001cb7517"
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
@@ -730,6 +730,7 @@ UNAUTHORIZED = "unauthorized"
 HOST_NOT_ALLOWED = "host-not-allowed"
 CROSS_ORIGIN = "cross-origin"
 METHOD_NOT_ALLOWED = "method-not-allowed"
+AUTH_THROTTLED = "auth-throttled"
 
 #: Every refusal code an op or the HTTP transport answers, and the statuses it is
 #: answered with.  The dispatch schema publishes it as ``errors``
@@ -744,6 +745,7 @@ PROBLEMS: dict[str, tuple[int, ...]] = {
     UNKNOWN_OP: (404,),
     METHOD_NOT_ALLOWED: (405,),
     UNAUTHORIZED: (401,),
+    AUTH_THROTTLED: (429,),
     HOST_NOT_ALLOWED: (403,),
     CROSS_ORIGIN: (403,),
     ENGINE_ERROR: (500,),
@@ -781,6 +783,7 @@ DISPATCH_PROBLEMS = frozenset(
         INVALID_REQUEST,
         METHOD_NOT_ALLOWED,
         UNAUTHORIZED,
+        AUTH_THROTTLED,
         HOST_NOT_ALLOWED,
         CROSS_ORIGIN,
         ENGINE_ERROR,

@@ -1126,7 +1126,7 @@ class TestVerifyCompiler:
 
         closed: list[bool] = []
 
-        def _fake_get(url, timeout, trust_env=True):
+        def _fake_get(url, timeout, trust_env=True, **_kw):
             return SimpleNamespace(
                 status_code=200,
                 json=lambda: {
@@ -1143,7 +1143,7 @@ class TestVerifyCompiler:
     def test_unknown_compiler_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
-        def _fake_get(url, timeout, trust_env=True):
+        def _fake_get(url, timeout, trust_env=True, **_kw):
             return SimpleNamespace(
                 status_code=200,
                 json=lambda: {"compilers": {"msvc6.0": {}, "msvc7.1": {}}, "platforms": {}},
@@ -1159,7 +1159,7 @@ class TestVerifyCompiler:
     def test_transport_failure_degrades(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import httpx
 
-        def _fake_get(url, timeout, trust_env=True):
+        def _fake_get(url, timeout, trust_env=True, **_kw):
             raise httpx.ConnectError("cf")
 
         monkeypatch.setattr(httpx, "get", _fake_get)

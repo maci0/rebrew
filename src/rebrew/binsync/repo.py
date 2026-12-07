@@ -169,6 +169,7 @@ def peer_refs(state_dir: Path, user: str, remote: str = "origin") -> dict[str, s
     Raises:
         ValueError: git cannot list the refs.
     """
+    remote = validate_remote(remote)
     listing = run_git(
         state_dir,
         "for-each-ref",

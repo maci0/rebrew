@@ -1204,7 +1204,12 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         accept_thread = threading.Thread(target=_accept, args=(listener, pool), daemon=True)
         accept_thread.start()
         try:
-            child = subprocess.Popen(command, env={**os.environ, SESSIONS_ENV: address})
+            # The wrapped command compiles untrusted source in a sandbox; it
+            # must not inherit the operator bearer token just because serve
+            # ran inside the ops worker.
+            child_env = {k: v for k, v in os.environ.items() if not k.startswith("REBREW_OPS_")}
+            child_env[SESSIONS_ENV] = address
+            child = subprocess.Popen(command, env=child_env)
         except BaseException:
             # No child to reap: stop accepting before the finally closes the
             # pool, so an in-flight connection cannot start a sandbox under

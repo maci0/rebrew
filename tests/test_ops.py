@@ -2348,13 +2348,26 @@ class TestUrlBinaries:
             )
             assert refusal["detail"] == "url host must be a public address"
 
-    @pytest.mark.parametrize("address", ["64:ff9b::a00:1", "::127.0.0.1", "::ffff:10.0.0.1"])
+    @pytest.mark.parametrize(
+        "address",
+        [
+            "64:ff9b::a00:1",
+            "::127.0.0.1",
+            "::ffff:10.0.0.1",
+            "2002:0a00:1::1",
+            "ff02::1",
+            "224.0.0.1",
+            "::",
+        ],
+    )
     def test_ipv6_wrapping_a_private_ipv4_is_refused(self, tmp_path: Path, address: str) -> None:
-        """NAT64 and IPv4-compatible forms count as global but reach the embedded IPv4."""
+        """NAT64, 6to4, multicast and unspecified forms reach a non-public endpoint."""
         from unittest import mock
 
         def _wrapped(*args: Any, **kwargs: Any) -> Any:
-            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (address, 443, 0, 0))]
+            family = socket.AF_INET6 if ":" in address else socket.AF_INET
+            sockaddr = (address, 443, 0, 0) if ":" in address else (address, 443)
+            return [(family, socket.SOCK_STREAM, 6, "", sockaddr)]
 
         with mock.patch.object(socket, "getaddrinfo", _wrapped):
             refusal = _refusal(
@@ -8412,6 +8425,50 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
         assert metrics["latency_ms_max"] == 10.0
         assert buckets[0] == 4
     finally:
+        server.server_close()
+
+
+def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
+    """After the burst, a peer gets 429 without a compare; success clears."""
+    import http.client
+    import threading
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import _AUTH_FAIL_BURST, OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(
+        ("127.0.0.1", 0),
+        config,
+        "token",
+        1,
+        ops={"ping"},
+        answer=lambda cfg, name, body: (200, b'{"ok":true}'),
+    )
+    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve.start()
+    try:
+
+        def _post(token: str) -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request(
+                "POST",
+                "/ping",
+                body=b"{}",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            return resp.status
+
+        for _ in range(_AUTH_FAIL_BURST):
+            assert _post("wrong") == 401
+        assert _post("wrong") == 429
+        # Correct token is also refused while throttled (no compare oracle).
+        assert _post("token") == 429
+    finally:
+        server.shutdown()
         server.server_close()
 
 

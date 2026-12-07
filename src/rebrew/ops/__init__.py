@@ -1553,6 +1553,11 @@ def serve_command(
         error_exit(f"{TOKEN_ENV} is not set; serve answers only bearer-authenticated calls")
     if len(token.encode("utf-8")) < 32:
         error_exit(f"{TOKEN_ENV} must contain at least 32 bytes")
+    if len(set(token)) < 8:
+        error_exit(
+            f"{TOKEN_ENV} must not be a repeated low-variety value; "
+            "use a random token (e.g. openssl rand -hex 32)"
+        )
     if workspace is None:
         error_exit("serve needs --workspace (or REBREW_OPS_WORKSPACE) to confine project paths")
     # The worker's call_references cache: made with the server, released when it stops.

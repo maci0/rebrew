@@ -377,7 +377,7 @@ def _post_scratch(
                 status_code = resp.status_code
                 text = "" if body is None else body.decode("utf-8", errors="replace")
                 data: Any = None
-                if body is not None and status_code < 400:
+                if body is not None and 200 <= status_code < 300:
                     try:
                         data = json.loads(body)
                     except ValueError as exc:
@@ -388,6 +388,12 @@ def _post_scratch(
             if body is None:
                 raise DecompmeError(
                     f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                    kind="protocol",
+                    status_code=status_code,
+                )
+            if 300 <= status_code < 400:
+                raise DecompmeError(
+                    f"decomp.me redirected the scratch (HTTP {status_code})",
                     kind="protocol",
                     status_code=status_code,
                 )
@@ -405,6 +411,12 @@ def _post_scratch(
                 if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
                     raise DecompmeError(
                         f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                        kind="protocol",
+                        status_code=resp.status_code,
+                    )
+                if 300 <= resp.status_code < 400:
+                    raise DecompmeError(
+                        f"decomp.me redirected the scratch (HTTP {resp.status_code})",
                         kind="protocol",
                         status_code=resp.status_code,
                     )
@@ -500,7 +512,9 @@ def upload_scratch(
             )
 
     post_fn = client.post if client is not None else httpx.post
-    kw: dict[str, Any] = {}
+    # Never follow redirects: an off-host Location would resend the
+    # multipart upload (source + object bytes) to an unchosen host.
+    kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
         kw["timeout"] = timeout
         kw["trust_env"] = False
@@ -793,7 +807,7 @@ def verify_compiler(
     import httpx
 
     get_fn = client.get if client is not None else httpx.get
-    kw: dict[str, Any] = {}
+    kw: dict[str, Any] = {"follow_redirects": False}
     if client is None:
         kw["timeout"] = timeout
         kw["trust_env"] = False

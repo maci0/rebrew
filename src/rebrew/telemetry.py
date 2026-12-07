@@ -372,6 +372,15 @@ def configure(endpoint: str, service: str, version: str) -> Callable[[], None]:
         or parts.password
     ):
         raise ValueError(f"{ENDPOINT_ENV} must be an http(s) URL without credentials")
+    if parts.scheme == "http" and parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+        # Spans carry op names, sizes and trace ids; plaintext to a remote
+        # collector exposes them on the wire. Loopback http stays allowed
+        # (local dev collector); anything else should be https.
+        logger.warning(
+            "%s uses http:// to a non-loopback host; spans will travel "
+            "unencrypted — prefer https://",
+            ENDPOINT_ENV,
+        )
     exporter = _Exporter(endpoint.rstrip("/"), service, version)
     old: _Exporter | None
     with _exporter_lock:
