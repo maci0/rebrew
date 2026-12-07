@@ -324,6 +324,32 @@ class TestRunCliFailureEnvelope:
         assert code == EXIT_ERROR
         assert '"error"' not in err
 
+    def test_run_cli_then_direct_invoke_honors_fresh_json_argv(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Regression: a finished run_cli text parse left _invocation_root_seen
+        # set. A later direct CliRunner invoke (never wrapped by run_cli,
+        # so capture_invocation_args never fires) must not inherit that
+        # stale capture: with --json in argv its error stays JSON.
+        from typer.testing import CliRunner
+
+        from rebrew.cli import confirm_abort
+
+        code, _, _err = self._run(_report_then_fail_app(), [], monkeypatch, capsys)
+        assert code == EXIT_ERROR
+        monkeypatch.setattr(sys, "argv", ["rebrew", "--json"])
+        monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: False)
+        app = typer.Typer()
+
+        @app.command()
+        def main() -> None:
+            confirm_abort("Delete everything?")
+
+        result = CliRunner().invoke(app, input="y\n")
+        assert result.exit_code == EXIT_ERROR
+        error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
+        assert error["kind"] == "confirmation_required"
+
     def test_interrupt_uses_the_declared_json_error(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

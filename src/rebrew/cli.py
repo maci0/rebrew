@@ -510,9 +510,19 @@ def json_mode_active(ctx: TyperContext | None = None) -> bool:
     scan_ctx = ctx
     with _invocation_lock:
         captured_root_choice = _invocation_root_choice
-        # Stale captures from a finished in-process invocation must not
-        # answer for a direct call with no context at all.
-        use_captured = _invocation_root_seen and scan_ctx is not None
+        captured_root_ctx = _invocation_root_ctx if _invocation_root_seen else None
+    # Stale captures from a finished in-process invocation must not answer
+    # for a different one: only the captured root context (or a descendant
+    # of it) may use the capture. A later direct invoke carries a fresh
+    # root context, so it falls through to the argv scan.
+    use_captured = False
+    if captured_root_ctx is not None:
+        walk: TyperContext | None = scan_ctx
+        while walk is not None:
+            if walk is captured_root_ctx:
+                use_captured = True
+                break
+            walk = walk.parent
     while ctx is not None:
         params = ctx.params or {}
         if "json_output" in params:
