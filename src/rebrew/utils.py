@@ -3037,6 +3037,17 @@ def retry_log_detail(exc: BaseException) -> str:
     return untrusted_literal(redact_log_personal_data(str(exc)))[:RETRY_LOG_MESSAGE_CHARS]
 
 
+#: Connect-stage ``httpx`` failures: the request never reached the server, so
+#: re-sending cannot duplicate a committed side effect (a decomp.me scratch, a
+#: billed LLM prompt). Every other failure stays single-shot.
+_NEVER_SENT_HTTP = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
+
+
+def never_sent(exc: BaseException) -> bool:
+    """Whether *exc* proves the request never left the client (see :data:`_NEVER_SENT_HTTP`)."""
+    return isinstance(exc, _NEVER_SENT_HTTP)
+
+
 def close_response(resp: Any) -> None:
     """Release an HTTP response so its connection returns to the pool.
 

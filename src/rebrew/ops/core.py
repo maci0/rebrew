@@ -91,8 +91,7 @@ def request_id() -> str:
 
 def trace_id() -> str:
     """Trace id of the open span, so logs join the MELT investigative path."""
-    opened = telemetry.current()
-    return opened.trace_id if opened is not None else "-"
+    return telemetry.current_trace_id()
 
 
 class CorrelatedFormatter(logging.Formatter):

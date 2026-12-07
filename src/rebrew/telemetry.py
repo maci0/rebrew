@@ -106,6 +106,12 @@ def current() -> Span | None:
     return _current.get()
 
 
+def current_trace_id() -> str:
+    """Trace id of the open span, or ``"-"`` outside one (the log placeholder)."""
+    opened = current()
+    return opened.trace_id if opened is not None else "-"
+
+
 def valid_traceparent(value: str | None) -> bool:
     """Whether ``value`` is a version-00 ``traceparent`` with non-zero trace and span ids."""
     match = _TRACEPARENT.match(value or "")

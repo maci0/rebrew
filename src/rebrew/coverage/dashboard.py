@@ -213,10 +213,7 @@ def _stamp_request(request_id: str, line: str) -> None:
     _REQUEST_LOCAL.request_line = line
 
 
-def _trace_id() -> str:
-    """Trace ID of the current request span, or "-" outside a span."""
-    opened = telemetry.current()
-    return opened.trace_id if opened is not None else "-"
+_trace_id = telemetry.current_trace_id
 
 
 def _log_route(target: str) -> str:

@@ -161,64 +161,39 @@ class TestDetectSourceLanguage:
         monkeypatch.setattr(bl.lief, "parse", _boom)
         assert bl.detect_source_language(self._bin(tmp_path)) == ("C", ".c")
 
-    def test_go_sections(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("section", "lang", "ext"),
+        [(".gopclntab", "Go", ".go"), ("__objc_selrefs", "Objective-C", ".m")],
+    )
+    def test_section_language(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, section: str, lang: str, ext: str
+    ) -> None:
         fake = SimpleNamespace(
-            sections=[SimpleNamespace(name=".gopclntab")], symbols=[], exported_functions=[]
+            sections=[SimpleNamespace(name=section)], symbols=[], exported_functions=[]
         )
         self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("Go", ".go")
+        assert bl.detect_source_language(self._bin(tmp_path)) == (lang, ext)
 
-    def test_objc_sections(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = SimpleNamespace(
-            sections=[SimpleNamespace(name="__objc_selrefs")], symbols=[], exported_functions=[]
-        )
-        self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("Objective-C", ".m")
-
-    def test_go_symbols(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize(
+        ("symbol", "lang", "ext"),
+        [
+            ("go.foo", "Go", ".go"),
+            ("_RNvC", "Rust", ".rs"),
+            ("_D3foo", "D", ".d"),
+            ("?foo@bar@@", "C++", ".cpp"),
+            ("_Z3foov", "C++", ".cpp"),
+        ],
+    )
+    def test_symbol_language(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, symbol: str, lang: str, ext: str
+    ) -> None:
         fake = SimpleNamespace(
             sections=[],
-            symbols=[SimpleNamespace(name="go.foo")] * 3,
+            symbols=[SimpleNamespace(name=symbol)] * 3,
             exported_functions=[],
         )
         self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("Go", ".go")
-
-    def test_rust_symbols(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = SimpleNamespace(
-            sections=[],
-            symbols=[SimpleNamespace(name="_RNvC")] * 3,
-            exported_functions=[],
-        )
-        self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("Rust", ".rs")
-
-    def test_d_symbols(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = SimpleNamespace(
-            sections=[],
-            symbols=[SimpleNamespace(name="_D3foo")] * 3,
-            exported_functions=[],
-        )
-        self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("D", ".d")
-
-    def test_cpp_msvc_symbols(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = SimpleNamespace(
-            sections=[],
-            symbols=[SimpleNamespace(name="?foo@bar@@")] * 3,
-            exported_functions=[],
-        )
-        self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("C++", ".cpp")
-
-    def test_cpp_itanium_symbols(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        fake = SimpleNamespace(
-            sections=[],
-            symbols=[SimpleNamespace(name="_Z3foov")] * 3,
-            exported_functions=[],
-        )
-        self._patch_lief(monkeypatch, fake)
-        assert bl.detect_source_language(self._bin(tmp_path)) == ("C++", ".cpp")
+        assert bl.detect_source_language(self._bin(tmp_path)) == (lang, ext)
 
     def test_c_fallback(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         fake = SimpleNamespace(

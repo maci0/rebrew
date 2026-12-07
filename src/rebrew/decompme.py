@@ -78,6 +78,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     close_response,
     filename_component,
+    never_sent,
     read_capped_body,
     read_source_text,
     redact_log_personal_data,
@@ -338,11 +339,7 @@ def _never_delivered(exc: BaseException) -> bool:
     an orphaned public scratch nobody can claim.  Only the connect-stage
     failures (the connection was never established) are safe to re-send.
     """
-    import httpx
-
-    return isinstance(
-        exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
-    )
+    return never_sent(exc)
 
 
 #: HTTP statuses that prove the create never ran: the service rejected the

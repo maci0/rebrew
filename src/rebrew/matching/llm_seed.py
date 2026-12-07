@@ -114,6 +114,7 @@ lazy from rebrew.c_syntax.parser import normalize_function_prototype
 lazy from rebrew.utils import (
     declared_length_over_limit,
     fold_ident,
+    never_sent,
     read_capped_body,
     retry_backoff_delay,
     strip_bidi_format,
@@ -1466,11 +1467,7 @@ def _never_billed(exc: BaseException) -> bool:
     :func:`rebrew.decompme._never_delivered`, which keeps a re-POST from
     minting a second orphan there.
     """
-    import httpx
-
-    return isinstance(
-        exc, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError)
-    )
+    return never_sent(exc)
 
 
 def _send_seeds(
