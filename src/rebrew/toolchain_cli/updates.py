@@ -141,13 +141,15 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
             if raw is None:
                 raise ToolchainError(
                     f"GitHub API reply for {owner}/{repo}@{branch} exceeds "
-                    f"{MAX_LIVE_SHA_BYTES} bytes"
+                    f"{MAX_LIVE_SHA_BYTES} bytes",
+                    kind="validation",
                 )
             sha = raw.decode("ascii", errors="replace").strip()
             if not re.fullmatch(COMMIT_SHA_PATTERN, sha):
                 raise ToolchainError(
                     f"GitHub API reply for {owner}/{repo}@{branch} is not a commit sha: "
-                    f"{sha[:SHA_REPLY_EXCERPT_CHARS]!r}"
+                    f"{sha[:SHA_REPLY_EXCERPT_CHARS]!r}",
+                    kind="validation",
                 )
             return sha
         except httpx.HTTPStatusError as exc:
@@ -160,4 +162,4 @@ def live_commit_sha(owner: str, repo: str, branch: str) -> str:
             if attempt + 1 == HTTP_ATTEMPTS:
                 raise
         time.sleep(HTTP_RETRY_BACKOFF_S * 2**attempt)
-    raise ToolchainError(f"unreachable: no attempt made for {url!r}")
+    raise ToolchainError(f"unreachable: no attempt made for {url!r}", kind="invocation")

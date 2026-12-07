@@ -860,7 +860,9 @@ def build_cmd(
     def _build_image() -> None:
         rc, log = _docker_build(image, build_dir, stream=not json_output)
         if rc != 0:
-            raise ToolchainError(f"docker build {image} failed: {_build_failure(rc, log)}")
+            raise ToolchainError(
+                f"docker build {image} failed: {_build_failure(rc, log)}", kind="docker"
+            )
 
     try:
         swap_toolchain_image(image, _build_image)

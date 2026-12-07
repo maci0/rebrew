@@ -105,7 +105,9 @@ def trusted_toolchain_download_url(url: str) -> str:
     parsed = urlparse(url.strip())
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not trusted_toolchain_download_host(host) or not parsed.path:
-        raise ToolchainError(f"toolchain download URL is not a trusted https host: {url!r}")
+        raise ToolchainError(
+            f"toolchain download URL is not a trusted https host: {url!r}", kind="validation"
+        )
     return url.strip()
 
 
@@ -128,19 +130,25 @@ def safe_extract_tar(archive: Path, dest: Path, *, strip_components: int = 0) ->
             name = member.name.lstrip("/")
             parts = Path(name).parts
             if ".." in parts:
-                raise ToolchainError(f"refusing unsafe tar member: {member.name!r}")
+                raise ToolchainError(
+                    f"refusing unsafe tar member: {member.name!r}", kind="validation"
+                )
             if len(parts) <= strip_components:
                 continue
             stripped = str(Path(*parts[strip_components:]))
             if member.islnk():
                 link = Path(member.linkname)
                 if link.is_absolute() or ".." in link.parts or len(link.parts) <= strip_components:
-                    raise ToolchainError(f"refusing unsafe tar hard link: {member.linkname!r}")
+                    raise ToolchainError(
+                        f"refusing unsafe tar hard link: {member.linkname!r}", kind="validation"
+                    )
                 member.linkname = str(Path(*link.parts[strip_components:]))
             member.name = stripped
             target = (dest_root / stripped).resolve()
             if not target.is_relative_to(dest_root):
-                raise ToolchainError(f"refusing path escape in tar member: {name!r}")
+                raise ToolchainError(
+                    f"refusing path escape in tar member: {name!r}", kind="validation"
+                )
             tf.extract(member, dest, filter="data")
 
 
@@ -164,16 +172,18 @@ def validate_7z_listing(text: str, dest_root: Path, archive: Path | None = None)
             return
         name = current_path.replace("\\", "/")
         if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
-            raise ToolchainError(f"refusing absolute 7z member: {current_path!r}")
+            raise ToolchainError(
+                f"refusing absolute 7z member: {current_path!r}", kind="validation"
+            )
         parts = [part for part in name.split("/") if part not in ("", ".")]
         if ".." in parts:
-            raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}")
+            raise ToolchainError(f"refusing unsafe 7z member: {current_path!r}", kind="validation")
         if parts and not (dest_root / Path(*parts)).resolve().is_relative_to(dest_root):
-            raise ToolchainError(f"refusing 7z member escape: {current_path!r}")
+            raise ToolchainError(f"refusing 7z member escape: {current_path!r}", kind="validation")
         # 7z attributes: D=directory, l=symbolic link; a symlink entry would
         # let later file entries (even contained names) write through it.
         if current_attrs is not None and "l" in current_attrs:
-            raise ToolchainError(f"refusing 7z symlink member: {current_path!r}")
+            raise ToolchainError(f"refusing 7z symlink member: {current_path!r}", kind="validation")
 
     for line in text.splitlines():
         if line.startswith("Path = "):
@@ -212,12 +222,16 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ToolchainError(f"7z listing timed out: {exc}") from exc
+        raise ToolchainError(
+            f"7z listing timed out: {exc}", kind="invocation", retryable=True
+        ) from exc
     except OSError as exc:
-        raise ToolchainError(f"7z not available to list {archive.name}: {exc}") from exc
+        raise ToolchainError(
+            f"7z not available to list {archive.name}: {exc}", kind="missing"
+        ) from exc
     if listed.returncode != 0:
         detail = (listed.stderr or listed.stdout or "").strip()[-500:]
-        raise ToolchainError(f"7z could not list {archive.name}: {detail}")
+        raise ToolchainError(f"7z could not list {archive.name}: {detail}", kind="invocation")
     validate_7z_listing(listed.stdout or "", dest_root, archive)
     try:
         done = run_process_group(
@@ -229,12 +243,16 @@ def extract_7z(archive: Path, dest: Path, *, timeout: float = 600) -> None:
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        raise ToolchainError(f"7z extraction timed out: {exc}") from exc
+        raise ToolchainError(
+            f"7z extraction timed out: {exc}", kind="invocation", retryable=True
+        ) from exc
     except OSError as exc:
-        raise ToolchainError(f"7z not available to extract {archive.name}: {exc}") from exc
+        raise ToolchainError(
+            f"7z not available to extract {archive.name}: {exc}", kind="missing"
+        ) from exc
     if done.returncode != 0:
         detail = (done.stderr or done.stdout or "").strip()[-500:]
-        raise ToolchainError(f"7z could not extract {archive.name}: {detail}")
+        raise ToolchainError(f"7z could not extract {archive.name}: {detail}", kind="invocation")
 
 
 def download_pinned_url(
@@ -273,7 +291,8 @@ def download_pinned_url(
                     location = resp.headers.get("location")
                     if not location:
                         raise ToolchainError(
-                            f"toolchain download redirect missing Location from {hop_url!r}"
+                            f"toolchain download redirect missing Location from {hop_url!r}",
+                            kind="validation",
                         )
                     return trusted_toolchain_download_url(urljoin(hop_url, location))
                 resp.raise_for_status()
@@ -283,7 +302,8 @@ def download_pinned_url(
                         received += len(chunk)
                         if received > MAX_PINNED_DOWNLOAD_BYTES:
                             raise ToolchainError(
-                                f"toolchain download exceeds {MAX_PINNED_DOWNLOAD_BYTES} bytes from {hop_url!r}"
+                                f"toolchain download exceeds {MAX_PINNED_DOWNLOAD_BYTES} bytes from {hop_url!r}",
+                                kind="validation",
                             )
                         fh.write(chunk)
                 return None
@@ -306,7 +326,9 @@ def download_pinned_url(
             # ToolchainError with the cause, not escape as an unhandled OSError
             # leaving a partial archive at *dest*.
             dest.unlink(missing_ok=True)
-            raise ToolchainError(f"toolchain download failed from {current!r}: {exc}") from exc
+            raise ToolchainError(
+                f"toolchain download failed from {current!r}: {exc}", kind="invocation"
+            ) from exc
         if next_url is None:
             return
         # A redirect consumed this hop without transferring bytes; the next hop
@@ -314,7 +336,9 @@ def download_pinned_url(
         # terminates.
         current = next_url
     dest.unlink(missing_ok=True)
-    raise ToolchainError(f"toolchain download exceeded redirect limit from {url!r}")
+    raise ToolchainError(
+        f"toolchain download exceeded redirect limit from {url!r}", kind="validation"
+    )
 
 
 def flatten_wrapper_dir(payload: Path, extract_dir: Path) -> None:
@@ -329,10 +353,14 @@ def flatten_wrapper_dir(payload: Path, extract_dir: Path) -> None:
         # Symlink / ``..`` members would let a hostile archive escape *extract_dir*
         # (zip-slip class) after the sha256 pin check of a compromised pin.
         if child.is_symlink() or child.name in {".", ".."}:
-            raise ToolchainError(f"refusing unsafe path in toolchain archive: {child.name!r}")
+            raise ToolchainError(
+                f"refusing unsafe path in toolchain archive: {child.name!r}", kind="validation"
+            )
         dest = (extract_dir / child.name).resolve()
         if not dest.is_relative_to(extract_root):
-            raise ToolchainError(f"refusing path escape in toolchain archive: {child.name!r}")
+            raise ToolchainError(
+                f"refusing path escape in toolchain archive: {child.name!r}", kind="validation"
+            )
         # shutil.move: *payload* is staged in the system temp dir, often tmpfs,
         # so a bare rename into the on-disk tree fails with EXDEV.
         shutil.move(child, extract_dir / child.name)

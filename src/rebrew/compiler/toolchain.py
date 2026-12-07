@@ -112,7 +112,7 @@ class ToolchainError(RebrewError, RuntimeError):
         self,
         message: str,
         *,
-        kind: ToolchainErrorKind = "invocation",
+        kind: ToolchainErrorKind = "unknown",
         name: str = "",
         retryable: bool = False,
     ) -> None:
@@ -1216,20 +1216,22 @@ def swap_toolchain_image(tag: str, op: Callable[[], None]) -> str:
         op()
         current = _image_id(tag)
         if current is None:
-            raise ToolchainError(f"image tag {tag!r} does not resolve after the swap")
+            raise ToolchainError(
+                f"image tag {tag!r} does not resolve after the swap", kind="docker"
+            )
     except Exception as exc:
         rollback_note = _restore_image(tag, backup) if backup is not None else ""
         if not rollback_note:
             raise
         if isinstance(exc, ToolchainError):
-            kind = cast("ToolchainErrorKind", exc.kind or "invocation")
+            kind = cast("ToolchainErrorKind", exc.kind or "unknown")
             raise ToolchainError(
                 f"{exc}{rollback_note}",
                 kind=kind,
                 name=exc.name or "",
                 retryable=exc.retryable,
             ) from exc
-        raise ToolchainError(f"{exc}{rollback_note}") from exc
+        raise ToolchainError(f"{exc}{rollback_note}", kind="invocation") from exc
     finally:
         # Other callers may have seen the tag while the swap was in flight.
         _drop_image_presence(tag)

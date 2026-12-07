@@ -562,13 +562,18 @@ def stock_lib_dir(profile: str, name: str) -> tuple[str, str]:
     from rebrew.compiler.toolchain import ToolchainError, get_toolchain
 
     if not name or _ARCHIVE_NAME_FORBIDDEN & set(name):
-        raise ToolchainError(f"stock archive name {name!r} must be a plain file name")
+        raise ToolchainError(
+            f"stock archive name {name!r} must be a plain file name", kind="validation"
+        )
     spec = get_toolchain(profile)
     if spec.image is None:
-        raise ToolchainError(f"profile {profile!r} is host-only: no image to extract from")
+        raise ToolchainError(
+            f"profile {profile!r} is host-only: no image to extract from", kind="missing"
+        )
     if not spec.tool_root:
         raise ToolchainError(
-            f"profile {profile!r} declares no container tool_root, so its Lib dir cannot be derived"
+            f"profile {profile!r} declares no container tool_root, so its Lib dir cannot be derived",
+            kind="validation",
         )
     return spec.image, str(Path(spec.tool_root).parent / "Lib")
 
@@ -633,7 +638,9 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     except subprocess.TimeoutExpired as exc:
         kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
-        raise ToolchainError(f"extracting {name} from {image} timed out") from exc
+        raise ToolchainError(
+            f"extracting {name} from {image} timed out", kind="invocation", retryable=True
+        ) from exc
     except BaseException:
         kill_container(container, runtime=runtime)
         staging.unlink(missing_ok=True)
@@ -642,13 +649,14 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
         staging.unlink(missing_ok=True)
         raise ToolchainError(
             f"cannot extract {name} from {image}: "
-            f"{result.stderr.strip() or 'no complete archive was written'}"
+            f"{result.stderr.strip() or 'no complete archive was written'}",
+            kind="invocation",
         )
     try:
         staging.replace(dest)
     except OSError as exc:
         staging.unlink(missing_ok=True)
-        raise ToolchainError(f"cannot publish {name} to {dest}: {exc}") from exc
+        raise ToolchainError(f"cannot publish {name} to {dest}: {exc}", kind="invocation") from exc
     return True
 
 

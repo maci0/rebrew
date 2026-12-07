@@ -134,6 +134,12 @@ class TestRegistry:
         assert ei.value.name == "nope"
         assert ei.value.retryable is False
 
+    def test_bare_error_kind_is_unknown_not_invocation(self) -> None:
+        """A bare ToolchainError must not claim an invocation happened."""
+        err = ToolchainError("boom")
+        assert err.kind == "unknown"
+        assert err.retryable is False
+
     def test_toolchain_public_all(self) -> None:
         """Star-imports must not leak typing/stdlib names into consumer namespaces."""
         import rebrew.compiler.toolchain as tc
