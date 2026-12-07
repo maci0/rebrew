@@ -1,10 +1,10 @@
 # AGENTS.md: Rebrew
 
-Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template`. On doc/comment edits, cut redundancy, preserving meaning, scope, precedence, invariants, exceptions, paths, commands, statuses, decisions; leave code/machine directives unchanged.
+Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generated surfaces](docs/STYLE.md#maintain-the-generated-surfaces)). On doc/comment edits, cut redundancy, preserving meaning, scope, precedence, invariants, exceptions, paths, commands, statuses, decisions; leave code/machine directives unchanged.
 
-Rebrew's Python CLI (`src/rebrew/`) compares compiled C against native game functions for byte matches. Run `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone): prerequisites, pinned sibling Resembl checkout). `make help` lists targets.
+Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
-**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` to pass; hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C (verdicts are earned in metadata); import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+**Never:** weaken ruff/mypy gates or lower `COV_FLOOR`; hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
 
 ## Compiler Profiles
 
@@ -24,27 +24,22 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make test` for the full suite. Run `make pr-check` from a clean commit
   before submitting.
 - `make gen-fixtures` after changing the fixture generator.
-- `make coverage` checks the `COV_FLOOR` line-coverage floor; raise it only, never lower it to pass.
+- `make coverage` checks the `COV_FLOOR` floor; raise only.
 
-Bare `uv run --frozen pytest` shares the pytest config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands) and [test conventions](docs/DEVELOPMENT.md#test-conventions).
+Bare `uv run --frozen pytest` shares the config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
-- **Python 3.15+**; ruff/mypy gates in `pyproject.toml`; do not weaken them
-- Types: `T | None` not `Optional`; config as `ProjectConfig` (`getattr` defensively); prefer `Any` over bare `object`
+- **Python 3.15+**; ruff/mypy gates in `pyproject.toml`; never weaken them
+- `T | None`, not `Optional`; config as `ProjectConfig` (`getattr` defensively); prefer `Any` over bare `object`
 - Library code raises specific exceptions; no bare `except`
-- Module-level imports are `lazy` (PEP 810) unless the module reads the name while loading (decorator, base class, default, class body, module statement) or imports it only for side effects. Tests stay eager except annotation-only stdlib imports, which ruff TC rules defer with `lazy`
-- Docstrings on every module; use `# ---...---` separators in multi-section modules
-- Use LIEF for new parses of supported formats. `pe_headers`/`pe_image` patch PE bytes in place. Keep `ne_loader` and `omf16` for formats LIEF cannot parse. Use httpx for MCP (never `urllib.request`) and tree-sitter for C AST. Allow legacy mutation regex and forbid new regex C parsers. Use angr only behind `[prove]`, declib behind `[binsync]`, and psycopg behind `[pgsql]`.
+- Module-level imports are `lazy` (PEP 810) unless read while loading (decorator, base class, default, class body, module statement) or imported for side effects. Tests eager, except annotation-only stdlib imports (ruff TC defers with `lazy`)
+- Docstring on every module; `# ---...---` separators in multi-section modules
+- LIEF for new parses of supported formats; `pe_headers`/`pe_image` patch PE in place. Keep `ne_loader`/`omf16` (LIEF cannot parse them). httpx for MCP (never `urllib.request`); tree-sitter for C AST. Legacy mutation regex allowed; no new regex C parsers. angr only behind `[prove]`, declib behind `[binsync]`, psycopg behind `[pgsql]`
 
 ## Global ownership
 
-Give each global one storage owner. Keep declarations and users separate from
-definitions, and record interior addresses as views of the backing allocation.
-Keep game and runtime declarations in their owning headers. Preserve configured
-`raw_link` files for linked verification. See the [global ownership reference](src/rebrew/agent-skills/rebrew-data-analysis/references/global-ownership.md)
-for link maps, archive attribution and layout repairs, and the [build contracts](src/rebrew/buildsys/AGENTS.md)
-for raw-link handling.
+One storage owner per global; declarations/users separate from definitions; interior addresses are views of the backing allocation. Game/runtime declarations stay in owning headers. Preserve configured `raw_link` files. See [global ownership](src/rebrew/agent-skills/rebrew-data-analysis/references/global-ownership.md) (link maps, archive attribution, layout repairs) and [build contracts](src/rebrew/buildsys/AGENTS.md) (raw-link).
 
 ## Layout, packaging, licenses
 
@@ -60,11 +55,11 @@ Load only the matching skill and needed references. A `SKILL.md` grants no autho
 
 Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`). Never add `rebrew-<command>` scripts. Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
 
-- **Shared helpers** come from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. For optional config only, import `load_config` from `rebrew.config`.
+- **Shared helpers** from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. Optional config only: `load_config` from `rebrew.config`.
 - **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive.
 - **Selection flags name one axis each.** `--all` selects every eligible item in the target. `--all-targets` repeats the same item selection across every configured target. `--source-targets` repeats the command across targets bound to one source file. `verify` checks all eligible function bindings in the selected scope. `--no-cache` bypasses saved verdicts but permits compiled-object reuse. `source rename --all-modules` renames module rows, which is neither `--all` nor `--all-targets`. Share `all_items_option`, `AllTargetsOption`, and `SourceTargetsOption`.
 - **Help strings are exact**: `--json` → `"Output results as JSON"`; `--dry-run` → `"Preview changes without writing"`.
-- **Help and layout**: `--help/-h` works at every command depth. Shared target/root options use **Project options**, JSON/preview/output options **Output options**, and version/verbosity options **Global options**. Open with a concise purpose. Parent listings and command pages share mounted module help, with `CliComponent.help` as fallback.
+- **Help and layout**: `--help/-h` at every depth. Panels: target/root **Project options**, JSON/preview/output **Output options**, version/verbosity **Global options**. Open with concise purpose. Parent listings and command pages share mounted module help; `CliComponent.help` fallback.
 - **Shared options** `--version/-V`, `--verbose/-v`, `--quiet/-q` parse after the subcommand too. `add_global_options` injects them into every command; a command's trailing arguments after `--` still belong to the callee (build driver, warm-sessions). Explicit command declarations win (`lint --quiet` stays "errors only").
 - **Output** goes through the shared `console` from `rebrew.utils` (a `Console(stderr=True)`); do not construct a per-module `Console` for normal output. A stdout `Console()` is reserved for data the user pipes (`--version`, `rebrew skills show`). Raw `print()` is for piped data.
 - **Output format**: Before a subcommand, `-o`/`--output` is `auto|text|json` and `auto` stays text; a command's own `-o` is a path. `--json` is the per-command JSON flag.
@@ -94,20 +89,8 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Metadata writers**: Identity uses `file`, `symbol`, `name`, `kind`; reconstruction source, STRUCT/CALLERS and support purposes are metadata-only. `rebrew source register` validates current addresses and preserves stored fields. STATUS via `update_source_status` / `update_statuses_batch`; BLOCKER via `update_field` / `remove_field`. Writers lock through storage. TOML files and SQLite databases use **mode 0444** at rest; PostgreSQL uses database permissions. BinSync files remain 0644 because its client rewrites them.
 - **STATUS is earned**: Never write `STATUS` in C. `rebrew test` and `rebrew verify` record byte-comparison verdicts in metadata. `rebrew prove` records semantic equivalence as `PROVEN`, which the next byte verdict replaces. `intake` and `source document-unmatched` can seed `STUB`. Normal writes preserve earned `EXACT`, `RELOC`, and `PROVEN` against tooling failures, keep `SKIP` parked, and keep a `STUB` against `SIZE_MISMATCH` or `MISSING_SIZE`. `force=True` bypasses these guards.
 - **Evidence and integrations**: `METADATA_FIELD_TYPES` owns function field shapes; data validation derives its shared shapes. `origins` records accepted external fields, `verification` records comparison inputs/time, and `updated_by` / `updated_at` describe ordinary edits. Keep those independent. BinSync push/pull/diff share `SYNC_FIELD_RULES` and a binary-scoped baseline; previews/failures never advance it. See [metadata ownership](docs/METADATA.md) and [BinSync reconciliation](docs/BINSYNC_INTEGRATION.md).
-- **Live coverage**: dashboards use `coverage.project.load_project_coverage`;
-  no generated snapshot is required. `coverage export --output` creates
-  optional portable documents. Comparison writers own `status_history`;
-  preserve older exports with `coverage import-history` before retiring them.
-  Accounting (status/todo): file agreement, accounted `.text`, and stored
-  initialized-data verdict bytes have separate denominators; library/padding
-  contributions are visible, data overlaps count once, BSS is not file bytes.
-  See [status accounting](docs/CLI.md#rebrew-status). Read `CompareResult`
-  via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack it.
-- **Source contract audits** reuse `source.selection.collect_target_sources`
-  and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings,
-  static scope, ABI/value contradictions, and uncertain evidence distinct.
-  Use exact snapshotted bytes and the source/provenance rollback writer for
-  canonical-header edits. Never edit external SDK files or manufacture verdicts.
+- **Live coverage**: dashboards use `coverage.project.load_project_coverage` (no snapshot). `coverage export --output` creates optional portable documents. Comparison writers own `status_history`; preserve older exports with `coverage import-history` before retiring them. Accounting (status/todo): file agreement, accounted `.text`, stored initialized-data verdict bytes — separate denominators; library/padding visible, data overlaps count once, BSS is not file bytes ([status accounting](docs/CLI.md#rebrew-status)). Read `CompareResult` via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack.
+- **Source contract audits** reuse `source.selection.collect_target_sources` and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings, static scope, ABI/value contradictions, uncertain evidence distinct. Canonical-header edits: exact snapshotted bytes, source/provenance rollback writer. Never edit external SDK files or manufacture verdicts.
 - **Readability edits** use `source drop-dead-casts --dry-run` for typed cast
   review, `data resolve` for candidate allocation ranges, and `source symbolize`
   for relocation-backed changes. Recheck affected targets after editing.
