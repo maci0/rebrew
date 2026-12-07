@@ -2556,8 +2556,12 @@ def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     body before it returns.
     """
     declared = resp.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        return None
+    if declared.isascii() and declared.isdigit():
+        digits = declared.lstrip("0")
+        # A digit string past int's conversion limit (or simply longer than
+        # the cap's own) is over the cap without building the integer.
+        if digits and (len(digits) > len(str(limit)) or int(digits) > limit):
+            return None
     body = bytearray()
     for chunk in resp.iter_bytes():
         body += chunk

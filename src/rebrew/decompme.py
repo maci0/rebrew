@@ -41,6 +41,7 @@ import logging
 import re
 from typing import Any, Literal, Protocol, runtime_checkable
 lazy import hashlib
+lazy import json
 lazy import math
 lazy import os
 lazy import time
@@ -76,6 +77,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     close_response,
     filename_component,
+    read_capped_body,
     read_source_text,
     retry_backoff_delay,
     retry_log_detail,
@@ -348,51 +350,100 @@ def _never_delivered(exc: BaseException) -> bool:
 #: Same distinction as recompile_client's _UNPROCESSED_HTTP.
 _UNPROCESSED_HTTP = frozenset({408, 425, 429, 503})
 
+#: Ceiling on one decomp.me reply while it is read: a scratch reply is two
+#: short tokens and the compiler registry a short list, so anything larger
+#: is not a decomp.me answer to parse or echo into an error.
+_MAX_REPLY_BYTES = 1024**2
+
 
 def _post_scratch(
     post_fn: Any,
     url: str,
     payload: dict[str, Any],
     kw: dict[str, Any],
+    stream_fn: Any = None,
 ) -> dict[str, Any]:
-    """One upload attempt: POST *payload* and validate the reply."""
+    """One upload attempt: POST *payload* and validate the reply.
+
+    With *stream_fn* (an injected ``httpx.Client.stream``) the reply is read
+    through :data:`_MAX_REPLY_BYTES` as it arrives; the module-level
+    ``httpx.post`` path already buffered, so its body is checked against the
+    same cap before parsing.
+    """
     try:
-        resp = post_fn(url, data=payload["data"], files=payload["files"], **kw)
+        if stream_fn is not None:
+            with stream_fn("POST", url, data=payload["data"], files=payload["files"], **kw) as resp:
+                body = read_capped_body(resp, _MAX_REPLY_BYTES)
+                status_code = resp.status_code
+                text = "" if body is None else body.decode("utf-8", errors="replace")
+                data: Any = None
+                if body is not None and status_code < 400:
+                    try:
+                        data = json.loads(body)
+                    except ValueError as exc:
+                        raise DecompmeError(
+                            f"decomp.me returned an unparseable response: {text[:200]}",
+                            kind="protocol",
+                        ) from exc
+            if body is None:
+                raise DecompmeError(
+                    f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                    kind="protocol",
+                    status_code=status_code,
+                )
+            if status_code >= 400:
+                raise DecompmeError(
+                    f"decomp.me rejected the scratch (HTTP {status_code}): {text[:500]}",
+                    kind="http",
+                    status_code=status_code,
+                    retryable=status_code in _UNPROCESSED_HTTP,
+                )
+        else:
+            resp = post_fn(url, data=payload["data"], files=payload["files"], **kw)
+            try:
+                content = getattr(resp, "content", None)
+                if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
+                    raise DecompmeError(
+                        f"decomp.me reply exceeds {_MAX_REPLY_BYTES} bytes",
+                        kind="protocol",
+                        status_code=resp.status_code,
+                    )
+                if resp.status_code >= 400:
+                    raise DecompmeError(
+                        f"decomp.me rejected the scratch (HTTP {resp.status_code}): "
+                        f"{(resp.text or '')[:500]}",
+                        kind="http",
+                        status_code=resp.status_code,
+                        retryable=resp.status_code in _UNPROCESSED_HTTP,
+                    )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise DecompmeError(
+                        f"decomp.me returned an unparseable response: {resp.text[:200]}",
+                        kind="protocol",
+                    ) from exc
+            finally:
+                close_response(resp)
+    except DecompmeError:
+        raise
     except Exception as exc:
         raise DecompmeError(
             f"decomp.me request failed: {exc}",
             kind="network",
             retryable=_never_delivered(exc),
         ) from exc
-    try:
-        if resp.status_code >= 400:
+    if not isinstance(data, dict):
+        raise DecompmeError(
+            f"decomp.me returned {type(data).__name__}, expected an object", kind="protocol"
+        )
+    for key in ("slug", "claim_token"):
+        value = data.get(key)
+        if not isinstance(value, str) or not _SCRATCH_ID_RE.fullmatch(value):
             raise DecompmeError(
-                f"decomp.me rejected the scratch (HTTP {resp.status_code}): "
-                f"{(resp.text or '')[:500]}",
-                kind="http",
-                status_code=resp.status_code,
-                retryable=resp.status_code in _UNPROCESSED_HTTP,
+                f"decomp.me returned an invalid {key}: {value!r:.80}", kind="protocol"
             )
-        try:
-            data = resp.json()
-        except ValueError as exc:
-            raise DecompmeError(
-                f"decomp.me returned an unparseable response: {resp.text[:200]}",
-                kind="protocol",
-            ) from exc
-        if not isinstance(data, dict):
-            raise DecompmeError(
-                f"decomp.me returned {type(data).__name__}, expected an object", kind="protocol"
-            )
-        for key in ("slug", "claim_token"):
-            value = data.get(key)
-            if not isinstance(value, str) or not _SCRATCH_ID_RE.fullmatch(value):
-                raise DecompmeError(
-                    f"decomp.me returned an invalid {key}: {value!r:.80}", kind="protocol"
-                )
-        return data
-    finally:
-        close_response(resp)
+    return data
 
 
 def upload_scratch(
@@ -486,7 +537,10 @@ def upload_scratch(
         sleep=nap,
         reraise=True,
     )
-    return retrying(_post_scratch, post_fn, url, payload, kw)
+    stream_fn = getattr(client, "stream", None) if client is not None else None
+    if not callable(stream_fn):
+        stream_fn = None
+    return retrying(_post_scratch, post_fn, url, payload, kw, stream_fn)
 
 
 def scratch_url(slug: str, claim_token: str, api: str = _DEFAULT_API) -> str:
@@ -732,15 +786,59 @@ def verify_compiler(
     if client is None:
         kw["timeout"] = timeout
         kw["trust_env"] = False
+    stream_fn = getattr(client, "stream", None) if client is not None else None
+    body: bytes | None = None
+    status_code: int
+    registry_data: Any = None
+    resp: Any = None
     try:
-        resp = get_fn(f"{api}/api/compiler", **kw)
+        if callable(stream_fn):
+            with stream_fn("GET", f"{api}/api/compiler", **kw) as resp:
+                body = read_capped_body(resp, _MAX_REPLY_BYTES)
+                status_code = resp.status_code
+            if body is None:
+                console.print(
+                    "[yellow]warning:[/yellow] decomp.me registry reply too large "
+                    "— skipping compiler check"
+                )
+                return
+            if status_code >= 400:
+                console.print(
+                    f"[yellow]warning:[/yellow] decomp.me registry unavailable "
+                    f"(HTTP {status_code}) — skipping compiler check"
+                )
+                return
+            try:
+                streamed_data: Any = json.loads(body)
+            except ValueError:
+                console.print(
+                    "[yellow]warning:[/yellow] decomp.me registry response is not valid JSON "
+                    "— skipping compiler check"
+                )
+                return
+            registry_data = streamed_data
+            resp = None
+        else:
+            resp = get_fn(f"{api}/api/compiler", **kw)
     except Exception as exc:
         console.print(
             f"[yellow]warning:[/yellow] decomp.me registry unreachable "
             f"({exc.__class__.__name__}) — skipping compiler check"
         )
         return
+    if resp is None:
+        # Streamed reply already read under the cap; the payload check (which
+        # raises for an unknown compiler) runs outside the transport try.
+        _check_registry_payload(compiler, registry_data)
+        return
     try:
+        content = getattr(resp, "content", None)
+        if isinstance(content, (bytes, bytearray)) and len(content) > _MAX_REPLY_BYTES:
+            console.print(
+                "[yellow]warning:[/yellow] decomp.me registry reply too large "
+                "— skipping compiler check"
+            )
+            return
         if resp.status_code >= 400:
             console.print(
                 f"[yellow]warning:[/yellow] decomp.me registry unavailable "
@@ -755,30 +853,36 @@ def verify_compiler(
                 "— skipping compiler check"
             )
             return
-        if not isinstance(data, dict) or not isinstance(data.get("compilers"), dict):
-            console.print(
-                "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
-                "list — skipping compiler check"
-            )
-            return
-        compilers = data["compilers"]
-        if not isinstance(compilers, dict):
-            console.print(
-                "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
-                "list — skipping compiler check"
-            )
-            return
-        if compiler in compilers:
-            return
-        known = sorted(str(k) for k in compilers)
-        hint = ", ".join(known[:8]) + ("…" if len(known) > 8 else "")
-        raise DecompmeError(
-            f"compiler {compiler!r} is not in the decomp.me registry "
-            f"(available: {hint}) — pass --compiler with a valid id",
-            kind="validation",
-        )
+        _check_registry_payload(compiler, data)
+        return
     finally:
         close_response(resp)
+
+
+def _check_registry_payload(compiler: str, data: Any) -> None:
+    """The registry payload tail of :func:`verify_compiler` (warn or raise)."""
+    if not isinstance(data, dict) or not isinstance(data.get("compilers"), dict):
+        console.print(
+            "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
+            "list — skipping compiler check"
+        )
+        return
+    compilers = data["compilers"]
+    if not isinstance(compilers, dict):
+        console.print(
+            "[yellow]warning:[/yellow] decomp.me registry response has no compiler "
+            "list — skipping compiler check"
+        )
+        return
+    if compiler in compilers:
+        return
+    known = sorted(str(k) for k in compilers)
+    hint = ", ".join(known[:8]) + ("…" if len(known) > 8 else "")
+    raise DecompmeError(
+        f"compiler {compiler!r} is not in the decomp.me registry "
+        f"(available: {hint}) — pass --compiler with a valid id",
+        kind="validation",
+    )
 
 
 def _resolve_annotation(

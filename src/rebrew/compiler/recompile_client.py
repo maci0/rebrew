@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal, Protocol, runtime_checkable
 lazy import contextlib
+lazy import json
 lazy import os
 lazy import re
 lazy import secrets
@@ -38,6 +39,7 @@ from rebrew.errors import RebrewError
 from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
+    read_capped_body,
     retry_backoff_delay,
     retry_log_detail,
 )
@@ -55,9 +57,16 @@ _MAX_FLAGS = 64
 #: there, so counting characters here would post a request the service 422s.
 _MAX_FLAG_BYTES = 256
 
-#: Recompile's verified artifact limit. The GET buffers the body before this
-#: check, so the limit applies before writing or parsing, not during receipt.
+#: Recompile's verified artifact limit. A streaming client reads the body
+#: through the cap, so receipt stays bounded; a buffered stand-in is checked
+#: after receipt, before writing or parsing.
 _MAX_ARTIFACT_BYTES = 32 * 1024**2
+
+#: Ceiling on one compile POST reply while it is read. The reply carries the
+#: compiler log, which a failing compile can make large, so this sits well
+#: above the JSON error bodies; an unbounded reply would otherwise buffer
+#: without limit before parsing (or before the non-JSON refusal).
+_MAX_COMPILE_REPLY_BYTES = 16 * 1024**2
 
 #: Random bytes in one ``Idempotency-Key``; the service takes exactly 12
 #: lowercase hex digits (recompile ``docs/API.md``).
@@ -612,16 +621,101 @@ class RecompileError(RebrewError, RuntimeError):
         self.retry_after = retry_after
 
 
-def _error_code(reply: HttpResponse) -> str | None:
-    """The ``code`` of a recompile error body (``{"detail", "code"}``), or ``None``."""
+_JSON_UNSET = object()
+
+
+@dataclass(frozen=True)
+class _CappedReply:
+    """One reply read through a byte cap: status, headers and capped body bytes."""
+
+    status_code: int
+    headers: Mapping[str, str]
+    body: bytes | None  # None when the reply exceeded the cap while reading
+    text_override: str | None = None  # buffered stand-ins carry text apart from content
+    # Buffered stand-ins hold a decoded JSON value apart from their content
+    # bytes; a streaming reply parses from the capped body instead.
+    json_data: Any = _JSON_UNSET
+
+    @property
+    def text(self) -> str:
+        if self.text_override is not None:
+            return self.text_override
+        return "" if self.body is None else self.body.decode("utf-8", errors="replace")
+
+    def parsed_json(self) -> Any:
+        """The decoded JSON body; raises ``ValueError`` when it is not JSON."""
+        if self.json_data is not _JSON_UNSET:
+            if isinstance(self.json_data, Exception):
+                raise self.json_data
+            return self.json_data
+        if self.body is None:
+            raise ValueError("reply exceeded its size cap")
+        return json.loads(self.body)
+
+    def error_code(self) -> str | None:
+        """The ``code`` of an error body, or ``None`` when unreadable."""
+        try:
+            body = self.parsed_json()
+        except Exception:
+            return None
+        code = body.get("code") if isinstance(body, dict) else None
+        return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else None
+
+
+def _read_capped(
+    http: HttpClient,
+    method: str,
+    url: str,
+    limit: int,
+    *,
+    json_body: Any = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: Any = None,
+) -> _CappedReply:
+    """Read one reply through *limit* bytes, streaming when the client can.
+
+    ``httpx.Client`` streams, so receipt stays bounded by *limit* whatever
+    the service sends. A stand-in without ``stream`` already buffered its
+    body; its ``.content`` is then checked against the same cap, returning
+    ``body=None`` when over. Transport exceptions propagate unchanged.
+    """
+    stream = getattr(http, "stream", None)
+    if callable(stream):
+        kwargs: dict[str, Any] = {"follow_redirects": False}
+        if json_body is not None:
+            kwargs["json"] = json_body
+        if headers is not None:
+            kwargs["headers"] = headers
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        with stream(method, url, **kwargs) as resp:
+            return _CappedReply(resp.status_code, resp.headers, read_capped_body(resp, limit))
+    if method == "POST":
+        resp = http.post(url, json=json_body, headers=headers, follow_redirects=False)
+    else:
+        get_kwargs: dict[str, Any] = {"headers": headers, "follow_redirects": False}
+        if timeout is not None:
+            get_kwargs["timeout"] = timeout
+        try:
+            resp = http.get(url, **get_kwargs)
+        except TypeError:
+            # A stand-in whose get() takes no timeout kwarg: retry bare, as
+            # the discovery reads always did. httpx.Client accepts it.
+            if timeout is None:
+                raise
+            resp = http.get(url, headers=headers, follow_redirects=False)
     try:
-        body = reply.json()
-    except Exception:
-        # Not a JSON body (a proxy's page, the body cap's plain-text 413): the
-        # refusal is read by its status alone.
-        return None
-    code = body.get("code") if isinstance(body, dict) else None
-    return code if isinstance(code, str) and _ERROR_CODE.fullmatch(code) else None
+        content = resp.content
+        text = resp.text
+        try:
+            json_data: Any = resp.json()
+        except Exception as exc:  # stand-ins raise ValueError; keep it for the reader
+            json_data = exc
+    finally:
+        close_response(resp)
+    if len(content) > limit:
+        return _CappedReply(resp.status_code, resp.headers, None, text, json_data)
+    return _CappedReply(resp.status_code, resp.headers, content, text, json_data)
 
 
 def _retry_after(value: str | None) -> float | None:
@@ -813,67 +907,65 @@ def _download_artifact(
     """Fetch the artifact for an ``status == "ok"`` reply and build the result."""
     resolved = _same_origin_artifact_url(base_url, artifact_url)
     try:
-        art = http.get(resolved, headers=auth_headers, follow_redirects=False)
+        art = _read_capped(http, "GET", resolved, _MAX_ARTIFACT_BYTES, headers=auth_headers)
     except Exception as exc:
         raise RecompileError(
             f"recompile artifact download failed: {exc}",
             kind="network",
             retryable=True,
         ) from exc
-    try:
-        if art.status_code != 200:
-            detail = art.text
-            if auth_headers:
-                detail = detail.replace(
-                    auth_headers["Authorization"].removeprefix("Bearer "), "[redacted]"
-                )
-            code = _error_code(art)
-            raise _answered(
-                f"recompile artifact download returned HTTP {art.status_code}: {detail[:200]}",
-                _answer_rule("artifact", art.status_code, code),
-                kind="http",
-                status_code=art.status_code,
-                error_code=code,
-                retry_after=_retry_after(art.headers.get("Retry-After")),
+    if art.status_code != 200:
+        detail = art.text
+        if auth_headers:
+            detail = detail.replace(
+                auth_headers["Authorization"].removeprefix("Bearer "), "[redacted]"
             )
-        # Bound the buffered artifact before it is handed to the caller
-        # (who writes it to disk and parses it). Both the declared
-        # Content-Length and the actual buffered length are checked.
-        declared = ""
-        try:
-            declared = str(art.headers.get("content-length", "") or "").strip()
-        except AttributeError, TypeError:
-            declared = ""
-        try:
-            declared_size = int(declared) if declared.isdigit() else 0
-        except ValueError as exc:
-            raise RecompileError(
-                "recompile artifact Content-Length is invalid", kind="protocol"
-            ) from exc
-        if declared_size > _MAX_ARTIFACT_BYTES:
-            raise RecompileError(
-                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
-                kind="protocol",
-            )
-        obj_bytes = art.content
-        if not obj_bytes:
-            raise RecompileError("recompile delivered an empty artifact", kind="protocol")
-        if len(obj_bytes) > _MAX_ARTIFACT_BYTES:
-            raise RecompileError(
-                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
-                kind="protocol",
-            )
-        version = body.get("compiler_version") or None
-        execution = body.get("execution")
-        return RecompileResult(
-            ok=True,
-            obj_bytes=obj_bytes,
-            log=str(body.get("log", "")),
-            compiler_version=str(version) if version else None,
-            execution=execution if isinstance(execution, dict) else None,
+        code = art.error_code()
+        raise _answered(
+            f"recompile artifact download returned HTTP {art.status_code}: {detail[:200]}",
+            _answer_rule("artifact", art.status_code, code),
+            kind="http",
+            status_code=art.status_code,
+            error_code=code,
+            retry_after=_retry_after(art.headers.get("Retry-After")),
         )
-    finally:
-        close_response(art)
+    # A declared length made of digits that is not a plain number — a Unicode
+    # digit, or a digit string past int's conversion limit — is a protocol
+    # error, not a length to trust; a non-numeric declaration is ignored and
+    # the capped read above is the bound.
+    declared = str(art.headers.get("content-length", "") or "").strip()
+    if declared.isdigit():
+        digits = declared.lstrip("0")
+        if not declared.isascii():
+            raise RecompileError("recompile artifact Content-Length is invalid", kind="protocol")
+        if digits and len(digits) > len(str(_MAX_ARTIFACT_BYTES)):
+            raise RecompileError(
+                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+                kind="protocol",
+            )
+        if digits and int(digits) > _MAX_ARTIFACT_BYTES:
+            raise RecompileError(
+                f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+                kind="protocol",
+            )
+    # The cap ran while reading (streaming) or over the buffered stand-in
+    # body, so the artifact never exceeds the limit in memory or on disk.
+    if art.body is None:
+        raise RecompileError(
+            f"recompile artifact exceeds {_MAX_ARTIFACT_BYTES} bytes",
+            kind="protocol",
+        )
+    if not art.body:
+        raise RecompileError("recompile delivered an empty artifact", kind="protocol")
+    version = body.get("compiler_version") or None
+    execution = body.get("execution")
+    return RecompileResult(
+        ok=True,
+        obj_bytes=art.body,
+        log=str(body.get("log", "")),
+        compiler_version=str(version) if version else None,
+        execution=execution if isinstance(execution, dict) else None,
+    )
 
 
 def _require_utf8(text: str, what: str) -> None:
@@ -959,41 +1051,35 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
 def _read_supported_features(url: str, client: HttpClient) -> frozenset[str]:
     """One read of :data:`_FEATURES_PATH`, for :func:`_accepts_feature`."""
     try:
-        # A TypeError from a stand-in whose get() takes no timeout kwarg is
-        # indistinguishable from a transport TypeError here; production
-        # httpx.Client accepts it.  Fall back to the bare call so injected
-        # test doubles keep working, while real clients stay bounded.
-        try:
-            reply = client.get(
-                f"{url}{_FEATURES_PATH}", follow_redirects=False, timeout=_DISCOVERY_TIMEOUT_SECONDS
-            )
-        except TypeError:
-            reply = client.get(f"{url}{_FEATURES_PATH}", follow_redirects=False)
+        reply = _read_capped(
+            client,
+            "GET",
+            f"{url}{_FEATURES_PATH}",
+            _MAX_FEATURES_BYTES,
+            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        )
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
         ) from exc
+    if reply.status_code == 404:
+        return frozenset()
+    if reply.status_code != 200:
+        raise RecompileError(
+            f"recompile service returned HTTP {reply.status_code} for {_FEATURES_PATH}",
+            kind="http",
+            status_code=reply.status_code,
+            retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
+        )
+    if reply.body is None:
+        raise RecompileError(f"recompile {_FEATURES_PATH} reply is too large", kind="protocol")
     try:
-        if reply.status_code == 404:
-            return frozenset()
-        if reply.status_code != 200:
-            raise RecompileError(
-                f"recompile service returned HTTP {reply.status_code} for {_FEATURES_PATH}",
-                kind="http",
-                status_code=reply.status_code,
-                retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
-            )
-        if len(reply.content) > _MAX_FEATURES_BYTES:
-            raise RecompileError(f"recompile {_FEATURES_PATH} reply is too large", kind="protocol")
-        try:
-            body = reply.json()
-        except Exception as exc:
-            raise RecompileError(
-                f"recompile service returned non-JSON for {_FEATURES_PATH}: {exc}",
-                kind="protocol",
-            ) from exc
-    finally:
-        close_response(reply)
+        body = reply.parsed_json()
+    except Exception as exc:
+        raise RecompileError(
+            f"recompile service returned non-JSON for {_FEATURES_PATH}: {exc}",
+            kind="protocol",
+        ) from exc
     features = body.get("features") if isinstance(body, dict) else None
     if not isinstance(features, list):
         raise RecompileError(f"recompile {_FEATURES_PATH} has no feature list", kind="protocol")
@@ -1056,40 +1142,36 @@ def _remember_compilers(url: str, answer: frozenset[str] | None) -> None:
 def _read_installed_compilers(url: str, client: HttpClient) -> frozenset[str] | None:
     """One read of :data:`_COMPILERS_PATH`, for :func:`installed_compilers`."""
     try:
-        try:
-            reply = client.get(
-                f"{url}{_COMPILERS_PATH}",
-                follow_redirects=False,
-                timeout=_DISCOVERY_TIMEOUT_SECONDS,
-            )
-        except TypeError:
-            reply = client.get(f"{url}{_COMPILERS_PATH}", follow_redirects=False)
+        reply = _read_capped(
+            client,
+            "GET",
+            f"{url}{_COMPILERS_PATH}",
+            _MAX_COMPILERS_BYTES,
+            timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        )
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
         ) from exc
-    try:
-        if reply.status_code == 404:
-            rows: Any = []
-        elif reply.status_code != 200:
+    if reply.status_code == 404:
+        rows: Any = []
+    elif reply.status_code != 200:
+        raise RecompileError(
+            f"recompile service returned HTTP {reply.status_code} for {_COMPILERS_PATH}",
+            kind="http",
+            status_code=reply.status_code,
+            retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
+        )
+    elif reply.body is None:
+        raise RecompileError(f"recompile {_COMPILERS_PATH} reply is too large", kind="protocol")
+    else:
+        try:
+            rows = reply.parsed_json()
+        except Exception as exc:
             raise RecompileError(
-                f"recompile service returned HTTP {reply.status_code} for {_COMPILERS_PATH}",
-                kind="http",
-                status_code=reply.status_code,
-                retryable=reply.status_code in RETRYABLE_HTTP_STATUS,
-            )
-        elif len(reply.content) > _MAX_COMPILERS_BYTES:
-            raise RecompileError(f"recompile {_COMPILERS_PATH} reply is too large", kind="protocol")
-        else:
-            try:
-                rows = reply.json()
-            except Exception as exc:
-                raise RecompileError(
-                    f"recompile service returned non-JSON for {_COMPILERS_PATH}: {exc}",
-                    kind="protocol",
-                ) from exc
-    finally:
-        close_response(reply)
+                f"recompile service returned non-JSON for {_COMPILERS_PATH}: {exc}",
+                kind="protocol",
+            ) from exc
     if not isinstance(rows, list) or not all(
         isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows
     ):
@@ -1365,11 +1447,13 @@ def compile_source(
                 try:
                     with telemetry.span("recompile.compile", kind=telemetry.KIND_CLIENT) as sent:
                         sent.set("rebrew.compiler", compiler)
-                        resp = http.post(
+                        resp = _read_capped(
+                            http,
+                            "POST",
                             f"{url}/api/v1/compile",
-                            json=payload,
+                            _MAX_COMPILE_REPLY_BYTES,
+                            json_body=payload,
                             headers={**post_headers, "traceparent": sent.traceparent},
-                            follow_redirects=False,
                         )
                         sent.set("http.response.status_code", resp.status_code)
                         if resp.status_code >= 500:
@@ -1386,7 +1470,7 @@ def compile_source(
                     ) from exc
                 try:
                     if resp.status_code != 200:
-                        code = _error_code(resp)
+                        code = resp.error_code()
                         rule = _answer_rule("compile", resp.status_code, code)
                         read(rule)
                         detail = resp.text.replace(api_key, "[redacted]") if api_key else resp.text
@@ -1401,8 +1485,14 @@ def compile_source(
                         )
                     # A 200 not yet read may be the key's billed result.
                     read(_LOST_REPLY)
+                    if resp.body is None:
+                        raise RecompileError(
+                            f"recompile compile reply exceeds {_MAX_COMPILE_REPLY_BYTES} bytes",
+                            kind="protocol",
+                            retryable=True,
+                        )
                     try:
-                        body = resp.json()
+                        body = resp.parsed_json()
                     except Exception as exc:
                         raise RecompileError(
                             f"recompile service returned non-JSON: {exc}",
@@ -1483,6 +1573,9 @@ def compile_source(
                             )
                     pending = (body, artifact_url)
                 finally:
+                    # _read_capped already released the reply (stream context
+                    # exit, or the buffered stand-in closed there); this probe
+                    # stays a no-op for the capped value it returns.
                     close_response(resp)
             body, artifact_url = pending
             result = _download_artifact(http, url, body, artifact_url, auth_headers)

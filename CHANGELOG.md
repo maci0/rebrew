@@ -126,6 +126,13 @@
 
 ### Fixed
 
+- Remote compile and decomp.me replies are read through byte caps while they
+  arrive (16 MiB for a compile POST reply, the existing 32 MiB artifact cap,
+  1 MiB for decomp.me replies) instead of buffering whole before the size
+  check, so an oversized or hostile service reply is refused at the cap
+  rather than after being held in memory. A declared `Content-Length` with
+  non-ASCII digits or more digits than the cap's own no longer reaches
+  `int()` conversion.
 - Ops observability blind spots: a supervised (ceilings) child now exports
   its span under the call's trace (the OTLP endpoint and `TRACEPARENT` ride
   the scrubbed environment, the span closes and flushes before the reply

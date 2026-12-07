@@ -6,6 +6,7 @@ import os
 import struct
 from types import SimpleNamespace
 lazy from pathlib import Path
+lazy from typing import Any
 
 import pytest
 from cli_json import cli_payload
@@ -32,7 +33,6 @@ class TestHttpProtocols:
         Typing the reply is what surfaces a stand-in missing ``close()`` at
         check time instead of as an ``AttributeError`` on the first upload.
         """
-        from typing import Any
 
         class _NoClose:
             status_code = 200
@@ -1092,6 +1092,32 @@ class TestUploadLedger:
             tmp_path, digest, "https://decomp.me", now=recorded - tol - 1
         )
         assert beyond is None
+
+
+class TestReplyCaps:
+    def test_streamed_oversized_scratch_reply_is_refused(self) -> None:
+        import httpx
+
+        pulled = [0]
+
+        def body() -> Any:
+            chunk = b"x" * 65536
+            remaining = 4 * 1024**2
+            while remaining > 0:
+                piece = chunk[: min(remaining, len(chunk))]
+                pulled[0] += len(piece)
+                yield piece
+                remaining -= len(piece)
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=body())
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(respond)) as client,
+            pytest.raises(RuntimeError, match="exceeds"),
+        ):
+            decompme.upload_scratch({"data": {}, "files": {}}, client=client)
+        assert pulled[0] <= 1024**2 + 65536
 
 
 class TestVerifyCompiler:

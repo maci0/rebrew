@@ -833,6 +833,62 @@ class TestArtifactLength:
         assert post.closed and artifact.closed
 
 
+class TestStreamingCaps:
+    """A real httpx client streams: receipt stops at the cap, not after it."""
+
+    @staticmethod
+    def _counting_body(total: int, counter: list[int]) -> Any:
+        chunk = b"x" * 65536
+        remaining = total
+        while remaining > 0:
+            piece = chunk[: min(remaining, len(chunk))]
+            counter[0] += len(piece)
+            yield piece
+            remaining -= len(piece)
+
+    def test_oversized_artifact_read_stops_at_the_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("REBREW_RECOMPILE_API_KEY", raising=False)
+        pulled = [0]
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, json={"status": "ok", "artifact_url": "/object.obj"})
+            return httpx.Response(200, content=self._counting_body(48 * 1024**2, pulled))
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(respond)) as client,
+            pytest.raises(RecompileError, match="exceeds") as error,
+        ):
+            compile_source(
+                "https://compiler.invalid", "msvc-6.0", "int f(void){}", ["/c"], client=client
+            )
+        assert error.value.kind == "protocol"
+        assert pulled[0] <= 32 * 1024**2 + 65536
+
+    def test_oversized_compile_reply_read_stops_at_the_cap(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("REBREW_RECOMPILE_API_KEY", raising=False)
+        pulled = [0]
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(200, content=self._counting_body(48 * 1024**2, pulled))
+            return httpx.Response(404, json={"detail": "no"})
+
+        with (
+            httpx.Client(transport=httpx.MockTransport(respond)) as client,
+            pytest.raises(RecompileError, match="exceeds") as error,
+        ):
+            compile_source(
+                "https://compiler.invalid", "msvc-6.0", "int f(void){}", ["/c"], client=client
+            )
+        assert error.value.kind == "protocol"
+        assert pulled[0] <= 16 * 1024**2 + 65536
+
+
 class TestSameOriginArtifactUrl:
     @pytest.mark.parametrize("base", ["http://[", "http://[]", "http://svc\uff0f"])
     def test_malformed_base_is_a_validation_error(self, base: str) -> None:
