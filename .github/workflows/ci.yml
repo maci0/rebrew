@@ -335,8 +335,10 @@ jobs:
         # is invisible until the job timeout. `always()` keeps failed,
         # cancelled and timed-out runs' records too -- a cancelled run is
         # exactly where a growing test hides. Same pinned action as the
-        # package job's upload; warn (not error) only if a run died before
-        # any shard wrote one. Gated to the 3.15.2 leg like the coverage
+        # package job's upload; error (not warn) if the glob matches
+        # nothing: a run that died before any shard wrote a record has
+        # no timings worth keeping, and a warning there would read as a
+        # full record uploaded. Gated to the 3.15.2 leg like the coverage
         # step that produces these records: `always()` alone would upload
         # under the same fixed name from any widened matrix leg, and the
         # restore step's cross-run search would then balance the next
@@ -348,7 +350,7 @@ jobs:
           # per-sha name would match no previous run.
           name: coverage-timings
           path: build/coverage/junit-*.xml
-          if-no-files-found: warn
+          if-no-files-found: error
           # Re-running failed jobs re-executes this upload in the same
           # run; upload-artifact v7 rejects a second artifact under one
           # name, so overwrite (delete + replace) keeps the re-run green
@@ -411,7 +413,7 @@ jobs:
         with:
           name: junit-platforms-${{ matrix.os }}
           path: build/coverage/junit-platforms.xml
-          if-no-files-found: warn
+          if-no-files-found: error
           overwrite: true
           retention-days: 14
 
@@ -672,6 +674,6 @@ jobs:
         with:
           name: junit-clispec
           path: build/coverage/junit-clispec.xml
-          if-no-files-found: warn
+          if-no-files-found: error
           overwrite: true
           retention-days: 14

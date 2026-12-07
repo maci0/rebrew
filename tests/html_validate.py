@@ -31,7 +31,10 @@ def assert_valid(paths: Sequence[Path]) -> None:
         return
     vnu = shutil.which("vnu")
     if vnu is None:
-        pytest.skip("vnu is required to validate the generated HTML surfaces")
+        pytest.skip(
+            "SKIPPED-vnu: vnu not on PATH; HTML validation not run "
+            "(install with 'make vnu'; CI installs it)"
+        )
     result = subprocess.run(
         [vnu, "--format", "text", "--also-check-css", *[str(path) for path in paths]],
         capture_output=True,

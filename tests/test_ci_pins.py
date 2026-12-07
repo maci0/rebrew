@@ -664,8 +664,10 @@ class TestCiPins:
         shard or a growing test was invisible until the job timeout. The
         step runs after `make coverage` under ``always()`` so a failed,
         cancelled or timed-out run keeps its record too (``!cancelled()``
-        would drop exactly the runs that hide a growing test), and warns
-        rather than errors when a run died before any shard wrote one.
+        would drop exactly the runs that hide a growing test), and errors
+        rather than warns when no shard wrote a record: a run that died
+        before any shard started has no timings, and ``warn`` would read
+        as a full record uploaded.
         """
         import yaml
 
@@ -686,7 +688,7 @@ class TestCiPins:
         assert upload["if"] == "${{ always() && matrix.python-version == '3.15.2' }}"
         assert upload["uses"].startswith("actions/upload-artifact@")
         assert upload["with"]["path"] == "build/coverage/junit-*.xml"
-        assert upload["with"]["if-no-files-found"] == "warn"
+        assert upload["with"]["if-no-files-found"] == "error"
         # Fixed name coverage-timings: a failed-job re-run uploads again
         # in the same run; without overwrite v7 rejects the duplicate
         # and the newest timings never replace the stale ones.
@@ -860,7 +862,7 @@ class TestCiPins:
             assert upload["if"] == "${{ always() }}", step_name
             assert upload["uses"].startswith("actions/upload-artifact@"), step_name
             assert record in upload["with"]["path"], step_name
-            assert upload["with"]["if-no-files-found"] == "warn", step_name
+            assert upload["with"]["if-no-files-found"] == "error", step_name
         test_steps = ci["jobs"]["test"]["steps"]
         report = next(
             step for step in test_steps if step["name"] == "Report coverage timings restored"
