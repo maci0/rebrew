@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.113.0] - 2026-12-07
+
 ### Removed
 
 - **Breaking:** `matching.qual_sweep.QUALIFIERS` now holds compiled
