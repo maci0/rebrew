@@ -360,9 +360,15 @@ class TestPgsqlConfig:
         assert store.documents() == (store.path,)
         assert store.documents(recursive=True) == (store.path,)
         # Half-open key ranges, SQLite-branch parity: no LIKE (its escaping
-        # and collation-dependent index use) — the range is indexable on the
-        # primary key / pattern-ops prefix index under any collation.
+        # and collation-dependent index use).  The range bounds are byte
+        # neighbours (``/`` then ``0``) only under C collation — under a
+        # linguistic collation sibling paths (``my_dir0…``, ``my_dir-…``)
+        # enter the range — so every comparison and ORDER BY spells
+        # ``COLLATE "C"`` (the pattern-ops index serves C-order ranges,
+        # not the column-collation PK).
         assert "project = %s" in seen[0][0] and "LIKE" not in seen[0][0]
+        assert seen[0][0].count('COLLATE "C"') >= 3
+        assert 'ORDER BY path COLLATE "C"' in seen[0][0]
         assert seen[0][1] == ("proj", "my_dir/", "my_dir0", "my_dir")
         # The flat listing looks for a further '/' after ``<prefix>/``: PostgreSQL's substr is
         # 1-based, so that rest starts at length(prefix) + 2; + 1 starts at the slash and drops

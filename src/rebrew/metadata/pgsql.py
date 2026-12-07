@@ -445,29 +445,36 @@ class PgsqlStore:
             # Half-open ranges on the (project, path) key, SQLite-branch
             # parity: ``path`` in [``prefix``/ , ``prefix``0) is exactly the
             # paths under ``prefix/`` (``/`` is 0x2F, ``0`` 0x30), case-
-            # sensitive and wildcard-free — no LIKE, so no escaping and no
-            # collation-dependent scan; the planner turns these into index
-            # ranges on the primary key or the pattern-ops prefix index.
+            # sensitive and wildcard-free — no LIKE, so no escaping.  The
+            # adjacency holds only in byte (C) order: under a linguistic
+            # collation punctuation is ignorable at primary strength, so
+            # ``my_dir-…``/``my_dir0…`` can enter the range and
+            # ``my_dir/…`` leave it.  Spell the collation on both sides of
+            # every comparison and on ORDER BY (SQLite's BINARY default
+            # gives this for free); the ``text_pattern_ops`` index serves
+            # these C-order ranges, unlike the column-collation PK.
             if prefix == ".":
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "ORDER BY path"
+                    'ORDER BY path COLLATE "C"'
                     if recursive
                     else "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND position('/' in path) = 0 ORDER BY path",
+                    "AND position('/' in path) = 0 ORDER BY path COLLATE \"C\"",
                     (self.project,),
                 ).fetchall()
             elif recursive:
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND ((path >= %s AND path < %s) OR path = %s) ORDER BY path",
+                    'AND ((path COLLATE "C" >= %s AND path COLLATE "C" < %s) OR path = %s) '
+                    'ORDER BY path COLLATE "C"',
                     (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
             else:
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
-                    "AND path >= %s AND path < %s "
-                    "AND position('/' in substr(path, length(%s) + 2)) = 0 ORDER BY path",
+                    'AND path COLLATE "C" >= %s AND path COLLATE "C" < %s '
+                    "AND position('/' in substr(path, length(%s) + 2)) = 0 "
+                    'ORDER BY path COLLATE "C"',
                     (self.project, prefix + "/", prefix + "0", prefix),
                 ).fetchall()
         result = []
