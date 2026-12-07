@@ -2286,8 +2286,15 @@ def preserve_corrupt(path: Path) -> Path:
         # Second-granularity wall-clock suffixes collide within the same
         # second and again after an NTP step-back; os.replace would then
         # overwrite the earlier salvage.  Nanoseconds plus a free-slot
-        # bump stay unique across both events.
-        suffix = time.time_ns()
+        # bump stay unique across both events.  Under
+        # ``SOURCE_DATE_EPOCH`` the suffix is the pinned epoch in ns (via
+        # :func:`rebrew.config.source_date_epoch`), so a replayed salvage
+        # names the same file; the free-slot bump below still guarantees
+        # uniqueness when that name is taken.
+        from rebrew.config.env import source_date_epoch
+
+        epoch = source_date_epoch()
+        suffix = int(epoch) * 1_000_000_000 if epoch is not None else time.time_ns()
         # Bound the free-slot search: an unbounded ``exists()`` loop would
         # hang if every candidate is somehow occupied (full directory /
         # adversarial stubs).  A few thousand bumps past the ns stamp is

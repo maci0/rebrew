@@ -2027,10 +2027,15 @@ class TestRestoreDrill:
         )
         assert "FUN_2" in log.read_text(encoding="utf-8")
 
-    def test_backup_leaves_receipt_never_in_bundle(self, tmp_path: Path) -> None:
+    def test_backup_leaves_receipt_never_in_bundle(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         # A published bundle records an in-tree receipt so doctor can
         # tell "backed up" from "back-up-able"; the receipt itself is
         # derived state and must not ride in (or restore from) a bundle.
+        # Real wall clock here: under the harness SOURCE_DATE_EPOCH the
+        # receipt is pinned to 1980 and reads ancient, by design.
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         _project(tmp_path, backend="toml")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         assert backup_receipt_age(tmp_path) is None
@@ -2041,6 +2046,21 @@ class TestRestoreDrill:
         assert receipt[0] < 60
         assert "backup-receipt.json" not in " ".join(verify_backup_manifest(bundle))
         assert not (bundle / ".rebrew" / "backup-receipt.json").exists()
+
+    def test_backup_receipt_stamp_honors_source_date_epoch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Seed + SOURCE_DATE_EPOCH replays the receipt byte-for-byte."""
+        import json
+
+        from rebrew.metadata.sqlite import BACKUP_RECEIPT_REL, _record_backup_receipt
+
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1700000000")
+        _record_backup_receipt(tmp_path, backend="toml", files=1)
+        first = (tmp_path / BACKUP_RECEIPT_REL).read_bytes()
+        _record_backup_receipt(tmp_path, backend="toml", files=1)
+        assert (tmp_path / BACKUP_RECEIPT_REL).read_bytes() == first
+        assert json.loads(first)["recorded_at_ns"] == 1700000000 * 1_000_000_000
 
     def test_future_receipt_beyond_skew_tolerance_ages(self, tmp_path: Path) -> None:
         # A receipt stamped a day+ ahead (wall clock stepped back after
