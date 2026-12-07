@@ -846,28 +846,119 @@ class TestPackagingMetadata:
                 assert "git+" not in dep, f"extra {name!r} has git URL: {dep}"
 
     def test_core_direct_url_dep_is_the_single_pinned_exception(self) -> None:
-        """Core carries exactly one direct-URL pin: hash-pinned python-flirt.
+        """Core carries one logical direct-URL pin: hash-pinned python-flirt.
 
-        Warehouse rejects direct-URL requirements, so no new one may enter
-        ``[project].dependencies`` silently: the sole exception must stay a
-        versioned release archive carrying a sha256 fragment that matches
-        ``uv.lock``.  ``library/flirt.py`` already degrades without the
-        binding, so the pin is removable the day an upstream wheel exists.
+        Warehouse rejects direct-URL requirements, so no new *logical*
+        dependency may enter ``[project].dependencies`` silently: the sole
+        exception stays a versioned binding-release artifact carrying a
+        sha256 fragment that matches ``uv.lock``.  ``library/flirt.py``
+        already degrades without the binding, so the pin is removable the
+        day an upstream wheel exists.
+
+        The one logical pin is spelled once per artifact: a prebuilt wheel
+        for each qualified cp315 platform, plus the sdist for everyone else
+        (the fallback marker is the disjunction of the wheel markers'
+        negations, so exactly one line is active per environment).  A bare
+        sdist URL — the previous spelling — forced every installer to build
+        the Rust binding from source even where a wheel exists.
         """
         core = _project()["dependencies"]
         direct = [dep for dep in core if "@" in dep]
-        assert len(direct) == 1, direct
-        (dep,) = direct
-        assert dep.startswith("python-flirt @ https://"), dep
-        assert "git+" not in dep and "://" in dep.split("@", 1)[1], dep
-        url, _, fragment = dep.partition("#sha256=")
-        assert fragment and len(fragment) == 64, dep
-        int(fragment, 16)
+        assert direct, "python-flirt direct-URL pin vanished from core dependencies"
+        names = {dep.split(" @ ", 1)[0] for dep in direct}
+        assert names == {"python-flirt"}, names
+        for dep in direct:
+            assert dep.startswith("python-flirt @ https://"), dep
+            assert "git+" not in dep and "://" in dep.split("@", 1)[1], dep
+            url, _, fragment = dep.partition("#sha256=")
+            fragment = fragment.split(" ", 1)[0].split(";", 1)[0].strip()
+            assert fragment and len(fragment) == 64, dep
+            int(fragment, 16)
+            assert "python_flirt-" in url, dep
         lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
         block = lock[lock.index('name = "python-flirt"') :]
         block = block[: block.index("[[package]]")]
-        assert f"sha256:{fragment}" in block, dep
-        assert "python_flirt-" in url, dep
+        for dep in direct:
+            fragment = dep.partition("#sha256=")[2].split(" ", 1)[0].split(";", 1)[0].strip()
+            assert f"sha256:{fragment}" in block, dep
+
+    def test_flirt_direct_urls_cover_each_environment_exactly_once(self) -> None:
+        """The python-flirt markers partition the environment space.
+
+        Two active lines make the resolver demand two artifacts for one
+        distribution; zero active lines drops the binding with no error at
+        install time (``library/flirt.py`` only warns).  Evaluate every
+        marker against representative environments — each qualified platform,
+        plus the fallbacks (other arch, other OS, other python,
+        non-CPython) — and demand exactly one hit each, with the qualified
+        cp315 hosts landing on their platform wheel, never the sdist.
+
+        ``packaging`` is only a transitive dev dependency (via pytest), so
+        the marker expressions — a flat ``and``/``or`` chain over
+        ``name == 'value'`` / ``name != 'value'`` comparisons, the only
+        shapes pyproject.toml may use here — are evaluated directly.
+        """
+        direct = [dep for dep in _project()["dependencies"] if dep.startswith("python-flirt @ ")]
+        assert direct
+        markers = []
+        for dep in direct:
+            _, marker_text = dep.split(" ; ", 1) if " ; " in dep else (dep, "")
+            markers.append((dep, marker_text))
+
+        def _evaluate(expr: str, environment: dict[str, str]) -> bool:
+            if not expr:
+                return True
+            terms = []
+            for or_term in expr.split(" or "):
+                if all(
+                    _compare(part.strip(), environment)
+                    for part in or_term.split(" and ")
+                    if part.strip()
+                ):
+                    terms.append(True)
+            return bool(terms)
+
+        def _compare(part: str, environment: dict[str, str]) -> bool:
+            m = re.fullmatch(r"(\w+) (==|!=) '([^']*)'", part)
+            assert m is not None, f"unsupported marker term (extend the evaluator): {part!r}"
+            name, op, value = m.groups()
+            actual = environment[name]
+            return actual == value if op == "==" else actual != value
+
+        def env(pv: str, impl: str, sys_platform: str, system: str, machine: str) -> dict[str, str]:
+            return {
+                "python_version": pv,
+                "platform_python_implementation": impl,
+                "implementation_name": impl.lower(),
+                "sys_platform": sys_platform,
+                "platform_system": system,
+                "platform_machine": machine,
+                "platform_release": "",
+                "platform_version": "",
+                "extra": "",
+            }
+
+        qualified = {
+            "cp315 linux x86_64": env("3.15", "CPython", "linux", "Linux", "x86_64"),
+            "cp315 linux aarch64": env("3.15", "CPython", "linux", "Linux", "aarch64"),
+            "cp315 darwin arm64": env("3.15", "CPython", "darwin", "Darwin", "arm64"),
+            "cp315 win32 AMD64": env("3.15", "CPython", "win32", "Windows", "AMD64"),
+        }
+        fallback = {
+            "cp315 linux ppc64le": env("3.15", "CPython", "linux", "Linux", "ppc64le"),
+            "cp315 darwin x86_64": env("3.15", "CPython", "darwin", "Darwin", "x86_64"),
+            "cp315 win32 ARM64": env("3.15", "CPython", "win32", "Windows", "ARM64"),
+            "cp314 linux x86_64": env("3.14", "CPython", "linux", "Linux", "x86_64"),
+            "cp316 linux x86_64": env("3.16", "CPython", "linux", "Linux", "x86_64"),
+            "pypy linux x86_64": env("3.15", "PyPy", "linux", "Linux", "x86_64"),
+            "cp315 freebsd amd64": env("3.15", "CPython", "freebsd13", "FreeBSD", "amd64"),
+        }
+        for label, environment in {**qualified, **fallback}.items():
+            hits = [dep for dep, marker in markers if _evaluate(marker, environment)]
+            assert len(hits) == 1, f"{label}: {len(hits)} python-flirt deps active: {hits}"
+        for label, environment in qualified.items():
+            (hit,) = [dep for dep, marker in markers if _evaluate(marker, environment)]
+            assert ".whl" in hit, f"{label}: qualified host fell back to the sdist: {hit}"
 
     def test_m2c_rev_is_pinned_everywhere(self) -> None:
         """The audited m2c commit must be the only one the tree can point at.

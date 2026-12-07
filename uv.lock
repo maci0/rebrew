@@ -1229,8 +1229,18 @@ wheels = [
 [[package]]
 name = "python-flirt"
 version = "0.10.2+relumea.1"
+# One logical package, five platform-specific direct URLs: qualified cp315
+# hosts take their prebuilt wheel, everyone else the sdist (Rust build).
+# Keep in step with [project].dependencies in pyproject.toml; the
+# platform-coverage gate in tests/test_packaging.py checks both.
 source = { url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz" }
 sdist = { hash = "sha256:5ad7a93c992d33478d97b8ce874fa7d5b92a121a949cd2a7e8f589e1a48fff01" }
+wheels = [
+    { url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_x86_64.whl", hash = "sha256:d5ba895cf144a69be1e93d7ff6edecd403660a9b544d1050c3e024569e9a055a" },
+    { url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_aarch64.whl", hash = "sha256:2030d1ebcf94e9fac4684821a7b14b65c06e5ded514eeeca42679299bba2a50c" },
+    { url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:3bd724959593d36d02d6aea5a69ed2158c6866cd46ecf59e7c1c14c4a8a4ec35" },
+    { url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-win_amd64.whl", hash = "sha256:740d754bc1622e800e035d09b108eefeb7a953a064fae8251388fcfec4cafa3a" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1420,7 +1430,11 @@ requires-dist = [
     { name = "msgspec", specifier = ">=0.23.0,<1" },
     { name = "numpy", specifier = ">=2.5.5,<3" },
     { name = "psycopg", marker = "extra == 'pgsql'", specifier = ">=3.3.9,<4" },
-    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz" },
+    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_x86_64.whl", marker = "python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and platform_machine == 'x86_64'" },
+    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_aarch64.whl", marker = "python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and platform_machine == 'aarch64'" },
+    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-macosx_11_0_arm64.whl", marker = "python_version == '3.15' and platform_python_implementation == 'CPython' and platform_system == 'Darwin' and platform_machine == 'arm64'" },
+    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-win_amd64.whl", marker = "python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'win32' and platform_machine == 'AMD64'" },
+    { name = "python-flirt", url = "https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz", marker = "python_version != '3.15' or platform_python_implementation != 'CPython' or sys_platform != 'linux' and sys_platform != 'win32' and platform_system != 'Darwin' or sys_platform == 'linux' and platform_machine != 'x86_64' and platform_machine != 'aarch64' or sys_platform == 'win32' and platform_machine != 'AMD64' or platform_system == 'Darwin' and platform_machine != 'arm64'" },
     { name = "pyyaml", specifier = ">=6.0.4,<7" },
     { name = "rapidfuzz", specifier = ">=3.14.6,<4" },
     { name = "rich", specifier = ">=15.0.0,<16" },

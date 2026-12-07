@@ -18,14 +18,14 @@ Python 3.15+. The standard local setup uses Linux x86_64 with Docker. To use
 Podman, set `REBREW_CONTAINER_RUNTIME=podman` in the environment that runs Rebrew. See
 [toolchain support](https://github.com/maci0/rebrew/blob/main/docs/TOOLCHAIN.md).
 
-Rebrew defaults to building `python-flirt` from source, which needs Rust
-(`cargo` and `rustc`). On qualified CPython 3.15 hosts (Linux glibc, macOS ARM64,
-Windows AMD64), pin the matching native wheel from the binding release instead:
-in a uv project, set `tool.uv.override-dependencies` in that project's
-`pyproject.toml`; with `uv tool install`, pass an overrides requirements file
-via `--overrides` (or the `UV_OVERRIDE` environment variable), since a tool
-install has no project file. See the
-[binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
+`python-flirt` has no PyPI release, so Rebrew pins the
+[binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1)
+by sha256: qualified CPython 3.15 hosts (Linux x86_64/aarch64 glibc, macOS ARM64,
+Windows AMD64) install its prebuilt wheel for their platform, and every other
+host builds the pinned sdist from source, which needs Rust (`cargo` and
+`rustc`). To force a different artifact, override with
+`tool.uv.override-dependencies` in a uv project, or `--overrides` /
+`UV_OVERRIDE` with `uv tool install`.
 
 Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).
 Install it from its download directory.

@@ -47,7 +47,17 @@ dependencies = [
     "markupsafe>=3.0.4,<4",  # autoescaped HTML markup helpers (coverage/report.py)
     "msgspec>=0.23.0,<1",  # strict structured op-envelope decoding (ops/core.py, ops/http.py)
     "numpy>=2.5.5,<3",  # byte and structural scoring (matcher/scoring.py, binary/similarity.py, compare/similar.py, binary/cfg_ged.py)
-    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz#sha256=5ad7a93c992d33478d97b8ce874fa7d5b92a121a949cd2a7e8f589e1a48fff01",  # FLIRT .sig signature scanning (library/flirt.py; imports as `flirt`)
+    # python-flirt (FLIRT .sig scanning, library/flirt.py; imports as `flirt`)
+    # has no PyPI release: pin the binding release's artifacts by sha256.
+    # Qualified cp315 hosts take the prebuilt wheel for their platform;
+    # everyone else (other python/platform, no wheel) falls back to the
+    # sdist, which needs Rust to build. Markers must stay mutually exclusive
+    # and exhaustive — see tests/test_packaging.py platform-coverage gate.
+    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_x86_64.whl#sha256=d5ba895cf144a69be1e93d7ff6edecd403660a9b544d1050c3e024569e9a055a ; python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-manylinux_2_28_aarch64.whl#sha256=2030d1ebcf94e9fac4684821a7b14b65c06e5ded514eeeca42679299bba2a50c ; python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-macosx_11_0_arm64.whl#sha256=3bd724959593d36d02d6aea5a69ed2158c6866cd46ecf59e7c1c14c4a8a4ec35 ; python_version == '3.15' and platform_python_implementation == 'CPython' and platform_system == 'Darwin' and platform_machine == 'arm64'",
+    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1-cp315-cp315-win_amd64.whl#sha256=740d754bc1622e800e035d09b108eefeb7a953a064fae8251388fcfec4cafa3a ; python_version == '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "python-flirt @ https://github.com/maci0/lancelot/releases/download/python-flirt-v0.10.2-relumea.1/python_flirt-0.10.2%2Brelumea.1.tar.gz#sha256=5ad7a93c992d33478d97b8ce874fa7d5b92a121a949cd2a7e8f589e1a48fff01 ; python_version != '3.15' or platform_python_implementation != 'CPython' or sys_platform != 'linux' and sys_platform != 'win32' and platform_system != 'Darwin' or sys_platform == 'linux' and platform_machine != 'x86_64' and platform_machine != 'aarch64' or sys_platform == 'win32' and platform_machine != 'AMD64' or platform_system == 'Darwin' and platform_machine != 'arm64'",
     "pyyaml>=6.0.4,<7",  # splat config YAML (buildsys/splat_config.py; replaces the hand-rolled subset reader)
     "rapidfuzz>=3.14.6,<4",  # C++ LCS alignment & similarity (compare/alignment.py, matcher/scoring.py)
     "rich>=15.0.0,<16",  # console rendering (Console(stderr=True) convention) and typer's markup backend
