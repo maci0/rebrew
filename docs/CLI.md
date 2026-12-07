@@ -7564,7 +7564,7 @@ with missing fields, unknown fields, or incorrect JSON types. Refusal replies ca
 
 | Code | HTTP | Meaning |
 | --- | --- | --- |
-| `invalid-request` | 400, 413 | Invalid fields, a wrapped command's `usage` error with its message, or a request over 16 MiB (413). If the recompile service refuses the attribution with `400 invalid_attribution`, the detail is "the recompile service refused the attribution" and nothing is billed. |
+| `invalid-request` | 400, 411, 413, 414, 415, 431, 505 | Invalid fields, a wrapped command's `usage` error with its message, or a request over 16 MiB (413). Over HTTP the same code also carries transport refusals before dispatch: a missing or malformed `Content-Length` (411), a non-JSON `Content-Type` (415), and parse errors the server itself raises (400, 414, 431, 505). If the recompile service refuses the attribution with `400 invalid_attribution`, the detail is "the recompile service refused the attribution" and nothing is billed. |
 | `unknown-op` | 404 | The worker does not serve the requested operation. |
 | `engine-error` | 500 | Unclassified failure. Over HTTP, a fault such as a native panic returns `the engine failed while answering this call` and the server keeps serving. |
 | `unsupported-binary-format` | 422 | On `pe_info`, `analyze`, `strings`, and `crypto_scan`, an unsupported format or truncated or malformed PE, ELF, Mach-O, MZ, or NE file. Examples include overlapping NE segment tables and PE optional-header magic other than PE32 or PE32+. The detail identifies the file by name. |

@@ -1066,18 +1066,33 @@ class OpsHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
         # CSRF defense-in-depth happens in _post before auth; this guard keeps
         # _answer safe if a future caller reaches it without _post's check.
-        if self.headers.get("Origin") is not None or self.headers.get("Referer") is not None:
+        # Same nonblank test as ``_cross_origin_browser_post``: a present but
+        # blank Origin/Referer is not a browser-shaped POST, so the two gates
+        # must not disagree on the same request (one answered 403, the other
+        # let it through to dispatch).
+        if self._cross_origin_browser_post():
             self._refuse(CROSS_ORIGIN, "cross-origin browser POST is not allowed", 403)
             return
         if content_type != "application/json":
             self._refuse(INVALID_REQUEST, "Content-Type must be application/json", 415)
             return
+        # ``get_all`` so a duplicated Content-Length is read as sent: the
+        # stdlib's ``get`` joins duplicates, and ``int`` on the join (or a
+        # negative) used to fall through to the oversized refusal, telling
+        # the caller its well-formed length was too large.  Identical
+        # duplicates of one value name the same body, so they stand; any
+        # other malformed or disagreeing set is the missing-length refusal.
+        lengths = self.headers.get_all("Content-Length", [])
         try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError:
+            if not lengths:
+                raise ValueError
+            length = int(lengths[0])
+            if any(int(value) != length for value in lengths[1:]) or length < 0:
+                raise ValueError
+        except (ValueError, IndexError):
             self._refuse(INVALID_REQUEST, "Content-Length is required", 411)
             return
-        if not 0 <= length <= MAX_REQUEST_BYTES:
+        if length > MAX_REQUEST_BYTES:
             self._refuse(INVALID_REQUEST, f"request exceeds {MAX_REQUEST_BYTES} bytes", 413)
             return
         cancellation = Cancellation()

@@ -6611,6 +6611,45 @@ class TestHttpTransport:
         else:
             assert "remote_compile" not in reply
 
+    @pytest.mark.parametrize(
+        ("lengths", "expected"),
+        [
+            (["-1"], 411),
+            (["2", "2"], 400),
+            (["2", "5"], 411),
+            (["x"], 411),
+        ],
+        ids=["negative", "identical-duplicate", "differing-duplicate", "non-numeric"],
+    )
+    def test_malformed_content_length_is_refused_before_reading_body(
+        self, slot_free_server: tuple[int, Path], lengths: list[str], expected: int
+    ) -> None:
+        """A negative or disagreeing Content-Length is missing-length, not oversized.
+
+        ``int`` on the stdlib's joined duplicate header fell through to the
+        413 refusal, telling the caller a well-formed length was too large;
+        identical duplicates name the same body, so they stand.
+        """
+        port, _workspace = slot_free_server
+        request = (
+            f"POST /rebrew.fingerprint HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            f"Authorization: Bearer {TOKEN}\r\nContent-Type: application/json\r\n"
+            + "".join(f"Content-Length: {value}\r\n" for value in lengths)
+            + "Connection: close\r\n\r\n{}"
+        ).encode()
+        with socket.create_connection(("127.0.0.1", port), timeout=WAIT_SECONDS) as connection:
+            connection.sendall(request)
+            reply = b""
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                reply += chunk
+        status, _, body = reply.partition(b"\r\n\r\n")
+        assert int(status.split()[1]) == expected
+        if expected == 411:
+            assert json.loads(body)["error"] == "invalid-request"
+
     def test_get_is_refused(self, slot_free_server: tuple[int, Path]) -> None:
         port, _workspace = slot_free_server
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
@@ -6742,6 +6781,41 @@ class TestHttpTransport:
                 )
             finally:
                 connection.close()
+
+    @pytest.mark.parametrize(
+        ("headers", "expected"),
+        [
+            ({"Origin": ""}, 400),
+            ({"Origin": "   "}, 400),
+            ({"Origin": "https://evil.example"}, 403),
+            ({"Referer": ""}, 400),
+            ({"Referer": "https://evil.example"}, 403),
+        ],
+        ids=["blank-origin", "whitespace-origin", "origin", "blank-referer", "referer"],
+    )
+    def test_blank_origin_headers_are_not_cross_origin(
+        self, slot_free_server: tuple[int, Path], headers: dict[str, str], expected: int
+    ) -> None:
+        """A present-but-blank Origin is not a browser-shaped POST.
+
+        ``_post`` tests nonblank, but ``_answer`` tested presence, so the
+        same blank-Origin request was refused 403 only once admitted to a
+        worker slot.  Both gates share one test now; a blank Origin reaches
+        dispatch (400 for the missing ``binary_id`` here), a nonblank one
+        is refused 403 ``cross-origin``.
+        """
+        port, _workspace = slot_free_server
+        status, reply = self._post(
+            port,
+            "/rebrew.fingerprint",
+            b"{}",
+            {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json", **headers},
+        )
+        assert status == expected
+        if expected == 403:
+            assert reply["error"] == "cross-origin"
+        else:
+            assert reply["error"] == "invalid-request"
 
     def test_health_and_metrics(self, server: tuple[int, Path]) -> None:
         port, _workspace = server
