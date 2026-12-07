@@ -145,20 +145,27 @@ def _annotate_candidate_relocations(
     offset = 0
     for row in summary.get("instructions", []):
         candidate = row.get("candidate") or {}
-        raw = candidate.get("bytes") or ""
-        size = len(raw) // 2
+        raw_hex = candidate.get("bytes") or ""
+        # ``bytes`` is an unspaced hex string (``bytes.hex()`` at the
+        # producer), so the byte count is half the digit count. An odd
+        # digit count is malformed hex, not a shorter instruction: refuse
+        # to advance by a floored count and silently misalign every
+        # following row's relocations.
+        if len(raw_hex) % 2:
+            raise ValueError(f"candidate instruction bytes are not whole bytes: {raw_hex!r}")
+        byte_count = len(raw_hex) // 2
         hits = [
             {
                 "offset": rel_offset,
                 "symbol": by_offset[rel_offset].get("symbol"),
                 "status": by_offset[rel_offset].get("status"),
             }
-            for rel_offset in range(offset, offset + size)
+            for rel_offset in range(offset, offset + byte_count)
             if rel_offset in by_offset
         ]
         if hits:
             candidate["relocations"] = hits
-        offset += size
+        offset += byte_count
 
 
 def _resolve_global_names(instructions: list[dict[str, Any]], cfg: Any) -> None:

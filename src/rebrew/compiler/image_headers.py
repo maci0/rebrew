@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -11,6 +12,7 @@ import uuid
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Any
+lazy from types import TracebackType
 
 from rebrew.compiler.toolchain import (
     cached_image_digest,
@@ -32,7 +34,12 @@ class ImageHeaders:
     def __enter__(self) -> ImageHeaders:
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         self.temp.cleanup()
 
     def _image_id(self, image: str, backend: str) -> str:
@@ -77,12 +84,20 @@ class ImageHeaders:
             result.check_returncode()
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"cannot extract headers from compiler image {image_id}") from exc
+        # ``tree_index`` is the slot this extraction occupies in ``trees``;
+        # counting completed trees keeps concurrent slots apart. A failed
+        # attempt must not leave files at the slot: the next attempt reuses
+        # the same index and ``verify`` would reject its fresh manifest
+        # against the stale leftovers.
+        tree_index = len(self.trees)
         root = (
             Path(self.temp.name)
             / image_id.removeprefix("sha256:")
-            / str(len(self.trees))
+            / str(tree_index)
             / hashlib.sha256(include.encode()).hexdigest()
         )
+        if root.exists():
+            shutil.rmtree(root)
         root.mkdir(parents=True, exist_ok=True)
         manifest: dict[str, str] = {}
         directories: set[str] = set()
@@ -112,11 +127,17 @@ class ImageHeaders:
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(data)
         except (OSError, tarfile.TarError) as exc:
+            shutil.rmtree(root, ignore_errors=True)
             raise ValueError("invalid compiler image header archive") from exc
+        except BaseException:
+            shutil.rmtree(root, ignore_errors=True)
+            raise
         if not manifest:
+            shutil.rmtree(root, ignore_errors=True)
             raise ValueError("compiler image header archive is empty")
         names = [*manifest, *directories]
         if len({name.casefold() for name in names}) != len(names):
+            shutil.rmtree(root, ignore_errors=True)
             raise ValueError("ambiguous case-insensitive image header path")
         self.trees[tree_key] = {
             "image": spec.image,

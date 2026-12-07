@@ -137,27 +137,34 @@ def metadata_digest(path: Path) -> str | None:
 
 
 def _set_record(doc: Any, keys: tuple[str, ...], value: Any) -> None:
+    if not keys:
+        raise ValueError("metadata record key path must not be empty")
     if keys[0] == "source":
         source = doc.setdefault("source", {})
         source.setdefault("definitions", {})
         source.setdefault("files", {})
+    parent = doc
     for key in keys[:-1]:
-        doc = doc.setdefault(key, tomlkit.table() if isinstance(doc, TOMLDocument) else {})
-    doc[keys[-1]] = clone_plain(value)
+        parent = parent.setdefault(key, tomlkit.table() if isinstance(parent, TOMLDocument) else {})
+    parent[keys[-1]] = clone_plain(value)
 
 
 def _delete_record(doc: Any, keys: tuple[str, ...]) -> None:
+    if not keys:
+        raise ValueError("metadata record key path must not be empty")
     parent = doc
     for key in keys[:-1]:
         parent = parent[key]
     del parent[keys[-1]]
     # Keep required schema containers, but remove empty identity containers.
-    for size in range(len(keys) - 1, 2 if keys[0] == "source" else 1, -1):
+    # ``depth`` counts key components, not bytes: ``keys[: depth - 1]`` walks
+    # to the container at ``depth`` and ``keys[depth - 1]`` names its child.
+    for depth in range(len(keys) - 1, 2 if keys[0] == "source" else 1, -1):
         parent = doc
-        for key in keys[: size - 1]:
+        for key in keys[: depth - 1]:
             parent = parent[key]
-        if not parent[keys[size - 1]]:
-            del parent[keys[size - 1]]
+        if not parent[keys[depth - 1]]:
+            del parent[keys[depth - 1]]
 
 
 _PARSED_MEMBERS_MAX = 8
