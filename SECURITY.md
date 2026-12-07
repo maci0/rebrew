@@ -90,8 +90,12 @@ Operators control these trust boundaries.
 The CI workflows run fork PR checks on `pull_request`, set
 `permissions: contents: read`, use `persist-credentials: false`, and pin
 third-party Actions by commit SHA. In `ci.yml`, `secrets.GITHUB_TOKEN`
-reaches only the Resembl clone steps through the composite action's
-`github-token` input. In `toolchain-sync.yml`, it also reaches the nightly
+is never workflow-wide: it reaches the Resembl clone steps through
+the composite action's `github-token` input, the test job's
+previous-run lookup (`GH_TOKEN` env on that step only) and its
+first-party `actions/download-artifact` restore (`github-token`
+input, with a per-job `actions: read` grant in `test:`); pytest,
+ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`). In `toolchain-sync.yml`, it also reaches the nightly
 `check-updates` step, which reports pin drift without applying changes.
 
 The `package` job alone adds `attestations: write` and `id-token: write`.
@@ -417,7 +421,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
-- **Same-stat rewrite freshness.** Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the verify cache, source/headers fingerprints, and metadata parsed-member cache revalidate by SHA-256 content hash (or bypass the cache) instead of stat alone, so pre-rewrite bytes/verdicts are not served as current; a file changed mid-read is not memoized (`_VERIFY_CACHE_RACY_NS`/`content_hash` in `src/rebrew/verify/cache.py`, `_RACY_NS` in `src/rebrew/verify/hash.py`, `metadata_fingerprint`/`_parsed_member` in `src/rebrew/metadata/files.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py`, `_source_body` in `src/rebrew/verify/hash.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. Older files keep the stat fast path.
+- **Same-stat rewrite freshness.** Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the verify cache, source/headers fingerprints, and metadata parsed-member cache revalidate by SHA-256 content hash (or bypass the cache) instead of stat alone, so pre-rewrite bytes/verdicts are not served as current; a file changed mid-read is not memoized (`_VERIFY_CACHE_RACY_NS`/`content_hash` in `src/rebrew/verify/cache.py`, `_RACY_NS` in `src/rebrew/verify/hash.py`, `metadata_fingerprint`/`_parsed_member` in `src/rebrew/metadata/files.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
