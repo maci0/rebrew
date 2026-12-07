@@ -784,8 +784,9 @@ def external_archive_args(cfg: Any) -> tuple[list[Path], list[str]]:
     """``(lib paths, stock_lib names)`` from ``targets.<name>.external_libs``.
 
     The map IS the list of ``.lib`` code the target links (``cmake-sources``
-    emits the same specs as ``REBREW_EXTERNAL_LIBS``).  Path specs are
-    checked as ``--lib``; bare archive names (``LIBCMT.LIB``) go through
+    emits the same specs as ``REBREW_EXTERNAL_LIBS``).  Path specs (either
+    separator, relative to the project root) are checked as ``--lib``; bare
+    archive names (``LIBCMT.LIB``) go through
     ``--stock-lib`` extraction from the toolchain image.  Empty specs flag
     identified-only modules (accounting) and contribute no archive.
     """
@@ -796,7 +797,8 @@ def external_archive_args(cfg: Any) -> tuple[list[Path], list[str]]:
         if not s:
             continue
         if "/" in s or "\\" in s:
-            libs.append(Path(s))
+            path = Path(s.replace("\\", "/"))
+            libs.append(path if path.is_absolute() else Path(cfg.root) / path)
         else:
             stock.append(s)
     return libs, stock

@@ -46,6 +46,13 @@
 
 ### Fixed
 
+- `rebrew library match` opens a `targets.<name>.external_libs` path spec
+  relative to the project root and accepts `\` separators, as `library
+  identify` and `library inspect` do. It opened the spec relative to the
+  process directory, so its default scan exited 2 with "cannot index" when
+  run from a subdirectory, and a spec written with backslashes named no file
+  on Linux. `rebrew.library.match.external_archive_args` returns those paths
+  joined to the root. (D-engines10-2005)
 - `rebrew build check` reads a legacy Makefile tree whatever its targets are
   named: it checks every `CMakeFiles/<target>.dir` that holds a
   `flags.make`, where it read only `server_dll.dir` and answered

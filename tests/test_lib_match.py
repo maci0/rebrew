@@ -419,6 +419,22 @@ class TestLibMatch:
         assert out["count"] == 1
         assert out["findings"][0]["symbol"] == "_mylibfn"
 
+    def test_configured_archive_is_project_relative(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A path spec names a file under the root, from any directory, with either separator."""
+        from rebrew.library.match import app
+
+        pe_path, lib_path, _ = _write_project(tmp_path)
+        (tmp_path / "libs").mkdir()
+        lib_path.rename(tmp_path / "libs" / "mylib.lib")
+        cfg = _mock_cfg(tmp_path, pe_path, monkeypatch)
+        cfg.external_libs = {"MYLIB": "libs\\mylib.lib"}
+        monkeypatch.chdir(tmp_path / "reversed")
+        res = CliRunner().invoke(app, ["--json"])
+        assert res.exit_code == 1, res.output
+        assert [f["symbol"] for f in cli_payload(res)["findings"]] == ["_mylibfn"]
+
     def test_static_helper_symbol_detected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

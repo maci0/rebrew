@@ -11,7 +11,7 @@ order).
 
 from __future__ import annotations
 
-from pathlib import Path
+lazy from pathlib import Path
 
 import pytest
 from cli_json import cli_payload
@@ -106,7 +106,7 @@ class TestLibMatchDefaults:
         root = _project(tmp_path)
         cfg = load_config(root=root)
         libs, stock = external_archive_args(cfg)
-        assert libs == [Path("references/libs/d3dx8.lib")]
+        assert libs == [root / "references" / "libs" / "d3dx8.lib"]
         assert stock == ["KERNEL32.lib"]
 
     def test_identified_only_module_contributes_nothing(self, tmp_path: Path) -> None:
