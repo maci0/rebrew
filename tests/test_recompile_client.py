@@ -2658,6 +2658,74 @@ class TestJobCompilerListing:
         assert seen == [("GET", "/api/v1/compilers", "a" * 64)]
 
 
+class TestBadJobCompileSocket:
+    """A misspelled ``REBREW_JOB_COMPILE_SOCKET`` refuses with its own name.
+
+    ``cfg effective`` accepts only ``/run/rebrew-job/owner.sock``; the
+    consumers must refuse the same spelling instead of treating any truthy
+    value as the job socket (which stripped the API key and went over TCP,
+    or silently fell back to a local compile).
+    """
+
+    def _cfg(self, tmp_path: Path) -> Any:
+        return SimpleNamespace(
+            root=tmp_path,
+            recompile_url="http://rebrew-job",
+            recompile_url_from_project=True,
+            compile_timeout=30,
+            compiler_profile="msvc-6.0",
+            recompile_concurrency=1,
+        )
+
+    def test_key_gate_refuses_a_bad_socket_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import _check_recompile_key_destination
+        from rebrew.config import ConfigError
+
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "relative/sock")
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 40)
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        with pytest.raises(ConfigError, match="must be /run/rebrew-job/owner.sock"):
+            _check_recompile_key_destination(self._cfg(tmp_path), "http://evil.example")
+
+    def test_client_keeps_the_https_gate_for_a_bad_socket(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "relative/sock")
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 40)
+        with pytest.raises(RecompileError, match="requires HTTPS"):
+            compile_source(
+                "http://rebrew-job",
+                compiler="msvc-6.0",
+                source="int f;",
+                flags="",
+                filename="f.c",
+                timeout=1,
+            )
+
+    def test_remote_listing_refuses_a_bad_socket_spelling(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import remote_installed_compilers
+        from rebrew.config import ConfigError
+
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "relative/sock")
+        monkeypatch.setenv("REBREW_RECOMPILE_URL", "http://rebrew-job")
+        with pytest.raises(ConfigError, match="must be /run/rebrew-job/owner.sock"):
+            remote_installed_compilers(self._cfg(tmp_path))
+
+    def test_exact_socket_still_exempts_the_key_gate_and_client(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.compiler.compile import _check_recompile_key_destination
+
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "/run/rebrew-job/owner.sock")
+        monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 40)
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        _check_recompile_key_destination(self._cfg(tmp_path), "http://evil.example")
+
+
 class TestClientRulesTable:
     """One table reads every answer of recompile's compile and artifact routes
     (recompile ``docs/API.md``, "Client rules"); the client follows each row."""

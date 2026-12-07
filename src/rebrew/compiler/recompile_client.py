@@ -1339,8 +1339,11 @@ def compile_source(
 
     url = base_url.rstrip("/")
     api_key = configured_key
+    # Only the exact owner socket (the value `cfg effective` accepts) routes
+    # through the mediator; any other truthy spelling is a misconfiguration,
+    # not a job compile, so the key stays subject to the HTTPS gate below.
     if (
-        os.environ.get("REBREW_JOB_COMPILE_SOCKET")
+        os.environ.get("REBREW_JOB_COMPILE_SOCKET", "").strip() == "/run/rebrew-job/owner.sock"
         and parsed.scheme == "http"
         and parsed.netloc == "rebrew-job"
     ):

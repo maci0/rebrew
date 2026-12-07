@@ -182,6 +182,7 @@ lazy from rebrew.config import (
     PE_RUNNERS,
     ConfigError,
     ProjectConfig,
+    check_env_job_compile_socket,
     compiler_dir,
     parse_env_bool,
     pe_runner_override,
@@ -889,6 +890,11 @@ def _check_recompile_key_destination(cfg: ProjectConfig, url: str) -> None:
     upstream credential), so it is exempt. Loopback and the in-cluster host
     are handled by the client; this gate covers the project-named host.
     """
+    # Validate before the exemption: a misspelled socket must not disable
+    # this gate and then go out over TCP with the key stripped (the client
+    # treats any truthy value as the job socket). Same parser
+    # ``rebrew cfg effective`` reports, so the two agree.
+    check_env_job_compile_socket(os.environ.get("REBREW_JOB_COMPILE_SOCKET", ""))
     if os.environ.get("REBREW_JOB_COMPILE_SOCKET"):
         return
     if not os.environ.get("REBREW_RECOMPILE_API_KEY", "").strip():
@@ -1526,6 +1532,10 @@ def remote_bundles_supported(cfg: ProjectConfig) -> bool | None:
     from rebrew.compiler.recompile_client import RecompileError, accepts_include_bundles
 
     url = recompile_url(cfg)
+    # A bad socket spelling refuses here instead of silently reading as a
+    # job compile (``None`` = ask per compile) and losing the real cause. The
+    # compile itself reports the same refusal before it sends anything.
+    check_env_job_compile_socket(os.environ.get("REBREW_JOB_COMPILE_SOCKET", ""))
     if url is None or os.environ.get("REBREW_JOB_COMPILE_SOCKET"):
         # A job compile asks through its own socket client, per compile.
         return None
@@ -1601,6 +1611,12 @@ def remote_installed_compilers(cfg: ProjectConfig) -> frozenset[str] | None:
     url = recompile_url(cfg)
     if url is None:
         return None
+    # A bad socket spelling is a configuration error this listing must name,
+    # not a tuple refusal to swallow here: returning ``None`` would read as
+    # "nothing held back" and let the compile fall through to the same
+    # misconfiguration with a worse message. The compile itself reports the
+    # same refusal before it sends anything.
+    check_env_job_compile_socket(os.environ.get("REBREW_JOB_COMPILE_SOCKET", ""))
     called_by = call_deadline()
     deadline = None if called_by is None else called_by - LISTING_TIMEOUT_SECONDS
     if deadline is not None and time.monotonic() >= deadline:
@@ -1645,7 +1661,15 @@ def compiler_not_offered(cfg: ProjectConfig, profile: str) -> RebrewError | None
         return refused
     if recompile_url(cfg) is None:
         return None
-    installed = remote_installed_compilers(cfg)
+    try:
+        installed = remote_installed_compilers(cfg)
+    except ConfigError as exc:
+        # The listing's configuration error (a bad job-socket spelling) is
+        # this compile's refusal, in the shape every caller already renders;
+        # a bare raise here would escape those callers unchecked. It rides
+        # ``compiler_not_installed`` so the ops closed set maps it without a
+        # new code; the message carries the knob's own name.
+        return CompilerNotOffered(str(exc), error_code=COMPILER_NOT_INSTALLED, name=profile)
     if installed is None or profile in installed:
         return None
     return CompilerNotOffered(
@@ -1719,6 +1743,10 @@ def _compile_via_recompile(
     # Intent names the compile the service fingerprints, instead of a
     # decomposed spelling the service rewrites.
     all_flags = [unicodedata.normalize("NFC", flag) for flag in all_flags]
+    # A misspelled socket must refuse here rather than route over TCP (the
+    # key gate above only runs on some paths). Same parser ``cfg effective``
+    # reports, so the two agree.
+    check_env_job_compile_socket(os.environ.get("REBREW_JOB_COMPILE_SOCKET", ""))
     job_socket = os.environ.get("REBREW_JOB_COMPILE_SOCKET")
     if job_socket:
         import json as _json

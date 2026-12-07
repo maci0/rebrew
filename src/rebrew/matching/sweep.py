@@ -671,8 +671,14 @@ def _installed_toolchains(
     a listing that says (a local backend, recompile before 13) nothing is left out.
     """
     from rebrew.compiler.compile import remote_installed_compilers
+    from rebrew.config import ConfigError
 
-    installed = remote_installed_compilers(cfg)
+    try:
+        installed = remote_installed_compilers(cfg)
+    except ConfigError as exc:
+        # A configuration error (a bad job-socket spelling) is a usage
+        # refusal here, not a traceback: name it and exit like a bad flag.
+        error_exit(str(exc), kind="usage")
     if installed is None:
         return toolchains, []
     return (
