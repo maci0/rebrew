@@ -89,7 +89,7 @@ lazy from rebrew.metadata.bindings import (
     resolve_symbol,
 )
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import parse_int_literal, safe_shlex_split, untrusted_ident
+lazy from rebrew.utils import parse_int_literal, safe_shlex_split, try_parse_int, untrusted_ident
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 log = logging.getLogger(__name__)
@@ -230,6 +230,19 @@ def _apply_arg_constraints(
             table[key] = sym
         return sym
 
+    def _constraint_int(value: Any, field: str, default: int) -> int:
+        """Strict int for a prove_constraints value (TOML-backed).
+
+        Bare ``int()`` truncated 12.9→12, invented 1 from True, and raised
+        OverflowError on inf — escaping the ValueError-only INCONCLUSIVE
+        handler in prove_equivalence. try_parse_int accepts hex/decimal
+        strings too, matching the watched_vas/concrete readers in this file.
+        """
+        parsed = try_parse_int(value) if value is not None else default
+        if parsed is None:
+            raise ValueError(f"{field} must be an integer, got {value!r}")
+        return parsed
+
     for key, spec in constraints.items():
         m = _ARG_KEY_RE.match(key)
         if not m or int(m.group(1)) >= len(sym_args):
@@ -244,7 +257,9 @@ def _apply_arg_constraints(
         if constraint_type == "pointer":
             if len(arg) != 32:
                 raise ValueError(f"{key} must be a 32-bit address for a pointer constraint")
-            struct_size = int(spec.get("struct_size", 32))
+            struct_size = _constraint_int(spec.get("struct_size", 32), "struct_size", 32)
+            if struct_size < 0:
+                raise ValueError(f"struct_size must be non-negative, got {struct_size}")
             alloc_base = 0xA000_0000 + idx * 0x1000
             state.solver.add(arg == alloc_base)
             # Fill the pointed-to region with symbolic bytes
@@ -274,7 +289,9 @@ def _apply_arg_constraints(
                         p = claripy.BVV(nested_base, 32)
                         state.memory.store(addr, p, endness="Iend_LE")
                         # Fill nested region with symbolic bytes
-                        nested_size = int(field_spec.get("size", 32))
+                        nested_size = _constraint_int(field_spec.get("size", 32), "size", 32)
+                        if nested_size < 0:
+                            raise ValueError(f"size must be non-negative, got {nested_size}")
                         for noff in range(0, nested_size, 4):
                             sym_nested = _sym(f"arg{idx}_nested_{off:#x}_{noff:#x}", 32)
                             state.memory.store(nested_base + noff, sym_nested, endness="Iend_LE")
@@ -292,8 +309,8 @@ def _apply_arg_constraints(
                         state.memory.store(addr, nz, endness="Iend_LE")
                     elif ftype == "range":
                         r = _sym(f"arg{idx}_range_{off:#x}", 32)
-                        lo = int(field_spec.get("min", 0))
-                        hi = int(field_spec.get("max", 0xFFFF_FFFF))
+                        lo = _constraint_int(field_spec.get("min", 0), "min", 0)
+                        hi = _constraint_int(field_spec.get("max", 0xFFFF_FFFF), "max", 0xFFFF_FFFF)
                         state.solver.add(claripy.UGE(r, lo))
                         state.solver.add(claripy.ULE(r, hi))
                         state.memory.store(addr, r, endness="Iend_LE")
@@ -304,8 +321,8 @@ def _apply_arg_constraints(
 
         elif constraint_type == "range":
             max_value = (1 << len(arg)) - 1
-            lo = max(0, int(spec.get("min", 0)))
-            hi = min(max_value, int(spec.get("max", max_value)))
+            lo = max(0, _constraint_int(spec.get("min", 0), "min", 0))
+            hi = min(max_value, _constraint_int(spec.get("max", max_value), "max", max_value))
             if lo > hi:
                 state.solver.add(claripy.BoolV(False))
             else:

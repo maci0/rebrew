@@ -24,6 +24,7 @@ lazy from rebrew.formats.binary_loader import (
 )
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.metadata.functions import load_metadata
+lazy from rebrew.utils import try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 app = typer.Typer(
@@ -62,13 +63,26 @@ def source_unit_evidence(info: BinaryInfo, functions: list[dict[str, Any]]) -> d
         va: {"path": s.text, "string_va": va, "section": s.section, "references": []}
         for va, s in strings.items()
     }
-    ordered = sorted(functions, key=lambda f: int(f["va"]))
+
+    # collect_source_units merges the metadata row over the inventory row,
+    # so `size`/`va` here can be a hand-edited TOML value: 12.9/True/inf
+    # must read as unknown (refused below), not truncate to 12/1 or crash
+    # the whole report with OverflowError/ValueError on "12.9".
+    def _va_of(fn: dict[str, Any]) -> int:
+        parsed = try_parse_int(fn.get("va"))
+        return parsed if parsed is not None else -1
+
+    ordered = sorted(functions, key=_va_of)
     refused: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
     for index, function in enumerate(ordered):
-        va, size = int(function["va"]), int(function.get("size") or 0)
+        va = _va_of(function)
+        size = try_parse_int(function.get("size") or 0) or 0
+        if va < 0:
+            refused.append({"function_va": va, "reason": "no bounded extent"})
+            continue
         if index + 1 < len(ordered):
-            next_va = int(ordered[index + 1]["va"])
+            next_va = _va_of(ordered[index + 1])
             size = min(size, next_va - va) if size > 0 else next_va - va
         if size <= 0:
             refused.append({"function_va": va, "reason": "no bounded extent"})

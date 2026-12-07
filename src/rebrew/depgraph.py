@@ -39,7 +39,7 @@ lazy from rebrew.metadata.bindings import read_source_bindings
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.status_style import DISPLAY_STATUSES, STATUS_HEX
-lazy from rebrew.utils import atomic_write_text, fold_ident
+lazy from rebrew.utils import atomic_write_text, fold_ident, try_parse_int
 lazy from rebrew.workspace.names import is_placeholder_name
 
 log = logging.getLogger(__name__)
@@ -899,7 +899,12 @@ def main(
                         # Size the range from the annotated function size —
                         # a 1-byte span would never contain the call sites
                         # inside the body, so every edge resolved to None.
-                        size = max(int(n.get("size") or 0), 1)
+                        # try_parse_int: entry.size is metadata-backed, so a
+                        # hand-edited float/bool size must read as unknown
+                        # (1-byte span), not truncated (12.9 -> 12) or crash
+                        # with OverflowError on inf, which the except below
+                        # does not catch.
+                        size = max(try_parse_int(n.get("size") or 0) or 0, 1)
                         ranges.append((va, va + size, name))
             edges.extend(binary_call_edges(info, ranges))
         except (ImportError, OSError, ValueError) as exc:

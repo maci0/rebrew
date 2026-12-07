@@ -31,6 +31,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     read_toml_text,
+    try_parse_int,
 )
 
 log = logging.getLogger(__name__)
@@ -1860,8 +1861,17 @@ def type_sync_records(cfg: ProjectConfig) -> dict[str, dict[str, Any]]:
         members = {}
         next_offset = 0
         for field in fields:
-            size = int(field.get("size") or type_size(str(field["type"])) or 0)
-            offset = int(field.get("offset", next_offset))
+            # try_parse_int: field size/offset come from the shared layout
+            # parser (ints today); a non-integral value must not truncate
+            # into a wrong member offset/size or OverflowError on inf.
+            size = (
+                try_parse_int(field.get("size") or 0)
+                or try_parse_int(type_size(str(field["type"])) or 0)
+                or 0
+            )
+            offset = try_parse_int(field.get("offset", next_offset))
+            if offset is None:
+                offset = next_offset
             members[field["name"]] = {"type": field["type"], "offset": offset, "size": size}
             next_offset = offset + size
         records[f"struct.{name}"] = {
