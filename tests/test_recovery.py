@@ -625,7 +625,13 @@ class TestTransferSnapshot:
         assert opened
         assert set(opened) <= closed
 
-    def test_sqlite_destination_snapshotted_before_overwrite(self, tmp_path: Path) -> None:
+    def test_sqlite_destination_snapshotted_before_overwrite(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import tempfile
+
+        # The copy is staged inside the project, never in the system temp dir (D-engines10-1003).
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "no-system-temp"))
         cfg = _project(tmp_path, "toml")
         from rebrew.metadata.functions import update_field
 
@@ -640,7 +646,14 @@ class TestTransferSnapshot:
         migrate_metadata(load_config(tmp_path), "toml")
         migrate_metadata(load_config(tmp_path), "sqlite")
         snapshot = tmp_path / ".rebrew" / (DATABASE_FILENAME + ".before-transfer")
-        assert snapshot.is_file()
+        # The database copy holds every store; no per-store TOML copy takes its name.
+        assert sorted(
+            str(p.relative_to(tmp_path))
+            for p in tmp_path.rglob(DATABASE_FILENAME + ".before-transfer*")
+        ) == [str(snapshot.relative_to(tmp_path))]
+        assert (
+            sorted(p.name for p in (tmp_path / ".rebrew").iterdir() if "snapshot" in p.name) == []
+        )
         # The snapshot holds the pre-transfer destination, not the new content.
         import sqlite3
 

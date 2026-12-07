@@ -260,13 +260,13 @@ def _snapshot_destination(
         if not location.is_file():
             return
         sqlite_snapshot = root / ".rebrew" / (DATABASE_FILENAME + DESTINATION_SNAPSHOT_SUFFIX)
-        # The copy goes outside the project first.  The snapshot dir is
-        # inside it, so a copy taken there would record the snapshot it is
-        # about to replace, and a crash mid-copy would leave that snapshot
-        # half-written.  Only a verified copy is installed, and only when
-        # the stored rows differ: a re-run of the same transfer is a no-op,
-        # and a different existing snapshot is rotated aside first so the
-        # copy of what the first transfer displaced survives.
+        # The copy is staged in a scratch directory beside the snapshot, so a
+        # crash mid-copy never leaves the snapshot half-written.  Only a
+        # verified copy is installed, and only when the stored rows differ: a
+        # re-run of the same transfer is a no-op, and a different existing
+        # snapshot is rotated aside first so the copy of what the first
+        # transfer displaced survives.  The database copy holds every store,
+        # so no per-store copy follows.
         import sqlite3
 
         def _rows(db: Path) -> list[tuple[str, str]] | None:
@@ -280,7 +280,10 @@ def _snapshot_destination(
             except sqlite3.Error:
                 return None
 
-        with tempfile.TemporaryDirectory(prefix="rebrew-snapshot-") as staging:
+        sqlite_snapshot.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="rebrew-snapshot-", dir=sqlite_snapshot.parent
+        ) as staging:
             dest = backup_metadata_database(root, Path(staging))
             payload = dest.read_bytes()
             recorded = _rows(sqlite_snapshot) if sqlite_snapshot.is_file() else None
@@ -294,6 +297,7 @@ def _snapshot_destination(
                 raise ValueError(
                     f"metadata destination snapshot verification failed for {sqlite_snapshot}"
                 )
+        return
     for store in destinations:
         data = store.snapshot()
         if data is None:
