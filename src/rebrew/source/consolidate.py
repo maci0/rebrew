@@ -50,3 +50,7 @@ def main(
 def main_entry() -> None:
     """Run the Typer CLI application."""
     run_standalone(main)
+
+
+if __name__ == "__main__":
+    main_entry()

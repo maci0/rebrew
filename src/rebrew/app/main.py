@@ -34,6 +34,7 @@ from rebrew.cli import (
     VERBOSE_HELP,
     VERSION_HELP,
     VersionedGroup,
+    capture_invocation_args,
     configure_logging,
     console,
     disable_color,
@@ -67,6 +68,7 @@ class _RootGroup(VersionedGroup):
 
     @override
     def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
+        capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
             if not args or (_root_command_index(args) is None and _only_root_options(args)):
                 # Bare root (``rebrew`` or only global options) shows help on

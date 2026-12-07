@@ -507,17 +507,30 @@ def json_mode_active(ctx: TyperContext | None = None) -> bool:
     if ctx is None:
         ctx = typer_click_globals.get_current_context(silent=True)
     scan_ctx = ctx
+    with _invocation_lock:
+        captured_root_choice = _invocation_root_choice
+        # Stale captures from a finished in-process invocation must not
+        # answer for a direct call with no context at all.
+        use_captured = _invocation_root_seen and scan_ctx is not None
     while ctx is not None:
         params = ctx.params or {}
         if "json_output" in params:
             found_json_param = True
             flagged = flagged or bool(params["json_output"])
         if "output_format" in params and params["output_format"] is not None:
-            choice = str(params["output_format"])
-            found_format = True
+            if not use_captured:
+                choice = str(params["output_format"])
+                found_format = True
             break
         ctx = ctx.parent
-    if not found_format:
+    if use_captured:
+        # The root parse args are authoritative over ``ctx.params``: Click
+        # fills ``output_format`` from tokens after ``--`` too, where they
+        # are operands, not the format flag.
+        if captured_root_choice is not None:
+            choice = captured_root_choice
+            found_format = True
+    elif not found_format:
         argv_choice = _argv_format_choice(ctx=scan_ctx)
         if argv_choice is not None:
             choice = argv_choice
@@ -527,6 +540,13 @@ def json_mode_active(ctx: TyperContext | None = None) -> bool:
         return False
     if found_json_param:
         return flagged
+    with _invocation_lock:
+        captured_args_json = _invocation_args_json
+    if use_captured:
+        # A captured root parse already scanned the real args: a bare
+        # ``--json`` there is the request, and ``sys.argv`` (a test runner's,
+        # or the ops server's) must not invent or veto one.
+        return flagged or captured_args_json
     return flagged or _json_requested(ctx=scan_ctx)
 
 
@@ -561,7 +581,23 @@ _invocation_json_mode: bool | None = None
 #: Value-taking option spellings captured before Click closes a failed parse.
 _invocation_value_options: frozenset[str] = frozenset()
 
-#: Guards the three invocation globals above. A command running worker
+#: Format choice scanned from the actual parse args at the root command.
+#: ``None`` is also "no root format chosen", so ``_invocation_root_seen``
+#: distinguishes a captured root parse from a direct in-process call.
+#: Click parses root options after ``--`` into ``ctx.params`` while treating
+#: them as the command name, so the context alone cannot be trusted there:
+#: ``rebrew -- -o json status`` is a text usage error, not JSON mode.
+_invocation_root_choice: str | None = None
+_invocation_root_seen = False
+_invocation_root_ctx: TyperContext | None = None
+
+#: ``--json`` scanned from the innermost command's parse args. A usage error
+#: fails before the invoke wrapper records ``json_output``, and ``sys.argv``
+#: does not hold the args when a test runner (or the ops server) invokes the
+#: command in-process, so the parse args are the only record of the request.
+_invocation_args_json = False
+
+#: Guards the invocation globals above. A command running worker
 #: threads can reach :func:`error_exit`/:func:`_write_error` from more than
 #: one thread (the ops server embeds commands in-process), and an
 #: unserialized ``sys.stderr.write`` tears the one-line JSON envelope.
@@ -570,6 +606,37 @@ _invocation_lock = threading.Lock()
 #: Message of the envelope :func:`run_cli` appends when a JSON-mode command
 #: exits :data:`EXIT_ERROR` after reporting its cause only on stdout.
 _UNREPORTED_FAILURE = "command failed; the JSON document on stdout names the cause"
+
+
+def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
+    """Record the format request from one command's actual parse args.
+
+    Called before Click parses, so a usage error raised by that parse can
+    still be reported in the format the caller asked for. The root parse
+    (no parent context) resets the record and captures the root ``-o``
+    choice from the full args; every level then records whether its own
+    remaining args carry ``--json``. Resilient parsing (completion and
+    help-only passes) never records: it does not run a command.
+    """
+    if ctx.resilient_parsing:
+        return
+    global _invocation_args_json, _invocation_root_choice, _invocation_root_ctx, _invocation_root_seen
+    is_root = ctx.parent is None
+    with _invocation_lock:
+        # Click re-parses a group with the same context after stripping a
+        # leading ``--``; the first root parse holds the caller's tokens.
+        if is_root and _invocation_root_seen and _invocation_root_ctx is ctx:
+            _invocation_value_options = frozenset(_value_option_names(ctx))
+            return
+    root_choice = _argv_format_choice(list(args), ctx=ctx) if is_root else None
+    args_json = _json_requested(list(args), ctx=ctx)
+    with _invocation_lock:
+        _invocation_value_options = frozenset(_value_option_names(ctx))
+        if is_root:
+            _invocation_root_seen = True
+            _invocation_root_choice = root_choice
+            _invocation_root_ctx = ctx
+        _invocation_args_json = args_json
 
 
 def _write_error(kind: str, message: str, hint: str) -> None:
@@ -1184,6 +1251,7 @@ def add_global_options(cmd: TyperBaseCommand) -> TyperBaseCommand:
         global _invocation_value_options
         with _invocation_lock:
             _invocation_value_options = frozenset(_value_option_names(ctx))
+        capture_invocation_args(ctx, args)
         if not ctx.resilient_parsing:
             args = _help_args(cmd, args)
         return original_parse_for_output(ctx, args)
@@ -1461,7 +1529,7 @@ def run_cli(app: Callable[[], Any]) -> None:
     shared ``--version``/``--verbose``/``--quiet`` flags from
     :func:`add_global_options`.
     """
-    global _error_written, _invocation_json_mode, _invocation_value_options
+    global _error_written, _invocation_args_json, _invocation_json_mode, _invocation_root_choice, _invocation_root_ctx, _invocation_root_seen, _invocation_value_options
     honor_force_color_off()
     honor_no_color_env()
     if _argv_no_color(sys.argv[1:]):
@@ -1472,6 +1540,10 @@ def run_cli(app: Callable[[], Any]) -> None:
         _error_written = False
         _invocation_json_mode = None
         _invocation_value_options = frozenset()
+        _invocation_root_choice = None
+        _invocation_root_ctx = None
+        _invocation_root_seen = False
+        _invocation_args_json = False
 
     def entry() -> None:
         from rebrew.metadata.bindings import binding_conflicts, report_skipped_records
@@ -1972,6 +2044,7 @@ __all__ = [
     "add_global_options",
     "all_items_option",
     "all_targets_run",
+    "capture_invocation_args",
     "configure_logging",
     "configured_target_names",
     "confirm_abort",
