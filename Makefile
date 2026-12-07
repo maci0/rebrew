@@ -221,8 +221,8 @@ help:
 		'  make gen-dispatch-schema-check # verify the checked-in dispatch schema matches the code (tests/test_ops.py also gates it)' \
 		'  make gen-skills         # regenerate .agents/skills/ from src/rebrew/agent-skills/' \
 		'  make gen-skills-check   # verify .agents/skills/ matches src/rebrew/agent-skills/' \
-		'  make gen-flags          # re-sync MSVC flag axes from decomp.me at committed ref (maintainer; needs network)' \
-		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> to move)' \
+		'  make gen-flags          # re-sync MSVC flag axes from decomp.me (maintainer; needs network, FLAGS_REF=<ref> required: no Commit: stamp is checked in)' \
+		'  make gen-flags-check    # report upstream flag-axis drift (maintainer; needs network, FLAGS_REF=<ref> required)' \
 		'  make cycles-check       # tools/detect_cycles.py (also in pre-commit / make check)' \
 		'  make layering-check     # tools/check_layering.py (also in pre-commit / make check)' \
 		'  make idempotency-check  # tools/check_idempotency.py' \
@@ -783,7 +783,14 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv 
 	  echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
 	  echo "For the full suite use 'make test'."; \
 	  exit 1; \
-	fi
+	fi; \
+	case "$(T)" in \
+	  -*) \
+	    echo "ERROR: make test-one T must be a path or nodeid, not a pytest option."; \
+	    echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	    echo "Pass pytest options with FLAGS=..., e.g. FLAGS=\"-k roundtrip\"."; \
+	    exit 1 ;; \
+	esac
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \

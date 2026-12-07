@@ -677,7 +677,9 @@ def fetch_kuna(binary: Path, va: int, root: Path, **_kwargs: Any) -> str | None:
 
     if is_ne(binary):
         return _fetch_kuna_ne(kuna, binary, va, root, env)
-    return _run_kuna([kuna, "decompile", argv_operand(binary), f"0x{va:x}", "--addr"], va, root, env)
+    return _run_kuna(
+        [kuna, "decompile", argv_operand(binary), f"0x{va:x}", "--addr"], va, root, env
+    )
 
 
 def _fetch_kuna_ne(

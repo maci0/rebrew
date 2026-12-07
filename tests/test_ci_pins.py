@@ -3132,6 +3132,24 @@ unshare() {
         assert "For the full suite use 'make test'." in recipe
         assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $(T)")
 
+    def test_test_one_refuses_option_shaped_target(self) -> None:
+        """``make test-one T=-k`` must refuse instead of feeding pytest an option.
+
+        A contributor who puts the filter in ``T`` (``T=-k roundtrip``) used
+        to get pytest's bare ``argument -k: expected one argument`` usage
+        error with no pointer at ``FLAGS=``; a valid bare option such as
+        ``T=--collect-only`` would instead run a collection-only pass over
+        the whole tree. The recipe names the ``FLAGS=`` spelling before
+        pytest starts, like the empty-target guard above.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert 'case "$(T)" in' in recipe
+        assert "-*)" in recipe
+        assert "must be a path or nodeid, not a pytest option" in recipe
+        assert "FLAGS=" in recipe
+        assert recipe.index('case "$(T)" in') < recipe.index("pytest $(T)")
+
     def test_clang_format_is_installed_before_make_check(self) -> None:
         """`make check` skips the C format gate without clang-format.
 
