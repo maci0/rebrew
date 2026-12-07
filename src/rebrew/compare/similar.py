@@ -114,6 +114,20 @@ def _ratio(a: int, b: int) -> float:
     (``NaN >= m`` is always False) and its JSON output (``NaN`` is not
     valid JSON).
     """
+    # Fast path for plain-int counts (every real signature): ``type(v) is
+    # int`` excludes ``bool`` by design; other inputs fall through below so
+    # float/NaN/huge-int semantics are unchanged.
+    if type(a) is int and type(b) is int:
+        a = max(a, 0)
+        b = max(b, 0)
+        if a == b:
+            return 1.0
+        if a == 0 or b == 0:
+            return 0.0
+        try:
+            return a / b if a < b else b / a
+        except OverflowError:
+            return 0.0
 
     def _clean(v: float) -> float | int:
         if isinstance(v, bool):

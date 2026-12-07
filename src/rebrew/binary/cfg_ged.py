@@ -84,7 +84,8 @@ _COND_JUMPS = frozenset(
 )
 # Direct jumps only: op_str is a bare ``0x<addr>``.  An indirect jump's
 # ``dword ptr [0x<addr>]`` or ``eax`` operand must not become a direct edge.
-_JMP_TARGET_RE = re.compile(r"^0x([0-9a-fA-F]+)$")
+# ``_jump_target_off`` checks that shape directly (prefix + ASCII-alnum
+# tail, converted as hex) rather than matching this regex per jump.
 
 #: Edge kinds, read from the source block's last instruction.  A conditional
 #: jump gives a ``taken`` edge to its target and a ``not_taken`` edge to the
@@ -724,11 +725,22 @@ def _seal(cur: list[Any], base_va: int, start_idx: int) -> dict[str, Any]:
 
 
 def _jump_target_off(insn: Any, base_va: int) -> int | None:
-    """Byte offset (into the code buffer) of a direct jump's target, else ``None``."""
-    m = _JMP_TARGET_RE.search(insn.op_str)
-    if not m:
-        return None
-    return int(m.group(1), 16) - base_va
+    """Byte offset (into the code buffer) of a direct jump's target, else ``None``.
+
+    Direct jumps are the bare ``0x<addr>`` operand; anything else (indirect
+    ``dword ptr [0x<addr>]``, registers, ``0X…``) is not a direct edge.  The
+    prefix/conversion check matches the anchored ``^0x<hex>$`` shape
+    exactly without a match object per jump.
+    """
+    op = insn.op_str
+    if len(op) > 2 and op[0] == "0" and op[1] == "x":
+        tail = op[2:]
+        if tail.isascii() and tail.isalnum():
+            try:
+                return int(tail, 16) - base_va
+            except ValueError:
+                return None
+    return None
 
 
 def _add_edge(
