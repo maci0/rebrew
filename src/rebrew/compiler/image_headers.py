@@ -65,7 +65,7 @@ class ImageHeaders:
         if not spec.image or not spec.tool_root or not image_msvc_env(spec):
             raise ValueError(f"unsupported image header profile: {profile}")
         image_id = self._image_id(spec.image, backend)
-        include = str(Path(spec.tool_root).parent / "Include")
+        include = (PurePosixPath(spec.tool_root).parent / "Include").as_posix()
         name = "rebrew-headers-" + uuid.uuid4().hex[:12]
         try:
             result = run_process_group(

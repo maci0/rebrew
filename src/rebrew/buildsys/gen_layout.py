@@ -51,7 +51,7 @@ import logging
 import re
 lazy import subprocess
 lazy import uuid
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePosixPath
 lazy from typing import Any
 
 import typer
@@ -222,7 +222,7 @@ def _import_lib_symbols_from_image(dll_stem: str) -> set[str]:
     spec = TOOLCHAINS.get("msvc-6.0")
     if spec is None or spec.image is None or spec.tool_root is None:
         return set()
-    lib_dir = str(Path(spec.tool_root).parent / "Lib")
+    lib_dir = (PurePosixPath(spec.tool_root).parent / "Lib").as_posix()
     # Use a unique container name so concurrent runs and timed-out
     # containers cannot claim each other's names.
     # The stem comes from the target's import table, so it stays out of the

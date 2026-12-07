@@ -26,7 +26,7 @@ when the backend is ``unshare``.
 from __future__ import annotations
 
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 lazy import os
 lazy import re
 lazy import stat
@@ -394,8 +394,16 @@ def _ensure_wineprefix(prefix: Path, spec: ToolchainSpec, *, runtime: str | None
         # Stamp the initialized prefix while the lock is still held, so the
         # two guards above actually mean "exactly once".  Without it every
         # rebrew build driver invocation serialized on this lock behind another
-        # wineboot against the same live prefix.
-        (prefix / ".update-timestamp").write_text("", encoding="utf-8")
+        # wineboot against the same live prefix.  Wine may already have
+        # created the stamp read-only (a 0444 managed file Windows refuses
+        # to truncate), so a refused write leaves the existing stamp;
+        # only a missing stamp is an error.
+        stamp = prefix / ".update-timestamp"
+        try:
+            stamp.write_text("", encoding="utf-8", newline="")
+        except PermissionError:
+            if not stamp.exists():
+                raise
 
 
 #: CL/LINK response files are argument lists, not source.  8 MiB is far past
@@ -508,7 +516,7 @@ def _docker_run(
     if wine:
         prefix = _wineprefix(spec)
         _ensure_wineprefix(prefix, spec, **runtime_options)
-        env.update(WINEPREFIX=str(prefix), XDG_CACHE_HOME=f"{prefix}/xdg-cache")
+        env.update(WINEPREFIX=str(prefix), XDG_CACHE_HOME=str(prefix / "xdg-cache"))
 
     name = f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}"
     cmd = [
@@ -563,7 +571,7 @@ def _tool_command(
     assert spec.tool_root is not None
     if fixed_clock and image_pe_runner(spec) == "wibo":
         raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
-    tool = str(Path(spec.tool_root) / _TOOL_EXES[mode])
+    tool = (PurePosixPath(spec.tool_root) / _TOOL_EXES[mode]).as_posix()
     if wine:
         return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
     return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]

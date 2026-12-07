@@ -47,7 +47,7 @@ from __future__ import annotations
 
 from itertools import compress, count
 from operator import ne
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 lazy import json
 lazy import logging
 lazy import re
@@ -575,7 +575,7 @@ def stock_lib_dir(profile: str, name: str) -> tuple[str, str]:
             f"profile {profile!r} declares no container tool_root, so its Lib dir cannot be derived",
             kind="validation",
         )
-    return spec.image, str(Path(spec.tool_root).parent / "Lib")
+    return spec.image, (PurePosixPath(spec.tool_root).parent / "Lib").as_posix()
 
 
 def _stock_dest_current(dest: Path, *, profile: str, name: str) -> bool | None:

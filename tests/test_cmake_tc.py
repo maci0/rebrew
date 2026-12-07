@@ -257,7 +257,7 @@ def test_docker_run_builds_command(
     env_args = [run_cmd[i + 1] for i in range(len(run_cmd) - 1) if run_cmd[i] == "-e"]
     env_pairs = dict(arg.split("=", 1) for arg in env_args)
     assert env_pairs["WINEPREFIX"] == str(prefix)
-    assert env_pairs["XDG_CACHE_HOME"] == f"{prefix}/xdg-cache"
+    assert env_pairs["XDG_CACHE_HOME"] == str(prefix / "xdg-cache")
     assert env_pairs["INCLUDE"] == r"Z:\opt\msvc6.0\VC98\Include"
     assert env_pairs["LIB"] == r"Z:\opt\msvc6.0\VC98\Lib"
     # Both critical sections take their sidecar lock under the prefix.

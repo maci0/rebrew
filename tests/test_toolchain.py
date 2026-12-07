@@ -422,6 +422,26 @@ class TestImageMsvcEnv:
             "LIB": "Z:\\opt\\msvc6.0\\VC98\\Lib",
         }
 
+    def test_tool_root_parsed_as_posix_on_a_windows_host(self) -> None:
+        """``tool_root`` is a container path: host ``Path`` would backslash it."""
+        from pathlib import PureWindowsPath
+
+        spec = ToolchainSpec(
+            name="t",
+            image="rebrew/msvc:6.0-win32",
+            binary="cl",
+            runtime="wine",
+            tool_root="/opt/msvc6.0/VC98/Bin",
+        )
+        # What the old host-Path derivation produced on Windows.
+        assert str(PureWindowsPath(spec.tool_root).parent / "Include") != (
+            "/opt/msvc6.0/VC98/Include"
+        )
+        assert image_msvc_env(spec) == {
+            "INCLUDE": "Z:\\opt\\msvc6.0\\VC98\\Include",
+            "LIB": "Z:\\opt\\msvc6.0\\VC98\\Lib",
+        }
+
     def test_non_msvc_runtimes_get_no_env(self) -> None:
         assert (
             image_msvc_env(

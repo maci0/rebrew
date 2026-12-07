@@ -39,7 +39,7 @@ lazy import tomllib
 lazy import unicodedata
 lazy import uuid
 lazy from collections.abc import Callable, Iterable, Mapping
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePosixPath
 lazy from types import MappingProxyType
 
 from rebrew.errors import RebrewError
@@ -1407,10 +1407,13 @@ def image_msvc_env(spec: ToolchainSpec) -> dict[str, str]:
     """
     if not (spec.image and spec.runtime == "wine" and spec.family == "msvc" and spec.tool_root):
         return {}
-    root = Path(spec.tool_root).parent
+    # ``tool_root`` is the container's POSIX install tree, not a host path:
+    # ``Path`` on a Windows host would glue it onto the host drive/root and
+    # backslash the separators, so parse it as POSIX (as ``linked`` does).
+    root = PurePosixPath(spec.tool_root).parent
     return {
-        "INCLUDE": "Z:" + str(root / "Include").replace("/", "\\"),
-        "LIB": "Z:" + str(root / "Lib").replace("/", "\\"),
+        "INCLUDE": "Z:" + (root / "Include").as_posix().replace("/", "\\"),
+        "LIB": "Z:" + (root / "Lib").as_posix().replace("/", "\\"),
     }
 
 
