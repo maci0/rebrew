@@ -290,19 +290,25 @@ class TestCiPins:
         assert "windows-2025" in text
 
     @pytest.mark.parametrize(
-        ("job", "floor"),
+        ("workflow", "job", "floor"),
         [
             # Floors, not the declared values: the gate is "a job needs at
             # least this long", so raising a timeout is allowed and shrinking
             # it below the work it does is not. A kill mid-job is reported as
             # a failure of whichever gate was running, which reads as a code
             # defect when the cause is a cold cache or a slow index.
-            ("lint", 20),  # `uv sync --all-extras` installs angr, then `uv audit` queries PyPI
-            ("package", 30),  # five build/resolve cycles plus a clean-venv smoke install
-            ("cli-contract", 15),  # cold-cache sync, three help imports, full clispec file
+            ("ci.yml", "lint", 20),  # uv sync --all-extras installs angr, then uv audit queries PyPI
+            ("ci.yml", "test", 30),  # full suite + coverage gate, vnu cache cold path
+            ("ci.yml", "platforms", 20),  # three OS legs, each a cold sync + platform tests
+            ("ci.yml", "pre-commit", 15),  # cold pre-commit env install plus make check
+            ("ci.yml", "package", 30),  # five build/resolve cycles plus a clean-venv smoke install
+            ("ci.yml", "cli-contract", 15),  # cold-cache sync, three help imports, full clispec file
+            ("toolchain-sync.yml", "check-updates", 20),  # locked sync + per-toolchain drift queries
         ],
     )
-    def test_heavy_jobs_get_a_timeout_above_their_work(self, job: str, floor: int) -> None:
+    def test_heavy_jobs_get_a_timeout_above_their_work(
+        self, workflow: str, job: str, floor: int
+    ) -> None:
         """``timeout-minutes`` must cover the steps the job actually runs.
 
         Every job declares one, but a floor alone does not make it fit: the
@@ -311,13 +317,16 @@ class TestCiPins:
         for the smoke install. At the original 10 minutes a cold Actions cache
         killed the run mid-``uv sync`` and the commit lost its verified wheel
         (that job's artifact is why ``cancel-in-progress`` stays off for
-        pushes) instead of failing a gate.
+        pushes) instead of failing a gate. Every job in both workflows is
+        floored: an unfloored job (test, platforms, pre-commit,
+        check-updates) could shrink below its cold-cache work unnoticed.
         """
         import yaml
 
-        jobs = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]
+        path = ROOT / ".github" / "workflows" / workflow
+        jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
         minutes = jobs[job]["timeout-minutes"]
-        assert minutes >= floor, f"ci.yml:{job} timeout-minutes={minutes} is below {floor}"
+        assert minutes >= floor, f"{workflow}:{job} timeout-minutes={minutes} is below {floor}"
 
     def test_both_workflows_can_be_re_run_by_hand(self) -> None:
         """A mirror or runner that stays down past three retries needs a re-run path.

@@ -416,12 +416,18 @@ def _image(root: Path, image_id: str) -> tuple[Path, dict[str, Any]]:
     staging = Path(tempfile.mkdtemp(prefix="prepare-", dir=directory.parent))
     name = "rebrew-unshare-export-" + os.urandom(6).hex()
     try:
+        # Same hardening as every `run` site: the container is never started
+        # (export reads its rootfs directly), but a created container that
+        # someone later starts must not silently lose the cap drop, network
+        # ban, and resource bounds. Lazy import: toolchain imports this
+        # module lazily, so a module-level import here would cycle.
+        from rebrew.compiler.toolchain import docker_hardening_args
+
         created = _command(
             [
                 runtime,
                 "create",
-                "--pull=never",
-                "--network=none",
+                *docker_hardening_args(),
                 "--name",
                 name,
                 "--entrypoint",

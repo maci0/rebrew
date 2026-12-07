@@ -1047,6 +1047,20 @@ class TestUnshareImagePreparation:
             assert len(commands) == before
         assert commands[-1][1:3] == ["rm", "--force"]
         assert not list((tmp_path / "images-v2").glob("prepare-*"))
+        # The export container is created, never started, but it must carry
+        # the same hardening as every `run` site: a created container stays
+        # startable, and a hand-listed subset drifts from docker_hardening_args.
+        create = next(c for c in commands if c[1] == "create")
+        for flag in (
+            "--network=none",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--pids-limit=256",
+            "--memory=2g",
+            "--cpus=2",
+            "--pull=never",
+        ):
+            assert flag in create, flag
 
 
 class TestUnshareCMakePaths:
