@@ -1134,9 +1134,10 @@ def _validate_extra(source: Path) -> None:
         or source.name == "best.c"
         or source.name.endswith(".best.c")
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
+        or source.name.startswith(DATABASE_FILENAME + ".before-prune")
     ):
         # A kept source pre-image and a GA champion source are opaque bytes
-        # (any encoding the source used).  A transfer snapshot is a SQLite
+        # (any encoding the source used).  A transfer/prune snapshot is a SQLite
         # database; check its schema and integrity like a database backup
         # so a corrupt snapshot cannot be installed as the preserved
         # destination copy.  Nothing else to parse for the opaque forms; an
@@ -1378,6 +1379,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - SQLite transfer snapshots (``.rebrew/rebrew-metadata.sqlite3
       .before-transfer`` and its rotated siblings) preserve the inactive
       database a transfer displaced; the only copy of those bytes.
+    - SQLite prune snapshots (``.rebrew/rebrew-metadata.sqlite3
+      .before-prune`` and its rotated siblings) preserve rows an
+      ``orphans prune``/``drop`` deleted; the only copy of those bytes.
     - Retained coverage snapshots can supply original status transitions to
       ``rebrew coverage import-history``.
     - Kept source backups preserve pre-edit bytes missing from the live tree.

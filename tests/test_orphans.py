@@ -410,6 +410,23 @@ class TestOrphansDrop:
         assert get_entry(tmp_path, 0x2000, "SERVER") == {}
         assert get_entry(tmp_path, 0x1000, "SERVER").get("status") == "STUB"
 
+    def test_drop_leaves_before_restore_sidecar(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A mistaken drop must be recoverable: drop snapshots the store
+        # before deleting, mirroring prune (TOML backend here).
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path)
+        res = CliRunner().invoke(app, ["drop", "0x2000"])
+        assert res.exit_code == 0, res.output
+        assert get_entry(tmp_path, 0x2000, "SERVER") == {}
+        sidecar = tmp_path / "rebrew-functions.toml.before-restore"
+        assert sidecar.is_file()
+        assert "0x2000" in sidecar.read_text(encoding="utf-8")
+
     def test_drop_missing_va_errors(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.orphans import app
 

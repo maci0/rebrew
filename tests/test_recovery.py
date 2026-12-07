@@ -461,8 +461,14 @@ class TestSqliteBackup:
         monkeypatch.setattr(sqlite_store.os, "replace", _replace)
         monkeypatch.setattr(sqlite_store.os, "fsync", _sync)
         monkeypatch.setattr(utils, "atomic_write_bytes", _write)
-        with pytest.raises(OSError, match="database"):
+        # Directory fsync after publish is best-effort (Windows cannot open
+        # a directory): a sync failure must not fail or roll back a restore
+        # whose replace already landed. File fsyncs still fail the restore.
+        if failure == "sync":
             restore_metadata_database(backup, target)
+        else:
+            with pytest.raises(OSError, match="database"):
+                restore_metadata_database(backup, target)
         assert config.with_name(config.name + ".before-restore").stat().st_mode & 0o777 == 0o600
         if failure != "sync":
             assert config.read_bytes() == original_config
@@ -1645,6 +1651,26 @@ class TestRestoreDrill:
         (tmp_path / ".rebrew" / "ga_runs.jsonl").write_text('{"a":1}\n', encoding="utf-8")
         with pytest.raises(FileNotFoundError, match="no metadata stores"):
             backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+
+    def test_before_prune_snapshot_rides_along(self, tmp_path: Path) -> None:
+        # ``orphans prune`` snapshots SQLite rows to ``.before-prune`` beside
+        # the live DB; that file is collected by ``extra_durable_sources``
+        # but was refused by ``_validate_extra`` (only ``.before-transfer``
+        # was recognised), so any backup after a prune failed outright.
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        from rebrew.metadata.sqlite import snapshot_metadata_database
+
+        snap = tmp_path / ".rebrew" / (DATABASE_FILENAME + ".before-prune")
+        snap.parent.mkdir(exist_ok=True)
+        snapshot_metadata_database(tmp_path, snap)
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert f".rebrew/{DATABASE_FILENAME}.before-prune" in verify_backup_manifest(backup.parent)
+        restored = tmp_path / "restored"
+        restore_metadata_database(backup, restored)
+        assert (restored / ".rebrew" / (DATABASE_FILENAME + ".before-prune")).is_file()
 
     def test_backup_carries_binsync_state_dir(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")

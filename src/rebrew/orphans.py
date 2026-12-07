@@ -495,6 +495,9 @@ def drop(
         else:
             console.print(f"  [dim]Would drop[/dim] {module} 0x{va_int:x} block ({stores})")
         return
+    # Snapshot before deleting, mirroring prune: a mistaken drop must be
+    # recoverable (SQLite rows exist nowhere else without the snapshot).
+    snapshot_prune_targets(cfg, ["rebrew-functions.toml", "rebrew-data.toml"])
     dropped = 0
     if fn_hit:
         dropped += delete_entries_batch(cfg.metadata_dir, [(module, va_int)])
@@ -538,6 +541,8 @@ def _drop_support(cfg: Any, file: str, *, dry_run: bool, json_output: bool) -> N
                 f"[dim]Already dropped:[/dim] support file {stored} ({module}, nothing to drop)"
             )
         return
+    if not dry_run:
+        snapshot_prune_targets(cfg, ["rebrew-functions.toml"])
     dropped = (
         0
         if dry_run

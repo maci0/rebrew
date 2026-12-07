@@ -301,6 +301,9 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
   dedup state in `.rebrew/ghidra_sync_state.json`.
 - `.rebrew/metadata-journal.toml`, `.rebrew/metadata-replication.toml`, and
   any previous destination stored under `.rebrew/pgsql-before-transfer/`.
+- SQLite `.before-transfer` and `.before-prune` snapshots beside the live
+  database (and their numbered siblings): the only copies of the rows a
+  transfer displaced or an `orphans prune`/`drop` deleted.
 - The `verify_baseline.toml` used by `verify --compare`, at the root of
   `.rebrew/` or under `.rebrew/targets/<sha256-of-exact-target-name>/`.
 - Retained source pre-images in `.rebrew/source-backups/*.orig`. Backup and
