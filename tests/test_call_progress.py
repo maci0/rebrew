@@ -86,7 +86,7 @@ class TestReporter:
         finally:
             os.close(write)
 
-    @pytest.mark.parametrize("value", ["three", "-1", "999999"])
+    @pytest.mark.parametrize("value", ["three", "-1", "999999", "9" * 100])
     def test_a_variable_that_names_no_open_descriptor_fails_loud(
         self, value: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:

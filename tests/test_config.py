@@ -2958,6 +2958,7 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "maybe"})
         assert not env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "1"})
         assert env_knob_errors({"REBREW_PROGRESS_FD": "99999"})
+        assert env_knob_errors({"REBREW_PROGRESS_FD": "9" * 100})
         assert not env_knob_errors({"REBREW_PROGRESS_FD": "1"})
         assert env_knob_errors({"REBREW_CALL_DEADLINE": "not-a-time"})
         assert env_knob_errors({"REBREW_CALL_DEADLINE": "inf"})
@@ -3107,6 +3108,7 @@ class TestEnvKnobValidators:
         binary.write_bytes(b"")
         assert not env_knob_errors({"REBREW_EXECUTABLE": str(binary)})
         assert env_knob_errors({"RELUMEA_DISPATCH_PROGRESS_FD": "99999"})
+        assert env_knob_errors({"RELUMEA_DISPATCH_PROGRESS_FD": "9" * 100})
         assert not env_knob_errors({"RELUMEA_DISPATCH_PROGRESS_FD": "1"})
 
 

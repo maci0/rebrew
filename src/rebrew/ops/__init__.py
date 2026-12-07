@@ -1481,7 +1481,7 @@ def _descriptor_progress() -> Callable[[int, int], None] | None:
     try:
         fd = int(value)
         os.fstat(fd)
-    except ValueError, OSError:
+    except ValueError, OverflowError, OSError:
         error_exit(f"{DISPATCH_PROGRESS_FD_ENV} must name an open file descriptor, got {value!r}")
     writing = [True]
 

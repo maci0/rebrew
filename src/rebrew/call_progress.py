@@ -49,7 +49,7 @@ class ProgressReporter:
         try:
             fd = int(value)
             os.fstat(fd)
-        except ValueError, OSError:
+        except ValueError, OverflowError, OSError:
             raise ConfigError(
                 f"{PROGRESS_FD_ENV} must name an open file descriptor, got {value!r}"
             ) from None

@@ -568,7 +568,7 @@ def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None
     try:
         fd = int(value)
         os.fstat(fd)
-    except ValueError, OSError:
+    except ValueError, OverflowError, OSError:
         raise ConfigError(f"{name} must name an open file descriptor, got {value!r}") from None
 
 
