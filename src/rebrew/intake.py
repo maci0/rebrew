@@ -653,7 +653,8 @@ def _link_toolchain(project: Path, profile: str) -> str | None:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(src, target_is_directory=True)
         return str(link)
-    except OSError:
+    except OSError as exc:
+        logger.warning("could not link toolchain %s at %s: %s", src, link, exc)
         return None
 
 

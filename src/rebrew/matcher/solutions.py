@@ -584,7 +584,9 @@ def _tail_records(path: Path) -> list[dict[str, Any]]:
             aligned = max(0, start - _TAIL_ALIGN_BYTES)
             fh.seek(aligned)
             tail = fh.read().decode("utf-8", errors="replace")
-    except OSError:
+    except OSError as exc:
+        if path.exists():
+            log.warning("cannot read GA run log %s for tail scan: %s", path, exc)
         return []
     lines = tail.splitlines()
     if aligned:
@@ -646,7 +648,9 @@ def _win_present(path: Path, key: str) -> bool:
                     record = None
                 if isinstance(record, dict) and _run_key(record) == key:
                     return True
-    except OSError:
+    except OSError as exc:
+        if path.exists():
+            log.warning("cannot read GA run log %s while checking for a prior win: %s", path, exc)
         return False
     return False
 

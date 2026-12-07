@@ -1,6 +1,7 @@
 """Experimental transactional SQLite persistence for managed metadata documents."""
 
 import contextlib
+import logging
 import threading
 lazy import hashlib
 lazy import os
@@ -43,6 +44,8 @@ __all__ = [
     "uncarried_backup_references",
     "verify_backup_manifest",
 ]
+
+logger = logging.getLogger(__name__)
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
 _SCHEMA_VERSION = 5
@@ -2022,7 +2025,8 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                         ).fetchall()
                     finally:
                         conn.close()
-                except sqlite3.Error:
+                except sqlite3.Error as exc:
+                    logger.warning("cannot snapshot metadata database %s for restore: %s", db, exc)
                     return None
 
             # A writer killed mid-transaction leaves a hot journal that only a

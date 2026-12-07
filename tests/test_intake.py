@@ -902,6 +902,24 @@ class TestLinkToolchain:
         linked2 = _link_toolchain(project, "msvc-6.0")
         assert linked2 == linked1
 
+    def test_link_toolchain_symlink_failure_is_logged_not_silent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from rebrew.intake import _link_toolchain
+
+        tools_src = tmp_path / "repo_tools" / "msvc" / "6.0-win32"
+        tools_src.mkdir(parents=True)
+        monkeypatch.setattr("rebrew.intake.REPO_TOOLS", tmp_path / "repo_tools")
+
+        project = tmp_path / "project"
+        project.mkdir()
+        (project / "tools").mkdir()
+        (project / "tools" / "msvc").write_text("blocker")
+
+        with caplog.at_level("WARNING", logger="rebrew.intake"):
+            assert _link_toolchain(project, "msvc-6.0") is None
+        assert "could not link toolchain" in caplog.text
+
 
 def test_unknown_elf64_uses_explicit_provisional_compatible_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

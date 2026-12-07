@@ -1054,6 +1054,24 @@ class TestJsonParserLimits:
         assert not solutions_module._win_present(path, "missing-run")
         assert path.read_bytes() == raw
 
+    def test_unreadable_log_warns_but_stays_fail_open(
+        self, project_root: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        path = project_root / ".rebrew" / "ga_runs.jsonl"
+        path.mkdir(parents=True)
+        with caplog.at_level("WARNING", logger="rebrew.matcher.solutions"):
+            assert solutions_module._tail_records(path) == []
+            assert solutions_module._win_present(path, "missing-run") is False
+        assert "cannot read GA run log" in caplog.text
+
+    def test_missing_log_stays_silent(
+        self, project_root: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        path = project_root / ".rebrew" / "ga_runs.jsonl"
+        with caplog.at_level("WARNING", logger="rebrew.matcher.solutions"):
+            assert solutions_module._tail_records(path) == []
+        assert "cannot read GA run log" not in caplog.text
+
     def test_pruning_preserves_records_exceeding_parser_limits(
         self, project_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
