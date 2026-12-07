@@ -1057,7 +1057,10 @@ class TestBackupReadiness:
     def test_toml_stores_present_is_ready(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         result = check_backup_readiness(self._cfg(tmp_path))
-        assert result.status == OK, result.message
+        # Stores exist but no backup was ever recorded: readiness must
+        # not pass on coverage alone (the silent-stale-backup gap).
+        assert result.status == WARN, result.message
+        assert "No recorded backup" in result.message
 
     def test_no_stores_warns(self, tmp_path: Path) -> None:
         result = check_backup_readiness(self._cfg(tmp_path))
@@ -1099,8 +1102,11 @@ class TestBackupReadiness:
         # the cfg attribute alone does not put it in the bundle.
         cfg = self._cfg(tmp_path, binsync_state_dir="binsync_state")
         result = check_backup_readiness(cfg)
-        assert result.status == OK, result.message
+        # No backup receipt exists yet, so readiness warns on the
+        # missing evidence even though BinSync rides in the bundle.
+        assert result.status == WARN, result.message
         assert "BinSync" in result.message
+        assert "No recorded backup" in result.message
 
     def test_absolute_binary_warns_bundle_skips_it(self, tmp_path: Path) -> None:
         # An absolute-path target binary is skipped by the bundle
@@ -1129,8 +1135,45 @@ class TestBackupReadiness:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         (tmp_path / "game.exe").write_bytes(b"MZ")
         result = check_backup_readiness(self._cfg(tmp_path))
-        assert result.status == OK, result.message
         assert "rides in" in result.message
+
+    def test_recent_receipt_restores_pass(self, tmp_path: Path) -> None:
+        import json
+        import time
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps(
+                {"backend": "toml", "files": 2, "recorded_at_ns": time.time_ns()}
+            ),
+            encoding="utf-8",
+        )
+        result = check_backup_readiness(self._cfg(tmp_path))
+        assert result.status == OK, result.message
+        assert "Last backup recorded" in result.message
+
+    def test_stale_receipt_warns(self, tmp_path: Path) -> None:
+        import json
+        import time
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        receipt = tmp_path / ".rebrew" / "backup-receipt.json"
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(
+            json.dumps(
+                {
+                    "backend": "toml",
+                    "files": 2,
+                    "recorded_at_ns": time.time_ns() - 30 * 24 * 3600 * 1_000_000_000,
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = check_backup_readiness(self._cfg(tmp_path))
+        assert result.status == WARN, result.message
+        assert "day(s) old" in result.message
 
 
 class TestCheckBinsyncState:

@@ -23,6 +23,7 @@ from rebrew.metadata.sqlite import (
     MetadataStorageError,
     backup_metadata_database,
     backup_metadata_toml,
+    backup_receipt_age,
     read_metadata_database_documents,
     restore_metadata_database,
     restore_metadata_toml,
@@ -1852,6 +1853,21 @@ class TestRestoreDrill:
         payload.write_text("format=9\n", encoding="utf-8")
         with pytest.raises(MetadataStorageError, match="verification failed"):
             verify_backup_bundle(bundle)
+
+    def test_backup_leaves_receipt_never_in_bundle(self, tmp_path: Path) -> None:
+        # A published bundle records an in-tree receipt so doctor can
+        # tell "backed up" from "back-up-able"; the receipt itself is
+        # derived state and must not ride in (or restore from) a bundle.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        assert backup_receipt_age(tmp_path) is None
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        receipt = backup_receipt_age(tmp_path)
+        assert receipt is not None
+        assert receipt[1] == "toml"
+        assert receipt[0] < 60
+        assert "backup-receipt.json" not in " ".join(verify_backup_manifest(bundle))
+        assert not (bundle / ".rebrew" / "backup-receipt.json").exists()
 
     def test_verify_backup_bundle_sqlite(self, tmp_path: Path) -> None:
         _project(tmp_path, backend="sqlite")

@@ -6,6 +6,7 @@ import threading
 lazy import hashlib
 lazy import os
 lazy import sqlite3
+lazy import time
 lazy import tomllib
 lazy import unicodedata
 lazy from collections.abc import Callable, Generator
@@ -20,6 +21,7 @@ lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import file_transaction, project_transaction
 
 __all__ = [
+    "BACKUP_RECEIPT_REL",
     "DATABASE_FILENAME",
     "METADATA_TOML_BACKUP_DIRNAME",
     "TOML_BACKUP_DIRNAME",
@@ -28,6 +30,7 @@ __all__ = [
     "SqliteStore",
     "backup_metadata_database",
     "backup_metadata_toml",
+    "backup_receipt_age",
     "binsync_state_relpaths",
     "extra_durable_sources",
     "metadata_database_documents",
@@ -1090,6 +1093,76 @@ _PROJECT_CONFIG_NAME = "rebrew-project.toml"
 BACKUP_MANIFEST_FILENAME = "rebrew-backup.manifest.json"
 BACKUP_MANIFEST_VERSION = 1
 
+#: In-tree receipt a successful ``rebrew metadata backup`` leaves at
+#: ``<root>/.rebrew/backup-receipt.json`` so ``rebrew doctor`` can tell a
+#: project that has actually been backed up from one that merely could
+#: be. Without it the Backup readiness check reported ``pass`` forever,
+#: including after the stores changed and no backup was ever taken —
+#: a backup job that stops running fails silently. The receipt records
+#: only the publish instant and file count (no paths, no secrets); it
+#: is derived state, never project input, and never rides in a bundle
+#: (``extra_durable_sources`` does not list it), so a restored tree
+#: inherits no stale receipt. Doctor's freshness test is receipt age
+#: alone, never store mtimes (a checkout touches every mtime).
+BACKUP_RECEIPT_REL = Path(".rebrew") / "backup-receipt.json"
+
+#: Age past which the last recorded backup is stale for doctor purposes.
+#: One week: the operator owns the cadence (docs/METADATA.md), so this is
+#: a nudge, not a promised RPO — beyond it ``rebrew doctor`` warns that
+#: the RPO is now bounded by the receipt age, not by intent.
+BACKUP_RECEIPT_STALE_SECONDS = 7 * 24 * 60 * 60
+
+
+def _record_backup_receipt(root: Path, *, backend: str, files: int) -> None:
+    """Leave the in-tree backup receipt after a bundle publishes.
+
+    Best-effort by design: the off-tree bundle is already published and
+    verified at this point, so a receipt failure (read-only tree, disk
+    full) must not fail the backup — doctor then simply reports no
+    recorded backup, which is the honest state. The receipt is written
+    through the shared atomic/fsynced replace, never a bare write.
+    """
+    import json as _json
+
+    from rebrew.utils import atomic_write_bytes
+
+    receipt = root / BACKUP_RECEIPT_REL
+    payload = _json.dumps(
+        {"backend": backend, "files": files, "recorded_at_ns": time.time_ns()},
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    try:
+        atomic_write_bytes(receipt, payload, mode=0o644)
+    except OSError:
+        logger.warning("could not record backup receipt at %s", receipt, exc_info=True)
+
+
+def backup_receipt_age(root: Path) -> tuple[float, str] | None:
+    """Age and backend of the last recorded backup at *root*, or ``None``.
+
+    ``None`` means no parseable receipt: doctor reports that as "no
+    backup recorded" rather than passing a project nobody may have
+    backed up. A receipt from the future (clock step-back) clamps to
+    zero age instead of a negative one.
+    """
+    import json as _json
+
+    receipt = root / BACKUP_RECEIPT_REL
+    try:
+        parsed = _json.loads(receipt.read_bytes())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    recorded = parsed.get("recorded_at_ns")
+    backend = parsed.get("backend")
+    if not isinstance(recorded, int) or not isinstance(backend, str):
+        return None
+    age = max(0.0, (time.time_ns() - recorded) / 1_000_000_000)
+    return age, backend
+
+
 #: Back up nonregenerable, gitignored ``.rebrew/`` state in one off-tree metadata bundle: GA win
 #: fingerprints, BinSync three-way reconciliation sidecars, and decomp.me upload claim tokens.
 #: The GA log also supports ``rebrew match solutions --backup``. Losing tokens re-uploads
@@ -2148,6 +2221,7 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
                     raise MetadataStorageError(f"{dest}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
             _write_backup_manifest(bundle, written)
+    _record_backup_receipt(root, backend="toml", files=len(written))
     return published
 
 
@@ -2423,6 +2497,7 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
                     raise MetadataStorageError(f"{copied_file}: backup verification failed")
                 written.append((str(source.relative_to(root)), payload))
         _write_backup_manifest(bundle, written)
+    _record_backup_receipt(root, backend="sqlite", files=len(written))
     return published / METADATA_BACKUP_FILENAME
 
 

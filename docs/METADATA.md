@@ -376,6 +376,17 @@ runs) and the off-tree store, which sets the actual RPO. There is no
 point-in-time recovery: logical corruption is recovered by restoring
 the whole backup set, not by replay.
 
+A successful `rebrew metadata backup` also leaves an in-tree receipt at
+`.rebrew/backup-receipt.json` (publish instant + backend + file count,
+nothing else). `rebrew doctor`'s Backup readiness check warns when no
+receipt exists and when the last recorded backup is more than a week
+old, so a backup job that stops running is visible instead of silent;
+a fresh receipt keeps the check at `pass`. The receipt is derived
+state: it never rides in a bundle and never restores, so a restored
+tree must take a new backup before doctor passes again. The GA-only
+`rebrew match solutions --backup` path intentionally leaves no
+receipt: it covers one file, not the metadata stores doctor checks.
+
 The GA log (`.rebrew/ga_runs.jsonl`) is the one append-only durable
 file with its own fast path: `rebrew match solutions --backup <dir>`
 copy-verifies it byte-for-byte off-tree (an in-tree destination is

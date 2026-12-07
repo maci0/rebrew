@@ -1310,10 +1310,33 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         )
     root = Path(cfg.root)
     from rebrew.metadata.sqlite import (
+        BACKUP_RECEIPT_STALE_SECONDS,
+        backup_receipt_age,
         extra_durable_sources,
         toml_store_trees,
         uncarried_backup_references,
     )
+
+    # A backup that was never taken — or whose job quietly stopped —
+    # must not read as ready. The in-tree receipt (written only after a
+    # verified bundle publishes) is the evidence; its absence or age
+    # downgrades this check below, on top of the coverage notes.
+    receipt = backup_receipt_age(root)
+    receipt_note = ""
+    receipt_stale = False
+    if receipt is None:
+        receipt_note = " No recorded backup: .rebrew/backup-receipt.json is absent."
+        receipt_stale = True
+    else:
+        _age, _receipt_backend = receipt
+        if _age > BACKUP_RECEIPT_STALE_SECONDS:
+            receipt_note = (
+                f" Last recorded backup is {_age / 86400:.1f} day(s) old "
+                f"(.rebrew/backup-receipt.json); RPO is bounded by that age."
+            )
+            receipt_stale = True
+        else:
+            receipt_note = f" Last backup recorded {_age / 3600:.1f} hour(s) ago."
 
     skipped_binaries, skipped_sync = uncarried_backup_references(root)
     skipped_note = " ".join(
@@ -1353,10 +1376,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             )
         return CheckResult(
             name="Backup readiness",
-            status=WARN if (skipped_note or has_fix) else OK,
+            status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
             message=f"SQLite database + {extras} .rebrew/ extra(s) back up with "
             f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
             + binary_note
+            + receipt_note
             + (f" {skipped_note}" if skipped_note else ""),
             fix=" ".join(p for p in fix_parts if p),
         )
@@ -1387,10 +1411,11 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         )
     return CheckResult(
         name="Backup readiness",
-        status=WARN if (skipped_note or has_fix) else OK,
+        status=WARN if (skipped_note or has_fix or receipt_stale) else OK,
         message=f"{len(trees)} TOML store tree(s) + {extras} .rebrew/ extra(s) back up with "
         f"`rebrew metadata backup --dir <off-tree>`{binsync_note}"
         + binary_note
+        + receipt_note
         + (f" {skipped_note}" if skipped_note else ""),
         fix=" ".join(p for p in fix_parts if p),
     )
