@@ -113,6 +113,14 @@
 
 ### Fixed
 
+- `rebrew.project_archive.unpack_project_archive` refuses a damaged zip with
+  `ProjectArchiveError` instead of leaking `zipfile`'s `OSError` (a member
+  offset past EOF), `NotImplementedError` (an unknown zip version) or
+  `UnicodeError` (a UTF-8-flagged filename that is not UTF-8), which the ops
+  importer did not map to a refusal. A Hypothesis/Atheris fuzz harness
+  (`tests/test_property_project_archive.py`, `tests/fuzz_project_archive.py`)
+  pins the unpack-or-refuse contract.
+
 - Metadata backups carry the per-target `verify_cache.json` sidecar, fail
   before publishing when a carried durable extra no longer parses, and
   `rebrew doctor` names absolute or parent-relative target binaries and

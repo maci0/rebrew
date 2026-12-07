@@ -341,7 +341,19 @@ def unpack_project_archive(archive: Path, into: Path) -> tuple[Path, int]:
         raise ValueError(f"{into} is not empty")
     try:
         skipped = _unpack(archive, into)
-    except (tarfile.TarError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
+    except (
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        EOFError,
+        zlib.error,
+        OSError,
+        NotImplementedError,
+        UnicodeError,
+    ) as exc:
+        # zipfile/tarfile on untrusted bytes also escape as OSError (a member
+        # offset past EOF), NotImplementedError (an unknown zip version) and
+        # UnicodeError (a UTF-8-flagged filename that is not UTF-8); the
+        # caller maps only ProjectArchiveError to a refusal.
         raise ProjectArchiveError(f"the archive is damaged ({type(exc).__name__})") from None
     if (into / PROJECT_CONFIG).is_file():
         return into, skipped

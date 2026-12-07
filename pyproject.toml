@@ -560,6 +560,7 @@ files = [
     "tests/fork_server_preempted.py",
     "tests/fuzz_coverage_toml.py",
     "tests/fuzz_metadata_doc.py",
+    "tests/fuzz_project_archive.py",
     "tests/hash_seeds.py",
     "tests/recompile_stub.py",
     "tests/session_cache.py",
