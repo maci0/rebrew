@@ -145,6 +145,25 @@ class TestBenchmarkInputs:
         assert any("declared by" in item.description for item in ranked)
         assert any(item.mutations for item in ranked)
 
+    def test_data_inventory_reset_also_clears_parse_caches(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A cold-per-sample claim must clear the parse memo too: a type-size
+        # miss folds its bound through a tree-sitter parse, so clearing only
+        # the size memo left every timed run after the first parse-warm.
+        from rebrew.c_syntax import parser as parser_mod
+        from rebrew.data.layout import estimate_type_size
+
+        parser_mod.clear_parse_caches()
+        estimate_type_size.cache_clear()
+        assert estimate_type_size("unsigned char [256]") == 256
+        assert getattr(parser_mod._tls, "parse_memo", {})
+        bench._reset_type_size_memo()
+        assert not getattr(parser_mod._tls, "parse_memo", {}), (
+            "reset left parse cache warm under a cold claim"
+        )
+        assert estimate_type_size.cache_info().currsize == 0
+
     def test_todo_rank_rejects_shortcut_on_timed_repeats_only(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

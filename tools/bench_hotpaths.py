@@ -929,6 +929,18 @@ def main() -> int:
                     f"({before_env.get(field)!r} != {current!r}); "
                     "re-measure the baseline on this machine and interpreter"
                 )
+        # ``native_threads`` is forced to 1 by this runner and printed beside
+        # every figure: a baseline claiming another count timed its BLAS
+        # kernels on a different thread budget, so its CPU median is not
+        # comparable (``process_time_ns`` sums every thread). Reports
+        # predating the label carry no field and are refused whole, as
+        # with build_mode above.
+        if before_env.get("native_threads") != 1:
+            parser.error(
+                "comparison requires the same native thread count (1) "
+                f"({before_env.get('native_threads')!r} != 1); re-measure "
+                "the baseline with this runner"
+            )
         # The stored samples must recompute the stored median: the
         # speedup divides by ``cpu_seconds`` alone, so a baseline whose
         # samples disagree (hand-edited, truncated, or from a runner
@@ -952,6 +964,31 @@ def main() -> int:
                     f"{name}: baseline CPU samples do not recompute its median "
                     f"({median!r}); refusing to compare against an unverifiable baseline"
                 )
+            # Wall time is printed beside every speedup as the labeled
+            # second clock, so it owes the same recomputation: a baseline
+            # whose wall samples disagree with its wall median (or carry
+            # none) would print a wall verdict no sample supports while
+            # its CPU speedup still passes.
+            wall_median = old.get("wall_seconds")
+            if (
+                not isinstance(wall_median, int | float)
+                or not math.isfinite(wall_median)
+                or wall_median <= 0
+            ):
+                parser.error(f"{name}: baseline wall median is not positive ({wall_median!r})")
+            wall_samples = old.get("wall_samples")
+            if (
+                not isinstance(wall_samples, list)
+                or not wall_samples
+                or not all(
+                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in wall_samples
+                )
+                or wall_median != statistics.median(wall_samples)
+            ):
+                parser.error(
+                    f"{name}: baseline wall samples do not recompute its median "
+                    f"({wall_median!r}); refusing to compare against an unverifiable baseline"
+                )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -969,6 +1006,34 @@ def main() -> int:
             # A zero or non-finite median means the workload did no work or
             # the clock failed; a rate or speedup over it reads infinite.
             parser.error(f"{name}: non-positive CPU median ({cpu!r}); refusing to report a rate")
+        # The emitted row must pass the same recomputation ``--compare``
+        # demands of a baseline: refusing here keeps a workload whose
+        # samples disagree with its median from printing a speedup now
+        # and poisoning every later baseline saved from this report.
+        ops = row.get("ops")
+        if not isinstance(ops, int) or isinstance(ops, bool) or ops <= 0:
+            parser.error(f"{name}: operation count is not positive ({ops!r})")
+        for clock, samples_key in (
+            ("cpu_seconds", "cpu_samples"),
+            ("wall_seconds", "wall_samples"),
+        ):
+            median = row.get(clock)
+            samples = row.get(samples_key)
+            if (
+                not isinstance(median, int | float)
+                or not math.isfinite(median)
+                or median <= 0
+                or not isinstance(samples, list)
+                or not samples
+                or not all(
+                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in samples
+                )
+                or median != statistics.median(samples)
+            ):
+                parser.error(
+                    f"{name}: {clock} samples do not recompute its median "
+                    f"({median!r}); refusing to report a rate"
+                )
         row["ops_per_cpu_second"] = round(row["ops"] / cpu, 1)
         if before is not None:
             old = before["benchmarks"][name]

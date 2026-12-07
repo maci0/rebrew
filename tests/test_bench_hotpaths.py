@@ -133,6 +133,84 @@ class TestMeasurement:
         assert exc.value.code == 2
         assert "do not recompute its median" in capsys.readouterr().err
 
+    def test_compare_rejects_baseline_with_unrecomputable_wall_median(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # Wall time prints beside every speedup, so a baseline whose wall
+        # samples disagree with its wall median (or carry none) must be
+        # refused whole, exactly like an unrecomputable CPU median.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["benchmarks"]["unit"]["wall_samples"] = [999.0]
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "baseline wall samples do not recompute its median" in capsys.readouterr().err
+
+    def test_compare_rejects_baseline_with_other_native_threads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The runner forces one native thread and labels the report with
+        # it; a baseline claiming another count timed BLAS kernels on a
+        # different budget (process CPU time sums every thread).
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["environment"]["native_threads"] = 8
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "native thread count" in capsys.readouterr().err
+
+    def test_refuses_workload_row_with_unrecomputable_median(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A current row whose samples disagree with its median must be
+        # refused before any rate or speedup prints, so a saved report
+        # can never become an unverifiable baseline for a later run.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0, 3.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        monkeypatch.setattr(sys, "argv", ["bench", "--json"])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "samples do not recompute its median" in capsys.readouterr().err
+
     def test_compare_rejects_baseline_from_other_platform(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

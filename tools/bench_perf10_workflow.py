@@ -360,7 +360,16 @@ def _reset_type_size_memo() -> None:
     memo hits under that claim; an attribute fetched with a ``getattr``
     default cannot distinguish "no memo" from "memo not cleared". Fail
     loudly instead of reporting a cold figure for warm work.
+
+    Clearing only the size memo is not cold: a spelling miss folds its
+    array bound through ``array_type_shape``, which parses a synthetic
+    declaration through the tree-sitter parse memo. Leaving that memo
+    warm made every timed run after the first re-parse nothing, so the
+    reported figure dropped the parse cost a cold CLI pass pays. Clear
+    the parse caches too (the parser itself stays primed: the TLS
+    parser object is reused, only its memos are dropped).
     """
+    from rebrew.c_syntax.parser import clear_parse_caches
     from rebrew.data.layout import estimate_type_size
 
     clear = getattr(estimate_type_size, "cache_clear", None)
@@ -370,6 +379,7 @@ def _reset_type_size_memo() -> None:
             "data_inventory workload; refusing to report warm figures as cold"
         )
     clear()
+    clear_parse_caches()
 
 
 def bench_data_inventory() -> dict[str, Any]:
@@ -436,8 +446,8 @@ def bench_data_inventory() -> dict[str, Any]:
     out = measure(
         run,
         cache_state=(
-            "cold: type-size memo cleared before every timed run (one CLI pass); "
-            "deferred imports and the tree-sitter parser primed by one untimed run"
+            "cold: type-size memo and parse caches cleared before every timed run "
+            "(one CLI pass); deferred imports and the tree-sitter parser primed by one untimed run"
         ),
         reset=_reset_type_size_memo,
     )
