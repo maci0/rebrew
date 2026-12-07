@@ -362,7 +362,7 @@ class TestLiveProjectCoverage:
         from rebrew.coverage.dashboard import Dashboard
 
         _project(tmp_path, extra='[targets.bad]\nbinary = "bad.exe"\narch = "invalid-arch"\n')
-        dashboard = Dashboard(tmp_path)
+        dashboard = Dashboard(tmp_path, expose_paths=True)
         for route in ("/api/targets", "/api/bootstrap", "/api/health"):
             code, _, body = dashboard.handle("GET", route, {})
             payload = json.loads(body)

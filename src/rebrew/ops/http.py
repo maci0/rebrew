@@ -82,9 +82,11 @@ _CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action
 #: replies are always UTF-8 JSON, so the parameter is stated, not inherited.
 _JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 
-#: Authentication throttling: after this many consecutive bearer failures
-#: from one peer, further attempts are refused 429 without a compare and
-#: sleep for a bounded delay first. The ops token is high-entropy and the
+#: Authentication throttling: after this many bearer failures from one
+#: peer inside the window, further attempts are refused 429 without a
+#: compare and sleep for a bounded delay first. A successful bearer does
+#: not reset the count (the peer IP is shared behind loopback/a proxy).
+#: The ops token is high-entropy and the
 #: transport is normally loopback/mesh-only, but a non-loopback bind must
 #: not offer unlimited online guesses (compare_digest is instant).
 _AUTH_FAIL_BURST = 5
@@ -502,10 +504,6 @@ class OpsServer(ThreadingHTTPServer):
                 oldest = min(self._auth_fails, key=lambda key: self._auth_fails[key][1])
                 del self._auth_fails[oldest]
             self._auth_fails[peer] = (count, now)
-
-    def _clear_auth_failures(self, peer: str) -> None:
-        with self._auth_fail_lock:
-            self._auth_fails.pop(peer, None)
 
     @override
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -941,7 +939,11 @@ class OpsHandler(BaseHTTPRequestHandler):
             )
             self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
             return False
-        server._clear_auth_failures(peer)
+        # A success must not erase the peer's failure count: peer is the
+        # source IP, shared by every client behind loopback/a proxy, so
+        # clearing would let an unauthenticated guest reset its own
+        # guessing budget whenever the legitimate client succeeded.
+        # Failures expire by window alone.
         return True
 
     def do_POST(self) -> None:  # (http.server API)

@@ -692,7 +692,7 @@ class Dashboard:
         snapshots: bool = False,
         load: Callable[[Path], Mapping[str, CoverageSnapshot]] | None = None,
         served: Callable[[], dict[str, Any]] | None = None,
-        expose_paths: bool = True,
+        expose_paths: bool = False,
     ) -> None:
         self.source = Path(source)
         self.portable = snapshots

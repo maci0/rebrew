@@ -8804,7 +8804,7 @@ def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> 
 
 
 def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
-    """After the burst, a peer gets 429 without a compare; success clears."""
+    """After the burst, a peer gets 429 without a compare."""
     import http.client
     import threading
 
@@ -8842,6 +8842,56 @@ def test_ops_auth_throttle_refuses_burst(tmp_path: Path) -> None:
         assert _post("wrong") == 429
         # Correct token is also refused while throttled (no compare oracle).
         assert _post("token") == 429
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_ops_auth_success_does_not_reset_failure_budget(tmp_path: Path) -> None:
+    """A success from the same peer must not refund its failure budget.
+
+    Peer is the source IP, shared by every client behind loopback/a proxy:
+    clearing on success let an unauthenticated guest guess indefinitely
+    whenever the legitimate client succeeded in between.
+    """
+    import http.client
+    import threading
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import _AUTH_FAIL_BURST, OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(
+        ("127.0.0.1", 0),
+        config,
+        "token",
+        1,
+        ops={"ping"},
+        answer=lambda cfg, name, body: (200, b'{"ok":true}'),
+    )
+    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve.start()
+    try:
+
+        def _post(token: str) -> int:
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request(
+                "POST",
+                "/ping",
+                body=b"{}",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+            return resp.status
+
+        for _ in range(_AUTH_FAIL_BURST - 1):
+            assert _post("wrong") == 401
+        assert _post("token") == 200
+        # Fifth failure: refused as a failure, next attempt throttled.
+        assert _post("wrong") == 401
+        assert _post("wrong") == 429
     finally:
         server.shutdown()
         server.server_close()

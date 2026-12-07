@@ -5125,7 +5125,9 @@ class TestHealthRoute:
         assert content_type.startswith("application/json")
         payload = json.loads(body)
         assert payload["status"] == "ok"
-        assert payload["coverage_source"] == str(dashboard.source)
+        # Secure default: a bare Dashboard withholds the absolute path
+        # until the loopback serve path opts in explicitly.
+        assert "coverage_source" not in payload
         assert payload["targets"] == len(dashboard.targets())
 
     def test_health_withholds_the_path_off_loopback(
