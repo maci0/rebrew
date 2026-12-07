@@ -46,6 +46,9 @@
 
 ### Fixed
 
+- The `rebrew binary imports mark` help page and `docs/CLI.md` give the
+  example `rebrew binary imports mark --dry-run`. The example carried
+  `--json`, which `mark` always refuses. (D-engines10-1410)
 - An Xtensa L32R relocation resolves a literal up to 262,144 bytes back
   again. Its offset is `(0xffff0000 | imm16) << 2` (binutils
   `Operand_uimm16x4_decode`), so imm16 is unsigned; reading it as signed

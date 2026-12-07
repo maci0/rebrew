@@ -3651,7 +3651,7 @@ Annotate detected import stubs through the owning writers.
 
 
 ```bash
-rebrew binary imports mark --dry-run --json
+rebrew binary imports mark --dry-run
 ```
 
 | Argument or option | Type | Default | Meaning |

@@ -310,7 +310,7 @@ def list_imports(
 
 @app.command(
     "mark",
-    epilog=("[bold]Examples:[/bold]\n\n  rebrew binary imports mark --dry-run --json\n\n"),
+    epilog=("[bold]Examples:[/bold]\n\n  rebrew binary imports mark --dry-run\n\n"),
 )
 def mark(
     binary: Path | None = typer.Argument(None, help="Binary path (default: project target)"),

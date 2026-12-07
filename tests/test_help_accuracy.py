@@ -54,3 +54,9 @@ class TestHelpAccuracy:
         text = (cmd.epilog or "") + _option_help(["source", "fix"], "--output")
         assert "raw.c.fixed.c" in text
         assert "raw.fixed.c" not in text
+
+    def test_imports_mark_example_has_no_json(self) -> None:
+        """`imports mark` refuses --json, so its example must not pass it."""
+        text = _command(["binary", "imports", "mark"]).epilog or ""
+        assert "rebrew binary imports mark --dry-run" in text
+        assert "--json" not in text
