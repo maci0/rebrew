@@ -92,30 +92,32 @@ def TestOneInput(data: bytes) -> None:
         assert set(row) == {"field", "original", "reasm", "match", "configured"}
         assert row["match"] is (row["original"] == row["reasm"])
 
-    # parse_pe: strict sibling; ValueError is the only rejection.
+    # parse_pe: strict sibling; ValueError is the only rejection.  Its rows
+    # are `_Section`/`PeImport`, a different shape from the `PeSection`
+    # layout rows above, so they keep their own names.
     try:
-        sections, exports, imports, pe = parse_pe(data)
+        image_sections, image_exports, image_imports, image_pe = parse_pe(data)
     except ValueError:
         return
-    assert pe["header_size"] <= len(data)
-    assert data[pe["e_lfanew"] : pe["e_lfanew"] + 4] == b"PE\x00\x00"
-    for section in sections:
-        assert section.raw_ptr + section.raw_size >= section.raw_ptr
-        assert isinstance(section.name, str)
-    for export in exports:
-        assert isinstance(export["ordinal"], int)
-        assert isinstance(export["va"], int)
-        assert export["name"] is None or isinstance(export["name"], str)
-    for imp in imports:
-        assert isinstance(imp.dll, str) and imp.dll
-        assert imp.name is None or isinstance(imp.name, str)
-        assert imp.ordinal is None or 0 <= imp.ordinal <= 0xFFFF
-        assert (imp.name is None) != (imp.ordinal is None)
-    assert len(exports) <= _MAX_PARSED_ENTRIES
-    assert len(imports) <= _MAX_PARSED_ENTRIES
-    assert pe["reloc_va"] is None or isinstance(pe["reloc_va"], int)
+    assert image_pe["header_size"] <= len(data)
+    assert data[image_pe["e_lfanew"] : image_pe["e_lfanew"] + 4] == b"PE\x00\x00"
+    for image_section in image_sections:
+        assert image_section.raw_ptr + image_section.raw_size >= image_section.raw_ptr
+        assert isinstance(image_section.name, str)
+    for image_export in image_exports:
+        assert isinstance(image_export["ordinal"], int)
+        assert isinstance(image_export["va"], int)
+        assert image_export["name"] is None or isinstance(image_export["name"], str)
+    for image_import in image_imports:
+        assert isinstance(image_import.dll, str) and image_import.dll
+        assert image_import.name is None or isinstance(image_import.name, str)
+        assert image_import.ordinal is None or 0 <= image_import.ordinal <= 0xFFFF
+        assert (image_import.name is None) != (image_import.ordinal is None)
+    assert len(image_exports) <= _MAX_PARSED_ENTRIES
+    assert len(image_imports) <= _MAX_PARSED_ENTRIES
+    assert image_pe["reloc_va"] is None or isinstance(image_pe["reloc_va"], int)
     # Pair: determinism on exactly the same bytes.
-    assert parse_pe(data) == (sections, exports, imports, pe)
+    assert parse_pe(data) == (image_sections, image_exports, image_imports, image_pe)
 
     # Same parsers behind a file-path surface, as the CLI drives them.
     fd, name = tempfile.mkstemp(suffix=".exe")

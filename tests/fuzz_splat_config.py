@@ -73,8 +73,11 @@ def _assert_model_invariants(cfg: SplatConfig) -> None:
                 if index + 1 < len(seg.subsegments)
                 else seg.rom_end
             )
-            lo = seg.vram + (hit.rom_start - seg.rom_start)
-            hi = seg.vram + (sub_end - seg.rom_start)
+            if seg.rom_start is None or sub_end is None:
+                continue
+            rom_start = seg.rom_start
+            lo = seg.vram + (hit.rom_start - rom_start)
+            hi = seg.vram + (sub_end - rom_start)
             assert lo <= va < hi
     seen: set[tuple[str, str]] = set()
     for item in cfg.ignored:

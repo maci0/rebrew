@@ -80,7 +80,9 @@ def TestOneInput(data: bytes) -> None:
             assert isinstance(mod.module, str)
             assert isinstance(mod.imports, list)
             for imp in mod.imports:
-                assert imp.name is not None or 0 <= imp.ordinal <= 0xFFFF
+                assert imp.name is not None or (
+                    imp.ordinal is not None and 0 <= imp.ordinal <= 0xFFFF
+                )
         try:
             exports = parse_exports(data, ne_offset, header)
         except NeParseError:
@@ -103,18 +105,18 @@ def TestOneInput(data: bytes) -> None:
     # OMF surface on the raw input: is_omf16 and parse_omf16 must agree,
     # and a decoded module's code must end with its own code records.
     try:
-        mod = parse_omf16(data)
+        omf_mod = parse_omf16(data)
     except Omf16Error:
-        mod = None
-    assert (mod is not None) == is_omf16(data)
-    if mod is not None:
-        assert all(isinstance(n, str) and n.isascii() for n in mod.names)
-        assert all(0 <= off <= 0xFFFF for off in mod.publics.values())
-        assert mod.code.endswith(b"".join(mod.code_records))
+        omf_mod = None
+    assert (omf_mod is not None) == is_omf16(data)
+    if omf_mod is not None:
+        assert all(isinstance(n, str) and n.isascii() for n in omf_mod.names)
+        assert all(0 <= off <= 0xFFFF for off in omf_mod.publics.values())
+        assert omf_mod.code.endswith(b"".join(omf_mod.code_records))
         # Pair: re-parsing exactly the same bytes is deterministic.
-        again = parse_omf16(data)
-        assert again.code == mod.code and again.publics == mod.publics
-        assert again.names == mod.names and again.code_records == mod.code_records
+        again_omf = parse_omf16(data)
+        assert again_omf.code == omf_mod.code and again_omf.publics == omf_mod.publics
+        assert again_omf.names == omf_mod.names and again_omf.code_records == omf_mod.code_records
         # File-path entry point agrees on the same bytes.
         try:
             code, relocs = parse_obj_omf16("fuzz.obj", "_main", data=data)
