@@ -74,7 +74,7 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
       exit 1
     fi
     mkdir -p -- "${staging}/vnu-runtime-image/bin"
-    tar -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
+    tar --no-same-owner --no-same-permissions -xzf "${archive}" -C "${staging}/vnu-runtime-image" --strip-components=3 "${VNU_JAR_MEMBER}"
     cat > "${staging}/vnu-runtime-image/bin/vnu" <<'LAUNCHER'
 #!/usr/bin/env bash
 exec java -jar "$(dirname -- "${BASH_SOURCE[0]}")/../vnu.jar" "$@"

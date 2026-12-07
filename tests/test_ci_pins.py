@@ -942,7 +942,7 @@ class TestCiPins:
         assert text.index("not on PATH, so vnu cannot be installed") < text.index("curl --proto")
         # The digest is checked before the archive is unpacked, and the
         # version after, so a mismatch never leaves a usable install behind.
-        assert text.index('got="$(sha256_of') < text.index("tar -xzf")
+        assert text.index('got="$(sha256_of') < text.index("tar --no-same-owner")
         assert 'have="$("${bin_dir}/vnu" --version' in text
         # Idempotent: a warm cache must not re-download, which makes
         # the actions/cache step in ci.yml worth having.
@@ -1479,7 +1479,7 @@ class TestCiPins:
             r"umask 077; \\\n\trm -rf \"\$\$repro\"; \\\n\trm -f \"\$\$archive\"; \\\n"
             r"\tmkdir -p \"\$\$repro\"; \\\n"
             r"\tgit archive --format=tar --output=\"\$\$archive\" HEAD; \\\n"
-            r"\ttar -x -C \"\$\$repro\" -f \"\$\$archive\"",
+            r"\ttar --no-same-owner --no-same-permissions -x -C \"\$\$repro\" -f \"\$\$archive\"",
             body,
         )
         # A pipeline would hide a mid-stream `git archive` failure: `set -e`
@@ -1872,8 +1872,10 @@ class TestCiPins:
         def digest(path: Path) -> str:
             return hashlib.sha256(path.read_bytes()).hexdigest()
 
+        (tmp_path / ".python-version").write_text("3.15.2\n", encoding="utf-8")
         (tmp_path / "dist" / "rebrew.buildinfo").write_text(
             "name=rebrew\nversion=1.0\nSOURCE_DATE_EPOCH=0\nsetuptools=0\n"
+            "python-version=3.15.2\nuv-version=0.13.10\n"
             f"wheel-sha256={digest(wheel)}\n"
             f"sdist-sha256={digest(sdist)}\n"
             f"build-constraints-sha256={digest(tmp_path / 'build-constraints.txt')}\n"

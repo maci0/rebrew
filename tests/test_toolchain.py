@@ -564,7 +564,12 @@ class TestRunToolchain:
 
         monkeypatch.setattr("rebrew.compiler.toolchain.run_process_group", _run)
         assert run_toolchain(spec, ["-c", "t.c"], workdir=tmp_path).ok
-        assert seen[0] == {"PATH": "/usr/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)}
+        assert seen[0] == {
+            "PATH": "/usr/bin",
+            "HOME": str(tmp_path),
+            "TMPDIR": str(tmp_path),
+            "LC_ALL": "C",
+        }
 
     def test_docker_compile_runs_as_the_image_user(self, tmp_path: Path, monkeypatch) -> None:
         # The toolchain images run as their own unprivileged user (rebrew, uid 1000), which owns the baked

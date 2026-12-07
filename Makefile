@@ -1093,7 +1093,7 @@ build-repro: dist/rebrew.buildinfo
 	rm -f "$$archive"; \
 	mkdir -p "$$repro"; \
 	git archive --format=tar --output="$$archive" HEAD; \
-	tar -x -C "$$repro" -f "$$archive"; \
+	tar --no-same-owner --no-same-permissions -x -C "$$repro" -f "$$archive"; \
 	rm -f "$$archive"; \
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=Asia/Tokyo LC_ALL=C.UTF-8 \
 		$(MAKE) -C "$$repro" build sbom; \
@@ -1181,6 +1181,8 @@ verify-dist: require-dist ensure-uv
 	rec setuptools; \
 	pyproject_pin=$$(sed -n 's/^requires = \["setuptools==\([0-9.][0-9.]*\)"\]/\1/p' pyproject.toml | head -n 1); \
 	if [ -n "$$pyproject_pin" ]; then check setuptools "$$RECORDED" "$$pyproject_pin"; fi; \
+	rec python-version; check python-version "$$RECORDED" "$(PYTHON_PIN)"; \
+	rec uv-version; check uv-version "$$RECORDED" "$(UV_VERSION)"; \
 	echo "dist provenance OK: $${wheel##*/} and $${sdist##*/} match dist/rebrew.buildinfo"
 
 # CycloneDX 1.5 SBOM from the committed lock (no network).  Writes

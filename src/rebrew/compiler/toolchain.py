@@ -1339,10 +1339,14 @@ def native_compiler_env(source: Mapping[str, str], keep: Iterable[str] = ()) -> 
 
     TZ changes ``__DATE__``/``__TIME__`` expansion but the key hashes only
     ``SOURCE_DATE_EPOCH``, so an epoch pins ``TZ=UTC0`` and no epoch leaves
-    both unset.  Raises :class:`ConfigError` for an invalid epoch.
+    both unset.  ``LC_ALL=C`` is pinned unconditionally: compiler diagnostic
+    and message-catalog language reaches object bytes (ordering, embedded
+    strings) without reaching the cache key, so an ambient locale must not
+    leak in.  Raises :class:`ConfigError` for an invalid epoch.
     """
     names = _NATIVE_COMPILER_ENV.union(keep)
     env = {name: value for name, value in source.items() if name in names}
+    env["LC_ALL"] = "C"
     epoch = source_date_epoch()
     if epoch is not None:
         env |= {"SOURCE_DATE_EPOCH": epoch, "TZ": "UTC0"}
