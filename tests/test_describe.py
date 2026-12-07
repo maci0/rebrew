@@ -412,6 +412,21 @@ class TestDescribeCli:
         assert data["unread"] == [{"section": name, "reason": "scan-failed"} for name in unread]
         assert {"va": 0x40101E, "text": "Hello World"} in data["strings"]
 
+    def test_unreadable_import_table_leaves_imports_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An import table rebrew cannot read answered no imports, as if the function made no API call."""
+        import rebrew.binary.describe as describe_mod
+
+        monkeypatch.setattr(describe_mod, "read_imports", lambda _path: None)
+        result = self._invoke(tmp_path, monkeypatch, "--json", f"0x{PROBE_VA:x}")
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["imports"] is None
+        assert data["unread"] == [{"section": "imports", "reason": "scan-failed"}]
+        assert data["callers"] == [{"from_va": 0x401017, "name": "caller_fn"}]
+        assert {"to_va": 0x401034, "name": "helper_fn", "kind": "call"} in data["callees"]
+
     def test_terminal_names_a_section_it_could_not_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

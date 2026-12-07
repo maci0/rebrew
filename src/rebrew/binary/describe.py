@@ -55,7 +55,7 @@ lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.formats.import_table import parse_import_table
+lazy from rebrew.formats.import_table import read_imports
 lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
 lazy from rebrew.metadata.functions import as_metadata_int, get_entry, load_metadata
 lazy from rebrew.source.discovery import iter_sources
@@ -309,13 +309,10 @@ def _dossier_strings(info: BinaryInfo) -> list[StringEntry]:
     return strings
 
 
-def _import_table(cfg: ProjectConfig) -> dict[int, str]:
-    """Return ``{iat_slot_va: api_name}`` for the target binary (best-effort)."""
-    try:
-        return parse_import_table(cfg.target_binary)
-    except Exception:  # import parsing is best-effort
-        logger.debug("import table parse failed for %s", cfg.target_binary, exc_info=True)
-        return {}
+def _import_table(cfg: ProjectConfig) -> dict[int, str] | None:
+    """``{iat_slot_va: api_name}`` for the target binary, None when its import table cannot be read."""
+    records = read_imports(cfg.target_binary)
+    return None if records is None else {rec["iat_va"]: rec["name"] for rec in records}
 
 
 def _compute_callers(
@@ -449,7 +446,8 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
     A section whose computation raised is null and named in ``unread``
     (reason :data:`rebrew.binary.analyze.SCAN_FAILED`). When the reference
     scan raises, ``callers``, ``callees``, ``globals`` and ``imports`` are
-    unread and ``strings`` runs its own scan.
+    unread and ``strings`` runs its own scan. An import table that cannot be
+    read leaves ``imports`` unread; IAT callees then carry no name.
     """
     try:
         annotations, names, ranges = _build_lookup(cfg)
@@ -515,6 +513,15 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
             return None
         return read(section, lambda: compute(refs))
 
+    def from_imports(
+        compute: Callable[[list[Xref], dict[int, str]], list[dict[str, Any]]],
+    ) -> list[dict[str, Any]] | None:
+        table = import_table
+        if table is None:
+            unread.append({"section": "imports", "reason": SCAN_FAILED})
+            return None
+        return from_refs("imports", lambda refs: compute(refs, table))
+
     # Function-level pattern + calling convention (rebrew binary asm show's inference) —
     # the skip-vs-decompile decision at a glance.
     pattern: str | None = None
@@ -552,13 +559,11 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
         ),
         "callees": from_refs(
             "callees",
-            lambda refs: _compute_callees(refs, start, end, names, import_table, range_index),
+            lambda refs: _compute_callees(refs, start, end, names, import_table or {}, range_index),
         ),
         "strings": read("strings", lambda: _compute_strings(info, start, end, all_refs)),
         "globals": from_refs("globals", lambda refs: _compute_globals(info, refs, start, end)),
-        "imports": from_refs(
-            "imports", lambda refs: _compute_imports(refs, start, end, import_table)
-        ),
+        "imports": from_imports(lambda refs, table: _compute_imports(refs, start, end, table)),
     }
     dossier["unread"] = unread
     return dossier

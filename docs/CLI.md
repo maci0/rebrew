@@ -3320,7 +3320,8 @@ A section whose computation raised is `null` and named in `unread`
 (`[{"section", "reason"}]`, reason `scan-failed`), as in
 [`rebrew binary analyze`](#rebrew-binary-analyze). When the reference scan
 raises (every Alpha or IA-64 image), `callers`, `callees`, `globals` and
-`imports` are unread; `strings` runs its own scan. `rebrew.describe`
+`imports` are unread; `strings` runs its own scan. An import table rebrew
+cannot read leaves `imports` unread, and IAT callees then carry no name. `rebrew.describe`
 answers this dossier.
 
 | Argument or option | Type | Default | Meaning |

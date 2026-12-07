@@ -2,6 +2,12 @@
 
 ### Changed
 
+- **Breaking:** `rebrew binary function --json` and `rebrew.describe` name
+  `imports` in `unread` (reason `scan-failed`) when the target's import table
+  cannot be read (truncated, malformed, or not an executable), where the
+  failure was swallowed and `imports` answered empty. IAT callees then carry
+  no name. `rebrew.binary.describe` no longer exposes `parse_import_table`;
+  import it from `rebrew.formats.import_table`. (D-engines10-1407)
 - **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`, and
   the module `rebrew.metadata.model` that defined it is gone: nothing raised
   it once `MetadataEntry` was removed. The metadata writers in
