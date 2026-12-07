@@ -102,6 +102,15 @@ reads `0x90` as `[len][name][offset:2 LE]` pairs. `_main` at `0x1a` lands at
 the second function in the stream. Symbols match across `_add` / `add` /
 `add_`, and a Borland Pascal uppercase spelling (`F` for `f`).
 
+Initialised data is LEDATA too. `tests/fixtures/tg_msvc16_data.obj` (no `/O`)
+and `tg_msvc16_data_o1.obj` (`/O1`) compile `int g_table[4] = {...}` and
+`static char s_msg[] = "hello"` beside `add` and `main` with the MSVC 1.52
+image: both carry an `0xA0` record for segment 2 (`_DATA`, class `DATA`) at
+offset 0, and a PUBDEF for `_g_table` in that segment. The parser reads
+LNAMES and SEGDEF and keeps only LEDATA and PUBDEF of segments whose class is
+`CODE`; an object without SEGDEF records names no classes, and every LEDATA
+is read as code.
+
 The minimal parser does not decode FIXUPP or BAKPAT. It derives `rel16` slots
 from decoded `e8` / `e9` instructions, including local jumps. In the fixture,
 `_add` gets slots 7 and 18. `_main` gets 7, 20 and 26. The parser labels

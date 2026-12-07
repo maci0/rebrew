@@ -248,6 +248,23 @@ def test_msvc16_omf_code_extraction() -> None:
     assert 7 in relocs_main  # the prolog chkstk call slot
 
 
+def test_msvc16_omf_data_segment_is_not_code() -> None:
+    """Initialised data is LEDATA of segment 2 (_DATA, class DATA) at offset 0:
+    it must not overwrite the code of segment 1 (_TEXT, class CODE), and a
+    public of the data segment is not a function."""
+    from rebrew.formats.omf16 import parse_omf16
+    from rebrew.matcher.parsers import parse_obj_symbol_and_relocs
+
+    obj = _FIXTURES / "tg_msvc16_data.obj"
+    code, _relocs, _ = parse_obj_symbol_and_relocs(obj, "_add")
+    assert code is not None
+    assert code.hex() == "558becb80000e8000056578b460403460603060200e900005f5e8be55dc3"
+    assert parse_omf16(obj.read_bytes()).publics == {"_add": 0, "_main": 0x1E}
+    optimized = parse_omf16((_FIXTURES / "tg_msvc16_data_o1.obj").read_bytes())
+    assert optimized.code == b"".join(optimized.code_records)
+    assert optimized.publics == {}
+
+
 def test_msvc16_omf_optimized_dialect_code_extraction() -> None:
     """MSVC 1.52 compiled with /O1 switches to a different OMF dialect
     (0xC2 code records + 0x96/0xCA name lists) that also crashes objconv —

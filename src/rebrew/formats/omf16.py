@@ -84,6 +84,24 @@ def _parse_name_list(body: bytes) -> list[str]:
     return names
 
 
+def _omf_index(body: bytes, i: int) -> tuple[int, int]:
+    """The OMF index field at *i* (one byte, two when the high bit is set) and the next position."""
+    if i < len(body) and body[i] & 0x80 and i + 1 < len(body):
+        return ((body[i] & 0x7F) << 8) | body[i + 1], i + 2
+    return (body[i] if i < len(body) else 0), i + 1
+
+
+def _segment_class(body: bytes, t: int, lnames: list[str]) -> str:
+    """The class name a SEGDEF (0x98) or SEGDEF32 (0x99) body names, ``""`` when unreadable."""
+    i = 1
+    if body and body[0] >> 5 == 0:  # absolute segment: frame number and offset follow
+        i += 3
+    i += 4 if t == 0x99 else 2  # segment length
+    _name, i = _omf_index(body, i)
+    cls, _ = _omf_index(body, i)
+    return lnames[cls - 1] if 0 < cls <= len(lnames) else ""
+
+
 def is_omf16(data: bytes) -> bool:
     """True when *data* looks like the MSVC 1.52 16-bit OMF dialect (an
     ``0xA0`` or ``0xC2`` code record present)."""
@@ -107,6 +125,11 @@ def parse_omf16(data: bytes) -> Omf16Module:
     models within the optimized dialect (near-code 9-byte 0xC2 header vs
     far-code 7-byte — the GRPDEF code-segment name ``_TEXT``/``SRC_TEXT``
     picks the length).
+
+    LEDATA and PUBDEF records count only for segments of class ``CODE``
+    (named by SEGDEF and LNAMES): a data segment's LEDATA also starts at
+    offset 0.  An object without SEGDEF records names no classes, and every
+    LEDATA is read as code.
     """
     mod = Omf16Module()
     code = bytearray()
@@ -114,16 +137,37 @@ def parse_omf16(data: bytes) -> Omf16Module:
     saw_code = False
     c2_bodies: list[bytes] = []
     grp_names: list[str] = []
+    lnames: list[str] = []
+    segment_classes: list[str] = []
+
+    def is_code_segment(index: int) -> bool:
+        if not segment_classes:
+            return True
+        return 0 < index <= len(segment_classes) and segment_classes[index - 1].upper() == "CODE"
+
     while pos + 3 <= len(data):
         t = data[pos]
         ln = _record_len(data, pos)
         if ln == 0:
             break
         body = data[pos + 3 : pos + 3 + ln]
+        if t == 0x96:
+            # LNAMES: every name counts toward the index, the empty one too;
+            # the last byte is the checksum.
+            i = 0
+            while i < len(body) - 1 and i + 1 + body[i] <= len(body) - 1:
+                lnames.append(body[i + 1 : i + 1 + body[i]].decode("ascii", "replace"))
+                i += 1 + body[i]
+        elif t in (0x98, 0x99):
+            segment_classes.append(_segment_class(body, t, lnames))
         if t == 0xA0:
             saw_code = True
-            off = int.from_bytes(body[1:3], "little")
-            code_chunk = body[3:]
+            segment, start = _omf_index(body, 0)
+            if not is_code_segment(segment):
+                pos += 3 + ln
+                continue
+            off = int.from_bytes(body[start : start + 2], "little")
+            code_chunk = body[start + 2 :]
             # TCC/wcc16 end their LEDATA records with an OMF checksum byte
             # (whole record incl. type+length ≡ 0 mod 256); MSVC 1.52 does
             # not.  Detect by the record sum and drop it — otherwise the
@@ -140,6 +184,14 @@ def parse_omf16(data: bytes) -> Omf16Module:
             c2_bodies.append(body)
         elif t == 0x90:  # PUBDEF — public name/offset pairs (unoptimized)
             i = 0
+            if segment_classes:
+                _group, i = _omf_index(body, 0)
+                segment, i = _omf_index(body, i)
+                if segment == 0:
+                    i += 2  # base frame
+                if not is_code_segment(segment):
+                    pos += 3 + ln
+                    continue
             while i + 3 <= len(body):
                 ln2 = body[i]
                 if ln2 == 0 or i + 1 + ln2 + 2 > len(body):

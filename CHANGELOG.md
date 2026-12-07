@@ -46,6 +46,13 @@
 
 ### Fixed
 
+- The 16-bit OMF parser keeps only LEDATA and PUBDEF records of `CODE`-class
+  segments. An MSVC 1.52 object with initialised data carries LEDATA for
+  `_DATA` at offset 0, which overwrote the first function's code (no `/O`)
+  or was prepended to the code stream (`/O1`), and a data public such as
+  `_g_table` was read as a function at code offset 0. New fixtures
+  `tg_msvc16_data.obj` and `tg_msvc16_data_o1.obj` come from the MSVC 1.52
+  image. (D-engines10-1412)
 - `rebrew binary pe`, op `rebrew.pe_info` and `rebrew export symbols --pe-symbols` read a
   PE32+ delay-load name table as 8-byte thunks with the ordinal flag in
   bit 63. Read as 4-byte entries, the first thunk's zero high dword ended
