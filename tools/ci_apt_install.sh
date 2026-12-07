@@ -15,12 +15,16 @@ declare -A APT_PINS=(
   [pkg-config]=1.8.1-2build1 [libjson-c-dev]=0.17-1build1 [default-jdk]=2:1.21-75+exp1
   [clang]=1:18.0-59~exp2 [clang-format]=1:18.0-59~exp2 [clang-tidy]=1:18.0-59~exp2
   [shellcheck]=0.9.0-1 [yamllint]=1.33.0-1 [jq]=1.7.1-3ubuntu0.24.04.3
+  [ant]=1.10.14-1
 )
 pinned() {
   local n="${1%%=*}"
   if [[ "${1}" == *=* ]]; then printf '%s' "${1}";
   elif [[ -n "${APT_PINS[${n}]:-}" ]]; then printf '%s=%s' "${n}" "${APT_PINS[${n}]}";
-  else printf '%s' "${1}"; fi
+  else
+    echo "no APT_PINS entry for ${n}; refusing a floating apt install (add a noble pin)" >&2
+    return 1
+  fi
 }
 
 MAX_ATTEMPTS=3

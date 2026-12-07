@@ -988,7 +988,10 @@ clean:
 # The recipe below refuses to record a version dist/ does not actually carry:
 # a stale build cache would otherwise ship rebrew-<old>-*.whl beside a
 # manifest naming the new one, and every dist/ consumer finds files by name.
-# Toolchain lines record versions, never host paths (the manifest ships).
+# Toolchain lines record versions, never host paths (the manifest ships);
+# BUILD_PATH_PREFIX_MAP alike: the build env carries $(CURDIR), the recorded
+# line is the placeholder, so buildinfo does not leak the build-host path (it
+# makes build-repro's manifest compare fail at any second path).
 # The build backend is hash-verified against build-constraints.txt, whose
 # setuptools version must equal the pyproject.toml [build-system] pin.
 # setuptools= is parsed from pyproject.toml [build-system] (never hardcoded —
@@ -1064,7 +1067,7 @@ build: warn-uv-version
 	  echo "PYTHONHASHSEED=0"; \
 	  echo "PYTHONDONTWRITEBYTECODE=1"; \
 	  echo "PYTHONNOUSERSITE=1"; \
-	  echo "BUILD_PATH_PREFIX_MAP=$(CURDIR)=."; \
+	  echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."; \
 	  echo "ambient-env=neutralized (env -u PYTHONPATH PYTHONHOME PYTHONSTARTUP GIT_*)"; \
 	  echo "uv=$$uv_ver"; \
 	  echo "uv-version=$(UV_VERSION)"; \

@@ -1879,6 +1879,20 @@ class TestCiPins:
                 assert "uv --version" not in line
                 assert "uv python find" not in line
 
+    def test_buildinfo_records_no_host_path(self) -> None:
+        """Every buildinfo line is host-independent; `build-repro` compares it byte-for-byte across paths.
+
+        ``BUILD_PATH_PREFIX_MAP=``'s value is the one line that names the
+        checkout ($(CURDIR)): recording it verbatim ships the build host's
+        path in an attested artifact and fails the manifest compare at any
+        second path.  The build env still carries the real map; only the
+        recorded line is a placeholder.
+        """
+        build = MAKEFILE.read_text(encoding="utf-8")
+        build = build.split("\nbuild: warn-uv-version\n", 1)[1].split("\n# Prove the wheel", 1)[0]
+        assert 'echo "BUILD_PATH_PREFIX_MAP=<build-dir>=."' in build
+        assert "$(CURDIR)=." not in build.split('echo "name=rebrew"', 1)[1]
+
     def test_tools_helpers_run_on_the_pinned_interpreter(self) -> None:
         """``uv run --no-project`` takes the first interpreter it finds.
 
@@ -3522,8 +3536,10 @@ class TestCiAptInstall:
         nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         nap.chmod(0o755)
         env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}"}
+        # Explicit `pkg=version` override: bare names must carry an APT_PINS
+        # entry (the helper refuses floating installs), already asserted below.
         result = subprocess.run(
-            ["bash", str(self.HELPER), "definitely-not-installed"],
+            ["bash", str(self.HELPER), "definitely-not-installed=1.0"],
             env=env,
             capture_output=True,
             text=True,
@@ -3536,6 +3552,20 @@ class TestCiAptInstall:
         assert "apt-get update failed after 3 attempts" in result.stderr
         # install must not run when update never succeeded
         assert "install" not in calls.read_text(encoding="utf-8")
+        # A bare name with no pin is refused before apt runs at all, so a new
+        # CI package cannot silently float to the mirror's current version.
+        floating = subprocess.run(
+            ["bash", str(self.HELPER), "definitely-not-installed"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        assert floating.returncode == 1
+        assert "no APT_PINS entry for definitely-not-installed" in floating.stderr
 
 
 class TestCiUvSync:
