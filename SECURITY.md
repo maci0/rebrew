@@ -200,7 +200,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   can submit runs (admitted image, mounts, env, argv, timeout) that the
   server executes in namespace-confined warm sandboxes as its own user;
   `_decode_request` bounds the request shape and `_accept` caps answer
-  threads at 64 (`_SESSION_MAX_CONNECTIONS`), but there is no token,
+  threads at 64 (`_SESSION_MAX_CONNECTIONS`) and the request
+  receive is timeout-bounded (`_SESSION_RECEIVE_TIMEOUT_S` = 30 s in
+  `compiler/unshare.py`), but there is no token,
   peer-credential check, or per-request audit log for an
   accepted request (`_answer` now logs only a non-`UnshareError` fault as
   `warm session request failed` with traceback, without peer/image/argv
@@ -289,7 +291,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   discovery replies at their smaller caps, so a hostile or oversized
   body is refused without being held whole in memory; a client
   without a streaming `stream` method has already buffered its body,
-  and only then is the buffered length checked. The compile
+  and only then is the buffered length checked; `read_capped_body`
+  closes the response on every exit path, including an over-limit
+  exit, so the connection is returned instead of pinned. The compile
   cache `size_limit` still bounds locally compiled objects only, and that
   limit is project-supplied: the 500 MiB default (`_DEFAULT_SIZE_LIMIT` in
   `src/rebrew/compiler/cache.py`) is replaced by `[cache] size_limit_mib` from
@@ -390,6 +394,14 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
   plain `http` (above); `configure()` warns on a non-loopback `http://`
   host but does not refuse it.
+  The same knob table also validates `TRACEPARENT` (version-00,
+  non-zero ids; blank valid), `SSL_CERT_FILE`/`SSL_CERT_DIR`
+  (existing absolute file/directory; blank valid), `REBREW_XVFB_AUTH`
+  (absolute path; blank valid), and `SOURCE_DATE_EPOCH` (ASCII decimal
+  seconds in `0..253402300799`) in `src/rebrew/config/env.py`, so a
+  mistyped value is reported by `cfg effective` instead of silently
+  discarding trace context, failing the first presigned download, or
+  orphaning a spawned Xvfb.
 - **Ops bearer throttling and supervised parsers.** `rebrew ops serve`
   refuses a token under 32 bytes or under 8 distinct characters, and the
   HTTP layer (`src/rebrew/ops/http.py` `_auth_throttled`) answers 429
