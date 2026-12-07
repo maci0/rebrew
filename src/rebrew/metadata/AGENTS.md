@@ -6,7 +6,7 @@ package. Follow [field ownership](../../../docs/METADATA.md) and the root
 
 Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
-Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `compiler.toolchain`, `config`, `errors`, `registry`, `source.rename_ops`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
+Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `compiler.toolchain`, `config`, `errors`, `registry`, `source.discovery`, `source.rename_ops`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
 ## Contracts
 

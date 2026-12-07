@@ -82,6 +82,19 @@ def test_rollback_quarantines_concurrent_edit_at_removal(
     ]
 
 
+def test_nfd_extra_suffix_matches_nfc_configured_suffix(tmp_path: Path) -> None:
+    """A decomposing-volume filename's NFD suffix folds to the NFC extra."""
+    a, _, _ = _setup(tmp_path, "toml")
+    source = tmp_path / ("x.CAFE" + "\u0301")
+    source.write_text("int b(void) { return 2; }\n", encoding="utf-8")
+    expected = coordinated_inputs(tmp_path, [source])
+    with coordinated_transaction(
+        tmp_path, [source], expected_inputs=expected, extra_suffixes=frozenset({".café"})
+    ) as staged:
+        assert staged[source].read_text(encoding="utf-8") == "int b(void) { return 2; }\n"
+    assert a.exists()
+
+
 @pytest.mark.parametrize("backend", ["toml", "sqlite"])
 def test_rollback_restores_both_stores_and_source(tmp_path: Path, backend: str) -> None:
     a, out, stores = _setup(tmp_path, backend)

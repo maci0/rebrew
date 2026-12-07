@@ -284,8 +284,16 @@ def coordinated_transaction(
         }
     )
     stores = [metadata_store(path) for path in store_paths]
+    # ``fold_suffix`` (NFC + lower), not plain ``lower()``: an NFD suffix
+    # from a decomposing volume must match the NFC ``extra_suffixes`` the
+    # caller configured, as discovery already folds it.
+    from rebrew.source.discovery import fold_suffix
+
+    admitted = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"} | {
+        fold_suffix(suffix) for suffix in extra_suffixes
+    }
     for path in paths:
-        if path.suffix.lower() not in {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", *extra_suffixes}:
+        if fold_suffix(path.suffix) not in admitted:
             raise ValueError(f"only C/C++ source files can be staged: {path}")
         if path.is_symlink() or not path.resolve().is_relative_to(project_root):
             raise ValueError(f"source must be a non-symlink inside the project: {path}")

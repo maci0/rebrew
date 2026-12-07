@@ -616,6 +616,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "config",
             "errors",
             "registry",
+            "source.discovery",
             "source.rename_ops",
             "utils",
             "workspace",

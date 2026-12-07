@@ -2675,6 +2675,21 @@ class TestTargetNameValidation:
         """A name spelled NFD comes back NFC, the form the marker uses."""
         assert validate_target_name(NFD_NAME) == NFC_NAME
 
+    def test_derived_module_agrees_for_both_spellings(self) -> None:
+        """NFC deletes the composed letter; NFD must not keep its base.
+
+        Deriving before normalizing stripped the NFD spelling to
+        ``CAFE`` but the NFC one to ``CAF``: one target, two modules.
+        """
+        from types import SimpleNamespace
+
+        from rebrew.config.schema import target_module, target_module_value
+
+        assert target_module_value(None, NFC_NAME, "x") == "CAF"
+        assert target_module_value(None, NFD_NAME, "x") == "CAF"
+        cfg = SimpleNamespace(module="", target_name=NFD_NAME)
+        assert target_module(cfg) == "CAF"
+
     def test_nfd_key_loads_and_nfd_argument_selects_it(self, tmp_path: Path) -> None:
         """Both sides normalize: an NFD key and an NFD --target are one target."""
         toml = (

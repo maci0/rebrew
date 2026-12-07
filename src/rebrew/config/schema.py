@@ -48,7 +48,11 @@ def target_module_value(raw: Any, target: str, field_name: str) -> str:
     fails the load — an empty module drops every function out of
     verify/todo/status.
     """
-    derived = MODULE_STRIP_RE.sub("", target).upper()
+    # NFC before the strip: stripping first keeps the ASCII base of an
+    # NFD spelling (``cafe\u0301`` -> ``CAFE``) while deleting the composed
+    # letter of the NFC one (``café`` -> ``CAF``), so one target derived
+    # two modules from its two spellings.
+    derived = MODULE_STRIP_RE.sub("", unicodedata.normalize("NFC", target)).upper()
     if raw is None:
         text = derived
     elif isinstance(raw, str):
@@ -97,7 +101,9 @@ def target_module(cfg: Any) -> str:
     if target_module_name:
         return unicodedata.normalize("NFC", target_module_name)
     target = str(getattr(cfg, "target_name", "") or "")
-    return unicodedata.normalize("NFC", MODULE_STRIP_RE.sub("", target).upper())
+    # NFC before the strip, as in ``target_module_value``: an NFD target
+    # name would otherwise derive a different module than its NFC spelling.
+    return MODULE_STRIP_RE.sub("", unicodedata.normalize("NFC", target)).upper()
 
 
 def inventory_path_for(reversed_dir: Path | str, cfg: Any = None) -> Path:
