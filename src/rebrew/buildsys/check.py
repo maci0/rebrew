@@ -178,8 +178,9 @@ def _cmake_source_groups(
             index_doc = _load_json_file(index_files[-1])
         except OSError, ValueError:
             return None
-        if isinstance(index_doc, dict):
-            for obj in index_doc.get("objects", []):
+        objects = index_doc.get("objects") if isinstance(index_doc, dict) else None
+        if isinstance(objects, list):
+            for obj in objects:
                 if (
                     isinstance(obj, dict)
                     and obj.get("kind") == "codemodel"
@@ -217,7 +218,10 @@ def _cmake_source_groups(
     for config in configs if artifact is not None else configs[:1]:
         if not isinstance(config, dict):
             continue
-        for target_ref in config.get("targets", []):
+        target_refs = config.get("targets")
+        if not isinstance(target_refs, list):
+            continue
+        for target_ref in target_refs:
             if not isinstance(target_ref, dict) or not isinstance(target_ref.get("jsonFile"), str):
                 continue
             target_path = reply_dir / target_ref["jsonFile"]
@@ -245,16 +249,25 @@ def _cmake_source_groups(
             for group in groups:
                 toks: list[str] = []
                 if isinstance(group, dict):
-                    for frag in group.get("compileCommandFragments", []):
-                        if isinstance(frag, dict) and isinstance(frag.get("fragment"), str):
-                            toks.extend(frag["fragment"].split())
+                    frags = group.get("compileCommandFragments")
+                    if isinstance(frags, list):
+                        for frag in frags:
+                            if isinstance(frag, dict) and isinstance(frag.get("fragment"), str):
+                                toks.extend(frag["fragment"].split())
                 group_tokens.append(toks)
-            for src in target_doc.get("sources", []):
+            src_docs = target_doc.get("sources")
+            if not isinstance(src_docs, list):
+                continue
+            for src in src_docs:
                 if not isinstance(src, dict):
                     continue
                 idx = src.get("compileGroupIndex")
                 src_path = src.get("path")
-                if not isinstance(idx, int) or not isinstance(src_path, str):
+                if (
+                    isinstance(idx, bool)
+                    or not isinstance(idx, int)
+                    or not isinstance(src_path, str)
+                ):
                     continue
                 if 0 <= idx < len(group_tokens):
                     sources.setdefault(src_path, []).append(group_tokens[idx])

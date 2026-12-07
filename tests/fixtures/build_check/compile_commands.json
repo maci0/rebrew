@@ -1,0 +1,1 @@
+[{"file": "src/a.c", "directory": "/src", "command": "cl /O2 -c src/a.c", "output": "a.obj"}]
