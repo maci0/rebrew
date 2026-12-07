@@ -4,7 +4,7 @@ from __future__ import annotations
 
 lazy from pathlib import Path
 
-from tools.coverage_shards import partition, recorded_weights
+from tools.coverage_shards import discover_test_files, partition, recorded_weights
 
 
 def _files(tmp_path: Path, sizes: list[int]) -> list[Path]:
@@ -14,6 +14,35 @@ def _files(tmp_path: Path, sizes: list[int]) -> list[Path]:
         path.write_bytes(b"x" * size)
         files.append(path)
     return files
+
+
+def test_discovery_mirrors_pytest_collection(tmp_path: Path) -> None:
+    # pytest collects test_*.py and *_test.py recursively from tests/.
+    # A nested file the coverage gate missed would still run under
+    # `make test` (xdist) while the coverage job stayed green having
+    # never measured it, so discovery must cover the nested file too,
+    # and must not wander into build trees pytest skips.
+    tests = tmp_path / "tests"
+    (tests / "sub").mkdir(parents=True)
+    (tests / "build").mkdir()
+    (tests / "__pycache__").mkdir()
+    (tests / ".hidden").mkdir()
+    for rel in (
+        "test_top.py",
+        "sub/test_nested.py",
+        "sub/helper_test.py",
+        "sub/helper.py",
+        "build/test_built.py",
+        "__pycache__/test_cached.py",
+        ".hidden/test_hidden.py",
+    ):
+        (tests / rel).write_text("x = 1\n", encoding="utf-8")
+    found = [path.relative_to(tmp_path).as_posix() for path in discover_test_files(tests)]
+    assert found == [
+        "tests/sub/helper_test.py",
+        "tests/sub/test_nested.py",
+        "tests/test_top.py",
+    ]
 
 
 def test_every_file_lands_in_exactly_one_shard(tmp_path: Path) -> None:
@@ -57,6 +86,9 @@ def test_unmeasured_file_takes_the_median_not_zero(tmp_path: Path) -> None:
 
 
 def test_recorded_weights_sum_junit_times_per_file(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_beta.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text(
         '<?xml version="1.0"?><testsuites><testsuite>'
         '<testcase classname="tests.test_alpha" name="test_a" time="1.5"/>'
@@ -72,7 +104,32 @@ def test_recorded_weights_sum_junit_times_per_file(tmp_path: Path) -> None:
     }
 
 
+def test_recorded_weights_resolve_nested_and_class_classnames(tmp_path: Path) -> None:
+    # junit classnames carry the class suffix and nested packages:
+    # tests.sub.test_nested.TestNested must land on the nested file,
+    # never on a guessed tests/sub.py.
+    (tmp_path / "tests" / "sub").mkdir(parents=True)
+    (tmp_path / "tests" / "test_top.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "tests" / "sub" / "test_nested.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<?xml version="1.0"?><testsuites><testsuite>'
+        '<testcase classname="tests.sub.test_nested.TestNested" name="test_a" time="2.5"/>'
+        '<testcase classname="tests.sub.test_nested" name="test_b" time="0.5"/>'
+        '<testcase classname="tests.test_top.TestTop" name="test_c" time="1"/>'
+        '<testcase classname="tests.test_deleted" name="test_d" time="9"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    weights = recorded_weights(tmp_path, tmp_path)
+    assert weights == {
+        tmp_path / "tests" / "sub" / "test_nested.py": 3.0,
+        tmp_path / "tests" / "test_top.py": 1.0,
+    }
+
+
 def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "junit-0.xml").write_text("not xml", encoding="utf-8")
     (tmp_path / "junit-1.xml").write_text(
         '<testsuites><testsuite><testcase classname="tests.test_alpha" '

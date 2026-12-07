@@ -587,9 +587,10 @@ class TestCiPins:
         and never discards them itself; without an upload step the only
         timing record of the coverage gate died with the runner, so a slow
         shard or a growing test was invisible until the job timeout. The
-        step runs after `make coverage` under ``!cancelled()`` so a failed
-        run keeps its record too, and warns rather than errors when a run
-        died before any shard wrote one.
+        step runs after `make coverage` under ``always()`` so a failed,
+        cancelled or timed-out run keeps its record too (``!cancelled()``
+        would drop exactly the runs that hide a growing test), and warns
+        rather than errors when a run died before any shard wrote one.
         """
         import yaml
 
@@ -599,10 +600,15 @@ class TestCiPins:
         # `-rs` names every skip reason; without it a shard that skipped
         # vnu/nasm/angr tests still logs a bare count and reads as a full run.
         assert '"-rs"' in shards, "coverage shards must report skip reasons (-rs)"
+        # Discovery must mirror pytest collection (recursive test_*.py /
+        # *_test.py), or a nested test file runs under `make test` while
+        # the coverage gate never measures it.
+        assert "def discover_test_files" in shards
+        assert "discover_test_files(root" in shards
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
-        assert upload["if"] == "${{ !cancelled() }}"
+        assert upload["if"] == "${{ always() }}"
         assert upload["uses"].startswith("actions/upload-artifact@")
         assert upload["with"]["path"] == "build/coverage/junit-*.xml"
         assert upload["with"]["if-no-files-found"] == "warn"

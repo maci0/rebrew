@@ -17,6 +17,13 @@ process, so its default is fixed at the CI runner's count, not this host's
 CPUs: a test that leaks state into a later file then fails here exactly as
 it does in CI.
 
+Discovery mirrors pytest's own collection (``testpaths = ["tests"]`` with
+the default ``python_files``): every ``test_*.py`` and ``*_test.py`` under
+``tests/``, recursively, skipping pytest's default ``norecursedirs``.  A
+non-recursive glob would silently drop a nested test file from this gate
+while ``make test`` still ran it under xdist, so a green coverage job
+could pass a suite it never measured.
+
 Each shard also writes ``junit-{index}.xml`` (per-test times) beside its
 coverage JSON, kept even when a shard fails so a crashed or slow shard
 still leaves its record; CI uploads them (see ``.github/workflows/ci.yml``)
@@ -41,6 +48,32 @@ from xml.etree import ElementTree as ET
 #: Shards when ``--shards`` is not given: the CPUs of CI's ``ubuntu-24.04``
 #: runner, which runs ``make coverage`` with this default.
 DEFAULT_SHARDS = 4
+
+#: Directories pytest skips while recursing from a testpath (its default
+#: ``norecursedirs``).  ``.*`` covers dot-directories; the rest are build
+#: and cache trees a test file must never be collected from.
+_NO_RECURSE = frozenset({"build", "dist", "__pycache__", ".tox", ".venv", "node_modules"})
+
+
+def discover_test_files(tests_dir: Path) -> list[Path]:
+    """Every file pytest collection from *tests_dir* would visit, sorted.
+
+    pytest's default ``python_files`` matches ``test_*.py`` and
+    ``*_test.py`` recursively.  Passing the result to pytest explicitly
+    does not change what runs -- collection still applies the same names --
+    but it makes the shard split cover exactly the collected set, so a
+    nested file cannot fall out of the coverage gate unnoticed.
+    """
+    found = [
+        path
+        for path in tests_dir.rglob("*.py")
+        if (path.name.startswith("test_") or path.name.endswith("_test.py"))
+        and not any(
+            part in _NO_RECURSE or (part.startswith(".") and part not in {".", ".."})
+            for part in path.relative_to(tests_dir).parts[:-1]
+        )
+    ]
+    return sorted(found)
 
 
 def _project_root() -> Path:
@@ -83,13 +116,46 @@ def partition(
     return [sorted(shard) for shard in shards]
 
 
+def _resolve_classname(root: Path, classname: str) -> Path | None:
+    """Map a junit classname to the test file it ran in, or None.
+
+    pytest writes dotted module paths with an optional class suffix:
+    ``tests.test_alpha``, ``tests.test_alpha.TestAlpha``,
+    ``tests.sub.test_nested``, ``tests.sub.test_nested.TestNested`` (and,
+    without the ``tests`` package on the path, the same minus the prefix).
+    The longest dotted prefix that names a real ``.py`` file under
+    *root/tests* wins, so a class suffix never steals a nested file's
+    time and a nested file never collapses onto a top-level one.  A
+    ``tests/test_<name>.py`` path form is accepted too.  Unknown shapes
+    return None: their time is dropped, never credited to a guessed file.
+    """
+    if not classname:
+        return None
+    if "/" in classname:
+        candidate = root / classname
+        return candidate if candidate.suffix == ".py" and candidate.is_file() else None
+    parts = [part for part in classname.split(".") if part]
+    # Prefer the ``tests``-package reading (drop the leading segment);
+    # fall back to the whole dotted path for a run without that package.
+    sequences = [parts[1:], parts] if parts[:1] == ["tests"] else [parts]
+    for module_parts in sequences:
+        # A class suffix is one trailing segment that is not a module:
+        # try the full remainder first, then drop trailing segments.
+        for end in range(len(module_parts), 0, -1):
+            candidate = root / "tests" / Path(*module_parts[:end]).with_suffix(".py")
+            if candidate.is_file():
+                return candidate
+    return None
+
+
 def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     """Per-file seconds summed from the previous run's ``junit-*.xml``.
 
     A record that cannot be read is named on stderr and contributes
     nothing: its files then fall back to the median recorded load, not
-    zero.  Classnames are ``tests.test_<name>`` (the ``tests`` package on
-    ``pythonpath``); a ``tests/test_<name>.py`` path form is accepted too.
+    zero.  Classnames resolve through :func:`_resolve_classname`; a case
+    whose file cannot be found contributes nothing rather than a guessed
+    path, so stale records for deleted files never invent a load.
     """
     weights: dict[Path, float] = {}
     for record in sorted(out_dir.glob("junit-*.xml")):
@@ -99,19 +165,13 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
             print(f"coverage_shards.py: unreadable {record.name}: {error}", file=sys.stderr)
             continue
         for case in tree.iter("testcase"):
-            classname = case.get("classname") or ""
-            parts = classname.split(".")
-            if parts and parts[0] == "tests" and len(parts) > 1:
-                module = parts[1]
-            elif "/" in classname:
-                module = Path(classname).stem
-            else:
+            path = _resolve_classname(root, case.get("classname") or "")
+            if path is None:
                 continue
             try:
                 seconds = float(case.get("time") or 0)
             except ValueError:
                 continue
-            path = root / "tests" / f"{module}.py"
             weights[path] = weights.get(path, 0.0) + seconds
     return weights
 
@@ -134,7 +194,7 @@ def main() -> int:
         stale.unlink()
     for stale in out_dir.glob("junit-*.xml"):
         stale.unlink()
-    files = sorted((root / "tests").glob("test_*.py"))
+    files = discover_test_files(root / "tests")
     shards = partition(files, args.shards, weights or None)
     if weights:
         covered = sum(1 for path in files if path in weights)

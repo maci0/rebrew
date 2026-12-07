@@ -175,11 +175,12 @@ jobs:
         # coverage_shards.py writes build/coverage/junit-*.xml (per-test
         # times) even for a failed shard; without this the gate's only timing
         # record dies with the runner, so a slow shard or a test that grows
-        # is invisible until the job timeout. `!cancelled()` keeps failed
-        # runs' records too. Same pinned action as the package job's
-        # upload; warn (not error) only if a run died before any shard
-        # wrote one.
-        if: ${{ !cancelled() }}
+        # is invisible until the job timeout. `always()` keeps failed,
+        # cancelled and timed-out runs' records too -- a cancelled run is
+        # exactly where a growing test hides. Same pinned action as the
+        # package job's upload; warn (not error) only if a run died before
+        # any shard wrote one.
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-timings-${{ github.sha }}-${{ matrix.python-version }}
