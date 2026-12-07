@@ -318,8 +318,21 @@ def _read_body_capped(resp: Any, limit: int) -> bytes | None:
                 body += chunk
                 if len(body) > limit:
                     return None
-        except Exception:
-            body = None
+        except Exception as exc:
+            # A mid-stream transport failure (dropped connection, read
+            # timeout) is not a stand-in-without-streaming: discarding the
+            # partial body below and falling back to ``content``/``text``
+            # would resurrect whatever buffered copy the failed stream
+            # still exposes, silently answering with stale or truncated
+            # bytes.  Warn and report over-limit (``None``) so the caller
+            # surfaces a failure instead of trusting a partial body.
+            logger.warning(
+                "MCP streamed body read failed after %d bytes (%s: %s); discarding partial body",
+                0 if body is None else len(body),
+                type(exc).__name__,
+                exc,
+            )
+            return None
         if body is not None:
             return bytes(body)
     content = getattr(resp, "content", None)

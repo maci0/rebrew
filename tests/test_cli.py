@@ -969,6 +969,38 @@ class TestResolveSourceArg:
         assert any("during source resolution" in r.message for r in caplog.records)
         assert result == Path("0x1000")
 
+    def test_name_scan_skip_warns_not_debug_only(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A file skipped during the name scan must warn, not vanish at DEBUG.
+
+        Mirrors the VA-scan case: after a skip the lookup falls through to
+        stem matching, which can bind the wrong file. Force one file's
+        binding read to raise OSError (the name branch's catch).
+        """
+        import logging
+
+        import rebrew.cli as cli_mod
+
+        src = tmp_path / "target_func.c"
+        write_source(
+            src,
+            "/* ADDRESS: GAME 0x1000 */\nint f(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"GAME.0x1000": {"kind": "FUNCTION"}},
+        )
+        real = cli_mod.read_source_bindings
+
+        def _boom(path: Path, **kw: object) -> object:
+            if path == src:
+                raise OSError("unreadable source")
+            return real(path, **kw)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(cli_mod, "read_source_bindings", _boom)
+        with caplog.at_level(logging.WARNING, logger="rebrew.cli"):
+            resolve_source_arg(self._cfg(tmp_path), "f")
+        assert any("during source resolution" in r.message for r in caplog.records)
+
 
 class TestSelectAnnotation:
     """select_annotation: resolve the source, pick the annotation, parse --va."""

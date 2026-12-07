@@ -262,6 +262,40 @@ class TestCallMcpToolBranches:
         # 1 MiB cap at 64 KiB chunks: at most 17 pulls, never all 64.
         assert pulled <= MAX_MCP_RESPONSE_BYTES // 65536 + 1
 
+    def test_midstream_read_failure_discards_partial_body(self, caplog: Any) -> None:
+        # A dropped connection mid-stream must fail the call, not fall back
+        # to the buffered ``content``/``text`` a failed stream may expose.
+        import contextlib
+        from typing import ClassVar
+
+        def _gen() -> Any:
+            yield b'{"partial": '
+            raise ConnectionError("dropped mid-stream")
+
+        class _StreamResp:
+            status_code = 200
+            headers: ClassVar[dict[str, str]] = {"content-type": "application/json"}
+            content = b'{"stale": "buffered"}'
+            text = '{"stale": "buffered"}'
+
+            def raise_for_status(self) -> None:
+                return None
+
+            def iter_bytes(self) -> Any:
+                return _gen()
+
+            def close(self) -> None:
+                return None
+
+        @contextlib.contextmanager
+        def _stream(*a: object, **kw: object) -> Any:
+            yield _StreamResp()
+
+        client = SimpleNamespace(stream=_stream, post=lambda *a, **k: None)
+        with caplog.at_level(logging.WARNING, logger="rebrew.ghidra.client"):
+            assert _call_mcp_tool(client, "http://x", "t", {}, 1, "") is None
+        assert "streamed body read failed" in caplog.text
+
     def test_init_session_drops_crlf_id(self) -> None:
         from rebrew.ghidra.client import init_mcp_session
 

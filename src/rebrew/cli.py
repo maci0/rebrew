@@ -2098,7 +2098,15 @@ def resolve_source_arg(cfg: ProjectConfig, source_arg: str) -> Path:
                     function_entries=_func_entries,
                 )
             except OSError, ValueError:
-                log.debug("Skipping %s during source resolution", src, exc_info=True)
+                # WARNING, not DEBUG, matching the VA branch above: a skipped
+                # file can make a name lookup miss its true definition and
+                # fall through to stem matching (wrong-file hazard), and a
+                # DEBUG line is invisible at the default level.
+                log.warning(
+                    "Skipping %s during source resolution (name match may be missed)",
+                    src,
+                    exc_info=True,
+                )
                 continue
             for ann in annos:
                 if not ann.is_function:

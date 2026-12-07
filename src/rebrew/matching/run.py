@@ -341,7 +341,13 @@ def run_single_ga(
                     project_root=getattr(p.cfg, "root", None),
                 )
             except Exception as exc:
-                log.debug("ceiling annotation parse failed for %s: %s", p.seed_c, exc)
+                # WARNING, not DEBUG: the parse failure skips ceiling
+                # documentation entirely, so at the default level the run
+                # looks identical to one with no ceiling — the operator
+                # cannot tell why no BLOCKER was written.
+                log.warning(
+                    "ceiling annotation parse failed for %s: %s", p.seed_c, exc, exc_info=True
+                )
                 annos = []
             ann = select_annotation(annos, p.symbol) or (annos[0] if annos else None)
             module = ann.module if ann is not None else ""
@@ -866,8 +872,13 @@ def _classify_ga_ceiling(
         return None
     except Exception as exc:
         # Best-effort: a classification failure must not crash the run or
-        # write a bogus ceiling marker.
-        log.debug("ceiling classification failed: %s", exc)
+        # write a bogus ceiling marker. WARNING, not DEBUG: the failure
+        # silently drops the ceiling documentation (no BLOCKER written),
+        # indistinguishable from a run whose champion genuinely has no
+        # classifiable ceiling at the default log level.
+        log.warning(
+            "ceiling classification failed for VA 0x%x: %s", va_int, exc, exc_info=True
+        )
         return None
 
 

@@ -2464,6 +2464,24 @@ class TestGaCeiling:
         )
         assert seen["code"] == b"\x8b\xc1"
 
+    def test_classify_ga_ceiling_failure_warns_not_debug_only(
+        self, monkeypatch: Any, caplog: Any
+    ) -> None:
+        """A classification failure drops ceiling documentation; it must warn."""
+        import logging
+
+        from rebrew.matching.run import _classify_ga_ceiling
+
+        class _GA:
+            cs_mode = "CS_MODE_32"
+
+            def compile_source(self, src: str, *, use_memo: bool = True) -> Any:
+                raise RuntimeError("compile cache exploded")
+
+        with caplog.at_level(logging.WARNING, logger="rebrew.matching.run"):
+            assert _classify_ga_ceiling(_GA(), "int f(void){return 0;}", b"\x8b\xc3", 0x1000) is None
+        assert any("ceiling classification failed" in r.message for r in caplog.records)
+
     def test_compile_source_use_memo_false_rebuilds_stripped_entry(self, monkeypatch: Any) -> None:
         """`use_memo=False` skips the memo in both directions: a consumer that
         needs the code bytes must not be handed a stripped entry, and its
