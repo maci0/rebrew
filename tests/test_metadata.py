@@ -1489,6 +1489,30 @@ class TestProvenance:
                 "verification", {**evidence, "measured_at": "2026-01-01T00:00:00"}
             )
 
+    def test_status_canonicalized_and_vocabulary_enforced(self) -> None:
+        from rebrew.metadata.functions import validate_metadata_field
+
+        assert validate_metadata_field("status", "exact") == "EXACT"
+        assert validate_metadata_field("status", " NEAR_MATCH ") == "NEAR_MATCHING"
+        assert validate_metadata_field("status", "") == ""
+        for bad in ("BogusStatus", "INTERNAL_ERROR", "NOT_RUN"):
+            with pytest.raises(ValueError, match="unknown STATUS"):
+                validate_metadata_field("status", bad)
+        with pytest.raises(ValueError, match="status must be str"):
+            validate_metadata_field("status", 123)  # type: ignore[arg-type]
+        # Evidence status shares the stores' vocabulary (data statuses too):
+        # readers compare evidence.status to the row status for equality.
+        from rebrew.metadata.functions import validate_provenance_table
+
+        ev = {"status": "near_match", "writer": "verify", "input_hash": "a" * 64}
+        assert validate_provenance_table("verification", ev)["status"] == "NEAR_MATCHING"
+        ev["status"] = "VERIFIED"  # data-store status
+        assert validate_provenance_table("verification", ev)["status"] == "VERIFIED"
+        for bad in ("BogusStatus", "INTERNAL_ERROR", ""):
+            ev["status"] = bad
+            with pytest.raises(ValueError, match="verification STATUS|non-empty status"):
+                validate_provenance_table("verification", ev)
+
 
 class TestProvenanceReplay:
     """A replayed run replays its writes, so the stamp is an input, not output.

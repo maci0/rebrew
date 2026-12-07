@@ -475,6 +475,24 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             raise ValueError("verification input_hash must be a SHA256 digest")
         if value["writer"] not in {"test", "verify"}:
             raise ValueError("verification evidence is produced only by test/verify")
+        # Evidence describes the row's STATUS, and readers compare the two
+        # spellings for equality (current_similarity, lint similarity check),
+        # so persist the same canonical vocabulary: alias-folded and known
+        # to one of the two stores (function KNOWN_STATUSES or data
+        # DATA_STATUSES, which share no owner here).  Local import: data
+        # imports this module's field types.
+        evidence_status = workspace_canonical_status(value["status"])
+        if not evidence_status:
+            raise ValueError("verification requires a non-empty status")
+        from rebrew.metadata.data import DATA_STATUSES
+
+        if evidence_status not in KNOWN_STATUSES | DATA_STATUSES:
+            raise ValueError(
+                f"unknown verification STATUS {evidence_status!r} "
+                f"(expected one of {sorted(KNOWN_STATUSES | DATA_STATUSES)})"
+            )
+        if evidence_status != value["status"]:
+            value = {**value, "status": evidence_status}
         if "linked_image" in value and not portable_path_parts(value["linked_image"]):
             raise ValueError("verification linked_image must be a path inside the project")
         if "measured_at" in value:
@@ -557,6 +575,22 @@ def validate_metadata_field(key: str, value: Any) -> Any:
                 raise ValueError(f"size must be non-negative, got {value!r}")
             return size
         raise ValueError(f"size must be an int, got {value!r}")
+    if key == "status":
+        if not isinstance(value, str):
+            raise ValueError(f"status must be str, got {type(value).__name__}")
+        # Persisted STATUS is canonical: upper-case, alias-folded, and in
+        # KNOWN_STATUSES — same gate update_statuses_batch applies to
+        # new_status and validate_data_field applies to data rows.  Without
+        # it a generic writer could persist 'exact', 'NEAR_MATCH', or a
+        # never-persisted INTERNAL_ERROR/NOT_RUN that lint E004 then rejects
+        # and consumers switching on the exact string silently miss.
+        # Empty stays allowed: it means "no classification yet".
+        canonical = workspace_canonical_status(value)
+        if canonical and canonical not in KNOWN_STATUSES:
+            raise ValueError(
+                f"unknown STATUS {canonical!r} (expected one of {sorted(KNOWN_STATUSES)})"
+            )
+        return canonical
     if key == "blocker_delta" and isinstance(value, str):
         with contextlib.suppress(ValueError):
             return parse_int_literal(value.strip())
