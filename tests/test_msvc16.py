@@ -85,6 +85,18 @@ class TestCompileC:
             compile_c(src, tmp_path / "sandbox")
 
 
+class TestDosCommandInjection:
+    """Flags splice into a DOSBox autoexec line; a DOS separator or ``%``
+    in one would run a second DOS command instead of reaching CL."""
+
+    @pytest.mark.parametrize(
+        "flag", ["/c & echo pwned", "/D%PATH%", '/DNAME="x y"', "", "/c\nmount z /"]
+    )
+    def test_refuses_dos_separators(self, tmp_path: Path, flag: str) -> None:
+        with pytest.raises(Msvc16Error, match="command separators"):
+            compile_c("int x;\n", tmp_path, cflags=[flag])
+
+
 class TestStageTreeSource:
     def test_symlink_failure_copies_tree(self, tmp_path: Path, monkeypatch) -> None:
         """Windows without Developer Mode cannot symlink; staging copies."""

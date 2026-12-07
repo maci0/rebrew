@@ -78,9 +78,17 @@ def compile_c(
     Raises:
         Msvc16Error: toolchain/DOSBox missing, compile failure, or no object.
     """
-    vc = _find_vc152(version)
-
     flags = cflags if cflags is not None else ["/c", "/nologo"]
+    # Flags are spliced into a DOSBox autoexec line, which DOS parses as a
+    # batch command: ``&``/``|``/``<``/``>``/``^`` start a new command,
+    # ``%`` expands an environment variable, and a quote truncates the
+    # argument.  A flag carrying one would run arbitrary DOS commands
+    # inside the sandbox instead of reaching CL.  Refuse, mirroring
+    # delphi16's DCC-argument check.
+    for flag in flags:
+        if not flag or any(ord(ch) < 32 or ch in '&|<>^%"' for ch in flag):
+            raise Msvc16Error("CL flag contains DOS command separators or control characters")
+    vc = _find_vc152(version)
     cmd = "C:\\BIN\\CL.EXE " + " ".join(flags) + f" {STAGED_SOURCE_NAME} > C:\\clout.txt"
     obj, log, src_name = compile_staged_source(
         vc,
