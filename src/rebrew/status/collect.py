@@ -797,6 +797,22 @@ def native_tail_span(
     return end, native_end - end
 
 
+def _similarity_mean(values: list[float]) -> float:
+    """Mean of stored similarities without intermediate overflow.
+
+    ``sum(values) / len(values)`` overflows to inf for hand-edited finite
+    similarities near float max (two 1e308 entries), and that inf then
+    breaks JSON output (``allow_nan=False``). The running mean below
+    stays finite for every finite input.
+    """
+    try:
+        return math.fsum(values) / len(values)
+    except OverflowError:
+        # Intermediate overflow (entries near float max): scale down by the
+        # count first, then the sum fits and the mean is exact at scale.
+        return math.fsum(value / len(values) for value in values)
+
+
 def _span_intervals(
     text: bytes, text_va: int, spans: list[tuple[int, int]]
 ) -> list[tuple[int, int]]:
@@ -1463,7 +1479,7 @@ def collect_status(
             if tail is not None:
                 native_tails.append(tail)
     report.similarity = {
-        status: {"count": len(values), "mean": sum(values) / len(values)}
+        status: {"count": len(values), "mean": _similarity_mean(values)}
         for status, values in similarity_values.items()
     }
     report.status_counts = status_counts

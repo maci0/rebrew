@@ -1000,14 +1000,18 @@ def show_ga_history(cfg: ProjectConfig, json_output: bool, *, target: str = "") 
             if rec.get("matched"):
                 matched += 1
             score = rec.get("score")
-            if (
-                isinstance(score, (int, float))
-                and not isinstance(score, bool)
-                and math.isfinite(score)
-            ):
-                score_sum += float(score)
+            if isinstance(score, (int, float)) and not isinstance(score, bool):
+                # math.isfinite raises OverflowError on a huge int from a
+                # hand-edited run log; compare before converting instead.
+                if isinstance(score, float) and not math.isfinite(score):
+                    continue
+                try:
+                    score_value = float(score)
+                except OverflowError:
+                    continue
+                score_sum += score_value
                 scored_count += 1
-                best_score = score if best_score is None else min(best_score, float(score))
+                best_score = score_value if best_score is None else min(best_score, score_value)
     except OSError:
         log.warning("GA run history truncated: log unreadable", exc_info=True)
     records = load_ga_runs(cfg.root, target=target, limit=10)

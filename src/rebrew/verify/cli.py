@@ -604,6 +604,39 @@ def _parking_equal(previous_status: str, current_status: str) -> bool:
     return current_status in _NEUTRAL_BAND or previous_status in _NEUTRAL_BAND
 
 
+def _pct_dropped(previous: float, current: float) -> bool:
+    """Whether *current* percent dropped past the regression threshold.
+
+    Compare in the input type first: ``float(huge_int)`` raises
+    ``OverflowError``, and ``_COMPARE_DROP_PCT`` is a small finite shift, so
+    an int past float range is decided by the comparison alone (a huge
+    previous percent against a finite current one is a drop).
+    """
+    if isinstance(previous, int) and isinstance(current, int):
+        return previous - current > _COMPARE_DROP_PCT
+    try:
+        return float(current) < float(previous) - _COMPARE_DROP_PCT
+    except OverflowError:
+        # A huge int past float range: positive dwarfs any finite percent,
+        # negative sits below every finite percent minus the threshold.
+        huge = previous if isinstance(previous, int) else current
+        return huge > 0 if huge is previous else huge < 0
+
+
+def _report_int(value: Any) -> int:
+    """A report ``delta`` as an int; unusable values read as 0.
+
+    ``int(float("nan"))`` raises and ``int(12.9)`` silently truncates a
+    corrupt float delta; a hand-edited baseline must neither crash
+    ``--compare`` nor invent a byte count. Huge ints pass through exact.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return 0
+    if isinstance(value, float) and not math.isfinite(value):
+        return 0
+    return int(value) if isinstance(value, int) else 0
+
+
 def _va_display(key: Any) -> str:
     """Render a canonical VA key back to a readable string."""
     if isinstance(key, int) and key >= 0:
@@ -673,7 +706,7 @@ def diff_reports(
                         ),
                         "previous_status": previous_status,
                         "current_status": current_status,
-                        "delta": int(current_item.get("delta", 0)),
+                        "delta": _report_int(current_item.get("delta", 0)),
                     }
                 )
             else:
@@ -712,7 +745,7 @@ def diff_reports(
                 and not isinstance(curr_pct, bool)
                 and (not isinstance(prev_pct, float) or math.isfinite(prev_pct))
                 and (not isinstance(curr_pct, float) or math.isfinite(curr_pct))
-                and curr_pct < prev_pct - _COMPARE_DROP_PCT
+                and _pct_dropped(prev_pct, curr_pct)
             ):
                 regressions.append(
                     {
@@ -720,9 +753,9 @@ def diff_reports(
                         "name": str(current_item.get("name") or previous_item.get("name", "")),
                         "previous_status": previous_status,
                         "current_status": current_status,
-                        "delta": int(current_item.get("delta", 0)),
-                        "previous_match_percent": floor_pct(float(prev_pct), 100, 1),
-                        "current_match_percent": floor_pct(float(curr_pct), 100, 1),
+                        "delta": _report_int(current_item.get("delta", 0)),
+                        "previous_match_percent": floor_pct(prev_pct, 100, 1),
+                        "current_match_percent": floor_pct(curr_pct, 100, 1),
                     }
                 )
                 continue
@@ -733,7 +766,7 @@ def diff_reports(
             "name": str(current_item.get("name") or previous_item.get("name", "")),
             "previous_status": previous_status,
             "current_status": current_status,
-            "delta": int(current_item.get("delta", 0)),
+            "delta": _report_int(current_item.get("delta", 0)),
         }
         if current_order < previous_order:
             improvements.append(change)
@@ -3943,9 +3976,21 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
         # always present, so ``.get(..., 0)`` never substitutes: an absent delta
         # printed as ``NoneB``.  Treat it as the unmeasured value it is.
         delta = r.get("delta")
-        dt = f"{delta}B" if isinstance(delta, (int, float)) and not isinstance(delta, bool) else "-"
+        dt = (
+            f"{delta}B"
+            if isinstance(delta, (int, float))
+            and not isinstance(delta, bool)
+            and (not isinstance(delta, float) or math.isfinite(delta))
+            else "-"
+        )
         sim = r.get("similarity")
-        sim_str = f"{sim:.1f}%" if isinstance(sim, (int, float)) else "-"
+        sim_str = (
+            f"{sim:.1f}%"
+            if isinstance(sim, (int, float))
+            and not isinstance(sim, bool)
+            and (not isinstance(sim, float) or math.isfinite(sim))
+            else "-"
+        )
         table.add_row(
             r["va"], untrusted_ident(r["name"]), f"{r['size']}B", st_str, pct, dt, sim_str
         )

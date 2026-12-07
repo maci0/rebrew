@@ -44,16 +44,40 @@ class TestVerifyDiff:
         assert diff["removed"] == []
         assert diff["unchanged_count"] == 2
 
-    def test_diff_regression(self) -> None:
+    def test_compare_tolerates_huge_int_percent_and_nan_delta(self) -> None:
+        """A hand-edited baseline with a past-float-range percent or a NaN
+        delta must not crash ``--compare`` (``float(huge)`` / ``int(nan)``)."""
         previous = {
-            "results": [{"va": "0x10001000", "name": "func_a", "status": "EXACT", "delta": 0}]
+            "results": [
+                {
+                    "va": "0x1000",
+                    "name": "a",
+                    "status": "NEAR_MATCHING",
+                    "match_percent": 10**400,
+                    "delta": float("nan"),
+                }
+            ]
         }
         current = {
-            "results": [{"va": "0x10001000", "name": "func_a", "status": "STUB", "delta": 4}]
+            "results": [
+                {
+                    "va": "0x1000",
+                    "name": "a",
+                    "status": "NEAR_MATCHING",
+                    "match_percent": 0,
+                    "delta": float("nan"),
+                }
+            ]
         }
-
         diff = diff_reports(previous, current)
         assert len(diff["regressions"]) == 1
+        assert diff["regressions"][0]["delta"] == 0
+
+    def test_diff_regression(self) -> None:
+        diff = diff_reports(
+            {"results": [{"va": "0x10001000", "name": "func_a", "status": "EXACT", "delta": 0}]},
+            {"results": [{"va": "0x10001000", "name": "func_a", "status": "STUB", "delta": 4}]},
+        )
         assert diff["regressions"][0]["previous_status"] == "EXACT"
         assert diff["regressions"][0]["current_status"] == "STUB"
         assert diff["regressions"][0]["delta"] == 4

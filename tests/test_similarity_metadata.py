@@ -191,6 +191,14 @@ def test_status_ignores_nonfinite_similarity(tmp_path: Path) -> None:
     json.dumps(report.to_dict(), allow_nan=False)
 
 
+def test_status_similarity_mean_survives_float_max_entries() -> None:
+    """Two finite similarities near float max must not overflow the mean to inf."""
+    from rebrew.status.collect import _similarity_mean
+
+    assert _similarity_mean([1e308, 1e308]) == 1e308
+    assert _similarity_mean([57.3, 99.9, 0.0]) == 52.4
+
+
 def test_lint_requires_a_verdict_for_similarity(tmp_path: Path) -> None:
     cfg = _project(tmp_path)
     path = tmp_path / "rebrew-functions.toml"
