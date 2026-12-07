@@ -46,6 +46,14 @@
 
 ### Fixed
 
+- The per-file address-comment dialect reads `[targets.<name>].module` and
+  `[project].shared_dir` as `load_config` does. A module the loader trims
+  (`"SERVER "`) or replaces by the derived name (a non-string) keyed no
+  target, so `address_comments_for_file(..., module=...)` answered the
+  project's dialect instead of the target's and an anchor in the target's
+  dialect was not found; a blank `shared_dir`, which the loader reads as no
+  shared sources, made every lookup raise `shared_dir must not be empty`.
+  (D-engines10-2006)
 - `rebrew library match` opens a `targets.<name>.external_libs` path spec
   relative to the project root and accepts `\` separators, as `library
   identify` and `library inspect` do. It opened the spec relative to the

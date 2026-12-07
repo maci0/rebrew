@@ -23,6 +23,7 @@ from rebrew.config.schema import (
     normalized_targets,
     read_toml_doc,
     required_path,
+    target_module_value,
 )
 from rebrew.errors import (
     ConfigError,
@@ -212,13 +213,18 @@ def address_comment_layout(root: Path, raw: dict[str, Any]) -> AddressCommentLay
     """Resolve source roots once per parsed document, not once per source file."""
     project = as_table(raw.get("project", {}), "project")
     targets = normalized_targets(as_table(raw.get("targets", {}), "targets"))
+    # Read shared_dir and module as load_config does.
     shared = project.get("shared_dir", "src/shared")
     shared_root = (
-        required_path(root, shared, "src/shared", "shared_dir").resolve() if shared else None
+        required_path(root, shared, "src/shared", "shared_dir").resolve()
+        if shared is not None and str(shared).strip()
+        else None
     )
     rows = []
     for name, target in targets.items():
-        target_module_name = str(target.get("module") or re.sub(r"[^A-Za-z0-9_]", "", name.upper()))
+        target_module_name = target_module_value(
+            target.get("module"), name, f"[targets.{name}].module"
+        )
         rows.append(
             AddressCommentTarget(
                 module_key=preset_module_key(target_module_name),

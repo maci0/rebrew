@@ -253,6 +253,32 @@ class TestCommentConfiguration:
         assert live in address_comments.PROJECT_TOML
         assert live in address_comments.PROJECT_LAYOUT
 
+    @pytest.mark.parametrize("module", ['"SERVER "', "7"])
+    def test_module_follows_the_loader(self, tmp_path: Path, module: str) -> None:
+        """A module the loader trims, or replaces by the derived name, keys the target's dialect."""
+        from rebrew.config import target_module
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            f'[targets.server]\nbinary = "s.exe"\nmodule = {module}\nreversed_dir = "src"\n'
+            '[targets.server.address_comments]\nstyle = "cpp"\n'
+        )
+        source = tmp_path / "src" / "f.c"
+        source.parent.mkdir()
+        cfg = load_config(root=tmp_path, target="server")
+        assert target_module(cfg) == "SERVER"
+        found = address_comments_for_file(source, module="SERVER", project_root=tmp_path)
+        assert found == cfg.address_comments
+        assert found.style == "cpp"
+
+    def test_blank_shared_dir_means_no_shared_sources(self, tmp_path: Path) -> None:
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\nshared_dir = " "\n[project.address_comments]\nstyle = "cpp"\n'
+            '[targets.server]\nbinary = "s.exe"\nmodule = "SERVER"\nreversed_dir = "src"\n'
+        )
+        cfg = load_config(root=tmp_path, target="server")
+        assert cfg.shared_dir is None
+        assert address_comments_for_file(tmp_path / "src" / "f.c").style == "cpp"
+
     def test_project_target_override_registration_and_metadata_read(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text(
             '[project.address_comments]\nstyle = "cpp"\n'
