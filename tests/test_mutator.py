@@ -215,9 +215,9 @@ class TestPragmaMutations:
 
     def test_toggle_check_stack(self) -> None:
         added = mut_toggle_check_stack_pragma(self.SRC, _rng())
-        assert added is not None and added.startswith("#pragma check_stack(off)")
+        assert added == "#pragma check_stack(off)\n" + self.SRC + "\n"
         removed = mut_toggle_check_stack_pragma(added, _rng())
-        assert removed is not None and "pragma" not in removed
+        assert removed == "\n" + self.SRC + "\n"
 
     def test_add_auto_inline_wraps_function(self) -> None:
         out = mut_add_auto_inline_pragma(self.SRC, _rng())
@@ -1142,24 +1142,18 @@ class TestToggleCharSignedness:
 
 class TestComparisonBoundary:
     def test_ge_one_to_gt_zero(self) -> None:
-        result = mut_comparison_boundary("if (x >= 1)", _rng())
-        assert result is not None
-        assert "> 0" in result
+        # Exact output: "> 0" in result also passes a mangled "if (x >= 0)"
+        # (boundary shifted to the wrong value) or one that clobbers operands.
+        assert mut_comparison_boundary("if (x >= 1)", _rng()) == "if (x > 0)"
 
     def test_gt_zero_to_ge_one(self) -> None:
-        result = mut_comparison_boundary("if (x > 0)", _rng())
-        assert result is not None
-        assert ">= 1" in result
+        assert mut_comparison_boundary("if (x > 0)", _rng()) == "if (x >= 1)"
 
     def test_le_zero_to_lt_one(self) -> None:
-        result = mut_comparison_boundary("if (x <= 0)", _rng())
-        assert result is not None
-        assert "< 1" in result
+        assert mut_comparison_boundary("if (x <= 0)", _rng()) == "if (x < 1)"
 
     def test_lt_one_to_le_zero(self) -> None:
-        result = mut_comparison_boundary("if (x < 1)", _rng())
-        assert result is not None
-        assert "<= 0" in result
+        assert mut_comparison_boundary("if (x < 1)", _rng()) == "if (x <= 0)"
 
     def test_no_match_returns_none(self) -> None:
         assert mut_comparison_boundary("if (x == 0)", _rng()) is None

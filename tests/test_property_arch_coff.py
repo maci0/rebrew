@@ -176,6 +176,16 @@ class TestCoffSymbolNamesRobust:
         names = _coff_symbol_names(data)
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
+        # Derivable invariant, not just shaping: too-short input and any
+        # table declared before the header or running past the buffer
+        # refuse to []. A bug clipping offset/count instead of refusing
+        # invents names from header bytes and fails here.
+        if len(data) < 20:
+            assert names == []
+        else:
+            offset, count = struct.unpack_from("<II", data, 8)
+            if offset < 20 or offset + count * 18 + 4 > len(data):
+                assert names == []
 
     @st.composite
     def _coff_blob(self: st.DrawFn) -> bytes:
@@ -194,6 +204,10 @@ class TestCoffSymbolNamesRobust:
         names = _coff_symbol_names(data)
         assert isinstance(names, list)
         assert all(isinstance(n, str) for n in names)
+        # No name may contain bytes absent from the input: a bad
+        # string-table slice that fabricates or copies foreign bytes fails.
+        for name in names:
+            assert name.encode("utf-8", "surrogateescape").split(b"\x00")[0] in data or name == ""
 
     @settings(max_examples=50)
     @given(st.integers(0, 0x10000), st.binary(min_size=1, max_size=8))

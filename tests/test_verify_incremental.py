@@ -2667,6 +2667,11 @@ class TestNonUtf8PathText:
         (cfg.reversed_dir / os.fsdecode(b"caf\xe9.h")).write_bytes(b"typedef int A;\n")
         digest = headers_hash(cfg)
         assert isinstance(digest, str) and len(digest) == 64
+        # A lossy decode (errors="replace") hashes caf\xe9/caf\xea alike and
+        # still yields 64 hex chars; the sibling test below separates names
+        # only after deleting the file. Pin stability here so a widening
+        # cache that serves a stale digest also fails.
+        assert digest == headers_hash(cfg)
 
     def test_headers_hash_separates_distinct_non_utf8_names(self, tmp_path: Path) -> None:
         """Two different legacy names must not fold into one digest."""
@@ -2686,6 +2691,7 @@ class TestNonUtf8PathText:
         cfg = self._cfg(tmp_path, os.fsdecode(b"references/caf\xe9"))
         digest = compiler_config_hash(cfg)
         assert isinstance(digest, str) and len(digest) == 64
+        assert digest == compiler_config_hash(cfg)
 
     def test_compiler_config_hash_separates_non_utf8_includes(self, tmp_path: Path) -> None:
         first = compiler_config_hash(self._cfg(tmp_path, os.fsdecode(b"references/caf\xe9")))

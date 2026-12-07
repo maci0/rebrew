@@ -94,7 +94,11 @@ class TestPeChecksum:
         from rebrew.formats.pe_headers import _pe_checksum
 
         data = _fixture() + b"\x00" * 200_000
-        assert _pe_checksum(data) > 0xFFFF
+        # Exact value, not merely >0xFFFF: a checksum that drops or doubles
+        # the length term still exceeds 0xFFFF here but is wrong.
+        assert _pe_checksum(data) == 260581
+        # Length term: appending a zero word changes only FileLength.
+        assert _pe_checksum(data + b"\x00\x00") == _pe_checksum(data) + 2
 
     def test_checksum_verifies_with_pefile(self) -> None:
         """pefile recomputes the checksum independently; its verifier must

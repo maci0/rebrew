@@ -802,8 +802,13 @@ class TestMalformedInputRobustness:
             return
         # LIEF may tolerate partial headers — the result must be usable.
         assert isinstance(info, BinaryInfo)
-        # Touching the basic fields must not raise.
-        assert isinstance(info.sections, dict)
+        # Only the truncated-ELF case survives above (all other garbage is
+        # rejected): pin its empty shape so a loader that fabricates a
+        # section or address from zeroed header bytes cannot pass here.
+        assert info.format == "elf"
+        assert info.sections == {}
+        assert info.image_base == 0
+        assert info.text_size == 0
 
     def test_hypothesis_random_bytes_no_crash(self, tmp_path: Path) -> None:
         """Property: random bytes (incl. truncated PE/ELF/Mach-O headers)

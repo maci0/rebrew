@@ -2483,6 +2483,13 @@ class TestGABuildCacheKey:
         weird = "inc/\udc80"
         key = _ga_cache_key("int f(void){return 0;}", "/O2", "cl", weird, [weird])
         assert isinstance(key, str) and len(key) == 16
+        # Length alone lets a lossy encode pass: replacing the surrogate
+        # with "?" collides inc/<DC80>, inc/<DC81>, and plain inc/ into one
+        # cache key, serving the wrong object.
+        assert key == _ga_cache_key("int f(void){return 0;}", "/O2", "cl", weird, [weird])
+        other = "inc/\udc81"
+        assert key != _ga_cache_key("int f(void){return 0;}", "/O2", "cl", other, [other])
+        assert key != _ga_cache_key("int f(void){return 0;}", "/O2", "cl", "inc/", ["inc/"])
 
     def test_key_partitions_by_link_inputs(self) -> None:
         from rebrew.matching.ga import _ga_cache_key

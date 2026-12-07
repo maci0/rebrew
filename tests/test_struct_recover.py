@@ -830,6 +830,16 @@ class TestStructRecoverFuzz:
         ev = parse_decomp_for_structs(mutated_text)
         assert isinstance(ev.named, dict)
         assert isinstance(ev.anonymous, dict)
+        # Invariants a mutation must never break: offsets are capped and
+        # widths/counts positive.  A parser that mints a negative offset
+        # or zero width from mutated bytes fails here, not on type alone.
+        for table in (ev.named, ev.anonymous):
+            for key, evidence in table.items():
+                assert isinstance(key, str) and key
+                for offset, widths in evidence.offsets.items():
+                    assert 0 <= offset <= 0x1000000, (key, offset)
+                    for width, count in widths.items():
+                        assert width > 0 and count > 0, (key, offset, width, count)
 
 
 def test_a_line_comment_is_not_a_declared_type() -> None:

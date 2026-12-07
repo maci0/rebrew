@@ -26,9 +26,15 @@ class TestFlagsToAxes:
 class TestGenerateFlagCombinations:
     def test_quick_tier_nonempty(self) -> None:
         combos = generate_flag_combinations("quick", "msvc-6.0")
-        assert isinstance(combos, list)
-        assert len(combos) > 0
-        assert all(isinstance(c, str) for c in combos)
+        # Exact sweep pins the bug a nonempty check lets through: a dropped
+        # axis halves the count, a duplicated axis inflates it, and a lost
+        # empty combo changes the baseline compile slot.
+        assert len(combos) == 192
+        assert len(set(combos)) == 192
+        assert combos == sorted(combos)
+        assert combos[0] == ""
+        assert "/Ox /Gr" in combos
+        assert all(c.startswith("/") or c == "" for c in combos)
 
     def test_combinations_are_valid_flag_strings(self) -> None:
         combos = generate_flag_combinations("targeted", "msvc-6.0")
