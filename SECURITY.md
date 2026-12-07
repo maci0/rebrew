@@ -305,7 +305,8 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 These are checked behaviors, not guarantees beyond their stated scope.
 
 - **PostgreSQL schema validation.** `PgsqlStore._present` checks the exact
-  columns, primary key, and both CHECK constraints. It caches successful
+  columns, primary key, and the CHECK constraints (`_PATH_CHECK` on
+  `path`, `revision > 0`, `schema_version = 1`). It caches successful
   checks per connection and revalidates on a fresh connection. An advisory
   lock serializes first-use DDL. Queries have a 30-second statement timeout
   and diagnostics are redacted.
