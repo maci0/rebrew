@@ -1396,6 +1396,8 @@ def _read_document(path: Path, target: str) -> CoverageSnapshot:
     violation all land in one exception type, because a dashboard's answer to
     all four is the same: this target is not readable, show the others.
     """
+    if path.is_symlink():
+        raise CoverageTomlError(f"{path}: snapshot is a symlink")
     try:
         text = read_toml_text(path)
     except (OSError, UnicodeError) as exc:
@@ -1467,6 +1469,8 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
     for _ in range(3):
         entries: list[tuple[str, int, int, int, int, str]] = []
         for path in db_directory.glob(f"{_FILENAME_PREFIX}*{_FILENAME_SUFFIX}"):
+            if path.is_symlink():
+                continue
             try:
                 st = path.stat()
             except OSError:
@@ -1490,6 +1494,7 @@ def _stat_key(db_directory: Path) -> tuple[tuple[str, int, int, int, int, str], 
                 for candidate in db_directory.iterdir()
                 if candidate.name.startswith(_FILENAME_PREFIX)
                 and candidate.name.endswith(_FILENAME_SUFFIX)
+                and not candidate.is_symlink()
             }
         except OSError:
             return ()

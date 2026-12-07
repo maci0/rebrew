@@ -1501,6 +1501,17 @@ class TestReaderFailures:
         with pytest.raises(CoverageTomlError, match="cannot read"):
             load_coverage_from(tmp_path / "db", TARGET)
 
+    def test_symlink_snapshot_is_refused(self, tmp_path: Path) -> None:
+        """A linked snapshot must not pull a file outside the export directory in."""
+        outside = tmp_path / "outside.toml"
+        outside.write_text("version = 1\n", encoding="utf-8")
+        db = tmp_path / "db"
+        db.mkdir()
+        (db / f"coverage-{TARGET}.toml").symlink_to(outside)
+        with pytest.raises(CoverageTomlError, match="symlink"):
+            load_coverage_from(db, TARGET)
+        assert load_all_coverage_from(db) == {}
+
     def test_wrong_version_raises(
         self, write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
     ) -> None:
