@@ -185,7 +185,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   not by claiming the upstream advisory is fixed.
 - The host DOSBox library helpers (`rebrew.compiler.msvc16`, `tc16`
   and `delphi16` via `rebrew.compiler.dosbox`) sit outside the
-  image-backed CLI compile path. PDB reads on the shipped path use host
+  image-backed CLI compile path; `msvc16`/`tc16` refuse flags carrying
+  DOS command separators (`&|<>^%"`) or controls that would otherwise
+  run as autoexec batch commands (commit 8c12e81c3). PDB reads on the shipped path use host
   `llvm-pdbutil` (`rebrew.binary.pdb_info` / `rebrew.toolchain_detect`).
 - No claim that every shipped CLI command stays inside a container.
   `rebrew build calibrate-bss` executes the link command read from the project's
@@ -440,10 +442,13 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 
 These are checked behaviors, not guarantees beyond their stated scope.
 
+- **Config dump credential redaction.** `rebrew cfg show`/`cfg set` print `***` for credential-named keys incl. `[metadata.pgsql] dsn` (`_SECRET_KEY_SUFFIXES`/`_is_secret_key`/`_redact_secrets` in `src/rebrew/binary/cfg.py`, commit b00a4f6b1), so a DB password in the DSN authority cannot reach terminal/CI logs via a config dump.
 - **PostgreSQL schema validation.** `PgsqlStore._present` checks the exact
   columns, primary key, and the CHECK constraints (`_PATH_CHECK` on
   `path`, including the trailing `/.` and `/..` segments the v4 form
-  missed, `revision > 0`, `schema_version = 1`). It caches successful
+  missed, `revision > 0`, `schema_version = 1`; the upgrade restores
+  missing `revision`/`schema_version` defaults (`SET DEFAULT 1`, commit
+  2ba35b679)). It caches successful
   checks per connection and revalidates on a fresh connection. An advisory
   lock serializes first-use DDL; an upgrade adds any missing
   `revision > 0` / `schema_version = 1` CHECK `NOT VALID` and validates
@@ -463,7 +468,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `named_documents_token`, so a pgsql-backed project's library lookups
   memoize instead of re-walking the tree per lookup.
 - **Config load fails on stringy booleans and typo enums (8bb6dba2b).** `as_bool` (`src/rebrew/config/schema.py`), the `link.tsaware` check and `lint_enum` (`src/rebrew/config/project.py`) raise `ConfigError` at load instead of warning and running with the flag/rule silently off; an unquoted numeric `linker_version` likewise fails loud rather than warn-and-drop.
-- **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads.
+- **Truncating casts on stored sizes refused (7e89ee975).** Bare `int()` truncated a float `size` and raised `OverflowError` on `inf` past the `TypeError`/`ValueError` catches; `try_parse_int` now backs the BinSync importer, symbolize and catalog-grid size reads. The metadata writer likewise refuses a negative (or bool) `blocker_delta` instead of persisting a `-5B diff` quick-win (commit 993cdc58a, `src/rebrew/metadata/functions.py`).
 - **SQLite schema v6 type guards.** The SQLite metadata schema carries
   `typeof(path) = 'text'` (plus an embedded-NUL refusal) and the
   `_PATH_CHECK`, `typeof(revision) = 'integer'` with `revision > 0`, and
@@ -474,7 +479,11 @@ These are checked behaviors, not guarantees beyond their stated scope.
   later as a bogus `b'...'` body, a bare `ValueError` from `int()`, or a
   `TypeError` crashing `documents()`. The v2→v6 rebuild chain enforces
   the guards on the copy `INSERT`, so a mistyped legacy row aborts the
-  upgrade and rolls back (reject, never silently drop).
+  upgrade and rolls back (reject, never silently drop). The rebuild's
+  `backup_table` name (interpolated into SQL) is allowlisted to
+  `metadata_documents_v3/v4/v5` by a real check in
+  `_rebuild_metadata_schema`, not `assert`, so an optimized
+  interpreter cannot strip it (commit b00a4f6b1).
 - **Host header folding.** Both sides of the Host allow-list comparison are
   folded through `fold_host` (`src/rebrew/utils.py`), which runs
   `strip_bidi_format` after NFC normalization and before casefold/IDNA, so a
@@ -589,14 +598,19 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `__DATE__`/`__TIME__`/`__TIMESTAMP__` (expanding from the build
   clock/zone), the key salt in `src/rebrew/compiler/cache.py` salts
   the digest per call (`os.urandom(32)`, `_TIME_VARYING_RE`, commit
-  8dcf721a6) so later bytes never reuse first-compile bytes;
-  header-carried macros are not scanned (named ceiling at the site).
+  8dcf721a6) so later bytes never reuse first-compile bytes. Since
+  commit 8bbf53312 the trigger also scans macros in the reached-header
+  closure (over the exact bytes parsed; a fallback or inconsistent
+  closure counts as carrying) and in forced includes
+  (`_closure_carries_time_macros` in
+  `src/rebrew/compiler/cache.py`), so a header-defined macro salts
+  the same way.
 - **Persisted STATUS is canonical.** The writers in
   `src/rebrew/metadata/functions.py` alias-fold/upper-case the value
   and require it in `KNOWN_STATUSES` (empty allowed) before writing
   (commit 30aacd242), so no writer persists a spelling readers will
   not recognize. The trusted coverage bind (`TrustedCoverage.bind` in `src/rebrew/workspace/status.py`, commit cdcf2dd99) canonicalizes a worker verdict the same way (`exact`/`NEAR_MATCH` bind as `EXACT`/`NEAR_MATCHING`), refuses bool `va`/`size`/`match_count`, and refuses a partial `STUB`/`NEAR_MATCHING` verdict claiming every byte.
-- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
+- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity; older files keep the stat fast path for the fingerprint memos. Since commit 66c2a59e5 the digest-joins-key rule also covers the coverage ETag stat key (`_stat_key` in `src/rebrew/coverage/toml.py`), the verify sidecar key (`verify/cli.py`), and the import-table / catalog-loader / metadata-binding memos (`formats/import_table.py`, `catalog/loaders.py`, `metadata/bindings.py`): inside the racy window a SHA-256 digest joins each stat key, so a same-tick same-size rewrite is a miss, never a wrong hit.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
@@ -659,6 +673,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   skip the file instead of silently reading as empty (commit 1457db455).
   The fallback COFF `parse is None` in
   `_extract_string_symbols` and `_extract_local_labels` still return `{}` silently.
+- **Ops rejection correlation.** `rebrew ops serve` parse errors (400/414/431/505) now run under a server span (`_send_error_parsed` in `src/rebrew/ops/http.py`, commit fe073454f), so their rejection lines carry a trace id instead of `trace_id=-` with no span to pivot to (mirroring the dashboard); a supervised-child 5xx refusal fails its span, and supervised cleanup/fault lines carry the request id and trace id (`src/rebrew/ops/supervise.py`).
   The same surfacing covers BinSync local type-name collection and splat
   binding reads (unreadable files warn instead of vanishing), and layout
   generation: `layout_fingerprint` in `src/rebrew/binary/gate.py` raises
@@ -701,7 +716,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `.before-transfer` snapshots beside each store
   (`extra_durable_sources` in `src/rebrew/metadata/sqlite.py`); durable
   sources not carried are named (`uncarried_backup_references`) instead
-  of being silently dropped. The include-closure sidecar
+  of being silently dropped — including, since commit 15a81bac4, an
+  absolute/`..` `[project].output_dir` whose GA `ga_runs/` tree a bundle
+  cannot carry (`_warn_uncarried_backup_references` at backup time in
+  `src/rebrew/metadata/sqlite.py`; `rebrew doctor` labels it distinctly). The include-closure sidecar
   (`.rebrew/include-closures.json`) rides too, validated by its
   self-check (`stamp\nchecksum\nbody`) at `_validate_extra` and kept
   `0600` (`_INCLUDE_CLOSURES_MODE`, commit 6cbb16418). Intake's
