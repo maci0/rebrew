@@ -16,6 +16,7 @@ lazy from collections.abc import Mapping
 lazy import msgspec
 
 from rebrew.errors import RebrewError
+lazy from rebrew import telemetry
 lazy from rebrew.ghidra.models import JsonRpcResponse, McpToolResult
 lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
@@ -424,6 +425,51 @@ def _post_mcp_tool(
     :class:`httpx.HTTPError` (for :func:`apply_commands_via_mcp`'s abort and
     retry handling); otherwise they are logged and returned as ``(None, ...)``.
     """
+
+    # One client span per tools/call: the bulk apply loop and the fetch
+    # paths all funnel here, so without it an ops trace shows the call
+    # failing at the Ghidra boundary with no span naming which tool,
+    # which status, or how long the endpoint took. Like the recompile
+    # client spans, this span joins the caller's trace through context
+    # alone and sends no traceparent (the endpoint is the caller's own
+    # configured service). Raised transport errors fail the span via
+    # telemetry.span itself; a swallowed (None, message) outcome fails
+    # it explicitly below, since the body returns rather than raises.
+    with telemetry.span(f"ghidra.mcp.{tool_name}", kind=telemetry.KIND_CLIENT) as opened:
+        opened.set("http.request.method", "POST")
+        opened.set("http.route", "/mcp")
+        opened.set("ghidra.tool", tool_name)
+        result = _post_mcp_tool_body(
+            client,
+            endpoint,
+            tool_name,
+            arguments,
+            request_id,
+            session_id,
+            timeout=timeout,
+            log_request_id=log_request_id,
+            raise_on_http_error=raise_on_http_error,
+            opened=opened,
+        )
+        if result[0] is None:
+            opened.fail(result[1][:200] if result[1] else "mcp tool failed")
+        return result
+
+
+def _post_mcp_tool_body(
+    client: McpHttpClient,
+    endpoint: str,
+    tool_name: str,
+    arguments: dict[str, Any],
+    request_id: int,
+    session_id: str,
+    *,
+    timeout: float = MCP_REQUEST_TIMEOUT_S,
+    log_request_id: int | str | None = None,
+    raise_on_http_error: bool = False,
+    opened: telemetry.Span,
+) -> tuple[McpToolResult | None, str]:
+    """_post_mcp_tool body, recording the HTTP status on *opened*."""
     import httpx  # Defer to save ~46 ms on non-Ghidra startup.
 
     req_label = request_id if log_request_id is None else log_request_id
@@ -449,6 +495,9 @@ def _post_mcp_tool(
         )
     except httpx.HTTPError as exc:
         if raise_on_http_error:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if isinstance(status, int):
+                opened.set("http.response.status_code", status)
             raise
         logger.warning(
             "MCP tool %s request %s failed with HTTP error %s from %s",
@@ -460,7 +509,10 @@ def _post_mcp_tool(
         return None, str(exc)
     failure, body_text, content_type, json_loader = outcome
     if failure is not None:
+        status_code = try_parse_int(failure.removeprefix("HTTP ").strip())
+        opened.set("http.response.status_code", status_code if status_code is not None else 0)
         return None, failure
+    opened.set("http.response.status_code", 200)
     body = body_text.strip()
     if not body:
         if not raise_on_http_error:

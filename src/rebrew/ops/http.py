@@ -556,6 +556,14 @@ class OpsServer(ThreadingHTTPServer):
         with self._idle:
             active = self._active
             draining = self._draining
+        # ``getattr``: a server built without ``__init__`` (tests) has no
+        # connections gauge to read; report 0 rather than raise in a scrape.
+        _lock = getattr(self, "_connections_lock", None)
+        if _lock is None:
+            connections = 0
+        else:
+            with _lock:
+                connections = self._connections
         with self._metrics_lock:
             return (
                 {
@@ -569,6 +577,7 @@ class OpsServer(ThreadingHTTPServer):
                     if self._request_count
                     else 0.0,
                     "in_flight": active,
+                    "connections": connections,
                     "draining": int(draining),
                     "busy_refusals": self._busy_refusals,
                     "unhandled_errors": self._unhandled_errors,
@@ -1256,6 +1265,7 @@ class OpsHandler(BaseHTTPRequestHandler):
                     "latency_ms_max": round(snapshot["latency_ms_max"], 3),
                     "uptime_seconds": round(snapshot["uptime_seconds"], 3),
                     "concurrency": server.concurrency,
+                    "connections": snapshot.get("connections", 0),
                     "busy_refusals": snapshot.get("busy_refusals", 0),
                     "unhandled_errors": snapshot.get("unhandled_errors", 0),
                     "timeouts": snapshot.get("timeouts", 0),
@@ -1294,6 +1304,9 @@ class OpsHandler(BaseHTTPRequestHandler):
                 "# HELP rebrew_ops_in_flight Calls currently holding a worker slot.",
                 "# TYPE rebrew_ops_in_flight gauge",
                 f"rebrew_ops_in_flight {snapshot['in_flight']}",
+                "# HELP rebrew_ops_connections Connections currently holding a handler thread (saturation toward the connection cap).",
+                "# TYPE rebrew_ops_connections gauge",
+                f"rebrew_ops_connections {snapshot.get('connections', 0)}",
                 "# HELP rebrew_ops_draining 1 while the server refuses new calls during shutdown.",
                 "# TYPE rebrew_ops_draining gauge",
                 f"rebrew_ops_draining {snapshot.get('draining', 0)}",

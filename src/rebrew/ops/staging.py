@@ -40,6 +40,7 @@ from rebrew.ops.core import (
     ops_binding,
     step,
 )
+lazy from rebrew import telemetry
 lazy from rebrew.ops.requests import (
     RetainedFile,
 )
@@ -253,56 +254,80 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
         _verify = _ssl.create_default_context(cafile=_cafile)
     elif _capath:
         _verify = _ssl.create_default_context(capath=_capath)
+    refusal: OpsError | None = None
     try:
-        with (
-            httpx.Client(
-                timeout=DOWNLOAD_TIMEOUT_SECONDS,
-                follow_redirects=False,
-                trust_env=False,
-                verify=_verify,
-            ) as _http,
-            _http.stream(
-                "GET",
-                fetch_url,
-                headers=fetch_headers or None,
-                extensions=fetch_extensions or None,
-            ) as response,
-            into.open("wb") as out,
-        ):
-            if response.status_code != 200:
-                # Redirects are never followed (follow_redirects=False): a
-                # Location naming a private/link-local host must not become
-                # an SSRF pivot even if a future client follows them, so a
-                # redirect target is validated before it is refused here.
-                if 300 <= response.status_code < 400:
-                    location = response.headers.get("Location", "")
-                    if location:
-                        target = urlsplit(location)
-                        if target.scheme == "https" and target.hostname:
-                            check_download_host(target.hostname)
-                        # Details never carry the URL (query is a credential).
-                        raise OpsError(f"url answered HTTP {response.status_code}")
-                # Upstream 5xx is a server failure the caller cannot fix by
-                # changing the request (retry later), not a 400 client error.
-                if response.status_code >= 500:
-                    raise OpsError(f"url answered HTTP {response.status_code}")
-                raise invalid_request(f"url answered HTTP {response.status_code}")
-            declared = response.headers.get("Content-Length", "")
-            if declared_length_over_limit(declared, limit):
-                raise invalid_request(f"url names more than {limit} bytes")
-            for chunk in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
-                check_cancelled()
-                received += len(chunk)
-                if received > limit:
-                    raise invalid_request(f"url names more than {limit} bytes")
-                digest.update(chunk)
-                out.write(chunk)
+        # One client span per download: the op span otherwise ends at
+        # the worker boundary and a slow, denied, or truncated fetch
+        # of the presigned URL leaves no span naming which half
+        # failed. Like the recompile client spans, this span joins
+        # the caller's trace through context alone; the URL is never
+        # an attribute (its query is a credential). An OpsError
+        # refusal is captured and re-raised after the span closes so
+        # span() does not paint a caller-refusal (expired presigned
+        # URL, caller gone) red; only an upstream 5xx fails it.
+        # Transport failures still propagate through the span, which
+        # fails itself, and land in the except below.
+        with telemetry.span("ops.url_download", kind=telemetry.KIND_CLIENT) as opened:
+            opened.set("http.request.method", "GET")
+            opened.set("http.route", "/download")
+            try:
+                with (
+                    httpx.Client(
+                        timeout=DOWNLOAD_TIMEOUT_SECONDS,
+                        follow_redirects=False,
+                        trust_env=False,
+                        verify=_verify,
+                    ) as _http,
+                    _http.stream(
+                        "GET",
+                        fetch_url,
+                        headers=fetch_headers or None,
+                        extensions=fetch_extensions or None,
+                    ) as response,
+                    into.open("wb") as out,
+                ):
+                    opened.set("http.response.status_code", response.status_code)
+                    if response.status_code != 200:
+                        # Redirects are never followed (follow_redirects=False): a
+                        # Location naming a private/link-local host must not become
+                        # an SSRF pivot even if a future client follows them, so a
+                        # redirect target is validated before it is refused here.
+                        if 300 <= response.status_code < 400:
+                            location = response.headers.get("Location", "")
+                            if location:
+                                target = urlsplit(location)
+                                if target.scheme == "https" and target.hostname:
+                                    check_download_host(target.hostname)
+                                # Details never carry the URL (query is a credential).
+                                raise OpsError(f"url answered HTTP {response.status_code}")
+                        # Upstream 5xx is a server failure the caller cannot fix by
+                        # changing the request (retry later), not a 400 client error.
+                        if response.status_code >= 500:
+                            raise OpsError(f"url answered HTTP {response.status_code}")
+                        raise invalid_request(f"url answered HTTP {response.status_code}")
+                    declared = response.headers.get("Content-Length", "")
+                    if declared_length_over_limit(declared, limit):
+                        raise invalid_request(f"url names more than {limit} bytes")
+                    for chunk in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
+                        check_cancelled()
+                        received += len(chunk)
+                        if received > limit:
+                            raise invalid_request(f"url names more than {limit} bytes")
+                        digest.update(chunk)
+                        out.write(chunk)
+            except OpsError as exc:
+                refusal = exc
+                code = opened.attributes.get("http.response.status_code")
+                if exc.status >= 500:
+                    opened.fail(f"status {code}" if code is not None else "download failed")
     except (httpx.HTTPError, OSError) as exc:
         # A disk-full / permission failure on the write must surface as a
         # refusal with the cause, not escape as an unhandled OSError that
         # the caller reports as an internal error.  The partial file is
         # left for binary_file's finally to unlink.
         raise OpsError(f"url download failed: {exc}") from exc
+    if refusal is not None:
+        raise refusal
     if digest.hexdigest() != wanted:
         raise invalid_request("the downloaded file does not match its sha256")
 
