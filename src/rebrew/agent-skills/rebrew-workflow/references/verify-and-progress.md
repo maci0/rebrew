@@ -92,10 +92,10 @@ Use `--mode map` for an address-ordered function map or `--mode data` for
 stored data verification. Map mode also reads live inventory. Use `--date`
 to give a saved snapshot a repeatable label.
 
-`decompme` sends the function body, its context, and the target object bytes to a
-third-party site. Run it only when the user asks for a decomp.me scratch, and
-`--dry-run` first if they have not said where the source may go. Without
-`--dry-run` it performs a network upload.
+`decompme` uploads the function body, its context, and the target object bytes
+to a third-party site (default `https://decomp.me`, override with `--api` or
+`REBREW_DECOMPME_API`). Run it only when the user asks for a decomp.me scratch.
+Without `--dry-run` it performs a network upload.
 
 `rebrew binary score --built build/<target> --json` reports same-offset byte
 agreement with the reference, whole file and per section. `informative` counts

@@ -6,7 +6,9 @@ description: >-
   search, symbolic proving, library flag overrides, and objdiff export.
   Trigger: "stuck byte match", "run GA / flag sweep", "function won't match",
   "prove this function", "make this function EXACT", "objdiff",
-  "diagnose near/drift/gap". Use only after ordinary C edits stop improving
+  "diagnose near/drift/gap", "run match batch", "statement search",
+  "qualifier sweep", "compare toolchains", "climb this function".
+  Use only after ordinary C edits stop improving
   a match; use rebrew-workflow for the initial edit/test loop and for routine
   byte-match work.
 license: MIT
@@ -78,8 +80,7 @@ RELOC to EXACT needs no source change when the linker resolves those slots to th
 reference values: link, and once the raw link places the function with identical
 bytes, `rebrew verify --text --raw-link` records linked EXACT.
 
-Exit codes: `0` = no structural or invalid-relocation rows, `1` = `**` or
-`XX` rows, `2` = usage, configuration, or build error. With `--json`, read
+With `--json`, read
 `summary.exact / summary.reloc /
 summary.reg / summary.structural` instead of parsing lines.
 

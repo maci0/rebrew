@@ -48,4 +48,5 @@ Delphi 1 produces a whole NE program. Use the `delphi-1.0` profile with
 
 Packaged profiles run from images through the configured backend. An
 image-less plugin that needs a host PE runner can use
-`rebrew toolchain install-wibo`. Check readiness with `rebrew doctor`.
+`rebrew toolchain install-wibo` (downloads into `tools/wibo`, keeps an
+existing install). Check readiness with `rebrew doctor`.

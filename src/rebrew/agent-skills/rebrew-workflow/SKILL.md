@@ -192,16 +192,14 @@ Use a one-shot run for a JSON report.
 A linked EXACT stays EXACT on an object RELOC while its raw-link evidence holds
 (`references/verify-and-progress.md`).
 See [BLOCKER rules](references/verify-and-progress.md#core) for EXACT/RELOC
-and assembly. Exit 0 means EXACT/RELOC, exit 1 means NEAR_MATCHING, STUB, or
-SIZE_MISMATCH, and exit 2 reports a tooling or usage error.
+and assembly.
 
 ```bash
 rebrew diff src/<target>/<file>.c        # byte diff vs target
 rebrew diff 0x<VA> --json                # JSON diff + structural similarity + blockers
 ```
 
-`rebrew diff` accepts a VA or symbol in place of the path. Exit 1 reports
-structural (`**`) or invalid-relocation (`XX`) rows. Exit 2 reports a command error.
+`rebrew diff` accepts a VA or symbol in place of the path.
 For unresolved `[0]` globals, see `rebrew-data-analysis`.
 For SIZE_MISMATCH alignment fields, see the diff analysis section of `rebrew-matching`.
 
