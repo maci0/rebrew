@@ -1004,8 +1004,13 @@ class TestDiecPath:
 
         if shutil.which("diec") is None:
             pytest.skip("no diec on PATH")
-        (tmp_path / "link").symlink_to(Path(__file__).parent / "fixtures", target_is_directory=True)
-        assert _run_diec(tmp_path / "link" / "mini_pe.exe") is not None
+        link = tmp_path / "link"
+        link.symlink_to(Path(__file__).parent / "fixtures", target_is_directory=True)
+        # Resolved path reads: a non-empty detects list of dicts, where an
+        # unresolved symlinked path makes diec print nothing (None here).
+        dets = _run_diec(link / "mini_pe.exe")
+        assert dets
+        assert all(isinstance(d, dict) for d in dets)
 
     def test_installed_diec_names_the_family(self) -> None:
         """Detect It Easy 4.0 reports types in lowercase (``compiler``, ``linker``); the

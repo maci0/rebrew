@@ -481,9 +481,16 @@ class TestRebindRejectingControls:
         source = cfg.reversed_dir / "twin.c"
         source.write_text("void __cdecl fcn_00405000(int a) { }\n")
         args = ["rebind", "0x401000", str(source), "--name", "fcn_00405000", "--reason", "twin"]
+        before = (cfg.metadata_dir / "rebrew-functions.toml").read_bytes()
         with patch("rebrew.source.binding.require_config", return_value=cfg):
             result = CliRunner().invoke(app, [*args, "--dry-run", "--json"])
         assert result.exit_code == 0, result.output
+        payload = cli_payload(result)
+        assert payload["dry_run"] is True
+        assert payload["action"] == "rebind"
+        assert payload["replacement"]["name"] == "fcn_00405000"
+        assert payload["replacement"]["file"] == "src/twin.c"
+        assert (cfg.metadata_dir / "rebrew-functions.toml").read_bytes() == before
 
     def test_direct_call_target_is_a_function(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from types import SimpleNamespace

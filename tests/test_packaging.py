@@ -1353,9 +1353,21 @@ class TestCycloneDxSbom:
 
     def test_generated_bom_passes_its_own_validator(self) -> None:
         """`make sbom` gates on this, so the real lock must clear it."""
-        from tools.generate_sbom import _project_version, build_bom, validate_bom
+        from tools.generate_sbom import MIN_COMPONENTS, _project_version, build_bom, validate_bom
 
-        validate_bom(build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version()))
+        bom = build_bom((ROOT / "uv.lock").read_text(encoding="utf-8"), _project_version())
+        validate_bom(bom)
+        # Pin the inventory the validator only shapes: a lock parsed short
+        # must not pass as complete, and every component needs a license,
+        # a scope, and at least one required runtime entry.
+        assert bom["bomFormat"] == "CycloneDX"
+        assert bom["specVersion"] == "1.5"
+        assert "component" in bom["metadata"]
+        components = bom["components"]
+        assert len(components) >= MIN_COMPONENTS
+        assert all(c.get("licenses") for c in components)
+        assert all(c.get("scope") in {"required", "optional", "excluded"} for c in components)
+        assert any(c.get("scope") == "required" for c in components)
 
     def test_timestamp_comes_from_source_date_epoch(self) -> None:
         """`make sbom` sets SOURCE_DATE_EPOCH; the BOM must honor it.

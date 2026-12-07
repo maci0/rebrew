@@ -2154,6 +2154,16 @@ class TestNativeElfToolchains:
         src.write_text("int f(int a){return a+1;}\n", encoding="utf-8")
         obj, err = compile_to_obj(cfg, src, "", tmp_path, obj_name="f.o")
         assert obj is not None, err
+        assert err == ""
+        # The returned path is the named ELF object, not merely a string:
+        # it exists, carries the ELF magic, and exposes symbol `f`.
+        from rebrew.matcher.parsers import list_obj_symbols
+
+        obj_path = Path(obj)
+        assert obj_path.is_file()
+        assert obj_path.name == "f.o"
+        assert obj_path.read_bytes()[:4] == b"\x7fELF"
+        assert "f" in list_obj_symbols(obj_path)
 
 
 class TestRefreshAll:

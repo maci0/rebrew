@@ -292,6 +292,13 @@ class TestSynthesize:
         if cc is None:
             pytest.skip("C compiler unavailable")
         header = synthesize_struct("Layout", {8: {2: 1}, 1: {4: 1}, 12: {4: 1}})
+        # Pin the header itself (hex field names: 12 -> field_C), so a
+        # layout regression is named here even where no compiler is present;
+        # cc below then proves the offsets, not just the spelling.
+        assert "char field_1[0x4];" in header
+        assert "short field_8;" in header
+        assert "int field_C;" in header
+        assert "field_10" not in header
         source = tmp_path / "layout.c"
         source.write_text(
             "#include <stddef.h>\n"

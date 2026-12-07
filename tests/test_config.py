@@ -3245,11 +3245,19 @@ class TestEnvIntSpellings:
             check_env_positive_int(spelling, name="REBREW_X")
 
     def test_positive_int_accepts_plain_and_padded(self) -> None:
-        from rebrew.config import check_env_positive_int
+        from rebrew.config import ConfigError, check_env_positive_int, llm_max_requests
 
         check_env_positive_int("5", name="REBREW_X")
         check_env_positive_int(" 5 ", name="REBREW_X")
         check_env_positive_int("0042", name="REBREW_X")
+        # The check itself returns nothing; the parsed value is visible
+        # through the ceiling reader sharing the same decimal parser.
+        assert llm_max_requests("0042") == 42
+        assert llm_max_requests(" 5 ") == 5
+        with pytest.raises(ConfigError, match="must be >= 1"):
+            check_env_positive_int("0", name="REBREW_X")
+        with pytest.raises(ConfigError, match="must be >= 1"):
+            check_env_positive_int("-3", name="REBREW_X")
 
     def test_llm_ceiling_rejects_lax_spellings(self) -> None:
         from rebrew.config import ConfigError, llm_max_requests

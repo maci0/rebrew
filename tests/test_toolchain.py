@@ -2516,12 +2516,28 @@ class TestSafeArchiveExtract:
             validate_7z_listing(listing, tmp_path.resolve())
 
     def test_7z_listing_allows_safe_entries(self, tmp_path: Path) -> None:
+        from rebrew.compiler.toolchain import ToolchainError
         from rebrew.toolchain_cli.vendor import validate_7z_listing
 
-        validate_7z_listing(
-            "Path = mingw64/bin/gcc.exe\nAttributes = A\n\nPath = mingw64/bin\nAttributes = D\n",
-            tmp_path.resolve(),
+        dest = tmp_path.resolve()
+        # Plain file + directory pass; the archive's own absolute header
+        # line is skipped by path when named (the `7z l` first line).
+        archive = dest / "toolchain.7z"
+        listing = (
+            f"Path = {archive}\nAttributes = A\n\n"
+            "Path = mingw64/bin/gcc.exe\nAttributes = A\n\nPath = mingw64/bin\nAttributes = D\n"
         )
+        assert validate_7z_listing(listing, dest, archive) is None
+        # Same listing without the archive name refuses the absolute header.
+        with pytest.raises(ToolchainError, match="refusing absolute 7z member"):
+            validate_7z_listing(listing, dest)
+        # A symlink after a safe prefix still refuses the whole listing.
+        with pytest.raises(ToolchainError, match="refusing 7z symlink member"):
+            validate_7z_listing(
+                "Path = mingw64/bin/gcc.exe\nAttributes = A\n\n"
+                "Path = mingw64/bin/link\nAttributes = l\n",
+                dest,
+            )
 
 
 class TestTrustedToolchainDownload:

@@ -81,8 +81,10 @@ class TestReporter:
             reporter = ProgressReporter.from_environment()
             os.close(read)
             reporter.report(1, 2)
+            assert reporter.fd is None  # reader gone: reports end, no raise
             clock[0] += call_progress.WRITE_INTERVAL_SECONDS
             reporter.report(2, 2)
+            assert reporter.fd is None
         finally:
             os.close(write)
 

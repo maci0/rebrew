@@ -298,6 +298,10 @@ def test_skills_pagination_and_fields(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_explicit_text_is_not_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _invoke(["-o", "text", "skills", "list"], tmp_path, monkeypatch)
     assert result.exit_code == 0, result.output
+    # Text mode renders the table on stderr and leaves stdout empty; an
+    # empty-stdout regression must not pass via the JSONDecodeError alone.
+    assert result.stdout.strip() == ""
+    assert "rebrew-data-analysis" in result.output
     with pytest.raises(json.JSONDecodeError):
         cli_payload(result)
 

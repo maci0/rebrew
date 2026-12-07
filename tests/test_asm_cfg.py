@@ -325,7 +325,11 @@ class TestCfgUsageErrors:
     def test_unknown_format_rejected(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _patch(monkeypatch, tmp_path, IFELSE)
         result = runner.invoke(_app(), [f"0x{BASE_VA:x}", "--format", "bogus"])
-        assert result.exit_code == 2
+        assert result.exit_code == 2, result.output
+        # Typer's enum error names the bad value and the accepted set; an
+        # unrelated exit-2 must not pass for this rejection.
+        assert "'bogus' is not one of" in result.output
+        assert "'hex', 'nasm', 'cfg'" in result.output
 
 
 class TestBuildCfgPayload:

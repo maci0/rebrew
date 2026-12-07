@@ -201,7 +201,9 @@ class TestLinkOrderCli:
         _make_project(tmp_path, {"a.c": 0x10001000, "b.c": 0x10003000})
         assert _invoke(tmp_path, monkeypatch, "--apply").exit_code == 0
         result = _invoke(tmp_path, monkeypatch, "--check")
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
+        assert "CMakeLists.txt SOURCES match VA order (2 files)" in result.output
+        assert _stdout(result) == ""
 
     def test_check_and_apply_conflict(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
