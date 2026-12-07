@@ -1,16 +1,8 @@
 # AGENTS.md: Rebrew
 
-Edit this file by hand. Never overwrite it from `src/rebrew/AGENTS.md.template`.
+Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template`. On doc/comment edits, cut redundancy, preserving meaning, scope, precedence, invariants, exceptions, paths, commands, statuses, decisions; leave code/machine directives unchanged.
 
-## Documentation and comments
-
-On documentation/comment edits, cut redundant wording and merge overlap, preserving meaning, scope, precedence, constraints, invariants, exceptions, verification steps, paths, commands, references, statuses, and decisions. Leave functional code and machine-readable directives unchanged.
-
-## Overview
-
-Rebrew's Python CLI (`src/rebrew/`) compares compiled C against native game functions for byte matches.
-
-Run `make doctor` before `make setup`. See [contributor bootstrap](CONTRIBUTING.md#bootstrap-clean-clone) for prerequisites, the pinned sibling Resembl checkout, and setup. `make help` lists targets.
+Rebrew's Python CLI (`src/rebrew/`) compares compiled C against native game functions for byte matches. Run `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone): prerequisites, pinned sibling Resembl checkout). `make help` lists targets.
 
 ## Compiler Profiles
 
@@ -52,15 +44,9 @@ Keep game and runtime declarations in their owning headers. Preserve configured
 for link maps, archive attribution and layout repairs, and the [build contracts](src/rebrew/buildsys/AGENTS.md)
 for raw-link handling.
 
-## Layout
+## Layout, packaging, licenses
 
-Code lives in `src/rebrew/`, tests in `tests/`, and skills in `src/rebrew/agent-skills/`. Follow `src/rebrew/<package>/AGENTS.md`.
-
-## Packaging and licenses
-
-GitHub Releases ships the wheel and sdist. `make sdist-check` checks wheel member and payload parity with an sdist-built wheel. `tests/test_package_metadata.py` verifies all `[project.scripts]` targets import and third-party top-level imports have a dependency floor or justified `_OPTIONAL_IMPORTS` entry.
-
-**Third-party grants**: update `tools/licenses.py` and any required `NOTICE` entry with the lock change. Follow the [dependency record rules](CONTRIBUTING.md#adding-a-dependency).
+Code in `src/rebrew/` (follow `src/rebrew/<package>/AGENTS.md`), tests in `tests/`, skills in `src/rebrew/agent-skills/`. GitHub Releases ships wheel+sdist; `make sdist-check` checks parity. `tests/test_package_metadata.py` verifies `[project.scripts]` imports and third-party floors/`_OPTIONAL_IMPORTS`. On lock change, update `tools/licenses.py`/`NOTICE` ([dependency records](CONTRIBUTING.md#adding-a-dependency)).
 
 ## Skills and downstream scaffold
 

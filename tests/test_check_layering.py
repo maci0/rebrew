@@ -139,6 +139,7 @@ class TestPackageExternals:
         pkg = tmp_path / "src" / "rebrew"
         self._write(pkg, "errors.py", "class RebrewError(Exception):\n    pass\n")
         self._write(pkg, "utils.py", "console = None\n")
+        self._write(pkg, "cli.py", "console = None\n")
         self._write(pkg, "workspace/__init__.py", "from .config import find_root\n")
         return pkg
 
@@ -149,10 +150,10 @@ class TestPackageExternals:
 
     def test_undeclared_external_is_reported(self, tmp_path: Path) -> None:
         pkg = self._workspace_pkg(tmp_path)
-        self._write(pkg, "workspace/config.py", "from rebrew.utils import console\n")
+        self._write(pkg, "workspace/config.py", "from rebrew.cli import console\n")
         violations = cl.check_layering(str(pkg))
         assert [(v.module, v.rule, v.target) for v in violations] == [
-            ("rebrew.workspace.config", "undeclared package external", "rebrew.utils")
+            ("rebrew.workspace.config", "undeclared package external", "rebrew.cli")
         ]
 
     def test_lazy_import_is_checked_too(self, tmp_path: Path) -> None:
@@ -160,11 +161,11 @@ class TestPackageExternals:
         self._write(
             pkg,
             "workspace/config.py",
-            "def find_root() -> None:\n    from rebrew.utils import console\n",
+            "def find_root() -> None:\n    from rebrew.cli import console\n",
         )
         violations = cl.check_layering(str(pkg))
         assert [(v.module, v.target) for v in violations] == [
-            ("rebrew.workspace.config", "rebrew.utils")
+            ("rebrew.workspace.config", "rebrew.cli")
         ]
 
     def test_own_submodule_import_is_allowed(self, tmp_path: Path) -> None:
@@ -193,7 +194,7 @@ class TestPackageExternals:
             "workspace/config.py",
             f"values = {list(range(512))!r}\n"
             "try:\n    pass\nexcept* ValueError:\n"
-            "    match values:\n        case []:\n            from rebrew.utils import console\n",
+            "    match values:\n        case []:\n            from rebrew.cli import console\n",
         )
         visits = 0
         children = ast.iter_child_nodes
@@ -204,7 +205,7 @@ class TestPackageExternals:
             return children(node)
 
         monkeypatch.setattr(ast, "iter_child_nodes", count)
-        assert [(v.target, v.line) for v in cl.check_layering(str(pkg))] == [("rebrew.utils", 7)]
+        assert [(v.target, v.line) for v in cl.check_layering(str(pkg))] == [("rebrew.cli", 7)]
         assert visits < 10
 
     def test_parses_each_module_once(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,15 +360,16 @@ class TestStringLoads:
             {
                 "errors.py": "class E(Exception):\n    pass\n",
                 "utils.py": "x = 1\n",
+                "cli.py": "console = None\n",
                 "workspace/__init__.py": "",
                 "workspace/config.py": (
                     "import importlib\n\n\ndef f() -> object:\n"
-                    '    return importlib.import_module("rebrew.utils")\n'
+                    '    return importlib.import_module("rebrew.cli")\n'
                 ),
             },
         )
         assert [(v.rule, v.target) for v in cl.check_layering(str(pkg))] == [
-            ("undeclared package external", "rebrew.utils")
+            ("undeclared package external", "rebrew.cli")
         ]
 
     def test_non_rebrew_and_dynamic_loads_are_ignored(self, tmp_path: Path) -> None:

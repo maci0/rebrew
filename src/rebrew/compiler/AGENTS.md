@@ -15,7 +15,7 @@ eligible outputs, and compare the extracted bytes against the target.
 | `overrides.py` | Effective `TOOLCHAIN` / `CFLAGS` per source (function → `rebrew-libraries.toml` → project) |
 | `xtensa.py` | Core-aware XCC relocation/relaxation linking and verified native disassembly |
 | `toolchain.py` | Toolchain registry, image id admission, `run_toolchain` (image-backed for shipped profiles) |
-| `toolchain_spec.py` / `toolchain_data.py` | `ToolchainSpec` value types, the packaged profile table, and the source pins (`pinned_sources`) read from the vendored `toolchains.json` |
+| `toolchain_spec.py` / `toolchain_data.py` | `ToolchainSpec` value types, packaged profile table, source pins (`pinned_sources`) read from the vendored `toolchains.json` |
 | `toolchain_paths.py` | Location of the sibling recompile-toolchains checkout (`REBREW_TOOLCHAINS_DIR`) |
 | `unshare.py` / `unshare_runner.c` | Experimental rootless OCI-profile execution, immutable image export and disposable overlay cleanup |
 | `recompile_client.py` | HTTP client for the remote recompile service |

@@ -28,4 +28,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- Library modules remain free of CLI `app`/`main_entry` imports (`tools/check_layering.py`).
+- Library modules stay free of CLI `app`/`main_entry` imports (root rule; `tools/check_layering.py`).
