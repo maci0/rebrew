@@ -186,12 +186,27 @@ def derive_regions(windows: list[DriftWindow]) -> list[DerivedRegion]:
     accounts for all of the outer one's drift, which is a consistency check
     rather than a finding.
     """
-    best: dict[tuple[int, int], tuple[DriftWindow, DriftWindow]] = {}
+    # Only windows starting at or after outer.lo can be contained in it, so
+    # sort by lo and bisect that tail instead of scanning every window per
+    # outer (O(n^2) on a branch-dense function).  Containment still needs
+    # inner.hi <= outer.hi, checked per candidate.  The widest-inner rule
+    # keeps its original tie-break — first qualifying inner in input order —
+    # carried explicitly as the candidate's index, since the lo-sorted scan
+    # visits equal-width candidates in lo order, not input order, and tied
+    # inners can carry different drift.
+    from bisect import bisect_left
+
+    indexed = list(enumerate(windows))
+    ordered = sorted(indexed, key=lambda pair: pair[1].lo)
+    los = [w.lo for _, w in ordered]
+    best: dict[tuple[int, int], tuple[DriftWindow, DriftWindow, int]] = {}
     for outer in windows:
-        for inner in windows:
+        for index, inner in ordered[bisect_left(los, outer.lo) :]:
+            if inner.lo > outer.hi:
+                break
             if (inner.lo, inner.hi) == (outer.lo, outer.hi):
                 continue
-            if not (outer.lo <= inner.lo and inner.hi <= outer.hi):
+            if inner.hi > outer.hi or inner.lo < outer.lo:
                 continue
             if inner.width >= outer.width:
                 continue
@@ -199,10 +214,14 @@ def derive_regions(windows: list[DriftWindow]) -> list[DerivedRegion]:
                 continue
             key = (outer.lo, outer.hi)
             prev = best.get(key)
-            if prev is None or inner.width > prev[1].width:
-                best[key] = (outer, inner)
+            if (
+                prev is None
+                or inner.width > prev[1].width
+                or (inner.width == prev[1].width and index < prev[2])
+            ):
+                best[key] = (outer, inner, index)
 
     return [
         DerivedRegion(outer=outer, inner=inner, drift=outer.drift - inner.drift)
-        for outer, inner in (best[k] for k in sorted(best))
+        for outer, inner, _index in (best[k] for k in sorted(best))
     ]

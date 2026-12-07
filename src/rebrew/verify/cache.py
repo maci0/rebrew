@@ -36,7 +36,7 @@ from rebrew.verify.hash import (
     fresh_entry_fingerprint,
     headers_hash,
 )
-lazy from rebrew.utils import atomic_write_text, file_lock, read_toml_text
+lazy from rebrew.utils import atomic_write_text, file_lock, read_toml_text, sha256_file
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 if TYPE_CHECKING:
@@ -760,10 +760,9 @@ def binary_id(cfg: ProjectConfig) -> str:
     token = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
     if time.time_ns() - st.st_mtime_ns < _VERIFY_CACHE_RACY_NS:
         try:
-            body = Path(cfg.target_binary).read_bytes()
+            token += ":" + sha256_file(Path(cfg.target_binary))
         except OSError:
-            body = b""
-        token += ":" + hashlib.sha256(body).hexdigest()
+            token += ":" + hashlib.sha256(b"").hexdigest()
     return hashlib.sha256(token.encode()).hexdigest()
 
 

@@ -715,7 +715,7 @@ def adopt_cmd(
     from rebrew.metadata.functions import get_entry, record_function_identity
     from rebrew.metadata.storage import input_digest, metadata_store
     from rebrew.source.rename_ops import c_name_from_symbol
-    from rebrew.utils import library_header_name, preset_module_key
+    from rebrew.utils import library_header_name, preset_module_key, sha256_file
 
     cfg = require_config(target=target, json_mode=json_output)
     address = parse_va(va, json_mode=json_output)
@@ -817,7 +817,7 @@ def adopt_cmd(
             f"0x{address:x} is already LIBRARY as {symbol} in {relative_header}; nothing to adopt",
             json_mode=json_output,
         )
-    binary_hash = hashlib.sha256(cfg.target_binary.read_bytes()).hexdigest()
+    binary_hash = sha256_file(Path(cfg.target_binary))
     metadata_digest = metadata_store(cfg.metadata_dir / METADATA_FILENAME).digest()
     digest = hashlib.sha256(
         json_mod.dumps(

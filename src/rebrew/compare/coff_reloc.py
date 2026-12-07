@@ -19,7 +19,7 @@ lazy from pathlib import Path
 
 from rebrew.errors import RebrewError
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import binary_fingerprint, preset_module_key
+lazy from rebrew.utils import binary_fingerprint, preset_module_key, sha256_file
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -644,7 +644,7 @@ def build_name_to_va(
                 continue
             receipt = validate_native_identity(entry["native_identity"])
             if native_binary_hash is None:
-                native_binary_hash = hashlib.sha256(cfg.target_binary.read_bytes()).hexdigest()
+                native_binary_hash = sha256_file(Path(cfg.target_binary))
             claim = {k: entry[k] for k in FUNCTION_IDENTITY_FIELDS if k in entry}
             if (
                 receipt["binary_hash"] == native_binary_hash

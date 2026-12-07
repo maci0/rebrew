@@ -2231,27 +2231,35 @@ def _save_report(
         and d["annotation_size"] < d["binary_size"]
     ]
     if under:
+        # Reuse the cached parse verify already made of the target binary
+        # (sections + lazy bytes) instead of a second whole-file read and a
+        # fresh PE header decode on this path.
         try:
-            _bin = Path(cfg.target_binary).read_bytes()
-        except OSError:
+            from rebrew.formats.binary_loader import load_binary
+
+            _info = load_binary(Path(cfg.target_binary))
+            _secs = [
+                (sec.va, sec.file_offset, sec.raw_size) for sec in _info.sections.values()
+            ]
+            _bin = _info.data
+        except OSError, ValueError, KeyError, AttributeError:
             _bin = b""
-        if _bin:
-            _, _secs = _pe_sections_for_merge_check(_bin)
-            if _secs:
-                for d in under:
-                    _va = try_parse_int(d.get("va"), base=16)
-                    if _va is None:
-                        continue
-                    for _sva, _soff, _sraw in _secs:
-                        if _sva <= _va < _sva + _sraw:
-                            if _looks_like_inventory_merge(
-                                _bin,
-                                _soff + (_va - _sva),
-                                d["annotation_size"],
-                                d["binary_size"],
-                            ):
-                                merge_count += 1
-                            break
+            _secs = []
+        if _bin and _secs:
+            for d in under:
+                _va = try_parse_int(d.get("va"), base=16)
+                if _va is None:
+                    continue
+                for _sva, _soff, _sraw in _secs:
+                    if _sva <= _va < _sva + _sraw:
+                        if _looks_like_inventory_merge(
+                            _bin,
+                            _soff + (_va - _sva),
+                            d["annotation_size"],
+                            d["binary_size"],
+                        ):
+                            merge_count += 1
+                        break
 
     _print_results(
         results,
@@ -3604,24 +3612,6 @@ def apply_status_updates(
         # Unexpected failures (parse bugs, lock races) must not wipe the
         # report either, but they are not routine I/O — keep the traceback.
         _warn_unwritten_statuses(updates, exc, _status_store_label(cfg), exc_info=True)
-
-
-def _pe_sections_for_merge_check(data: bytes) -> tuple[int, list[tuple[int, int, int]]]:
-    """``(image_base, [(section_va, raw_offset, raw_size), ...])`` for a PE image.
-
-    Uses :mod:`rebrew.formats.pe_headers` so both PE32 and PE32+ images decode
-    their ``ImageBase`` and section table without importing LIEF on this path.
-    """
-    from rebrew.formats.pe_headers import pe_image_base, pe_layout
-
-    layout = pe_layout(data)
-    base = pe_image_base(data)
-    if layout is None or base is None:
-        return 0, []
-    return base, [
-        (base + sec.virtual_address, sec.pointer_to_raw_data, sec.size_of_raw_data)
-        for sec in layout.sections
-    ]
 
 
 def _looks_like_inventory_merge(binary: bytes, start_off: int, ann_size: int, span: int) -> bool:
