@@ -536,6 +536,11 @@ def _link_toolchain(
     return target
 
 
+def _toml_basic(value: str) -> str:
+    """Return *value* escaped as the body of a TOML basic string."""
+    return tomlkit.string(value).as_string()[1:-1]
+
+
 def _rewrite_compiler_paths(toml_content: str, layout: tuple[str, str, str]) -> str:
     """Point the generated ``[compiler]`` section of *toml_content* at *layout*
     (command, includes, libs) and return the rewritten text.
@@ -1355,22 +1360,22 @@ def main(
 
     # 1. Render rebrew-project.toml (written after the steps that can fail)
     toml_content = DEFAULT_REBREW_TOML.format(
-        project_name=cwd.name,
-        target_name=target_name,
-        binary_name=binary_name,
-        module=target_module(target_name, {}),
-        compiler_profile=compiler_profile,
-        compiler_command=compiler_command,
-        compiler_includes=profile["includes"],
-        compiler_libs=profile["libs"],
-        cflags=cflags,
-        base_cflags=base_cflags,
+        project_name=_toml_basic(cwd.name),
+        target_name=_toml_basic(target_name),
+        binary_name=_toml_basic(binary_name),
+        module=_toml_basic(target_module(target_name, {})),
+        compiler_profile=_toml_basic(compiler_profile),
+        compiler_command=_toml_basic(compiler_command),
+        compiler_includes=_toml_basic(profile["includes"]),
+        compiler_libs=_toml_basic(profile["libs"]),
+        cflags=_toml_basic(cflags),
+        base_cflags=_toml_basic(base_cflags),
         default_jobs=DEFAULT_PROJECT_JOBS,
         compile_timeout=DEFAULT_COMPILE_TIMEOUT,
     )
-    toml_content = toml_content.replace("__COMPILER_RUNNER__", runner)
-    toml_content = toml_content.replace("__TARGET_FORMAT__", binary_format)
-    toml_content = toml_content.replace("__TARGET_ARCH__", target_arch)
+    toml_content = toml_content.replace("__COMPILER_RUNNER__", _toml_basic(runner))
+    toml_content = toml_content.replace("__TARGET_FORMAT__", _toml_basic(binary_format))
+    toml_content = toml_content.replace("__TARGET_ARCH__", _toml_basic(target_arch))
     if dry_run:
         if json_output:
             json_print(

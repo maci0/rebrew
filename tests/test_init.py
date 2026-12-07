@@ -365,6 +365,34 @@ class TestInit:
         assert "server" in content
         assert "server.dll" in content
 
+    def test_quote_and_backslash_names_write_a_loadable_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Directory, target and binary names reach the TOML escaped."""
+        import tomllib
+
+        from rebrew.config import load_config
+
+        for dirname in ('a"b', 'c\\d"'):
+            project = tmp_path / dirname
+            project.mkdir()
+            monkeypatch.chdir(project)
+            main(
+                target_name='t"q',
+                binary_name='x"y.exe',
+                compiler_profile="msvc-6.0",
+                install_wibo=False,
+                json_output=False,
+                write_completion_scripts=False,
+            )
+            data = tomllib.loads((project / "rebrew-project.toml").read_text(encoding="utf-8"))
+            assert data["project"]["name"] == dirname
+            assert data["targets"]['t"q']["binary"] == 'original/x"y.exe'
+        cfg = load_config(tmp_path / 'a"b')
+        assert cfg.target_name == 't"q'
+        assert cfg.target_binary == tmp_path / 'a"b' / "original" / 'x"y.exe'
+        assert cfg.reversed_dir == tmp_path / 'a"b' / "src" / 't"q'
+
     def test_failed_init_reruns_to_completion(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
