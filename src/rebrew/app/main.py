@@ -488,17 +488,38 @@ def _traced_command() -> Generator[None]:
     its own, named after the command, so the remote compile's client span and the ``traceparent``
     it sends stay in the caller's trace. Without ``TRACEPARENT`` and ``REBREW_OTLP_ENDPOINT``
     nothing changes.
+
+    The span records the process exit code and fails only on a genuine
+    error exit (``EXIT_ERROR`` or an uncaught exception): exit 1 is the
+    ``verify`` mismatch outcome, and 130/141 are interrupt and closed-pipe
+    exits, so failing those would paint a parent trace red for the caller
+    going away.  ``run_cli`` rewrites the exit into ``SystemExit`` inside
+    this span, so the code is read back off that exception.
     """
     inbound = os.environ.get(telemetry.TRACEPARENT_ENV)
     if not telemetry.valid_traceparent(inbound):
         yield
         return
     from rebrew import __version__
+    from rebrew.cli import EXIT_ERROR
 
     stop = telemetry.configure_from_env("relumea-rebrew", __version__)
     try:
-        with telemetry.span(_span_name(sys.argv[1:]), traceparent=inbound):
-            yield
+        with telemetry.span(_span_name(sys.argv[1:]), traceparent=inbound) as opened:
+            try:
+                yield
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 0
+                opened.set("rebrew.exit_code", code)
+                if code >= EXIT_ERROR and code not in (130, 141):
+                    opened.fail(f"exit {code}")
+                raise
+            except BaseException as exc:
+                opened.set("rebrew.exit_code", EXIT_ERROR)
+                if not isinstance(exc, KeyboardInterrupt):
+                    opened.fail(type(exc).__name__)
+                raise
+            opened.set("rebrew.exit_code", 0)
     finally:
         stop()
 

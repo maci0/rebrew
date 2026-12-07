@@ -5047,6 +5047,30 @@ class TestHealthRoute:
         payload = json.loads(dashboard.handle("GET", "/api/health", {})[2])
         assert "requests" not in payload
 
+    def test_metrics_exposes_the_running_totals_as_prometheus_text(
+        self, dashboard: Dashboard, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A scrape alerts on the same totals the health body carries."""
+        from rebrew.coverage.dashboard import Dashboard, _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        monkeypatch.setattr(_Handler, "_requests", 12)
+        monkeypatch.setattr(_Handler, "_server_errors", 3)
+        monkeypatch.setattr(_Handler, "_slowest_ms", 41.26)
+        served = Dashboard(dashboard.source, served=served_totals, snapshots=True)
+        status, content_type, body = served.handle("GET", "/api/metrics", {})
+        assert status == 200
+        assert content_type.startswith("text/plain")
+        assert "rebrew_dashboard_requests_total 12" in body
+        assert "rebrew_dashboard_server_errors_total 3" in body
+        assert "rebrew_dashboard_latency_ms_max 41.3" in body
+        assert "rebrew_dashboard_trace_spans_failed_total" in body
+
+    def test_metrics_404_off_the_server(self, dashboard: Dashboard) -> None:
+        """Without wired totals there is nothing truthful to expose."""
+        status, _, _ = dashboard.handle("GET", "/api/metrics", {})
+        assert status == 404
+
     def test_health_is_not_an_etag_route(self) -> None:
         """A 304 on the probe would report a stale 'healthy' for unreadable coverage."""
         from rebrew.coverage.dashboard import _ROUTES

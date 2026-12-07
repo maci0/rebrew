@@ -148,7 +148,12 @@ def span(
     try:
         yield opened
     except BaseException as exc:
-        opened.fail(type(exc).__name__)
+        # SystemExit/KeyboardInterrupt are control flow, not failures: a CLI
+        # span over a successful command sees SystemExit(0) on every clean
+        # exit, and marking it ERROR painted every good trace red. A caller
+        # that wants those recorded as failures calls fail() itself.
+        if not isinstance(exc, (SystemExit, KeyboardInterrupt)):
+            opened.fail(type(exc).__name__)
         raise
     finally:
         _current.reset(token)

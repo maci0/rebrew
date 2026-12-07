@@ -5682,8 +5682,9 @@ Failed live targets appear in `failures` beside healthy targets, and health says
 project loading. The full contract is [dashboard-api.yaml](dashboard-api.yaml).
 
 The dashboard serves `/`, `/app.js`, and `/favicon.svg`. Its read-only
-API exposes `/api/bootstrap`, `/api/targets`, `/api/health`, `/api/summary`,
-`/api/functions`, `/api/sections`, `/api/globals`, and `/api/history`.
+API exposes `/api/bootstrap`, `/api/targets`, `/api/health`, `/api/metrics`,
+`/api/summary`, `/api/functions`, `/api/sections`, `/api/globals`, and
+`/api/history`.
 See [dashboard HTTP behavior](COVERAGE_DOCUMENT.md#3-dashboard-rest-api)
 for filters, pagination, error responses, and logging.
 

@@ -413,6 +413,25 @@ def test_a_command_continues_the_traceparent_it_was_handed(collector: _Collector
     wire = collector.named("rebrew schema")
     assert (wire["traceId"], wire["parentSpanId"]) == (TRACE_ID, PARENT_ID)
     assert wire["kind"] == 1
+    # A clean exit is not a failure: the span carries the exit code and no
+    # error status, so a parent trace stays green for a successful command.
+    assert _attributes(wire)["rebrew.exit_code"] == "0"
+    assert "status" not in wire
+
+
+def test_a_failing_command_fails_its_span_with_the_exit_code(collector: _Collector) -> None:
+    done = subprocess.run(
+        [sys.executable, "-P", "-m", "rebrew.app.main", "bogus-command"],
+        env={**os.environ, "TRACEPARENT": INBOUND, "REBREW_OTLP_ENDPOINT": collector.url},
+        capture_output=True,
+        text=True,
+        timeout=WAIT_SECONDS,
+        check=False,
+    )
+    assert done.returncode == 2, done.stderr
+    wire = collector.named("rebrew unknown")
+    assert wire["status"] == {"code": 2, "message": "exit 2"}
+    assert _attributes(wire)["rebrew.exit_code"] == "2"
 
 
 def test_span_name_excludes_positional_operands() -> None:

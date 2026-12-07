@@ -13,6 +13,7 @@ Endpoints
 ``GET /favicon.svg``            → content-hashed favicon
 ``GET /api/bootstrap``          → targets, failures and first target summary/functions
 ``GET /api/health``             → uncached liveness, readable target count and server totals
+``GET /api/metrics``            → uncached Prometheus text exposition of the server totals
 ``GET /api/targets``            → readable targets and per-target failures
 ``GET /api/summary?target=``    → function stats and coverage
 ``GET /api/functions?target=``  → functions (status/module/q/limit/offset)
@@ -327,7 +328,7 @@ _ROUTES = (
 #: It is deliberately not in ``_ROUTES`` either: that stops the 304
 #: short-circuit, while this stops the ``ETag`` a client could otherwise hold
 #: and revalidate by hand.
-_UNCACHEABLE_ROUTES = frozenset({"/api/health"})
+_UNCACHEABLE_ROUTES = frozenset({"/api/health", "/api/metrics"})
 #: Every path ``Dashboard.handle`` serves.  Membership is the 404-vs-405
 #: decision: a path outside this set has no resource to carry an ``Allow``
 #: header, so it answers ``not_found`` whatever method it was asked for.
@@ -1091,6 +1092,17 @@ class Dashboard:
                 trace_spans_failed=telemetry.export_stats()["failed"],
             )
             return self._json(200, payload)
+        if parsed.path == "/api/metrics":
+            # Prometheus text exposition of the same totals /api/health
+            # carries as JSON, so a scrape can alert on error rate and
+            # latency without polling and diffing JSON itself. Uncacheable
+            # like health: a revalidated body would freeze the counters.
+            # Only a serving Dashboard wires the totals (serve passes
+            # served_totals); without them there is nothing truthful to
+            # expose, so the route answers the 404 envelope.
+            if self.served is None:
+                return self._error(404, "not_found", "no such endpoint")
+            return 200, "text/plain; version=0.0.4; charset=utf-8", _metrics_text(self.served())
         if parsed.path == "/api/targets":
             with self._snapshot_scope():
                 targets = self.targets()
@@ -2365,6 +2377,88 @@ def served_totals() -> dict[str, Any]:
     return totals
 
 
+def _metrics_text(totals: dict[str, Any]) -> str:
+    """Prometheus exposition of :func:`served_totals`, mirroring the ops server's ``/metrics``.
+
+    Route labels come pre-bounded by ``log_request`` (known routes plus
+    ``/unknown``), so cardinality stays flat. Trace-export losses ride
+    along: a dead collector is invisible in request totals, and the gauge
+    on the health body has no scrape to alert on.
+    """
+    lines = [
+        "# HELP rebrew_dashboard_requests_total Total dashboard requests answered.",
+        "# TYPE rebrew_dashboard_requests_total counter",
+        f"rebrew_dashboard_requests_total {totals['requests']}",
+        "# HELP rebrew_dashboard_server_errors_total Total dashboard requests answered with a 5xx status.",
+        "# TYPE rebrew_dashboard_server_errors_total counter",
+        f"rebrew_dashboard_server_errors_total {totals['server_errors']}",
+        "# HELP rebrew_dashboard_client_errors_total Total dashboard requests answered with a 4xx status.",
+        "# TYPE rebrew_dashboard_client_errors_total counter",
+        f"rebrew_dashboard_client_errors_total {totals['client_errors']}",
+        "# HELP rebrew_dashboard_not_modified_total Total dashboard 304 revalidations.",
+        "# TYPE rebrew_dashboard_not_modified_total counter",
+        f"rebrew_dashboard_not_modified_total {totals['not_modified']}",
+        "# HELP rebrew_dashboard_timeouts_total Handler faults that timed out before a response was written.",
+        "# TYPE rebrew_dashboard_timeouts_total counter",
+        f"rebrew_dashboard_timeouts_total {totals['timeouts']}",
+        "# HELP rebrew_dashboard_slow_requests_total Requests at or over the slow threshold.",
+        "# TYPE rebrew_dashboard_slow_requests_total counter",
+        f"rebrew_dashboard_slow_requests_total {totals['slow_requests']}",
+        "# HELP rebrew_dashboard_latency_ms_total Total latency of answered requests, in milliseconds.",
+        "# TYPE rebrew_dashboard_latency_ms_total counter",
+        f"rebrew_dashboard_latency_ms_total {totals['latency_ms_total']:.1f}",
+        "# HELP rebrew_dashboard_latency_ms_max Maximum latency of an answered request, in milliseconds.",
+        "# TYPE rebrew_dashboard_latency_ms_max gauge",
+        f"rebrew_dashboard_latency_ms_max {totals['slowest_ms']:.1f}",
+        "# HELP rebrew_dashboard_active_connections Connections currently holding a handler thread.",
+        "# TYPE rebrew_dashboard_active_connections gauge",
+        f"rebrew_dashboard_active_connections {totals['active_connections']}",
+        "# HELP rebrew_dashboard_trace_spans_dropped_total Finished spans dropped because the export queue was full.",
+        "# TYPE rebrew_dashboard_trace_spans_dropped_total counter",
+        f"rebrew_dashboard_trace_spans_dropped_total {telemetry.export_stats()['dropped']}",
+        "# HELP rebrew_dashboard_trace_spans_failed_total Finished spans lost to a failed export POST.",
+        "# TYPE rebrew_dashboard_trace_spans_failed_total counter",
+        f"rebrew_dashboard_trace_spans_failed_total {telemetry.export_stats()['failed']}",
+        "# HELP rebrew_dashboard_per_route_requests_total Requests per route (bounded by the served set).",
+        "# TYPE rebrew_dashboard_per_route_requests_total counter",
+        *(
+            f'rebrew_dashboard_per_route_requests_total{{route="{route}"}} {entry["requests"]}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+        "# HELP rebrew_dashboard_per_route_server_errors_total 5xx responses per route.",
+        "# TYPE rebrew_dashboard_per_route_server_errors_total counter",
+        *(
+            f'rebrew_dashboard_per_route_server_errors_total{{route="{route}"}} {entry["server_errors"]}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+        "# HELP rebrew_dashboard_per_route_client_errors_total 4xx responses per route.",
+        "# TYPE rebrew_dashboard_per_route_client_errors_total counter",
+        *(
+            f'rebrew_dashboard_per_route_client_errors_total{{route="{route}"}} {entry["client_errors"]}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+        "# HELP rebrew_dashboard_per_route_latency_ms_total Total latency per route, in milliseconds.",
+        "# TYPE rebrew_dashboard_per_route_latency_ms_total counter",
+        *(
+            f'rebrew_dashboard_per_route_latency_ms_total{{route="{route}"}} {entry["latency_ms_total"]:.1f}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+        "# HELP rebrew_dashboard_per_route_latency_ms_max Maximum latency per route, in milliseconds.",
+        "# TYPE rebrew_dashboard_per_route_latency_ms_max gauge",
+        *(
+            f'rebrew_dashboard_per_route_latency_ms_max{{route="{route}"}} {entry["latency_ms_max"]:.1f}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+        "# HELP rebrew_dashboard_per_route_slow_requests_total Slow requests per route.",
+        "# TYPE rebrew_dashboard_per_route_slow_requests_total counter",
+        *(
+            f'rebrew_dashboard_per_route_slow_requests_total{{route="{route}"}} {entry["slow_requests"]}'
+            for route, entry in sorted(totals["per_route"].items())
+        ),
+    ]
+    return "\n".join(lines) + "\n"
+
+
 class _DashboardServer(ThreadingHTTPServer):
     """Server that reports a fault on the same stream as the access log.
 
@@ -2504,6 +2598,7 @@ app = typer.Typer(
         "  /favicon.svg · · · · · · ·  The rebrew mark\n\n"
         "  /api/bootstrap · · · · · ·  Targets + first target summary/functions\n\n"
         "  /api/health · · · · · · · · Liveness: server up + coverage readable\n\n"
+        "  /api/metrics · · · · · · · Prometheus text exposition of the server totals\n\n"
         "  /api/targets · · · · · · ·  List targets\n\n"
         "  /api/summary?target= · · ·  Coverage stats (target required)\n\n"
         "  /api/functions?target= · ·  Function rows (status/module/q/limit/offset)\n\n"

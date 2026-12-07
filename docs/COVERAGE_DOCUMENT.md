@@ -425,6 +425,7 @@ human summary, and both are checked against the code by
 | `GET`, `HEAD` | `/favicon.svg` | `v` | The rebrew mark, served as its own asset rather than inlined; `?v=<content hash>` is served `immutable` |
 | `GET`, `HEAD` | `/api/bootstrap` | | Targets plus the first target's summary and functions, in one round trip |
 | `GET`, `HEAD` | `/api/health` | | Probe a coverage read. Fields include `"status"`, `"targets"`, `"coverage_source"`, `"requests"`, `"server_errors"`, `"client_errors"`, `"not_modified"`, `"timeouts"`, `"slow_requests"`, `"slowest_ms"`, `"latency_ms_total"`, `"latency_ms_avg"`, `"per_route"`, `"active_connections"`, `"trace_spans_dropped"`, and `"trace_spans_failed"`. |
+| `GET`, `HEAD` | `/api/metrics` | | Prometheus text exposition of the same server totals (`rebrew_dashboard_*`, per-route labels bounded by the served set); `no-store`, no `ETag` |
 | `GET`, `HEAD` | `/api/targets` | | Readable targets, with failed live siblings reported in `failures` |
 | `GET`, `HEAD` | `/api/summary` | `target` | Coverage percentages plus the derived `function_stats` object |
 | `GET`, `HEAD` | `/api/functions` | `target`, `status`, `module`, `q`, `limit`, `offset` | Paged function rows |

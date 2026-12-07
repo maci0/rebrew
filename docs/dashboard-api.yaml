@@ -202,6 +202,49 @@ paths:
         "503": { $ref: "#/components/responses/ServerBusy" }
         "406": { $ref: "#/components/responses/HeadRefusal" }
 
+  /api/metrics:
+    get:
+      tags: [database]
+      operationId: getMetrics
+      summary: Prometheus text exposition of the server totals.
+      description: |
+        The same running totals `/api/health` carries as JSON, in
+        Prometheus text format, so a scrape can alert on error rate,
+        latency, saturation, and trace-export loss without polling JSON.
+        Served `no-store` with no `ETag`, like the health probe: a
+        revalidated body would freeze the counters. Only a serving
+        dashboard wires the totals; a `Dashboard` built without them
+        answers `not_found`. Route labels are bounded by the served set.
+      responses:
+        "200":
+          description: The server totals, as Prometheus text.
+          headers:
+            Cache-Control: { $ref: "#/components/headers/CacheControl" }
+            Vary: { $ref: "#/components/headers/Vary" }
+            Server-Timing: { $ref: "#/components/headers/ServerTiming" }
+            X-Request-Id: { $ref: "#/components/headers/XRequestId" }
+          content:
+            text/plain:
+              schema: { type: string }
+        "403": { $ref: "#/components/responses/HostNotAllowed" }
+        "404": { $ref: "#/components/responses/UnknownTarget" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "500": { $ref: "#/components/responses/DatabaseError" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
+        "406": { $ref: "#/components/responses/NotAcceptable" }
+    head:
+      tags: [database]
+      operationId: headMetrics
+      summary: Headers for the metrics scrape.
+      responses:
+        "200": { $ref: "#/components/responses/HealthHeadOk" }
+        "403": { $ref: "#/components/responses/HeadRefusal" }
+        "404": { $ref: "#/components/responses/HeadRefusal" }
+        "405": { $ref: "#/components/responses/HeadMethodNotAllowed" }
+        "500": { $ref: "#/components/responses/HeadRefusal" }
+        "503": { $ref: "#/components/responses/ServerBusy" }
+        "406": { $ref: "#/components/responses/HeadRefusal" }
+
   /api/targets:
     get:
       tags: [database]
