@@ -92,6 +92,34 @@ def _isolate_config_env(monkeypatch: pytest.MonkeyPatch) -> None:
 # ---------------------------------------------------------------------------
 
 
+class TestProjectTomlRoundTrip:
+    def test_load_project_toml_preserves_crlf(self, tmp_path: Path) -> None:
+        """A CRLF project file must round-trip through load/save, not collapse to LF.
+
+        ``load_project_toml`` is the read-modify-write helper behind
+        ``cfg`` edits: a universal-newline read rewrote every CRLF line
+        ending as LF on the next edit, restyling the whole file.
+        """
+        import tomlkit
+
+        from rebrew.config import load_project_toml, save_project_toml
+
+        path = tmp_path / "rebrew-project.toml"
+        path.write_bytes(
+            b'[project]\r\nname = "ok"\r\n\r\n[targets.main]\r\nbinary = "test.exe"\r\n'
+        )
+        doc = load_project_toml(path)
+        doc["project"]["default_target"] = "main"
+        save_project_toml(doc, path)
+        # Existing lines keep CRLF; tomlkit terminates the appended line with
+        # LF (its own convention), which is the only mixed ending here.
+        assert path.read_bytes() == (
+            b'[project]\r\nname = "ok"\r\ndefault_target = "main"\n'
+            b'\r\n[targets.main]\r\nbinary = "test.exe"\r\n'
+        )
+        assert tomlkit.dumps(doc).startswith('[project]\r\nname = "ok"\r\n')
+
+
 class TestResolve:
     def test_relative_path(self, tmp_path: Path) -> None:
         result = resolve_path(tmp_path, "foo/bar.dll")

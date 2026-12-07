@@ -35,7 +35,7 @@ from rebrew.ops.requests import (
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
 lazy from rebrew.metadata.bindings import DATA_KINDS
-lazy from rebrew.utils import atomic_write_text, sha256_file
+lazy from rebrew.utils import atomic_write_text, read_toml_text, sha256_file
 lazy from rebrew.utils import escape_log_text as escape_log_text
 
 
@@ -679,7 +679,7 @@ def apply_project_cflags(root: Path, target_name: str, flags: str) -> tuple[int,
     if not text:
         return None
     path = root / "rebrew-project.toml"
-    doc = tomlkit.parse(path.read_text(encoding="utf-8-sig"))
+    doc = tomlkit.parse(read_toml_text(path))
     if "compiler" not in doc:
         doc["compiler"] = tomlkit.table()
     doc["compiler"]["cflags"] = text

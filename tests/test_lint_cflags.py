@@ -165,6 +165,16 @@ class TestDropRedundantPresets:
             ]
         )
 
+    def test_a_crlf_project_file_keeps_its_line_endings(self, tmp_path: Path) -> None:
+        """Dropping a preset from a CRLF file must not rewrite it as LF."""
+        path = tmp_path / "rebrew-project.toml"
+        path.write_bytes(PROJECT_TOML.replace("\n", "\r\n").encode("utf-8"))
+        hit = RedundantPreset(module="SERVER", cflags="/Gd /O2", inherited="/O2 /Gd")
+        assert drop_redundant_presets(_cfg(tmp_path), [hit], dry_run=False) == 1
+        text = path.read_bytes()
+        assert b"# project cflags\r\n" in text
+        assert b"\n" not in text.replace(b"\r\n", b"")
+
     def test_dry_run_counts_without_writing(self, tmp_path: Path) -> None:
         path = _write_project(tmp_path)
         before = path.read_text(encoding="utf-8")

@@ -24,6 +24,7 @@ lazy from rebrew.utils import (
     load_tomllib,
     parse_int_literal,
     preset_module_key,
+    read_toml_text,
     try_parse_int,
 )
 lazy from rebrew.workspace.config import config_path
@@ -499,7 +500,7 @@ def load_project_toml(path: Path) -> Any:
     import tomlkit
 
     try:
-        doc = tomlkit.parse(path.read_text(encoding="utf-8-sig"))
+        doc = tomlkit.parse(read_toml_text(path))
     except (OSError, ValueError) as exc:
         raise ConfigError(f"Failed to parse {path}: {exc}") from exc
     check_project_document(doc)

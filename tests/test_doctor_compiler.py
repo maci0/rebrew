@@ -488,6 +488,18 @@ class TestInstallWiboToml:
         assert 'runner = "tools/wibo"' in content
         assert "wine" not in content
 
+    def test_a_crlf_project_file_keeps_its_line_endings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Setting the runner in a CRLF config must not rewrite it as LF."""
+        toml = tmp_path / "rebrew-project.toml"
+        toml.write_bytes(b'[compiler]\r\nrunner = "wine"\r\n')
+        result = self._invoke(tmp_path, monkeypatch, ["install-wibo"])
+        assert result.exit_code == 0
+        content = toml.read_bytes()
+        assert b'runner = "tools/wibo"\r\n' in content
+        assert b"\n" not in content.replace(b"\r\n", b"")
+
     def test_no_toml_no_crash(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         result = self._invoke(tmp_path, monkeypatch, ["install-wibo"])
         assert result.exit_code == 0

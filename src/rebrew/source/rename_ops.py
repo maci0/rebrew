@@ -2123,9 +2123,11 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
     """
     if plan.files and (plan.move is None or (not plan.move[0].exists() and plan.move[1].exists())):
         source = plan.move[0] if plan.move else plan.files[0].path
-        disk = source.read_text(encoding=plan.files[0].encoding)
+        # newline="" keeps a CRLF file's CRs, as read_source_text planned them;
+        # a universal-newline read never equals new_text for such a file.
+        disk = source.read_text(encoding=plan.files[0].encoding, newline="")
         if disk == plan.files[0].new_text and all(
-            change.path.read_text(encoding=change.encoding) == change.new_text
+            change.path.read_text(encoding=change.encoding, newline="") == change.new_text
             for change in plan.files
             if change.path != source
         ):

@@ -1107,13 +1107,13 @@ def install_wibo(
         import tomlkit
 
         from rebrew.config import project_toml_lock
-        from rebrew.utils import atomic_write_text
+        from rebrew.utils import atomic_write_text, read_toml_text
 
         # One locked read-modify-write of the runner the selected target uses:
         # its own [targets.<name>.compiler] runner when it sets one (it
         # overrides [compiler]), else [compiler]'s, created when missing.
         with project_toml_lock(cfg.root) as toml_path:
-            doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))
+            doc = tomlkit.parse(read_toml_text(toml_path))
             target_compiler = doc.get("targets", {}).get(cfg.target_name, {}).get("compiler", {})
             if "runner" in target_compiler:
                 table = target_compiler

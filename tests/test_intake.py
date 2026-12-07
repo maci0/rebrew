@@ -702,6 +702,17 @@ class TestNativeFormatAndArch:
         assert _native_format_and_arch(junk) is None
         assert _native_format_and_arch(tmp_path / "missing.exe") is None
 
+    def test_recording_arch_preserves_crlf_line_endings(self, tmp_path: Path) -> None:
+        """Patching arch/format in a CRLF config must not rewrite it as LF."""
+        from rebrew.intake import _set_target_arch
+
+        config = tmp_path / "rebrew-project.toml"
+        config.write_bytes(b'[targets.game]\r\nbinary = "game.exe"\r\n')
+        _set_target_arch(tmp_path, "game", "x86_64", "elf")
+        text = config.read_bytes()
+        # Existing lines keep CRLF; tomlkit terminates appended keys with LF.
+        assert text.startswith(b'[targets.game]\r\nbinary = "game.exe"\r\narch = "x86_64"')
+
 
 class TestPruneStaleStubs:
     """prune_stale_stubs cleans up both line-comment and block-comment stubs."""

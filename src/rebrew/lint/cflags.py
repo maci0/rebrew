@@ -11,7 +11,7 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import atomic_write_text, console, preset_module_key
+lazy from rebrew.utils import atomic_write_text, console, preset_module_key, read_toml_text
 
 
 def cflags_key(cflags: str) -> frozenset[str]:
@@ -142,7 +142,7 @@ def drop_redundant_presets(
     # other keys in the project config.
     with project_toml_lock(cfg.root) as toml_path:
         try:
-            doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))
+            doc = tomlkit.parse(read_toml_text(toml_path))
         except (OSError, ValueError) as exc:
             console.print(f"[yellow]warning:[/yellow] could not update {toml_path}: {exc}")
             return 0

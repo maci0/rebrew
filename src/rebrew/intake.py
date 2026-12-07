@@ -42,6 +42,7 @@ from rebrew.utils import (
     c_comment_safe,
     read_json_text,
     read_source_text,
+    read_toml_text,
 )
 lazy from rebrew.cli import EXIT_OK, console, error_exit, json_print, require_config
 lazy from rebrew.config import (
@@ -681,7 +682,7 @@ def _set_target_arch(project: Path, target_name: str, arch: str, fmt: str) -> No
     # a document parsed wholesale, so a concurrent writer of another key in the
     # same file would have its edit dropped by the replace.
     with project_toml_lock(project) as toml_path:
-        doc = tomlkit.parse(toml_path.read_text(encoding="utf-8-sig"))
+        doc = tomlkit.parse(read_toml_text(toml_path))
         targets = doc.get("targets")
         if targets is not None and target_name in targets:
             current = targets[target_name]

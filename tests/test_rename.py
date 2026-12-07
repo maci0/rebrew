@@ -18,6 +18,35 @@ def _cfg(tmp_path: Path) -> SimpleNamespace:
     return SimpleNamespace(reversed_dir=tmp_path, metadata_dir=tmp_path)
 
 
+def test_reapplying_a_crlf_rename_plan_is_a_noop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A landed CRLF rename re-applies as zero files, not a stale-input refusal.
+
+    ``read_source_text`` keeps a CRLF file's CRs in the planned text, so the
+    already-landed guard must compare without universal-newline translation;
+    a translating read never equals the planned new text and the retry
+    falls through to the input-hash refusal.
+    """
+    path = tmp_path / "old.c"
+    path.write_bytes(b"int old(void) { return 1; }\r\n")
+    caller = tmp_path / "caller.c"
+    caller.write_bytes(b"extern int old(void);\r\nint call(void) { return old(); }\r\n")
+    _patch_sources(monkeypatch, [path, caller])
+    plan = rename_ops.plan_symbol_rename(
+        _cfg(tmp_path),
+        "old",
+        "new",
+        store="function",
+        definition_file=path,
+        require_ack=False,
+        rename_file=False,
+    )
+    assert plan.files
+    assert rename_ops.apply_rename_plan(_cfg(tmp_path), plan) == len(plan.files)
+    assert rename_ops.apply_rename_plan(_cfg(tmp_path), plan) == 0
+
+
 def _src(tmp_path: Path, name: str, content: str) -> Path:
     f = tmp_path / name
     write_source(f, content, encoding="utf-8")

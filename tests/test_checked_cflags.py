@@ -174,6 +174,20 @@ def test_project_cflags_go_into_the_snapshot_config_and_a_target_override(tmp_pa
     assert rewritten is not None and rewritten[0] == config.stat().st_size
 
 
+def test_project_cflags_preserve_crlf_line_endings(tmp_path: Path) -> None:
+    """Setting project cflags in a CRLF config must not rewrite it as LF."""
+    from rebrew.ops import apply_project_cflags
+
+    config = tmp_path / "rebrew-project.toml"
+    config.write_bytes(
+        b'[project]\r\nname = "p"\r\n[compiler]\r\ncflags = "/O2 /Gd"  # the project default\r\n'
+    )
+    apply_project_cflags(tmp_path, "mini", "/O1 /Gd")
+    text = config.read_bytes()
+    assert b"# the project default\r\n" in text
+    assert b"\n" not in text.replace(b"\r\n", b"")
+
+
 def test_project_cflags_create_the_compiler_table_and_empty_flags_touch_nothing(
     tmp_path: Path,
 ) -> None:

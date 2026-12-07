@@ -287,3 +287,31 @@ class TestDiff:
         )
         assert all(f["before"] is None for f in added["fields"])
         assert added["va"] == 0x401060
+
+
+class TestCarryCrlf:
+    def test_carry_preserves_the_target_project_line_endings(self, tmp_path: Path) -> None:
+        """A CRLF target config must not collapse to LF in the carried project."""
+        from rebrew.metadata_sets import carry_metadata
+
+        def _tree(name: str, project: bytes) -> Path:
+            root = tmp_path / name
+            root.mkdir()
+            (root / "rebrew-project.toml").write_bytes(project)
+            (root / "rebrew-functions.toml").write_bytes(FUNCTIONS)
+            (root / "rebrew-data.toml").write_bytes(DATA)
+            return root
+
+        target = _tree(
+            "target",
+            b'[project]\r\ndefault_target = "mini"\r\n'
+            b'[targets.mini]\r\nbinary = "original/mini"\r\nreversed_dir = "src"\r\n'
+            b'[compiler]\r\nprofile = "msvc-6.0"\r\n',
+        )
+        capture = _tree("capture", PROJECT)
+        into = tmp_path / "into"
+        into.mkdir()
+        carry_metadata(capture, target, into)
+        text = (into / "rebrew-project.toml").read_bytes()
+        assert text.startswith(b'[project]\r\ndefault_target = "mini"\r\n')
+        assert b"\n" not in text.replace(b"\r\n", b"")
