@@ -361,18 +361,20 @@ def iter_sources_and_headers(
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
     extensions = {ext.lower() for ext in (source_exts(cfg) or [".c"])}
     wanted = extensions | {".h"}
-    files = _files_matching(dir_path, lambda path: path.suffix.lower() in wanted, scanned=scanned)
+
+    def _suffixes(paths: Sequence[Path]) -> list[tuple[Path, str]]:
+        # One suffix parse per file: filtering with it and partitioning on it
+        # used to parse it twice.
+        return [(path, suffix) for path in paths if (suffix := path.suffix.lower()) in wanted]
+
+    paired = _suffixes(list(scanned) if scanned is not None else scan_files(dir_path))
     shared = _should_include_shared(dir_path, cfg)
     if shared is not None:
-        shared_scan = scan_files(shared)
-        extra = _files_matching(
-            shared, lambda path: path.suffix.lower() in wanted, scanned=shared_scan
-        )
-        files = sorted(set(files) | set(extra))
+        paired.extend(_suffixes(scan_files(shared)))
+        paired = sorted(set(paired))
     sources = []
     headers = []
-    for path in files:
-        suffix = path.suffix.lower()
+    for path, suffix in paired:
         if suffix in extensions:
             sources.append(path)
         elif suffix == ".h":

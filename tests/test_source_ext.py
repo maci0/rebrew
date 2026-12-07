@@ -144,7 +144,7 @@ class TestScanFiles:
 
         monkeypatch.setattr(Path, "suffix", property(count))
         assert [path.name for path in iter_sources_and_headers(src)] == ["a.c", "b.h"]
-        assert len(calls) == 4  # One filter and one partition per file.
+        assert len(calls) == 2  # One suffix parse classifies and partitions.
 
 
 # ---------------------------------------------------------------------------

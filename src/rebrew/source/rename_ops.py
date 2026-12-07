@@ -1198,7 +1198,8 @@ def plan_symbol_rename(
             or any(not p.is_relative_to(root.resolve()) or not p.is_file() for p in paths)
         ):
             raise ValueError("scaffolds must be distinct files inside the project")
-        if any(p in {q.resolve() for q in project.paths} for p in paths):
+        project_paths = {q.resolve() for q in project.paths}
+        if any(p in project_paths for p in paths):
             raise ValueError("scaffold is already in the ordinary source scan")
         scaffolds = _Project(cfg, paths)
         for path in paths:

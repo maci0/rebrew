@@ -1110,8 +1110,11 @@ def main(
         # By path, as --raw-addresses selects: a base name also matches the
         # same file name in another directory of the target or shared tree.
         wanted = {p.resolve() for p in files}
-        targets = [f for f in targets if f.resolve() in wanted]
-        unmatched = wanted - {f.resolve() for f in targets}
+        # Resolve each scanned file once: re-resolving in the filter and again
+        # for the unmatched set cost two extra filesystem walks per file.
+        resolved_targets = [(f, f.resolve()) for f in targets]
+        targets = [f for f, resolved in resolved_targets if resolved in wanted]
+        unmatched = wanted - {resolved for _, resolved in resolved_targets}
         if unmatched:
             names = ", ".join(sorted(str(p) for p in unmatched))
             error_exit(f"--files names no scanned source: {names}", json_mode=json_output)
