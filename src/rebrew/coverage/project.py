@@ -15,7 +15,6 @@ from typing import Any
 lazy import hashlib
 lazy import time
 lazy from collections.abc import Mapping
-lazy from datetime import UTC, datetime
 lazy from pathlib import Path
 lazy from types import MappingProxyType
 
@@ -32,6 +31,7 @@ lazy from rebrew.coverage.db import import_verify_rows
 lazy from rebrew.data.ownership import ownership_inputs
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import SourceRefusal
+lazy from rebrew.metadata.document import stamp_now
 lazy from rebrew.metadata.functions import load_status_history
 lazy from rebrew.metadata.storage import (
     Fingerprint,
@@ -197,7 +197,7 @@ def _target_view(cfg: ProjectConfig, old: _Target | None, trusted: Any = None) -
                 cfg.root,
                 cfg.target_name,
                 previous_measurements(previous),
-                datetime.now(UTC).isoformat(),
+                stamp_now(None),
             )
             if trusted is None
             else []

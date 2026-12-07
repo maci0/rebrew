@@ -4,7 +4,6 @@ from typing import Any
 lazy import json
 lazy import sys
 lazy from collections import Counter
-lazy from datetime import UTC, datetime
 lazy from html import escape
 lazy from pathlib import Path
 
@@ -428,7 +427,12 @@ def main(
             raise ValueError("status JSON must be an object")
         if "targets" not in report and isinstance(report.get("target"), str):
             report = {"targets": {report["target"]: report}}
-        stamp = date if date is not None else datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        if date is not None:
+            stamp = date
+        else:
+            from rebrew.metadata.document import stamp_now
+
+            stamp = stamp_now(None, timespec="seconds").removesuffix("+00:00").replace("T", " ") + " UTC"
         svg = (
             render_map(collect_map(report), stamp)
             if mode == "map"

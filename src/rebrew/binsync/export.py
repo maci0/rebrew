@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-lazy import datetime as dt
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -290,7 +289,9 @@ def _git_commit_state_dir(state_dir: Path, target: str) -> str | None:
         console.print("[dim]No changes to commit.[/dim]")
         return None
 
-    utc = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    from rebrew.metadata.document import stamp_now
+
+    utc = stamp_now(None, timespec="seconds")
     msg = f"rebrew binsync export: {target} @ {utc}"
     commit = run_git(state_dir, "commit", "-m", msg, timeout=15)
     if commit.returncode != 0:
@@ -808,9 +809,7 @@ def _write_manifest(
             left unchanged — a hash that skipped that file would report the
             tree unchanged while it still differed on disk.
     """
-    from datetime import UTC, datetime
-
-    from rebrew.metadata.document import FORMAT_VERSION
+    from rebrew.metadata.document import FORMAT_VERSION, stamp_now
 
     content_hash = artifact_hash(outdir)
     manifest_path = outdir / "manifest.toml"
@@ -833,7 +832,7 @@ def _write_manifest(
             # Fully unchanged — no rewrite, no timestamp bump.
             return content_hash
     doc = tomlkit.document()
-    doc["exported_at"] = datetime.now(UTC).isoformat()
+    doc["exported_at"] = stamp_now(None)
     doc["content_hash"] = content_hash
     doc["metadata_schema"] = FORMAT_VERSION
     if input_hash:
