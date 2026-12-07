@@ -1211,6 +1211,46 @@ def _run_append_mode(
         error_exit(str(exc), json_mode=json_output)
     existing = next((entry for entry in existing_in_file if entry.va == va_int), None)
     if existing is not None and not force:
+        # A retry of an append that already landed (response lost, job
+        # restarted) must converge, not fail: if the definition the caller
+        # would append is already present byte-for-byte, report success
+        # without writing.  A hand-edited definition differs from the
+        # generated block, so the refusal below still guards it.
+        if not (name and sanitize_name(name) != existing.name):
+            from rebrew.skeleton import generate_skeleton as _gen_skel
+
+            _retry_block = _gen_skel(
+                cfg,
+                va_int,
+                ghidra_name,
+                module_val,
+                existing.name,
+                decomp_code=None,
+                decomp_backend=None,
+                decomp_body=False,
+                todo_text=None,
+            )
+            _retry_text, _retry_encoding = read_source_text(append_path)
+            if source_newline(_retry_text) == "\r\n":
+                _retry_block = re.sub(r"\r\n|\r|\n", "\r\n", _retry_block)
+            if _retry_block.strip() and _retry_block.strip() in _retry_text:
+                rel_path_val = rel_display_path(append_path, root)
+                console.print(
+                    f"[bold]PRESENT[/] in {untrusted_ident(rel_path_val)} "
+                    f"(VA [cyan]0x{va_int:08x}[/]); nothing was written"
+                )
+                if json_output:
+                    json_print(
+                        {
+                            "action": "already_present",
+                            "dry_run": False,
+                            "file": str(rel_path_val),
+                            "va": f"0x{va_int:08x}",
+                            "size": size,
+                            "symbol": "_" + sanitize_name(existing.name),
+                        }
+                    )
+                return
         error_exit(
             f"VA 0x{va_int:08x} already in {append_path.name} — re-run with --force to replace its definition (nothing was written)",
             json_mode=json_output,
