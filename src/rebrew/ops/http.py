@@ -786,6 +786,26 @@ class OpsHandler(BaseHTTPRequestHandler):
         if code == 501 and self.command:  # NOT_IMPLEMENTED
             self._not_post_traced()
             return
+        # Parse errors (400/414/431/505) arrive before routing, outside any
+        # span: their access/error lines carried trace_id=- and no span
+        # existed to pivot to, unlike every routed twin.  Run the refusal
+        # under one KIND_SERVER span (/unknown: path untrusted/unparsed) so
+        # send_response's status fails it on a 5xx.  Mirrors the dashboard.
+        if telemetry.current() is None:
+            method = self.command or ((getattr(self, "requestline", "").split() or ["-"])[0])
+            with telemetry.span(
+                f"{method} /unknown",
+                kind=telemetry.KIND_SERVER,
+                traceparent=getattr(self, "headers", {}).get("traceparent"),
+            ) as opened:
+                opened.set("http.request.method", method)
+                opened.set("http.route", "/unknown")
+                opened.set("rebrew.request_id", self.request_id)
+                self._send_error_parsed(code)
+            return
+        self._send_error_parsed(code)
+
+    def _send_error_parsed(self, code: int) -> None:
         # Bounded like the access line: the raw request line carries the
         # caller's path and query, which a retained log must not keep.
         logger.log(

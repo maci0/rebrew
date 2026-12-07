@@ -65,6 +65,8 @@ from rebrew.ops.core import (
     Cancellation,
     OpsError,
     check_cancelled,
+    request_id,
+    trace_id,
 )
 lazy from rebrew import telemetry
 lazy from rebrew.compiler.compile import (
@@ -626,7 +628,12 @@ def run_supervised(
             try:
                 _stop_call_processes(call_dir)
             except Exception:  # the host's cleanup, not the call's outcome: never a 500
-                logger.exception("could not stop the processes of a supervised %s call", name)
+                logger.exception(
+                    "%s could not stop the processes of a supervised %s call trace_id=%s",
+                    request_id(),
+                    name,
+                    trace_id(),
+                )
         _remove_call_dir(call_dir)
     if message is None:
         raise _without_answer(name, ceilings, exitcode)
@@ -724,11 +731,13 @@ def _answer_in_child(
                 child.join(CHILD_STOP_SECONDS)
                 if child.is_alive():
                     logger.error(
-                        "supervised child for %s did not exit after SIGTERM+SIGKILL "
-                        "(%s+%ss); leaving it orphaned and answering the call",
+                        "%s supervised child for %s did not exit after SIGTERM+SIGKILL "
+                        "(%s+%ss); leaving it orphaned and answering the call trace_id=%s",
+                        request_id(),
                         name,
                         CHILD_STOP_SECONDS,
                         CHILD_STOP_SECONDS,
+                        trace_id(),
                     )
         else:
             child.join(CHILD_STOP_SECONDS)
@@ -736,9 +745,12 @@ def _answer_in_child(
                 # Answered but not yet exited: give it the same bounded grace
                 # rather than an unbounded join that can hang the worker.
                 logger.error(
-                    "supervised child for %s answered but did not exit within %ss; killing it",
+                    "%s supervised child for %s answered but did not exit within %ss; "
+                    "killing it trace_id=%s",
+                    request_id(),
                     name,
                     CHILD_STOP_SECONDS,
+                    trace_id(),
                 )
                 child.kill()
                 child.join(CHILD_STOP_SECONDS)
@@ -764,7 +776,13 @@ def _stop_call_processes(call_dir: Path) -> None:
         for pid in found:
             _kill_call_process(pid, marker)
     for pid in _call_processes(marker):
-        logger.error("process %d of a supervised call outlived %d sweeps", pid, SWEEP_ROUNDS)
+        logger.error(
+            "%s process %d of a supervised call outlived %d sweeps trace_id=%s",
+            request_id(),
+            pid,
+            SWEEP_ROUNDS,
+            trace_id(),
+        )
 
 
 def _call_processes(marker: bytes) -> list[int]:
@@ -815,7 +833,12 @@ def _remove_call_dir(call_dir: Path) -> None:
     try:
         shutil.rmtree(call_dir)
     except OSError:
-        logger.exception("could not remove supervised call directory %s", call_dir.name)
+        logger.exception(
+            "%s could not remove supervised call directory %s trace_id=%s",
+            request_id(),
+            call_dir.name,
+            trace_id(),
+        )
 
 
 def _without_answer(name: str, ceilings: Ceilings, exitcode: int | None) -> OpsError:
@@ -944,6 +967,13 @@ def _child_main(
                 try:
                     reply = answer(config, name, bounded, request)
                 except OpsError as exc:
+                    # Fail the span on a 5xx refusal: run_parsed already
+                    # logged it, but the trace the operator pivots METRIC ->
+                    # span -> log read green for a dead child.  4xx stays OK:
+                    # the caller's diagnosis, not a server failure.
+                    opened = telemetry.current()
+                    if opened is not None and exc.status >= 500:
+                        opened.fail(f"status {exc.status}")
                     outcome = ("refusal", str(exc), exc.code, exc.status, exc.retry_after)
                 else:
                     outcome = ("reply", dict(reply))

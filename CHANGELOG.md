@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew ops serve` parse errors (400/414/431/505) now run under a server span, so their rejection lines carry a trace id instead of `trace_id=-` with no span to pivot to (mirroring the dashboard); supervised-child 5xx refusals fail their span, and supervised cleanup/fault lines carry the request id and trace id.
 - **Added:** an Atheris fuzz target plus Hypothesis twin for the preprocessor `#include` scanner (`tests/fuzz_include_specs.py`, `tests/test_property_include_specs.py`), the last hand-rolled lexer over source text with no fuzz coverage; seeds live in `tests/fixtures/include_specs/`.
 - **Added:** PostgreSQL metadata gains path-tail expression indexes and `provisioned_documents_named`, so `named_documents_token` memoizes library lookups for pgsql-backed projects instead of returning None and re-walking the tree per lookup; existing pgsql tables gain the indexes on the next writer transaction (invalid or wrong-definition same-name indexes are dropped and rebuilt like the prefix/root indexes).
 - **Fixed:** `rebrew dev refactor` no longer suggests adding `from __future__ import annotations` (Python 3.15 defers annotations by default and the `FA` gate bans the import); `missing_typing` now tracks actual annotations.

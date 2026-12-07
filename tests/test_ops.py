@@ -7256,6 +7256,69 @@ def test_export_stats_are_zero_without_an_exporter() -> None:
     assert telemetry.export_stats() == {"queued": 0, "dropped": 0, "failed": 0}
 
 
+def test_send_error_parse_error_runs_under_a_span(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A parse error (400/414/431/505) must carry a trace id, not ``trace_id=-``.
+
+    ``send_error`` fires before routing, outside ``_traced``; without its own
+    span the rejection line joined no trace and exported none, unlike every
+    routed twin (the dashboard was fixed the same way).  A 5xx parse error
+    fails its span.
+    """
+    from rebrew import telemetry
+    from rebrew.ops.http import OpsHandler
+
+    class _WFile:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+    def make_handler(code_server: Any) -> Any:
+        handler = OpsHandler.__new__(OpsHandler)
+        handler.command = "BADREQUEST"
+        handler.requestline = "BADREQUEST"
+        handler.request_id = "r991"
+        handler.path = ""
+        handler.server = code_server
+        handler._request_started = time.monotonic()
+        handler._response_size = "-"
+        handler.wfile = _WFile()
+        handler.send_header = lambda *a, **k: None  # type: ignore[method-assign]
+        handler.end_headers = lambda *a, **k: None  # type: ignore[method-assign]
+        handler.send_response_only = lambda *a, **k: None  # type: ignore[method-assign]
+        handler.date_time_string = lambda: "now"  # type: ignore[method-assign]
+        span_kinds: list[tuple[str, Any]] = []
+
+        def fake_send_response(code: int, message: str | None = None) -> None:
+            opened = telemetry.current()
+            if opened is not None:
+                span_kinds.append((opened.name, opened.kind))
+                opened.set("http.response.status_code", int(code))
+                if code >= 500:
+                    opened.fail(f"status {code}")
+
+        handler.send_response = fake_send_response  # type: ignore[method-assign]
+        return handler, span_kinds
+
+    # ``_request_error_body`` reads ``server.ops``; a real-enough stand-in.
+    server = SimpleNamespace(ops=frozenset())
+    handler, span_kinds = make_handler(server)
+    with caplog.at_level(logging.WARNING, logger="rebrew.ops"):
+        handler.send_error(400, "Bad request syntax")
+    message = caplog.records[0].getMessage()
+    assert message.startswith("r991 rejected BADREQUEST /unknown: code 400 trace_id=")
+    assert not message.endswith("trace_id=-")
+    assert span_kinds == [("BADREQUEST /unknown", telemetry.KIND_SERVER)]
+
+    caplog.clear()
+    handler, span_kinds = make_handler(server)
+    with caplog.at_level(logging.WARNING, logger="rebrew.ops"):
+        handler.send_error(500, "Internal error")
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+    assert not caplog.records[0].getMessage().endswith("trace_id=-")
+    assert span_kinds == [("BADREQUEST /unknown", telemetry.KIND_SERVER)]
+
+
 # ---------------------------------------------------------------------------
 # Project archive import
 # ---------------------------------------------------------------------------
