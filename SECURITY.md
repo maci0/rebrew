@@ -285,8 +285,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `MAX_PINNED_DOWNLOAD_BYTES` limit.
 - The ops worker's `download_file` requires HTTPS and a host and rejects
   nonempty userinfo. By default, `check_download_host` checks every
-  resolved address with `is_global` and checks embedded IPv4 addresses
-  where applicable. It refuses resolution errors and pins the validated
+  resolved address with `is_global` and, via `_embedded_ipv4_is_global`
+  (`src/rebrew/ops/staging.py`), the IPv4 embedded in IPv4-mapped,
+  NAT64 (`64:ff9b::/96`) and IPv4-compatible (`::/96`) addresses. It refuses resolution errors and pins the validated
   IP for the fetch while retaining the original `Host` header and TLS
   server name. The request waits up to 10 seconds (`DNS_TIMEOUT_SECONDS`).
   A timed-out resolver can continue in the background, with at most
@@ -343,3 +344,17 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
+- **Ops project-archive import.** `rebrew.import_archive` fetches the archive
+  through the same hash-bounded, host-checked download path as other ops
+  binaries, then unpacks it with member-by-member bounds (entry, unpacked-byte,
+  tar-header and name caps; zip central-directory records counted before
+  parsing; links/devices/FIFOs and absolute/`..`/duplicate members refused;
+  `.rebrew` members skipped). Before anything replaces a workspace project it
+  refuses configs that would run or reach something or keep metadata off TOML,
+  requires exactly one in-archive target binary hashing to the request
+  `sha256`, confines every target, and captures the readset. See
+  [`project_archive.py`](src/rebrew/project_archive.py) and the ops handler in
+  `src/rebrew/ops/handlers_analysis.py`.
+- **Toolchain 7z extraction.** `validate_7z_listing` in
+  `src/rebrew/toolchain_cli/vendor.py` refuses absolute, `..`-escaping and
+  symlink 7z members from the pre-extraction listing before `7z x` runs.

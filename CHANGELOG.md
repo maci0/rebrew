@@ -1,22 +1,5 @@
 ## [Unreleased]
 
-### Fixed
-
-- A damaged project archive now refuses as `ProjectArchiveError` instead of
-  leaking zipfile's `OSError`/`NotImplementedError`/`UnicodeDecodeError` to
-  the ops worker, whose `import_archive` handler catches only
-  `ProjectArchiveError`; `tests/fuzz_project_archive.py` (with its Hypothesis
-  sibling `tests/test_property_project_archive.py`) fuzzes the unpacker over
-  committed tar/zip seeds.
-- Metadata backups now carry the SQLite `.before-transfer` destination
-  snapshots (`extra_durable_sources`, validated on restore like a database
-  backup), refuse a backup destination inside the project tree
-  (`_require_off_tree` in `backup_metadata_toml`/`backup_metadata_database`;
-  the transfer snapshot path uses `snapshot_metadata_database` directly),
-  and `rebrew doctor` no longer claims an outside-tree target binary or
-  BinSync state dir rides in the bundle — it warns to back them up
-  separately, matching `_config_relpaths`.
-
 ### Changed
 
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
@@ -116,16 +99,48 @@
 - **Breaking:** the AGENTS.md that `rebrew init` and `--refresh-agents` write for an MSVC profile names one language, C89. Every MSVC profile but `msvc-6.0*` got the block "C99 subset: `for(int i=...)` OK, supports `/fp:*` and `/GS-`", beside "Language: C89" for the 16-bit, pre-6.0 and some later profiles; the MSVC 7.0, 7.1, 8.0 and 9.0 C compilers reject `for (int i = ...)`, 7.x knows neither `/fp:` nor `/GS-`, and 8.0 turns `/GS` on by default (compiled in their toolchain images). Profiles before 7.0 keep `MSVC_CONSTRAINTS`; 7.x gets the rewritten `rebrew.init_profiles.MSVC7_CONSTRAINTS` (`rebrew.init.MSVC7_CONSTRAINTS`), and 8.0 on, including `msvc-ppc-14.00.2110` and `msvc-ppc-16.00.11886`, the new `MSVC8_CONSTRAINTS`. `COMPILER_DEFAULTS` gives `msvc-7.0` through `msvc-10.0-sp1` the `lang` C89, where it said C99. (D-engines10-1013)
 - **Breaking:** `rebrew.matching.run` and `rebrew.matching.sweep` no longer import `capstone_mode_for_arch`; import it from `rebrew.formats.binary_loader`, which also has the new `capstone_target_config(cfg)` returning the `(cs_arch, mode)` the GA and both sweeps score with. (D-engines10-1209)
 - **Breaking:** `rebrew source graph --json` writes `"va": null` for a node with no address (an unresolved extern callee), where it wrote the fabricated `"0x0"`. (D-engines10-1015)
+- **Breaking:** `rebrew.metadata.files.metadata_fingerprint` entries for a
+  file modified within the last two seconds carry a sixth element, the
+  SHA-256 hex digest of its bytes (`"unreadable"` when it cannot be read),
+  where they were always `(path, mtime_ns, ctime_ns, size, ino)`; older
+  files keep the five-element form. Callers that unpack exactly five fields
+  must accept the longer tuple. This serves fresh bytes after a same-stat
+  rewrite.
+- The coverage dashboard shell and assets changed without breaking their
+  contracts: `rebrew.coverage.dashboard_assets.INDEX_HTML` and the
+  re-exported `rebrew.coverage.dashboard.INDEX_HTML` give input placeholders
+  a readable colour (`input::placeholder` with `--rb-faint` at full opacity),
+  `rebrew.coverage.dashboard_assets.APP_JS` names its summary cards from
+  their visible text (`aria-label` with the hint kept as the accessible
+  description) and gives its Reload buttons an explicit `type='button'`,
+  and `rebrew.coverage.progress_svg.MAP_COLORS` lightens the `PENDING`
+  entry from `#394a59` to `#5a6b7a` (the bar-track colour, at least the 3:1
+  non-text floor on the dashboard ground) while the progress maps gain
+  `<desc>` text alternatives. `rebrew.app.builtins.DOMAIN_COMPONENTS` now
+  carries the shorter `inline-strings` help ("Inline string-literal globals
+  from the reference binary."), dropping the `s_<hint>_<ADDR>`/`g_<hex>`
+  detail from the help text only; the command still inlines both forms.
 
 ### Fixed
+
+- Metadata backups now carry the SQLite `.before-transfer` destination
+  snapshots (`extra_durable_sources`, validated on restore like a database
+  backup), refuse a backup destination inside the project tree
+  (`_require_off_tree` in `backup_metadata_toml`/`backup_metadata_database`;
+  the transfer snapshot path uses `snapshot_metadata_database` directly),
+  and `rebrew doctor` no longer claims an outside-tree target binary or
+  BinSync state dir rides in the bundle — it warns to back them up
+  separately, matching `_config_relpaths`.
 
 - `rebrew.project_archive.unpack_project_archive` refuses a damaged zip with
   `ProjectArchiveError` instead of leaking `zipfile`'s `OSError` (a member
   offset past EOF), `NotImplementedError` (an unknown zip version) or
-  `UnicodeError` (a UTF-8-flagged filename that is not UTF-8), which the ops
-  importer did not map to a refusal. A Hypothesis/Atheris fuzz harness
-  (`tests/test_property_project_archive.py`, `tests/fuzz_project_archive.py`)
-  pins the unpack-or-refuse contract.
+  `UnicodeError`/`UnicodeDecodeError` (a UTF-8-flagged filename that is not
+  UTF-8), which the ops importer (`import_archive`, catching only
+  `ProjectArchiveError`) did not map to a refusal. A Hypothesis/Atheris fuzz
+  harness (`tests/test_property_project_archive.py`,
+  `tests/fuzz_project_archive.py`, over committed tar/zip seeds) pins the
+  unpack-or-refuse contract.
 
 - Metadata backups carry the per-target `verify_cache.json` sidecar, fail
   before publishing when a carried durable extra no longer parses, and
