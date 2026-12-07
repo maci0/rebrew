@@ -1745,6 +1745,6 @@ __all__ = [
     "ServiceGate",
     "accepts_include_bundles",
     "compile_source",
-    "installed_compilers",
     "insecure_cluster_host",
+    "installed_compilers",
 ]

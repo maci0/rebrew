@@ -49,8 +49,8 @@ def test_recompile_client_public_all() -> None:
         "ServiceGate",
         "accepts_include_bundles",
         "compile_source",
-        "installed_compilers",
         "insecure_cluster_host",
+        "installed_compilers",
     ]
     for name in rc.__all__:
         assert getattr(rc, name, None) is not None, name

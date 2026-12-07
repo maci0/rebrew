@@ -166,6 +166,7 @@ CHECKED_TESTS: frozenset[str] = frozenset(
         "fuzz_flirt_pat.py",
         "fuzz_lzexe_dfm.py",
         "fuzz_mz.py",
+        "fuzz_ne_analysis.py",
         "fuzz_obj_symbol.py",
         "fuzz_signature_parser.py",
         "fuzz_xtensa.py",

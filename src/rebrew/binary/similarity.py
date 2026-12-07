@@ -234,7 +234,6 @@ def aggregate_similarity(
         (60.0, 85.0, "60 - 85 (related)"),
         (0.0, 60.0, "< 60 (diverged)"),
     )
-    from rebrew.utils import floor_pct
 
     buckets: list[dict[str, Any]] = []
     for lo, hi, label in bucket_defs:
