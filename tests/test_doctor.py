@@ -1068,6 +1068,17 @@ class TestBackupReadiness:
         assert result.status == WARN, result.message
         assert "pg_dump" in result.fix
 
+    def test_pgsql_warns_uncarried_binary_and_binsync(self, tmp_path: Path) -> None:
+        # The pgsql branch must name out-of-tree state no metadata backup
+        # carries, like the toml/sqlite branches do.
+        outside = tmp_path / "elsewhere.exe"
+        outside.write_bytes(b"MZ")
+        result = check_backup_readiness(self._cfg(tmp_path, "pgsql", binary=str(outside)))
+        assert result.status == WARN, result.message
+        assert "pg_dump" in result.fix
+        assert "not carried" in result.message
+        assert "elsewhere.exe" in result.message
+
     def test_pgsql_snapshot_count_includes_rotated_copies(self, tmp_path: Path) -> None:
         snap = tmp_path / ".rebrew" / "pgsql-before-transfer"
         snap.mkdir(parents=True)

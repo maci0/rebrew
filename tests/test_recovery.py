@@ -1318,6 +1318,34 @@ class TestTomlBackup:
             == "format=3\nchanged=1\n"
         )
 
+    def test_backup_carries_before_transfer_and_coverage_exports(self, tmp_path: Path) -> None:
+        # metadata_transfer._snapshot_destination parks the only copy of a
+        # displaced TOML destination beside the store; coverage exports to
+        # any in-tree --output dir (default snapshots/, legacy db/) hold
+        # history import-history has not imported. Both must ride the bundle.
+        _project(tmp_path, "toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "rebrew-functions.toml.before-transfer").write_text(
+            "format=3\n", encoding="utf-8"
+        )
+        (tmp_path / "rebrew-functions.toml.before-transfer.1").write_text(
+            "format=3\n", encoding="utf-8"
+        )
+        for rel in ("db/coverage-game.toml", "exports/coverage-game.toml"):
+            cov = tmp_path / rel
+            cov.parent.mkdir(parents=True, exist_ok=True)
+            cov.write_text("version=1\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert (bundle / "rebrew-functions.toml.before-transfer").is_file()
+        assert (bundle / "rebrew-functions.toml.before-transfer.1").is_file()
+        assert (bundle / "db" / "coverage-game.toml").is_file()
+        assert (bundle / "exports" / "coverage-game.toml").is_file()
+        dest = tmp_path / "restore-target"
+        dest.mkdir()
+        restore_metadata_toml(bundle, dest)
+        assert (dest / "rebrew-functions.toml.before-transfer").is_file()
+        assert (dest / "db" / "coverage-game.toml").is_file()
+
     def test_backup_copies_under_the_restore_locks(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

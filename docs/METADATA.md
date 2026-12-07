@@ -413,6 +413,13 @@ backup never restored is a hypothesis, not a backup: run the restore
 procedure against a scratch copy of the latest bundle (not the live
 tree) whenever the backup job, the backend, or the restore command
 changes, and after any incident in which the live tree was lost.
+No RPO/RTO is promised by rebrew itself: data loss is bounded only by
+how often the operator runs `rebrew metadata backup` (or commits the
+TOML stores/sources to git) and copies the bundle off-host, and
+recovery time is the restore procedure below plus re-verification.
+There is no point-in-time recovery: logical corruption is recovered
+by restoring the newest verified bundle that predates it, so the
+previous generation matters.
 
 Backup procedure: with no `rebrew` process running (the TOML writers
 hold `.lock` sidecars and the SQLite writer holds its own transaction),
@@ -431,6 +438,12 @@ project directory; the project `.gitignore` excludes the SQLite
 database, so git is not a backup for it. Commit the TOML stores and
 sources to git as usual. Copy the gitignored `.rebrew/` extras off-host too.
 To install a verified bundle, use `rebrew metadata restore --file <backup>`.
+A bundle carries in-tree `coverage-*.toml` exports (any `--output` dir,
+including the legacy `db/`), TOML before-transfer destination
+snapshots beside each store, and the `.rebrew/` extras above. An
+absolute `--output` coverage export, an absolute/parent-relative target
+binary, and an out-of-tree BinSync state dir are never carried: back
+them up separately (`rebrew doctor` names them under Backup readiness).
 
 Restore procedure: stop all `rebrew` processes, unpack the backup,
 confirm `rebrew-project.toml` selects the backend matching the

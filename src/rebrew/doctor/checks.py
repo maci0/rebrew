@@ -1190,12 +1190,34 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
             if snapshot_dir.is_dir()
             else ""
         )
+        from rebrew.metadata.sqlite import uncarried_backup_references
+
+        skipped_binaries, skipped_sync = uncarried_backup_references(Path(cfg.root))
+        skipped_note = " ".join(
+            [
+                *(
+                    f"Target binary {p} is not regenerable and is not carried by any "
+                    "metadata backup (absolute or parent-relative path) — back it up separately."
+                    for p in skipped_binaries
+                ),
+                *(
+                    f"BinSync state {p} is outside the project tree and is not carried by any "
+                    "metadata backup — back it up separately."
+                    for p in skipped_sync
+                ),
+            ]
+        )
+        message = "PostgreSQL backend has no rebrew-side backup command" + snapshot_note
+        if skipped_note:
+            message += f" Uncarried: {skipped_note}"
         return CheckResult(
             name="Backup readiness",
             status=WARN,
-            message="PostgreSQL backend has no rebrew-side backup command" + snapshot_note,
+            message=message,
             fix="Back up with pg_dump (see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore); "
-            "the project-file copy is a manual tree copy, not `rebrew metadata backup`.",
+            "the project-file copy is a manual tree copy, not `rebrew metadata backup`. "
+            "Back up the target binary and any out-of-tree BinSync state separately "
+            "(see docs/METADATA.md#backup-and-restore).",
         )
     root = Path(cfg.root)
     from rebrew.metadata.sqlite import (

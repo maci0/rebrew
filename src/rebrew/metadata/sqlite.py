@@ -1621,6 +1621,43 @@ def extra_durable_sources(root: Path) -> list[Path]:
     snapshots = root / _SNAPSHOTS_DIR_REL
     if snapshots.is_dir():
         sources.extend(sorted(p for p in snapshots.glob("coverage-*.toml") if _kept(p)))
+    # Coverage exports land in any `--output` dir the operator chose; the
+    # documented default is snapshots/ (above) and the legacy db/ dir still
+    # holds the only copy of history import-history has not yet imported.
+    # Sweep in-tree coverage-*.toml (skipping nested projects, hidden dirs
+    # and backup bundles) so an export to db/ or another in-tree dir is not
+    # silently dropped from the bundle. An absolute --output stays outside
+    # the tree and is the operator's separate copy.
+    for directory, folders, files in os.walk(root):
+        parent = Path(directory)
+        if parent != root and _PROJECT_CONFIG_NAME in files:
+            folders[:] = []
+            continue
+        if parent != snapshots:
+            sources.extend(
+                sorted(
+                    p
+                    for p in parent.glob("coverage-*.toml")
+                    if p.is_file() and _kept(p) and p not in sources
+                )
+            )
+        folders[:] = [
+            folder
+            for folder in folders
+            if not folder.startswith(".")
+            and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
+            and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
+        ]
+    # TOML-backend transfer snapshots sit beside each store
+    # (`<store>.toml.before-transfer` plus rotated `.1`, `.2` siblings,
+    # written by metadata_transfer._snapshot_destination): the only copy
+    # of what a backend migrate replaced. The SQLite-backend copy lives
+    # under .rebrew/ and is carried above.
+    for _directory, tree in toml_store_trees(root):
+        for store_file in tree:
+            for sibling in sorted(store_file.parent.glob(store_file.name + ".before-transfer*")):
+                if sibling.is_file() and _kept(sibling) and sibling not in sources:
+                    sources.append(sibling)
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
         sources.append(verify_json)
