@@ -77,8 +77,11 @@ _STATUS_STYLES = {
 def _prove_install_fix(
     *,
     optional: bool,
-    checkout_install: str = "uv sync --extra prove",
-    tool_install: str = "uv tool install --with angr rebrew",
+    checkout_install: str = "uv tool install --reinstall --editable '/path/to/rebrew[prove]'",
+    tool_install: str = (
+        "uv tool install --reinstall 'rebrew[prove] @ "
+        f"git+https://github.com/maci0/rebrew.git@v{__version__}'"
+    ),
 ) -> str:
     """Install hint for the environment ``rebrew doctor`` actually imports."""
     prefix = "Optional: " if optional else "Install the prove extra: "
@@ -92,8 +95,11 @@ def _prove_install_fix(
 def check_optional_tools(
     *,
     angr_available_fn: Any = None,
-    checkout_install: str = "uv sync --extra prove",
-    tool_install: str = "uv tool install --with angr rebrew",
+    checkout_install: str = "uv tool install --reinstall --editable '/path/to/rebrew[prove]'",
+    tool_install: str = (
+        "uv tool install --reinstall 'rebrew[prove] @ "
+        f"git+https://github.com/maci0/rebrew.git@v{__version__}'"
+    ),
 ) -> CheckResult:
     """Check angr and its bundled Claripy solver for symbolic proving.
 
@@ -345,7 +351,10 @@ def check_binsync_state(cfg: ProjectConfig, now: datetime | None = None) -> Chec
             status=FAIL,
             message="BinSync state dir configured but declib (the binsync extra) is not "
             "installed — every sync push/pull/summary exits before writing",
-            fix="uv sync --extra binsync (or reinstall the tool as 'rebrew[binsync]').",
+            fix=(
+                f"uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git@v{__version__}' "
+                "(or from a checkout: uv sync --extra binsync)."
+            ),
         )
     state_path = Path(state).expanduser()
     if not state_path.exists():

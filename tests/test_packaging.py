@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 lazy from collections.abc import Iterator
 
@@ -942,10 +943,85 @@ class TestPackagingMetadata:
         assert "uv sync --extra prove" not in _ANGR_MISSING_MSG
         assert f"uv tool install --reinstall 'rebrew[binsync] {pinned}'" in _DECLIB_MISSING_MSG
         assert "'rebrew[prove] @ git+https://github.com/maci0/rebrew.git@v" in readme
+        from rebrew.binary.asm import _get_capstone_x86
+        from rebrew.c_syntax.parser import _get_parser
+        from rebrew.doctor.integrations import check_binsync_state, check_optional_tools
         from rebrew.library.flirt import FLIRT_MISSING_MSG
+        from rebrew.metadata.pgsql import _driver as _pgsql_driver
 
         assert f"uv tool install --reinstall rebrew {pinned} " in FLIRT_MISSING_MSG
-        for text in (_ANGR_MISSING_MSG, _DECLIB_MISSING_MSG, FLIRT_MISSING_MSG, readme):
+        # Core dependencies (capstone, tree-sitter) and the pgsql extra use
+        # the same pinned reinstall form. A ``uv pip install`` never reaches
+        # a ``uv tool`` venv, and a bare ``rebrew[pgsql]`` name resolves a
+        # PyPI package this project does not own.
+        core_hints: list[str] = []
+        saved_capstone = sys.modules.get("capstone")
+        sys.modules["capstone"] = None  # type: ignore[assignment]
+        try:
+            _get_capstone_x86()
+        except Exception as exc:
+            assert "capstone required" in str(exc)
+            core_hints.append(str(exc))
+        finally:
+            if saved_capstone is None:
+                sys.modules.pop("capstone", None)
+            else:
+                sys.modules["capstone"] = saved_capstone
+        import rebrew.c_syntax.parser as _parser_mod
+
+        saved_language = _parser_mod._language
+        saved_ts_c = sys.modules.get("tree_sitter_c")
+        _parser_mod._language = None
+        sys.modules["tree_sitter_c"] = None  # type: ignore[assignment]
+        try:
+            _get_parser()
+        except ImportError as exc:
+            assert "tree-sitter and tree-sitter-c are required" in str(exc)
+            core_hints.append(str(exc))
+        finally:
+            _parser_mod._language = saved_language
+            if saved_ts_c is None:
+                sys.modules.pop("tree_sitter_c", None)
+            else:
+                sys.modules["tree_sitter_c"] = saved_ts_c
+        saved_psycopg = sys.modules.get("psycopg")
+        sys.modules["psycopg"] = None  # type: ignore[assignment]
+        try:
+            _pgsql_driver()
+        except Exception as exc:
+            assert "libpq" in str(exc)
+            core_hints.append(str(exc))
+        finally:
+            if saved_psycopg is None:
+                sys.modules.pop("psycopg", None)
+            else:
+                sys.modules["psycopg"] = saved_psycopg
+        for text in core_hints:
+            assert f"uv tool install --reinstall rebrew {pinned}" in text or (
+                f"uv tool install --reinstall 'rebrew[pgsql] {pinned}'" in text
+            ), text
+            assert "uv pip install" not in text
+            assert "--with angr" not in text
+        # Doctor must probe with the same pinned forms, never a bare
+        # ``--with angr`` / checkout-only ``uv sync --extra`` default:
+        # doctor runs in the installed tool venv, where neither reaches it.
+        prove_fix = check_optional_tools().fix or ""
+        assert f"uv tool install --reinstall 'rebrew[prove] {pinned}'" in prove_fix, prove_fix
+        assert "--editable '/path/to/rebrew[prove]'" in prove_fix
+        assert "uv sync --extra prove" not in prove_fix
+        assert "--with angr" not in prove_fix
+        binsync_cfg = SimpleNamespace(binsync_state_dir="/nonexistent/rebrew-state")
+        binsync_fix = check_binsync_state(binsync_cfg).fix or ""  # type: ignore[arg-type]
+        assert f"uv tool install --reinstall 'rebrew[binsync] {pinned}'" in binsync_fix, binsync_fix
+        for text in (
+            _ANGR_MISSING_MSG,
+            _DECLIB_MISSING_MSG,
+            FLIRT_MISSING_MSG,
+            readme,
+            *core_hints,
+            prove_fix,
+            binsync_fix,
+        ):
             assert "pip install 'rebrew[" not in text
             assert 'install -e ".[' not in text
             assert "rebrew.git' " not in text.replace("rebrew.git@v", "")

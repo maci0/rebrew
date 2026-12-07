@@ -48,6 +48,7 @@ import typer
 lazy from rich.markup import escape
 lazy from rich.text import Text
 
+from rebrew import __version__
 from rebrew.cli import (
     EXIT_ERROR,
     EXIT_MISMATCH,
@@ -1326,7 +1327,12 @@ def _get_capstone_x86() -> tuple[int, int]:
     try:
         from capstone import CS_ARCH_X86, CS_MODE_32
     except ImportError as e:
-        raise CapstoneUnavailable("capstone required. Install: uv pip install capstone") from e
+        # Core dependency: a ``uv pip install`` into a ``uv tool`` venv never
+        # reaches this interpreter. Pinned like README's install.
+        raise CapstoneUnavailable(
+            "capstone required. Reinstall rebrew so its core dependencies install: "
+            f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
+        ) from e
     return CS_ARCH_X86, CS_MODE_32
 
 

@@ -19,6 +19,7 @@ lazy from collections.abc import Callable, Generator, Iterator, Sequence
 lazy from itertools import pairwise
 lazy from typing import Any, NamedTuple, cast
 
+lazy from rebrew import __version__
 lazy from rebrew.c_syntax.conditionals import (
     conditional_fragments,
     isolate,
@@ -87,9 +88,12 @@ def _get_parser() -> tuple[Any, Any]:
                     import tree_sitter_c
                     from tree_sitter import Language
                 except ImportError as exc:
+                    # Core dependencies: ``uv pip install`` never reaches a
+                    # ``uv tool`` venv. Pinned like README's install.
                     raise ImportError(
                         "tree-sitter and tree-sitter-c are required.  "
-                        "Install with: uv pip install tree-sitter tree-sitter-c"
+                        "Reinstall rebrew so its core dependencies install: "
+                        f"uv tool install --reinstall rebrew @ git+https://github.com/maci0/rebrew.git@v{__version__}"
                     ) from exc
                 _language = Language(tree_sitter_c.language())
 

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 lazy from tomlkit.exceptions import ParseError
 
+lazy from rebrew import __version__
 lazy from rebrew.metadata.lazydoc import parse_roundtrip, render
 lazy from rebrew.metadata.locking import project_transaction
 lazy from rebrew.metadata.sqlite import MetadataStorageError, MetadataUnavailableError
@@ -106,7 +107,9 @@ def _driver() -> Any:
         import psycopg
     except ImportError:
         raise MetadataUnavailableError(
-            "PostgreSQL metadata requires rebrew[pgsql] and the system libpq library"
+            "PostgreSQL metadata requires the 'pgsql' extra and the system libpq library. "
+            "Install it with: "
+            f"uv tool install --reinstall 'rebrew[pgsql] @ git+https://github.com/maci0/rebrew.git@v{__version__}'"
         ) from None
     return psycopg
 
