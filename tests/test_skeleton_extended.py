@@ -369,6 +369,27 @@ class TestSkeletonCliModes:
         assert result.exit_code != 0
         assert "not found in function_structure.json" in result.output
 
+    def test_single_va_rerun_is_idempotent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from rebrew.skeleton import app
+
+        cfg = self._setup(tmp_path, monkeypatch)
+        first = CliRunner().invoke(app, ["--json", "0x1000"])
+        assert first.exit_code == 0, first.output
+        assert cli_payload(first)["action"] == "created"
+        target = cfg.reversed_dir / "func_a.c"
+        after_first = target.read_bytes()
+        second = CliRunner().invoke(app, ["--json", "0x1000"])
+        assert second.exit_code == 0, second.output
+        assert cli_payload(second)["action"] == "already_present"
+        assert target.read_bytes() == after_first
+        target.write_text("hand edited\n", encoding="utf-8")
+        third = CliRunner().invoke(app, ["--json", "0x1000"])
+        assert third.exit_code != 0
+        assert "already exists" in third.output
+        assert target.read_text(encoding="utf-8") == "hand edited\n"
+
     def test_append_mode(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
         from rebrew.skeleton import app

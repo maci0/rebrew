@@ -1418,19 +1418,6 @@ def _run_single_va_mode(
     filepath_val = Path(output) if output else src_dir / filename_val
     rel_path_val = rel_display_path(filepath_val, root)
 
-    # Batch mode already refuses an existing path without --force; single-VA
-    # must match — otherwise a re-run (or a name collision with an uncovered
-    # VA) silently overwrites a hand-edited skeleton.
-    if filepath_val.exists() and not force:
-        if dry_run:
-            console.print(f"[dim]Would skip[/dim] {untrusted_ident(rel_path_val)} (already exists)")
-            return
-        error_exit(
-            f"{rel_path_val} already exists — re-run with --force to overwrite "
-            "(nothing was written)",
-            json_mode=json_output,
-        )
-
     decomp_code_val, decomp_backend_name, xref_context_val = _fetch_extras(
         cfg,
         va_int,
@@ -1455,6 +1442,50 @@ def _run_single_va_mode(
         decomp_backend=decomp_backend_name,
         decomp_body=decomp_body,
     )
+
+    # Batch mode already refuses an existing path without --force; single-VA
+    # must match — otherwise a re-run (or a name collision with an uncovered
+    # VA) silently overwrites a hand-edited skeleton.  A byte-equal file is
+    # the same operation already applied (crash after the write, retried
+    # job): converge like append mode's already_present instead of exit 2,
+    # so automation retrying skeleton creation succeeds on the second run.
+    if filepath_val.exists() and not force:
+        existing_text = ""
+        if filepath_val.is_file():
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                existing_text, _encoding = read_source_text(filepath_val)
+        if existing_text == content_val:
+            symbol_present = "_" + sanitize_name(name if name else ghidra_name)
+            console.print(
+                f"[bold]PRESENT[/] {untrusted_ident(rel_path_val)} "
+                f"(already exists); nothing was written"
+            )
+            if json_output:
+                json_print(
+                    {
+                        "action": "already_present",
+                        "dry_run": dry_run,
+                        "file": str(rel_path_val),
+                        "va": f"0x{va_int:08x}",
+                        "size": size,
+                        "size_warning": _stale_size_note(cfg, va_int, size),
+                        "symbol": symbol_present,
+                        "test_command": generate_test_command(
+                            str(rel_path_val), symbol_present, va_int, size
+                        ),
+                        "diff_command": generate_diff_command(str(rel_path_val)),
+                        "replaced_backup": None,
+                    }
+                )
+            return
+        if dry_run:
+            console.print(f"[dim]Would skip[/dim] {untrusted_ident(rel_path_val)} (already exists)")
+            return
+        error_exit(
+            f"{rel_path_val} already exists — re-run with --force to overwrite "
+            "(nothing was written)",
+            json_mode=json_output,
+        )
     overwrite_backup: Path | None = None
     if dry_run:
         console.print(f"[dim]Would create[/dim] {untrusted_ident(rel_path_val)}")
