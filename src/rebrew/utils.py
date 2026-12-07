@@ -2663,7 +2663,9 @@ def _shlex_split_keeping_backslashes(command: str, *, comments: bool = False) ->
     return tokens
 
 
-def safe_shlex_split(command: str, *, comments: bool = False, raise_on_error: bool = False) -> list[str]:
+def safe_shlex_split(
+    command: str, *, comments: bool = False, raise_on_error: bool = False
+) -> list[str]:
     """Split a compiler command string, falling back to str.split() on parse errors.
 
     Handles unbalanced quotes in compiler commands gracefully.  Windows

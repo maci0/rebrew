@@ -216,6 +216,38 @@ class TestMetadataReplication:
         store.write({"format": 3}, "test")
         assert store.fingerprint() == before
 
+    def test_pinned_epoch_replays_journal_byte_for_byte(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Seed + SOURCE_DATE_EPOCH replays a replicated write byte-for-byte.
+
+        The journal node and updated_at_ns were the last unpinned stamps
+        in a replicated write (random uuid, wall time_ns) while every
+        document stamp already honored the epoch, so a replayed match
+        differed in the journal alone.  Same root path both runs: the node
+        scope binds host and root, by design, so byte identity is claimed
+        only where the scope itself is stable.
+        """
+        import shutil
+
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "shared", "GAME")
+        first = (tmp_path / JOURNAL_PATH).read_bytes()
+        shutil.rmtree(tmp_path / ".rebrew")
+        _raw(tmp_path, "sqlite").location.unlink(missing_ok=True)
+        for name in ("rebrew-functions.toml", "rebrew-data.toml"):
+            (tmp_path / name).unlink(missing_ok=True)
+        # A replay is a fresh process; drop the in-process load/view caches
+        # keyed by store fingerprints so run two re-reads the files it finds.
+        import rebrew.metadata.replication as replication
+
+        replication._LOADED.clear()
+        replication._VIEWS.clear()
+        _project(tmp_path)
+        update_field(tmp_path, 0x1000, "NOTE", "shared", "GAME")
+        assert (tmp_path / JOURNAL_PATH).read_bytes() == first
+
     def test_commit_failure_is_recovered_without_losing_the_committed_operation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

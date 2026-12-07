@@ -9,9 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 
-def test_windows_link_template_keeps_backslashes(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_windows_link_template_keeps_backslashes(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A Windows-native ``link.txt`` template survives split+quote intact.
 
     POSIX ``shlex.split`` ate every backslash (``/out:C:scratchout.dll``)

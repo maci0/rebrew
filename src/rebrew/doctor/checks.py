@@ -389,7 +389,9 @@ def check_compiler(cfg: ProjectConfig) -> CheckResult:
     # command, or a plugin toolchain's vendored path). ``config_path``
     # normalizes ``\\`` separators, mirroring ``resolve_cl_command``.
     if exe_path is None and exe != "wine" and not is_wibo_runner:
-        local_exe = config_path(exe) if config_path(exe).is_absolute() else cfg.root / config_path(exe)
+        local_exe = (
+            config_path(exe) if config_path(exe).is_absolute() else cfg.root / config_path(exe)
+        )
         if local_exe.exists():
             exe_path = str(local_exe)
         else:
@@ -1121,7 +1123,8 @@ def check_shared_sources(cfg: ProjectConfig) -> CheckResult:
             name="Shared sources",
             status=WARN,
             message=f"{len(targets)} targets sharing one codebase but {shared} is missing",
-            fix=_mkdir_fix(Path(shared), prefix="Create with: ") + " — then `rebrew source import-related "
+            fix=_mkdir_fix(Path(shared), prefix="Create with: ")
+            + " — then `rebrew source import-related "
             "--from <src> --shared` stacks one address anchor per target on one file.",
         )
     return CheckResult(

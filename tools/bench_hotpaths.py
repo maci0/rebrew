@@ -156,9 +156,7 @@ def bench_annotation_parsing() -> dict[str, Any]:
         row = measure(run, repeat=10, reset=_clear_parse_caches)
         expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
         assert len(sink) == 11, "every timed run must parse the annotations"
-        assert all(seen == expected for seen in sink), (
-            "annotation parsing returned wrong bindings"
-        )
+        assert all(seen == expected for seen in sink), "annotation parsing returned wrong bindings"
         return {"ops": 200, **row}
 
 
@@ -193,9 +191,7 @@ def bench_metadata_load() -> dict[str, Any]:
         # Full content, not only the count: a loader returning 500
         # placeholder rows would pass ``len == 500`` while timing nothing.
         assert len(sink) == 11, "every timed run must load the full store"
-        assert all(entries == rows for entries in sink), (
-            "metadata load returned wrong rows"
-        )
+        assert all(entries == rows for entries in sink), "metadata load returned wrong rows"
         return {"ops": 500, **row}
 
 
@@ -928,9 +924,9 @@ def bench_source_purposes() -> dict[str, Any]:
         # and purpose of every entry on every read, after timing.
         expected = [(f"support{i}.c", "SERVER", "link support") for i in range(20)]
         assert len(sink) == 100 * 8, "every timed run must read the purposes"
-        assert all(
-            [(p.file, p.module, p.purpose) for p in got] == expected for got in sink
-        ), "source purposes returned wrong rows on a timed run"
+        assert all([(p.file, p.module, p.purpose) for p in got] == expected for got in sink), (
+            "source purposes returned wrong rows on a timed run"
+        )
         return {"ops": 100, **row}
 
 

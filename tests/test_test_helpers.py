@@ -375,7 +375,9 @@ class TestSizePersistence:
             raise OSError("read-only metadata store")
 
         monkeypatch.setattr(testmod, "update_field", fail_size)
-        result = CliRunner().invoke(umbrella, ["test", "src/x/f.c", "--va", "0x1000", "--size", "4"])
+        result = CliRunner().invoke(
+            umbrella, ["test", "src/x/f.c", "--va", "0x1000", "--size", "4"]
+        )
         assert result.exit_code == 2, result.output
         assert "Could not persist SIZE" in result.output
         entry = get_entry(tmp_path, 0x1000, "X")

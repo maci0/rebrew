@@ -302,6 +302,43 @@ def _save(
             _LOADED[(str(store.location), str(store.path), fingerprint)] = (dict(records), node)
 
 
+def _now_ns() -> int:
+    """Wall-clock nanoseconds, pinned when ``SOURCE_DATE_EPOCH`` is set.
+
+    The journal's ``updated_at_ns`` is the one stamp in a replicated write
+    that the reproducible-builds epoch did not already pin: the document
+    stamps go through ``stamp_now`` (which honors the epoch) while this
+    integer went straight to ``time.time_ns()``, so a seeded replay under
+    one epoch still differed in every journal record.  Callers fence with
+    ``max(_now_ns(), prior + 1)``, so a pinned epoch keeps per-record
+    monotonicity without inventing a new clock.
+    """
+    from rebrew.config import source_date_epoch
+
+    epoch = source_date_epoch()
+    if epoch is not None:
+        return int(epoch) * 1_000_000_000
+    return time.time_ns()
+
+
+def _new_node(scope: str) -> str:
+    """A fresh writer identity, deterministic under a pinned epoch.
+
+    Production keeps the random ``uuid4`` identity: two checkouts copied
+    from one another must not share a node, or their independent writes
+    merge as one writer's.  Under ``SOURCE_DATE_EPOCH`` the identity is
+    derived from the scope instead, so a replayed write lands the same
+    journal bytes; the scope already binds host and root, and the epoch
+    opt-in is the operator asserting this run is a replay, not a second
+    live writer.
+    """
+    from rebrew.config import source_date_epoch
+
+    if source_date_epoch() is not None:
+        return hashlib.sha256(f"rebrew-node:{scope}".encode()).hexdigest() + ":" + scope
+    return uuid.uuid4().hex + ":" + scope
+
+
 def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
     text = store.text()
     exists = text is not None
@@ -321,7 +358,7 @@ def _observed(store: MetadataStore, recorded: _Record | None) -> _Record | None:
         clock[node] = clock.get(node, 0) + 1
     return _Record(
         clock,
-        max(time.time_ns(), recorded.updated_at_ns + 1) if recorded else 0,
+        max(_now_ns(), recorded.updated_at_ns + 1) if recorded else 0,
         content,
         not exists,
     )
@@ -454,12 +491,12 @@ class _Session:
         ):
             self.records[key] = prior
             return
-        self.node = self.node or uuid.uuid4().hex + ":" + self.scope
+        self.node = self.node or _new_node(self.scope)
         clock = dict(prior.clock) if prior else {}
         clock[self.node] = clock.get(self.node, 0) + 1
         self.records[key] = _Record(
             clock,
-            max(time.time_ns(), prior.updated_at_ns + 1) if prior else time.time_ns(),
+            max(_now_ns(), prior.updated_at_ns + 1) if prior else _now_ns(),
             content or "",
             deleted,
         )
@@ -512,12 +549,10 @@ class _Session:
             for candidate in candidates:
                 for node, revision in candidate.clock.items():
                     clock[node] = max(clock.get(node, 0), revision)
-            self.node = self.node or uuid.uuid4().hex + ":" + self.scope
+            self.node = self.node or _new_node(self.scope)
             clock[self.node] = clock.get(self.node, 0) + 1
             newest = max((c.updated_at_ns for c in candidates), default=0)
-            self.records[key] = _Record(
-                clock, max(time.time_ns(), newest + 1), text or "", text is None
-            )
+            self.records[key] = _Record(clock, max(_now_ns(), newest + 1), text or "", text is None)
             self.changed.add(key)
 
     def diverged(self) -> dict[str, list[str]]:
