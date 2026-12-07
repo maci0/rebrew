@@ -1170,6 +1170,11 @@ _GHIDRA_SYNC_STATE_REL = Path(".rebrew") / "ghidra_sync_state.json"
 # never authoritative; a restore removes stale copies.
 _VERIFY_JSON_REL = Path(".rebrew") / "verify_cache.json"
 _NAME_COVER_REL = Path(".rebrew") / "name-map-cover.json"
+#: Validated include closures reused across status runs
+#: (:func:`rebrew.compiler.cache.include_closure_cache`). The writer is
+#: ``status``, not data scan, so it is not discovered beside
+#: ``metadata_dir`` like the scan caches; carry it at the project root.
+_INCLUDE_CLOSURES_REL = Path(".rebrew") / "include-closures.json"
 _DATA_SCAN_ROLES_REL = Path(".rebrew") / "data-scan-roles.json"
 _EXTERN_NAMES_REL = Path(".rebrew") / "extern-names.json"
 _NAME_TO_VA_CACHE_REL = Path(".rebrew") / "name_to_va_cache.json"
@@ -1201,6 +1206,12 @@ _FLIRT_LEDGER_REL = Path("flirt_sigs") / ".rebrew-installed.json"
 #: decomp.me claim tokens, so no group/other access, matching
 #: ``rebrew.decompme._UPLOADS_FILE_MODE``.
 _UPLOADS_MODE = 0o600
+
+#: Mode for the include-closure sidecar in backups and on restore: its
+#: writer (:func:`rebrew.compiler.cache.include_closure_cache`) writes
+#: it 0600, and a 0444 restore would leave the next status run unable to
+#: refresh it. No secrets ride in it, but the mode matches the writer.
+_INCLUDE_CLOSURES_MODE = 0o600
 
 #: Mode for a BinSync state-dir copy in a bundle: a git repo, so keep it
 #: writable for the next in-place git operation.
@@ -1304,6 +1315,31 @@ def _validate_extra(source: Path) -> None:
                 raise MetadataStorageError(
                     f"{source}: corrupt backup: install record entry is invalid"
                 )
+        elif source.name == "include-closures.json":
+            # ``stamp\nchecksum\nbody`` sidecar, not a bare object: the
+            # writer self-verifies and treats any mismatch as a miss, so
+            # a bundle copy is valid iff its body hashes to line two and
+            # parses as a JSON object.
+            try:
+                raw = source.read_bytes()
+            except OSError as exc:
+                raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+            lines = raw.split(b"\n", 2)
+            if len(lines) != 3:
+                raise MetadataStorageError(
+                    f"{source}: corrupt backup: not an include-closures sidecar"
+                )
+            _stamp, checksum, body = lines
+            if hashlib.sha256(body).hexdigest().encode() != checksum:
+                raise MetadataStorageError(f"{source}: corrupt backup: checksum mismatch")
+            import json as _json2
+
+            try:
+                decoded = _json2.loads(body)
+            except (ValueError, OSError) as exc:
+                raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+            if not isinstance(decoded, dict):
+                raise MetadataStorageError(f"{source}: corrupt backup: not a JSON object")
         else:
             _load_json_object(source)
     elif ".toml" in source.suffixes:
@@ -1321,6 +1357,8 @@ def _extra_mode(source: Path) -> int:
     """Write mode for one ``.rebrew/`` extra, owner-only for the ledger."""
     if source.name == "decompme-uploads.json":
         return _UPLOADS_MODE
+    if source.name == "include-closures.json":
+        return _INCLUDE_CLOSURES_MODE
     return 0o444
 
 
@@ -1500,8 +1538,9 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - The journal and replication sidecar preserve pending metadata writes.
     - Verify caches and comparison baselines avoid a full re-verification
       when their source, compiler and binary identities still match.
-    - Root scan, extern-name, name-to-VA and parsed-document caches avoid
-      expensive rescans. Readers recheck the relevant fingerprints.
+    - Root scan, extern-name, name-to-VA, include-closure and
+      parsed-document caches avoid expensive rescans. Readers recheck
+      the relevant fingerprints.
     - PostgreSQL transfer snapshots preserve displaced TOML documents,
       including numbered older copies and nested metadata paths.
     - SQLite transfer snapshots (``.rebrew/rebrew-metadata.sqlite3
@@ -1547,7 +1586,7 @@ def extra_durable_sources(root: Path) -> list[Path]:
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
-    for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL):
+    for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL, _INCLUDE_CLOSURES_REL):
         candidate = root / rel
         if _kept(candidate):
             sources.append(candidate)
@@ -1925,6 +1964,19 @@ def _staged_backup(destination: Path, *, nested: bool = False) -> Generator[tupl
             stage.mkdir(mode=0o700)
             yield stage, target
             verify_backup_manifest(stage)
+            # Fsync the bundle directory before publishing: the manifest
+            # is written inside the caller body, and a rename that lands
+            # before the directory entries are durable exits the
+            # TemporaryDirectory cleanup with an empty/manifest-lacking
+            # generation visible at *target* after a crash. The parent
+            # fsync after the rename (below) only makes the rename itself
+            # durable; it cannot retroactively persist the entries.
+            with contextlib.suppress(OSError):
+                fd = os.open(stage, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             stage.rename(target)
             with contextlib.suppress(OSError):
                 fd = os.open(target.parent, os.O_RDONLY)

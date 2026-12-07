@@ -322,6 +322,7 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 
 The bundle also includes regenerable caches such as `verify_cache.toml`,
 the root and per-target `verify_cache.json` sidecars, name maps, scan roles, extern names,
+`.rebrew/include-closures.json`,
 parsed metadata under `.rebrew/metadata-doc/`, and the FLIRT install
 record `flirt_sigs/.rebrew-installed.json` (which signature copies are
 stock; the `.sig`/`.pat` bytes themselves ride in version control with
@@ -329,7 +330,7 @@ the other derived scaffolding). Scan and parsed-document caches beside a
 nested `metadata_dir` ride along at their nested paths too. Use the manual
 copy procedure below for the equivalent recovery set.
 
-Compile caches, `.rebrew/include-closures.json`, build outputs, and toolchain
+Compile caches, build outputs, and toolchain
 images can be regenerated. Other GA run-directory contents (candidate
 populations beyond the checkpoint/champion files above) are not carried.
 The include-closure sidecar lets `rebrew status` reuse header search results
@@ -532,7 +533,7 @@ for consistent database copies and recovery sidecars.
 | **Canonical (durable)** | pure C sources, `rebrew-functions.toml`, `rebrew-data.toml`, `rebrew-types.toml`, `rebrew-libraries.toml`, `rebrew-project.toml` | Source/config are editable; identity and other non-derivable evidence are CLI/API-managed. Optional ADDRESS anchors bind declarations; old inline blocks and earlier schemas are rejected. Derived views are rebuilt from these plus the binary; recorded history is identified separately below. |
 | **Derived, VCS-intended** | `src/<target>/function_structure.json` (discovery inventory), `<target>.def`, `crt_region/*.c`, `src/link_stubs.c`, `src/<target>/bss_padding.c`, `src/<target>/rebrew_globals.h`, `layout/<target>/`, `flirt_sigs/*.pat`, `cmake/toolchain-*.cmake` | Build scaffolding generated from the binary / binary-derived facts (`rebrew build layout`, `rebrew binary functions`, `rebrew coverage catalog`, `rebrew build link-stubs`, `rebrew data fix-bss`, `rebrew data header`, signature tools).  Keep generated inputs required by the build in version control. Regenerate them with their owning commands. |
 | **Derived, gitignored (build output)** | `snapshots/coverage-<target>.toml`, `bin/<target>/*.bin`, `output/report/` | Rebuildable via `rebrew coverage export --output snapshots/` / `rebrew verify` / `rebrew binary extract` / `rebrew coverage report`.  Treat as build output.  `rebrew verify` writes a report file only with an explicit `--output` path; the `--compare` baseline lives beside the selected verify cache (see [`rebrew verify`](CLI.md#rebrew-verify)). The `--compare` baseline is loaded via `rebrew.verify.cache.load_baseline`. A scoped run or a failed comparison gate leaves it unchanged. |
-| **Cache** | `.rebrew/compile_cache/`, `.rebrew/verify_cache.toml` and its legacy JSON sidecar, in-memory file caches | Rebrew can recompile or reverify after eviction. Per-target verify caches live under `.rebrew/targets/<sha256-of-exact-target-name>/`. GA search caches candidate results in memory. Its native compiler path can also reuse candidate objects across runs. |
+| **Cache** | `.rebrew/compile_cache/`, `.rebrew/verify_cache.toml` and its legacy JSON sidecar, `.rebrew/include-closures.json`, in-memory file caches | Rebrew can recompile or reverify after eviction. Per-target verify caches live under `.rebrew/targets/<sha256-of-exact-target-name>/`. GA search caches candidate results in memory. Its native compiler path can also reuse candidate objects across runs. Backup bundles also carry these caches when present, so a restore does not pay a full recompile/rescan; a missing or incompatible sidecar costs a rescan. |
 
 Keep the following when cleaning build output:
 

@@ -1138,6 +1138,31 @@ class TestBackupManifest:
             '{"version": 1, "stamp": [], "identity": "", "files": {}}\n'
         )
 
+    def test_include_closures_sidecar_rides_along(self, tmp_path: Path) -> None:
+        # Written by compiler.cache.include_closure_cache (stamp/checksum/body),
+        # not by the data-scan caches beside metadata_dir; leaving it out
+        # silently dropped it from every bundle. Rides along now, restored
+        # 0600 like its writer; a corrupt copy fails the backup up front.
+        import hashlib
+
+        import msgspec
+
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / ".rebrew").mkdir(exist_ok=True)
+        sidecar = tmp_path / ".rebrew" / "include-closures.json"
+        body = msgspec.json.encode({"a.c": [[["x.h"], False, [[1, 2, 3, 4, "s"]], [], []]]})
+        raw = b"\n".join((b"v1:posix:deadbeef", hashlib.sha256(body).hexdigest().encode(), body))
+        sidecar.write_bytes(raw)
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert ".rebrew/include-closures.json" in verify_backup_manifest(bundle)
+        sidecar.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert sidecar.read_bytes() == raw
+        assert sidecar.stat().st_mode & 0o777 == 0o600
+        sidecar.write_bytes(b"v1:posix:deadbeef\nbad\n{}")
+        with pytest.raises(MetadataStorageError, match="corrupt backup"):
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree-2"))
+
     def test_per_target_verify_json_sidecar_rides_along(self, tmp_path: Path) -> None:
         # The per-target parsed-JSON sidecar belongs with its TOML cache,
         # exactly as the root sidecar does; backing up only the TOML
