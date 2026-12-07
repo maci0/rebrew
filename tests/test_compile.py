@@ -2886,6 +2886,92 @@ class TestPrecompileBatchCleanup:
         assert not lasting.exists()
         assert compile_mod._BATCH_LASTING_DIRS == []
 
+    def test_lasting_dirs_bounded_at_cap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """precompile_batch releases oldest lasting roots past the shared cap.
+
+        A long-lived caller that never passes ``lasting=`` (no scoped
+        cleanup) must not grow ``_BATCH_LASTING_DIRS`` -- and the on-disk
+        roots it tracks -- for the process lifetime.  The new root is
+        always retained; overflow roots are dropped from tracking, not
+        deleted, so a peer run still extracting is never disturbed.
+        """
+        from types import SimpleNamespace
+
+        from rebrew.compiler.compile import precompile_batch
+
+        rev = tmp_path / "reversed"
+        rev.mkdir()
+        for name in ("a.c", "b.c"):
+            stem = Path(name).stem
+            (rev / name).write_text(f"int {stem}(void){{return 1;}}\n", encoding="utf-8")
+        old_roots = [tmp_path / f"old_{i}" for i in range(3)]
+        for root in old_roots:
+            root.mkdir()
+        monkeypatch.setattr("rebrew.compiler.compile._BATCH_OBJ_DIRS_MAX", 3)
+        import rebrew.compiler.compile as compile_mod
+
+        monkeypatch.setattr(compile_mod, "_BATCH_LASTING_DIRS", list(old_roots))
+        monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [])
+        monkeypatch.setattr(compile_mod, "_BATCH_ATEXIT_REGISTERED", True)
+
+        def _fake_batch(spec, src_names, flags, workdir, mounts, timeout, image_id=None):
+            out = {}
+            for src in src_names:
+                obj = workdir / (Path(src).stem + ".o")
+                obj.write_bytes(b"\x90")
+                out[src] = str(obj)
+            return out, ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_batch_objs", _fake_batch)
+        monkeypatch.setattr(
+            "rebrew.compiler.compile.toolchain_registry",
+            SimpleNamespace(
+                TOOLCHAINS={
+                    "mingw-16.2.0": SimpleNamespace(
+                        name="mingw-16.2.0",
+                        image="rebrew/mingw:16.2.0-win32",
+                        effective_arg_style="posix",
+                        flags_style="posix",
+                    )
+                }
+            ),
+        )
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda *a, **k: ("mingw-16.2.0", ""),
+        )
+        monkeypatch.setattr("rebrew.compiler.compile.recompile_url", lambda cfg: None)
+        monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+
+        entries = [
+            SimpleNamespace(filepath="a.c", toolchain="", cflags="", module=""),
+            SimpleNamespace(filepath="b.c", toolchain="", cflags="", module=""),
+        ]
+        cfg = SimpleNamespace(
+            reversed_dir=rev,
+            root=tmp_path,
+            compiler_profile="mingw-16.2.0",
+            compiler_includes="",
+            base_cflags="",
+            compile_timeout=60,
+            default_jobs=1,
+        )
+        reported: list[Path] = []
+        out = precompile_batch(cfg, entries, lasting=reported)
+        assert out, "batch compile produced no objects"
+        assert len(reported) == 1
+        new_root = reported[0]
+        assert new_root.exists()
+        # Cap held: oldest root released from tracking, new root retained.
+        assert len(compile_mod._BATCH_LASTING_DIRS) == 3
+        assert compile_mod._BATCH_LASTING_DIRS[-1] == new_root
+        assert old_roots[0] not in compile_mod._BATCH_LASTING_DIRS
+        assert old_roots[0].exists(), "overflow must release tracking, not delete"
+        compile_mod.cleanup_batch_obj_dirs(only=reported)
+        assert not new_root.exists()
+
 
 class TestEffectiveCompileFlags:
     def test_includes_base_cflags_and_defines(self, tmp_path: Path) -> None:

@@ -3339,6 +3339,14 @@ def precompile_batch(
         return out
     with _BATCH_OBJ_DIRS_LOCK:
         _BATCH_LASTING_DIRS.append(lasting_root)
+        # Bound the lasting list too: a long-lived caller that never passes
+        # ``lasting=`` (and gets no scoped cleanup) would otherwise grow it
+        # — and the on-disk roots it tracks — for the process lifetime.
+        # Overflow releases the oldest tracked roots to the stale sweep
+        # (never this run's root, appended last) rather than deleting them
+        # under a peer run that may still be extracting.
+        while len(_BATCH_LASTING_DIRS) > _BATCH_OBJ_DIRS_MAX:
+            _BATCH_LASTING_DIRS.pop(0)
         overflow = len(_BATCH_OBJ_DIRS) > _BATCH_OBJ_DIRS_MAX
     if lasting is not None:
         lasting.append(lasting_root)
