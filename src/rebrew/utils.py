@@ -1689,7 +1689,9 @@ def _load_tomllib_cached(path: Path) -> dict[str, Any]:
                     ).hexdigest()
                     == hit[1]
                 ):
-                    return clone_plain(hit[2])  # type: ignore[no-any-return]
+                    isolated = clone_plain(hit[2])
+                    assert isinstance(isolated, dict)
+                    return isolated
     text = read_toml_text(path)
     result = tomllib.loads(text)
     if fingerprint is not None and _toml_fingerprint(path) == fingerprint:

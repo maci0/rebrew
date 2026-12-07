@@ -146,7 +146,10 @@ def _abstract_declarator_insert_pos(
     prefix_len = len(prefix.encode("utf-8", errors="surrogateescape"))
     in_paren = False
     cur = declarator
-    while True:
+    # Each descent moves to a strict child, so the step count is bounded by
+    # the declarator depth; the cap makes a malformed cyclic tree fail fast
+    # instead of spinning (tree-sitter trees are acyclic, this is a guard).
+    for _step in range(declarator.depth + 1):
         kind = cur.type
         if kind == "abstract_parenthesized_declarator":
             in_paren = True
@@ -161,19 +164,14 @@ def _abstract_declarator_insert_pos(
                 return int(cur.end_byte) - prefix_len, in_paren
             cur = child
             continue
-        if kind == "abstract_array_declarator":
-            child = cur.child_by_field_name("declarator")
-            if child is None:
-                return int(cur.start_byte) - prefix_len, in_paren
-            cur = child
-            continue
-        if kind == "abstract_function_declarator":
+        if kind in ("abstract_array_declarator", "abstract_function_declarator"):
             child = cur.child_by_field_name("declarator")
             if child is None:
                 return int(cur.start_byte) - prefix_len, in_paren
             cur = child
             continue
         return None
+    return None
 
 
 def _emit_extern_decl(row: dict[str, Any]) -> str | None:

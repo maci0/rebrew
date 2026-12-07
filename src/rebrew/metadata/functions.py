@@ -2138,7 +2138,9 @@ def parse_library_metadata(path: Path) -> dict[str, Any]:
         # Re-check: another worker may have filled it while we parsed.
         cached = _LIBRARY_META_CACHE.get(key)
         if cached is not None and cached[0] == fp:
-            return clone_plain(cached[1])  # type: ignore[no-any-return]
+            isolated = clone_plain(cached[1])
+            assert isinstance(isolated, dict)
+            return isolated
         if len(_LIBRARY_META_CACHE) >= _LIBRARY_META_CACHE_MAX:
             _LIBRARY_META_CACHE.clear()
         _LIBRARY_META_CACHE[key] = (fp, raw)
