@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from functools import lru_cache
 lazy import collections
 lazy import re
-lazy import secrets
 lazy import struct
 lazy from pathlib import Path
 lazy from typing import Any
@@ -103,10 +102,13 @@ class NeImage:
 
 
 #: Two primes below 2**32, so a residue times a residue stays below 2**64 in uint64 arithmetic.
-#: A window's key is its polynomial hash modulo each, under bases drawn per index: a fixed
-#: base modulo 2**64 collides on chosen input (Thue-Morse strings). Keys only nominate
-#: candidates; every match is verified against the bytes.
+#: A window's key is its polynomial hash modulo each, under fixed bases: a fixed
+#: base modulo 2**64 collides on chosen input (Thue-Morse strings), but these
+#: keys are residues modulo two distinct primes, and every match is verified
+#: against the bytes. Fixed bases keep one run replayable byte-for-byte; the
+#: verification loop is what carries correctness, not base entropy.
 _WINDOW_HASH_PRIMES = (4_294_967_291, 4_294_967_279)
+_WINDOW_HASH_BASES = (257, 263)
 
 
 def _powers(base: int, count: int, prime: int) -> np.ndarray[Any, Any]:
@@ -170,8 +172,7 @@ class WindowIndex:
         if window < 1:
             raise ValueError("window size must be positive")
         self.image, self.window = image, window
-        low, high = _WINDOW_HASH_PRIMES
-        self._bases = (2 + secrets.randbelow(low - 3), 2 + secrets.randbelow(high - 3))
+        self._bases = _WINDOW_HASH_BASES
         count = len(image) - window + 1
         if count < 1:
             self._order = self._ranked = np.empty(0, dtype=np.uint64)

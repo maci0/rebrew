@@ -1073,14 +1073,18 @@ def flag_sweep(
         # Keep at most n_jobs combinations in flight to bound the queue.
         results = []
         worker_errors = 0
-        pending = set()
+        # Submission order, not a set: with an injected clock the deadline
+        # cut must name the same prefix of combos on every replay, and a
+        # set's completion order would let thread timing choose the cut.
+        pending: dict[Any, str] = {}
         combo_iter = iter(combos)
         for _ in range(min(n_jobs, len(combos))):
-            pending.add(executor.submit(_eval_flags, next(combo_iter)))
+            flags = next(combo_iter)
+            pending[executor.submit(_eval_flags, flags)] = flags
         while pending:
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for fut in done:
-                pending.remove(fut)
+            for fut in sorted(done, key=pending.__getitem__):
+                del pending[fut]
                 try:
                     score, flags = fut.result()
                 except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
@@ -1102,7 +1106,8 @@ def flag_sweep(
                 if deadline is not None and now() >= deadline:
                     combo_iter = iter(())
                 with contextlib.suppress(StopIteration):
-                    pending.add(executor.submit(_eval_flags, next(combo_iter)))
+                    flags = next(combo_iter)
+                    pending[executor.submit(_eval_flags, flags)] = flags
 
     # A sweep where EVERY combo failed is indistinguishable from "no flags
     # matched" without this: surface the first compiler error so a broken

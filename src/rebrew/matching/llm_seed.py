@@ -1464,6 +1464,7 @@ def _send_seeds(
     billed_ceiling: int,
     *,
     sleep: Callable[[float], None] | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> list[str]:
     """One seed request, re-sent only on failures that were never billed.
 
@@ -1476,7 +1477,8 @@ def _send_seeds(
     Anything the provider may have seen is re-raised for the caller's single
     failure path, which keeps the cost record and the warning text unchanged.
     """
-    started = time.monotonic()
+    now = clock if clock is not None else time.monotonic
+    started = now()
     nap = sleep if sleep is not None else time.sleep
 
     def _attempt() -> list[str]:
@@ -1494,7 +1496,7 @@ def _send_seeds(
             )
 
     def _should_retry(exc: BaseException) -> bool:
-        return _never_billed(exc) and (time.monotonic() - started < _CONNECT_RETRY_WINDOW_S)
+        return _never_billed(exc) and (now() - started < _CONNECT_RETRY_WINDOW_S)
 
     def _log_retry(rs: tenacity.RetryCallState) -> None:
         exc = rs.outcome.exception() if rs.outcome is not None else None
