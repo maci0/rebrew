@@ -8207,7 +8207,7 @@ answers 504 `deadline-exceeded`, or 499 `caller-gone` to a closed caller. Work
 an op runs in the worker process itself is not interrupted and holds the slot
 until it returns.
 
-A caller may name one logical call across its retries with an `Idempotency-Key` header. A repeated key with a byte-identical body replays the first reply instead of running the op again; the same key with a different body, or while the first call is still running, is answered 409 (`idempotency-key-reused` / `idempotency-key-in-progress`). Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
+A caller may name one logical call across its retries with an `Idempotency-Key` header. A repeated key with a byte-identical body replays the first reply instead of running the op again; a duplicate that arrives while the first call is still running waits for that reply (bounded by its `X-Rebrew-Timeout` budget, if set) and then replays it, drawing 409 `idempotency-key-in-progress` only when the budget expires first. The same key with a different body is answered 409 (`idempotency-key-reused`). Completed replies are kept for one hour and at most 1024 keys; a retry after that re-runs the op. Without a key a call runs as before.
 
 Requests with an unlisted HTTP `Host` authority get 403. `--allowed-hosts`
 (or `REBREW_OPS_ALLOWED_HOSTS`) adds exact names and ports to the automatic

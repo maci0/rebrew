@@ -1048,9 +1048,12 @@ class OpsHandler(BaseHTTPRequestHandler):
 
         Returns False when this request is answered here and must not run:
         a completed same-request entry replays its stored reply, a key reused
-        with another request is refused, and an in-flight duplicate is
-        refused so two same-key calls never run the op at once.  Calls
-        without a key run unchanged.
+        with another request is refused, and an in-flight same-request
+        duplicate waits for the first call to publish its reply (bounded by
+        its timeout budget) and then replays it, so a retry that races the
+        original — the lost-response case the key exists for — neither runs
+        the op twice nor needs a second attempt that could draw a fresh key.
+        Calls without a key run unchanged.
         """
         key = self.headers.get(IDEMPOTENCY_HEADER)
         if not key:
@@ -1058,32 +1061,53 @@ class OpsHandler(BaseHTTPRequestHandler):
         fingerprint = hashlib.sha256(
             name.encode("utf-8", errors="surrogateescape") + b"\0" + body
         ).digest()
-        existing = server._idempotency_claim(key, fingerprint)
-        if existing is None:
-            with server._idempotency_lock:
-                self._idempotency_claim = (key, server._idempotency[key])
-            return True
-        if existing.fingerprint != fingerprint:
-            self._refuse(
-                IDEMPOTENCY_KEY_REUSED,
-                "the Idempotency-Key was already used for a different request",
-                409,
+        deadline: float | None = None
+        raw_timeout = self.headers.get(TIMEOUT_HEADER)
+        if raw_timeout is not None:
+            try:
+                budget = 0.0 if "_" in raw_timeout else float(raw_timeout)
+            except ValueError:
+                budget = 0.0
+            if math.isfinite(budget) and budget > 0:
+                deadline = ops_binding("time", time).monotonic() + budget
+        while True:
+            existing = server._idempotency_claim(key, fingerprint)
+            if existing is None:
+                with server._idempotency_lock:
+                    self._idempotency_claim = (key, server._idempotency[key])
+                return True
+            if existing.fingerprint != fingerprint:
+                self._refuse(
+                    IDEMPOTENCY_KEY_REUSED,
+                    "the Idempotency-Key was already used for a different request",
+                    409,
+                )
+                return False
+            if not existing.done.is_set():
+                remaining = (
+                    None
+                    if deadline is None
+                    else max(0.0, deadline - ops_binding("time", time).monotonic())
+                )
+                if not existing.done.wait(remaining):
+                    self._refuse(
+                        IDEMPOTENCY_KEY_IN_PROGRESS,
+                        "the call with this Idempotency-Key is still running",
+                        409,
+                    )
+                    return False
+            if existing.reply is None:
+                # The first call was abandoned before a reply existed; loop
+                # to claim the key and run the op here instead of replaying
+                # nothing.
+                continue
+            self._send(
+                typing.cast("int", existing.status),
+                existing.reply,
+                existing.headers,
+                content_type=_JSON_CONTENT_TYPE,
             )
             return False
-        if not existing.done.is_set() or existing.reply is None:
-            self._refuse(
-                IDEMPOTENCY_KEY_IN_PROGRESS,
-                "the call with this Idempotency-Key is still running",
-                409,
-            )
-            return False
-        self._send(
-            typing.cast("int", existing.status),
-            existing.reply,
-            existing.headers,
-            content_type=_JSON_CONTENT_TYPE,
-        )
-        return False
 
     def _answer(self, server: OpsServer) -> None:
         content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()

@@ -8299,10 +8299,8 @@ class TestCallerOpTable:
                 serving.join(WAIT_SECONDS)
         assert calls == 2
 
-    def test_concurrent_duplicate_key_gets_one_run_and_one_in_progress_refusal(
-        self,
-    ) -> None:
-        """Two same-key requests at once never both run the op."""
+    def test_concurrent_duplicate_key_waits_and_replays_without_rerunning(self) -> None:
+        """Two same-key requests at once run the op once; the duplicate replays."""
         from rebrew.ops import OpsServer, WorkerConfig
 
         calls = 0
@@ -8347,7 +8345,62 @@ class TestCallerOpTable:
             first.start()
             try:
                 assert entered.wait(WAIT_SECONDS)
-                status, reply = post(port)
+                second = threading.Thread(target=lambda: replies.append(post(port)))
+                second.start()
+                # Let the duplicate reach the gate and wait on the entry.
+                second.join(0.2)
+                assert second.is_alive()
+            finally:
+                release.set()
+                first.join(WAIT_SECONDS)
+                server.shutdown()
+                serving.join(WAIT_SECONDS)
+        assert sorted(replies) == [(200, b'{"done": true}'), (200, b'{"done": true}')]
+        assert calls == 1
+
+    def test_concurrent_duplicate_over_its_budget_gets_in_progress_refusal(self) -> None:
+        """A duplicate whose timeout budget expires first draws 409, not a run."""
+        from rebrew.ops import OpsServer, WorkerConfig
+
+        calls = 0
+        entered = threading.Event()
+        release = threading.Event()
+
+        def answer(config: WorkerConfig, name: str, body: bytes) -> tuple[int, bytes]:
+            nonlocal calls
+            calls += 1
+            entered.set()
+            assert release.wait(WAIT_SECONDS)
+            return 200, b'{"done": true}'
+
+        def post(port: int, headers: dict[str, str]) -> tuple[int, bytes]:
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+            try:
+                connection.request("POST", "/engine.echo", body=b"{}", headers=headers)
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        base_headers = {
+            "Authorization": f"Bearer {TOKEN}",
+            "Content-Type": "application/json",
+            "Idempotency-Key": "call-1",
+        }
+        with OpsServer(
+            ("127.0.0.1", 0), WorkerConfig(), TOKEN, 2, ops={"engine.echo"}, answer=answer
+        ) as server:
+            serving = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+            )
+            serving.start()
+            port = server.server_address[1]
+            replies: list[tuple[int, bytes]] = []
+            first = threading.Thread(target=lambda: replies.append(post(port, base_headers)))
+            first.start()
+            try:
+                assert entered.wait(WAIT_SECONDS)
+                status, reply = post(port, {**base_headers, "X-Rebrew-Timeout": "0.05"})
                 assert status == 409
                 assert json.loads(reply)["error"] == "idempotency-key-in-progress"
             finally:
