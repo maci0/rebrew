@@ -124,7 +124,7 @@ def _blank_error(target: type[RebrewError], message: str) -> RebrewError:
         exc: RebrewError = target.__new__(target)
     except TypeError:
         exc = OSError.__new__(target)
-    BaseException.__init__(exc, message)
+    BaseException.__init__(exc, message)  # noqa: PLC2801 -- bypass subclass __init__ on blank allocation
     return exc
 
 

@@ -71,8 +71,7 @@ def _funcptr_param_replacement(param_node: Any, data: bytes) -> str | None:
                 name = node_text(node, data)
             return
         if node.type in ("array_declarator", "abstract_array_declarator"):
-            sub = node.child_by_field_name("declarator")
-            yield sub
+            yield node.child_by_field_name("declarator")
             start: int | None = None
             end: int | None = None
             for child in node.children:

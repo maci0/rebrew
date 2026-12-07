@@ -99,7 +99,7 @@ class McpToolResult:
             raise ValueError("MCP tool content must be a list")
         return cls(
             content=[McpToolContent.from_dict(c) for c in content if isinstance(c, dict)],
-            isError=bool(d.get("isError", False)),
+            isError=bool(d.get("isError")),
         )
 
 

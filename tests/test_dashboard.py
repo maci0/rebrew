@@ -401,7 +401,9 @@ class TestQueryLayer:
             },
             "t",
         )
-        object.__setattr__(snapshot, "ordered_globals", CountedGlobals(snapshot.ordered_globals))
+        object.__setattr__(  # noqa: PLC2801 -- frozen snapshot; bypass its __setattr__
+            snapshot, "ordered_globals", CountedGlobals(snapshot.ordered_globals)
+        )
         dashboard = Dashboard(tmp_path, load=lambda _: {"t": snapshot})
         scans = 0
 

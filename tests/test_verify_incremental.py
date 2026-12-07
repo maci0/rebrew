@@ -2794,7 +2794,7 @@ class TestEntryFingerprint:
             return read_bytes(path)
 
         def counted_scan(*args: Any, **kwargs: Any) -> Any:
-            scans.append(bool(kwargs.get("msvc_include_parents", False)))
+            scans.append(bool(kwargs.get("msvc_include_parents")))
             return scan(*args, **kwargs)
 
         monkeypatch.setattr(Path, "read_bytes", counted_read)

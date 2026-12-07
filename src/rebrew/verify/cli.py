@@ -3968,7 +3968,7 @@ def render_verify_summary(results: list[dict[str, Any]]) -> None:
     shown = [
         status
         for status in STATUS_LEGEND_ORDER
-        if (status in DISPLAY_STATUSES and status != "PROVEN") or counts.get(status, 0)
+        if (status in DISPLAY_STATUSES and status != "PROVEN") or counts.get(status)
     ]
     shown.extend(sorted(set(counts) - set(STATUS_LEGEND_ORDER)))
 

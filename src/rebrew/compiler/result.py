@@ -189,7 +189,7 @@ class CompareResult:
             raise CompareResultError(
                 f"CompareResult.from_dict got status {status!r}, "
                 f"expected one of {sorted(_COMPARE_STATUS_VALUES)}",
-                matched=bool(kwargs.get("matched", False)),
+                matched=bool(kwargs.get("matched")),
                 status="INTERNAL_ERROR",
             )
         # ``to_dict`` writes the int-keyed relocation tables as sorted
@@ -213,7 +213,7 @@ class CompareResult:
                         raise CompareResultError(
                             f"CompareResult.from_dict got {field_name} pair {item!r}, "
                             "expected [offset, value]",
-                            matched=bool(kwargs.get("matched", False)),
+                            matched=bool(kwargs.get("matched")),
                             status=status_hint,
                         )
                     pairs.append((item[0], item[1]))
@@ -221,7 +221,7 @@ class CompareResult:
                 raise CompareResultError(
                     f"CompareResult.from_dict got {field_name} {raw_table!r}, "
                     "expected a list of [offset, value] pairs",
-                    matched=bool(kwargs.get("matched", False)),
+                    matched=bool(kwargs.get("matched")),
                     status=status_hint,
                 )
             table: dict[Any, Any] = {}
@@ -230,7 +230,7 @@ class CompareResult:
                     raise CompareResultError(
                         f"CompareResult.from_dict got {field_name} offset {offset!r}, "
                         "expected an int",
-                        matched=bool(kwargs.get("matched", False)),
+                        matched=bool(kwargs.get("matched")),
                         status=status_hint,
                     )
                 table[offset] = value
@@ -242,7 +242,7 @@ class CompareResult:
             raise CompareResultError(
                 f"CompareResult.from_dict got error {raw_error!r}, "
                 "expected None or a serialized error mapping",
-                matched=bool(kwargs.get("matched", False)),
+                matched=bool(kwargs.get("matched")),
                 status=status_hint,
             )
         try:
@@ -250,7 +250,7 @@ class CompareResult:
         except TypeError as exc:
             raise CompareResultError(
                 f"CompareResult.from_dict cannot build a result: {exc}",
-                matched=bool(kwargs.get("matched", False)),
+                matched=bool(kwargs.get("matched")),
                 status=status_hint,
             ) from exc
 

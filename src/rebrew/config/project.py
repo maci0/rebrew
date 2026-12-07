@@ -246,7 +246,7 @@ class ProjectConfig:
 
     @property
     def cache_size_limit(self) -> int:
-        """Return the compile-cache size cap in bytes.
+        """Compile-cache size cap in bytes.
 
         A positive ``[cache] size_limit_mib`` sets the cap. Zero uses the shared
         :data:`rebrew.compiler.cache.DEFAULT_CACHE_SIZE_LIMIT_MIB` (500 MiB).
@@ -342,7 +342,7 @@ class ProjectConfig:
 
     @property
     def capstone_arch(self) -> int:
-        """Return capstone CS_ARCH_* constant."""
+        """Capstone CS_ARCH_* constant."""
         import capstone
 
         preset = ARCH_PRESETS.get(self.arch)
@@ -355,7 +355,7 @@ class ProjectConfig:
 
     @property
     def capstone_mode(self) -> int:
-        """Return the capstone ``CS_MODE_*`` bits for this target.
+        """Capstone ``CS_MODE_*`` bits for this target.
 
         The preset supplies the architecture's base mode.  MIPS, PPC, and SH2
         also set ``CS_MODE_BIG_ENDIAN`` (IDO, GameCube/Wii, Saturn) unless the
@@ -380,7 +380,7 @@ class ProjectConfig:
 
     @property
     def metadata_dir(self) -> Path:
-        """Return the directory for function, data and source-provenance metadata.
+        """Directory for function, data and source-provenance metadata.
 
         Use the outermost directory with a logical ``rebrew-functions.toml`` store
         from the source directory up to the project root. If none exists, use the
