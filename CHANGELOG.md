@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+## [6.112.0] - 2026-12-07
+
+### Changed
+
+- Condense documentation, agent skills, and code comments while preserving tooling rules.
+- Update the CI setup-uv action pin to v10.4.2.
+
 ## [6.111.0] - 2026-12-07
 
 ### Added
