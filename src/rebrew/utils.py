@@ -1492,12 +1492,13 @@ def read_source_bytes_text(path: Path) -> tuple[bytes, str, str]:
     raw = path.read_bytes()
     encoding = detect_source_encoding(raw)
     text = raw.decode(encoding, errors="replace") if encoding != "utf-8" else raw.decode(encoding)
+    resolved = resolved_path(path)
     try:
-        st = resolved_path(path).stat()
+        st = resolved.stat()
     except OSError:
         return raw, text, encoding
     if not is_racy_stat(st.st_mtime_ns):
-        key = (str(resolved_path(path)), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+        key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
         with _SOURCE_TEXT_MEMO_LOCK:
             _memo_store(key, (text, encoding, raw))
     return raw, text, encoding

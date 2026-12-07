@@ -89,10 +89,14 @@ def validate_binding_history(value: Any) -> list[dict[str, Any]]:
     return copy.deepcopy(events)
 
 
-def retired_binding(entry: dict[str, Any]) -> bool:
-    """Whether the last explicit identity change retired this native row."""
-    history = entry.get("binding_history", [])
-    return bool(history and validate_binding_history(history)[-1]["action"] == "retire")
+def retired_binding(entry: dict[str, Any], validated: list[dict[str, Any]] | None = None) -> bool:
+    """Whether the last explicit identity change retired this native row.
+
+    *validated* lets a caller that already validated *entry*'s history reuse
+    it instead of re-validating the same events.
+    """
+    history = validated if validated is not None else validated_history(entry)
+    return bool(history and history[-1]["action"] == "retire")
 
 
 def historical_source_files(
@@ -106,6 +110,56 @@ def historical_source_files(
             root = project_root if claim.get("kind") == "LIBRARY" else metadata_dir
             paths.add((root / validate_identity_file(claim["file"])).resolve())
     return paths
+
+
+def validated_history(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """Validated events for *entry* without the full deepcopy on the hot path.
+
+    :func:`validate_binding_history` deepcopies every event (including
+    ``verification`` tables).  Read-only predicates need only ``previous``
+    claims and the last action, and a whole-tree binding scan asked up to
+    four times per anchor.  This mirrors the validator's checks on the raw
+    events and returns them as-is (callers must not mutate); any malformed
+    event raises exactly as the validator would.
+    """
+    value = entry.get("binding_history", [])
+    if not isinstance(value, list):
+        raise ValueError("binding_history must be an array")
+    for event in value:
+        if not isinstance(event, dict) or set(event) != {
+            "action",
+            "reason",
+            "changed_at",
+            "previous",
+            "replacement",
+            "counterpart_va",
+        }:
+            raise ValueError("invalid source binding history event")
+        if event["action"] not in {"retire", "rebind"}:
+            raise ValueError("invalid source binding history action")
+        reason = event["reason"]
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+            raise ValueError("binding reason must contain 1–2000 characters")
+        if not isinstance(event["changed_at"], str):
+            raise ValueError("binding history changed_at requires a timezone")
+        parse_stamp(event["changed_at"], field="binding history changed_at")
+        previous, replacement = event["previous"], event["replacement"]
+        if not isinstance(previous, dict) or set(previous) - _PREVIOUS_FIELDS:
+            raise ValueError("invalid previous binding claim")
+        if "verification" in previous:
+            validate_provenance_table("verification", previous["verification"])
+        if not isinstance(replacement, dict) or set(replacement) - set(FUNCTION_IDENTITY_FIELDS):
+            raise ValueError("invalid replacement binding claim")
+        for claim in (previous, replacement):
+            for key in FUNCTION_IDENTITY_FIELDS:
+                if key in claim and not isinstance(claim[key], str):
+                    raise ValueError(f"binding history {key} must be a string")
+            if claim.get("file"):
+                validate_identity_file(claim["file"])
+        counterpart = event["counterpart_va"]
+        if not isinstance(counterpart, int) or isinstance(counterpart, bool) or counterpart < 0:
+            raise ValueError("binding history counterpart_va must be non-negative")
+    return value
 
 
 def historical_source_anchor(
@@ -126,7 +180,7 @@ def historical_source_anchor(
         and entry.get("name") == name
     ):
         return False
-    for event in validate_binding_history(entry["binding_history"]):
+    for event in validated_history(entry):
         previous = event["previous"]
         root = project_root if previous.get("kind") == "LIBRARY" else metadata_dir
         if (
@@ -157,7 +211,7 @@ def retired_source_elsewhere(
     resolved_filepath = filepath.resolve()
     if current_path == resolved_filepath and entry.get("name") == name:
         return False
-    for event in validate_binding_history(entry["binding_history"]):
+    for event in validated_history(entry):
         # A retirement and a rebind both end this file's claim; the second is
         # how a project body gives way to a library identity.
         previous = event["previous"]

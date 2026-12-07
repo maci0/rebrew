@@ -1718,6 +1718,7 @@ def source_bindings(
                 historical_source_anchor,
                 retired_binding,
                 retired_source_elsewhere,
+                validated_history,
             )
 
             if functions is None:
@@ -1731,7 +1732,10 @@ def source_bindings(
                     )
                 if matches:
                     stored_module, stored = matches[0]
-            if stored.get("binding_history"):
+            # One validation per anchor: the predicates below each re-validated
+            # (and deepcopied) the same history up to three more times.
+            stored_history = validated_history(stored) if stored.get("binding_history") else []
+            if stored_history:
                 if binding_project_root is None:
                     binding_project_root = _binding_project_root(metadata_dir)
                 history_root = binding_project_root
@@ -1749,7 +1753,7 @@ def source_bindings(
                     # The claim moved: a reorganised tree keeps the old file beside
                     # the new one, and its anchors describe history, not a conflict.
                     continue
-            if retired_binding(stored):
+            if retired_binding(stored, validated=stored_history):
                 if history_root is not None and retired_source_elsewhere(
                     stored, anchor.name, filepath, metadata_dir, history_root
                 ):

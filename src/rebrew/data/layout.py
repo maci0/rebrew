@@ -66,8 +66,13 @@ def scan_files(src_dir: Path, shared_dir: Path | None = None) -> list[Path]:
         except OSError:
             is_same = False
         if not is_same and shared_dir.is_dir():
+            # Resolve each candidate once: the set build and the membership
+            # test previously resolved every shared file twice (and every
+            # src file once) per scan, each resolve walking path components.
             seen = {p.resolve() for p in files}
-            files.extend(p for p in files_with_ext(shared_dir, {".c"}) if p.resolve() not in seen)
+            for p in files_with_ext(shared_dir, {".c"}):
+                if p.resolve() not in seen:
+                    files.append(p)
     return files
 
 
@@ -1417,7 +1422,11 @@ def own_data_globals(
     orig, byte_order = _data_raw_and_byte_order(bin_path)
     toml = data_symbols(metadata, module=_target_module(root, _converge_target(root, target)))
     stub_resolved = stub_file.resolve()
-    files = [f for f in scan_files(src_dir, shared_dir) if f.resolve() != stub_resolved]
+    # Reuse resolved_path's lstat memo instead of a fresh Path.resolve() walk
+    # per scanned file (scan_files already resolved the shared-tree subset).
+    from rebrew.utils import resolved_path
+
+    files = [f for f in scan_files(src_dir, shared_dir) if resolved_path(f) != stub_resolved]
     references = reference_counts(files)
     by_addr = sorted(toml.items(), key=lambda kv: kv[1])
     toml_next: dict[str, int] = {
