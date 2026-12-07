@@ -833,9 +833,11 @@ def test_reused_backup_directory_preserves_earlier_generation(
     assert not (restored / relative).exists()
 
 
-def test_backup_warns_inside_project_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # An in-tree destination shares the tree's failure domain; the text
-    # CLI warns (JSON stays parseable) but still writes the backup.
+def test_backup_refuses_inside_project_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An in-tree destination shares the tree's failure domain; the CLI
+    # refuses it (the library guard names the off-tree requirement).
     project = tmp_path / "project"
     project.mkdir()
     config = _project(project, "toml")
@@ -847,9 +849,9 @@ def test_backup_warns_inside_project_tree(tmp_path: Path, monkeypatch: pytest.Mo
 
     runner = CliRunner()
     result = runner.invoke(app, ["metadata", "backup", "--dir", str(project / "inside")])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code != 0, result.output
     assert "inside the project tree" in result.output
-    assert (project / "inside").exists()
+    assert not (project / "inside").exists()
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "toml"])
@@ -960,7 +962,7 @@ class TestBackupManifest:
         (namespace / "verify_cache.toml").write_text("entries = {}\n", encoding="utf-8")
         sidecar = namespace / "verify_cache.json"
         sidecar.write_text('{"version": 2}\n', encoding="utf-8")
-        bundle = backup_metadata_toml(tmp_path, tmp_path / "off-tree")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
         rel = ".rebrew/targets/abc123/verify_cache.json"
         assert rel in verify_backup_manifest(bundle)
         sidecar.unlink()
@@ -975,8 +977,8 @@ class TestBackupManifest:
         state.parent.mkdir(parents=True, exist_ok=True)
         state.write_text("not json\n", encoding="utf-8")
         with pytest.raises(MetadataStorageError, match="ghidra_sync_state"):
-            backup_metadata_toml(tmp_path, tmp_path / "off-tree")
-        assert not (tmp_path / "off-tree").exists()
+            backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert not _off_tree(tmp_path, "off-tree").exists()
 
     def test_metadata_doc_cache_rides_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")

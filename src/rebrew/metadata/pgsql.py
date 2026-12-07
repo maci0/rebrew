@@ -88,11 +88,18 @@ class PgsqlStore:
             with driver.connect(self.dsn, connect_timeout=30, autocommit=True) as connection:
                 connection.execute("SET statement_timeout = '30s'")
                 yield connection
-        except driver.OperationalError:
-            raise MetadataUnavailableError("PostgreSQL metadata backend unavailable") from None
-        except driver.Error:
+        except driver.OperationalError as exc:
+            # Keep the exception type as the cause (not its message, which can
+            # carry DSN/password text) so callers can distinguish a refused
+            # connection from an auth/schema failure without leaking secrets.
+            raise MetadataUnavailableError(
+                f"PostgreSQL metadata backend unavailable ({type(exc).__name__})"
+            ) from exc
+        except driver.Error as exc:
             # Server diagnostics can contain connection passwords or document content.
-            raise MetadataStorageError("PostgreSQL metadata operation failed") from None
+            raise MetadataStorageError(
+                f"PostgreSQL metadata operation failed ({type(exc).__name__})"
+            ) from exc
 
     def _present(self, connection: Any) -> bool:
         # Schema validation runs four catalog queries; cache the verdict per
@@ -234,8 +241,8 @@ class PgsqlStore:
             if roundtrip:
                 return parse_roundtrip(row[0], validate)
             doc = tomllib.loads(row[0])
-        except tomllib.TOMLDecodeError, ParseError:
-            raise MetadataStorageError(f"invalid {description} for {self.key}") from None
+        except (tomllib.TOMLDecodeError, ParseError) as exc:
+            raise MetadataStorageError(f"invalid {description} for {self.key}: {exc}") from exc
         if validate is not None:
             validate(doc)
         return doc

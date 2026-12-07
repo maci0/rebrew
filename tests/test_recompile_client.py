@@ -2348,6 +2348,25 @@ class TestCompilerListing:
             rc.installed_compilers("http://svc", client=http)
         assert raised.value.kind == "protocol"
 
+    def test_discovery_gets_carry_a_request_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rebrew.compiler import recompile_client as rc
+
+        seen_timeouts: list[Any] = []
+
+        class Client:
+            def get(self, url: str, **kwargs: Any) -> _Resp:
+                seen_timeouts.append(kwargs.get("timeout"))
+                if url.endswith(rc._FEATURES_PATH):
+                    return _Resp(200, json_body={"features": []})
+                return _Resp(200, json_body=[{"id": "msvc-6.0", "execution_status": "admitted"}])
+
+        monkeypatch.setattr(rc, "_compilers_cache", rc._new_compilers_cache())
+        monkeypatch.setattr(rc, "_compilers_inflight", {})
+        client = Client()
+        assert rc.accepts_include_bundles("http://svc", client=client) is False
+        assert rc.installed_compilers("http://svc", client=client) == {"msvc-6.0"}
+        assert seen_timeouts == [rc._DISCOVERY_TIMEOUT_SECONDS] * 2
+
     def test_compilers_cache_is_bounded_ttl_cache(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rebrew.compiler import recompile_client as rc
 

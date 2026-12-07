@@ -700,7 +700,15 @@ class SqliteStore:
                         connection.commit()
                         committed = True
                     except BaseException:
-                        connection.rollback()
+                        # Rollback failure must not mask the caller's error:
+                        # closing the connection below drops the uncommitted
+                        # transaction anyway.  Chain it so the cause survives.
+                        try:
+                            connection.rollback()
+                        except BaseException as rollback_exc:
+                            raise MetadataStorageError(
+                                f"{self.location}: rollback failed: {rollback_exc}"
+                            ) from rollback_exc
                         raise
                     finally:
                         connections.pop(self.location, None)
@@ -1514,13 +1522,24 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     preserve_displaced(dest, *original)
                     changed.append(dest)
                     dest.unlink()
-        except BaseException:
+        except BaseException as original_error:
+            # Restore every changed member even if one restore fails: a failed
+            # restore must not mask the original error or leave later members
+            # half-written.  Collect restore failures and chain them.
+            restore_errors: list[BaseException] = []
             for dest in reversed(changed):
                 original = before[dest]
-                if original is None:
-                    dest.unlink(missing_ok=True)
-                else:
-                    atomic_write_bytes(dest, original[0], mode=original[1])
+                try:
+                    if original is None:
+                        dest.unlink(missing_ok=True)
+                    else:
+                        atomic_write_bytes(dest, original[0], mode=original[1])
+                except BaseException as exc:
+                    restore_errors.append(exc)
+            if restore_errors:
+                raise BaseExceptionGroup(
+                    "metadata restore failed during rollback", [original_error, *restore_errors]
+                ) from original_error
             raise
         return tuple(installed)
 
@@ -1833,13 +1852,18 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
             )
         _installed: list[Path] = []
 
-        def rollback_siblings() -> None:
+        def rollback_siblings() -> list[BaseException]:
+            errors: list[BaseException] = []
             for dest in reversed(_installed):
                 original, mode = _before[dest]
-                if original is None:
-                    dest.unlink(missing_ok=True)
-                else:
-                    _awb(dest, original, mode=mode)
+                try:
+                    if original is None:
+                        dest.unlink(missing_ok=True)
+                    else:
+                        _awb(dest, original, mode=mode)
+                except BaseException as exc:
+                    errors.append(exc)
+            return errors
 
         try:
             for _src, _dest in _siblings:
@@ -1857,8 +1881,12 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 _awb(_dest, _raw, mode=mode)
                 if _dest.read_bytes() != _raw:
                     raise MetadataStorageError(f"{_dest}: restored copy verification failed")
-        except BaseException:
-            rollback_siblings()
+        except BaseException as original_error:
+            restore_errors = rollback_siblings()
+            if restore_errors:
+                raise BaseExceptionGroup(
+                    "metadata restore failed during rollback", [original_error, *restore_errors]
+                ) from original_error
             raise
 
         tmp = location.with_name(f"{location.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
@@ -1919,11 +1947,16 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
                 os.fsync(dir_fd)
             finally:
                 os.close(dir_fd)
-        except BaseException:
+        except BaseException as original_error:
             with contextlib.suppress(OSError):
                 tmp.unlink()
             if not published:
-                rollback_siblings()
+                restore_errors = rollback_siblings()
+                if restore_errors:
+                    raise BaseExceptionGroup(
+                        "metadata restore failed during rollback",
+                        [original_error, *restore_errors],
+                    ) from original_error
             raise
         # A restored TOML cache invalidates only a sidecar from the previous live tree.
         installed = set(_installed)

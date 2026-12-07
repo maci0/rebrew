@@ -584,6 +584,20 @@ class TestReadingSession:
                 raise RuntimeError("rollback")
             assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) == before
 
+            # A rollback failure must not mask the caller's error: closing
+            # the transaction connection makes its rollback raise, and the
+            # storage error chains that cause instead of replacing the
+            # original failure.
+            from rebrew.metadata.sqlite import _connections
+
+            with (
+                pytest.raises(MetadataStorageError, match="rollback failed") as raised,
+                store.transaction(),
+            ):
+                _connections()[store.location].close()
+                raise RuntimeError("original failure")
+            assert isinstance(raised.value.__cause__, sqlite3.Error)
+
             store.write({"cflags": "/O2"}, "test")
             assert named_documents_token(tmp_path, LIBRARY_METADATA_FILE) == uncommitted
             store.remove()

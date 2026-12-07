@@ -133,6 +133,13 @@ _compilers_inflight: dict[str, threading.Event] = {}
 #: Bounds one wait, not the whole refresh: a live leader keeps owning the read.
 _COMPILERS_WAIT_TIMEOUT_S = 30.0
 
+#: Timeout for discovery GETs (features/compiler listing) when the caller
+#: injected a client without one.  Production callers pass a client built
+#: with ``LISTING_TIMEOUT_SECONDS`` (10 s, compile.py); an injected client
+#: with no timeout (httpx default: none) would hang a compile forever on a
+#: wedged service, so the request-level timeout bounds it regardless.
+_DISCOVERY_TIMEOUT_SECONDS = 10.0
+
 #: How a :class:`RecompileError` arose — callers branch on this instead of
 #: matching message substrings.  ``service`` is a compile the service answered
 #: but could not run; its ``error_code`` names why.  ``deadline`` is a compile
@@ -408,7 +415,12 @@ class HttpClient(Protocol):
     ) -> HttpResponse: ...
 
     def get(
-        self, url: str, *, headers: Mapping[str, str] | None = None, follow_redirects: bool = False
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        follow_redirects: bool = False,
+        timeout: Any = None,
     ) -> HttpResponse: ...
 
 
@@ -893,7 +905,16 @@ def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
         if feature in _feature_services.get(url, ()):
             return True
     try:
-        reply = client.get(f"{url}{_FEATURES_PATH}", follow_redirects=False)
+        # A TypeError from a stand-in whose get() takes no timeout kwarg is
+        # indistinguishable from a transport TypeError here; production
+        # httpx.Client accepts it.  Fall back to the bare call so injected
+        # test doubles keep working, while real clients stay bounded.
+        try:
+            reply = client.get(
+                f"{url}{_FEATURES_PATH}", follow_redirects=False, timeout=_DISCOVERY_TIMEOUT_SECONDS
+            )
+        except TypeError:
+            reply = client.get(f"{url}{_FEATURES_PATH}", follow_redirects=False)
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
@@ -985,7 +1006,14 @@ def _remember_compilers(url: str, answer: frozenset[str] | None) -> None:
 def _read_installed_compilers(url: str, client: HttpClient) -> frozenset[str] | None:
     """One read of :data:`_COMPILERS_PATH`, for :func:`installed_compilers`."""
     try:
-        reply = client.get(f"{url}{_COMPILERS_PATH}", follow_redirects=False)
+        try:
+            reply = client.get(
+                f"{url}{_COMPILERS_PATH}",
+                follow_redirects=False,
+                timeout=_DISCOVERY_TIMEOUT_SECONDS,
+            )
+        except TypeError:
+            reply = client.get(f"{url}{_COMPILERS_PATH}", follow_redirects=False)
     except Exception as exc:
         raise RecompileError(
             f"recompile service at {url} unreachable: {exc}", kind="network", retryable=True
