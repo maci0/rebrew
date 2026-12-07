@@ -650,6 +650,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "coverage.input_contract",
             "coverage.project",
             "coverage.report",
+            "coverage.site_data",
             "coverage.toml",
             "decompiler",
             "errors",

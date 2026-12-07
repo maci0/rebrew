@@ -54,7 +54,7 @@ UNRENDERABLE = ('"$ref"', '"$defs"', '"type": [', '"required": []')
 def enforced_sets() -> Iterator[tuple[str, tuple[str, ...], Collection[str]]]:
     """``(op, path inside the op's entry, values)`` for every closed set the schema publishes."""
     from rebrew import ops
-    from rebrew.coverage.report import SITE_DATA_KINDS
+    from rebrew.coverage.site_data import SITE_DATA_KINDS
     from rebrew.decompiler import DecompilerReason, DecompilerState
     from rebrew.metadata.bindings import DATA_KINDS
     from rebrew.ops.snapshot_mutations import OPERATIONS

@@ -4671,7 +4671,7 @@ class TestReconstructionOps:
         from typing import Literal, get_args, get_origin
 
         from rebrew.compiler.recompile_client import RecompileErrorKind
-        from rebrew.coverage.report import SiteDataKind as ReportSiteDataKind
+        from rebrew.coverage.site_data import SiteDataKind as ReportSiteDataKind
         from rebrew.ops.core import not_run_reason
         from rebrew.ops.replies import NotRunReason, SiteDataKind
 

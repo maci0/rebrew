@@ -42,7 +42,7 @@ from typing import (
 lazy import msgspec
 
 lazy from rebrew.compiler.recompile_client import RecompileErrorKind as RecompileErrorKind
-lazy from rebrew.coverage.report import SiteDataKind as SiteDataKind
+lazy from rebrew.coverage.site_data import SiteDataKind as SiteDataKind
 lazy from rebrew.limits import SPLAT_MAX_INT
 
 log = logging.getLogger(__name__)
@@ -1508,9 +1508,9 @@ class SecuritySnapshotReply(TypedDict):
 
 
 #: What a report page carries that a reader may be refused.  Single owner:
-#: ``rebrew.coverage.report.SiteDataKind`` (imported lazily above); this name
+#: ``rebrew.coverage.site_data.SiteDataKind`` (imported lazily above); this name
 #: stays for the dispatch schema, which writes its values from
-#: ``rebrew.coverage.report.SITE_DATA_KINDS``.
+#: ``rebrew.coverage.site_data.SITE_DATA_KINDS``.
 
 
 class ReportSummary(TypedDict):

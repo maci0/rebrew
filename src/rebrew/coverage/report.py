@@ -41,7 +41,6 @@ Usage:
 
 import re
 from functools import cache
-from typing import Literal, get_args  # module statement: definition-time use
 lazy import json
 lazy import logging
 lazy import math
@@ -69,6 +68,8 @@ from rebrew.status_style import (
 lazy from rebrew.binary.analysis import StringEntry, Xref, iter_strings, string_refs
 lazy from rebrew.compression import precompress
 lazy from rebrew.config import ProjectConfig, target_module
+lazy from rebrew.coverage.site_data import SITE_DATA_KINDS as SITE_DATA_KINDS
+lazy from rebrew.coverage.site_data import SiteDataKind as SiteDataKind
 lazy from rebrew.depgraph import NodeInfo, build_graph, render_mermaid
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports
@@ -526,22 +527,6 @@ def _pager_nav(
         items=items,
     )
 
-
-#: Closed vocabulary of report content kinds used in publication policies.
-#: Each file the site writes states its kinds where it is generated
-#: (:func:`generate_report`); its sidecars carry the same.  ``none`` stands alone:
-#: the file carries none of the others.
-SiteDataKind = Literal[
-    "call_graph",
-    "cross_references",
-    "decompilation",
-    "ai_derived",
-    "member_identities",
-    "none",
-]
-
-#: Every :data:`SiteDataKind`, for a consumer that validates a manifest.
-SITE_DATA_KINDS: tuple[SiteDataKind, ...] = get_args(SiteDataKind)
 
 #: A file that carries none of the withheld kinds.
 _NO_WITHHELD: tuple[SiteDataKind, ...] = ("none",)

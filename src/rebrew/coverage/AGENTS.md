@@ -14,6 +14,7 @@ Live project coverage views, portable `coverage-*.toml` documents, HTML coverage
 | `input_contract.py` | Verified coverage-input contract for remote/retained reports |
 | `progress_svg.py` | `rebrew coverage progress-svg` renders SVG from status JSON |
 | `report.py` | Static HTML report generator backed by Jinja2 templates in `rebrew/templates/report/` |
+| `site_data.py` | Closed `SiteDataKind`/`SITE_DATA_KINDS` vocabulary for report publication policies; library module the `report` command and `ops.replies` share |
 | `dashboard_assets.py` | Embedded HTML, JavaScript, SVG, and precompressed payloads |
 | `dashboard.py` | Read-only local HTTP dashboard UI (part of `COMPOSITION_LAYER` in `tools/check_layering.py`) |
 
@@ -21,4 +22,4 @@ Externals (the only allowed imports from other Rebrew packages): `binary.analysi
 
 ## Contracts
 
-- `toml.py`, `db.py`, `project.py`, `history.py`, and `input_contract.py` are library modules and must not import CLI commands. (`dashboard.py` is in `COMPOSITION_LAYER`; see Modules.)
+- `toml.py`, `db.py`, `project.py`, `history.py`, `input_contract.py`, and `site_data.py` are library modules and must not import CLI commands. (`dashboard.py` is in `COMPOSITION_LAYER`; see Modules.)

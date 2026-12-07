@@ -7674,7 +7674,7 @@ Binaries are referenced, never sent:
   per file of the site, sidecars (`.gz`, `.zst`) included. `kinds` names what
   the file carries that a reader may be refused, from the closed set
   `call_graph`, `cross_references`, `decompilation`, `ai_derived`,
-  `member_identities`, or `["none"]` alone (`rebrew.coverage.report.SITE_DATA_KINDS`);
+  `member_identities`, or `["none"]` alone (`rebrew.coverage.site_data.SITE_DATA_KINDS`);
   each page declares it where it is generated, and a site file without one
   fails the report (500). `graph.html`, `adjacency.txt` and
   `callgraph.mmd` are `call_graph`, `strings.html` and `strings-pN.html` are

@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- **Fixed:** `rebrew.ops.replies` no longer imports `SiteDataKind` from the `rebrew coverage report` command: the closed vocabulary lives in library module `rebrew.coverage.site_data` (`SITE_DATA_KINDS` alongside it), which the command re-exports, so the layering gate passes with no deferred edge.
 - **Fixed:** `tools/validate_skill_commands.py` now fails when the packaged
   agent-skills tree is missing instead of printing `[SKIP]` and passing: a
   deleted or renamed `src/rebrew/agent-skills/` tree passed every gate having
