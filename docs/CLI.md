@@ -2426,7 +2426,7 @@ generation seed. See the [LLM budget settings](CONFIG.md#llm-seeding-llm).
 | `--seed-kuna` | flag | `False` | Seed the GA's initial population with Kuna's decompilation of the target function (github.com/Noelo-Lab/kuna, requires the `kuna` binary on PATH). The output is compilability-fixed (rebrew source fix) before injection |
 | `--watch` | flag | `False` | Watch the seed source and re-run the GA on every change (terminal only; no --json) |
 | `--output` / `-o` | path | `output/ga_runs` | Directory for search results |
-| `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file |
+| `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file (keep it under `.rebrew/` so metadata backup carries it) |
 | `--count` | flag | `False` | Print how many compiles the search would make, and compile nothing |
 | `--dry-run`, `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
@@ -2465,7 +2465,7 @@ before compiling, so `failed` stays 0 on that preview.
 | `--filter` | str | `""` | Only process functions matching substring |
 | `--timeout-min` | int | `30` | Per-function GA timeout (minutes) |
 | `--seed-solved` / `--no-seed-solved` | flag | `True` | Seed GA population from similar solved functions |
-| `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file |
+| `--collect-pairs` | path | none | Append source/binary training pairs to a JSONL file (keep it under `.rebrew/` so metadata backup carries it) |
 | `--dry-run`, `--json`, `--target` / `-t`, `--all-targets` | | | [Shared options](#shared-options) |
 
 ### `rebrew match flags`

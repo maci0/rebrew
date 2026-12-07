@@ -1093,6 +1093,13 @@ BACKUP_MANIFEST_VERSION = 1
 #: 0600 mode from ``rebrew.decompme.record_upload``: a 0444 backup exposes tokens and blocks the
 #: next in-place update.
 _GA_RUNS_REL = Path(".rebrew") / "ga_runs.jsonl"
+#: Operator-chosen ``--collect-pairs`` corpora under ``.rebrew/``: append-only
+#: source/binary training pairs, fsynced per record because recollecting them
+#: costs the compile-and-compare run. A path outside ``.rebrew/`` (or outside
+#: the tree) is not discoverable here and rides nowhere; doctor cannot name
+#: it because it lives only in a CLI argument, so the backup docs say to keep
+#: the corpus at ``.rebrew/<name>.jsonl``.
+_COLLECT_PAIRS_GLOB = "*.jsonl"
 _SYNC_DIR_REL = Path(".rebrew") / "sync"
 _UPLOADS_REL = Path(".rebrew") / "decompme-uploads.json"
 _VERIFY_CACHE_REL = Path(".rebrew") / "verify_cache.toml"
@@ -1150,6 +1157,11 @@ _INCLUDE_CLOSURES_MODE = 0o600
 #: writable for the next in-place git operation.
 _BINSYNC_MODE = 0o644
 
+#: Mode for an append-only JSONL corpus copy: the writer keeps appending to
+#: the restored file in place, so a 0444 restore would make the next run
+#: fail its appends with PermissionError.
+_COLLECT_PAIRS_MODE = 0o644
+
 
 def _load_json_object(source: Path) -> dict[str, Any]:
     import json as _json
@@ -1183,6 +1195,17 @@ def _validate_uploads_ledger(source: Path) -> None:
 
 def _validate_extra(source: Path) -> None:
     """Validate one ``.rebrew/`` extra durable file before it is installed."""
+    if source.name.endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
+        # A ``--collect-pairs`` corpus: its own reader skips unparseable and
+        # torn-tail lines (``matching.ga._scan_pair_keys``), and a crash can
+        # leave one, so the bundle carries the bytes opaque instead of
+        # refusing a backup over the tail the reader already tolerates.
+        # The GA log keeps the strict per-line check below.
+        try:
+            source.read_bytes()
+        except OSError as exc:
+            raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+        return
     if source == _GA_RUNS_REL or source.name == _GA_RUNS_REL.name:
         # The GA log is JSONL; validate every non-blank line parses as a
         # JSON object so a corrupt log cannot be installed.
@@ -1301,6 +1324,8 @@ def _extra_mode(source: Path) -> int:
         return _UPLOADS_MODE
     if source.name == "include-closures.json":
         return _INCLUDE_CLOSURES_MODE
+    if source.name.endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
+        return _COLLECT_PAIRS_MODE
     return 0o444
 
 
@@ -1552,6 +1577,12 @@ def extra_durable_sources(root: Path) -> list[Path]:
     """List project state and caches shared by backup and restore.
 
     - The GA run log preserves winning fingerprints and attempt history.
+    - ``--collect-pairs`` corpora (``.rebrew/*.jsonl`` other than the GA
+      log) preserve the source/binary pairs a training run collected,
+      fsynced per record because recollecting them costs the run. The
+      ``.lock`` sidecar the append path holds is not state and never
+      rides; ``ga_runs.jsonl`` itself matches the glob but is listed
+      once, above.
     - BinSync baselines and Ghidra sync state preserve reconciliation and
       deduplication history. Transient peer worktrees are excluded.
     - The decomp.me ledger preserves existing uploads and their claim tokens.
@@ -1592,6 +1623,20 @@ def extra_durable_sources(root: Path) -> list[Path]:
     ga_runs = root / _GA_RUNS_REL
     if _kept(ga_runs):
         sources.append(ga_runs)
+    rebrew_dir_root = root / ".rebrew"
+    if rebrew_dir_root.is_dir():
+        # ``--collect-pairs`` corpora sit directly under ``.rebrew/`` by
+        # convention (the operator passes ``--collect-pairs <.rebrew/x.jsonl>``);
+        # ``ga_runs.jsonl`` already rides above, the append lock sidecar
+        # (``<name>.jsonl.lock``) is not state, and ``_kept`` drops the
+        # ``.before-restore`` copies a restore preserved.
+        sources.extend(
+            sorted(
+                p
+                for p in rebrew_dir_root.glob(_COLLECT_PAIRS_GLOB)
+                if _kept(p) and p not in sources
+            )
+        )
     uploads = root / _UPLOADS_REL
     if _kept(uploads):
         sources.append(uploads)

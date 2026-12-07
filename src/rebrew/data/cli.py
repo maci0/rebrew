@@ -1158,10 +1158,14 @@ _UNREAD_LINK_MAP_HELP = "Accepted but not read here; only `data list` loads libr
 )
 def dispatch(
     link_map: Path | None = typer.Option(None, "--link-map", help=_UNREAD_LINK_MAP_HELP),
+    # No ``min=1``: Typer renders it as a ``<int range> [x>=1]`` types cell,
+    # and at 60 columns that cell widens the types column enough that Rich
+    # ellipsizes ``--max-pointer-stride`` on this page. The range is enforced
+    # in the body instead (``test_cli_surfaces`` pins every flag visible).
     min_table_len: int = typer.Option(
         3,
         "--min-table-len",
-        min=1,
+        metavar="<int>",
         help=MIN_TABLE_LEN_HELP,
     ),
     max_pointer_stride: int = typer.Option(
@@ -1173,6 +1177,12 @@ def dispatch(
     target: str | None = TargetOption,
 ) -> None:
     """Decode dispatch tables and their storage extents."""
+    if min_table_len < 1:
+        error_exit(
+            f"--min-table-len must be at least 1, got {min_table_len}",
+            json_mode=json_output,
+            kind="usage",
+        )
     execute_data(
         link_map=link_map,
         min_table_len=min_table_len,

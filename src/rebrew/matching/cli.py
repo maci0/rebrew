@@ -700,7 +700,7 @@ def run(
     collect_pairs: str | None = typer.Option(
         None,
         "--collect-pairs",
-        help="Append source/binary training pairs to a JSONL file",
+        help="Append source/binary training pairs to a JSONL file (keep it under .rebrew/ so metadata backup carries it)",
         rich_help_panel="Output options",
         metavar="<path>",
     ),
@@ -895,7 +895,7 @@ def batch(
     collect_pairs: str | None = typer.Option(
         None,
         "--collect-pairs",
-        help="Append source/binary training pairs to a JSONL file",
+        help="Append source/binary training pairs to a JSONL file (keep it under .rebrew/ so metadata backup carries it)",
         rich_help_panel="Output options",
         metavar="<path>",
     ),

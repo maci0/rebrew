@@ -769,6 +769,33 @@ class TestSqliteBackup:
         with pytest.raises(FileNotFoundError):
             backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
 
+    def test_collect_pairs_corpus_rides_along_and_restores_writable(self, tmp_path: Path) -> None:
+        # A --collect-pairs corpus under .rebrew/ is the only copy of the
+        # pairs a training run collected (fsynced per record); losing the
+        # tree lost it while doctor still reported the backup ready. The
+        # torn tail a crash can leave rides opaque, the append-lock
+        # sidecar is not state, and the restored corpus stays writable
+        # because the writer keeps appending to it in place.
+        _project(tmp_path)
+        _store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        _store.write({"format": 2}, "test")
+        corpus = tmp_path / ".rebrew" / "training-pairs.jsonl"
+        corpus.parent.mkdir(parents=True, exist_ok=True)
+        payload = '{"source": "int f(void) { return 1; }", "compiled_bytes": "aa"}\n{"torn"'
+        corpus.write_text(payload, encoding="utf-8")
+        (corpus.parent / "training-pairs.jsonl.lock").write_text("", encoding="utf-8")
+        _write_extra_durable(tmp_path)
+        dest = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        manifest = verify_backup_manifest(dest.parent)
+        assert ".rebrew/training-pairs.jsonl" in manifest
+        assert ".rebrew/training-pairs.jsonl.lock" not in manifest
+        assert manifest.count(".rebrew/ga_runs.jsonl") == 1
+        corpus.unlink()
+        (tmp_path / ".rebrew" / "ga_runs.jsonl").unlink()
+        restore_metadata_database(dest, tmp_path)
+        assert corpus.read_text(encoding="utf-8") == payload
+        assert corpus.stat().st_mode & 0o777 == 0o644
+
     def test_corrupt_backup_rejected(self, tmp_path: Path) -> None:
         _project(tmp_path)
         store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)

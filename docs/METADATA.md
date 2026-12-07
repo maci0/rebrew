@@ -299,6 +299,13 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 - `.rebrew/ga_runs.jsonl`, BinSync baselines in `.rebrew/sync/*.toml`,
   the sensitive `.rebrew/decompme-uploads.json` ledger, and Ghidra
   dedup state in `.rebrew/ghidra_sync_state.json`.
+- `--collect-pairs` corpora kept under `.rebrew/*.jsonl` (any `.jsonl`
+  other than `ga_runs.jsonl`): the source/binary pairs a training run
+  collected, fsynced per record because recollecting them costs the
+  compile-and-compare run. A corpus path anywhere else is in neither
+  the bundle nor a manual copy that follows this list, so keep the
+  corpus at `.rebrew/<name>.jsonl`. Its readers skip unparseable and
+  torn-tail lines, so a crash tail rides in the bundle opaque.
 - `.rebrew/metadata-journal.toml`, `.rebrew/metadata-replication.toml`, and
   any previous destination stored under `.rebrew/pgsql-before-transfer/`.
 - SQLite `.before-transfer` and `.before-prune` snapshots beside the live
@@ -432,8 +439,12 @@ previous generation matters.
 
 Backup procedure: with no `rebrew` process running (the TOML writers
 hold `.lock` sidecars and the SQLite writer holds its own transaction),
-copy the project tree excluding `.rebrew/compile_cache/`, `output/`,
-`bin/`, `__pycache__/`, and any `-journal`/`-wal` sidecar. `rebrew metadata
+copy the project tree excluding `.rebrew/compile_cache/`,
+`bin/`, `__pycache__/`, and any `-journal`/`-wal` sidecar — but not
+`output/`: `rebrew metadata backup` carries only
+`<output_dir>/ga_runs/` checkpoints and champion sources from it,
+so keep that subtree (or copy it separately) and drop the rest of
+`output/` only when the run is finished. `rebrew metadata
 backup --dir` refuses a destination inside the project tree: an in-tree
 bundle shares the tree's failure domain. For the
 SQLite backend, prefer `rebrew metadata backup` for an online copy. A manual single-file
@@ -452,7 +463,11 @@ including the legacy `db/`), TOML before-transfer destination
 snapshots beside each store, and the `.rebrew/` extras above. An
 absolute `--output` coverage export, an absolute/parent-relative target
 binary, and an out-of-tree BinSync state dir are never carried: back
-them up separately (`rebrew doctor` names them under Backup readiness).
+them up separately (`rebrew doctor` names them under Backup readiness;
+an absolute `--output` coverage export it cannot name, because the
+path lives only in the export command's argument). A
+`--collect-pairs` corpus outside `.rebrew/` is likewise never carried
+and no check can name it: keep it at `.rebrew/<name>.jsonl`.
 
 Restore procedure: stop all `rebrew` processes, unpack the backup,
 confirm `rebrew-project.toml` selects the backend matching the
@@ -809,6 +824,7 @@ verification baselines use TOML files. Other artifacts have their own formats.
 | `sigs/index.json` (FLIRT pack) | the signature pack that ships it |
 | `src/<target>/function_structure.json`, `ghidra_data_labels.json`, `ghidra_switchdata.json` | the Ghidra scripts that export and re-import them |
 | `.rebrew/ga_runs.jsonl` | Append-only GA history maintained by `rebrew.matcher.solutions`. Winning fingerprints are retained and older non-winning records are pruned. See [backup and restore](#backup-and-restore). |
+| `.rebrew/*.jsonl` (`--collect-pairs`) | Append-only source/binary training pairs maintained by `rebrew.matching.ga`. Every record is fsynced before the run advances; readers skip unparseable and torn-tail lines. See [backup and restore](#backup-and-restore). |
 | `.rebrew/sync/*.toml` | Binary-scoped integration baselines. See [baseline and freshness](#integration-baseline-and-freshness). |
 | declib BinSync state files | declib |
 

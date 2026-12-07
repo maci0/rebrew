@@ -1,6 +1,9 @@
 ## [Unreleased]
 
 ### Added
+- **Fixed:** `rebrew metadata backup` now carries `--collect-pairs` corpora kept under `.rebrew/*.jsonl` (its fsynced training pairs were the one durable log no bundle included, so losing the tree lost them); the append-lock sidecar never rides, a crash-torn tail rides opaque like the reader tolerates, and the restored corpus stays mode 0644 so the next run can keep appending. A corpus path outside `.rebrew/` is still uncarried and undiscoverable — `--collect-pairs` help and the backup docs now say to keep it there. The manual-copy procedure no longer tells operators to exclude `output/` wholesale (it holds the carried GA checkpoints) or to copy `.rebrew/` extras the bundle already lists.
+
+- **Fixed:** `rebrew data dispatch --help` no longer ellipsizes `--max-pointer-stride` at 60 columns: `--min-table-len` drops Typer's `min=1` range cell (`<int range> [x>=1]`) for a plain `<int>` metavar, with the at-least-1 check enforced in the command body (exit 2, `usage` kind) instead.
 
 - `rebrew metadata verify-backup --file <backup>` proves a backup bundle restorable without installing it (manifest plus every pre-write restore check), so a scheduled restore drill can alert on a bundle that would fail restore; `.sig`/`.pat` bytes under `flirt_sigs/` now ride the metadata backup (gitignored in scaffolded projects, so the bundle was their only off-tree copy — previously only the install ledger rode).
 
