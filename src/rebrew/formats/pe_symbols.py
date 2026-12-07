@@ -192,6 +192,8 @@ class _Image:
     def __init__(self, info: BinaryInfo, image_base: int, thunk_size: int) -> None:
         self.image_base = image_base
         self.thunk_size = thunk_size
+        # File-content spans for pointer resolution span raw bytes too;
+        # distinct from the mapped extent (binary_loader.section_extent).
         self.spans = [
             (sec.va, sec.va + max(sec.size, sec.raw_size))
             for sec in info.sections.values()

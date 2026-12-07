@@ -196,6 +196,9 @@ class CompareResult:
         # ``[offset, value]`` pairs (a JSON object would stringify the
         # keys); a payload that kept them as an object is read back the
         # same way. Anything else is a corrupt payload, not an empty table.
+        # Narrowed by the _COMPARE_STATUS_VALUES membership check above;
+        # mypy cannot narrow ``in frozenset[str]`` to the Literal.
+        assert isinstance(status, str)
         status_hint = cast("CompareStatus", status)
         for field_name in ("self_relocations", "reloc_symbols"):
             raw_table = kwargs.get(field_name)
@@ -240,7 +243,7 @@ class CompareResult:
                 f"CompareResult.from_dict got error {raw_error!r}, "
                 "expected None or a serialized error mapping",
                 matched=bool(kwargs.get("matched", False)),
-                status=cast("CompareStatus", status),
+                status=status_hint,
             )
         try:
             return cls(**kwargs)
@@ -248,7 +251,7 @@ class CompareResult:
             raise CompareResultError(
                 f"CompareResult.from_dict cannot build a result: {exc}",
                 matched=bool(kwargs.get("matched", False)),
-                status=cast("CompareStatus", status),
+                status=status_hint,
             ) from exc
 
 
@@ -277,10 +280,9 @@ _STUB_TARGET_MIN_BYTES = 12
 
 def _result_unavailable(error: RebrewError | None) -> bool:
     """True when *error* came from a remote/unoffered compiler that gave no verdict."""
-    from rebrew.compiler.recompile_client import RecompileError
-    from rebrew.compiler.toolchain import CompilerNotOffered
+    from rebrew.compiler.compile import service_unavailable
 
-    return isinstance(error, (RecompileError, CompilerNotOffered))
+    return service_unavailable(error)
 
 
 def matched_byte_count(

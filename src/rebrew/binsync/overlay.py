@@ -259,7 +259,12 @@ def _dest_annotation(cfg: ProjectConfig, va: int, filepath: str) -> Any:
 
 
 def _section_for_va(info: Any, va: int) -> str:
-    """Name of the binary section containing *va* (empty when none)."""
+    """Name of the binary section containing *va* (empty when none).
+
+    File-content span (``max`` of virtual/raw), not the mapped extent:
+    a global whose bytes sit in the raw tail past a short virtual size
+    still belongs to this section, and its bytes are read from file.
+    """
     for name, section in info.sections.items():
         extent = max(section.size or 0, section.raw_size or 0)
         if section.va <= va < section.va + extent:

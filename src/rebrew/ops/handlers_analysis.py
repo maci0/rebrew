@@ -26,7 +26,6 @@ lazy from typing import TYPE_CHECKING, Any
 from rebrew.errors import RebrewError
 from rebrew.ops.core import (
     ANALYSIS_REPORT_PATH,
-    APPLY_METADATA_FILE,
     CANCEL_POLL_SECONDS,
     CANCELLATION_VAR,
     CHILD_REPORT_SECONDS,
@@ -62,6 +61,7 @@ from rebrew.ops.core import (
     DecompmeContextChanged,
     OpsError,
     WorkerConfig,
+    attested_registry_digest,
     bounded,
     capture_failed,
     check_cancelled,
@@ -2082,20 +2082,8 @@ def metadata_carry(config: WorkerConfig, req: MetadataCarryRequest) -> dict[str,
                 "files": files,
                 "remove": [item["path"] for item in published["files"] if item["path"] not in kept],
                 "metadata": metadata,
-                "attested_registry_digest": _attested_registry_digest(files),
+                "attested_registry_digest": attested_registry_digest(files),
             }
-
-
-def _attested_registry_digest(published: list[dict[str, Any]]) -> str:
-    """The digest a client attests for the registry among *published* files, else ``""``.
-
-    The registry is the store under SQLite and ``rebrew-functions.toml`` under TOML;
-    a later retained snapshot accepts a source copy of it only with this digest.
-    """
-    from rebrew.metadata.sqlite import DATABASE_FILENAME
-
-    digests = {item["path"]: item["digest"] for item in published}
-    return str(digests.get(DATABASE_FILENAME, digests.get(APPLY_METADATA_FILE, "")))
 
 
 def import_project(config: WorkerConfig, req: ImportRequest) -> dict[str, Any]:

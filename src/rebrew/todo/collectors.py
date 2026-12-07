@@ -25,6 +25,7 @@ lazy from rebrew.naming import (
     inside_annotated_vas,
     parse_byte_delta,
 )
+lazy from rebrew.status.collect import find_built_image, span_is_copied
 lazy from rebrew.utils import console
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
@@ -67,7 +68,12 @@ log = logging.getLogger(__name__)
 
 
 def _default_angr_available() -> bool:
-    """Fallback ``find_spec`` probe matching ``rebrew.matching.prove.angr_available``."""
+    """Fallback ``find_spec`` probe matching ``rebrew.angr_analysis.angr_available``.
+
+    Importing that module here is a layering violation (undeclared package
+    external), and ``rebrew.matching.prove`` is a command module, so the
+    6-line probe is duplicated deliberately; keep the two in step.
+    """
     if "angr" in sys.modules:
         return sys.modules["angr"] is not None
     try:
@@ -76,23 +82,8 @@ def _default_angr_available() -> bool:
         return False
 
 
-def _default_span_is_copied(va: int, size: int, copied: list[tuple[int, int]]) -> bool:
-    """Return True when ``[va, va + size)`` lies inside any copied range."""
-    if size <= 0:
-        return False
-    end = va + size
-    return any(lo <= va and end <= hi for lo, hi in copied)
-
-
-def _default_find_built_image(
-    root: Path, target_name: str, raw_link: Path | None = None
-) -> Path | None:
-    """Fallback built-image locator matching ``rebrew.status.find_built_image``."""
-    if raw_link is not None:
-        path = Path(raw_link)
-        return path if path.is_file() else None
-    direct = Path(root) / "build" / target_name
-    return direct if direct.is_file() else None
+_default_span_is_copied = span_is_copied
+_default_find_built_image = find_built_image
 
 
 def collect_setup_steps(

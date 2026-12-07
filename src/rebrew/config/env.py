@@ -654,15 +654,7 @@ def check_env_ops_allowed_hosts(raw: str) -> None:
 
 def check_env_ops_positive_int(raw: str, name: str) -> None:
     """Raise when the named env value is not a positive integer."""
-    value = raw.strip()
-    if not value:
-        return
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ConfigError(f"{name}={value!r} is not an int") from exc
-    if parsed < 1:
-        raise ConfigError(f"{name}={value!r} must be >= 1")
+    check_env_positive_int(raw, name=name)
 
 
 def check_env_ops_existing_dir(raw: str, name: str) -> None:
