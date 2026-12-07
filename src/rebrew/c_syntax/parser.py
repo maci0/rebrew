@@ -1022,8 +1022,12 @@ def array_type_shape(
                     value = -argument
                 case "!":
                     value = int(argument == 0)
+                case "~":
+                    # Signed-arithmetic bitwise not: ``~x == -x - 1`` in C,
+                    # independent of the operand's type. The final range
+                    # check below still applies.
+                    value = -argument - 1
                 case _:
-                    # ``~`` is unsigned-or-sign-bit; leave it symbolic.
                     return None
         elif node.type == "cast_expression":
             inner = fold(node.child_by_field_name("value"), depth + 1)
@@ -1175,7 +1179,7 @@ def array_type_shape(
                         value = int(left != 0 or right != 0)
                     case _:
                         return None
-        # shortcut: Leave ``~`` and macros symbolic.
+        # Macros stay symbolic (``value`` is None for an identifier).
         if value is None or value < -(limit + 1) or value > limit:
             return None
         return value

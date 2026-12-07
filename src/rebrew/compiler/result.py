@@ -149,6 +149,31 @@ class CompareResult:
             ),
             **({"remote_compile": self.remote_compile} if self.remote_compile is not None else {}),
             **({"instructions": self.instructions} if self.instructions is not None else {}),
+            # Object evidence the other verdict writers already emit (see
+            # verify/test.py's ``object_evidence``: relocation_sha256,
+            # relocation_symbols, self_relocations). Keys are int offsets,
+            # so they travel as ``[offset, name]`` / ``[offset, target]``
+            # pairs sorted by offset: JSON object keys would stringify
+            # them and lose the int type ``from_dict`` restores.
+            **(
+                {"object_relocation_sha256": self.object_relocation_sha256}
+                if self.object_relocation_sha256 is not None
+                else {}
+            ),
+            **(
+                {"reloc_symbols": [[off, name] for off, name in sorted(self.reloc_symbols.items())]}
+                if self.reloc_symbols
+                else {}
+            ),
+            **(
+                {
+                    "self_relocations": [
+                        [off, target] for off, target in sorted(self.self_relocations.items())
+                    ]
+                }
+                if self.self_relocations
+                else {}
+            ),
         }
 
     @classmethod
@@ -167,6 +192,46 @@ class CompareResult:
                 matched=bool(kwargs.get("matched", False)),
                 status="INTERNAL_ERROR",
             )
+        # ``to_dict`` writes the int-keyed relocation tables as sorted
+        # ``[offset, value]`` pairs (a JSON object would stringify the
+        # keys); a payload that kept them as an object is read back the
+        # same way. Anything else is a corrupt payload, not an empty table.
+        status_hint = cast("CompareStatus", status)
+        for field_name in ("self_relocations", "reloc_symbols"):
+            raw_table = kwargs.get(field_name)
+            if raw_table is None:
+                continue
+            pairs: list[tuple[Any, Any]] = []
+            if isinstance(raw_table, Mapping):
+                pairs = list(raw_table.items())
+            elif isinstance(raw_table, (list, tuple)):
+                for item in raw_table:
+                    if not isinstance(item, (list, tuple)) or len(item) != 2:
+                        raise CompareResultError(
+                            f"CompareResult.from_dict got {field_name} pair {item!r}, "
+                            "expected [offset, value]",
+                            matched=bool(kwargs.get("matched", False)),
+                            status=status_hint,
+                        )
+                    pairs.append((item[0], item[1]))
+            else:
+                raise CompareResultError(
+                    f"CompareResult.from_dict got {field_name} {raw_table!r}, "
+                    "expected a list of [offset, value] pairs",
+                    matched=bool(kwargs.get("matched", False)),
+                    status=status_hint,
+                )
+            table: dict[Any, Any] = {}
+            for offset, value in pairs:
+                if isinstance(offset, bool) or not isinstance(offset, int):
+                    raise CompareResultError(
+                        f"CompareResult.from_dict got {field_name} offset {offset!r}, "
+                        "expected an int",
+                        matched=bool(kwargs.get("matched", False)),
+                        status=status_hint,
+                    )
+                table[offset] = value
+            kwargs[field_name] = table
         raw_error = kwargs.get("error")
         if isinstance(raw_error, Mapping):
             kwargs["error"] = RebrewError.from_dict(raw_error)

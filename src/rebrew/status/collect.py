@@ -708,14 +708,22 @@ def load_verify_details(
 _PADDING_BYTES = b"\xcc\x90\x00"
 
 
-def _count_gap(chunk: bytes, padding: int, unattributed: int) -> tuple[int, int]:
-    """Fold one uncovered *chunk* into the running gap totals.
+def _gap_fill(chunk: bytes, fill_bytes: bytes) -> tuple[int, int]:
+    """Edge fill in one gap chunk as ``(fill, first_unattributed_index)``.
 
     Recognize fill at the edges; zero operands inside unknown code are not
     alignment. ``bytes.strip`` scans in C.
     """
-    # shortcut: edge-fill heuristic; decode gaps if precise attribution is needed.
-    fill = len(chunk) - len(chunk.strip(_PADDING_BYTES))
+    fill = len(chunk) - len(chunk.strip(fill_bytes))
+    lead = len(chunk) - len(chunk.lstrip(fill_bytes))
+    return fill, lead
+
+
+def _count_gap(
+    chunk: bytes, padding: int, unattributed: int, fill_bytes: bytes = _PADDING_BYTES
+) -> tuple[int, int]:
+    """Fold one uncovered *chunk* into the running gap totals."""
+    fill, _lead = _gap_fill(chunk, fill_bytes)
     return padding + fill, unattributed + (len(chunk) - fill)
 
 
@@ -773,7 +781,12 @@ def _span_intervals(
     return intervals
 
 
-def classify_text_gaps(text: bytes, text_va: int, spans: list[tuple[int, int]]) -> tuple[int, int]:
+def classify_text_gaps(
+    text: bytes,
+    text_va: int,
+    spans: list[tuple[int, int]],
+    fill_bytes: bytes = _PADDING_BYTES,
+) -> tuple[int, int]:
     """``(padding, unattributed)``: bytes of *text* in none of *spans*.
 
     *spans* are ``(va, size)`` function extents. Edge runs of alignment fill
@@ -789,15 +802,18 @@ def classify_text_gaps(text: bytes, text_va: int, spans: list[tuple[int, int]]) 
     cursor = 0
     for lo, hi in sorted(intervals):
         if lo > cursor:
-            padding, unattributed = _count_gap(text[cursor:lo], padding, unattributed)
+            padding, unattributed = _count_gap(text[cursor:lo], padding, unattributed, fill_bytes)
         cursor = max(cursor, hi)
     if cursor < len(text):
-        padding, unattributed = _count_gap(text[cursor:], padding, unattributed)
+        padding, unattributed = _count_gap(text[cursor:], padding, unattributed, fill_bytes)
     return padding, unattributed
 
 
 def classify_unattributed_ranges(
-    text: bytes, text_va: int, spans: list[tuple[int, int]]
+    text: bytes,
+    text_va: int,
+    spans: list[tuple[int, int]],
+    fill_bytes: bytes = _PADDING_BYTES,
 ) -> tuple[int, list[tuple[int, int]]]:
     """``(padding, unattributed_ranges)`` for bytes of *text* in no span.
 
@@ -812,9 +828,7 @@ def classify_unattributed_ranges(
     for lo, hi in sorted(intervals) + [(len(text), len(text))]:
         if lo > cursor:
             chunk = text[cursor:lo]
-            lead = len(chunk) - len(chunk.lstrip(_PADDING_BYTES))
-            trail = len(chunk) - len(chunk.rstrip(_PADDING_BYTES))
-            fill = min(len(chunk), lead + trail)
+            fill, lead = _gap_fill(chunk, fill_bytes)
             padding += fill
             if len(chunk) - fill > 0:
                 ranges.append((text_va + cursor + lead, len(chunk) - fill))
@@ -854,6 +868,11 @@ def _text_gap_ranges(
             merged.append([va, va + size])
     starts = [lo for lo, _hi in merged]
     ends = [hi for _lo, hi in merged]
+    # The sibling half: gap fill is the configured arch's preset table
+    # (``ProjectConfig.padding_bytes`` via ``arch_padding_bytes``), not the
+    # x86 set hardcoded above. ``_PADDING_BYTES`` stays the default for a
+    # caller that names no arch.
+    fill_bytes = bytes(getattr(cfg, "padding_bytes", _PADDING_BYTES))
     padding = 0
     ranges: list[tuple[int, int]] = []
     for sec in code:
@@ -861,7 +880,9 @@ def _text_gap_ranges(
         first = bisect.bisect_right(ends, sec.va)
         stop = bisect.bisect_left(starts, sec.va + len(sec_bytes))
         overlapping = [(lo, hi - lo) for lo, hi in merged[first:stop]]
-        sec_padding, sec_ranges = classify_unattributed_ranges(sec_bytes, sec.va, overlapping)
+        sec_padding, sec_ranges = classify_unattributed_ranges(
+            sec_bytes, sec.va, overlapping, fill_bytes
+        )
         padding += sec_padding
         ranges += sec_ranges
     return padding, ranges
