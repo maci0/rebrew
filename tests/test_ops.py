@@ -6615,7 +6615,11 @@ class TestHttpTransport:
         port, _workspace = slot_free_server
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         try:
-            connection.request("GET", "/rebrew.fingerprint")
+            connection.request(
+                "GET",
+                "/rebrew.fingerprint",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
             response = connection.getresponse()
             assert (response.status, json.loads(response.read())["error"]) == (
                 405,
@@ -6624,6 +6628,53 @@ class TestHttpTransport:
             assert response.getheader("Allow") == "POST"
         finally:
             connection.close()
+
+    def test_anonymous_answers_401_for_every_routed_outcome(
+        self, slot_free_server: tuple[int, Path]
+    ) -> None:
+        """Every routed outcome sits behind the one bearer gate.
+
+        ``docs/CLI.md`` promises every request needs bearer, but the
+        refusals used to answer first: an anonymous GET on an op was
+        405, on an unknown path 404, a POST on ``/health`` 405, while
+        the same POST on an op and GET on ``/health`` were 401.  The
+        status alone named the method and the path's existence.  Now
+        anonymous callers see only 401 (Host 403 still first); the
+        authenticated 404/405 outcomes above are unchanged.
+        """
+        port, _workspace = slot_free_server
+        for method, path in (
+            ("GET", "/health"),
+            ("POST", "/health"),
+            ("PUT", "/health"),
+            ("GET", "/rebrew.fingerprint"),
+            ("POST", "/rebrew.fingerprint"),
+            ("GET", "/nope"),
+            ("POST", "/nope"),
+            ("TRACE", "/rebrew.fingerprint"),
+        ):
+            # A peer of its own: the failures below trip the per-peer
+            # burst throttle, which must not poison the valid-bearer
+            # tests sharing this class-scoped server (127.0.0.0/8 is
+            # all loopback, so 127.0.0.2 reaches the same listener).
+            connection = http.client.HTTPConnection(
+                "127.0.0.1", port, timeout=WAIT_SECONDS, source_address=("127.0.0.2", 0)
+            )
+            try:
+                connection.request(
+                    method, path, body=b"{}" if method == "POST" else None
+                )
+                response = connection.getresponse()
+                body = json.loads(response.read())
+                # 401 until the per-peer burst trips, then the same
+                # gate answers 429 auth-throttled: either way an
+                # anonymous caller never reaches the 404/405 outcome.
+                assert (response.status, body["error"]) in (
+                    (401, "unauthorized"),
+                    (429, "auth-throttled"),
+                ), (method, path)
+            finally:
+                connection.close()
 
     def test_json_answers_carry_the_charset(self, slot_free_server: tuple[int, Path]) -> None:
         """Every JSON answer names UTF-8, like the dashboard and the 503 path.
@@ -6651,7 +6702,12 @@ class TestHttpTransport:
                 connection.close()
 
     def test_unknown_method_is_refused_like_get(self, slot_free_server: tuple[int, Path]) -> None:
-        """A method with no do_* handler (TRACE/FOO) is 405/404, not 501."""
+        """A method with no do_* handler (TRACE/FOO) is 405/404, not 501.
+
+        Authenticated, like every routed outcome: anonymous unknown
+        methods answer 401 at the bearer gate instead (see
+        :meth:`test_anonymous_answers_401_for_every_routed_outcome`).
+        """
         port, _workspace = slot_free_server
         for method, path, status, allow in (
             ("TRACE", "/rebrew.fingerprint", 405, "POST"),
@@ -6660,7 +6716,9 @@ class TestHttpTransport:
         ):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
             try:
-                connection.request(method, path)
+                connection.request(
+                    method, path, headers={"Authorization": f"Bearer {TOKEN}"}
+                )
                 response = connection.getresponse()
                 response.read()
                 assert (response.status, response.getheader("Allow")) == (status, allow), (

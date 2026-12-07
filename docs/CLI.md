@@ -7585,6 +7585,13 @@ with missing fields, unknown fields, or incorrect JSON types. Refusal replies ca
 | `resource-limit` | 422 | A supervised operation reached its resource ceiling. |
 | `worker-busy` | 503 | `serve` refused admission. |
 | `caller-gone` | 499 | `serve` writes this for a caller that already closed the connection. |
+| `unauthorized` | 401 | `serve` only: no or wrong bearer token. Every routed request needs one, so this answers before any 404/405 outcome (the Host check, 403, still runs first). |
+| `auth-throttled` | 429 | `serve` only: too many authentication failures from this peer; retry later (`Retry-After` carries the window). |
+| `host-not-allowed` | 403 | `serve` only: the request `Host` is not one the server answers (DNS-rebinding guard; runs before bearer auth). |
+| `cross-origin` | 403 | `serve` only: a browser-shaped POST carrying `Origin`/`Referer`. |
+| `method-not-allowed` | 405 | `serve` only: an authenticated request with the wrong method for the path (`Allow` names the method to use). |
+| `coverage-input-unverified` | 409 | A retained coverage input whose files or verification records do not match what it names. |
+| `analysis-capture-failed` | 500 | `rebrew.analyse` generated a report site it will not retain (over the file/byte caps, empty, or holding a symlink). |
 
 For `compiler-not-offered`, the detail gives the local registry's withdrawal
 reason or a fixed message for a remote registry refusal. Nothing is compiled

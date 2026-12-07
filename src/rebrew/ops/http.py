@@ -797,6 +797,43 @@ class OpsHandler(BaseHTTPRequestHandler):
             opened.set("rebrew.request_id", self.request_id)
             work()
 
+    def _require_bearer(self, server: OpsServer) -> bool:
+        """Answer 429/401 unless the bearer matches; True only when admitted by auth.
+
+        The one gate every routed outcome sits behind (Host 403 aside):
+        a POST op, a GET/HEAD probe and a 404/405 refusal answer alike,
+        so an anonymous caller learns neither method nor op existence
+        from the status.  Authenticated answers keep the statuses and
+        envelopes they already carried.
+        """
+        peer = str(self.client_address[0]) if self.client_address else "-"
+        if server._auth_throttled(peer):
+            ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
+            logger.warning(
+                "%s rejected unauthenticated request trace_id=%s",
+                self.request_id,
+                trace_id(),
+            )
+            self._refuse(
+                AUTH_THROTTLED,
+                "too many authentication failures; retry later",
+                429,
+                {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
+            )
+            return False
+        given = self.headers.get("Authorization", "").encode("utf-8")
+        if not hmac.compare_digest(given, f"Bearer {server.token}".encode()):
+            server._record_auth_failure(peer)
+            logger.warning(
+                "%s rejected unauthenticated request trace_id=%s",
+                self.request_id,
+                trace_id(),
+            )
+            self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
+            return False
+        server._clear_auth_failures(peer)
+        return True
+
     def do_POST(self) -> None:  # (http.server API)
         self._traced("POST", self._post)
 
@@ -815,6 +852,13 @@ class OpsHandler(BaseHTTPRequestHandler):
             )
             self._refuse(CROSS_ORIGIN, "cross-origin browser POST is not allowed", 403)
             return
+        # One bearer gate for every routed outcome (Host 403 aside): a
+        # POST to a probe, an op, or an unknown name answers 401 alike
+        # until authenticated, matching ``docs/CLI.md`` ("every request
+        # needs bearer") and the GET probe below.  Cross-origin refusal
+        # stays first, as it was for POST ops.
+        if not self._require_bearer(server):
+            return
         # /health and /metrics are GET/HEAD on this server: a POST is a
         # wrong method for a served resource (405), not an unknown op (404).
         # Other paths fall through to the server's answer, which refuses a name
@@ -826,32 +870,6 @@ class OpsHandler(BaseHTTPRequestHandler):
                 {"Allow": "GET, HEAD"},
             )
             return
-        peer = str(self.client_address[0]) if self.client_address else "-"
-        if server._auth_throttled(peer):
-            ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
-            logger.warning(
-                "%s rejected unauthenticated request trace_id=%s",
-                self.request_id,
-                trace_id(),
-            )
-            self._refuse(
-                AUTH_THROTTLED,
-                "too many authentication failures; retry later",
-                429,
-                {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
-            )
-            return
-        given = self.headers.get("Authorization", "").encode("utf-8")
-        if not hmac.compare_digest(given, f"Bearer {server.token}".encode()):
-            server._record_auth_failure(peer)
-            logger.warning(
-                "%s rejected unauthenticated request trace_id=%s",
-                self.request_id,
-                trace_id(),
-            )
-            self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
-            return
-        server._clear_auth_failures(peer)
         with server._idle:
             admitted = not server._draining and server.slots.acquire(blocking=False)
             if admitted:
@@ -1029,26 +1047,13 @@ class OpsHandler(BaseHTTPRequestHandler):
     def _not_post_inner(self, server: OpsServer) -> None:
         if not self._check_host(server):
             return
+        # Same bearer gate as POST, before any method/path outcome: an
+        # anonymous GET answers 401 on a probe, an op and an unknown
+        # path alike, exactly as an anonymous POST already did.
+        if not self._require_bearer(server):
+            return
         path = urlsplit(self.path).path
         if path in ("/health", "/metrics") and self.command in ("GET", "HEAD"):
-            _peer = str(self.client_address[0]) if self.client_address else "-"
-            if server._auth_throttled(_peer):
-                ops_binding("time", time).sleep(_AUTH_FAIL_DELAY_S)
-                self._refuse(
-                    AUTH_THROTTLED,
-                    "too many authentication failures; retry later",
-                    429,
-                    {"Retry-After": str(int(_AUTH_FAIL_WINDOW_S))},
-                )
-                return
-            if not hmac.compare_digest(
-                self.headers.get("Authorization", "").encode("utf-8"),
-                f"Bearer {server.token}".encode(),
-            ):
-                server._record_auth_failure(_peer)
-                self._refuse(UNAUTHORIZED, "a valid bearer token is required", 401)
-                return
-            server._clear_auth_failures(_peer)
             snapshot, latency_buckets, per_op = server.metrics_snapshot()
             if path == "/health":
                 payload = {

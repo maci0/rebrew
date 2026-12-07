@@ -10,11 +10,12 @@ stdout.  A refusal writes ``{"error", "detail", "status"}`` on stdout and exits
 ``EXIT_ERROR``.
 
 ``rebrew ops serve --port N`` answers ``POST /<op>`` with the request as the
-body and the same JSON reply. A refusal uses its HTTP ``status``. Operation
-POSTs require ``Authorization: Bearer $REBREW_OPS_TOKEN``. At most
-``--concurrency`` calls run at once. An excess call gets 503 with
-``Retry-After``. The health and metrics GET and HEAD endpoints also require
-the bearer token.
+body and the same JSON reply. A refusal uses its HTTP ``status``. Every
+routed request requires ``Authorization: Bearer $REBREW_OPS_TOKEN``: the
+bearer gate (401, throttled 429) runs before the 404/405 outcome, with only
+the Host check (403) ahead of it, so an anonymous caller sees 401 on a
+probe, an op and an unknown path alike. At most ``--concurrency`` calls run
+at once. An excess call gets 503 with ``Retry-After``.
 
 Binaries are referenced, never carried in a request.  A stored binary is
 either a filestore key resolved under ``--filestore`` (the backend's local
