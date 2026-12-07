@@ -1,0 +1,9 @@
+format = 3
+
+[source.definitions."helpers.c".fill0.CLIENT]
+source_hash = "3787bf90c57a6bc15a7f87e45c5e71790574fd1f7608519657992004336d6c22"
+evidence = "Original macro"
+
+[source.files]
+[source.files."support.c".SERVER]
+purpose = "helper TU"
