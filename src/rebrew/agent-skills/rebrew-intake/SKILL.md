@@ -5,7 +5,8 @@ description: >-
   binary, compiler identification, discovery, library detection, and initial
   catalog/coverage triage). Trigger: "onboard this binary", "intake this
   binary", "analyze this binary for the first time", "identify the compiler",
-  "what compiler built this", "first-time binary triage", "unpack this binary".
+  "what compiler built this", "first-time binary triage", "unpack this binary",
+  "packed binary", "LZEXE/PKLITE unpack".
   Use rebrew-init for scaffolding alone, and rebrew-workflow for later
   reversing or recon on an already-onboarded target.
 license: MIT
@@ -30,7 +31,7 @@ functions, and scaffolds documentable unmatched functions. For existing
 projects, add a target with `rebrew cfg target add <name> --binary <path>`.
 Use `rebrew intake <path-to-binary> --target <name>` when the configured name
 differs from the binary stem. Existing config skips project scaffolding.
-On an existing project, `intake --dry-run` still requires the target to be configured first (it exits 2 otherwise) — add it with `cfg target add` before previewing.
+On an existing project, `intake --dry-run` still requires the target to be configured first (it exits 2 otherwise): add it with `cfg target add` before previewing.
 Prepare missing local toolchain images during the doctor step.
 
 ### Multi-target file layout

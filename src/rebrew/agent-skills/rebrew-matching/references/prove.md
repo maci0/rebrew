@@ -50,7 +50,7 @@ address through `--watch-va` or `prove_constraints.watched_vas`.
 If `rebrew prove` fails to import angr, the extra must be installed in the environment running
 Rebrew. Install it when dependency setup is authorized; otherwise report this
 requirement and continue work that does not need proving. Reinstall from the
-same source you installed Rebrew from — a bare `rebrew[prove]` resolves the
+same source you installed Rebrew from: a bare `rebrew[prove]` resolves the
 latest release, not your build:
 `uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'`
 (for a downloaded wheel, `rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl`).

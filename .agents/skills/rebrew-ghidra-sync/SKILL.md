@@ -8,7 +8,9 @@ description: >-
   bookmarks, and data-label pulls. Trigger: "sync with Ghidra", "push/pull
   to Ghidra", "import/export names to Ghidra", "rename in Ghidra",
   "BinSync", "ReVa", "what changed in Ghidra", "names only in Ghidra",
-  "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state".
+  "Ghidra prototypes", "BinSync watch loop", "set up BinSync git state",
+  "pull data labels from Ghidra", "create functions in Ghidra",
+  "Ghidra bookmarks".
   Use rebrew-workflow for local C edits.
 license: MIT
 ---
@@ -52,8 +54,13 @@ export and import. For shared Git repositories, branch setup, and user
 selection, see [state-repo.md](references/state-repo.md).
 
 BinSync field sync requires declib; without it, push, pull, summary and watch
-exit 2. Install with `uv tool install --reinstall 'rebrew[binsync]'`,
-or `uv sync --extra binsync` from a checkout. Structural operations do not require declib.
+exit 2. Reinstall from the same source you installed Rebrew from (a bare
+`rebrew[binsync]` resolves the latest release, not your build):
+`uv tool install --reinstall 'rebrew[binsync] @ git+https://github.com/maci0/rebrew.git'`
+(for a downloaded wheel, `rebrew[binsync] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl`),
+or `uv sync --extra binsync` from a checkout. Reinstall only when the user
+authorizes dependency changes; otherwise report the requirement. Structural
+operations do not require declib.
 
 ## 2. Sync Commands
 

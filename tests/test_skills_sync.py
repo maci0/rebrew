@@ -296,3 +296,45 @@ class TestSkillFacts:
         ):
             rendered = f"{weight:g}" if weight == int(weight) else str(weight)
             assert rendered in text, f"codegen-hints.md GA table lacks weight {rendered}"
+
+    def test_matching_lists_every_mutation_focus_algorithm_and_tier(self) -> None:
+        """``--help`` pins flag names, not accepted values.
+
+        ``validate_skill_commands.py`` proves the flags exist, but a renamed
+        ``--mutation-focus``, ``--algorithm``, or ``--tier`` value still
+        resolves as a flag and only fails at invocation. Pin the closed
+        sets the matching skill spells out, derived from the CLI Literal
+        annotations (``run`` takes ``auto``; ``batch`` does not).
+        """
+        import typing
+
+        from rebrew.matching import cli as matching_cli
+
+        text = (_SRC / "rebrew-matching/SKILL.md").read_text(encoding="utf-8")
+        text += (_SRC / "rebrew-matching/references/flag-sweep.md").read_text(encoding="utf-8")
+        for func_name, param in (
+            ("run", "mutation_focus"),
+            ("batch", "mutation_focus"),
+            ("batch", "algorithm"),
+            ("batch", "tier"),
+        ):
+            hint = typing.get_type_hints(getattr(matching_cli, func_name))[param]
+            args = typing.get_args(hint)
+            literal = args[0] if args and args[0] is not type(None) else args[1]
+            values = [v for v in typing.get_args(literal) if v is not None]
+            missing = [v for v in values if v not in text]
+            assert missing == [], f"{func_name} {param} values {missing} absent from matching skill"
+
+    def test_skills_carry_no_em_dash(self) -> None:
+        """Packaged skills carry no em dashes (CHANGELOG 2.17.1).
+
+        Prose dashes drifted back in three times before this pin; the
+        rendered copy under ``.agents/skills/`` is covered by the sync
+        test above.
+        """
+        dashed = {
+            rel: n
+            for rel, path in sorted(_files(_SRC).items())
+            if path.suffix == ".md" and (n := path.read_text(encoding="utf-8").count("\u2014"))
+        }
+        assert dashed == {}, f"{dashed} carry em dashes; reword with a colon, comma, or hyphen"

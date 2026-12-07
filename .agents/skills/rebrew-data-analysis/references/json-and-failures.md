@@ -91,6 +91,6 @@ writes them into canonical verification evidence. Incomplete reference bytes rem
 | `Could not find rebrew-project.toml in any parent of the current directory` / `Config not found: <path>` | Running outside a project | `cd` into the project (config discovery walks up to `rebrew-project.toml`) |
 | `target binary not found` / `could not be parsed (needed for data dispatch)` | Binary missing or unparseable | Fix `binary` under `[targets.<name>]` in `rebrew-project.toml`; only `data dispatch` hard-requires the binary (plain scans degrade gracefully) |
 | `already exists. Use --force to overwrite.` | `data header` clobber guard | Pass `--force`, or `--output` to a new path |
-| `No annotated BSS globals — nothing to verify` | No data row or `extern` with a `.bss` VA | Record the row, then re-run `data bss` |
+| `No annotated BSS globals - nothing to verify` | No data row or `extern` with a `.bss` VA | Record the row, then re-run `data bss` |
 | Gap size looks wrong | `size_hint` uses stored `size`, then a C type estimate (`int` = 4, `char` = 1), or four bytes if the type is absent | Check stored size and declared types on either side of the gap |
 | Small gaps not reported | The scan omits gaps below its 4-byte reporting threshold | Inspect smaller spans separately when needed; their omission does not establish alignment padding |

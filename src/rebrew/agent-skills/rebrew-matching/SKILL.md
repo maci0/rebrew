@@ -3,9 +3,10 @@ name: rebrew-matching
 description: >-
   Resolve stalled or near Rebrew byte matches (stuck, NEAR_MATCHING, make it
   EXACT) with structural diffs, compiler flag sweeps, GA, statement/qualifier
-  search, symbolic proving, and library flag overrides. Trigger: "stuck byte
-  match", "run GA / flag sweep", "function won't match", "prove this function",
-  "make this function EXACT". Use only after ordinary C edits stop improving
+  search, symbolic proving, library flag overrides, and objdiff export.
+  Trigger: "stuck byte match", "run GA / flag sweep", "function won't match",
+  "prove this function", "make this function EXACT", "objdiff",
+  "diagnose near/drift/gap". Use only after ordinary C edits stop improving
   a match; use rebrew-workflow for the initial edit/test loop and for routine
   byte-match work.
 license: MIT

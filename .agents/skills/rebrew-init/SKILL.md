@@ -2,10 +2,11 @@
 name: rebrew-init
 description: >-
   Set up a new Rebrew project with rebrew init (scaffold, first setup, new
-  project): choose target names and compiler profiles, and check scaffold
-  drift. Trigger: "scaffold a new project", "new rebrew project", "rebrew
-  init". Use rebrew-intake for one-shot binary onboarding and rebrew-workflow
-  for an existing target.
+  project): choose target names and compiler profiles, and check or refresh
+  scaffold drift. Trigger: "scaffold a new project", "new rebrew project",
+  "rebrew init", "rebrew init --check", "rebrew init --refresh-agents",
+  "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for
+  one-shot binary onboarding and rebrew-workflow for an existing target.
 license: MIT
 ---
 
@@ -22,6 +23,13 @@ Run from the project root:
 mkdir -p original && cp <path-to-binary> original/
 rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 ```
+
+Skip the copy when the binary already sits in `original/`. `init` defaults
+to `program.exe` under `--binary` and prompts under the wizard, so keep
+`--binary <filename>` and `--no-wizard` for a noninteractive run; without
+them the scaffold can name a missing binary or block on prompts. Prefer
+`rebrew intake` (rebrew-intake) when the binary is not yet placed: it
+copies it, discovers functions, and scaffolds in one step.
 
 - Use a bare binary stem for an explicit target (`server.dll` → `server`).
   The name becomes a path component, so omit path separators.

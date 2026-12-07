@@ -7,7 +7,8 @@ description: >-
   documents, and local recon. Trigger: "reverse this function", "decompile
   this function", "generate a skeleton", "rebrew skeleton", "rebrew test/diff/verify",
   "what next", "rebrew todo", "status accounting", "split or merge this file",
-  "rename this function", "round-trip splice".
+  "rename this function", "round-trip splice", "recover structs",
+  "rebrew types recover", "reorganize sources", "call graph".
   Use rebrew-matching for stalled byte matches, rebrew-data-analysis for globals,
   and rebrew-ghidra-sync for integration sync.
 license: MIT
