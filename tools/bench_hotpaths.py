@@ -487,7 +487,12 @@ def bench_parse_tree() -> dict[str, Any]:
 
 
 def bench_diff_structural() -> dict[str, Any]:
-    """diff_functions + structural_similarity over 200 realistic pairs."""
+    """diff_functions + structural_similarity over 200 realistic pairs.
+
+    Cold per sample (register-mask plan memo cleared before each sample):
+    a verify sweep meets each function body cold, so the timed samples
+    must pay the plan build every pass.
+    """
     from rebrew.matcher.scoring import diff_functions, structural_similarity
 
     target = _REAL_BODY * 4
@@ -506,7 +511,13 @@ def bench_diff_structural() -> dict[str, Any]:
             sink.append(diff_functions(target, c, None, as_dict=True))
             sink.append(structural_similarity(target, c))
 
-    row = measure(run, repeat=5)
+    # Cold per sample: the register-mask plan memoizes its detail-mode
+    # disassembly per code bytes, so warm repeats skip that build entirely
+    # (measured: ~0.18s cold vs ~0.07s warm for one pass) and a regression
+    # in the cold build passes unseen. The workload claims a cold sweep.
+    from rebrew.matcher.scoring import clear_register_mask_plans
+
+    row = measure(run, repeat=5, reset=clear_register_mask_plans)
     assert len(sink) == 2 * len(candidates) * 6
     assert all(s["summary"]["total"] > 0 for s in sink[::2])
     # Structural results must vary by candidate: a constant similarity
@@ -893,6 +904,45 @@ def main() -> int:
                 + ", ".join(sorted(dropped))
                 + " (a dropped or renamed scenario must not pass silently)"
             )
+        # Same machine/interpreter or no verdict: a baseline timed on
+        # another platform or interpreter differs in the harness itself,
+        # so its speedup reads the machine change as a code change.
+        # Baselines predating the labels are refused whole, as with
+        # build_mode above.
+        before_env = before.get("environment") or {}
+        for field, current in (
+            ("platform", platform.platform()),
+            ("python", sys.version),
+        ):
+            if before_env.get(field) != current:
+                parser.error(
+                    f"comparison baseline {field} differs "
+                    f"({before_env.get(field)!r} != {current!r}); "
+                    "re-measure the baseline on this machine and interpreter"
+                )
+        # The stored samples must recompute the stored median: the
+        # speedup divides by ``cpu_seconds`` alone, so a baseline whose
+        # samples disagree (hand-edited, truncated, or from a runner
+        # that dropped later samples) would verdict on a figure no
+        # sample supports. ``measure`` retains every sample; refuse a
+        # baseline that does not.
+        for name, old in saved.items():
+            median = old.get("cpu_seconds")
+            if not isinstance(median, int | float) or not math.isfinite(median) or median <= 0:
+                parser.error(f"{name}: baseline CPU median is not positive ({median!r})")
+            samples = old.get("cpu_samples")
+            if (
+                not isinstance(samples, list)
+                or not samples
+                or not all(
+                    isinstance(s, int | float) and math.isfinite(s) and s > 0 for s in samples
+                )
+                or median != statistics.median(samples)
+            ):
+                parser.error(
+                    f"{name}: baseline CPU samples do not recompute its median "
+                    f"({median!r}); refusing to compare against an unverifiable baseline"
+                )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()

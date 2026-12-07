@@ -29,7 +29,13 @@ class TestMeasurement:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         def workload() -> dict[str, Any]:
-            return {"ops": 10, "cpu_seconds": 2.0, "wall_seconds": 4.0}
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -51,7 +57,13 @@ class TestMeasurement:
         # an unknown-mode baseline and read a mode change as a speedup.
         # The shipped mode is ``standard``; unknown is not standard.
         def workload() -> dict[str, Any]:
-            return {"ops": 10, "cpu_seconds": 2.0, "wall_seconds": 4.0}
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -73,7 +85,13 @@ class TestMeasurement:
     ) -> None:
         # A zero baseline median divides to a silent inf speedup; refuse it.
         def workload() -> dict[str, Any]:
-            return {"ops": 10, "cpu_seconds": 2.0, "wall_seconds": 4.0}
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
 
         monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
         report = tmp_path / "before.json"
@@ -87,6 +105,60 @@ class TestMeasurement:
             bench.main()
         assert exc.value.code == 2
         assert "baseline CPU median is not positive" in capsys.readouterr().err
+
+    def test_compare_rejects_baseline_with_unrecomputable_median(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # The speedup divides by the stored median alone, so samples that
+        # disagree with it verdict on a figure no sample supports.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["benchmarks"]["unit"]["cpu_samples"] = [999.0]
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "do not recompute its median" in capsys.readouterr().err
+
+    def test_compare_rejects_baseline_from_other_platform(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        # A baseline timed on another platform/interpreter differs in the
+        # harness itself; its speedup reads the machine change as code.
+        def workload() -> dict[str, Any]:
+            return {
+                "ops": 10,
+                "cpu_seconds": 2.0,
+                "wall_seconds": 4.0,
+                "cpu_samples": [2.0],
+                "wall_samples": [4.0],
+            }
+
+        monkeypatch.setattr(bench, "_BENCHES", {"unit": workload})
+        report = tmp_path / "before.json"
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--output", str(report)])
+        assert bench.main() == 0
+        tampered = json.loads(report.read_text())
+        tampered["environment"]["platform"] = "OtherOS"
+        report.write_text(json.dumps(tampered))
+        monkeypatch.setattr(sys, "argv", ["bench", "--json", "--compare", str(report)])
+        with pytest.raises(SystemExit) as exc:
+            bench.main()
+        assert exc.value.code == 2
+        assert "baseline platform differs" in capsys.readouterr().err
 
     def test_refuses_optimized_mode(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
