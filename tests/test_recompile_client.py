@@ -1532,6 +1532,7 @@ class TestCallDeadline:
             CALL_REMAINING_ENV,
             call_deadline,
         )
+        from rebrew.errors import ConfigError
 
         saved = {name: os.environ.get(name) for name in (CALL_DEADLINE_ENV, CALL_REMAINING_ENV)}
         try:
@@ -1542,13 +1543,13 @@ class TestCallDeadline:
             deadline = call_deadline()
             assert deadline is not None and 269.0 < deadline - time.monotonic() <= 270.0
             os.environ[CALL_REMAINING_ENV] = "inf"
-            with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
+            with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
             os.environ[CALL_REMAINING_ENV] = "2_70"
-            with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
+            with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
             os.environ[CALL_REMAINING_ENV] = "-3600"
-            with pytest.raises(Exception, match="REBREW_CALL_REMAINING"):
+            with pytest.raises(ConfigError, match="REBREW_CALL_REMAINING"):
                 call_deadline()
         finally:
             for name, value in saved.items():

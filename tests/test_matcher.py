@@ -173,12 +173,20 @@ def test_parse_coff_obj_too_small(tmp_path: Path) -> None:
 
 
 def test_generate_flag_combinations_basic() -> None:
-    """Test flag combination generation returns non-empty list of strings."""
+    """Default sweep (targeted/msvc-6.0) is sorted, deduped, and exact.
+
+    A ``len >= 2`` check passes on two arbitrary strings; pinning the
+    count, order, empty baseline, and a known member catches a dropped
+    or duplicated axis the sibling quick-tier pin cannot see here.
+    """
     combos = generate_flag_combinations()
     assert isinstance(combos, list)
-    assert len(combos) >= 2
-    for c in combos:
-        assert isinstance(c, str)
+    assert all(isinstance(c, str) for c in combos)
+    assert len(combos) == 1152
+    assert len(set(combos)) == 1152
+    assert combos == sorted(combos)
+    assert combos[0] == ""
+    assert "/Ox /Gr" in combos
 
 
 def test_generate_flag_combinations_dedup() -> None:
@@ -188,21 +196,47 @@ def test_generate_flag_combinations_dedup() -> None:
 
 
 def test_generate_flag_combinations_max_limit() -> None:
-    """Test that quick tier produces a bounded number of combinations.
+    """Test that the default (targeted) tier stays bounded.
 
     The 2000 upper bound prevents combinatorial explosion from silently
     degrading GA sweep performance.
     """
-    combos = generate_flag_combinations()  # defaults to "quick"
-    assert len(combos) < 2000, f"Quick tier produced {len(combos)} combos (limit: 2000)"
+    combos = generate_flag_combinations()  # defaults to "targeted"
+    assert len(combos) < 2000, f"Default tier produced {len(combos)} combos (limit: 2000)"
 
 
 def test_generate_flag_combinations_full_axes() -> None:
-    """Generated combos must cover the main MSVC6 sweep axes, not just /O*."""
+    """Generated combos must cover the main MSVC6 sweep axes, not just /O*.
+
+    Token membership, not substring: ``"/O" in joined`` passes on
+    ``/Ox`` alone, and a glued ``/Gz/Oy`` token would satisfy both
+    needles while handing the compiler an unparseable flag.
+    """
     combos = generate_flag_combinations()
-    joined = "\n".join(combos)
-    for needle in ("/O", "/G3", "/Gd", "/Gr", "/Gz", "/Oy", "/Op"):
-        assert needle in joined, f"expected flag axis {needle!r} in generated combos"
+    tokens = {token for combo in combos for token in combo.split()}
+    for needle in ("/G3", "/Gd", "/Gr", "/Gz", "/Oy", "/Op"):
+        assert needle in tokens, f"expected flag axis {needle!r} in generated combos"
+    assert "/Ox" in tokens
+    assert tokens <= {
+        "/G3",
+        "/G4",
+        "/G5",
+        "/G6",
+        "/GB",
+        "/Gd",
+        "/Gr",
+        "/Gz",
+        "/O1",
+        "/O2",
+        "/Od",
+        "/Og",
+        "/Op",
+        "/Os",
+        "/Ot",
+        "/Ox",
+        "/Oy",
+        "/Oy-",
+    }
 
 
 # -------------------------

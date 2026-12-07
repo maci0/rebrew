@@ -165,8 +165,60 @@ class TestSourceCoordinates:
 class TestBenchmarkInputs:
     @pytest.mark.parametrize("case", CASES)
     def test_workload_runs_and_returns_results(self, case: str, tmp_path: Path) -> None:
+        # A bare ``assert result`` passes on zeroed/emptied workloads
+        # (``[0, 0]``, ``[{}]``), so a scan that stops finding anything
+        # still reads as a speedup. Pin each case's shape and first/last
+        # hit: the input sizes are fixed in bench_source_scans.workload.
         result = workload(case, tmp_path)()
-        assert result
+        if case == "parse_cache":
+            assert result == [501] * 200
+        elif case == "signature_walk":
+            assert len(result) == 5
+            assert len(result[0]) == 500
+            assert result[0]["f0"] == "int f0(int x)"
+            assert result[0]["f499"] == "int f499(int x)"
+        elif case == "mask_conventions":
+            assert len(result) == 20
+            # First ten variants carry ``__stdcall`` (masked away); the
+            # plain ten keep their signatures verbatim.
+            assert all("f0(int x)" in variant for variant in result)
+            assert all("__stdcall" not in variant for variant in result)
+            assert all("int f0(int x)" in variant for variant in result[10:])
+        elif case == "variable_text":
+            assert len(result) == 5
+            assert [v.name for v in result[0]] == [f"g{i}" for i in range(100)]
+        elif case == "anchor_comments":
+            assert len(result) == 5
+            assert len(result[0]) == 200
+            assert (result[0][0].name, result[0][0].va) == ("f0", 0x1000)
+        elif case == "data_bindings":
+            assert len(result) == 5
+            assert len(result[0]) == 1000
+            assert (result[0][0].name, result[0][-1].name) == ("g0", "g999")
+        elif case == "prototype_lines":
+            assert len(result) == 5
+            assert [b.name for b in result[0]] == [f"f{i}" for i in range(500)]
+        elif case == "variable_lines":
+            assert len(result) == 5
+            assert len(result[0]) == 3000
+            assert result[0][0].name == "g0"
+        elif case == "asm_tokens":
+            assert len(result) == 5
+            assert all("mov eax" not in variant for variant in result)
+            assert all("return 0" in variant for variant in result)
+        elif case == "pointer_names":
+            assert len(result) == 5
+            assert len(result[0]) == 300
+            assert result[0][0].name == "callback0"
+        elif case == "include_scan":
+            assert len(result) == 5
+            assert '#include "../local.h"' in result[0]
+        elif case == "struct_scan":
+            assert result == [["ITEM", "Item"]] * 5
+        elif case == "named_string_reuse":
+            assert sorted(result.inlined) == sorted(f"s_value_{i}" for i in range(30))
+        else:  # pragma: no cover - CASES and workload must stay in sync
+            pytest.fail(f"unhandled workload case {case!r}")
 
 
 class TestMetadataInventory:

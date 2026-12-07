@@ -3086,6 +3086,7 @@ class TestEnvKnobValidators:
 
         from rebrew.compiler.compile import current_remote_compiles
         from rebrew.config import env_knob_errors
+        from rebrew.errors import ConfigError
 
         good = json.dumps({"org": "o", "project": "p", "user": "u", "job": "j"})
         assert not env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": good})
@@ -3093,7 +3094,7 @@ class TestEnvKnobValidators:
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", good)
         assert current_remote_compiles() is not None
         monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", '{"org": "o"}')
-        with pytest.raises(Exception, match="REBREW_RECOMPILE_ATTRIBUTION"):
+        with pytest.raises(ConfigError, match="REBREW_RECOMPILE_ATTRIBUTION"):
             current_remote_compiles()
 
     def test_worker_address_comments_env_is_a_strict_bool(self, monkeypatch: Any) -> None:
@@ -3109,6 +3110,7 @@ class TestEnvKnobValidators:
             ConfigError,
             check_address_comment_pattern,
         )
+        from rebrew.errors import WorkerAddressCommentPatternError
 
         monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "maybe")
         with pytest.raises(ConfigError, match=WORKER_ADDRESS_COMMENTS_ENV):
@@ -3116,7 +3118,7 @@ class TestEnvKnobValidators:
         monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "0")
         check_address_comment_pattern("custom")
         monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "1")
-        with pytest.raises(Exception, match="must use the built-in pattern"):
+        with pytest.raises(WorkerAddressCommentPatternError, match="must use the built-in pattern"):
             check_address_comment_pattern("custom")
 
     def test_go_jobs_knobs_are_reported(self, tmp_path: Path) -> None:
