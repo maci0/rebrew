@@ -2674,6 +2674,37 @@ class TestEnvKnobValidators:
         with pytest.raises(ConfigError, match="absolute path"):
             check_env_wineprefix("relative/prefix")
 
+    def test_traceparent_and_ssl_and_xvfb_auth_knobs_are_reported(self, tmp_path: Path) -> None:
+        """Knobs read outside ``load_config`` still reach ``cfg effective``.
+
+        ``TRACEPARENT`` continues an ops trace and ``SSL_CERT_FILE`` /
+        ``SSL_CERT_DIR`` pin the CA store for the worker's presigned
+        download; ``telemetry.span`` discards a malformed traceparent and
+        ``ssl.create_default_context`` fails the first download, so all
+        three were invisible until the consumer failed.  ``REBREW_XVFB_AUTH``
+        joins them: a relative value can never name the spawned server's
+        ``-auth`` file.
+        """
+        from rebrew.config import env_knob_errors
+
+        valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+        assert env_knob_errors({"TRACEPARENT": valid}) == {}
+        assert env_knob_errors({"TRACEPARENT": ""}) == {}
+        assert "TRACEPARENT" in env_knob_errors({"TRACEPARENT": "garbage"})
+        assert "TRACEPARENT" in env_knob_errors(
+            {"TRACEPARENT": "00-" + "0" * 32 + "-" + "1" * 16 + "-01"}
+        )
+        bundle = tmp_path / "bundle.bin"
+        bundle.write_bytes(b"")
+        assert env_knob_errors({"SSL_CERT_FILE": str(bundle)}) == {}
+        assert env_knob_errors({"SSL_CERT_FILE": " "}) == {}
+        assert "SSL_CERT_FILE" in env_knob_errors({"SSL_CERT_FILE": str(tmp_path / "absent")})
+        assert "SSL_CERT_FILE" in env_knob_errors({"SSL_CERT_FILE": "relative/bundle.bin"})
+        assert env_knob_errors({"SSL_CERT_DIR": str(tmp_path)}) == {}
+        assert "SSL_CERT_DIR" in env_knob_errors({"SSL_CERT_DIR": str(bundle)})
+        assert env_knob_errors({"REBREW_XVFB_AUTH": str(tmp_path / "auth")}) == {}
+        assert "REBREW_XVFB_AUTH" in env_knob_errors({"REBREW_XVFB_AUTH": "relative/auth"})
+
     def test_wineprefix_unset_or_absolute_passes(self, tmp_path: Path) -> None:
         from rebrew.config import check_env_wineprefix
 

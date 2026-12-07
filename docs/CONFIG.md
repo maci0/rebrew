@@ -557,6 +557,14 @@ by the CLI layer and win for that invocation.
   and the precedence table above.
 - `REBREW_RECOMPILE_API_KEY`: bearer key for an authenticated recompile
   service; optional, HTTPS-only, set it in the environment and never commit it.
+- `REBREW_RECOMPILE_ALLOW_PROJECT_ENDPOINT`: set to `1` to let
+  `REBREW_RECOMPILE_API_KEY` be sent to a non-loopback `[compiler]
+  recompile_url` that came from the project TOML. Unset or `0` keeps the
+  refusal (a checked-out tree naming a host must not harvest the operator
+  key). Loopback and the `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST` host need
+  no opt-in, and job-socket compiles never forward the key. Accepted
+  booleans are `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`; other
+  values raise `ConfigError`.
 - `REBREW_RECOMPILE_INSECURE_CLUSTER_HOST`: the one in-cluster service host (ending in `.svc` or
   `.svc.cluster.local`) that may receive `REBREW_RECOMPILE_API_KEY` over plain HTTP; empty or unset
   keeps the key HTTPS-only. See [TOOLCHAIN.md](TOOLCHAIN.md) for the NetworkPolicy it relies on.
@@ -692,6 +700,17 @@ rebrew receives.
   `POST /<op>`, continuing the caller's `traceparent`, plus a client span
   `recompile.compile` whose `traceparent` the recompile request carries. Unset
   exports nothing; an invalid value stops `serve` at start.
+- `TRACEPARENT`: W3C trace-context header (`00-<32 hex>-<16 hex>-<2 hex>`,
+  non-zero ids) a caller sets so `rebrew ops serve` continues its trace.
+  `rebrew cfg effective` reports a malformed value the runtime would
+  otherwise silently discard and replace with a fresh trace. Blank is
+  valid (no parent).
+- `SSL_CERT_FILE` / `SSL_CERT_DIR`: operator-pinned CA bundle file / hashed
+  directory the ops worker's presigned-`url` download passes to
+  `ssl.create_default_context` (the `trust_env=False` HTTP client would
+  otherwise ignore them and fall back to certifi). Each must be an absolute
+  path to an existing file / directory; `rebrew cfg effective` reports a
+  mistyped one before the first download fails inside `ssl`.
 - `REBREW_CONTAINER_RUNTIME` selects the container CLI (`docker` by default,
   `podman`, or `nerdctl`). Set it to `edera` or `sbx` to use the
   corresponding containerd shim through nerdctl. An executable path selects a
@@ -726,6 +745,8 @@ rebrew receives.
   `/proc/<pid>/environ` to find the same file for an orphaned server instead
   of trusting any Xvfb it finds on that display.  An unreadable or missing
   value is ignored (the server is not reused); do not set it yourself.
+  `rebrew cfg effective` additionally reports a relative value, which can
+  never name that file.
 - `REBREW_WINEPREFIX`: Wine prefix for cmake toolchain bridge scripts.
   Must be an absolute path (`~` expands); a relative value is an error.
   Default: `rebrew-<toolchain>-wineprefix` under the user cache directory

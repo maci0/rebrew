@@ -668,6 +668,71 @@ def check_env_ops_existing_dir(raw: str, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be an absolute path to an existing directory")
 
 
+_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
+
+
+def check_env_traceparent(raw: str) -> None:
+    """Raise when ``TRACEPARENT`` is present but not a valid version-00 header.
+
+    ``telemetry.span`` silently discards a malformed inbound traceparent
+    and starts a fresh trace, so a truncated or non-hex value loses the
+    caller's trace context with no signal.  Blank stays valid: it is the
+    documented "no parent" spelling the ops tests use.  Mirrors
+    ``telemetry.valid_traceparent`` (non-zero trace and span ids).
+    """
+    value = raw.strip()
+    if not value:
+        return
+    match = _TRACEPARENT_RE.fullmatch(value)
+    if match is None or match[1] == "0" * 32 or match[2] == "0" * 16:
+        raise ConfigError("TRACEPARENT is not a valid version-00 traceparent header")
+
+
+def check_env_ssl_cert_file(raw: str) -> None:
+    """Raise when ``SSL_CERT_FILE`` is present but not an existing file.
+
+    ``ops.staging.download_file`` hands this to
+    ``ssl.create_default_context(cafile=...)`` only when the ops worker
+    runs; a mistyped path otherwise fails the first presigned download
+    with an ``ssl.SSLError`` naming neither knob.  Blank is valid:
+    ``create_default_context`` then uses the system store.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    path = Path(value).expanduser()
+    if not path.is_absolute() or not path.is_file():
+        raise ConfigError(f"SSL_CERT_FILE={value!r} must be an absolute path to an existing file")
+
+
+def check_env_ssl_cert_dir(raw: str) -> None:
+    """Raise when ``SSL_CERT_DIR`` is present but not an existing directory.
+
+    Sibling of :func:`check_env_ssl_cert_file` for the ``capath=`` half of
+    ``ops.staging.download_file``.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    path = Path(value).expanduser()
+    if not path.is_absolute() or not path.is_dir():
+        raise ConfigError(
+            f"SSL_CERT_DIR={value!r} must be an absolute path to an existing directory"
+        )
+
+
+def check_env_xvfb_auth(raw: str) -> None:
+    """Raise when ``REBREW_XVFB_AUTH`` is present but not an absolute path.
+
+    The headless resolver reads this from a spawned Xvfb's ``/proc``
+    environment to find its ``-auth`` file; an operator-exported relative
+    value can never name that file, so it is reported here rather than
+    silently orphaning the server it was meant to identify.  Blank is
+    valid: no auth file is recorded.
+    """
+    _check_env_absolute_path(raw, name="REBREW_XVFB_AUTH")
+
+
 def check_env_wineprefix(raw: str) -> None:
     """Raise when ``REBREW_WINEPREFIX`` is set to a relative path.
 
@@ -892,6 +957,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_EXECUTABLE", check_env_rebrew_executable),
         ("GH_TOKEN", partial(check_env_github_token, name="GH_TOKEN")),
         ("GITHUB_TOKEN", partial(check_env_github_token, name="GITHUB_TOKEN")),
+        ("TRACEPARENT", check_env_traceparent),
+        ("SSL_CERT_FILE", check_env_ssl_cert_file),
+        ("SSL_CERT_DIR", check_env_ssl_cert_dir),
+        ("REBREW_XVFB_AUTH", check_env_xvfb_auth),
     )
 
 

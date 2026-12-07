@@ -344,7 +344,16 @@ from rebrew.config.env import (
     check_env_source_date_epoch as check_env_source_date_epoch,
 )
 from rebrew.config.env import (
+    check_env_ssl_cert_dir as check_env_ssl_cert_dir,
+)
+from rebrew.config.env import (
+    check_env_ssl_cert_file as check_env_ssl_cert_file,
+)
+from rebrew.config.env import (
     check_env_toolchain_pin as check_env_toolchain_pin,
+)
+from rebrew.config.env import (
+    check_env_traceparent as check_env_traceparent,
 )
 from rebrew.config.env import (
     check_env_unix_socket_path as check_env_unix_socket_path,
@@ -354,6 +363,9 @@ from rebrew.config.env import (
 )
 from rebrew.config.env import (
     check_env_wineprefix as check_env_wineprefix,
+)
+from rebrew.config.env import (
+    check_env_xvfb_auth as check_env_xvfb_auth,
 )
 from rebrew.config.env import (
     env_dir_path as env_dir_path,
@@ -627,10 +639,14 @@ __all__ = [
     "check_env_recompile_attribution",
     "check_env_remote_compiles_ledger",
     "check_env_source_date_epoch",
+    "check_env_ssl_cert_dir",
+    "check_env_ssl_cert_file",
     "check_env_toolchain_pin",
+    "check_env_traceparent",
     "check_env_unix_socket_path",
     "check_env_unix_time",
     "check_env_wineprefix",
+    "check_env_xvfb_auth",
     "check_project_address_comment_patterns",
     "check_project_document",
     "compiler_dir",
