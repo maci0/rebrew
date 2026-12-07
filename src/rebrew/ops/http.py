@@ -40,7 +40,6 @@ from rebrew.ops.core import (
     PROGRESS_MEDIA_TYPE,
     PROGRESS_VAR,
     REPLY_HEADERS_VAR,
-    REQUEST_IDS,
     SOCKET_TIMEOUT_SECONDS,
     TIMEOUT_HEADER,
     UNAUTHORIZED,
@@ -52,6 +51,7 @@ from rebrew.ops.core import (
     error_body,
     escape_log_text,
     logger,
+    next_request_id,
     ops_binding,
     progress_frame,
     request_id,
@@ -246,7 +246,7 @@ class OpsServer(ThreadingHTTPServer):
 
     def _refuse_connection(self, request: Any, client_address: Any, active: int) -> None:
         """Answer one over-cap connection without creating a handler thread."""
-        request_id = f"r{next(REQUEST_IDS)}"
+        request_id = next_request_id()
         detail = (
             f"too many connections in flight ({active} of {self._max_connections}); retry shortly"
         )
@@ -470,7 +470,7 @@ class OpsHandler(BaseHTTPRequestHandler):
     @override
     def handle_one_request(self) -> None:  # (http.server API)
         self._request_started = time.perf_counter()
-        self.request_id = f"r{next(REQUEST_IDS)}"
+        self.request_id = next_request_id()
         self.path = ""
         stamp_request(self.request_id)
         super().handle_one_request()

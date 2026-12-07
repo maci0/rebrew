@@ -6795,6 +6795,22 @@ class TestHttpTransport:
         assert request_id is not None and request_id.startswith("r")
 
 
+def test_ops_request_ids_are_unique_across_threads() -> None:
+    """Concurrent handler threads never share a correlation id.
+
+    ``itertools.count.next`` is a read-modify-write: minting bare in two
+    handler threads can read the same value twice (the dashboard locks its
+    own mint for the same reason).  Drive the public mint concurrently.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from rebrew.ops import next_request_id
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        minted = list(pool.map(lambda _: next_request_id(), range(400)))
+    assert len(set(minted)) == len(minted)
+
+
 def test_dispatch_5xx_is_logged_and_4xx_is_not(caplog: Any) -> None:
     cfg = WorkerConfig()
     with caplog.at_level(logging.ERROR, logger="rebrew.ops"):

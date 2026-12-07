@@ -31,6 +31,7 @@ lazy from rebrew.metadata.storage import (
     project_metadata_stores,
     toml_fragment_paths,
 )
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text
 lazy from rebrew.workspace import read_config
 
 #: The backends whose metadata is a closed set of files in the project tree.
@@ -352,14 +353,16 @@ def carry_metadata(capture: Path, target: Path, into: Path) -> None:
         raise MetadataSetError(f"carried metadata holds no {_REGISTRY}")
     config = tomlkit.parse((target / "rebrew-project.toml").read_text(encoding="utf-8"))
     config.pop("metadata", None)
-    (into / "rebrew-project.toml").write_text(tomlkit.dumps(config), encoding="utf-8")
+    atomic_write_text(
+        into / "rebrew-project.toml", tomlkit.dumps(config), encoding="utf-8"
+    )
     written = []
     for relative, text in documents.items():
         destination = into / relative
         if not destination.resolve().is_relative_to(into.resolve()):
             raise MetadataSetError(f"{relative} leaves the carried project")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(text)
+        atomic_write_bytes(destination, text)
         written.append(destination)
     if backend == "sqlite":
         cfg = load_config(into)

@@ -59,6 +59,7 @@ lazy from rebrew.c_syntax.struct_recover import (
     type_width,
 )
 lazy from rebrew.utils import (
+    atomic_write_text,
     join_source_lines,  # noqa: F401
     parse_c_integer_literal,  # noqa: F401
     parse_int_literal,
@@ -852,7 +853,9 @@ def main(
         console.print("[dim]no known struct matched this function's pointer accesses[/dim]")
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(code if code.endswith("\n") else code + "\n", encoding="utf-8")
+        atomic_write_text(
+            output, code if code.endswith("\n") else code + "\n", encoding="utf-8"
+        )
         console.print(f"  wrote {output}")
     else:
         print(code)

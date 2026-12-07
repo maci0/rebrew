@@ -82,7 +82,7 @@ from rebrew.ops.staging import (
     target_options,
 )
 lazy from rebrew.formats.binary_loader import load_binary
-lazy from rebrew.utils import sha256_file, split_source_lines
+lazy from rebrew.utils import atomic_write_text, sha256_file, split_source_lines
 
 
 def _flag(enabled: bool, option: str) -> list[str]:
@@ -361,7 +361,7 @@ def _run_candidate(
     from rebrew.c_syntax.parser import find_c_function_definitions
     from rebrew.utils import portable_path_parts
 
-    if len(req.candidate.encode()) > CANDIDATE_MAX_BYTES:
+    if len(req.candidate.encode("utf-8", errors="surrogateescape")) > CANDIDATE_MAX_BYTES:
         raise invalid_request(f"the candidate is over {CANDIDATE_MAX_BYTES} bytes")
     definitions = find_c_function_definitions(req.candidate)
     if len(definitions) != 1:
@@ -422,10 +422,12 @@ def _run_candidate(
         if apply and not module:
             raise invalid_request("the function has no address anchor in the retained source")
         candidate = _candidate_with_anchor(req.candidate, module, req.va)
+        # Atomic: the digest check below must never read a half-written
+        # candidate, and a crash must not leave a truncated snippet source.
         # Candidate may carry surrogateescape code points from a legacy
         # retained source (cp1252 byte -> U+DCE9); strict UTF-8 raised on
         # write and lost the byte. Encode raw so bytes round-trip.
-        source.write_bytes(candidate.encode("utf-8", errors="surrogateescape"))
+        atomic_write_text(source, candidate, encoding="utf-8", errors="surrogateescape")
         rewritten = apply_project_cflags(root, req.rebrew_target, req.project_cflags)
         cfg = project_config(root, req.rebrew_target)
         confined_snapshot_config(cfg, root)
@@ -459,7 +461,7 @@ def _run_candidate(
             outcome_exit=True,
         )
         if sha256_file(destination) != req.sha256 or (
-            not apply and source.read_bytes() != candidate.encode("utf-8")
+            not apply and source.read_bytes() != candidate.encode("utf-8", errors="surrogateescape")
         ):
             raise invalid_request("snapshot candidate or binary changed during verification")
         if (
@@ -483,7 +485,7 @@ def _run_candidate(
 
         result["source"] = req.source
         result["compile_inputs"] = _compile_inputs(
-            root, source, candidate.encode("utf-8"), result.get("compile")
+            root, source, candidate.encode("utf-8", errors="surrogateescape"), result.get("compile")
         )
         result["verdict_valid"] = comparison_verdict_valid(result, req.source, req.va, req.size)
         if applying is not None:

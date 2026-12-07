@@ -35,7 +35,7 @@ from rebrew.ops.requests import (
 lazy from rebrew import telemetry
 lazy from rebrew.cli import console, error_exit
 lazy from rebrew.metadata.bindings import DATA_KINDS
-lazy from rebrew.utils import sha256_file
+lazy from rebrew.utils import atomic_write_text, sha256_file
 
 
 def ops_binding(name: str, default: Any) -> Any:
@@ -58,6 +58,21 @@ _PACKAGE_LOGGER_NAME = __name__.partition(".")[0]
 #: request carry it, so an operator holding a refusal can pivot to the log
 #: lines that explain it.
 REQUEST_IDS = itertools.count(1)
+#: Guards minting from :data:`REQUEST_IDS`.  ``itertools.count.next`` is a
+#: read-modify-write, not an atomic increment (the dashboard mints under a
+#: lock for the same reason): without it two handler
+#: threads an attacker can drive in parallel can read the same value and
+#: stamp two requests with one correlation id, so the log lines a refusal
+#: pivots through point at the wrong request.
+REQUEST_IDS_LOCK = threading.Lock()
+
+
+def next_request_id() -> str:
+    """The next correlation id, unique across handler threads."""
+    with REQUEST_IDS_LOCK:
+        return f"r{next(REQUEST_IDS)}"
+
+
 #: The request in flight on this thread, for the logger records a library
 #: warning raises inside the request path (see ``rebrew.coverage.dashboard._stamp_request``).
 REQUEST_LOCAL = threading.local()
@@ -636,7 +651,10 @@ def apply_project_cflags(root: Path, target_name: str, flags: str) -> tuple[int,
     override = (targets.get(target_name) or {}).get("compiler") if targets is not None else None
     if override is not None and "cflags" in override:
         override["cflags"] = text
-    path.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    # Atomic: a crash (or a reader on a handler thread) mid-write must never
+    # see a truncated project file — the read-modify-write pairs with the
+    # snapshot's file lock in the caller, the replace itself is crash-safe.
+    atomic_write_text(path, tomlkit.dumps(doc), encoding="utf-8")
     return path.stat().st_size, sha256_file(path)
 
 
