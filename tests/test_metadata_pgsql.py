@@ -256,6 +256,77 @@ class TestPgsqlConfig:
             # NOT VALID checks: the convalidated-filtered query returns none.
             store._present_uncached(_Connection(pk_rows=["project", "path"], check_rows=[]))  # type: ignore[arg-type]
 
+    def test_upgrade_schema_replaces_v4_path_check(self) -> None:
+        # A table carrying the v4 canonical-key CHECK (no trailing-segment
+        # tests) is rejected by ``_present`` and upgraded in place: the old
+        # constraint is dropped and the strengthened one added ``NOT VALID``
+        # under the same name, then validated — so no ``_v4``/``_v5`` pair
+        # competes, and a violating row makes validation fail and rolls the
+        # swap back.  The fake records the DDL; no server here.
+        from rebrew.metadata import pgsql
+
+        v4_checks = [
+            "CHECK ((revision > 0))",
+            "CHECK ((schema_version = 1))",
+            f"CHECK ({pgsql._V4_PATH_CHECK})",
+        ]
+
+        class _Cursor:
+            def __init__(self, rows: Any) -> None:
+                self._rows = rows
+
+            def fetchall(self) -> Any:
+                return self._rows
+
+        seen: list[str] = []
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append(sql)
+                if "pg_constraint" in sql:
+                    return _Cursor([(defn,) for defn in v4_checks])
+                return _Cursor([])
+
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
+        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
+        drop = [sql for sql in seen if "DROP CONSTRAINT" in sql]
+        add = [sql for sql in seen if "ADD CONSTRAINT" in sql]
+        assert len(drop) == 1 and pgsql._PATH_CHECK_NAME in drop[0]
+        assert len(add) == 1 and "NOT VALID" in add[0] and pgsql._PATH_CHECK in add[0]
+        assert any("VALIDATE CONSTRAINT" in sql for sql in seen)
+
+    def test_upgrade_schema_keeps_current_path_check(self) -> None:
+        # A table already carrying the current CHECK needs no swap: only
+        # validation runs (no-op), so a re-run of the upgrade is a no-op.
+        from rebrew.metadata import pgsql
+
+        current_checks = [
+            "CHECK ((revision > 0))",
+            "CHECK ((schema_version = 1))",
+            f"CHECK ({pgsql._PATH_CHECK})",
+        ]
+
+        class _Cursor:
+            def __init__(self, rows: Any) -> None:
+                self._rows = rows
+
+            def fetchall(self) -> Any:
+                return self._rows
+
+        seen: list[str] = []
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append(sql)
+                if "pg_constraint" in sql:
+                    return _Cursor([(defn,) for defn in current_checks])
+                return _Cursor([])
+
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
+        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
+        assert not [sql for sql in seen if "DROP CONSTRAINT" in sql or "ADD CONSTRAINT" in sql]
+        assert any("VALIDATE CONSTRAINT" in sql for sql in seen)
+
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
         # ``documents`` must push the parent filter into SQL (PK prefix
         # project=) instead of fetching every project row; the fake

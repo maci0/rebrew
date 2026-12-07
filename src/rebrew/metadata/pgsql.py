@@ -23,14 +23,18 @@ _CONNECTIONS = threading.local()
 _TABLE = "public.rebrew_metadata_documents"
 #: Canonical-key CHECK on ``path``: the writer emits
 #: ``Path.relative_to(root).as_posix()`` (nonempty, relative, no empty/``.``/
-#: ``..`` segment); mirror the SQLite v4 CHECK and the isolated-database
+#: ``..`` segment); mirror the SQLite CHECK and the isolated-database
 #: reader so a hand-inserted key cannot surface through ``documents()``.
-_PATH_CHECK = (
+#: ``_V4_PATH_CHECK`` is the previous form; the trailing-segment tests
+#: (``substr(path, -2)``/``(-3)``) close the ``a/.``/``a/..`` hole the
+#: ``%/``-anchored conjuncts missed.
+_V4_PATH_CHECK = (
     "path <> '' AND path NOT LIKE '/%' AND path NOT LIKE '%/' "
     "AND position('//' IN path) = 0 AND path NOT LIKE '%/./%' "
     "AND path NOT LIKE '%/../%' AND path <> '.' AND path <> '..' "
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
+_PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -3) <> '/..'"
 _DDL = f"""CREATE TABLE IF NOT EXISTS {_TABLE} (
     project TEXT NOT NULL,
     path TEXT NOT NULL CHECK ({_PATH_CHECK}),
@@ -217,8 +221,9 @@ class PgsqlStore:
             "CHECK ((schema_version = 1))",
             # The canonical-key CHECK ``_DDL`` creates; PostgreSQL prints it
             # verbatim (no simplification of the conjuncts), so an exact
-            # match is the drift test.  A table predating it is rejected
-            # here and rebuilt by the transaction's migration below.
+            # match is the drift test.  A table predating it (or carrying
+            # the v4 form) is rejected here and rebuilt by the
+            # transaction's migration below.
             _PATH_CHECK_DEF,
         ]
         if sorted(str(defn) for (defn,) in check_defs) != sorted(expected_checks):
@@ -237,8 +242,12 @@ class PgsqlStore:
         validated: validation scans existing rows and fails if any violates
         it, which raises and rolls the whole transaction back, leaving the
         table untouched (reject, never drop rows).  A table already carrying
-        the CHECK keeps it (validation is a no-op then); the index creation
-        is idempotent either way.
+        the v4 CHECK has it replaced under the same name in the same
+        transaction (drop, add ``NOT VALID``, validate), so no
+        ``_v4``/``_v5`` pair competes and a violating row rolls the swap
+        back; a table already carrying the current CHECK keeps it
+        (validation is a no-op then).  The index creation is idempotent
+        either way.
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
         present_checks = {
@@ -251,6 +260,8 @@ class PgsqlStore:
         }
         try:
             if _PATH_CHECK_DEF not in present_checks:
+                if f"CHECK ({_V4_PATH_CHECK})" in present_checks:
+                    connection.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT {_PATH_CHECK_NAME}")
                 connection.execute(
                     f"ALTER TABLE {_TABLE} ADD CONSTRAINT {_PATH_CHECK_NAME} "
                     f"CHECK ({_PATH_CHECK}) NOT VALID"
@@ -387,10 +398,11 @@ class PgsqlStore:
                 try:
                     present = self._present(connection)
                 except MetadataStorageError:
-                    # A table predating the canonical-key CHECK (or the
-                    # prefix index): upgrade in place under the same
-                    # advisory lock that serializes first-use DDL, then
-                    # re-validate — any other drift still raises.
+                    # A table predating the canonical-key CHECK, carrying
+                    # its v4 form, or missing the prefix index: upgrade
+                    # in place under the same advisory lock that
+                    # serializes first-use DDL, then re-validate — any
+                    # other drift still raises.
                     self._upgrade_schema(connection)
                     present = self._present(connection)
                 if not present:

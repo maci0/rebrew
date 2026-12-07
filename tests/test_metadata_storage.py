@@ -211,10 +211,10 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            # The v2 upgrade chains through v3 to the current v4 DDL, which
-            # only stores ``user_version`` and the table DDL — the path tail
-            # indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+            # The v2 upgrade chains through v3 to the current (v5) DDL,
+            # which only stores ``user_version`` and the table DDL — the
+            # path tail indexes are present either way.
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -256,12 +256,12 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
-        # A v3 database already holding a row the v4 CHECK forbids must fail
-        # closed: the rebuild's copy INSERT violates the CHECK, the
-        # transaction rolls back, and the v3 rows survive untouched.
+        # A v3 database already holding a row the current CHECK forbids
+        # must fail closed: the rebuild's copy INSERT violates the CHECK,
+        # the transaction rolls back, and the v3 rows survive untouched.
         from rebrew.metadata.sqlite import _V3_DDL
 
         path = tmp_path / DATABASE_FILENAME
@@ -285,6 +285,66 @@ class TestBackendContract:
             ).fetchall()
             assert kept == sorted(rows)
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+
+    def test_v4_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V4_DDL, _is_upgradable_v4
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 4")
+            connection.execute(_V4_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v4(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+
+    def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
+        self, tmp_path: Path
+    ) -> None:
+        # ``src/.`` passes the v4 CHECK (its conjuncts anchor on ``%/``) yet
+        # ``documents()`` rejects that segment: the v5 rebuild's copy INSERT
+        # violates the strengthened CHECK, the transaction rolls back, and
+        # the v4 rows survive untouched.
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V4_DDL
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/.", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 4")
+            connection.execute(_V4_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        with pytest.raises(MetadataStorageError):
+            store.read("test")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
 
     def test_path_tail_lengths_cover_every_managed_name(self) -> None:
         from rebrew.metadata.files import METADATA_FILENAMES
@@ -383,6 +443,28 @@ class TestBackendContract:
         with sqlite3.connect(path) as connection, pytest.raises(sqlite3.IntegrityError):
             connection.execute(
                 "INSERT INTO metadata_documents(path, revision, content) VALUES ('', 1, 'x')"
+            )
+
+    @pytest.mark.parametrize("key", ["src/.", "src/..", "src/a/.", "src/a/.."])
+    def test_trailing_dot_segment_key_is_rejected(self, tmp_path: Path, key: str) -> None:
+        # ``a/.``/``a/..`` slipped the v4 CHECK (conjuncts anchored on
+        # ``%/``) yet ``documents()`` rejects those segments, so one
+        # hand-inserted row poisoned its parent listing.  The v5 CHECK
+        # refuses them at insert time; canonical keys still land.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection, pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, 'x')",
+                (key,),
+            )
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, 'x')",
+                ("src/ok.toml",),
             )
 
     def test_documents_match_the_directory_exactly(self, tmp_path: Path) -> None:
