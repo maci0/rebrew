@@ -34,7 +34,20 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
-import atheris  # type: ignore[import-untyped]
+try:
+    import atheris  # type: ignore[import-untyped]
+except ImportError:  # Hypothesis twin import in a fuzz-less env (bare pytest)
+
+    class _MissingAtheris:
+        @staticmethod
+        def Setup(*_args: object) -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+        @staticmethod
+        def Fuzz() -> None:
+            raise ImportError("atheris is required to fuzz; install --group fuzz")
+
+    atheris = _MissingAtheris()
 from bin_util import make_pe
 from test_pe_symbols import (
     _DIR_DELAY_IMPORT,
