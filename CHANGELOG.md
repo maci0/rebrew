@@ -6,6 +6,8 @@
   under a GCC profile. Its refusal cases needed the `msvc-6.0` toolchain
   image, which CI runners do not build, so the test job failed with
   "docker image rebrew/msvc:6.0-win32 not built" (run 47753778610).
+- `make lint` passes again: the bare-root help check in `rebrew.app.main`
+  parenthesizes its `and` inside `or` (RUF021). Behavior is unchanged.
 
 ## [6.116.0] - 2026-12-07
 

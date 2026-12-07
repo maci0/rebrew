@@ -64,7 +64,7 @@ class _RootGroup(VersionedGroup):
     @override
     def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
         if not ctx.resilient_parsing:
-            if not args or _root_command_index(args) is None and _only_root_options(args):
+            if not args or (_root_command_index(args) is None and _only_root_options(args)):
                 # Bare root (``rebrew`` or only global options) shows help on
                 # stdout, exit 0, in every format: help is not a command
                 # result, so ``-o json`` alone must not turn it into a
