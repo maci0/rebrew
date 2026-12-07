@@ -72,7 +72,7 @@ from rebrew.cli import (
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.archives import stock_lib_cache as stock_lib_cache
 lazy from rebrew.formats.archives import stock_lib_valid as stock_lib_valid
-lazy from rebrew.formats.binary_loader import extract_raw_bytes
+lazy from rebrew.formats.binary_loader import decode_binary_name, extract_raw_bytes
 lazy from rebrew.formats.coff import load_coff
 lazy from rebrew.library.gen_flirt_pat import parse_archive, parse_coff_aliases, parse_coff_obj
 lazy from rebrew.utils import (
@@ -327,7 +327,7 @@ def resolve_native_callees(
                         va + offset + 4 + int.from_bytes(reference, "little", signed=True) - addend
                     ) & 0xFFFFFFFF
                     name = reloc.symbol.name if reloc.symbol is not None else ""
-                    callee = name.decode(errors="replace") if isinstance(name, bytes) else name
+                    callee = decode_binary_name(name)
                     call: dict[str, Any] = {
                         "offset": offset,
                         "symbol": callee,

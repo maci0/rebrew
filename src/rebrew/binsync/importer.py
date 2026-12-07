@@ -1656,11 +1656,15 @@ def _top_level_names(node: Any, raw: bytes) -> set[str]:
     names: set[str] = set()
     tag = spec.child_by_field_name("name") if spec is not None else None
     if tag is not None:
-        names.add(raw[tag.start_byte : tag.end_byte].decode("ascii"))
+        names.add(raw[tag.start_byte : tag.end_byte].decode("utf-8", errors="surrogateescape"))
     if node.type == "type_definition":
         for declarator in node.children_by_field_name("declarator"):
             if declarator.type == "type_identifier":
-                names.add(raw[declarator.start_byte : declarator.end_byte].decode("ascii"))
+                names.add(
+                    raw[declarator.start_byte : declarator.end_byte].decode(
+                        "utf-8", errors="surrogateescape"
+                    )
+                )
     return names
 
 

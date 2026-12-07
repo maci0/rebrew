@@ -4,6 +4,7 @@ import re
 lazy from collections.abc import Iterator
 lazy from pathlib import Path
 
+from rebrew.formats.binary_loader import decode_binary_name
 from rebrew.utils import fold_ident
 
 _LONG_NAME_END = re.compile(b"\0|/\n")
@@ -56,7 +57,7 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
         member_data = data[pos : pos + size]
         pos += size
 
-        raw_name = name_field.decode("ascii", errors="replace")
+        raw_name = decode_binary_name(name_field)
         if raw_name == "//":
             long_names = member_data
             continue
@@ -74,7 +75,7 @@ def parse_archive_bytes(data: bytes, lib_path: str) -> Iterator[tuple[str, bytes
             ending = _LONG_NAME_END.search(long_names, offset)
             if ending is None or ending.start() == offset:
                 raise ValueError(f"{lib_path}: invalid long name at offset {offset}")
-            name = long_names[offset : ending.start()].decode("ascii", errors="replace")
+            name = decode_binary_name(long_names[offset : ending.start()])
 
         yield name, member_data
 

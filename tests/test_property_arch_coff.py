@@ -16,6 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rebrew.formats.archives import parse_archive, stock_lib_valid
+from rebrew.formats.binary_loader import decode_binary_name
 from rebrew.formats.coff import _coff_symbol_names
 
 
@@ -207,4 +208,4 @@ class TestCoffSymbolNamesRobust:
         assert isinstance(names, list)
         # With one entry the name must be either the inline name or "".
         if names:
-            assert names[0] in (name_bytes.split(b"\x00", 1)[0].decode("utf-8", "replace"), "")
+            assert names[0] in (decode_binary_name(name_bytes.split(b"\x00", 1)[0]), "")

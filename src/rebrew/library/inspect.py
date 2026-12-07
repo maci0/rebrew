@@ -32,6 +32,7 @@ import typer
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
+lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import container_runtime
 
 # IMAGE_FILE_HEADER is 20 bytes; a short import header starts with Sig1=0, Sig2=0xFFFF.
@@ -89,8 +90,8 @@ def inspect_import(member: str, body: bytes) -> dict[str, Any]:
     strings = body[_IMPORT_HEADER.size : _IMPORT_HEADER.size + size].split(b"\0")
     if len(strings) < 2:
         raise ValueError(f"{member}: import member lacks symbol and DLL names")
-    symbol = strings[0].decode("ascii", errors="replace")
-    dll = strings[1].decode("ascii", errors="replace")
+    symbol = decode_binary_name(strings[0])
+    dll = decode_binary_name(strings[1])
     import_type = flags & 0x3
     name_type = (flags >> 2) & 0x7
     kind = _IMPORT_TYPES[import_type] if import_type < len(_IMPORT_TYPES) else str(import_type)

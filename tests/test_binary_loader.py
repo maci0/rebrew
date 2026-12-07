@@ -49,6 +49,14 @@ class TestDecodeBinaryName:
         for raw in (b"\x81", b"\xff\xfe", b"\xe9\xff", b"\x00\x81"):
             assert "\ufffd" not in decode_binary_name(raw)
 
+    def test_surrogateescape_str_name_recovers_byte(self) -> None:
+        """A str carrying U+DC80..U+DCFF must not reach TOML as a lone surrogate."""
+        from rebrew.formats.binary_loader import decode_binary_name
+
+        decoded = decode_binary_name("Caf\udce9")
+        assert decoded == "Caf\u00e9"
+        assert decoded.encode("utf-8") == b"Caf\xc3\xa9"
+
 
 class TestSectionInfo:
     def test_creation(self) -> None:

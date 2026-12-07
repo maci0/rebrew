@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 lazy import io
 lazy import struct
 
+from rebrew.formats.binary_loader import decode_binary_name
+
 if TYPE_CHECKING:
     import lief
 
@@ -28,7 +30,7 @@ def _coff_symbol_names(data: bytes) -> list[str]:
         if raw[:4] == b"\0" * 4:
             start = struct.unpack_from("<I", raw, 4)[0]
             raw = strings[start:] if 4 <= start < len(strings) else b""
-        names.append(raw.split(b"\0", 1)[0].decode("utf-8", errors="replace"))
+        names.append(decode_binary_name(raw.split(b"\0", 1)[0]))
         index += 1 + data[entry + 17]
     return names
 

@@ -165,9 +165,20 @@ def decode_binary_name(raw: str | bytes) -> str:
     good once the replacement reaches the metadata TOML.  The Latin-1
     fallback decodes every byte to its own code point, so no name is ever
     mangled even when the guess above it is wrong.
+
+    A ``str`` name may carry ``surrogateescape`` bytes (U+DC80..U+DCFF, one
+    byte each) when it arrived via subprocess output decoded that way.  Those
+    lone surrogates are not valid text: UTF-8 encoders refuse them and TOML
+    writers mangle or reject them, so each is rewritten to the Latin-1
+    character for the original byte before the name matches or is stored.
     """
     if not isinstance(raw, bytes):
-        return str(raw)
+        return "".join(
+            char
+            if not 0xDC80 <= (code := ord(char)) <= 0xDCFF
+            else chr(code - 0xDC00)
+            for char in str(raw)
+        )
     return raw.decode(detect_source_encoding(raw))
 
 

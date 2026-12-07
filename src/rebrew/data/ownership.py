@@ -16,6 +16,7 @@ lazy import io
 lazy import json
 lazy from pathlib import Path, PureWindowsPath
 
+lazy from rebrew.formats.binary_loader import decode_binary_name
 lazy from rebrew.utils import sha256_file as sha256_file
 
 if TYPE_CHECKING:
@@ -285,11 +286,11 @@ def enrich_library_owners(
             for import_library in image.imports:
                 library_name = import_library.name
                 if isinstance(library_name, bytes):
-                    library_name = library_name.decode("utf-8", errors="replace")
+                    library_name = decode_binary_name(library_name)
                 for item in import_library.entries:
                     name = item.name
                     if isinstance(name, bytes):
-                        name = name.decode("utf-8", errors="replace")
+                        name = decode_binary_name(name)
                     imports[int(image.optional_header.imagebase) + item.iat_address] = (
                         f"linker:{library_name}!{name or '#' + str(item.ordinal)}"
                     )
