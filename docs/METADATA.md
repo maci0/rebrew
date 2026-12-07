@@ -329,8 +329,8 @@ the root and per-target `verify_cache.json` sidecars, name maps, scan roles, ext
 `.rebrew/include-closures.json`,
 parsed metadata under `.rebrew/metadata-doc/`, and the FLIRT install
 record `flirt_sigs/.rebrew-installed.json` (which signature copies are
-stock; the `.sig`/`.pat` bytes themselves ride in version control with
-the other derived scaffolding). Scan and parsed-document caches beside a
+stock) with the `.sig`/`.pat` bytes under `flirt_sigs/` — gitignored in
+scaffolded projects, so the bundle is their only off-tree copy. Scan and parsed-document caches beside a
 nested `metadata_dir` ride along at their nested paths too. Use the manual
 copy procedure below for the equivalent recovery set.
 
@@ -414,10 +414,14 @@ generation. A TOML restore replaces each included collection. It preserves
 destination-only drop-ins as `.before-restore` files and removes them from the
 active collection. A TOML backup copies while holding the project-config lock
 and every collection lock, so it never captures half of a collection write. A
-backup never restored is a hypothesis, not a backup: run the restore
-procedure against a scratch copy of the latest bundle (not the live
-tree) whenever the backup job, the backend, or the restore command
-changes, and after any incident in which the live tree was lost.
+backup never restored is a hypothesis, not a backup: run
+`rebrew metadata verify-backup --file <backup>` on a schedule against
+the newest bundle (manifest + every pre-write restore check, installs
+nothing; nonzero exit / JSON error is the alertable signal), and run
+the full restore procedure against a scratch copy of the latest bundle
+(not the live tree) whenever the backup job, the backend, or the
+restore command changes, and after any incident in which the live
+tree was lost.
 No RPO/RTO is promised by rebrew itself: data loss is bounded only by
 how often the operator runs `rebrew metadata backup` (or commits the
 TOML stores/sources to git) and copies the bundle off-host, and

@@ -26,6 +26,7 @@ from rebrew.metadata.sqlite import (
     read_metadata_database_documents,
     restore_metadata_database,
     restore_metadata_toml,
+    verify_backup_bundle,
     verify_backup_manifest,
 )
 from rebrew.metadata.storage import metadata_store
@@ -1235,8 +1236,7 @@ class TestBackupManifest:
         assert cached.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
 
     def test_flirt_install_record_rides_along(self, tmp_path: Path) -> None:
-        # The sig bytes ride in version control as derived scaffolding, but
-        # the install record is the only evidence which copies are stock:
+        # The install record is the only evidence which copies are stock:
         # without it a restored tree cannot tell a stock copy from a local
         # edit, so withdrawal handling preserves records it should replace.
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1252,6 +1252,30 @@ class TestBackupManifest:
         ledger.unlink()
         restore_metadata_toml(bundle, tmp_path)
         assert ledger.read_text(encoding="utf-8") == payload
+
+    def test_flirt_signature_bytes_ride_along(self, tmp_path: Path) -> None:
+        # flirt_sigs/ is gitignored in scaffolded projects, so the bundle
+        # is the only off-tree copy of the .sig/.pat bytes; a restored
+        # install ledger without them claims stock copies that are gone.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        sig_dir = tmp_path / "flirt_sigs" / "msvc"
+        sig_dir.mkdir(parents=True)
+        sig = sig_dir / "libcmt.sig"
+        pat = sig_dir / "libcmt.pat"
+        sig.write_bytes(b"\x00SIG\xff\xfe")
+        pat.write_text("pattern bytes\n", encoding="utf-8")
+        (tmp_path / "flirt_sigs" / ".rebrew-installed.json").write_text(
+            '{"msvc/libcmt.sig": {"sha256": "abc"}}\n', encoding="utf-8"
+        )
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        checked = verify_backup_manifest(bundle)
+        assert "flirt_sigs/msvc/libcmt.sig" in checked
+        assert "flirt_sigs/msvc/libcmt.pat" in checked
+        sig.unlink()
+        pat.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert sig.read_bytes() == b"\x00SIG\xff\xfe"
+        assert pat.read_text(encoding="utf-8") == "pattern bytes\n"
 
     def test_corrupt_flirt_install_record_fails_backup_before_publish(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
@@ -1784,3 +1808,63 @@ class TestRestoreDrill:
         assert (restored / ".rebrew" / (DATABASE_FILENAME + ".corrupt")).read_bytes() == (
             b"not a database"
         )
+
+    def test_verify_backup_bundle_passes_and_writes_nothing(self, tmp_path: Path) -> None:
+        # The scheduled drill: a good bundle verifies restorable without
+        # touching the live tree; a tampered file fails loud.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        before = (tmp_path / "rebrew-functions.toml").read_bytes()
+        report = verify_backup_bundle(bundle)
+        assert report["backend"] == "toml"
+        assert report["stores"] == 1
+        assert "rebrew-functions.toml" in report["checked"]
+        assert (tmp_path / "rebrew-functions.toml").read_bytes() == before
+        payload = bundle / "rebrew-functions.toml"
+        payload.chmod(0o644)
+        payload.write_text("format=9\n", encoding="utf-8")
+        with pytest.raises(MetadataStorageError, match="verification failed"):
+            verify_backup_bundle(bundle)
+
+    def test_verify_backup_bundle_sqlite(self, tmp_path: Path) -> None:
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        report = verify_backup_bundle(backup)
+        assert report["backend"] == "sqlite"
+        assert report["documents"] >= 1
+
+    def test_verify_backup_cli_json_and_corrupt_bundle(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The CLI drill against a real project: exit 0 + JSON on a good
+        # bundle, a JSON error and nonzero exit on a tampered one -- a
+        # scheduled job can alert on either.
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path)
+        dest = _off_tree(tmp_path, "off-tree")
+        made = CliRunner().invoke(
+            app, ["metadata", "backup", "--dir", str(dest)], catch_exceptions=False
+        )
+        assert made.exit_code == 0, made.output
+        bundle = next(d for d in dest.iterdir() if d.is_dir())
+        ok = CliRunner().invoke(
+            app,
+            ["metadata", "verify-backup", "--file", str(bundle), "--json"],
+            catch_exceptions=False,
+        )
+        assert ok.exit_code == 0, ok.output
+        assert json.loads(ok.stdout)["ok"] is True
+        tampered = bundle / "rebrew-functions.toml"
+        tampered.chmod(0o644)
+        tampered.write_text("format=9\n", encoding="utf-8")
+        bad = CliRunner().invoke(
+            app,
+            ["metadata", "verify-backup", "--file", str(bundle), "--json"],
+            catch_exceptions=False,
+        )
+        assert bad.exit_code != 0
+        assert json.loads(bad.stderr.strip().splitlines()[-1])["error"]["kind"]

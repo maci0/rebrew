@@ -3872,6 +3872,7 @@ rebrew metadata restore --file "$backup_path"
 | `rebrew metadata split-functions` | Repartition existing function TOML records into drop-ins. |
 | `rebrew metadata migrate` | Transfer managed documents between storage backends. |
 | `rebrew metadata backup` | Export the active local metadata store and recovery files. |
+| `rebrew metadata verify-backup` | Prove a backup bundle restorable without installing it (restore drill). |
 | `rebrew metadata restore` | Restore a reviewed local metadata bundle. |
 
 ### `rebrew metadata checkpoint`
@@ -3970,6 +3971,22 @@ when the project configuration and GA log are present.
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--dir` | path | required | Directory to copy the active metadata backend's stores (with GA log and BinSync baselines) into |
+| `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
+
+### `rebrew metadata verify-backup`
+
+`rebrew metadata verify-backup [OPTIONS]`
+
+Prove a backup bundle restorable without installing it: manifest
+verification plus the same pre-write checks restore runs (TOML parse,
+SQLite schema/integrity, durable-extra validation; a store must be
+present). Run it on a schedule against the newest off-tree bundle — a
+backup never verified is a hypothesis, and exit 0/1 plus the one-line
+JSON error give a scheduled job something to alert on. Writes nothing.
+
+| Argument or option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--file` | path | required | TOML bundle directory or SQLite backup file to verify |
 | `--json`, `--target` / `-t` | | | [Shared options](#shared-options) |
 
 ### `rebrew metadata restore`

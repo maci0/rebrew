@@ -42,6 +42,7 @@ __all__ = [
     "target_binary_relpaths",
     "toml_store_trees",
     "uncarried_backup_references",
+    "verify_backup_bundle",
     "verify_backup_manifest",
 ]
 
@@ -1129,10 +1130,10 @@ _GA_RUNS_DIR_REL = Path("ga_runs")
 _SOURCE_BACKUP_DIR_REL = Path(".rebrew") / "source-backups"
 #: FLIRT signature install record (``flirt_sigs/.rebrew-installed.json``):
 #: sha256 per stock copy, so withdrawal handling can tell a stock copy
-#: from a local edit.  The sig bytes ride in version control like other
-#: derived scaffolding; without the ledger a restored tree cannot tell a
+#: from a local edit; without the ledger a restored tree cannot tell a
 #: stock copy from a hand edit and would preserve a withdrawn record.
 _FLIRT_LEDGER_REL = Path("flirt_sigs") / ".rebrew-installed.json"
+_FLIRT_DIR_REL = Path("flirt_sigs")
 
 #: Mode the uploads ledger must keep in backups and on restore: it holds
 #: decomp.me claim tokens, so no group/other access, matching
@@ -1202,14 +1203,15 @@ def _validate_extra(source: Path) -> None:
                 raise MetadataStorageError(f"{source}: corrupt backup line {lineno}")
     elif (
         source.suffix == ".orig"
+        or source.suffix in (".sig", ".pat")
         or source.name == "best.c"
         or source.name.endswith(".best.c")
         or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
     ):
-        # A kept source pre-image, a GA champion source and a ``.corrupt``
-        # salvage copy are opaque bytes (any encoding the source used; a
+        # A kept source pre-image, a FLIRT signature, a GA champion source
+        # and a ``.corrupt`` salvage copy are opaque bytes (any encoding the source used; a
         # salvage copy is by definition unparseable, so parsing it here
         # would refuse the very file it exists to save).  A transfer/prune
         # snapshot is a SQLite database; check its schema and integrity
@@ -1221,7 +1223,7 @@ def _validate_extra(source: Path) -> None:
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
         if (
-            source.suffix == ".orig"
+            source.suffix in (".orig", ".sig", ".pat")
             or source.name == "best.c"
             or source.name.endswith(".best.c")
             or ".corrupt" in source.name
@@ -1460,6 +1462,82 @@ def verify_backup_manifest(bundle: Path) -> list[str]:
     return checked
 
 
+def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
+    """Prove a backup bundle restorable without installing it anywhere.
+
+    The restore drill operators can run on a schedule: verify the
+    manifest, then re-run every check restore runs before its first
+    write — TOML parse of the config and stores (and a store must be
+    present), schema/integrity of the SQLite database and its
+    transfer/prune snapshots, durable-extra validation — against the
+    bundle itself.  Nothing is written.
+
+    *bundle* is a TOML bundle directory or a SQLite backup file (its
+    parent holds the manifest).  Returns a JSON-ready report: backend,
+    file count, store/database identity and the relative paths checked.
+    """
+    from rebrew.utils import load_tomllib as _lt
+
+    if bundle.is_dir():
+        root_dir = bundle
+        database_rel = Path(METADATA_BACKUP_FILENAME)
+        is_sqlite = (root_dir / database_rel).is_file()
+    elif bundle.is_file():
+        root_dir = bundle.parent
+        database_rel = Path(bundle.name)
+        is_sqlite = True
+    else:
+        raise FileNotFoundError(f"no metadata backup bundle at {bundle}")
+    verified = {Path(name) for name in verify_backup_manifest(root_dir)}
+    if is_sqlite:
+        if database_rel not in verified:
+            raise MetadataStorageError(
+                f"{root_dir / database_rel}: database is absent from the backup manifest"
+            )
+        database = root_dir / database_rel
+        check = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=30)
+        try:
+            _check_database_schema(check, database)
+            if check.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise MetadataStorageError(f"{database}: corrupt backup: integrity check failed")
+            documents = check.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0]
+        except sqlite3.Error as exc:
+            raise MetadataStorageError(f"{database}: corrupt backup: {exc}") from exc
+        finally:
+            check.close()
+        result: dict[str, Any] = {
+            "backend": "sqlite",
+            "database": database.name,
+            "documents": documents,
+            "files": len(verified),
+        }
+    else:
+        stores = 0
+        for _directory, tree in toml_store_trees(root_dir):
+            for source in tree:
+                if source.relative_to(root_dir) not in verified:
+                    continue
+                try:
+                    _lt(source)
+                except (ValueError, OSError) as exc:
+                    raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
+                stores += 1
+        if not stores:
+            raise FileNotFoundError(f"no metadata stores in backup bundle at {root_dir}")
+        result = {"backend": "toml", "stores": stores, "files": len(verified)}
+    config = root_dir / _PROJECT_CONFIG_NAME
+    if config.is_file() and Path(_PROJECT_CONFIG_NAME) in verified:
+        try:
+            _lt(config)
+        except (ValueError, OSError) as exc:
+            raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
+    for source in extra_durable_sources(root_dir):
+        if source.relative_to(root_dir) in verified:
+            _validate_extra(source)
+    result["checked"] = sorted(str(rel) for rel in verified)
+    return result
+
+
 def _kept(path: Path) -> bool:
     """A durable file, excluding a restore's own preserved copies.
 
@@ -1500,7 +1578,11 @@ def extra_durable_sources(root: Path) -> list[Path]:
     - Kept source backups preserve pre-edit bytes missing from the live tree.
     - The FLIRT install record (``flirt_sigs/.rebrew-installed.json``)
       preserves which signature copies are stock, so withdrawal handling
-      on a restored tree still distinguishes them from local edits.
+      on a restored tree still distinguishes them from local edits, and
+      the ``.sig``/``.pat`` bytes under ``flirt_sigs/`` ride with it:
+      that directory is gitignored in scaffolded projects, so the bundle
+      is the only off-tree copy; a restored ledger without its signatures
+      would claim stock copies that no longer exist.
     - GA resume state under ``<output_dir>/ga_runs/``: per-symbol
       checkpoints (``checkpoints/*.json``) and champion sources
       (``best.c``, ``<symbol>.best.c``). Losing them restarts a hours-long
@@ -1673,6 +1755,15 @@ def extra_durable_sources(root: Path) -> list[Path]:
     flirt_ledger = root / _FLIRT_LEDGER_REL
     if _kept(flirt_ledger):
         sources.append(flirt_ledger)
+    flirt_dir = root / _FLIRT_DIR_REL
+    if flirt_dir.is_dir():
+        sources.extend(
+            sorted(
+                p
+                for p in flirt_dir.rglob("*")
+                if p.is_file() and p.suffix in (".sig", ".pat") and _kept(p) and p not in sources
+            )
+        )
     for rel in _ga_output_dirs(root):
         ga_root = root / rel
         sources.extend(

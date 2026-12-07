@@ -213,6 +213,41 @@ def backup_cmd(
 
 
 @app.command(
+    "verify-backup",
+    epilog="[bold]Examples:[/bold]\n\n  rebrew metadata verify-backup --file backups/rebrew-backup-0 --json\n\n  rebrew metadata verify-backup --file backups/rebrew-metadata.sqlite3",
+)
+def verify_backup_cmd(
+    file: Path = typer.Option(
+        ..., "--file", help="TOML backup bundle directory or SQLite backup file to verify"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
+    target: str | None = TargetOption,
+) -> None:
+    """Verify a backup bundle is restorable, without installing it (restore drill)."""
+    from rebrew.metadata.sqlite import verify_backup_bundle
+
+    # Inside a project so the shared --target contract holds; the drill
+    # itself needs only the bundle path.
+    require_config(target=target, json_mode=json_output)
+    try:
+        report = verify_backup_bundle(file.resolve())
+    except (OSError, ValueError) as exc:
+        error_exit(str(exc), json_mode=json_output)
+    if json_output:
+        json_print({"ok": True, **report})
+    else:
+        detail = (
+            f"{report['documents']} documents"
+            if report["backend"] == "sqlite"
+            else f"{report['stores']} store(s)"
+        )
+        console.print(
+            f"[green]verified {report['backend']} backup: {report['files']} file(s), "
+            f"{detail}; restorable[/green]"
+        )
+
+
+@app.command(
     "restore",
     epilog="[bold]Examples:[/bold]\n\n  rebrew metadata restore --file backups/db.sqlite3\n\n  rebrew metadata restore --file backups/toml-bundle --json",
 )

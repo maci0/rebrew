@@ -2,6 +2,8 @@
 
 ### Added
 
+- `rebrew metadata verify-backup --file <backup>` proves a backup bundle restorable without installing it (manifest plus every pre-write restore check), so a scheduled restore drill can alert on a bundle that would fail restore; `.sig`/`.pat` bytes under `flirt_sigs/` now ride the metadata backup (gitignored in scaffolded projects, so the bundle was their only off-tree copy — previously only the install ledger rode).
+
 - **Fixed:** `rebrew ops serve` no longer clears a peer's bearer-failure count on a successful bearer, so a shared loopback/proxy peer cannot refund an unauthenticated guest's guessing budget; failures expire by window alone. A bare `Dashboard` now defaults `expose_paths=False`, so embedding it without the loopback serve path no longer leaks the absolute coverage directory or failure reasons by default.
 - `rebrew ops serve` accepts an optional `Idempotency-Key` header: a retry with the same key and byte-identical body replays the first reply instead of re-running the op, so a lost response cannot re-bill remote compiles or re-apply writes. A key reused with a different body (`idempotency-key-reused`) or still in flight (`idempotency-key-in-progress`) is refused 409. Completed replies are retained one hour, at most 1024.
 
