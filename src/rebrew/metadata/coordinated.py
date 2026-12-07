@@ -19,6 +19,30 @@ lazy from rebrew.metadata.storage import (
 lazy from rebrew.utils import atomic_write_bytes, path_identity
 
 
+def _fsync_dir_best_effort(directory: Path) -> None:
+    """Best-effort ``fsync`` of a directory after a hard link is published.
+
+    ``publish`` fsyncs the file before linking it into place, but the
+    directory entry itself is not durable until the parent directory is
+    synced: a power loss after ``publish`` returns could lose the entry
+    while the coordinated metadata transaction that references the new
+    source has already committed.  Mounts that refuse directory fsync
+    (some overlays, Windows) must not fail an otherwise complete
+    publish, so errors are suppressed — same discipline as
+    ``rebrew.utils._fsync_path``.
+    """
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def path_identity_digest(path: Path) -> str:
     """Pin the spelling and every symlink traversed while resolving an input."""
     return json.dumps(path_identity(path), sort_keys=True)
@@ -92,6 +116,7 @@ class CoordinatedStage(dict[Path, Path]):
                 os.fchmod(output.fileno(), mode)
                 os.fsync(output.fileno())
             os.link(temp, path)
+            _fsync_dir_best_effort(path.parent)
             stat = path.lstat()
             self.published[path] = (
                 stat.st_dev,

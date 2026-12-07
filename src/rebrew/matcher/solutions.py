@@ -914,6 +914,25 @@ def ga_runs_backup_path(backup_dir: Path) -> Path:
     return backup_dir / GA_BACKUP_FILENAME
 
 
+def _require_ga_backup_off_tree(project_root: Path, backup_dir: Path) -> None:
+    """Refuse a GA-log backup destination inside the project tree.
+
+    The GA log is the only copy of wins that cost hours to produce, so a
+    backup beside it shares its failure domain (tree loss, a stray
+    ``rm -rf`` of the checkout, a destructive sweep): the copy would
+    vanish with the original.  Same rule — and same resolve semantics —
+    as ``metadata backup`` (``_require_off_tree``): a symlinked in-tree
+    destination is refused too.
+    """
+    root_resolved = project_root.resolve()
+    dest_resolved = backup_dir.resolve()
+    if dest_resolved == root_resolved or dest_resolved.is_relative_to(root_resolved):
+        raise ValueError(
+            f"GA-log backup directory {backup_dir} is inside the project tree {project_root}; "
+            "choose an off-tree directory so the copy survives loss of the tree"
+        )
+
+
 def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     """Copy the irreplaceable GA log to *backup_dir* and verify the copy.
 
@@ -925,15 +944,40 @@ def backup_ga_runs(project_root: Path, backup_dir: Path) -> Path:
     with the source; a short or torn copy raises instead of reporting
     success.  A missing log raises ``FileNotFoundError`` rather than
     writing an empty backup that a later restore would mistake for history.
+
+    The destination must be off-tree (:func:`_require_ga_backup_off_tree`):
+    a copy inside the project tree shares the log's failure domain and
+    vanishes with it.  Repeat backups to the same directory rotate the
+    previous copy aside to a ``.1`` / ``.2`` sibling instead of
+    overwriting the only earlier generation.  The snapshot is taken
+    under the append lock so a concurrent GA winner cannot land between
+    the copy and its verification.
     """
     source = _runs_path(project_root)
     if not source.is_file():
         raise FileNotFoundError(f"no GA run log at {source}")
-    payload = source.read_bytes()
-    dest = ga_runs_backup_path(backup_dir)
-    atomic_write_bytes(dest, payload, mode=0o644)
-    if dest.read_bytes() != payload:
-        raise ValueError(f"GA run log backup verification failed for {dest}")
+    _require_ga_backup_off_tree(project_root, backup_dir)
+    with _ga_runs_append_lock(source):
+        payload = source.read_bytes()
+        dest = ga_runs_backup_path(backup_dir)
+        previous = dest.read_bytes() if dest.is_file() else None
+        if previous is not None and previous != payload:
+            # Keep the earlier generation: a scheduled backup to the same
+            # directory must not destroy the previous point-in-time copy.
+            rotated = dest.with_name(dest.name + ".1")
+            if rotated.is_file() and rotated.read_bytes() != previous:
+                n = 1
+                while True:
+                    candidate = dest.with_name(f"{dest.name}.{n + 1}")
+                    if not candidate.is_file() or candidate.read_bytes() == previous:
+                        rotated = candidate
+                        break
+                    n += 1
+            if not rotated.is_file() or rotated.read_bytes() != previous:
+                atomic_write_bytes(rotated, previous, mode=0o644)
+        atomic_write_bytes(dest, payload, mode=0o644)
+        if dest.read_bytes() != payload:
+            raise ValueError(f"GA run log backup verification failed for {dest}")
     return dest
 
 

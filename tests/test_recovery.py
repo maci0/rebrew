@@ -55,9 +55,32 @@ def _seed_log(root: Path) -> Path:
 
 
 class TestGaRunsBackup:
+    def test_in_tree_backup_is_refused(self, tmp_path: Path) -> None:
+        # A copy inside the project tree shares the log's failure domain:
+        # losing the tree loses the only copy together with its backup.
+        _seed_log(tmp_path)
+        with pytest.raises(ValueError, match="inside the project tree"):
+            backup_ga_runs(tmp_path, tmp_path / "backups-inside")
+        assert not (tmp_path / "backups-inside").exists()
+        with pytest.raises(ValueError, match="inside the project tree"):
+            backup_ga_runs(tmp_path, tmp_path)
+
+    def test_repeat_backup_rotates_previous_generation(self, tmp_path: Path) -> None:
+        log = _seed_log(tmp_path)
+        handed_off = _off_tree(tmp_path, "off-tree")
+        dest = backup_ga_runs(tmp_path, handed_off)
+        first = dest.read_bytes()
+        log.write_text('{"ts": "second", "matched": true}\n', encoding="utf-8")
+        backup_ga_runs(tmp_path, handed_off)
+        assert dest.with_name(dest.name + ".1").read_bytes() == first
+        assert dest.read_text(encoding="utf-8") == '{"ts": "second", "matched": true}\n'
+        # An identical re-backup is not a new generation and must not error.
+        backup_ga_runs(tmp_path, handed_off)
+        assert dest.with_name(dest.name + ".1").read_bytes() == first
+
     def test_round_trip(self, tmp_path: Path) -> None:
         _seed_log(tmp_path)
-        handed_off = tmp_path / "off-tree"
+        handed_off = _off_tree(tmp_path, "off-tree")
         dest = backup_ga_runs(tmp_path, handed_off)
         assert dest.read_bytes() == (tmp_path / ".rebrew" / "ga_runs.jsonl").read_bytes()
         assert dest.stat().st_mode & 0o777 == 0o644
@@ -68,11 +91,11 @@ class TestGaRunsBackup:
 
     def test_missing_log_raises_not_empty_backup(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
-            backup_ga_runs(tmp_path, tmp_path / "off-tree")
+            backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))
 
     def test_restore_preserves_current_log(self, tmp_path: Path) -> None:
         log = _seed_log(tmp_path)
-        dest = backup_ga_runs(tmp_path, tmp_path / "off-tree")
+        dest = backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))
         log.write_text('{"ts": "new", "matched": false}\n', encoding="utf-8")
         restore_ga_runs(dest, tmp_path)
         assert (tmp_path / ".rebrew" / "ga_runs.jsonl.before-restore").read_text(
@@ -81,7 +104,7 @@ class TestGaRunsBackup:
 
     def test_restore_twice_preserves_current_log(self, tmp_path: Path) -> None:
         log = _seed_log(tmp_path)
-        dest = backup_ga_runs(tmp_path, tmp_path / "off-tree")
+        dest = backup_ga_runs(tmp_path, _off_tree(tmp_path, "off-tree"))
         log.write_text('{"ts": "new", "matched": false}\n', encoding="utf-8")
         restore_ga_runs(dest, tmp_path)
         restore_ga_runs(dest, tmp_path)
@@ -93,9 +116,9 @@ class TestGaRunsBackup:
         # Restoring a different backup must not overwrite the sidecar: it is
         # the only copy of what the first restore displaced.
         log = _seed_log(tmp_path)
-        first = backup_ga_runs(tmp_path, tmp_path / "first")
+        first = backup_ga_runs(tmp_path, _off_tree(tmp_path, "first"))
         log.write_text('{"ts": "second", "matched": true}\n', encoding="utf-8")
-        second = backup_ga_runs(tmp_path, tmp_path / "second")
+        second = backup_ga_runs(tmp_path, _off_tree(tmp_path, "second"))
         log.write_text('{"ts": "live", "matched": false}\n', encoding="utf-8")
         restore_ga_runs(first, tmp_path)
         restore_ga_runs(second, tmp_path)
@@ -126,7 +149,7 @@ class TestGaRunsBackup:
                 root=tmp_path, target_name="SERVER"
             ),
         )
-        handed_off = tmp_path / "off-tree"
+        handed_off = _off_tree(tmp_path, "off-tree")
         result = CliRunner().invoke(app, ["match", "solutions", "--backup", str(handed_off)])
         assert result.exit_code == 0, result.output
         assert (handed_off / "ga_runs.backup.jsonl").is_file()
@@ -136,6 +159,23 @@ class TestGaRunsBackup:
         )
         assert result.exit_code == 0, result.output
         assert (tmp_path / ".rebrew" / "ga_runs.jsonl").is_file()
+
+    def test_cli_in_tree_backup_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _seed_log(tmp_path)
+        monkeypatch.setattr(
+            "rebrew.matching.solutions_db.require_config",
+            lambda target=None, json_mode=False: SimpleNamespace(
+                root=tmp_path, target_name="SERVER"
+            ),
+        )
+        result = CliRunner().invoke(
+            app, ["match", "solutions", "--backup", str(tmp_path / "inside")]
+        )
+        assert result.exit_code != 0
+        assert "inside the project tree" in result.output
+        assert not (tmp_path / "inside").exists()
 
 
 def _project(root: Path, backend: str = "sqlite") -> SimpleNamespace:

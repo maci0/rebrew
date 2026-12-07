@@ -354,11 +354,16 @@ the whole backup set, not by replay.
 
 The GA log (`.rebrew/ga_runs.jsonl`) is the one append-only durable
 file with its own fast path: `rebrew match solutions --backup <dir>`
-copy-verifies it byte-for-byte off-tree, and `restore_ga_runs`
+copy-verifies it byte-for-byte off-tree (an in-tree destination is
+refused, as for `rebrew metadata backup`; repeat backups to the same
+directory rotate the previous copy aside to a `ga_runs.backup.jsonl.1`
+sibling instead of overwriting the only earlier generation), and
+`restore_ga_runs`
 validates every line and preserves the displaced log as
 `.before-restore`, rotating an older sidecar to a numbered sibling
 (`.before-restore.1`, …) when a later restore displaces different bytes.
-GA records are fsynced before `rebrew match run` reports a win.
+GA records are fsynced before `rebrew match run` reports a win. The GA
+log also rides in the metadata bundle (see `extra_durable_sources`).
 `*.before-restore` sidecars plus their
 numbered siblings (what each restore displaced, rotated aside rather than
 overwritten) stay out of
