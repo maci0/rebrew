@@ -94,8 +94,9 @@ to give a saved snapshot a repeatable label.
 
 `decompme` uploads the function body, its context, and the target object bytes
 to a third-party site (default `https://decomp.me`, override with `--api` or
-`REBREW_DECOMPME_API`). Run it only when the user asks for a decomp.me scratch.
-Without `--dry-run` it performs a network upload.
+`REBREW_DECOMPME_API`). Run the non-dry-run form only with explicit user
+consent for that upload; `--dry-run` first shows the payload. Without
+`--dry-run` it performs a network upload.
 
 `rebrew binary score --built build/<target> --json` reports same-offset byte
 agreement with the reference, whole file and per section. `informative` counts

@@ -149,7 +149,7 @@ rebrew data dispatch --json # detect dispatch tables / vtables
 to `kuna`; select `angr` only with `rebrew[prove]` installed). Read
 `references/triage-and-skeletons.md` for `--cu-map` clustering, scope
 assessment, optional extraction, and first-skeleton generation. Skeleton
-flags and cautions: `rebrew-workflow` SS2.
+flags and cautions: [rebrew-workflow §2](../rebrew-workflow/SKILL.md#2-skeleton-and-investigate).
 
 ### 9. Sync to Ghidra (Optional)
 

@@ -3,7 +3,8 @@
 Detail for intake steps 5-8. The core loop (doctor, FLIRT, coverage, initial
 triage) stays in SKILL.md; load this when assessing scope or generating
 first skeletons. Skeleton flags, batch exclusions, `--decomp-body`
-validation, and the decompiled-body caution: `rebrew-workflow` SS2.
+validation, and the decompiled-body caution: `rebrew-workflow` SS2
+([§2](../rebrew-workflow/SKILL.md#2-skeleton-and-investigate)).
 
 ## 5. Infer compilation units
 
@@ -42,11 +43,13 @@ rebrew skeleton 0x<VA> --decomp --decompiler ghidra  # Ghidra via MCP
 rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
 ```
 
-`--batch N` picks the N smallest eligible functions. `--decomp` needs a
+`--batch N` picks the N smallest eligible functions (add `--skip-fragments`
+to skip mid-function entries on x86-32; `--min-size 10` / `--max-size 9999`
+bound the batch). `--decomp` needs a
 reachable decompiler (`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`,
 `kuna`, `m2c`, `angr`; `skeleton` defaults to `auto`, standalone
 `rebrew decompile` to `kuna`). Select `angr` explicitly with
-`rebrew[prove]` installed. For FLIRT-identified library functions, check
-vendored reference source under `toolchain/` (e.g. MSVCRT at
-`toolchain/msvc/.../CRT/SRC/` after `cfg detect-crt apply`) or a project
-`zlib-1.1.3/` tree.
+`rebrew[prove]` installed. For FLIRT-identified library functions, use the
+CRT source path configured for the header (`rebrew library crt-match`; run
+`rebrew cfg detect-crt show` for the path, do not guess a `toolchain/` tree)
+or a project `zlib-1.1.3/` tree.

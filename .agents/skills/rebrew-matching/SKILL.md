@@ -8,7 +8,8 @@ description: >-
   "rebrew match", "rebrew prove", "rebrew diagnose near/drift/gap",
   "prove this function", "make this function EXACT", "objdiff",
   "run match batch", "statement search", "qualifier sweep",
-  "compare toolchains", "climb this function".
+  "compare toolchains", "climb this function", "rebrew match run",
+  "rebrew match flags", "rebrew match qualifiers".
   Use only after ordinary C edits stop improving a match on an
   already-onboarded target; use rebrew-intake for first-time onboarding,
   rebrew-workflow for the initial edit/test loop and routine work.

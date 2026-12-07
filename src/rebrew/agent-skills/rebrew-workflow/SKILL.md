@@ -10,7 +10,8 @@ description: >-
   "rebrew binary asm show", "what next", "rebrew todo", "rebrew status",
   "status accounting", "split or merge this file", "rename this function",
   "round-trip splice", "recover structs", "rebrew types recover",
-  "reorganize sources", "call graph".
+  "reorganize sources", "call graph", "rebrew help", "rebrew doctor",
+  "rebrew dev refactor".
   Use rebrew-init for new-project scaffolding, rebrew-intake for first-time
   binary onboarding, rebrew-matching for stalled byte matches,
   rebrew-data-analysis for globals, rebrew-ghidra-sync for sync.

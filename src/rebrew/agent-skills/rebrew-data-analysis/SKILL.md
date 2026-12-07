@@ -9,7 +9,8 @@ description: >-
   "vtable/dispatch table", "data layout", "type conflict",
   "data drift", "DISPLACED global", "verify data bytes", "data verdict",
   "duplicate storage", "header consolidation", "one owner per global",
-  "rebrew data", "rebrew verify --data".
+  "rebrew data", "rebrew verify --data", "rebrew data audit-literals",
+  "rebrew data resolve", "rebrew data pair".
   Already-onboarded targets only; use rebrew-intake for first-time
   onboarding, rebrew-ghidra-sync for external data imports, and
   rebrew-workflow for function bodies.
