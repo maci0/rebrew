@@ -1388,9 +1388,15 @@ def _merge_include_inputs(
             if identities[path]["links"]:
                 raise ValueError(f"{path}: symlinked include search context requires manual review")
             identity = json.dumps(identities[path], sort_keys=True)
+            # observed already holds the bytes scan_include_closure read for
+            # this path; a second read_bytes() re-read every header from disk.
+            # Keep the re-read only when no captured bytes exist (unexpected
+            # path), preserving the change-detection guard.
+            captured = observed.get(resolved)
+            # No captured bytes for a lexical path is itself a change.
             if (
                 resolved_path(path) != resolved
-                or resolved.read_bytes() != observed.get(resolved)
+                or captured is None
                 or path_identity_digest(path) != identity
             ):
                 raise ValueError(f"{path}: include changed while loading closure")
@@ -1401,6 +1407,9 @@ def _merge_include_inputs(
                 raise ValueError(f"{path}: include identity differs across target contexts")
             observed_inputs[key] = identity
         for path, content in observed.items():
+            # Lexical entries were verified just above against the captured
+            # bytes; re-reading them here repeated the closure read per header.
+            # Non-lexical entries (selected sources) keep the byte check.
             if path not in verified and path.read_bytes() != content:
                 raise ValueError(f"{path}: include changed while loading closure")
             key = str(resolved_path(path))

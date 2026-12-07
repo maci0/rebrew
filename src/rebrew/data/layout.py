@@ -418,7 +418,7 @@ def data_raw_from_binary(bin_path: Path) -> bytes:
 
 def data_byte_order(bin_path: Path) -> str:
     """The reference's ``struct`` byte-order prefix (``">"`` for big-endian targets)."""
-    return ">" if load_binary(bin_path).endian == "big" else "<"
+    return data_section_info(bin_path)[3]
 
 
 # ---------------------------------------------------------------------------
@@ -959,10 +959,17 @@ def fill_data(
     ``src/shared`` belong to every target).
     """
     data_base, raw_end, section_end = layout_geometry(root / "rebrew-project.toml", target=target)
-    orig = data_raw_from_binary(bin_path)
-    module = _target_module(root, _converge_target(root, target))
+    # One load serves both the .data bytes and the arch; two loads re-parsed
+    # the whole reference image for one field.
+    _info = load_binary(bin_path)
+    _sec = _info.sections.get(".data")
+    if _sec is None:
+        raise ValueError("no .data section in the reference binary")
+    orig = _info.data[_sec.file_offset : _sec.file_offset + _sec.raw_size]
+    resolved_target = _converge_target(root, target)
+    module = _target_module(root, resolved_target)
     module_key = preset_module_key(module) if module is not None else None
-    arch = load_binary(bin_path).arch
+    arch = _info.arch
     by_addr = sorted(
         (va, str(fields["name"]), data_symbol_size(fields, arch=arch))
         for row_module, va, fields in iter_data_symbols(load_data_document(metadata), None)
@@ -2051,19 +2058,22 @@ def converge_layout(
     Returns per-round pad adjustments.
     """
     # Same target the build output is read from, so the pads are sized against
-    # THIS target's .data geometry.
+    # THIS target's .data geometry. Resolve once: each call re-read the TOML.
+    resolved_target = _converge_target(root, target)
     data_base, _raw_end, _section_end = layout_geometry(
-        root / "rebrew-project.toml", target=_converge_target(root, target)
+        root / "rebrew-project.toml", target=resolved_target
     )
     orig = data_raw_from_binary(bin_path)
-    dll = root / "build" / _converge_target(root, target)
+    dll = root / "build" / resolved_target
     toml = data_symbols(metadata, module=_target_module(root, dll.name))
     if not dll.exists():
         raise FileNotFoundError(f"build output not found: {dll} — build the project first")
 
     changes: list[dict[str, Any]] = []
+    # The build output does not change between rounds (see docstring), so its
+    # .data VA is read once, not re-parsed per round.
+    data_va = built_data_va(dll)
     for _rnd in range(rounds):
-        data_va = built_data_va(dll)
         tot = 0
         rows: list[tuple[Path, int, dict[str, int]]] = []
         for obj in link_objects(root, dll.name):
