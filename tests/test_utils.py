@@ -144,8 +144,7 @@ def test_is_racy_stat_forward_wall_step_keeps_fresh_files_racy(
 
     base_wall = time.time_ns()
     base_mono = time.monotonic_ns()
-    monkeypatch.setattr(utils, "_RACY_ANCHOR_WALL_NS", base_wall)
-    monkeypatch.setattr(utils, "_RACY_ANCHOR_MONO_NS", base_mono)
+    monkeypatch.setattr(utils, "_RACY_ANCHOR", (base_wall, base_mono))
     # Prime with a genuinely old file: not racy, anchor unchanged.
     assert not utils.is_racy_stat(base_wall - 3600 * 10**9)
     jumped = base_wall + 3600 * 10**9
@@ -188,6 +187,51 @@ def test_is_racy_stat_broken_monotonic_clock_warns(
         assert utils.is_racy_stat(0)
     assert "monotonic clock unreadable" in caplog.text
     assert "mono broke" in caplog.text
+
+
+def test_is_racy_stat_concurrent_step_never_certifies_fresh_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workers racing a wall-clock step must never certify a post-step file.
+
+    The anchor was two globals updated without a lock in
+    :func:`rebrew.utils.is_racy_stat` (``verify -j N`` calls it from every
+    worker): a peer could read a torn (new wall, old monotonic) pair or
+    re-anchor over a newer anchor with clocks read earlier.  The pair is
+    now one tuple published under one lock, and the verdict is computed
+    from the pair as it stands under that lock.
+    """
+    import threading
+
+    from rebrew import utils
+
+    real_wall, real_mono = time.time_ns, time.monotonic_ns
+    base_wall = real_wall() - 3600 * 10**9
+    base_mono = real_mono() - 3600 * 10**9
+    monkeypatch.setattr(utils, "_RACY_ANCHOR", (base_wall, base_mono))
+    step = 3600 * 10**9
+    stepped = threading.Event()
+    monkeypatch.setattr(
+        time, "time_ns", lambda: real_wall() + step if stepped.is_set() else real_wall()
+    )
+    fresh_mtime = real_wall() + step
+    false_after_step: list[int] = []
+
+    def _worker() -> None:
+        for _ in range(500):
+            if stepped.is_set() and not utils.is_racy_stat(fresh_mtime):
+                false_after_step.append(1)
+
+    workers = [threading.Thread(target=_worker) for _ in range(8)]
+    for thread in workers:
+        thread.start()
+    stepped.set()
+    for thread in workers:
+        thread.join()
+    assert false_after_step == []
+    anchor = utils._RACY_ANCHOR
+    assert anchor is not None
+    assert abs((real_wall() - anchor[0]) - (real_mono() - anchor[1])) < 10**9
 
 
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:

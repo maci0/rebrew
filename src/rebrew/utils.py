@@ -806,10 +806,12 @@ _SOURCE_TEXT_MEMO_BY_PATH: dict[str, set[_SourceMemoKey]] = {}
 _RACY_NS = 2_000_000_000
 
 #: (wall, monotonic) pair from the first :func:`is_racy_stat` call (or the
-#: last detected step).  Benign racy re-anchor under threads: both values
-#: come from one call, and a lost update only re-detects the step.
-_RACY_ANCHOR_WALL_NS: int | None = None
-_RACY_ANCHOR_MONO_NS: int | None = None
+#: last detected step).  One tuple behind one lock: ``verify -j N`` calls
+#: :func:`is_racy_stat` from every worker, and two globals would publish a
+#: torn pair (new wall, old monotonic) that reads as a clock step -- or
+#: hides a real one -- until the next call re-anchors.
+_RACY_ANCHOR: tuple[int, int] | None = None
+_RACY_ANCHOR_LOCK = threading.Lock()
 
 
 def is_racy_stat(mtime_ns: int) -> bool:
@@ -832,25 +834,33 @@ def is_racy_stat(mtime_ns: int) -> bool:
         # broken wall clock through it would raise again and break the
         # fail-closed return; the racy verdict is the signal here.
         return True
-    global _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
+    global _RACY_ANCHOR
     try:
         mono_ns = time.monotonic_ns()
     except Exception as exc:  # logging stamps with wall time, which is known-good here
         logger.warning("monotonic clock unreadable; treating stat as racy: %s", exc)
         return True
-    wall0, mono0 = _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
-    if wall0 is None or mono0 is None:
-        _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS = now_ns, mono_ns
+    # The anchor check, step detection, and re-anchor are one compound
+    # read-modify-write on the pair: a worker that snapshotted the pair
+    # before a step must not re-anchor over (or be judged by) a peer's
+    # newer anchor, so the verdict is computed under the lock from the
+    # pair as it stands now, and a step re-anchors only if the pair this
+    # call diverged from is still current.
+    with _RACY_ANCHOR_LOCK:
+        anchor = _RACY_ANCHOR
+        if anchor is None:
+            _RACY_ANCHOR = (now_ns, mono_ns)
+            return now_ns - mtime_ns < _RACY_NS
+        wall0, mono0 = anchor
+        # Wall advanced more/less than monotonic since the anchor by more
+        # than the window: a step happened.  Re-anchor; files stamped
+        # after the old anchor may be same-tick rewrites a step hid.
+        if abs((now_ns - wall0) - (mono_ns - mono0)) > _RACY_NS:
+            _RACY_ANCHOR = (now_ns, mono_ns)
+            return True
+        if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
+            return True
         return now_ns - mtime_ns < _RACY_NS
-    # Wall advanced more/less than monotonic since the anchor by more
-    # than the window: a step happened.  Re-anchor; files stamped
-    # after the old anchor may be same-tick rewrites a step hid.
-    if abs((now_ns - wall0) - (mono_ns - mono0)) > _RACY_NS:
-        _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS = now_ns, mono_ns
-        return True
-    if mono_ns - mono0 < _RACY_NS and mtime_ns >= wall0:
-        return True
-    return now_ns - mtime_ns < _RACY_NS
 
 
 class BoundedLRU[K, V]:
