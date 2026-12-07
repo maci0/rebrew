@@ -949,6 +949,14 @@ class TestPackagingMetadata:
             assert "pip install 'rebrew[" not in text
             assert 'install -e ".[' not in text
             assert "rebrew.git' " not in text.replace("rebrew.git@v", "")
+        # Docs outside the README must not carry the floating form either:
+        # an unpinned git URL silently tracks the default branch, so the
+        # documented install differs from the tested/pinned release.
+        for doc in ("docs/PYTHON_API.md", "docs/BINSYNC_INTEGRATION.md"):
+            body = (ROOT / doc).read_text(encoding="utf-8")
+            assert f"rebrew.git@v{version}" in body, doc
+            assert "rebrew.git' " not in body.replace("rebrew.git@v", "")
+            assert "rebrew.git`" not in body.replace("rebrew.git@v", "")
 
     def test_non_pypi_deps_live_in_dependency_groups(self) -> None:
         data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))

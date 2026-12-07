@@ -2486,6 +2486,13 @@ unshare() {
         # wheel happens to sit there.
         assert "wheel-sha256" in recipe
         assert recipe.index("wheel-sha256") < recipe.index("uv pip install")
+        # The smoke runs the *installed* wheel: an ambient PYTHONPATH (e.g.
+        # `PYTHONPATH=src` from a dev shell) would shadow site-packages with
+        # the source tree and the gate would pass on files the wheel never
+        # shipped. Both installed-interpreter lines carry the same env scrub
+        # as the sync/install lines above them.
+        assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/python tools/smoke_wheel_install.py" in recipe
+        assert "PYTHONNOUSERSITE=1 \\\n\t  .venv-pkg/bin/rebrew --help" in recipe
 
     def test_wibo_download_is_pinned(self) -> None:
         """``download_wibo`` must not fetch a floating ``latest`` release.
