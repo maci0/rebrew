@@ -802,7 +802,7 @@ def _validate_dir32(
     offset: int,
     symbol: str,
     name_to_va: dict[str, int],
-    catalog_va_set: set[int],
+    catalog_va_set: frozenset[int],
     iat_region: frozenset[int] | None = None,
     reloc_table: str = "coff-i386",
     *,
@@ -868,10 +868,10 @@ def _validate_rel32(
 
 
 _CATALOG_VA_SET_LOCK = threading.Lock()
-_catalog_va_set_memo: tuple[dict[str, int], set[int]] | None = None
+_catalog_va_set_memo: tuple[dict[str, int], frozenset[int]] | None = None
 
 
-def _catalog_va_set(name_to_va: dict[str, int] | None) -> set[int]:
+def _catalog_va_set(name_to_va: dict[str, int] | None) -> frozenset[int]:
     """``set(name_to_va.values())``, memoised against the last map seen.
 
     Identity, not equality, so a fresh ``build_name_to_va`` result builds its
@@ -886,15 +886,17 @@ def _catalog_va_set(name_to_va: dict[str, int] | None) -> set[int]:
     """
     global _catalog_va_set_memo
     if not name_to_va:
-        return set()
+        return frozenset()
+    # Build under the lock: concurrent compares share one ``name_to_va``
+    # across workers, so an unlocked ``set(values())`` could iterate a map
+    # another thread is publishing, and two builders could race the slot.
     with _CATALOG_VA_SET_LOCK:
         memo = _catalog_va_set_memo
         if memo is not None and memo[0] is name_to_va:
             return memo[1]
-    result = set(name_to_va.values())
-    with _CATALOG_VA_SET_LOCK:
+        result = frozenset(name_to_va.values())
         _catalog_va_set_memo = (name_to_va, result)
-    return result
+        return result
 
 
 def _mips_jump_word(word: int, target_va: int, addend: int) -> int:
@@ -1225,7 +1227,7 @@ def smart_reloc_compare(
     # threaded through a whole compare run (it is built once per config, not per
     # function), so the derived set is memoised against that exact object instead
     # of being rebuilt for every function compared.
-    catalog_va_set: set[int] = _catalog_va_set(name_to_va)
+    catalog_va_set: frozenset[int] = _catalog_va_set(name_to_va)
 
     if coff_relocs is not None:
         # Prefer typed CoffRelocRecord sequence when present.  Fail closed on

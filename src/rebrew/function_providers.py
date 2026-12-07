@@ -4,7 +4,7 @@ from __future__ import annotations
 
 lazy import os
 lazy from collections import Counter
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from dataclasses import replace
 lazy from pathlib import Path, PureWindowsPath
 lazy from typing import Any
@@ -267,7 +267,7 @@ def compiled_source_annotations(
 def resolve_library_providers(
     cfg: ProjectConfig,
     entries: list[SourceBinding],
-    headers: dict[int, dict[str, str]],
+    headers: Mapping[int, Mapping[str, str]],
     library_vas: frozenset[int],
 ) -> list[dict[str, Any]]:
     """Describe actual providers independently of library-origin markers.

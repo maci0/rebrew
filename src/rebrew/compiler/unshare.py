@@ -884,6 +884,7 @@ class _SessionWorker:
         with _PREPARE_LOCK, file_lock(root / "prepare.lock"):
             rootfs, self._info = _image(root, key.image_id)
         self.key = key
+        self._stopped = False
         self._bundle = writable_temp_dir("rebrew_unshare_")
         try:
             if any(c in str(self._bundle) for c in ",:\\\n\r"):
@@ -959,6 +960,12 @@ class _SessionWorker:
 
     def stop(self) -> None:
         """End the session, wait for the sandbox to exit and remove its bundle."""
+        # ``close`` and ``release`` can both reach here for one worker when a
+        # run finishes as the command exits; a second stop would close an
+        # already-closed channel and wait on an exited process again.
+        if self._stopped:
+            return
+        self._stopped = True
         self.interrupt()
         self._channel.close()
         try:
@@ -1028,12 +1035,16 @@ class _SessionPool:
     def release(self, worker: _SessionWorker, *, reusable: bool) -> None:
         """Return *worker* after a run; a sandbox that failed or was signalled is stopped."""
         with self._changed:
+            was_busy = worker in self._busy
             self._busy.discard(worker)
             self._changed.notify_all()
-            if reusable and not self._closed:
+            if was_busy and reusable and not self._closed:
                 self._idle.append(worker)
                 return
-        worker.stop()
+        # Double release (or release after ``close`` took the worker idle)
+        # must not resurrect a stopped sandbox into ``_idle`` above.
+        if was_busy:
+            worker.stop()
 
     def close(self) -> None:
         """Stop every sandbox; runs still in flight end with an error."""

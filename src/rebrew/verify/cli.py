@@ -29,8 +29,10 @@ lazy import contextlib
 lazy import copy
 lazy import json
 lazy import math
+lazy from collections.abc import Mapping
 lazy from datetime import UTC, datetime
 lazy from pathlib import Path
+lazy from types import MappingProxyType
 
 lazy from rebrew.metadata.storage import metadata_store
 
@@ -2587,7 +2589,7 @@ def _inventory_count(cfg: ProjectConfig, reversed_dir: Path) -> int:
         return 0
 
 
-def _library_header_rows(cfg: Any) -> dict[int, dict[str, str]]:
+def _library_header_rows(cfg: Any) -> dict[int, Mapping[str, str]]:
     """Rows the ``library_*.h`` headers of this target contribute, cached.
 
     Keyed on the target's source root, the header paths and their
@@ -2665,18 +2667,24 @@ def _library_header_rows(cfg: Any) -> dict[int, dict[str, str]]:
             "name": entry.name,
             "symbol": entry.symbol,
         }
+    # Publish an immutable view: the cache hands this same mapping to
+    # concurrent readers, so a caller must not be able to mutate a row (or
+    # the row set) another worker is reading.
+    frozen: dict[int, Mapping[str, str]] = {
+        va: MappingProxyType(row) for va, row in rows.items()
+    }
     # Bounded LRU, not clear-on-miss: ``verify --all-targets`` walks one
     # target per iteration in this process, and a single slot re-parsed the
     # whole ``library_*.h`` tree on every target's turn.
     with _LIBRARY_HEADER_CACHE_LOCK:
-        _LIBRARY_HEADER_CACHE[key] = rows
+        _LIBRARY_HEADER_CACHE[key] = frozen
         _LIBRARY_HEADER_CACHE.move_to_end(key)
         while len(_LIBRARY_HEADER_CACHE) > _LIBRARY_HEADER_CACHE_MAX:
             del _LIBRARY_HEADER_CACHE[next(iter(_LIBRARY_HEADER_CACHE))]
-    return rows
+    return frozen
 
 
-_LIBRARY_HEADER_CACHE: OrderedDict[Any, dict[int, dict[str, str]]] = OrderedDict()
+_LIBRARY_HEADER_CACHE: OrderedDict[Any, dict[int, Mapping[str, str]]] = OrderedDict()
 _LIBRARY_HEADER_CACHE_MAX = 8
 # Guarded: verify -j N resolves library VAs from worker threads.
 _LIBRARY_HEADER_CACHE_LOCK = threading.Lock()
@@ -2699,7 +2707,7 @@ def _library_vas(cfg: Any, entries: list[SourceBinding]) -> set[int]:
     """
     from rebrew.naming import external_vas
 
-    rows = {
+    rows: dict[int, Mapping[str, str]] = {
         e.va: {
             "kind": getattr(e, "kind", "") or "",
             "module": getattr(e, "module", "") or "",

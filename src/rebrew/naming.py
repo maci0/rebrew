@@ -11,7 +11,7 @@ import re
 from typing import TYPE_CHECKING
 lazy import bisect
 lazy import unicodedata
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 lazy import capstone
@@ -476,7 +476,7 @@ def scope_to_target(
 
 
 def external_vas(
-    existing: dict[int, dict[str, str]],
+    existing: Mapping[int, Mapping[str, str]],
     external_libs: dict[str, str] | set[str] | list[str] | None = None,
 ) -> set[int]:
     """VAs whose row is external ``.lib`` code — "not our work".

@@ -1149,6 +1149,49 @@ out.write_text(json.dumps(runs))
 """
 
 
+class TestSessionPoolReleaseRace:
+    def test_release_and_close_do_not_stop_twice_or_resurrect(self, tmp_path: Path) -> None:
+        import threading
+
+        pool = unshare._SessionPool(1)
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._stopped = False
+        lock = threading.Lock()
+        calls = [0]
+
+        def stop() -> None:
+            with lock:
+                calls[0] += 1
+                if worker._stopped:
+                    raise RuntimeError("double stop")
+                worker._stopped = True
+
+        worker.stop = stop  # type: ignore[method-assign]
+        worker.interrupt = lambda: None  # type: ignore[method-assign]
+        worker.key = object()  # type: ignore[assignment]
+        with pool._changed:
+            pool._busy.add(worker)
+        barrier = threading.Barrier(2)
+
+        def release() -> None:
+            barrier.wait()
+            pool.release(worker, reusable=True)
+
+        def close() -> None:
+            barrier.wait()
+            pool.close()
+
+        threads = [threading.Thread(target=release), threading.Thread(target=close)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert not any(thread.is_alive() for thread in threads)
+        assert calls[0] == 1
+        with pool._changed:
+            assert worker not in pool._idle
+
+
 class TestWarmSessions:
     @staticmethod
     def _project(

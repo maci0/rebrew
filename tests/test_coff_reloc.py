@@ -613,3 +613,30 @@ def test_scan_anchor_error_names_project_relative_file(tmp_path: Path) -> None:
     )
     with pytest.raises(CatalogScanError, match=r"src/parse_me\.c:.*address must precede"):
         build_name_to_va(load_config(tmp_path))
+
+
+def test_catalog_va_set_is_immutable_and_shared_safely() -> None:
+    import threading
+
+    from rebrew.compare.coff_reloc import _catalog_va_set
+
+    name_to_va = {f"_f{i}": 0x1000 + i for i in range(2000)}
+    result = _catalog_va_set(name_to_va)
+    assert isinstance(result, frozenset)
+    with pytest.raises(AttributeError):
+        result.add(0x9999)  # type: ignore[attr-defined]
+    errors: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            for _ in range(50):
+                assert len(_catalog_va_set(name_to_va)) == 2000
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=work) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert errors == []
