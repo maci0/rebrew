@@ -6513,8 +6513,8 @@ class TestHttpTransport:
             finally:
                 connection.close()
 
-    def test_health_and_metrics(self, slot_free_server: tuple[int, Path]) -> None:
-        port, _workspace = slot_free_server
+    def test_health_and_metrics(self, server: tuple[int, Path]) -> None:
+        port, _workspace = server
         auth = {"Authorization": f"Bearer {TOKEN}"}
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
         try:
@@ -6524,13 +6524,13 @@ class TestHttpTransport:
             assert resp.status == 200
             payload = json.loads(body)
             assert payload["status"] == "up"
-            # The health answer counts itself: ``_record_answer`` runs on
-            # send_response before the body is built, so a counter stuck at
-            # 0 (or never incremented) fails here.  Earlier tests on this
-            # class-scoped server already counted requests, so only the
-            # increment to the following /metrics read is exact.
-            requests_first = payload["requests"]
-            assert isinstance(requests_first, int) and requests_first >= 1
+            # A server of its own, so the counts are exact.  ``requests``
+            # counts answered requests: the snapshot is read before this
+            # answer's status line, which records it, so the first health
+            # read is 0 and the next /metrics read counts this answer.  On
+            # the shared server the count depended on which tests reached it
+            # first (under xdist, possibly none).
+            assert payload["requests"] == 0
             assert isinstance(payload["latency_ms_avg"], float)
             assert payload["latency_ms_avg"] >= 0.0
             assert isinstance(payload["uptime_seconds"], float)
@@ -6550,7 +6550,7 @@ class TestHttpTransport:
                 for line in text.splitlines()
                 if line.startswith("rebrew_ops_requests_total ")
             )
-            assert requests_total == requests_first + 1, text
+            assert requests_total == 1, text
             assert "rebrew_ops_errors_total" in text
             assert "rebrew_ops_latency_ms_total" in text
             # One Prometheus histogram family: its TYPE names the family, the buckets are cumulative, and exactly
