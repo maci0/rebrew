@@ -374,9 +374,10 @@ class TestBackendContract:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             ddl = " ".join(
                 connection.execute(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type='table' AND name='metadata_documents'"
-                ).fetchone()[0].split()
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+                )
+                .fetchone()[0]
+                .split()
             )
         assert "typeof(content) = 'text'" in ddl
         assert "typeof(revision) = 'integer'" in ddl

@@ -316,8 +316,7 @@ class PgsqlStore:
             ):
                 if definition not in present_checks:
                     connection.execute(
-                        f"ALTER TABLE {_TABLE} ADD CONSTRAINT {name} "
-                        f"{definition} NOT VALID"
+                        f"ALTER TABLE {_TABLE} ADD CONSTRAINT {name} {definition} NOT VALID"
                     )
                     connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {name}")
             if _PATH_CHECK_DEF not in present_checks:

@@ -933,7 +933,9 @@ def _load_regular(path: Path, fmt: str, resolved: str, size: int) -> BinaryInfo:
     info = _parse_regular(path, fmt, data)
     if info.format == "pe":
         layout = asdict(info)
-        payload = json.dumps([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}]).encode("utf-8")
+        payload = json.dumps([key, {name: layout[name] for name in _PE_LAYOUT_FIELDS}]).encode(
+            "utf-8"
+        )
         if len(payload) + 32 <= _PE_LAYOUT_CACHE_LIMIT:
             with contextlib.suppress(OSError):
                 atomic_write_bytes(

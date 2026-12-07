@@ -245,9 +245,7 @@ def bench_catalog_grid() -> dict[str, Any]:
         os.chdir(root)
         try:
             # Import and configure the CLI before measuring repeated catalog reads.
-            warm = runner.invoke(
-                app, ["coverage", "catalog", "--json"], catch_exceptions=False
-            )
+            warm = runner.invoke(app, ["coverage", "catalog", "--json"], catch_exceptions=False)
             assert warm.exit_code == 0
             payload_sink: list[str] = [warm.stdout]
 
@@ -538,9 +536,7 @@ def bench_parse_tree() -> dict[str, Any]:
         # Full names and addresses, not only the count: 1000 placeholder
         # bindings would pass ``len == 1000`` while timing no parse/merge.
         expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
-        assert sink and all(seen == expected for seen in sink), (
-            "parse tree returned wrong bindings"
-        )
+        assert sink and all(seen == expected for seen in sink), "parse tree returned wrong bindings"
         return {"ops": 1000, **row}
 
 

@@ -113,9 +113,7 @@ class TestParsedDocumentCache:
         os.replace(replacement, cache_path)
         assert _read_doc_cache(store, new, None, "digest-a") == {("GAME", 0x1000): {"name": "g"}}
 
-    def test_same_stat_rewrite_of_aged_store_is_not_served_stale(
-        self, tmp_path: Path
-    ) -> None:
+    def test_same_stat_rewrite_of_aged_store_is_not_served_stale(self, tmp_path: Path) -> None:
         """A same-size rewrite with a restored mtime must not serve the old parse.
 
         The fingerprint only hashes racy files; an aged store's stat cannot

@@ -821,7 +821,10 @@ class TestInvalidateToolchainDigest:
         assert image_present("rebrew/msvc:6.0-win32") is False
         assert (container_runtime(), "rebrew/msvc:6.0-win32") not in toolchain_mod._image_presence
         assert image_present("rebrew/msvc:6.0-win32") is True
-        assert toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")] is not None
+        assert (
+            toolchain_mod._image_presence[(container_runtime(), "rebrew/msvc:6.0-win32")]
+            is not None
+        )
         assert calls["n"] == 2
 
     def test_image_present_inspect_timeout_is_retryable(self, monkeypatch) -> None:

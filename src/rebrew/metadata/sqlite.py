@@ -1786,9 +1786,7 @@ def _read_project_config(config: Path) -> dict[str, Any]:
     return load_tomllib(config)
 
 
-def _config_relpaths(
-    root: Path, key: str, *, want_dir: bool, required: bool = False
-) -> list[Path]:
+def _config_relpaths(root: Path, key: str, *, want_dir: bool, required: bool = False) -> list[Path]:
     """Project-relative paths named by *key* under ``[targets.*]`` at *root*.
 
     Only relative, in-tree entries that exist as the requested kind are

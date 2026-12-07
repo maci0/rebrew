@@ -301,6 +301,7 @@ class TestGlobalNameAndType:
 class TestCommentWrapping:
     def test_declib_rewrap_compares_equal(self) -> None:
         """declib wraps comment text at 100 columns, also after a word's hyphen."""
+        pytest.importorskip("declib", reason="binsync extra (declib) not installed")
         from rebrew.binsync import serial
         from rebrew.binsync.state import normalize_comment_text
 

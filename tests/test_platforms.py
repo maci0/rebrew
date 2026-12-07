@@ -25,7 +25,10 @@ from rebrew.ops.core import DISPATCH_SCHEMA_SHA256
 #: Seconds a test waits for the server to say where it listens, and for one answer.
 WAIT_SECONDS = 120
 
-TOKEN = "t" * 32
+#: 32+ bytes and 8+ distinct characters: serve refuses a repeated
+#: low-variety token at startup (see ``ops.serve``), so the probe's token
+#: must clear the same bar a real operator token does.
+TOKEN = "-".join(f"platformprobe{i}" for i in range(4))
 
 
 def test_every_rebrew_module_imports() -> None:
@@ -252,6 +255,11 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
         seen: list[str] = []
         port = 0
         while not port:
+            # A server that exits before printing its port must fail fast:
+            # poll before blocking so its final lines are drained and named
+            # instead of waiting out WAIT_SECONDS for a line that never comes.
+            if server.poll() is not None:
+                raise AssertionError(f"serve exited {server.returncode}: {_drain(lines, seen)}")
             try:
                 line = lines.get(timeout=WAIT_SECONDS)
             except queue.Empty:
@@ -260,8 +268,6 @@ def test_ops_serve_answers_its_release_op_and_a_supervised_op(tmp_path: Path) ->
             found = re.search(r"serving rebrew ops on http://127\.0\.0\.1:(\d+)", line)
             if found:
                 port = int(found[1])
-            elif server.poll() is not None:
-                raise AssertionError(f"serve exited {server.returncode}: {''.join(seen)}")
         status, release = _post(port, "rebrew.release", {})
         assert status == 200, release
         assert (release["release"], release["schema_sha256"]) == (

@@ -6661,9 +6661,7 @@ class TestHttpTransport:
                 "127.0.0.1", port, timeout=WAIT_SECONDS, source_address=("127.0.0.2", 0)
             )
             try:
-                connection.request(
-                    method, path, body=b"{}" if method == "POST" else None
-                )
+                connection.request(method, path, body=b"{}" if method == "POST" else None)
                 response = connection.getresponse()
                 body = json.loads(response.read())
                 # 401 until the per-peer burst trips, then the same
@@ -6716,9 +6714,7 @@ class TestHttpTransport:
         ):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
             try:
-                connection.request(
-                    method, path, headers={"Authorization": f"Bearer {TOKEN}"}
-                )
+                connection.request(method, path, headers={"Authorization": f"Bearer {TOKEN}"})
                 response = connection.getresponse()
                 response.read()
                 assert (response.status, response.getheader("Allow")) == (status, allow), (

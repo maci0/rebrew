@@ -1038,7 +1038,9 @@ def _review(
                 copies=copies,
             )
             raw, candidate, edits = plan.original, plan.candidate, plan.edits
-            ids = json.dumps(headers.image_ids(), sort_keys=True).encode("utf-8") if headers else b""
+            ids = (
+                json.dumps(headers.image_ids(), sort_keys=True).encode("utf-8") if headers else b""
+            )
             policy = b"\0verify" if verify else b""
             if simplify:
                 inputs = {

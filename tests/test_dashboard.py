@@ -1012,7 +1012,13 @@ class TestHandle:
         assert 'role="status" aria-live="polite"' in body
         # Each empty state is its own polite live region (WCAG 4.1.3): a
         # zero-count message alone leaves the next action unspoken.
-        for empty_id in ("empty-state", "sections-empty", "globals-empty", "history-empty", "no-targets"):
+        for empty_id in (
+            "empty-state",
+            "sections-empty",
+            "globals-empty",
+            "history-empty",
+            "no-targets",
+        ):
             assert f'id="{empty_id}" hidden role="status"' in body, empty_id
         assert "function announceEmpty" in body
         assert 'id="dashboard-error" role="alert" hidden' in body

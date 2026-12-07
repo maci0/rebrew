@@ -294,7 +294,9 @@ def main(
     page = deviations_all[offset:]
     shown = page[:limit]
     truncated = len(page) > limit
-    rounding_report = audit_rounding(expected_text_function_extents(cfg), actual) if rounding else None
+    rounding_report = (
+        audit_rounding(expected_text_function_extents(cfg), actual) if rounding else None
+    )
 
     if json_output:
         payload: dict[str, Any] = {

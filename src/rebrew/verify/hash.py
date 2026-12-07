@@ -29,6 +29,7 @@ from rebrew.utils import (
 )
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
 
+
 def _is_racy(mtime_ns: int) -> bool:
     # Delegate to the shared anchor: a forward wall step must not age a
     # same-tick file past the window (see utils.is_racy_stat).

@@ -86,7 +86,9 @@ def _tidy(root: Path, raw: bytes) -> dict[Path, tuple[bytes, bytes]]:
                     raise ValueError("replacement text must be a string")
             except (KeyError, TypeError) as exc:
                 raise ValueError("invalid Clang-Tidy replacement") from exc
-            edits.setdefault(path, set()).add((offset, length, replacement.encode("utf-8", errors="surrogateescape")))
+            edits.setdefault(path, set()).add(
+                (offset, length, replacement.encode("utf-8", errors="surrogateescape"))
+            )
     changes = {}
     for path, file_edits in sorted(edits.items()):
         original = path.read_bytes()

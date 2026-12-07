@@ -748,7 +748,9 @@ def records_hash(records: dict[str, dict[str, Any]]) -> str:
         for key, fields in records.items()
     }
     return hashlib.sha256(
-        json.dumps(normalized, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(normalized, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
     ).hexdigest()
 
 

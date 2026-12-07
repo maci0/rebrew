@@ -621,7 +621,11 @@ def capture_invocation_args(ctx: TyperContext, args: list[str]) -> None:
     """
     if ctx.resilient_parsing:
         return
-    global _invocation_args_json, _invocation_root_choice, _invocation_root_ctx, _invocation_root_seen
+    global \
+        _invocation_args_json, \
+        _invocation_root_choice, \
+        _invocation_root_ctx, \
+        _invocation_root_seen
     is_root = ctx.parent is None
     with _invocation_lock:
         # Click re-parses a group with the same context after stripping a
@@ -1532,7 +1536,14 @@ def run_cli(app: Callable[[], Any]) -> None:
     shared ``--version``/``--verbose``/``--quiet`` flags from
     :func:`add_global_options`.
     """
-    global _error_written, _invocation_args_json, _invocation_json_mode, _invocation_root_choice, _invocation_root_ctx, _invocation_root_seen, _invocation_value_options
+    global \
+        _error_written, \
+        _invocation_args_json, \
+        _invocation_json_mode, \
+        _invocation_root_choice, \
+        _invocation_root_ctx, \
+        _invocation_root_seen, \
+        _invocation_value_options
     # Typer registers its shell-completion classes only on the
     # --show-completion path (add_completion=False here skips it), so the
     # completion entry point would find an empty registry and exit 1 with
