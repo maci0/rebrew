@@ -753,6 +753,24 @@ class TestGraphArtifacts:
         else:
             assert result.stdout == ""
 
+    def test_json_node_without_address_has_null_va(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from rebrew.depgraph import app
+
+        node: NodeInfo = {"status": "EXTERN", "va": None, "size": 0, "file": "", "symbol": "_ext"}
+        monkeypatch.setattr(
+            "rebrew.depgraph.require_config", lambda **kw: SimpleNamespace(reversed_dir=tmp_path)
+        )
+        monkeypatch.setattr(
+            "rebrew.depgraph.build_graph", lambda *a, **kw: ({"sym:_ext": node}, [], [])
+        )
+        result = CliRunner().invoke(app, ["--json"])
+        assert result.exit_code == 0, result.output
+        assert cli_payload(result)["nodes"]["sym:_ext"]["va"] is None
+
     def test_failed_artifact_write_returns_json_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

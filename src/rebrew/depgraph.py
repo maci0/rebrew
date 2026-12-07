@@ -939,7 +939,7 @@ def main(
                 "nodes": {
                     name: {
                         "status": info["status"],
-                        "va": f"0x{info['va']:08x}" if info["va"] is not None else "0x0",
+                        "va": f"0x{info['va']:08x}" if info["va"] is not None else None,
                         "file": info["file"],
                         "symbol": info.get("symbol", "") or name,
                     }
