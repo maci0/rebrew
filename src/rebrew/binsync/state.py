@@ -34,6 +34,15 @@ _NOTE_PREFIX = "[rebrew:note]"
 _GHIDRA_PREFIX = "[rebrew:ghidra]"
 
 
+def _sync_identity(key: str) -> tuple[str, str, int] | None:
+    """Parse ``<kind>.<module>.<hex-va>``; ``None`` for non-function/global keys."""
+    kind, identity = key.split(".", 1)
+    if kind not in {"function", "global"}:
+        return None
+    module, address = identity.rsplit(".", 1)
+    return kind, unicodedata.normalize("NFC", module), int(address, 16)
+
+
 def containing_va(candidates: list[tuple[int, int]], addr: int) -> int | None:
     """VA of the first ``(va, size)`` candidate whose range contains *addr*."""
     for va, size in candidates:
@@ -1008,12 +1017,11 @@ def sync_health(
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     indexed: dict[int, object] | None = None
     for key, values in local.items():
-        kind, identity = key.split(".", 1)
-        if kind not in {"function", "global"}:
+        parsed = _sync_identity(key)
+        if parsed is None:
             continue
-        module, address = identity.rsplit(".", 1)
-        va = int(address, 16)
-        metadata_key = (unicodedata.normalize("NFC", module), va)
+        kind, module, va = parsed
+        metadata_key = (module, va)
         if kind == "function":
             if function_entries is None:
                 function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
@@ -1193,11 +1201,10 @@ def record_sync_origins(
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     data_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     for key in after.keys() & remote.keys():
-        kind, identity = key.split(".", 1)
-        if kind not in {"function", "global"}:
+        parsed = _sync_identity(key)
+        if parsed is None:
             continue
-        module, address = identity.rsplit(".", 1)
-        va = int(address, 16)
+        kind, module, va = parsed
         accepted = {}
         for field, value in remote[key].items():
             normalized = normalize_sync_value(field, value, kind=kind)
@@ -1212,7 +1219,7 @@ def record_sync_origins(
         # One read-only snapshot per store for the whole reconciliation. A
         # granular getter here resolved and fingerprinted the same document and
         # copied the selected row for every changed identity.
-        metadata_key = (unicodedata.normalize("NFC", module), va)
+        metadata_key = (module, va)
         if kind == "function":
             if function_entries is None:
                 function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)

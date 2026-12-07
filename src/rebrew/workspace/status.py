@@ -209,6 +209,29 @@ FUZZY_STATUSES: tuple[str, ...] = ("NEAR_MATCHING", "PROVEN")
 PARTIAL_COMPARISON_STATUSES: tuple[str, ...] = ("NEAR_MATCHING", "STUB", "SIZE_MISMATCH")
 
 
+def effective_status(ann_status: str, cached: str | None) -> str:
+    """Status reported for a function: *ann_status* overlaid by the verify-cache
+    verdict *cached* (``None`` when uncached), both canonicalized.
+
+    Metadata PROVEN and SKIP win: ``rebrew prove`` compiles after any cached
+    verdict (the next verify/test replaces PROVEN), and SKIP is user parking.
+    Metadata STUB wins over the cache's SIZE_MISMATCH/MISSING_SIZE/STUB (a
+    stub's size mismatch is expected); every other cached verdict wins.
+    A sourced function without either status defaults to STUB.
+    """
+    ann = canonical_status(ann_status or "")
+    cache = canonical_status(cached) if cached and str(cached).strip() else None
+    if ann in ("PROVEN", "SKIP"):
+        return ann
+    if (
+        ann == "STUB"
+        and cache is not None
+        and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
+    ):
+        return ann
+    return cache or ann or "STUB"
+
+
 def _count(result: Mapping[str, Any], key: str) -> int | None:
     value = result.get(key)
     return value if type(value) is int and value >= 0 else None

@@ -24,7 +24,7 @@ lazy from rebrew.utils import (
     last_change_ns,
     merged_span_bytes,
 )
-lazy from rebrew.workspace.status import MATCHED_STATUSES, STATUS_ALIASES, STUB_PLACEHOLDER_STATUSES
+lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
 log = logging.getLogger(__name__)
 
@@ -716,45 +716,6 @@ def load_verify_details(
             continue
         details[va] = (status, bool(entry_data.get("effective_match", False)))
     return details
-
-
-def _canonical_status_fast(value: str) -> str:
-    """Canonical status without the alias lookup on the hot path.
-
-    Most inputs are already canonical TOML/cache spellings; only the
-    ``NEAR_MATCH`` alias needs folding.  ``canonical_status`` in
-    ``metadata.functions`` remains the full normalization for cold paths.
-    """
-    folded = value.strip().upper()
-    return STATUS_ALIASES.get(folded, folded)
-
-
-def effective_status(ann_status: str, cached: str | None) -> str:
-    """The status reported for a function: metadata *ann_status* overlaid by
-    the verify cache verdict *cached* (``None`` when uncached).
-
-    Both sides are canonical spellings (``canonical_status``): upper case,
-    trimmed, with the ``NEAR_MATCH`` alias folded to ``NEAR_MATCHING``. The
-    writer already stores that spelling; a hand-edited lower-case row must
-    take the same branch.
-
-    Metadata PROVEN and SKIP win: `rebrew prove` compiles after any cached
-    verdict (the next verify/test replaces PROVEN), and SKIP is user parking.
-    Metadata STUB wins over the cache's SIZE_MISMATCH/MISSING_SIZE/STUB (a
-    stub's size mismatch is expected); every other cached verdict wins.
-    A sourced function without either status defaults to STUB.
-    """
-    ann = _canonical_status_fast(ann_status or "")
-    cache = _canonical_status_fast(cached) if cached and str(cached).strip() else None
-    if ann in ("PROVEN", "SKIP"):
-        return ann
-    if (
-        ann == "STUB"
-        and cache is not None
-        and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
-    ):
-        return ann
-    return cache or ann or "STUB"
 
 
 #: Fill bytes the linker and compiler place between functions.

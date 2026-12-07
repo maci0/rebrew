@@ -21,7 +21,7 @@ from pathlib import Path
 lazy import json
 lazy import shutil
 lazy import subprocess
-lazy from collections.abc import Iterable, Iterator
+lazy from collections.abc import Iterable, Iterator, Mapping
 lazy from typing import Any
 
 import typer
@@ -371,6 +371,34 @@ def _exact_source_key(source_path: Path, cand_list: list[str], root: Path | None
     return None
 
 
+def _ninja_flag_drift(
+    build_ninja: Path,
+    known_by_source: Mapping[str, Iterable[str]],
+    root: Path,
+) -> tuple[int, list[dict[str, str]]]:
+    """Flag tokens in *build_ninja* compile rules missing from *known_by_source*."""
+    drift: list[dict[str, str]] = []
+    checked = 0
+    for obj, src, flag_tokens in _parse_ninja_compile_flags(
+        build_ninja.read_text(encoding="utf-8", errors="replace")
+    ):
+        key = _match_source_key(Path(src), known_by_source, root)
+        if key is None:
+            continue
+        checked += 1
+        known = set(known_by_source[key])
+        for token in _codegen_flags(flag_tokens):
+            if token not in known:
+                drift.append({"obj": obj, "flag": token})
+    return checked, drift
+
+
+def _source_exists(src: str, root: Path) -> bool:
+    """Whether *src* names an existing file (absolute, else under *root*)."""
+    path = Path(src)
+    return (path if path.is_absolute() else root / path).exists()
+
+
 def _check_ninja_objects(build_dir: Path, checked: int) -> dict[str, Any] | None:
     """Run ``ninja -n`` to verify object/header freshness without executing recipes."""
     if shutil.which("ninja") is None:
@@ -545,11 +573,7 @@ def _check_file_api(
             "message": f"CMake File API codemodel in {build_dir} lists no compiled sources",
         }
 
-    def _resolves(src: str) -> bool:
-        path = Path(src)
-        return (path if path.is_absolute() else root / path).exists()
-
-    absent = [s for s in order if not _resolves(s)]
+    absent = [s for s in order if not _source_exists(s, root)]
     if absent:
         first = ", ".join(absent[:4])
         return {
@@ -569,18 +593,7 @@ def _check_file_api(
 
     # Cross-check generated compile rules against the authoritative File API record.
     if build_ninja.is_file():
-        ninja_edges = _parse_ninja_compile_flags(
-            build_ninja.read_text(encoding="utf-8", errors="replace")
-        )
-        for obj, src, flag_tokens in ninja_edges:
-            key = _match_source_key(Path(src), sources_map, root)
-            if key is None:
-                continue
-            checked += 1
-            known = sources_map[key]
-            for token in _codegen_flags(flag_tokens):
-                if token not in known:
-                    drift.append({"obj": obj, "flag": token})
+        checked, drift = _ninja_flag_drift(build_ninja, sources_map, root)
     elif cc is not None:
         for entry in cc:
             src = entry["file"]
@@ -659,18 +672,7 @@ def _check_compile_commands(
     build_ninja = build_dir / "build.ninja"
     if build_ninja.is_file():
         by_file = {e["file"]: set(e["tokens"]) for e in entries}
-        checked = 0
-        for obj, src, flag_tokens in _parse_ninja_compile_flags(
-            build_ninja.read_text(encoding="utf-8", errors="replace")
-        ):
-            key = _match_source_key(Path(src), by_file, root)
-            if key is None:
-                continue
-            checked += 1
-            known = by_file[key]
-            for token in _codegen_flags(flag_tokens):
-                if token not in known:
-                    drift.append({"obj": obj, "flag": token})
+        checked, drift = _ninja_flag_drift(build_ninja, by_file, root)
         if drift:
             first = ", ".join(
                 f"{Path(d['obj'].replace(chr(92), '/')).name}:{d['flag']}" for d in drift[:4]
@@ -743,11 +745,7 @@ def check(
     # A source renamed or deleted since configure leaves stale build rules.
     # Check before comparing flags: missing objects are absent from `recorded`,
     # so the flag check would silently skip them.
-    def _resolves(src: str) -> bool:
-        path = Path(src)
-        return (path if path.is_absolute() else root / path).exists()
-
-    absent = [s for s in parse_sources(build_text) if not _resolves(s)]
+    absent = [s for s in parse_sources(build_text) if not _source_exists(s, root)]
     if absent:
         first = ", ".join(absent[:4])
         return {

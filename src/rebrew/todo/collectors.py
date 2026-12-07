@@ -31,8 +31,7 @@ lazy from rebrew.workspace.status import (
     FUZZY_STATUSES,
     INFRASTRUCTURE_STATUSES,
     MATCHED_STATUSES,
-    STATUS_ALIASES,
-    STUB_PLACEHOLDER_STATUSES,
+    effective_status,
 )
 
 from .models import (
@@ -65,26 +64,6 @@ from .models import (
 )
 
 log = logging.getLogger(__name__)
-
-
-def _default_effective_status(ann_status: str, cached: str | None) -> str:
-    """Fallback overlay matching ``rebrew.status.effective_status``."""
-
-    def _fold(value: str) -> str:
-        folded = value.strip().upper()
-        return STATUS_ALIASES.get(folded, folded)
-
-    ann = _fold(ann_status or "")
-    cache = _fold(cached) if cached and str(cached).strip() else None
-    if ann in ("PROVEN", "SKIP"):
-        return ann
-    if (
-        ann == "STUB"
-        and cache is not None
-        and (cache == "STUB" or cache in STUB_PLACEHOLDER_STATUSES)
-    ):
-        return ann
-    return cache or ann or "STUB"
 
 
 def _default_angr_available() -> bool:
@@ -177,7 +156,7 @@ def collect_active_functions(
     """
     from rebrew.metadata.document import canonical_va_key
 
-    overlay_status = effective_status_fn or _default_effective_status
+    overlay_status = effective_status_fn or effective_status
     probe_angr = prover_available_fn or _default_angr_available
 
     items: list[TodoItem] = []
@@ -477,7 +456,7 @@ def collect_prover_candidates(
     """Collect functions suitable for symbolic equivalence proving."""
     # find_spec probe; never import angr here (import costs ~0.5 s).
     probe_angr = prover_available_fn or _default_angr_available
-    overlay_status = effective_status_fn or _default_effective_status
+    overlay_status = effective_status_fn or effective_status
 
     has_angr = probe_angr()
     if not has_angr:
