@@ -18,7 +18,7 @@ from typing import Any
 lazy import bisect
 lazy from pathlib import Path, PureWindowsPath
 
-lazy from rebrew.utils import fold_ident
+lazy from rebrew.utils import fold_ident, try_parse_int
 
 # ---------------------------------------------------------------------------
 # Relocation sites
@@ -57,7 +57,8 @@ def defined_data_rows(cfg: Any, link_symbols: set[str], *, unique: bool = False)
         c_name = symbol[1:]
         if symbol not in link_symbols or not symbol.startswith("_") or not is_safe_c_ident(c_name):
             continue
-        rows.append(DataRow(va, max(int(fields.get("size") or 1), 1), c_name))
+        # try_parse_int: bare int() truncates 12.9->12; corrupt size reads as 1.
+        rows.append(DataRow(va, max(try_parse_int(fields.get("size") or 1) or 1, 1), c_name))
     return sorted(rows, key=lambda row: (row.va, row.name))
 
 

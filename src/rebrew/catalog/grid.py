@@ -26,7 +26,7 @@ lazy from rebrew.catalog.registry import RegistryEntry, is_jump_table
 lazy from rebrew.formats.import_table import IMPORT_THUNK_SIZE, find_import_stubs
 lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.metadata.data import DATA_STATUS_UNCHECKED
-lazy from rebrew.utils import floor_pct, merged_span_bytes
+lazy from rebrew.utils import floor_pct, merged_span_bytes, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES, STATUS_ALIASES
 
 log = logging.getLogger(__name__)
@@ -562,10 +562,8 @@ def build_coverage_data(
                 # forever appending empty segments.  No byte evidence, no item.
                 # The converted int is what gets stored: a numeric string would
                 # otherwise pass the guard and reach the cell arithmetic below.
-                try:
-                    size = int(gdata.get("size", 4))
-                except TypeError, ValueError:
-                    size = 0
+                # try_parse_int: bare int() truncates 12.9->12 and OverflowErrors on inf.
+                size = try_parse_int(gdata.get("size", 4)) or 0
                 if size <= 0:
                     continue
                 if 0 <= off < sec_size:

@@ -35,6 +35,7 @@ lazy from rebrew.config import target_module
 lazy from rebrew.intake import classify_all
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
+lazy from rebrew.utils import try_parse_int
 
 app = typer.Typer(
     help="Document unmatched functions as STUB skeletons + blockers.",
@@ -127,7 +128,9 @@ def main(
             module = info.get("module") or cfg.module
             entry = metadata.get((unicodedata.normalize("NFC", module), va)) or {}
             if info.get("status") == "STUB" and not entry.get("blocker"):
-                size = int(info.get("size") or 0)
+                # try_parse_int: bare int() truncates 12.9->12 / True->1 and
+                # raises OverflowError on inf; a corrupt size is unknown.
+                size = try_parse_int(info.get("size") or 0) or 0
                 fields: dict[str, Any] = {"blocker": blocker_reason(family, size, "")}
                 # Same self-heal as classify_all: a blocker for a size-less
                 # stub is incomplete — record the binary-derived size so

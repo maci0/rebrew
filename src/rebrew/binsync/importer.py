@@ -80,6 +80,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     strip_body,
+    try_parse_int,
 )
 lazy from rebrew.workspace.names import is_placeholder_name
 
@@ -387,7 +388,8 @@ def normalize_stack_vars(stack_vars: Any) -> dict[str, dict[str, Any]]:
         str(offset): {
             "name": str(value.get("name") or ""),
             "type": str(value.get("type") or ""),
-            "size": int(value.get("size") or 0),
+            # Remote size: bare int() truncates 12.9->12 and raises on inf.
+            "size": try_parse_int(value.get("size") or 0) or 0,
         }
         for offset, value in stack_vars.items()
         if isinstance(value, dict)
@@ -493,10 +495,8 @@ def _inventory_size(cfg: Any, va: int) -> int:
         return 0
     if entry is None:
         return 0
-    try:
-        return int(entry.get("size") or 0)
-    except TypeError, ValueError:
-        return 0
+    # try_parse_int: bare int() truncates 12.9->12; its except missed OverflowError on inf.
+    return try_parse_int(entry.get("size") or 0) or 0
 
 
 def _queue_stub(

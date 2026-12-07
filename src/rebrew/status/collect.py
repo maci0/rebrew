@@ -23,6 +23,7 @@ lazy from rebrew.utils import (
     floor_pct,
     last_change_ns,
     merged_span_bytes,
+    try_parse_int,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES, effective_status
 
@@ -1386,10 +1387,10 @@ def collect_status(
         (for example, at the first return before another branch's epilogue),
         so retain the larger extent, bounded by the next function and .text.
         """
-        try:
-            annotated = int(info.get("size") or 0)
-        except TypeError, ValueError:
-            annotated = 0
+        # Bare int() truncates a hand-edited float size (12.9 -> 12) and
+        # invents 1 from a bool; try_parse_int rejects both and OverflowError
+        # on inf, so a corrupt size reads as unknown instead of moving bytes.
+        annotated = try_parse_int(info.get("size") or 0) or 0
         inventory = size_by_va.get(va, 0)
         size = max(inventory, annotated) if va in library_vas else (annotated or inventory)
         # A negative SIZE is truthy, so it would win the selection above and

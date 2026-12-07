@@ -1998,6 +1998,27 @@ class TestCollectStatusSizeFallback:
         # Size came from the annotation metadata, not Ghidra.
         assert report.matched_bytes == 100
 
+    def test_nonintegral_float_size_reads_as_unknown_not_truncated(self, tmp_path: Path) -> None:
+        from rebrew.status import collect_status
+
+        cfg = _make_cfg(tmp_path)
+        src = tmp_path / "src"
+        src.mkdir()
+        # Hand-edited TOML size=12.9: bare int() truncated to 12 matched bytes.
+        write_source(
+            src / "func_a.c",
+            "/* ADDRESS: TEST 0x1000 */\n\nvoid func_a(void) {}\n",
+            encoding="utf-8",
+            metadata_fields={"TEST.0x1000": {"kind": "FUNCTION"}},
+        )
+        write_store_fixture(
+            tmp_path / "rebrew-functions.toml",
+            'format = 3\n["TEST.0x1000"]\nkind = "FUNCTION"\nsize = 12.9\nstatus = "EXACT"\n',
+            encoding="utf-8",
+        )
+        report = collect_status(cfg)  # type: ignore[arg-type]
+        assert report.matched_bytes == 0
+
 
 class TestCopiedSpanIndex:
     def test_matches_linear_scan(self) -> None:

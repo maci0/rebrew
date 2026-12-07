@@ -27,6 +27,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     split_source_lines,
+    try_parse_int,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
@@ -1908,7 +1909,8 @@ def grow_function_extent(
     module = module or module_for_va(filepath, target_va, directory)
     if not module:
         return False
-    old_size = int(get_entry(directory, target_va, module=module).get("size", 0))
+    # try_parse_int: bare int() truncates a hand-edited float size (12.9->12).
+    old_size = try_parse_int(get_entry(directory, target_va, module=module).get("size", 0)) or 0
     if new_size <= old_size:
         return False
     update_field(directory, target_va, "size", new_size, module=module, updated_by="fix-sizes")
@@ -1932,7 +1934,8 @@ def set_function_extents(directory: Path, sizes: dict[int, int], *, module: str)
     updates = [
         {"module": module, "va": va, "fields": {"size": size}, "updated_by": "fix-sizes"}
         for va, size in sorted(sizes.items())
-        if size > 0 and size != int(entries.get((module_key, va), {}).get("size", 0))
+        if size > 0
+        and size != (try_parse_int(entries.get((module_key, va), {}).get("size", 0)) or 0)
     ]
     return set_fields_batch(directory, updates) if updates else 0
 
