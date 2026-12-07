@@ -234,6 +234,11 @@ jobs:
           set -euo pipefail
           found="$(find .scratch/coverage-timings \( -name 'junit-*.xml' \) -print -quit 2>/dev/null || true)"
           if [ -n "$found" ]; then
+            if [ ! -s "$found" ] || ! grep -q '<testcase' "$found"; then
+              echo "ERROR: restored coverage timings $found hold no testcase;" >&2
+              echo "an unreadable or empty record must not read as balanced shards." >&2
+              exit 1
+            fi
             echo "RESTORED-coverage-timings: previous per-test timings"
             echo "found; shards balanced by recorded durations"
           else
@@ -326,6 +331,18 @@ jobs:
             uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs \
             --tb=short --durations=20 \
             --junitxml=build/coverage/junit-platforms.xml -p no:xdist
+      - name: Upload per-test timings (platforms)
+        # junit-platforms.xml is per-test times, but no CI step kept it past
+        # the runner, so a growing platform test was invisible until the
+        # job timeout. `always()` keeps failed and cancelled runs' records.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-platforms-${{ matrix.os }}
+          path: build/coverage/junit-platforms.xml
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14
 
   # Run the repository's pre-commit hooks on a clean checkout. The lint job
   # covers the skipped Ruff and mypy hooks. The test job covers pytest and
@@ -572,3 +589,14 @@ jobs:
       - name: CLI contract (round-trip / verify flags)
         # The Makefile target owns the greps so local `make all` and CI agree.
         run: make cli-contract
+      - name: Upload per-test timings (cli-contract)
+        # junit-clispec.xml is per-test times; without this upload it died
+        # with the runner and a growing clispec test was invisible.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-clispec
+          path: build/coverage/junit-clispec.xml
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 14

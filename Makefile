@@ -841,6 +841,11 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if [ "$${SKIP:-}" ]; then \
 	  echo "SKIPPED-hooks: $$SKIP (from SKIP env; hooks skipped by pre-commit)"; \
 	fi; \
+	case ",$${SKIP:-}," in *",pytest,"*|*",idempotency-check,"*) ;; *) \
+	  if [ "$${SKIP:-}" ]; then :; else \
+	    echo "SKIPPED-pre-push: pytest,idempotency-check (pre-push hooks not run by 'make check'; run 'make test' to exercise them)"; \
+	  fi ;; \
+	esac; \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
 	fi; \
@@ -1348,13 +1353,17 @@ gen-skills: ensure-uv
 		uv run --frozen python tools/render_skills.py
 
 # Verify rendered agent skills match packaged source (same as tests/test_skills_sync.py).
+# `-rs` names every skip reason and `--durations` plus the kept
+# junit-skills.xml record per-test times, as `make test` already does;
+# without them a skipped skills test reads as a full run in the log alone.
 gen-skills-check: ensure-uv
+	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
 		uv run --frozen python tools/render_skills.py --check
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
-		uv run --frozen pytest tests/test_skills_sync.py -v --tb=short
+		uv run --frozen pytest tests/test_skills_sync.py -v -rs --tb=short --durations=20 --junitxml=build/coverage/junit-skills.xml
 
 # Re-sync the MSVC flag axes from decomp.me. This maintainer target reads
 # a remote repository, so it needs

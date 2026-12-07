@@ -779,6 +779,55 @@ class TestCiPins:
         assert "--durations=20" in step["run"]
         assert "-rs" in step["run"]
 
+    def test_gen_skills_check_keeps_per_test_times(self) -> None:
+        """``gen-skills-check`` must not discard its pytest timings.
+
+        Its pytest was spelled bare (``-v`` only): a skipped skills test
+        left a bare count and a growing one left only a log line, while
+        ``make test``/``cli-contract``/``platforms`` keep ``-rs`` plus
+        ``--durations`` and a junit record. Same shape here, with the
+        directory created first so the write cannot fail on a clean tree.
+        """
+        recipe = (
+            MAKEFILE.read_text(encoding="utf-8")
+            .split("\ngen-skills-check:", 1)[1]
+            .split("\n\n", 1)[0]
+        )
+        assert "--junitxml=build/coverage/junit-skills.xml" in recipe
+        assert "--durations=20" in recipe
+        assert "-rs" in recipe
+        assert "mkdir -p build/coverage" in recipe
+
+    def test_gate_junit_records_are_uploaded_and_restored_loudly(self) -> None:
+        """Discarded timings and silent no-record restores must not recur.
+
+        The platforms and cli-contract jobs wrote junit records no step
+        uploaded, so per-test times died with the runner. Both jobs now
+        upload under ``always()`` (failed/cancelled runs keep theirs),
+        and the coverage-timings restore fails when the restored file
+        holds no testcase instead of reading an unreadable record as
+        balanced shards: a missing artifact still warns (first run).
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        for job_name, step_name, record in (
+            ("platforms", "Upload per-test timings (platforms)", "junit-platforms.xml"),
+            ("cli-contract", "Upload per-test timings (cli-contract)", "junit-clispec.xml"),
+        ):
+            steps = ci["jobs"][job_name]["steps"]
+            upload = next(step for step in steps if step["name"] == step_name)
+            assert upload["if"] == "${{ always() }}", step_name
+            assert upload["uses"].startswith("actions/upload-artifact@"), step_name
+            assert record in upload["with"]["path"], step_name
+            assert upload["with"]["if-no-files-found"] == "warn", step_name
+        test_steps = ci["jobs"]["test"]["steps"]
+        report = next(
+            step for step in test_steps if step["name"] == "Report coverage timings restored"
+        )
+        assert "<testcase" in report["run"]
+        assert "hold no testcase" in report["run"]
+
     def test_uv_env_names_the_resembl_clone_skip(self) -> None:
         """``clone-resembl: false`` must print its skip, like the matrix legs.
 
@@ -2622,6 +2671,7 @@ unshare() {
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe
+        assert "SKIPPED-pre-push: pytest,idempotency-check" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
         assert "SKIPPED-hooks: ruff-check,ruff-format,mypy" in pre_commit_job
