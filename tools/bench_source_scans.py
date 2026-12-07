@@ -47,22 +47,33 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
 
     functions = "".join(f"int f{i}(int x) {{ return x + {i}; }}\n" for i in range(500))
     if case == "parse_cache":
-        raw = functions.encode()
+        # Distinct source per iteration (index in a comment) so the
+        # per-thread parse memo never hits: this workload measures parsing.
+        # The original repeated one source 200x and timed the memo, passing a
+        # parsing regression unseen.  Output is a sink list of child counts.
+        sources = [(f"/* {i} */\n" + functions).encode() for i in range(200)]
         return lambda: [
-            c_parser.parse_c_source(src)[0].root_node.named_child_count
-            for _ in range(200)
-            for src in (functions, raw)
+            c_parser.parse_c_source(src)[0].root_node.named_child_count for src in sources
         ]
     if case == "signature_walk":
         source = "".join(f"int g{i}[4] = {{1, 2, 3, 4}};\n" for i in range(1000)) + functions
-        return lambda: [c_parser.function_signatures(source) for _ in range(5)]
+        # Distinct source per call: function_signatures memoizes per source,
+        # so repeating one source timed the memo after the first call.
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [c_parser.function_signatures(s) for s in variants]
     if case == "mask_conventions":
-        sources = (functions, functions.replace("int f", "int __stdcall f"))
-        return lambda: [c_parser.mask_msvc_syntax(src) for _ in range(10) for src in sources]
+        base = functions.replace("int f", "int __stdcall f")
+        variants = [f"/* {i} */\n" + base for i in range(10)] + [
+            f"/* {i} */\n" + functions for i in range(10)
+        ]
+        return lambda: [c_parser.mask_msvc_syntax(s) for s in variants]
     if case == "variable_text":
         locals_ = "".join(f'int v{i} = {i}; const char *s{i} = "hello";\n' for i in range(20))
         source = "".join(f"int g{i}; void f{i}(void) {{ {locals_} }}\n" for i in range(100))
-        return lambda: c_parser.find_extern_variables(source, include_definitions=True)
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [
+            c_parser.find_extern_variables(s, include_definitions=True) for s in variants
+        ]
     if case == "anchor_comments":
         source = "".join(
             f"/* ADDRESS: S 0x{0x1000 + i * 16:x} */\n/* {'comment ' * 60}\n */\n"
@@ -92,17 +103,20 @@ def workload(case: str, root: Path) -> Callable[[], Any]:
         return lambda: source_bindings(functions, root / "many.c", "S", root, root)
     if case == "variable_lines":
         source = "".join(f"/* {'padding ' * 10} */\nextern int g{i};\n" for i in range(3000))
-        return lambda: c_parser.find_extern_variables(source)
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [c_parser.find_extern_variables(s) for s in variants]
     if case == "asm_tokens":
         source = "".join(
             f"int f{i}(void) {{ __asm {{ mov eax, g\n add eax, 1\n }} return 0; }}\n"
             for i in range(300)
         )
-        return lambda: c_parser.mask_msvc_syntax(source)
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [c_parser.mask_msvc_syntax(s) for s in variants]
     if case == "pointer_names":
         params = ", ".join(f"int p{i}" for i in range(20))
         source = "".join(f"extern int (*callback{i})({params});\n" for i in range(300))
-        return lambda: c_parser.find_extern_variables(source)
+        variants = [f"/* {i} */\n" + source for i in range(5)]
+        return lambda: [c_parser.find_extern_variables(s) for s in variants]
     if case == "include_scan":
         from rebrew.source.paths import rebase_includes
 
@@ -149,8 +163,13 @@ def main() -> None:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         run = workload(args.case, Path(directory))
-        output = json.dumps(run(), sort_keys=True, default=_serialize).encode()
+        first = run()
+        output = json.dumps(first, sort_keys=True, default=_serialize).encode()
         timing = measure(run, repeat=9)
+        # The timed runs must reproduce the untimed output exactly: a drifted
+        # or emptied repeat would otherwise pass as a speedup.
+        again = json.dumps(run(), sort_keys=True, default=_serialize).encode()
+        assert again == output, f"{args.case}: timed repeat output differs from first run"
         profile = cProfile.Profile()
         profile.runcall(run)
         calls: dict[str, int] = {}

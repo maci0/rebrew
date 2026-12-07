@@ -227,11 +227,17 @@ def bench_near_diag() -> dict[str, Any]:
     mov_ecx = bytes.fromhex("89 c8 c3")
     pairs = [(mov_ebx, mov_ecx)] * 200
 
+    sink: list[Any] = []
+
     def run() -> None:
         for t, c in pairs:
-            analyze(t, c, None, 0x1000)
+            sink.append(analyze(t, c, None, 0x1000))
 
-    return {"ops": len(pairs), **measure(run, repeat=5)}
+    row = measure(run, repeat=5)
+    verdicts = {r["verdict"] for r in sink}
+    assert verdicts == {"EFFECTIVE (matches modulo register allocation)"}, verdicts
+    assert len(sink) == len(pairs) * (1 + 5)
+    return {"ops": len(pairs), **row}
 
 
 def bench_cfg_blocks() -> dict[str, Any]:
@@ -240,7 +246,10 @@ def bench_cfg_blocks() -> dict[str, Any]:
 
     target = bytes.fromhex("85 c0 74 02 40 48") * 256 + b"\xc3"
     candidate = bytes.fromhex("85 c9 75 02 41 49") * 256 + b"\xc3"
-    return {"ops": 1, **measure(lambda: cfg_similarity(target, candidate), repeat=31)}
+    sink: list[Any] = []
+    row = measure(lambda: sink.append(cfg_similarity(target, candidate)), repeat=31)
+    assert sink and sink[-1]["matched_blocks"] == 512, sink[-1:]
+    return {"ops": 1, **row}
 
 
 def bench_signature_search() -> dict[str, Any]:
@@ -261,7 +270,10 @@ def bench_signature_search() -> dict[str, Any]:
             arch="x86_32",
             module="SERVER",
         )
-        return {"ops": len(rows), **measure(lambda: find_similar(cfg, 0x401000), repeat=41)}
+        sink: list[Any] = []
+        row = measure(lambda: sink.append(find_similar(cfg, 0x401000)), repeat=41)
+        assert sink and sink[-1], "find_similar returned no ranked rows"
+        return {"ops": len(rows), **row}
 
 
 def bench_binary_similarity() -> dict[str, Any]:
@@ -322,11 +334,16 @@ def bench_ga_scoring() -> dict[str, Any]:
             c[rng.randrange(len(c))] = rng.randrange(256)
         candidates.append(bytes(c))
 
+    sink: list[Any] = []
+
     def run() -> None:
         for c in candidates:
-            score_candidate(target, c)
+            sink.append(score_candidate(target, c))
 
-    return {"ops": len(candidates), **measure(run, repeat=5)}
+    row = measure(run, repeat=5)
+    assert len(sink) == len(candidates) * 6
+    assert all(s.byte_score > 0 or s.mnemonic_score > 0 for s in sink)
+    return {"ops": len(candidates), **row}
 
 
 # ---------------------------------------------------------------------------
@@ -386,12 +403,17 @@ def bench_diff_structural() -> dict[str, Any]:
             c[rng.randrange(len(c))] = rng.randrange(256)
         candidates.append(bytes(c))
 
+    sink: list[Any] = []
+
     def run() -> None:
         for c in candidates:
-            diff_functions(target, c, None, as_dict=True)
-            structural_similarity(target, c)
+            sink.append(diff_functions(target, c, None, as_dict=True))
+            sink.append(structural_similarity(target, c))
 
-    return {"ops": len(candidates), **measure(run, repeat=5)}
+    row = measure(run, repeat=5)
+    assert len(sink) == 2 * len(candidates) * 6
+    assert all(s["summary"]["total"] > 0 for s in sink[::2])
+    return {"ops": len(candidates), **row}
 
 
 def bench_registry_build() -> dict[str, Any]:
@@ -678,6 +700,15 @@ def main() -> int:
                 "comparison requires the same build mode "
                 f"({before['environment']['build_mode']} != {BUILD_MODE})"
             )
+        requested = args.bench or list(_BENCHES)
+        saved = before.get("benchmarks") or {}
+        missing = [n for n in requested if n not in saved]
+        if missing:
+            parser.error(
+                "comparison baseline is missing workloads: "
+                + ", ".join(sorted(missing))
+                + " (fewer results than cases; refusing to compare a short baseline)"
+            )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=_REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -700,7 +731,8 @@ def main() -> int:
             row["speedup"] = old["cpu_seconds"] / cpu if cpu else None
         results[name] = row
         if not args.json:
-            suffix = f"  {row['speedup']:.2f}x" if row.get("speedup") else ""
+            speedup = row.get("speedup")
+            suffix = f"  {speedup:.2f}x" if speedup else ""
             print(
                 f"{name:24} CPU {cpu:.6f}s  wall {row['wall_seconds']:.6f}s{suffix}  [{BUILD_MODE}]"
             )
