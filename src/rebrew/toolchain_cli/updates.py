@@ -100,12 +100,24 @@ def codeload_ref(m: re.Match[str]) -> str:
 
 
 def github_auth_headers() -> dict[str, str]:
-    """GitHub API headers (auth when GH_TOKEN/GITHUB_TOKEN is set)."""
+    """GitHub API headers (auth when GH_TOKEN/GITHUB_TOKEN is set).
+
+    The token is stripped, so a value read from a file
+    (``GH_TOKEN=$(cat token)``) does not carry its trailing newline into
+    the header and earn a silent 401. A value still holding a control or
+    space character after stripping is refused here rather than sent:
+    ``rebrew cfg effective`` reports the same defect under ``env_errors``.
+    """
     import os
 
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    token = (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
     base = {"User-Agent": "rebrew-toolchain"}
     if token:
+        if not token.isascii() or any(not 33 <= ord(c) <= 126 for c in token):
+            raise ToolchainError(
+                "GH_TOKEN/GITHUB_TOKEN is not a printable ASCII header value",
+                kind="validation",
+            )
         base["Authorization"] = f"Bearer {token}"
     return base
 

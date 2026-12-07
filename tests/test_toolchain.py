@@ -2561,6 +2561,22 @@ class TestLiveCommitShaRetry:
     the nightly drift gate fails the job on a `check failed` row. A single
     502 or reset connection must not read as a pin that moved."""
 
+    def test_github_token_is_stripped_and_validated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A token read from a file keeps no trailing newline; an embedded
+        control character is refused instead of sent in the header."""
+        from rebrew.toolchain_cli import ToolchainError
+        from rebrew.toolchain_cli.updates import github_auth_headers
+
+        monkeypatch.setenv("GH_TOKEN", "  glpat-example\n")
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        assert github_auth_headers()["Authorization"] == "Bearer glpat-example"
+        monkeypatch.setenv("GH_TOKEN", "abc\ndef")
+        with pytest.raises(ToolchainError, match="GH_TOKEN"):
+            github_auth_headers()
+        monkeypatch.setenv("GH_TOKEN", "")
+        monkeypatch.setenv("GITHUB_TOKEN", "fallback-token")
+        assert github_auth_headers()["Authorization"] == "Bearer fallback-token"
+
     @staticmethod
     def _resp(status: int, sha: str = "a" * 40) -> object:
         import httpx

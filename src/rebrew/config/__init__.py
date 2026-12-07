@@ -278,6 +278,9 @@ from rebrew.config.env import (
     check_env_file_path as check_env_file_path,
 )
 from rebrew.config.env import (
+    check_env_github_token as check_env_github_token,
+)
+from rebrew.config.env import (
     check_env_insecure_cluster_host as check_env_insecure_cluster_host,
 )
 from rebrew.config.env import (
@@ -321,6 +324,9 @@ from rebrew.config.env import (
 )
 from rebrew.config.env import (
     check_env_progress_fd as check_env_progress_fd,
+)
+from rebrew.config.env import (
+    check_env_rebrew_executable as check_env_rebrew_executable,
 )
 from rebrew.config.env import (
     check_env_recompile_api_key as check_env_recompile_api_key,
@@ -590,6 +596,7 @@ __all__ = [
     "check_env_dir",
     "check_env_display",
     "check_env_file_path",
+    "check_env_github_token",
     "check_env_insecure_cluster_host",
     "check_env_job_compile_socket",
     "check_env_job_docker_image",
@@ -605,6 +612,7 @@ __all__ = [
     "check_env_ops_token",
     "check_env_positive_int",
     "check_env_progress_fd",
+    "check_env_rebrew_executable",
     "check_env_recompile_api_key",
     "check_env_recompile_attribution",
     "check_env_remote_compiles_ledger",

@@ -298,6 +298,20 @@ def check_env_recompile_api_key(raw: str) -> None:
         raise ConfigError("REBREW_RECOMPILE_API_KEY is not a printable ASCII header value")
 
 
+def check_env_github_token(raw: str, *, name: str) -> None:
+    """Validate a ``GH_TOKEN``/``GITHUB_TOKEN`` header value.
+
+    ``github_auth_headers`` strips surrounding whitespace, so a token read
+    from a file (``GH_TOKEN=$(cat token)``) arrives clean; anything left
+    with a control or space character cannot be a bearer token and would
+    either be refused by GitHub as a silent 401 or, worse, split the
+    ``Authorization`` header. Blank is valid: the request goes anonymous.
+    """
+    stripped = raw.strip()
+    if stripped and (not stripped.isascii() or any(not 33 <= ord(c) <= 126 for c in stripped)):
+        raise ConfigError(f"{name} is not a printable ASCII header value")
+
+
 def check_env_llm_api_key(raw: str) -> None:
     """Validate the trimmed ``REBREW_LLM_API_KEY`` for control and bidi-format characters.
 
@@ -452,6 +466,25 @@ def check_env_job_docker_image(raw: str) -> None:
         )
 
 
+def check_env_rebrew_executable(raw: str) -> None:
+    """Raise when ``REBREW_EXECUTABLE`` is not an existing absolute file.
+
+    Mirrors the generated CMake toolchain's own fatal check
+    (``buildsys/cmake_tc.py``): a relative or missing value would resolve
+    against the build dir or fall back to ``PATH``, running a different
+    rebrew than the operator named. Blank is valid: CMake's ``find_program``
+    takes over.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    path = Path(value).expanduser()
+    if not path.is_absolute() or not path.is_file():
+        raise ConfigError(
+            f"REBREW_EXECUTABLE={value!r} must name an existing absolute executable path"
+        )
+
+
 def check_env_positive_int(raw: str, *, name: str) -> None:
     """Raise when the named env value is present but not a positive integer."""
     value = raw.strip()
@@ -478,8 +511,8 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} must be a finite Unix time")
 
 
-def check_env_progress_fd(raw: str) -> None:
-    """Raise when ``REBREW_PROGRESS_FD`` does not name an open file descriptor.
+def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None:
+    """Raise when the named fd knob does not name an open file descriptor.
 
     Mirrors ``ProgressReporter.from_environment``: the value must parse as
     an integer and name a descriptor open in this process.  Without this
@@ -493,9 +526,7 @@ def check_env_progress_fd(raw: str) -> None:
         fd = int(value)
         os.fstat(fd)
     except ValueError, OSError:
-        raise ConfigError(
-            f"REBREW_PROGRESS_FD must name an open file descriptor, got {value!r}"
-        ) from None
+        raise ConfigError(f"{name} must name an open file descriptor, got {value!r}") from None
 
 
 def check_env_job_compile_socket(raw: str) -> None:
@@ -742,6 +773,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_PROGRESS_FD", check_env_progress_fd),
         ("REBREW_CALL_DEADLINE", partial(check_env_unix_time, name="REBREW_CALL_DEADLINE")),
         ("REBREW_CALL_REMAINING", partial(check_env_unix_time, name="REBREW_CALL_REMAINING")),
+        (
+            "RELUMEA_DISPATCH_PROGRESS_FD",
+            partial(check_env_progress_fd, name="RELUMEA_DISPATCH_PROGRESS_FD"),
+        ),
         ("REBREW_JOB_COMPILE_SOCKET", check_env_job_compile_socket),
         (
             "REBREW_UNSHARE_SESSIONS",
@@ -815,6 +850,9 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
             partial(check_env_absolute_executable, name="REBREW_DOCKER_BINARY"),
         ),
         ("REBREW_JOB_DOCKER_IMAGE", check_env_job_docker_image),
+        ("REBREW_EXECUTABLE", check_env_rebrew_executable),
+        ("GH_TOKEN", partial(check_env_github_token, name="GH_TOKEN")),
+        ("GITHUB_TOKEN", partial(check_env_github_token, name="GITHUB_TOKEN")),
     )
 
 

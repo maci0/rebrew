@@ -595,6 +595,9 @@ by the CLI layer and win for that invocation.
   compile and at most one line every half second besides the last. A value that names no open
   descriptor fails the command.
 - `GH_TOKEN` / `GITHUB_TOKEN`: optional GitHub API token, `GH_TOKEN` first.
+  Surrounding whitespace is stripped (a token read from a file keeps no
+  trailing newline); a value still holding a control or space character is
+  refused by the pin-check path and reported by `rebrew cfg effective`.
   Sent as `Authorization: Bearer` on the toolchain pin-check and update
   requests only (`rebrew toolchain check-updates` / `update`); unset, those
   requests are anonymous and the API's unauthenticated rate limit applies.

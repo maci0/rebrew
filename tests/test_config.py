@@ -3078,6 +3078,37 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_JOB_DIR": "relative/path"})
         assert not env_knob_errors({"REBREW_JOB_DIR": str(tmp_path)})
 
+    def test_github_and_executable_and_dispatch_knobs_are_reported(self, tmp_path: Path) -> None:
+        """Knobs read outside ``load_config`` still reach ``cfg effective``.
+
+        ``GH_TOKEN``/``GITHUB_TOKEN`` feed ``Authorization`` headers on the
+        toolchain pin-check path, ``REBREW_EXECUTABLE`` selects the rebrew
+        install a generated CMake toolchain runs, and
+        ``RELUMEA_DISPATCH_PROGRESS_FD`` names the ``ops call`` progress
+        sink; none of the three was in the parser registry, so a control
+        character in the token, a relative executable, or an unopened fd
+        was invisible until the consumer failed.
+        """
+        from rebrew.config import env_knob_errors
+
+        assert not env_knob_errors({"GH_TOKEN": ""})
+        assert not env_knob_errors({"GH_TOKEN": "glpat-example"})
+        assert not env_knob_errors({"GH_TOKEN": "  glpat-example\n"})
+        assert "GH_TOKEN" in env_knob_errors({"GH_TOKEN": "abc\ndef"})
+        assert "GH_TOKEN" in env_knob_errors({"GH_TOKEN": "has space"})
+        assert "GITHUB_TOKEN" in env_knob_errors({"GITHUB_TOKEN": "tokén"})
+        assert env_knob_errors({"REBREW_EXECUTABLE": ""}) == {}
+        assert "REBREW_EXECUTABLE" in env_knob_errors({"REBREW_EXECUTABLE": "relative/rebrew"})
+        assert "REBREW_EXECUTABLE" in env_knob_errors(
+            {"REBREW_EXECUTABLE": str(tmp_path / "absent")}
+        )
+        assert "REBREW_EXECUTABLE" in env_knob_errors({"REBREW_EXECUTABLE": str(tmp_path)})
+        binary = tmp_path / "rebrew"
+        binary.write_bytes(b"")
+        assert not env_knob_errors({"REBREW_EXECUTABLE": str(binary)})
+        assert env_knob_errors({"RELUMEA_DISPATCH_PROGRESS_FD": "99999"})
+        assert not env_knob_errors({"RELUMEA_DISPATCH_PROGRESS_FD": "1"})
+
 
 class TestBooleanVocabulary:
     """``parse_bool`` is the single boolean reader for env knobs and TOML
