@@ -1071,6 +1071,10 @@ class TestHandle:
         # a zone name, so the formatter spells the fields out.
         assert 'timeZoneName: "short"' in body
         assert "Reload dashboard" in body
+        # One boot-recovery action: the shared Reload stays hidden while
+        # the summary error names its own Reload dashboard button.
+        assert "bootFailed" in body
+        assert "!bootFailed" in body
         assert 'retry-summary").focus()' in body
         assert "No status changes recorded for this target yet" in body
         assert "No section stats for this target yet" in body
@@ -2783,7 +2787,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11977), ("gzip", None)],
+        [("zstd", 12003), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

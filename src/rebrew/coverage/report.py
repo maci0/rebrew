@@ -1091,18 +1091,20 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
         )
 
     if not import_rows:
-        # ``extra_first`` carries the stub table the paginated path inlines
-        # under a full imports table.  ``parse_imports`` and
+        # ``extra_first`` carries the stub table.  ``parse_imports`` and
         # ``find_import_stubs`` read the table with different parsers, so
         # ``stub_rows`` can be non-empty exactly when ``import_rows`` is not;
         # dropping it there loses the only list of imports the page had.
+        # ``extra_all`` is only a link to the stub pages: on this single
+        # page the stub table below already covers it, so appending the
+        # link too would send the reader from the table to itself.
         page = _note_page(
             "Imports",
             target,
             "imports.html",
             "Imports",
             "No import table found in the target binary.",
-            extra=extra_first + extra_all,
+            extra=extra_first,
         )
         return [("imports.html", page), *stub_pages]
 

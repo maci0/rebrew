@@ -803,6 +803,9 @@ class TestReportPayloadShape:
         assert "Import stubs (jmp [IAT])" in imports_html
         for i in range(3):
             assert f"Stub{i:02d}" in imports_html
+        # The stub table is on this page, so no link sends the reader from
+        # the table to itself.
+        assert "import-stubs.html" not in imports_html
 
     def test_long_stub_list_leaves_the_imports_page(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

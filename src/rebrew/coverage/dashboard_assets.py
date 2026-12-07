@@ -172,7 +172,11 @@ function syncError() {
     box.hidden = true;
   }
   // Reload re-reads every input, so it is the way out of any load failure.
-  if (loadErrors.summary || loadErrors.functions || loadErrors.view) $("reload").hidden = false;
+  // A failed bootstrap is the exception: the summary error already names its
+  // own "Reload dashboard" button, so the shared Reload beside it is the
+  // same action twice (and focus can land on either).
+  const bootFailed = !targets.length && !!loadErrors.summary && !loadErrors.functions && !loadErrors.view;
+  if ((loadErrors.summary || loadErrors.functions || loadErrors.view) && !bootFailed) $("reload").hidden = false;
   $("retry-summary").hidden = !loadErrors.summary;
   $("retry-functions").hidden = !(loadErrors.functions && currentView === "functions");
   const showViewRetry = !!(loadErrors.view && currentView !== "functions");

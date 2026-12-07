@@ -18,6 +18,7 @@ lazy import subprocess
 
 import typer
 lazy import tomlkit
+lazy from rich.markup import escape as markup_escape
 lazy from rich.prompt import Confirm, Prompt
 
 lazy from rebrew.cli import (
@@ -647,7 +648,7 @@ def _resolve_manual_binary(cwd: Path, raw: str) -> str:
     p = Path(raw)
     candidates = [p] if p.is_absolute() else [p, cwd / "original" / raw]
     if not any(c.is_file() for c in candidates):
-        console.print(f"[yellow]No such file — keeping the value as-is: {raw}[/]")
+        console.print(f"[yellow]No such file — keeping the value as-is: {markup_escape(raw)}[/]")
     name = Path(raw).name
     return name or raw
 
@@ -677,8 +678,8 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
     labels = [p.relative_to(cwd).as_posix() if p.is_relative_to(cwd) else str(p) for p in found]
     console.print("[bold]Select the target binary:[/bold]")
     for i, label in enumerate(labels, 1):
-        console.print(f"  {i}. {label}")
-    console.print(f"  m. enter a path/name manually (default: {binary_name})")
+        console.print(f"  {i}. {markup_escape(label)}")
+    console.print(f"  m. enter a path/name manually (default: {markup_escape(binary_name)})")
     options = [str(i) for i in range(1, len(labels) + 1)] + ["m"]
     choice = Prompt.ask("Binary", choices=options, default="1", console=console)
     if choice == "m":
@@ -742,11 +743,11 @@ def _run_wizard(
     console.print("[bold]rebrew init — onboarding wizard[/] (pass --no-wizard to skip)")
     if "binary_name" in needed:
         binary_name = _prompt_binary(cwd, binary_name)
-        console.print(f"[dim]binary: {binary_name}[/]")
+        console.print(f"[dim]binary: {markup_escape(binary_name)}[/]")
 
     suggestion, summary = _suggested_profile(cwd, binary_name)
     if summary:
-        console.print(f"[dim]detected {summary}[/dim]")
+        console.print(f"[dim]detected {markup_escape(summary)}[/dim]")
 
     if "compiler_profile" in needed:
         if suggestion and suggestion != compiler_profile:
@@ -791,7 +792,7 @@ def _run_wizard(
         rows.append(("suggested profile", f"{suggestion} (not used)"))
     console.print("[bold]Project settings:[/bold]")
     for key, value in rows:
-        console.print(f"  [cyan]{key:>18}:[/] {value}")
+        console.print(f"  [cyan]{key:>18}:[/] {markup_escape(value)}")
     if not Confirm.ask("Create project with these settings?", default=True, console=console):
         # The recovery line repeats every answer the wizard collected, including
         # the completion choice, so a re-run reproduces the same project.
@@ -823,8 +824,6 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     Missing image → print the exact build command and offer to run it
     (streamed output; failure/wibo/docker errors only warn — never crash
     init).  Native PATH toolchains have no image, so nothing to build."""
-    from rich.markup import escape
-
     from rebrew.compiler.toolchain import TOOLCHAINS, ToolchainError, image_present
 
     spec = TOOLCHAINS.get(compiler_profile)
@@ -833,30 +832,32 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
     image = spec.image
     if image is None:
         console.print(
-            f"[dim]toolchain: {compiler_profile} runs natively from PATH — nothing to build[/]"
+            f"[dim]toolchain: {markup_escape(compiler_profile)} runs natively from PATH — nothing to build[/]"
         )
         return
     try:
         present = image_present(image)
     except ToolchainError as exc:
         console.print(
-            f"[yellow]toolchain: docker daemon not reachable ({escape(str(exc))}) — check later with "
-            f"'rebrew toolchain build {compiler_profile}'[/]"
+            f"[yellow]toolchain: docker daemon not reachable ({markup_escape(str(exc))}) — check later with "
+            f"'rebrew toolchain build {markup_escape(compiler_profile)}'[/]"
         )
         return
     if present:
-        console.print(f"[green]toolchain image {image} present[/]")
+        console.print(f"[green]toolchain image {markup_escape(image)} present[/]")
         return
     build_cmd = f"rebrew toolchain build {compiler_profile}"
     console.print(
-        f"[yellow]toolchain image {image} not present locally[/] — build it with:\n  {build_cmd}"
+        f"[yellow]toolchain image {markup_escape(image)} not present locally[/] — build it with:\n  {markup_escape(build_cmd)}"
     )
     if not Confirm.ask("Build it now?", default=False, console=console):
-        console.print(f"[dim]later: {build_cmd}[/]")
+        console.print(f"[dim]later: {markup_escape(build_cmd)}[/]")
         return
     exe = shutil.which("rebrew")
     if exe is None:
-        console.print(f"[yellow]rebrew CLI not found on PATH — run '{build_cmd}' yourself[/]")
+        console.print(
+            f"[yellow]rebrew CLI not found on PATH — run '{markup_escape(build_cmd)}' yourself[/]"
+        )
         return
     try:
         from rebrew.utils import run_process_group
@@ -868,12 +869,12 @@ def _toolchain_image_followup(compiler_profile: str) -> None:
         )
     except subprocess.TimeoutExpired:
         console.print(
-            f"[yellow]toolchain build exceeded 1h and was stopped — retry: {build_cmd}[/]"
+            f"[yellow]toolchain build exceeded 1h and was stopped — retry: {markup_escape(build_cmd)}[/]"
         )
         return
     if proc.returncode != 0:
         console.print(
-            f"[yellow]toolchain build failed (exit {proc.returncode}) — retry: {build_cmd}[/]"
+            f"[yellow]toolchain build failed (exit {proc.returncode}) — retry: {markup_escape(build_cmd)}[/]"
         )
 
 
@@ -1562,9 +1563,9 @@ def main(
     else:
         console.print("\n[bold cyan]Initialization complete! Next steps:[/]")
         if (original_dir / binary_name).is_file():
-            console.print(f"1. Binary ready at original/{binary_name}")
+            console.print(f"1. Binary ready at original/{markup_escape(binary_name)}")
         else:
-            console.print(f"1. Copy your original binary to original/{binary_name}")
+            console.print(f"1. Copy your original binary to original/{markup_escape(binary_name)}")
         console.print("2. Verify your compiler paths in rebrew-project.toml")
         console.print("3. Run 'rebrew todo' to get started!")
         console.print(
@@ -1573,7 +1574,9 @@ def main(
         )
         if wizard_ran:
             console.print("5. Run 'rebrew doctor' to check project health and toolchain setup")
-            console.print(f"6. Run 'rebrew intake original/{binary_name}' to onboard the binary")
+            console.print(
+                f"6. Run 'rebrew intake {markup_escape(shlex.join(['original/' + binary_name]))}' to onboard the binary"
+            )
         if write_completion_scripts:
             console.print("\n[bold cyan]Shell completion:[/]")
             console.print("  bash: source completions/rebrew.bash")

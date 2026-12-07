@@ -61,19 +61,21 @@ syncError();
 assert.equal(writes, 0, "the same alert is not rewritten");
 assert.equal(box.scrolled, 2, "the same alert does not scroll again");
 
-// Keep Reload beside retry buttons so failed bootstrap can restart before controls bind.
+// A failed bootstrap already names its own "Reload dashboard" button; the
+// shared Reload must stay hidden beside it (one recovery action, one focus
+// target), not duplicate it.
 assert.equal(
 	el("reload").hidden,
+	true,
+	"shared Reload stays hidden on boot failure",
+);
+assert.equal(
+	el("retry-summary").hidden,
 	false,
-	"Reload is reachable alongside the retry buttons",
+	"boot recovery stays on Retry summary",
 );
 assert.equal(
-	typeof el("reload").onclick,
-	"function",
-	"Reload also retries a bootstrap failure that ran before control binding",
-);
-assert.equal(
-	el("reload").onclick,
-	el("retry-summary").onclick,
-	"both boot-failure controls run the same recovery",
+	el("retry-summary").textContent,
+	"Reload dashboard",
+	"the boot-failure button keeps the Reload dashboard label",
 );

@@ -249,6 +249,26 @@ class TestWizardFlow:
         assert 'default_target = "custom"' in content
         assert "No such file" in result.stderr
 
+    def test_bracketed_binary_name_shown_verbatim(self, tmp_path: Path, monkeypatch) -> None:
+        """A filename Rich would read as markup is shown as typed, not styled away.
+
+        ``[game] (2024).exe`` in the choice list, the settings summary and
+        the next-steps lines: unescaped, Rich swallows ``[game]`` as a style
+        tag (and a stray ``[/]`` crashes the summary print).
+        """
+        (tmp_path / "original").mkdir()
+        (tmp_path / "original" / "[game] (2024).exe").write_bytes(b"MZ")
+        _force_wizard(monkeypatch)
+        image_present(monkeypatch, True)
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, [], input="1\n\n\nn\ny\n")
+        assert result.exit_code == 0, result.output + result.stderr
+        assert "original/[game] (2024).exe" in result.stderr
+        assert "Binary ready at original/[game] (2024).exe" in result.stderr
+        assert "rebrew intake 'original/[game] (2024).exe'" in result.stderr
+        content = (tmp_path / "rebrew-project.toml").read_text(encoding="utf-8")
+        assert 'binary = "original/[game] (2024).exe"' in content
+
 
 class TestWizardConfirmAbort:
     """Declining the summary aborts cleanly with nothing written."""
