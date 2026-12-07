@@ -129,6 +129,10 @@ class TestNormalizeSdist:
             assert payload.read() == b"print('b')\n"
         # gzip header MTIME (bytes 4..8) must be zero, not the build time.
         assert sdist.read_bytes()[4:8] == b"\0\0\0\0"
+        # XFL (byte 8) records the compression level: level 6 writes 0
+        # (normal speed), matching the wheel's ZIP level; the stdlib
+        # default (9) would write 2 and change bytes if it ever moved.
+        assert sdist.read_bytes()[8] == 0
 
     def test_missing_epoch_fails_loud(self, tmp_path: Path) -> None:
         sdist = tmp_path / "pkg.tar.gz"

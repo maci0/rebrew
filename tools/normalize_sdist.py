@@ -95,7 +95,12 @@ def normalize(path: Path, epoch: int) -> None:
     def _write(tmp: Path) -> None:
         with (
             tmp.open("wb") as raw,
-            gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz,
+            # compresslevel pinned: the default (9) is a stdlib detail, and
+            # XFL in the gzip header records the level, so a future default
+            # change would change sdist bytes for the same inputs.
+            gzip.GzipFile(
+                filename="", fileobj=raw, mode="wb", mtime=0, compresslevel=_ZIP_COMPRESS_LEVEL
+            ) as gz,
             tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as dst,
         ):
             for member, data in entries:

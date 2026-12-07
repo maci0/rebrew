@@ -90,8 +90,8 @@ BUILD_REPRO_DIR ?= .scratch/rebuild
 # both archives after the build, and .python-version because it selects the
 # interpreter uv builds with. Changes to shipped docs also require a rebuild.
 # Setuptools includes README.md in the sdist, and MANIFEST.in adds CHANGELOG.md
-# and SECURITY.md. The project's license-files setting puts LICENSE and NOTICE
-# in both archives.
+# and SECURITY.md. The project's license-files setting puts LICENSE,
+# LICENSE.containerd, and NOTICE in both archives.
 #
 # uv.lock is here for the manifest, not for the bytes: the archives come from
 # build-constraints.txt, but dist/rebrew.buildinfo records uv-lock-sha256 (and
@@ -115,7 +115,7 @@ BUILD_INPUT_DIRS := $(shell find src -type d \
 BUILD_INPUTS := Makefile pyproject.toml build-constraints.txt MANIFEST.in uv.lock \
 	.python-version tools/normalize_sdist.py \
 	.gitattributes \
-	README.md CHANGELOG.md SECURITY.md LICENSE NOTICE \
+	README.md CHANGELOG.md SECURITY.md LICENSE LICENSE.containerd NOTICE \
 	$(shell find src -type f -not -path '*/__pycache__/*' -not -path '*.egg-info/*')
 
 # Reproducible package builds: honor SOURCE_DATE_EPOCH when set; otherwise use
@@ -1069,13 +1069,16 @@ gen-fixtures: ensure-uv
 	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/gen_fixtures.py
 
 # Fixture freshness: checked-in fixtures match the generator (CI test job).
+# Same pinned env as gen-fixtures above: the generator runs under the same
+# locale/timezone/hash seed it regenerates with, so a drift verdict cannot
+# depend on the caller's shell.
 gen-fixtures-check: ensure-uv
-	uv run --frozen python tools/gen_fixtures.py --check
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/gen_fixtures.py --check
 
 # Write the closed sets the code enforces as enums into the dispatch schema
 # (tests/test_ops.py fails when the checked-in schema differs).
 gen-dispatch-schema: ensure-uv
-	uv run --frozen python tools/gen_dispatch_schema.py
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/gen_dispatch_schema.py
 
 # Regenerate rendered agent skills from src/rebrew/agent-skills/ (target bench).
 # tools/render_skills.py substitutes deterministically and names failing files.
@@ -1085,7 +1088,7 @@ gen-skills: ensure-uv
 
 # Verify rendered agent skills match packaged source (same as tests/test_skills_sync.py).
 gen-skills-check: ensure-uv
-	uv run --frozen python tools/render_skills.py --check
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/render_skills.py --check
 	NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/test_skills_sync.py -v --tb=short
 
@@ -1093,18 +1096,20 @@ gen-skills-check: ensure-uv
 # a remote repository, so it needs
 # network, and it is deliberately not in `make all` or any CI job.  Upstream is
 # a branch, so a bare run follows whatever decomp.me pushed last; FLAGS_REF
-# pins the upstream ref. Export SOURCE_DATE_EPOCH to set the generated
-# `Synced:` date reproducibly.
+# pins the upstream ref. Makefile-resolved SOURCE_DATE_EPOCH (commit time,
+# else 0) stamps the generated `Synced:` date, so the run is reproducible
+# without the caller remembering to export it (sync_decomp_flags.py refuses
+# an unset epoch rather than falling back to the wall clock).
 FLAGS_REF ?=
 gen-flags: ensure-uv
-	uv run --frozen python tools/sync_decomp_flags.py $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/sync_decomp_flags.py $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
 
 # Upstream drift check for the checked-in flag axes, same maintainer-only
 # posture as gen-flags: it clones decomp.me, so it costs network.  The
 # comparison masks the `Synced:` date line, so running it on another day still
 # reports "current" when only the clock moved.
 gen-flags-check: ensure-uv
-	uv run --frozen python tools/sync_decomp_flags.py --check $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
+	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 uv run --frozen python tools/sync_decomp_flags.py --check $(if $(FLAGS_REF),--ref $(FLAGS_REF),)
 
 # Module-level import cycles (pre-commit import-cycles hook / CI pre-commit job).
 cycles-check: ensure-uv

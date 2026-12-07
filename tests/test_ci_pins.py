@@ -265,6 +265,20 @@ class TestCiPins:
             assert "runs-on: ubuntu-latest" not in text, path.name
             assert "runs-on: ubuntu-24.04" in text, path.name
 
+    def test_platforms_runners_pin_os_labels(self) -> None:
+        """``-latest`` runner labels float across OS majors between runs.
+
+        The platforms matrix ran on macos-latest/windows-latest, so a
+        GitHub image migration silently changed what the platform smoke
+        covered. Pin the GA labels (macos-15, windows-2025) like
+        ubuntu-24.04 above; bump them deliberately on deprecation.
+        """
+        text = CI_YML.read_text(encoding="utf-8")
+        assert "macos-latest" not in text
+        assert "windows-latest" not in text
+        assert "macos-15" in text
+        assert "windows-2025" in text
+
     @pytest.mark.parametrize(
         ("job", "floor"),
         [
