@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import re
 import threading
 from contextlib import contextmanager
@@ -2168,6 +2169,12 @@ class _Handler(BaseHTTPRequestHandler):
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
         elapsed_ms = 0.0 if started is None else (time.perf_counter() - started) * 1000.0
+        # A backwards or non-finite clock step would poison the lifetime
+        # latency totals (negative mean, NaN/inf served_totals JSON +
+        # Prometheus text) forever after; the request still counts, its
+        # latency reads as unmeasured (0.0) like the ops server does.
+        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+            elapsed_ms = 0.0
         status_text = str(code).lstrip("-")
         status = (
             int(status_text)

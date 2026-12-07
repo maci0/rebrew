@@ -715,7 +715,10 @@ def _request_token_ceiling(source: str, count: int) -> int:
     prompt_chars = len(_SYSTEM_PROMPT.format(count=count)) + len(
         _USER_PROMPT.format(source=_sanitize_source(source))
     )
-    return prompt_chars // _CHARS_PER_TOKEN + _completion_token_cap(count)
+    # Ceil, not floor: a partial token is still billed. Flooring under-
+    # reserved by up to one token per request, letting cumulative billed
+    # tokens exceed the configured budget the reservation exists to enforce.
+    return -(-prompt_chars // _CHARS_PER_TOKEN) + _completion_token_cap(count)
 
 
 def _reserve_token_budget(ceiling: int) -> bool:

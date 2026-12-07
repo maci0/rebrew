@@ -4508,6 +4508,35 @@ class TestSlowRequestLine:
         _Handler.reset_served_totals()
         assert served_totals()["slow_requests"] == 0
 
+    def test_backwards_or_nonfinite_clock_reads_as_unmeasured(self) -> None:
+        """A clock step must not poison lifetime latency totals forever.
+
+        perf_counter going backwards (or a NaN/inf start) made the mean
+        negative/NaN and served_totals emit invalid JSON; the ops server
+        already drops such samples to 0.0 while counting the request.
+        """
+        import math
+
+        from rebrew.coverage.dashboard import _Handler, served_totals
+
+        _Handler.reset_served_totals()
+        try:
+            handler = self._handler(0.0)
+            handler._request_started = time.perf_counter() + 3600  # backwards step
+            handler.log_request(200, 1024)
+            handler._request_started = float("nan")
+            handler.log_request(200, 1024)
+            handler._request_started = float("-inf")
+            handler.log_request(200, 1024)
+            totals = served_totals()
+            assert totals["requests"] == 3
+            assert totals["latency_ms_total"] == 0.0
+            assert totals["latency_ms_avg"] == 0.0
+            assert totals["slowest_ms"] == 0.0
+            assert math.isfinite(totals["latency_ms_avg"])
+        finally:
+            _Handler.reset_served_totals()
+
 
 class TestConnectionTimeoutLine:
     """A dropped connection names its request and reaches the probe.

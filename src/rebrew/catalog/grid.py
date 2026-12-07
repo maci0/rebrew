@@ -910,7 +910,7 @@ def build_coverage_data(
             "paddingBytes": padding_bytes,
             "dataBytes": data_bytes,
             "thunkBytes": thunk_bytes,
-            "coveragePercent": round(adjusted_pct, 2),
+            "coveragePercent": adjusted_pct,
             "textSize": text_size,
         },
         "functions": functions,

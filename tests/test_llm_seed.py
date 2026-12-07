@@ -1325,6 +1325,24 @@ class TestTokenBudget:
         ) == ["int f(void){return 0;}"]
         assert spent_tokens() == 300
 
+    def test_ceiling_rounds_a_partial_prompt_token_up(self) -> None:
+        """Flooring the prompt estimate under-reserves the billed ceiling.
+
+        A prompt whose characters are not a multiple of the chars-per-token
+        ratio still bills the partial token, so the reservation the budget
+        check uses must ceil; flooring let cumulative spend exceed the cap.
+        """
+        from rebrew.matching import llm_seed as _seed_mod
+
+        source = "int f(void) { return 0; }"
+        prompt_chars = len(_seed_mod._SYSTEM_PROMPT.format(count=3)) + len(
+            _seed_mod._USER_PROMPT.format(source=_seed_mod._sanitize_source(source))
+        )
+        expected = -(-prompt_chars // _seed_mod._CHARS_PER_TOKEN) + _seed_mod._completion_token_cap(
+            3
+        )
+        assert _request_token_ceiling(source, 3) == expected
+
     def test_a_request_that_does_not_fit_is_not_sent(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
