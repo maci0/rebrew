@@ -3104,11 +3104,11 @@ comparing exit codes and parsed JSON after recursively removing
 comparison; non-JSON output is compared verbatim. This check does not establish
 raw byte identity or cover invocations outside that list. See [CI.md](CI.md).
 
-The same tool runs each of its 24 mutating commands (`source register`,
+The same tool runs each of its 26 mutating commands (`source register`,
 `source document-unmatched`, `build link-stubs`, both `skeleton` forms, `coverage export`, `coverage import-history`, `export symbols`,
 `build cmake-toolchain`, `source fix`, `export context`, both `blocker set` forms, both
-`library set` forms, `coverage report`, the three `data` forms: `header`,
-`set --type`, `set --section`, and the five `cfg` forms that write
+`library set` forms, `coverage report`, the four `data` forms: `header`,
+`set --type`, `set --section`, `annotate`, `blocker clear`, and the five `cfg` forms that write
 `rebrew-project.toml`: `set`, `target set-compiler`, `module add`, `module set-cflags`,
 `target add`) twice against their own
 fresh fixture project and

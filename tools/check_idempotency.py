@@ -441,6 +441,12 @@ WRITE_COMMANDS = [
     # tree on the second pass.
     "data set --type 0x00403000=int",
     "data set --section 0x00403000=.data",
+    # Binds the named row's ``file`` to its declaration; the bind is the
+    # mutation, and a second run must not re-bind, duplicate, or rewrite it.
+    "data annotate",
+    # Removes BLOCKER/BLOCKER_DELTA; clearing an already-clear row must stay
+    # a no-op rather than rewriting the metadata or resurrecting a field.
+    "blocker clear 0x00401000",
     # The ``cfg`` writers into rebrew-project.toml, one per shape the file can
     # take: a scalar assignment, a whole-table write (``cfg target set-compiler``
     # rewrites the [compiler] block), an append to a list (``cfg module add``
@@ -471,7 +477,13 @@ _DATA_TOML = (
 
 #: Commands in :data:`WRITE_COMMANDS` that need a ``rebrew-data.toml`` with one
 #: declared symbol to write against.
-_DATA_METADATA_COMMANDS = ("build link-stubs", "data set --type", "data set --section")
+_DATA_METADATA_COMMANDS = (
+    "build link-stubs",
+    "data set --type",
+    "data set --section",
+    "data annotate",
+    "blocker clear",
+)
 
 
 def _write_sweep_dir(base: Path, index: int, cmd: str) -> Path:
@@ -483,6 +495,27 @@ def _write_sweep_dir(base: Path, index: int, cmd: str) -> Path:
     project_dir = write_fixture_project(base / f"write{index}")
     if any(cmd.startswith(c) for c in _DATA_METADATA_COMMANDS):
         (project_dir / "src" / "rebrew-data.toml").write_text(_DATA_TOML, encoding="utf-8")
+    if cmd.startswith("data annotate"):
+        # The row above is named but unbound; its declaration in fcn.c is
+        # what ``annotate`` binds ``file`` from, so the first run mutates.
+        # ``annotate`` reads the root store (``metadata_dir``), unlike the
+        # ``data set`` forms above, so seed that spelling too.
+        (project_dir / "rebrew-data.toml").write_text(_DATA_TOML, encoding="utf-8")
+        fcn = project_dir / "src" / "SERVER" / "fcn.c"
+        fcn.write_text(fcn.read_text(encoding="utf-8") + "\nint g_player = 0;\n", encoding="utf-8")
+    if cmd.startswith("blocker clear"):
+        # Seed the blocker the clear removes, so its first run mutates.
+        from rebrew.utils import run_process_group as _run_group
+
+        _run_group(
+            ["rebrew", "blocker", "set", "0x00401000", "probe"],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
     if cmd.startswith("coverage import-history"):
         # coverage export renders the snapshot the import then reads back.
         from rebrew.utils import run_process_group as _run_group
