@@ -1790,7 +1790,7 @@ class _Handler(BaseHTTPRequestHandler):
         # path still answers 404 and a wrong method 405.
         if (
             method in ("GET", "HEAD")
-            and urlparse(self.path).path in _ROUTES
+            and urlparse(self.path).path in _KNOWN_ROUTES
             and _identity_refused(self.headers.get("Accept-Encoding", ""))
             and _negotiate_encoding(self.headers.get("Accept-Encoding", "")) is None
         ):

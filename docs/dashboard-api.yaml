@@ -702,6 +702,7 @@ components:
         - not_found
         - method_not_allowed
         - host_not_allowed
+        - not_acceptable
         - database_error
         - internal_error
         - server_busy
