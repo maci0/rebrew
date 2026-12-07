@@ -301,8 +301,7 @@ def bench_cold_load_validate() -> dict[str, Any]:
 
 
 def bench_binding_resolution() -> dict[str, Any]:
-    from rebrew.metadata import bindings
-    from rebrew.metadata.bindings import iter_source_bindings
+    from rebrew.metadata.bindings import clear_metadata_indexes, iter_source_bindings
     from rebrew.metadata.data import data_file_index
     from rebrew.metadata.functions import clear_metadata_cache, load_metadata
 
@@ -318,9 +317,10 @@ def bench_binding_resolution() -> dict[str, Any]:
             from rebrew.c_syntax.parser import clear_parse_caches
 
             clear_parse_caches()
-            with bindings._METADATA_FILE_INDEX_LOCK:
-                bindings._METADATA_FILE_INDEX.clear()
-                bindings._METADATA_FILE_INDEX_OWNER.clear()
+            # Public clear, not the module-private index dicts: it also drops
+            # the module index, which the timed inventory path can rebuild
+            # from. Leaving it warm timed index hits under the cold claim.
+            clear_metadata_indexes()
 
         sink: list[Any] = []
 

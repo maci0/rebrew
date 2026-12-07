@@ -238,7 +238,11 @@ def main() -> None:
                 f"{args.case}: non-positive CPU median ({cpu_median!r}); refusing to report a rate"
             )
         profile = cProfile.Profile()
-        profile.runcall(run)
+        profiled = profile.runcall(run)
+        # The profiled run shares this report's output hash: a workload
+        # emptied only under the profiler passed as a speedup while its
+        # call counts read as work. Refuse, as for the timed repeats.
+        assert profiled == first, f"{args.case}: profiled run output differs from first run"
         calls: dict[str, int] = {}
         for entry in profile.getstats():
             code = entry.code

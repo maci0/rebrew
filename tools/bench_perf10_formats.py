@@ -8,8 +8,9 @@
    16-bit MSVC objects.
 
 Inputs come from a fixed seed. Fixture setup and imports sit outside the
-timed region; every run asserts the exact decoded result, so a no-op cannot
-pass. CPU time (``process_time_ns``) is primary, wall time is reported beside
+timed region; every run's result is sunk raw inside the window and checked
+exact after timing, so a no-op or harness compare cannot pass or be timed.
+CPU time (``process_time_ns``) is primary, wall time is reported beside
 it. Cache state: the archive/object files are read once before timing (OS page
 cache warm), capstone is imported and primed. The OMF decode memo is cleared
 before every run, so every timed run parses from bytes.
@@ -251,9 +252,17 @@ def _bench_archive(work: Path) -> dict[str, Any]:
     path.read_bytes()
     assert len(expected) == _AR_MEMBERS and len({n for n, _ in expected}) == _AR_MEMBERS
 
+    sink: list[list[tuple[str, bytes]]] = []
+
     def run() -> None:
-        got = list(parse_archive(str(path)))
-        assert got == expected
+        sink.append(list(parse_archive(str(path))))
+
+    timing = _measure(run, _AR_INNER)
+    # Prime + _SAMPLES*_AR_INNER timed runs: sink raw inside the window,
+    # compare after, so a timed run returning a short/wrong member list
+    # fails instead of reading as a speedup (no harness compare timed).
+    assert len(sink) == 1 + _SAMPLES * _AR_INNER, "every timed run must parse the archive"
+    assert all(got == expected for got in sink), "archive_members timed run returned wrong members"
 
     return {
         "workload": "archive_members",
@@ -265,7 +274,7 @@ def _bench_archive(work: Path) -> dict[str, Any]:
             "long_name_members": sum(1 for n, _ in expected if n.startswith("long_")),
             "body_bytes_min_max": [_AR_MIN_BODY, _AR_MAX_BODY],
         },
-        **_measure(run, _AR_INNER),
+        **timing,
     }
 
 
@@ -294,10 +303,20 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
     # An unmatched symbol must stay (None, {}).
     miss: tuple[bytes | None, dict[int, str]] = (None, {})
 
+    sink: list[list[tuple[bytes | None, dict[int, str]]]] = []
+
     def run() -> None:
-        for path, name, want in lookups:
-            assert parse_obj_omf16(path, name) == want
-        assert parse_obj_omf16(unopt_path, "_absent") == miss
+        sink.append(
+            [parse_obj_omf16(path, name) for path, name, _want in lookups]
+            + [parse_obj_omf16(unopt_path, "_absent")]
+        )
+
+    timing = _measure(run, _OMF_INNER, reset=clear_object_memo)
+    expected_runs = [want for _path, _name, want in lookups] + [miss]
+    # Prime + _SAMPLES*_OMF_INNER timed runs: sink raw inside the window,
+    # compare after (see archive_members).
+    assert len(sink) == 1 + _SAMPLES * _OMF_INNER, "every timed run must do every lookup"
+    assert all(got == expected_runs for got in sink), "omf16_relocs timed run returned wrong code"
 
     return {
         "workload": "omf16_relocs",
@@ -310,7 +329,7 @@ def _bench_omf16(work: Path) -> dict[str, Any]:
             "symbol_lookups": len(lookups) + 1,
             "relocs_checked": total_relocs,
         },
-        **_measure(run, _OMF_INNER, reset=clear_object_memo),
+        **timing,
     }
 
 
