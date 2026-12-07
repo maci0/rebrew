@@ -1235,7 +1235,8 @@ class TestWarmSessions:
     @staticmethod
     def _skip_without_namespaces(first: list[Any]) -> None:
         if first[0] == "error" and any(
-            text in first[1] for text in ("Operation not permitted", "Function not implemented")
+            text in first[1]
+            for text in ("Operation not permitted", "Function not implemented", "Permission denied")
         ):
             pytest.skip(f"host disables rootless namespace/overlay support: {first[1]}")
 

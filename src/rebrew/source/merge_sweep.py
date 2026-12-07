@@ -564,7 +564,7 @@ class _PartitionScorer:
         if text is None:
             return 0, 0
         tu_path = workdir / f"tu_{cluster[0]:08x}.c"
-        tu_path.write_text(text, encoding="utf-8", errors="surrogateescape")
+        tu_path.write_text(text, encoding="utf-8", errors="surrogateescape", newline="")
         members = [
             va for va in cluster if (ann := self._annotations.get(va)) is not None and ann.size > 0
         ]

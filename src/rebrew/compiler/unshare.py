@@ -24,7 +24,6 @@ lazy import shlex
 lazy import shutil
 lazy import socket
 lazy import subprocess
-lazy import sys
 lazy import tarfile
 lazy import tempfile
 lazy import time
@@ -733,7 +732,8 @@ SESSIONS_ENV = "REBREW_UNSHARE_SESSIONS"
 _SESSION_REQUEST_MAX = 128 * 1024
 #: Largest server answer in bytes: a JSON status or error message.
 _SESSION_ANSWER_MAX = 64 * 1024
-#: A worker answers each run with its exit status as a native int32.
+#: A worker answers each run with its exit status as one little-endian
+#: signed int32 (``htole32`` in unshare_runner.c's serve()), never host order.
 _STATUS_BYTES = 4
 #: Statuses from here up are a signal death (128 + signal); that sandbox is not reused.
 _SIGNALLED_STATUS = 128
@@ -951,7 +951,7 @@ class _SessionWorker:
             raise UnshareError(f"warm session failed: {exc}{self._log_tail()}") from exc
         if len(status) != _STATUS_BYTES:
             raise UnshareError(f"warm session exited{self._log_tail()}")
-        return int.from_bytes(status, sys.byteorder, signed=True)
+        return int.from_bytes(status, "little", signed=True)
 
     def interrupt(self) -> None:
         """Close the channel: the helper kills its namespace, and a run in flight fails."""

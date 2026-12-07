@@ -16,6 +16,8 @@ import sys
 import threading
 lazy from pathlib import Path
 
+lazy import pytest
+
 import rebrew
 from rebrew.ops import OPS
 from rebrew.ops.core import DISPATCH_SCHEMA_SHA256
@@ -40,6 +42,73 @@ def test_every_rebrew_module_imports() -> None:
         except Exception as exc:  # any other import failure is the module's fault
             failures.append(f"{module.name}: {type(exc).__name__}: {exc}")
     assert failures == []
+
+
+def _exchange_trees(tmp_path: Path, name: str) -> tuple[Path, Path, Path]:
+    """A staged tree and an installed project tree under *tmp_path*/*name*."""
+    base = tmp_path / name
+    staged, project = base / "staged", base / "project"
+    staged.mkdir(parents=True)
+    project.mkdir()
+    (staged / "new.txt").write_text("new", encoding="utf-8")
+    (project / "old.txt").write_text("old", encoding="utf-8")
+    return base, staged, project
+
+
+def test_project_exchange_without_renameat2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No ``renameat2`` symbol (Windows, macOS): the two-rename fallback publishes the
+    staged tree and keeps the displaced project beside it for the caller to remove."""
+    import ctypes
+    import errno
+    from pathlib import Path as _Path
+
+    from rebrew.ops.handlers_analysis import _exchange_project_directories
+
+    class _NoRenameat2:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def __getattr__(self, _name: str) -> object:
+            raise AttributeError(_name)
+
+    monkeypatch.setattr(ctypes, "CDLL", _NoRenameat2, raising=False)
+    base, staged, project = _exchange_trees(tmp_path, "missing")
+    _exchange_project_directories(staged, project)
+    assert (project / "new.txt").read_text(encoding="utf-8") == "new"
+    assert (base / "project.replaced-old" / "old.txt").read_text(encoding="utf-8") == "old"
+
+    def _enosys(*_args: object) -> int:
+        ctypes.set_errno(errno.ENOSYS)
+        return -1
+
+    class _EnosysCdll:
+        renameat2 = staticmethod(_enosys)
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+    monkeypatch.setattr(ctypes, "CDLL", _EnosysCdll, raising=False)
+    _enosys_base, staged, project = _exchange_trees(tmp_path, "enosys")
+    _exchange_project_directories(staged, project)
+    assert (project / "new.txt").read_text(encoding="utf-8") == "new"
+
+    # A failure installing the staged tree puts the installed project back.
+    _restore_base, staged, project = _exchange_trees(tmp_path, "restore")
+    rename = _Path.rename
+
+    def _fail_staged(self: _Path, target: _Path) -> _Path:
+        if self == staged:
+            raise OSError(errno.EIO, "install failed")
+        return rename(self, target)
+
+    monkeypatch.setattr(_Path, "rename", _fail_staged)
+    with pytest.raises(OSError) as caught:
+        _exchange_project_directories(staged, project)
+    assert caught.value.errno == errno.EIO
+    assert (project / "old.txt").read_text(encoding="utf-8") == "old"
+    assert (staged / "new.txt").read_text(encoding="utf-8") == "new"
 
 
 def _drain(lines: queue.Queue[str], seen: list[str]) -> str:

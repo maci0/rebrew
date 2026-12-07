@@ -3,6 +3,7 @@
  * `runner CONFIG` runs the profile process once. `runner --serve FD CONFIG`
  * keeps one sandbox, starts with that process, then serves one request at a
  * time from SOCK_SEQPACKET FD (see serve()). */
+#include <endian.h> /* htole32: the session status wire is little-endian */
 #include <errno.h>
 #include <fcntl.h>
 #include <json-c/json.h>
@@ -623,8 +624,11 @@ static void serve(json_object *cfg, int channel) {
     int32_t result = finish(pid);
     free(argv);
     json_object_put(r);
-    if (send(channel, &result, sizeof(result), MSG_NOSIGNAL) !=
-        (ssize_t)sizeof(result))
+    /* Wire format (``_SessionWorker.run`` in unshare.py): one little-endian
+     * int32, stated here rather than the host's native byte order. */
+    int32_t wire = (int32_t)htole32((uint32_t)result);
+    if (send(channel, &wire, sizeof(wire), MSG_NOSIGNAL) !=
+        (ssize_t)sizeof(wire))
       fail("session reply");
   }
 }

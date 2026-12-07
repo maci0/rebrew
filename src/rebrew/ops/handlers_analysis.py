@@ -1702,17 +1702,40 @@ def _remove_replaced_project(path: Path) -> None:
 
 
 def _exchange_project_directories(staged: Path, project: Path) -> None:
-    """Publish a replacement without exposing a gap at the canonical project path."""
+    """Publish *staged* at *project*, keeping the displaced tree under *staged*'s parent.
+
+    ``renameat2(RENAME_EXCHANGE)`` swaps both names atomically where the
+    kernel offers it (Linux).  Where it does not — other kernels, or a
+    filesystem that refuses the exchange (``ENOSYS``/``EINVAL``) — fall
+    back to two renames: the installed project moves aside first, the
+    staged tree takes its name, and a failure of the second rename puts
+    the installed project back, so a failed publish never loses it.  The
+    fallback leaves a brief gap at *project*; the caller's tree holds
+    the displaced project either way and removes it once published.
+    """
 
     try:
         renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
     except AttributeError:
-        raise OSError(errno.ENOSYS, "atomic project directory exchange is unavailable") from None
-    at_fdcwd = -100
-    rename_exchange = 2
-    if renameat2(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(project), rename_exchange):
-        error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
+        renameat2 = None
+    if renameat2 is not None:
+        at_fdcwd = -100
+        rename_exchange = 2
+        if renameat2(
+            at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(project), rename_exchange
+        ):
+            error = ctypes.get_errno()
+            if error not in {errno.ENOSYS, errno.EINVAL}:
+                raise OSError(error, os.strerror(error))
+        else:
+            return
+    displaced = staged.parent / f"{project.name}.replaced-old"
+    project.rename(displaced)
+    try:
+        staged.rename(project)
+    except BaseException:
+        displaced.rename(project)
+        raise
 
 
 def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str, Any]:
