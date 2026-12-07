@@ -128,7 +128,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   The 64-connection cap applies before the server reads `Host`. The
   dashboard has no rate limit. `GET /api/health` counts readable targets,
   reports `degraded` with `failures` when some live targets fail, and
-  includes a per-route `per_route` latency/error block.
+  includes a per-route `per_route` latency/error block. `GET /api/metrics`
+  exposes the same totals as Prometheus `rebrew_dashboard_*` text,
+  unauthenticated on the same Host gate (commit 54bec8500, `_metrics_text`
+  in `src/rebrew/coverage/dashboard.py`).
   The response includes the absolute `coverage_source` path for the
   literal `--host` values `127.0.0.1`, `localhost` and `::1`. This is a
   string check in `expose_paths`, so `localhost` still exposes the path
@@ -461,9 +464,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **Ops bearer throttling and supervised parsers.** `rebrew ops serve`
   refuses a token under 32 bytes or under 8 distinct characters, and the
   HTTP layer (`src/rebrew/ops/http.py` `_auth_throttled`) answers 429
-  `auth-throttled` with `Retry-After: 60` after 5 consecutive bearer
+  `auth-throttled` with `Retry-After: 60` after 5 bearer
   failures from one peer inside 60 s (1 s delay, no compare run; table
-  capped at 4096 peers). Tenant-parsing ops run in supervised forkserver
+  capped at 4096 peers; a successful bearer does not clear the peer's
+  count, so failures expire by window alone, commit 514336f90). Tenant-parsing ops run in supervised forkserver
   children with per-op CPU/address-space ceilings and an allow-listed
   environment (no `REBREW_OPS_TOKEN`/API/job keys); a host that cannot
   supervise answers 501 instead of running the op in-process
@@ -504,6 +508,13 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
+  Env decimal knobs go through `parse_decimal_int` (`0x`, underscore and
+  non-ASCII spellings refused; commits e5166144d/0b593bf73).
+- **Toolchain enum fields fail at construction.** `ToolchainSpec` /
+  `ToolchainSource` `__post_init__` in `src/rebrew/compiler/toolchain_spec.py`
+  rejects a typo'd `runtime`/`flags_style`/`arg_style`/`layout` or a `bits`
+  outside 8/16/32/64 on every construction path, instead of silently taking
+  the wrong flag axes or extractor (commit 66428e1b1).
 - **Unpinned-epoch time-varying macros never hit the compile store.**
   When no epoch is pinned and the unit source names
   `__DATE__`/`__TIME__`/`__TIMESTAMP__` (expanding from the build
