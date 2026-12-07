@@ -688,6 +688,93 @@ class TestSplitCliErrors:
         assert data["count"] == 1
         assert data["files"][0]["va"] == "0x10001000"
 
+    def test_va_rerun_after_split_converges(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """Re-running an extraction succeeds as a no-op once it has landed.
+
+        The split consumes its source file and retargets the row, so a
+        scripted rerun (or a retry past the retarget) must report the
+        already-split output instead of "Source file not found".
+        """
+        monkeypatch.setattr(
+            "rebrew.source.split.require_config",
+            lambda target=None, json_mode=False: _make_cfg(tmp_path),
+        )
+        _write(tmp_path / "multi.c", _multi_two())
+        first = runner.invoke(
+            app, ["--va", "0x10001000", "--json", "--force", str(tmp_path / "multi.c")]
+        )
+        assert first.exit_code == 0
+        assert (
+            not (tmp_path / "multi.c").is_file()
+            or "_func_a" not in (tmp_path / "multi.c").read_text()
+        )
+        out_before = (tmp_path / "multi_c" / "func_a.c").read_bytes()
+
+        rerun = runner.invoke(
+            app, ["--va", "0x10001000", "--json", "--force", str(tmp_path / "multi.c")]
+        )
+        assert rerun.exit_code == 0
+        data = cli_payload(rerun)
+        assert data["already_split"] is True
+        assert data["count"] == 1
+        assert data["files"][0]["output"] == "func_a.c"
+        assert data["files"][0]["retargeted"] == []
+        assert (tmp_path / "multi_c" / "func_a.c").read_bytes() == out_before
+
+    def test_va_rerun_without_force_converges(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """The no-op rerun needs no --force: it writes nothing."""
+        monkeypatch.setattr(
+            "rebrew.source.split.require_config",
+            lambda target=None, json_mode=False: _make_cfg(tmp_path),
+        )
+        _write(tmp_path / "multi.c", _multi_two())
+        first = runner.invoke(
+            app, ["--va", "0x10001000", "--json", "--force", str(tmp_path / "multi.c")]
+        )
+        assert first.exit_code == 0
+
+        rerun = runner.invoke(app, ["--va", "0x10001000", "--json", str(tmp_path / "multi.c")])
+        assert rerun.exit_code == 0
+        assert cli_payload(rerun)["already_split"] is True
+
+    def test_whole_file_rerun_after_split_converges(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """Re-running a whole-file split over its consumed source converges.
+
+        The split backs the source up to ``multi.c.bak`` and retargets every
+        row; the rerun reports the already-split outputs instead of
+        "Source file not found".
+        """
+        monkeypatch.setattr(
+            "rebrew.source.split.require_config",
+            lambda target=None, json_mode=False: _make_cfg(tmp_path),
+        )
+        _write(tmp_path / "multi.c", _multi_two())
+        first = runner.invoke(app, ["--json", "--force", str(tmp_path / "multi.c")])
+        assert first.exit_code == 0
+        assert not (tmp_path / "multi.c").exists()
+        outs_before = {
+            p.name: p.read_bytes()
+            for p in sorted(tmp_path.iterdir())
+            if p.is_file()
+            and p.name not in {"multi.c.bak", "rebrew-functions.toml"}
+            and p.suffix == ".c"
+        }
+        assert set(outs_before) == {"func_a.c", "func_b.c"}
+
+        rerun = runner.invoke(app, ["--json", "--force", str(tmp_path / "multi.c")])
+        assert rerun.exit_code == 0
+        data = cli_payload(rerun)
+        assert data["already_split"] is True
+        assert data["count"] == 2
+        assert {f["output"] for f in data["files"]} == set(outs_before)
+        assert {
+            p.name: p.read_bytes()
+            for p in sorted(tmp_path.iterdir())
+            if p.is_file()
+            and p.name not in {"multi.c.bak", "rebrew-functions.toml"}
+            and p.suffix == ".c"
+        } == outs_before
+
 
 class TestPreambleStripping:
     def test_strips_comment_blocks_keeps_code(self) -> None:

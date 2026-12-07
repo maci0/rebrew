@@ -613,6 +613,133 @@ def _split_definitions(
         console.print(f"  {item['output']} ← [cyan]{item['va']}[/] {item['symbol']}")
 
 
+def _already_split_va(
+    cfg: Any, source_path: Path, va: str | None, output_dir: str | None
+) -> tuple[Path, str] | None:
+    """(output path, symbol) when *va* was already extracted from *source_path*.
+
+    A split consumes its source file, so re-running the same extraction —
+    a scripted rerun, or a retry after a crash past the metadata retarget —
+    must converge on the existing output instead of failing with "Source
+    file not found" or an anchor-binding conflict.  Converges only when the
+    function row already names the exact output this command would write
+    and that file still defines the function; anything else falls through
+    to the normal checks and errors as before.
+    """
+    if va is None:
+        return None
+    meta = getattr(cfg, "metadata_dir", None)
+    if meta is None:
+        return None
+    try:
+        target_va = int(va.removeprefix("0x").removeprefix("0X"), 16)
+    except ValueError:
+        return None
+    target_module_name = preset_module_key(cfg.module) if cfg.module else ""
+    matched = [
+        (module, entry)
+        for (module, row_va), entry in load_metadata(meta, deepcopy=False).items()
+        if row_va == target_va
+        and (not target_module_name or preset_module_key(module) == target_module_name)
+        and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
+    ]
+    if len(matched) != 1:
+        return None
+    _module, entry = matched[0]
+    symbol = str(entry.get("name") or "").strip()
+    exts = source_exts(cfg) or [".c"]
+    out_name = _build_output_name(symbol, target_va, source_path.suffix or exts[0])
+    if output_dir is not None:
+        dest_dir = Path(output_dir).resolve()
+    else:
+        dest_dir = source_path.parent / (source_path.stem + source_path.suffix.replace(".", "_"))
+    out_path = dest_dir / out_name
+    if not stored_file_matches(str(entry.get("file") or ""), identity_file(out_path, meta)):
+        return None
+    if out_path.resolve() == source_path.resolve() or not out_path.is_file():
+        return None
+    try:
+        text, _encoding = read_source_text(out_path)
+        _raw, spans = source_layout(text)
+    except OSError, ValueError, ImportError:
+        return None
+    names = row_labels(entry)
+    if not any(span.kind == "function" and span.name in names for span in spans):
+        return None
+    return out_path, symbol
+
+
+def _already_split_all(
+    cfg: Any, source_path: Path, output_dir: str | None
+) -> tuple[Path, list[dict[str, Any]]] | None:
+    """(dest dir, file rows) when a whole-file split already consumed its source.
+
+    The split backs the consumed source up to ``<source>.bak`` and retargets
+    every row to its output, so a rerun can converge from the backup: every
+    function parsed from it must already name the exact output this command
+    would write, and that output must still define it.  Anything less falls
+    through to the normal "Source file not found" error.
+    """
+    meta = getattr(cfg, "metadata_dir", None)
+    if meta is None:
+        return None
+    bak_path = source_path.with_suffix(source_path.suffix + ".bak")
+    if not bak_path.is_file():
+        return None
+    try:
+        text, _encoding = read_source_text(bak_path)
+        _raw, spans = source_layout(text)
+    except OSError, ValueError, ImportError:
+        return None
+    functions = [span for span in spans if span.kind == "function"]
+    if len(functions) < 2:
+        return None
+    entries = load_metadata(meta, deepcopy=False)
+    target_module_name = preset_module_key(cfg.module) if cfg.module else ""
+    exts = source_exts(cfg) or [".c"]
+    ext = source_path.suffix or exts[0]
+    if output_dir is not None:
+        dest_dir = Path(output_dir).resolve()
+    else:
+        # A whole-file split writes beside the source (only --va extraction
+        # defaults to the ``<stem>_<ext>`` subdirectory).
+        dest_dir = source_path.parent.resolve()
+    files: list[dict[str, Any]] = []
+    for span in functions:
+        matched = [
+            (module, row_va, entry)
+            for (module, row_va), entry in entries.items()
+            if (not target_module_name or preset_module_key(module) == target_module_name)
+            and str(entry.get("kind") or "FUNCTION") in FUNCTION_KINDS
+            and span.name in row_labels(entry)
+        ]
+        if len(matched) != 1:
+            return None
+        _module, row_va, entry = matched[0]
+        out_path = dest_dir / _build_output_name(span.name, row_va, ext)
+        if not stored_file_matches(str(entry.get("file") or ""), identity_file(out_path, meta)):
+            return None
+        if not out_path.is_file():
+            return None
+        try:
+            out_text, _enc = read_source_text(out_path)
+            _out_raw, out_spans = source_layout(out_text)
+        except OSError, ValueError, ImportError:
+            return None
+        if not any(s.kind == "function" and s.name == span.name for s in out_spans):
+            return None
+        files.append(
+            {
+                "source": rel_display_path(source_path, cfg.reversed_dir),
+                "va": f"0x{row_va:08x}",
+                "symbol": span.name,
+                "output": rel_display_path(out_path, dest_dir),
+                "retargeted": [],
+            }
+        )
+    return dest_dir, files
+
+
 @app.callback(invoke_without_command=True)
 def main(
     source: str = typer.Argument(
@@ -653,6 +780,56 @@ def main(
     """
     cfg = require_config(target=target, json_mode=json_output)
     source_path = Path(source)
+    already = _already_split_va(cfg, source_path, va, output_dir)
+    if already is None and va is None and not source_path.is_file():
+        already_all = _already_split_all(cfg, source_path, output_dir)
+        if already_all is not None:
+            dest_dir, files = already_all
+            if json_output:
+                json_print(
+                    {
+                        "source": str(source_path),
+                        "output_dir": str(dest_dir),
+                        "count": len(files),
+                        "dry_run": dry_run,
+                        "already_split": True,
+                        "files": files,
+                    }
+                )
+            else:
+                console.print(
+                    f"[green]Already split[/] {len(files)} function(s) "
+                    f"from {source_path.name} (no changes)"
+                )
+            return
+    if already is not None:
+        out_path, symbol = already
+        dest_dir = out_path.parent
+        if json_output:
+            json_print(
+                {
+                    "source": str(source_path),
+                    "output_dir": str(dest_dir),
+                    "count": 1,
+                    "dry_run": dry_run,
+                    "already_split": True,
+                    "files": [
+                        {
+                            "source": rel_display_path(source_path, cfg.reversed_dir),
+                            "va": f"0x{int((va or '').removeprefix('0x').removeprefix('0X'), 16):08x}",
+                            "symbol": symbol,
+                            "output": rel_display_path(out_path, dest_dir),
+                            "retargeted": [],
+                        }
+                    ],
+                }
+            )
+        else:
+            console.print(
+                f"[green]Already split[/] {symbol} "
+                f"from {source_path.name} → {out_path.name} (no changes)"
+            )
+        return
     if not source_path.exists() or not source_path.is_file():
         error_exit(f"Source file not found: {source_path}", json_mode=json_output, kind="usage")
 
