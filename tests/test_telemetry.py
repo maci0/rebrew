@@ -184,6 +184,51 @@ def test_export_worker_survives_http_protocol_errors(
         stop()
 
 
+def test_concurrent_close_closes_pooled_client_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closes = 0
+    lock = threading.Lock()
+
+    class _CountingClient:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def post(self, *args: Any, **kwargs: Any) -> _OkResp2:
+            return _OkResp2()
+
+        def close(self) -> None:
+            nonlocal closes
+            with lock:
+                closes += 1
+
+    class _OkResp2:
+        def raise_for_status(self) -> None:
+            return
+
+        def close(self) -> None:
+            return
+
+    monkeypatch.setattr(httpx, "Client", _CountingClient)
+    stop = telemetry.configure("http://collector.invalid", "relumea-rebrew", "1.2.3")
+    exporter = telemetry._current_exporter()
+    assert exporter is not None
+    with telemetry.span("only"):
+        pass
+    # Deadline-bounded: export thread creates client lazily on first post.
+    deadline = time.monotonic() + 2
+    while getattr(exporter, "_client", None) is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    threads = [threading.Thread(target=stop) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert not any(thread.is_alive() for thread in threads)
+    assert closes == 1
+    assert not exporter._thread.is_alive()
+
+
 class _Resp:
     status_code = 200
     content = b"OBJ"

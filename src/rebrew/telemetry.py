@@ -193,6 +193,7 @@ class _Exporter:
         }
         self._queue: queue.Queue[Span | None] = queue.Queue(QUEUE_SIZE)
         self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
         # One pooled client for the exporter's lifetime (created lazily in
@@ -208,12 +209,16 @@ class _Exporter:
         # saturated collector cannot spam the log): an operator whose traces
         # silently vanish has no way to know the pipeline, not the service, is
         # the blind spot.  See dropped_spans for the count.
-        if self._closed.is_set():
-            return
-        try:
-            self._queue.put_nowait(opened)
-        except queue.Full:
-            with self._lock:
+        # Check-and-enqueue under ``_lock``: ``close`` sets ``_closed``
+        # under the same lock before its sentinel, so a span can never
+        # land behind the sentinel (where the exited thread would never
+        # read it and the loss would go uncounted).
+        with self._lock:
+            if self._closed.is_set():
+                return
+            try:
+                self._queue.put_nowait(opened)
+            except queue.Full:
                 self._dropped += 1
                 if self._dropped == 1:
                     logger.warning(
@@ -233,24 +238,25 @@ class _Exporter:
             return self._export_failed
 
     def close(self) -> None:
-        if self._closed.is_set():
+        # Serialized: two concurrent closers (a reconfigure racing a
+        # shutdown) would both pass the ``is_set`` check, both enqueue a
+        # sentinel, and both close the pooled client -- the second
+        # ``client.close()`` on an already-closed client, and a client
+        # the export thread may still be assigning in ``_post``.
+        with self._close_lock:
+            if not self._closed.is_set():
+                with self._lock:
+                    self._closed.set()
+                # Blocking put: a full queue at shutdown would silently drop the
+                # drain batch's sentinel and leave the thread parked on get(),
+                # so join() below would time out while the thread was still alive.
+                self._queue.put(None)
             self._thread.join(SHUTDOWN_SECONDS)
             client = getattr(self, "_client", None)
             if client is not None:
-                client.close()
+                with suppress(Exception):
+                    client.close()
                 self._client = None
-            return
-        self._closed.set()
-        # Blocking put: a full queue at shutdown would silently drop the
-        # drain batch's sentinel and leave the thread parked on get(),
-        # so join() below would time out while the thread was still alive.
-        self._queue.put(None)
-        self._thread.join(SHUTDOWN_SECONDS)
-        client = getattr(self, "_client", None)
-        if client is not None:
-            with suppress(Exception):
-                client.close()
-            self._client = None
 
     def _run(self) -> None:
         done = False

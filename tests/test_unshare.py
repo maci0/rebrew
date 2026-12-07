@@ -1191,6 +1191,52 @@ class TestSessionPoolReleaseRace:
         with pool._changed:
             assert worker not in pool._idle
 
+    def test_concurrent_stop_closes_channel_and_waits_once(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import threading
+
+        worker = unshare._SessionWorker.__new__(unshare._SessionWorker)
+        worker._stopped = False
+        worker._stop_lock = threading.Lock()
+        lock = threading.Lock()
+        counts = {"close": 0, "wait": 0}
+
+        class _Channel:
+            def shutdown(self, *args: Any) -> None:
+                return
+
+            def close(self) -> None:
+                with lock:
+                    counts["close"] += 1
+
+        class _Process:
+            def wait(self, timeout: float | None = None) -> int:
+                with lock:
+                    counts["wait"] += 1
+                return 0
+
+            def kill(self) -> None:
+                return
+
+        worker._channel = _Channel()  # type: ignore[assignment]
+        worker._process = _Process()  # type: ignore[assignment]
+        worker._bundle = Path("unused")
+        monkeypatch.setattr(unshare, "_remove_bundle", lambda _p: None)
+        barrier = threading.Barrier(8)
+
+        def _stop() -> None:
+            barrier.wait()
+            worker.stop()
+
+        threads = [threading.Thread(target=_stop) for _ in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert not any(thread.is_alive() for thread in threads)
+        assert counts == {"close": 1, "wait": 1}
+
 
 class TestWarmSessions:
     @staticmethod

@@ -885,6 +885,7 @@ class _SessionWorker:
             rootfs, self._info = _image(root, key.image_id)
         self.key = key
         self._stopped = False
+        self._stop_lock = threading.Lock()
         self._bundle = writable_temp_dir("rebrew_unshare_")
         try:
             if any(c in str(self._bundle) for c in ",:\\\n\r"):
@@ -968,10 +969,15 @@ class _SessionWorker:
         """End the session, wait for the sandbox to exit and remove its bundle."""
         # ``close`` and ``release`` can both reach here for one worker when a
         # run finishes as the command exits; a second stop would close an
-        # already-closed channel and wait on an exited process again.
-        if self._stopped:
-            return
-        self._stopped = True
+        # already-closed channel and wait on an exited process again.  The
+        # claim is under a lock: the check-then-set alone is a race (two
+        # threads can both pass it before either sets the flag), and the
+        # teardown runs outside the lock so a peer waits on the flag, not
+        # on the process exit.
+        with self._stop_lock:
+            if self._stopped:
+                return
+            self._stopped = True
         self.interrupt()
         self._channel.close()
         try:
