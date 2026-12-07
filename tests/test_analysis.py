@@ -512,9 +512,15 @@ class TestInsnAndBytes:
     def test_section_range(self, tmp_path: Path) -> None:
         path, _ = make_xref_probe(tmp_path)
         info = load_binary(path)
-        start, size = section_range(info, ".text")
+        result = section_range(info, ".text")
+        assert result is not None
+        start, size = result
         assert start == PROBE_TEXT_VA
-        assert size >= 0x45
+        # Exact: probe code (0x4A) plus its appended import directory blob.
+        # A ``>=`` here passes when section_range returns raw_size (512,
+        # file-aligned) instead of the virtual size, which would overstate
+        # the mapped range every caller trusts.
+        assert size == 157
 
     def test_va_to_file_offset_roundtrip(self, tmp_path: Path) -> None:
         path, syms = make_xref_probe(tmp_path)

@@ -6464,9 +6464,17 @@ class TestHttpTransport:
             assert resp.status == 200
             payload = json.loads(body)
             assert payload["status"] == "up"
-            assert payload["requests"] >= 0
-            assert "latency_ms_avg" in payload
-            assert "uptime_seconds" in payload
+            # The health answer counts itself: ``_record_answer`` runs on
+            # send_response before the body is built, so a counter stuck at
+            # 0 (or never incremented) fails here.  Earlier tests on this
+            # class-scoped server already counted requests, so only the
+            # increment to the following /metrics read is exact.
+            requests_first = payload["requests"]
+            assert isinstance(requests_first, int) and requests_first >= 1
+            assert isinstance(payload["latency_ms_avg"], float)
+            assert payload["latency_ms_avg"] >= 0.0
+            assert isinstance(payload["uptime_seconds"], float)
+            assert payload["uptime_seconds"] >= 0.0
         finally:
             conn.close()
 
@@ -6477,7 +6485,12 @@ class TestHttpTransport:
             text = resp.read().decode()
             assert resp.status == 200
             assert resp.getheader("Content-Type") == "text/plain; version=0.0.4; charset=utf-8"
-            assert "rebrew_ops_requests_total" in text
+            requests_total = next(
+                int(line.rsplit(" ", 1)[1])
+                for line in text.splitlines()
+                if line.startswith("rebrew_ops_requests_total ")
+            )
+            assert requests_total == requests_first + 1, text
             assert "rebrew_ops_errors_total" in text
             assert "rebrew_ops_latency_ms_total" in text
             # One Prometheus histogram family: its TYPE names the family, the buckets are cumulative, and exactly

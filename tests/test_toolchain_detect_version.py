@@ -218,6 +218,21 @@ class TestSuggestProfileVersionExact:
         info.suggested_profiles = ["msvc-1.52"]
         assert suggest_profile(info, None) == "msvc-6.0"
 
+    def test_withdrawn_profile_is_never_suggested(self) -> None:
+        """A version-exact suggestion naming only a withdrawn profile falls
+        back to the nearest offered era profile, never the withdrawn one:
+        ``init``/``intake`` refuse a withdrawn profile, so suggesting it
+        would fail the run it was meant to start (``msvc-9.0-sp1``, VC 2008
+        SP1 build 30729, is the only withdrawn version-exact 32-bit case).
+        """
+        withdrawn = ToolchainInfo(family="msvc", confidence="high", arch="x86_32")
+        withdrawn.suggested_profiles = ["msvc-9.0-sp1"]
+        assert suggest_profile(withdrawn, None) == "msvc-6.0"
+
+        withdrawn_first = ToolchainInfo(family="msvc", confidence="high", arch="x86_32")
+        withdrawn_first.suggested_profiles = ["msvc-9.0-sp1", "msvc-9.0"]
+        assert suggest_profile(withdrawn_first, None) == "msvc-9.0"
+
 
 class TestIs16bitTarget:
     def _write(self, tmp_path: Path, body: bytes) -> Path:
