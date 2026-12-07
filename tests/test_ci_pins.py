@@ -685,6 +685,47 @@ class TestCiPins:
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
         assert '"--timings-dir"' in shards
 
+    def test_make_test_keeps_per_test_times_for_shard_balancing(self) -> None:
+        """``make test`` must leave the junit record its shards balance by.
+
+        The pre-push hook runs ``make test`` on every push, and its
+        ``--durations=50`` printed the fifty slowest tests to a log no run
+        kept: the next ``make coverage`` on that machine still balanced by
+        byte size. Writing ``build/coverage/junit-test.xml`` keeps every
+        test's time beside the records ``coverage_shards.py`` already
+        reads, and names the directory in the recipe (``mkdir -p``) so the
+        write cannot fail on a clean tree.
+        """
+        assert "--junitxml=build/coverage/junit-test.xml" in MAKEFILE.read_text(encoding="utf-8")
+        test_recipe = (
+            MAKEFILE.read_text(encoding="utf-8").split("\ntest:", 1)[1].split("\n\n", 1)[0]
+        )
+        assert "mkdir -p build/coverage" in test_recipe
+
+    def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
+        """A leg other than the pinned 3.15.2 must say what it skipped.
+
+        Six test-job steps carry ``if: matrix.python-version == '3.15.2'``;
+        the runner applies that filter before the job starts and prints
+        nothing for it, so widening the matrix would let a leg read green
+        having never run the coverage gate. The notice step is the
+        complement condition, runs only on those legs, names the skip and
+        the steps it covers, and sits before the first gated step so its
+        line precedes every skip it reports.
+        """
+        import yaml
+
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        steps = job["steps"]
+        notice = next(
+            step for step in steps if step["name"].startswith("Report coverage steps skipped")
+        )
+        assert notice["if"] == "matrix.python-version != '3.15.2'"
+        assert "SKIPPED-CI-COVERAGE-GATE:" in notice["run"]
+        gated = [step for step in steps if step.get("if") == "matrix.python-version == '3.15.2'"]
+        assert len(gated) == 6, [step["name"] for step in gated]
+        assert steps.index(notice) < steps.index(gated[0])
+
     def test_html_surfaces_are_validated_in_ci(self) -> None:
         """The W3C gate must run in the test job, not skip there.
 
