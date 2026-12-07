@@ -2631,7 +2631,7 @@ class TestCiAptInstall:
                 f"{path.name}: call tools/ci_apt_install.sh instead"
             )
         ci = CI_YML.read_text(encoding="utf-8")
-        assert ci.count("bash tools/ci_apt_install.sh") == 9, ci
+        assert ci.count("bash tools/ci_apt_install.sh") == 10, ci
         for pkg in (
             "nasm",
             "shellcheck",
