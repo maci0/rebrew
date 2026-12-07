@@ -1034,7 +1034,9 @@ class OpsHandler(BaseHTTPRequestHandler):
         key = self.headers.get(IDEMPOTENCY_HEADER)
         if not key:
             return True
-        fingerprint = hashlib.sha256(name.encode() + b"\0" + body).digest()
+        fingerprint = hashlib.sha256(
+            name.encode("utf-8", errors="surrogateescape") + b"\0" + body
+        ).digest()
         existing = server._idempotency_claim(key, fingerprint)
         if existing is None:
             with server._idempotency_lock:

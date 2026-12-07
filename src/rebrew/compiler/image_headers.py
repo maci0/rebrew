@@ -101,7 +101,7 @@ class ImageHeaders:
             Path(self.temp.name)
             / image_id.removeprefix("sha256:")
             / str(tree_index)
-            / hashlib.sha256(include.encode()).hexdigest()
+            / hashlib.sha256(include.encode("utf-8", errors="surrogateescape")).hexdigest()
         )
         if root.exists():
             shutil.rmtree(root)

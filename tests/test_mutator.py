@@ -541,6 +541,15 @@ class TestSplitPreambleBody:
         assert pre == ""
         assert "int f(int x)" in body
 
+    def test_unicode_line_separators_in_literal_not_split(self) -> None:
+        # VT/FF/NEL/LS/PS are legal inside a C string literal; str.splitlines
+        # breaks there and the "\n" rejoin in mutate/crossover corrupts it.
+        for sep in ("\x0b", "\x0c", "\x85", "\u2028", "\u2029"):
+            src = f'char *s = "a{sep}b";\nint f(void) {{ return 1; }}\n'
+            pre, body = split_preamble_body(src)
+            assert f'"a{sep}b"' in pre
+            assert "\n".join(x for x in (pre, body) if x) == src.rstrip("\n")
+
 
 class TestVolatileAccess:
     """Per-access ``volatile`` on a pointer cast (MSVC6 keys the memory-operand

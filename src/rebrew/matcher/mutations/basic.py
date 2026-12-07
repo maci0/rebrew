@@ -106,7 +106,7 @@ lazy from rebrew.matcher.mutations.runtime import (
     statement_region_start,
     toggle_zero_assignment,
 )
-lazy from rebrew.utils import parse_c_integer_literal
+lazy from rebrew.utils import parse_c_integer_literal, split_source_lines
 
 # --- Mutations ---
 
@@ -1257,8 +1257,13 @@ _RE_END_LABEL_RETURN = re.compile(rb"\nend:\n\s*return\s+\w+;\n")
 
 
 def split_preamble_body(source: str) -> tuple[str, str]:
-    """Split source into preamble (includes, typedefs, externs) and function body."""
-    lines = source.splitlines()
+    """Split source into preamble (includes, typedefs, externs) and function body.
+
+    Only ``\\n`` ends a line (:func:`split_source_lines`): ``str.splitlines``
+    also breaks on VT/FF/NEL/LS/PS legal inside a C string literal, and the
+    ``"\\n"`` rejoin in mutation/crossover would corrupt that literal.
+    """
+    lines = split_source_lines(source)
     preamble: list[str] = []
     body: list[str] = []
     in_body = False
@@ -1461,8 +1466,10 @@ def crossover(parent1: str, parent2: str, rng: random.Random) -> str:
     """
     p1_pre, p1_body = split_preamble_body(parent1)
     _, p2_body = split_preamble_body(parent2)
-    lines1 = p1_body.splitlines()
-    lines2 = p2_body.splitlines()
+    # Same \\n-only split as split_preamble_body: a splitlines() here would
+    # re-split a literal the preamble split kept intact.
+    lines1 = split_source_lines(p1_body)
+    lines2 = split_source_lines(p2_body)
     blocks = difflib.SequenceMatcher(None, lines1, lines2, autojunk=False).get_matching_blocks()
     # (0, 0) and (len1, len2) reproduce a parent.
     ends = {(0, 0), (len(lines1), len(lines2))}
