@@ -21,6 +21,7 @@ from typing import IO, TYPE_CHECKING, override
 lazy import bz2
 lazy import gzip
 lazy import lzma
+lazy import struct
 lazy import tarfile
 lazy import unicodedata
 lazy import zipfile
@@ -54,6 +55,29 @@ ARCHIVE_MAX_NAME_BYTES = 1024
 PROJECT_CONFIG = "rebrew-project.toml"
 
 _CHUNK = 1 << 20
+
+#: ZIP central directory file header (APPNOTE 4.3.12): its fixed part, and the
+#: file name, extra field and comment lengths that follow it, at byte 28.
+_CENTRAL_RECORD_BYTES = 46
+_CENTRAL_LENGTHS_AT = 28
+_CENTRAL_RECORD_LENGTHS = struct.Struct("<3H")
+
+#: End of central directory record (APPNOTE 4.3.16): signature, disk numbers, entry
+#: counts, directory size and offset, comment length; a comment of at most 65535 bytes follows.
+_END_RECORD = struct.Struct("<4s4H2LH")
+_END_SIGNATURE = b"PK\x05\x06"
+_END_DIRECTORY_SIZE = 5
+_MAX_COMMENT_BYTES = 0xFFFF
+#: The comment length field of an end record with no comment, the file's last two bytes.
+_NO_COMMENT = b"\x00\x00"
+
+#: Zip64 end of central directory locator (4.3.15) and record (4.3.14).
+_ZIP64_LOCATOR = struct.Struct("<4sLQL")
+_ZIP64_LOCATOR_SIGNATURE = b"PK\x06\x07"
+_ZIP64_LOCATOR_RECORD_OFFSET = 2
+_ZIP64_RECORD = struct.Struct("<4sQ2H2L4Q")
+_ZIP64_RECORD_SIGNATURE = b"PK\x06\x06"
+_ZIP64_DIRECTORY_SIZE = 8
 
 _NOT_REGULAR = "is not a regular file or directory"
 
@@ -122,11 +146,78 @@ def _open_tar(bounded: _BoundedReader) -> tarfile.TarFile:
         raise ProjectArchiveError("the archive is neither a tar nor a zip file") from None
 
 
+def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
+    """The central directory bytes, found where ``zipfile.ZipFile`` finds them; None if not found.
+
+    The end record is the file's last 22 bytes when they start with its signature and end
+    with a zero comment length, else the last signature in the final 22 + 65535 bytes.  The
+    directory ends where that record starts (or the zip64 record, when a locator precedes
+    it), so its start is that position minus its size: the offset field is not used,
+    which is how data prepended to the archive is skipped.
+    """
+    file_size = raw.seek(0, io.SEEK_END)
+    tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
+    raw.seek(tail_start)
+    tail = raw.read()
+    found = len(tail) - _END_RECORD.size
+    if found < 0 or not (tail.startswith(_END_SIGNATURE, found) and tail.endswith(_NO_COMMENT)):
+        found = tail.rfind(_END_SIGNATURE)
+    if found < 0 or found + _END_RECORD.size > len(tail):
+        return None
+    directory_end = tail_start + found
+    directory_size = _END_RECORD.unpack_from(tail, found)[_END_DIRECTORY_SIZE]
+    locator_at = directory_end - _ZIP64_LOCATOR.size
+    if locator_at >= 0:
+        raw.seek(locator_at)
+        locator = _ZIP64_LOCATOR.unpack(raw.read(_ZIP64_LOCATOR.size))
+        if locator[0] == _ZIP64_LOCATOR_SIGNATURE:
+            # The record at the locator's offset, or just before the locator when data
+            # was prepended to the archive.
+            for record_at in (
+                locator[_ZIP64_LOCATOR_RECORD_OFFSET],
+                locator_at - _ZIP64_RECORD.size,
+            ):
+                raw.seek(max(record_at, 0))
+                record = raw.read(_ZIP64_RECORD.size)
+                if record_at >= 0 and record.startswith(_ZIP64_RECORD_SIGNATURE):
+                    directory_end = record_at
+                    directory_size = _ZIP64_RECORD.unpack(record)[_ZIP64_DIRECTORY_SIZE]
+                    break
+            else:
+                return None
+    start = directory_end - directory_size
+    if start < 0:
+        return None
+    raw.seek(start)
+    return raw.read(directory_size)
+
+
+def _refuse_too_many_zip_records(archive: Path) -> None:
+    """Refuse a zip whose central directory holds more than ``ARCHIVE_MAX_ENTRIES`` records.
+
+    ``zipfile.ZipFile`` builds a ``ZipInfo`` for every record before any member can be
+    refused, so the per-member count bounds nothing there.  Each record is stepped over by
+    its length fields only, whatever count the end record claims; the walk stops at the bound.
+    """
+    with archive.open("rb") as raw:
+        central = _zip_central_directory(raw)
+    if central is None:
+        return  # ZipFile names the damage
+    position = records = 0
+    while position + _CENTRAL_RECORD_BYTES <= len(central):
+        lengths = _CENTRAL_RECORD_LENGTHS.unpack_from(central, position + _CENTRAL_LENGTHS_AT)
+        position += _CENTRAL_RECORD_BYTES + sum(lengths)
+        records += 1
+        if records > ARCHIVE_MAX_ENTRIES:
+            raise ProjectArchiveError(f"the archive has more than {ARCHIVE_MAX_ENTRIES} entries")
+
+
 def _members(
     archive: Path,
 ) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
     if zipfile.is_zipfile(archive):
+        _refuse_too_many_zip_records(archive)
         with zipfile.ZipFile(archive) as zipped:
             for info in zipped.infolist():
                 mode = (info.external_attr >> 16) & 0o170000 if info.create_system == 3 else 0

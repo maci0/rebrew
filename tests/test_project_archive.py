@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+import struct
 import tarfile
 import tracemalloc
 import zipfile
+from typing import NoReturn
+lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 import pytest
@@ -127,6 +130,118 @@ class TestHeaderBound:
         finally:
             tracemalloc.stop()
         assert peak < name_bytes // 4
+
+
+#: ZIP end of central directory record (APPNOTE 4.3.16), zip64 record (4.3.14) and
+#: locator (4.3.15), written here to craft archives zipfile does not write on its own.
+_END = struct.Struct("<4s4H2LH")
+_ZIP64_RECORD = struct.Struct("<4sQ2H2L4Q")
+_ZIP64_LOCATOR = struct.Struct("<4sLQL")
+
+
+def _zip(members: dict[str, bytes], comment: bytes = b"") -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+        archive.comment = comment
+    return buffer.getvalue()
+
+
+def _split_end(data: bytes) -> tuple[bytes, bytes, int]:
+    """``(everything before the central directory, the directory, its entry count)``."""
+    _sig, _d, _s, _n, count, size, offset, _c = _END.unpack_from(data, len(data) - _END.size)
+    return data[:offset], data[offset : offset + size], count
+
+
+def _with_records(records: int, claimed: int) -> tuple[bytes, int]:
+    """One member whose central record repeats *records* times; the end record claims *claimed*."""
+    head, central, _count = _split_end(_zip({"a": b""}))
+    end = _END.pack(b"PK\x05\x06", 0, 0, claimed, claimed, len(central) * records, len(head), 0)
+    return head + central * records + end, len(central) * records
+
+
+def _as_zip64(data: bytes) -> bytes:
+    """*data* ended by a zip64 record and locator, its end record fields all 0xFFFF / 0xFFFFFFFF."""
+    head, central, count = _split_end(data)
+    record_at = len(head) + len(central)
+    record = _ZIP64_RECORD.pack(
+        b"PK\x06\x06", _ZIP64_RECORD.size - 12, 45, 45, 0, 0, count, count, len(central), len(head)
+    )
+    locator = _ZIP64_LOCATOR.pack(b"PK\x06\x07", 0, record_at, 1)
+    end = _END.pack(b"PK\x05\x06", *[0xFFFF] * 4, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    return head + central + record + locator + end
+
+
+def _signature_in_entry_counts(data: bytes) -> bytes:
+    """*data* with its end record's two entry counts spelling the end signature, which then
+    starts 8 bytes into the record: zipfile takes the record from the last 22 bytes first,
+    and reads members without the counts."""
+    head, central, _count = _split_end(data)
+    counts = struct.unpack("<2H", b"PK\x05\x06")
+    end = _END.pack(b"PK\x05\x06", 0, 0, *counts, len(central), len(head), 0)
+    return head + central + end
+
+
+_PREPENDED = b"#!/bin/sh\nexit 0\n" * 40
+
+#: Archives zipfile reads: each must unpack, and its records count as zipfile lists them.
+_VALID_ZIPS: dict[str, Callable[[], bytes]] = {
+    "plain": lambda: _zip(_PROJECT),
+    "comment": lambda: _zip(_PROJECT, b"a trailing archive comment\n" * 1000),
+    "prepended": lambda: _PREPENDED + _zip(_PROJECT),
+    "zip64": lambda: _as_zip64(_zip(_PROJECT)),
+    "zip64-prepended": lambda: _PREPENDED + _as_zip64(_zip(_PROJECT)),
+    "signature-in-end-record": lambda: _signature_in_entry_counts(_zip(_PROJECT)),
+}
+
+
+class TestEntryBound:
+    def test_zip_with_too_many_records_is_refused_before_they_are_parsed(
+        self, tmp_path: Path
+    ) -> None:
+        """40,000 central records naming one local header: refused for its entry count
+        without a ZipInfo per record, which zipfile builds before any member is read
+        (D-engines10-1002)."""
+        crafted, central_bytes = _with_records(40_000, 40_000)
+        (tmp_path / "warm").mkdir()
+        _unpack(tmp_path / "warm", _tar(_PROJECT))
+        tracemalloc.start()
+        try:
+            with pytest.raises(ProjectArchiveError, match="more than 32768 entries"):
+                _unpack(tmp_path, crafted)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert peak < 4 * central_bytes
+
+    def test_a_forged_entry_count_does_not_pass(self, tmp_path: Path) -> None:
+        crafted, _ = _with_records(40_000, 1)
+        with pytest.raises(ProjectArchiveError, match="more than 32768 entries"):
+            _unpack(tmp_path, crafted)
+
+    @pytest.mark.parametrize("variant", list(_VALID_ZIPS))
+    def test_the_walk_counts_what_zipfile_lists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str
+    ) -> None:
+        """At a bound of zipfile's own member count the archive unpacks; one lower, it is
+        refused before ``ZipFile`` is built, so the walk counted exactly that many."""
+        import rebrew.project_archive as project_archive
+
+        data = _VALID_ZIPS[variant]()
+        listed = len(zipfile.ZipFile(io.BytesIO(data)).namelist())
+        (tmp_path / "at").mkdir()
+        monkeypatch.setattr(project_archive, "ARCHIVE_MAX_ENTRIES", listed)
+        assert (_unpack(tmp_path / "at", data) / "src" / "a.c").read_bytes() == b"int a;\n"
+
+        def unbuilt(*_args: object, **_kwargs: object) -> NoReturn:
+            raise AssertionError("ZipFile was built before the record count was checked")
+
+        (tmp_path / "below").mkdir()
+        monkeypatch.setattr(project_archive, "ARCHIVE_MAX_ENTRIES", listed - 1)
+        monkeypatch.setattr(zipfile, "ZipFile", unbuilt)
+        with pytest.raises(ProjectArchiveError, match=f"more than {listed - 1} entries"):
+            _unpack(tmp_path / "below", data)
 
 
 class TestNameBound:
