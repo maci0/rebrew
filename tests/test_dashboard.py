@@ -3954,7 +3954,7 @@ class TestHostValidation:
         assert b"/srv/private/db" not in body
         reported = caplog.records[-1].getMessage()
         assert "\x1b" not in reported
-        assert "/api/targets\\x1b" in reported
+        assert "/unknown" in reported
         assert "no readable coverage targets" in reported
 
     def test_live_project_that_lost_its_config_answers_500_database_error(
@@ -4129,7 +4129,7 @@ class TestHostValidation:
 
         errors = [r for r in caplog.records if r.levelno == logging.ERROR]
         assert [r.getMessage() for r in errors] == [
-            "- dashboard GET /api/summary?target=server_dll returned 500 trace_id=-"
+            "- dashboard GET /api/summary returned 500 trace_id=-"
         ]
 
     def test_failed_request_log_escapes_control_chars(
@@ -4142,11 +4142,14 @@ class TestHostValidation:
             try:
                 raise RuntimeError("no such table: secrets\x1b")
             except RuntimeError as exc:
-                _log_failed_request("dashboard query failed", "/api/targets\x1b", exc, "r3")
+                _log_failed_request(
+                    "dashboard query failed", "/api/functions?q=jane.doe\x1b", exc, "r3"
+                )
 
         text = caplog.records[-1].getMessage()
         assert "\x1b" not in text
-        assert "/api/targets\\x1b" in text
+        assert "/api/functions" in text
+        assert "jane.doe" not in text
         assert "secrets\\x1b" in text
         assert text.startswith("r3 dashboard query failed")
 
@@ -4172,7 +4175,7 @@ class TestAccessLog:
         handler._request_started = time.perf_counter() - 0.25
         handler.log_request(200, 1024)
         rendered = output.getvalue()
-        assert '"GET /api/summary?target=server_dll HTTP/1.1" 200 1024' in rendered
+        assert '"GET /api/summary" 200 1024' in rendered
         assert "ms" in rendered
         # width=40: a wrapped line would break log parsing.
         assert rendered.count("\n") == 1
@@ -4241,7 +4244,7 @@ class TestParseRejectionLog:
         assert [(r.levelname, r.getMessage()) for r in caplog.records] == [
             (
                 "WARNING",
-                "r51 rejected GET /x\\x1b HTTP/1.1: code 400, message Bad request syntax trace_id=-",
+                "r51 rejected GET /unknown: code 400, message Bad request syntax trace_id=-",
             )
         ]
 
@@ -4456,7 +4459,8 @@ class TestSlowRequestLine:
         message = caplog.records[0].getMessage()
         assert message.startswith("r51 slow request ")
         assert " trace_id=-:" in message
-        assert "/api/summary?target=server_dll HTTP/1.1\\x1b" in message
+        assert "GET /api/summary" in message
+        assert "server_dll" not in message
         assert "\x1b" not in message
 
     def test_an_ordinary_request_is_not_reported(
@@ -4694,7 +4698,7 @@ class TestThreadFaults:
         text = errors[0].getMessage()
         assert text.startswith("r42 unhandled RuntimeError serving ")
         assert " trace_id=-\n" in text
-        assert "/api/targets HTTP/1.1\\x1b" in text
+        assert "GET /api/targets" in text
         assert "RuntimeError: boom" in text
         assert _Handler._server_errors == 1
 
@@ -4712,7 +4716,7 @@ class TestThreadFaults:
                 self._server().handle_error(None, ("127.0.0.1", 51235))  # type: ignore[arg-type]
 
         assert [r.getMessage() for r in caplog.records] == [
-            "r43 client disconnected serving GET /api/functions HTTP/1.1 trace_id=-: BrokenPipeError"
+            "r43 client disconnected serving GET /api/functions trace_id=-: BrokenPipeError"
         ]
         assert _Handler._server_errors == 0
 
@@ -4736,7 +4740,7 @@ class TestThreadFaults:
                 self._server().handle_error(None, ("127.0.0.1", 51237))  # type: ignore[arg-type]
 
         assert [r.getMessage() for r in caplog.records] == [
-            "r45 client disconnected serving GET /api/summary HTTP/1.1 trace_id=-: ConnectionAbortedError"
+            "r45 client disconnected serving GET /api/summary trace_id=-: ConnectionAbortedError"
         ]
         assert _Handler._server_errors == 0
 
@@ -4761,7 +4765,7 @@ class TestThreadFaults:
                         None, ("127.0.0.1", 51238)
                     )
             assert [r.getMessage() for r in caplog.records] == [
-                "r46 client stopped reading serving GET /api/globals HTTP/1.1 trace_id=-: TimeoutError"
+                "r46 client stopped reading serving GET /api/globals trace_id=-: TimeoutError"
             ]
             assert served_totals()["timeouts"] == 1
             assert served_totals()["server_errors"] == 0
@@ -4830,7 +4834,7 @@ class TestThreadFaults:
         errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
         assert len(errors) == 1
         assert "unhandled RuntimeError" in errors[0]
-        assert "serving GET / HTTP/1.1 trace_id=-\n" in errors[0]
+        assert "serving GET / trace_id=-\n" in errors[0]
         assert "RuntimeError: boom after the response" in errors[0]
 
 

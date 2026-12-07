@@ -199,7 +199,15 @@ _REQUEST_LOCAL = threading.local()
 
 
 def _stamp_request(request_id: str, line: str) -> None:
-    """Record the correlation id and request line for the current thread."""
+    """Record correlation id and the bounded ``METHOD route`` for this thread.
+
+    The line is reduced here, at the one choke point every stored line
+    passes through, so the fault logs that read it later cannot retain a
+    raw request target (query included) even from a future caller.
+    """
+    parts = line.split(maxsplit=2)
+    if len(parts) >= 2:
+        line = f"{parts[0]} {_log_route(parts[1])}"
     _REQUEST_LOCAL.request_id = request_id
     _REQUEST_LOCAL.request_line = line
 
@@ -208,6 +216,27 @@ def _trace_id() -> str:
     """Trace ID of the current request span, or "-" outside a span."""
     opened = telemetry.current()
     return opened.trace_id if opened is not None else "-"
+
+
+def _log_route(target: str) -> str:
+    """The route a retained log line may name: a known path, else ``/unknown``.
+
+    The query is dropped and an unknown path is bucketed, the same bound the
+    request span uses: a ``?q=`` search typed into the access log would
+    otherwise retain whatever name, address, or symbol the visitor searched
+    for, and an unknown path retains the path itself.
+    """
+    route = urlparse(target).path
+    return route if route in _KNOWN_ROUTES else "/unknown"
+
+
+def _log_target(handler: Any) -> str:
+    """The loggable route for a handler: its path, else its request line's target."""
+    path = getattr(handler, "path", "") or ""
+    if path:
+        return _log_route(path)
+    parts = (getattr(handler, "requestline", "") or "").split()
+    return _log_route(parts[1]) if len(parts) >= 2 else "/unknown"
 
 
 def _request_context() -> tuple[str, str]:
@@ -1668,14 +1697,18 @@ def _log_failed_request(reason: str, path: str, exc: BaseException, request_id: 
     """Log an ERROR record with the reason, path, and escaped traceback.
 
     For request failures, the request ID matches the access log. A server
-    failure outside a request uses ``"-"``.
+    failure outside a request uses ``"-"``. Callers pass a ``_log_route``
+    result (or a fixed phrase), never a raw request target: the query is
+    the visitor's search text and stays out of the retained log.
     """
     frames = "".join(traceback.format_exception(exc)).rstrip()
+    # Bucket here too: a path-shaped argument never retains its query.
+    shown = _log_route(path) if path.startswith("/") else path
     log.error(
         "%s %s for %s trace_id=%s\n%s",
         request_id,
         reason,
-        escape_log_text(path),
+        escape_log_text(shown),
         _trace_id(),
         escape_log_text(frames),
     )
@@ -1851,7 +1884,9 @@ class _Handler(BaseHTTPRequestHandler):
             # An empty or unreadable coverage source returns 500 database_error.
             # Individual unreadable targets can be skipped. Log details
             # locally so LAN clients do not receive host paths.
-            _log_failed_request("dashboard query failed", self.path, exc, self._request_id)
+            _log_failed_request(
+                "dashboard query failed", _log_route(self.path), exc, self._request_id
+            )
             logged_error = True
             status, content_type, body = self.dashboard._error(
                 500, "database_error", "database error"
@@ -1860,7 +1895,9 @@ class _Handler(BaseHTTPRequestHandler):
             # Any other unexpected error (a bug in a route, an OSError on a
             # sidecar read) gets the same treatment: without this the thread
             # dies and the client sees a connection reset instead of a 500.
-            _log_failed_request("dashboard handler failed", self.path, exc, self._request_id)
+            _log_failed_request(
+                "dashboard handler failed", _log_route(self.path), exc, self._request_id
+            )
             logged_error = True
             status, content_type, body = self.dashboard._error(
                 500, "internal_error", "internal server error"
@@ -1873,7 +1910,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "%s dashboard %s %s returned %d trace_id=%s",
                 self._request_id,
                 method,
-                escape_log_text(self.path),
+                _log_route(self.path),
                 status,
                 _trace_id(),
             )
@@ -2059,9 +2096,13 @@ class _Handler(BaseHTTPRequestHandler):
         # client's, a 5xx is ours), instead of a bare INFO line with no id.
         log.log(
             logging.ERROR if code >= 500 else logging.WARNING,
-            "%s rejected %s: code %d, message %s trace_id=%s",
+            "%s rejected %s %s: code %d, message %s trace_id=%s",
             self._request_id,
-            escape_log_text(getattr(self, "requestline", "")) or "-",
+            escape_log_text(
+                getattr(self, "command", "")
+                or (getattr(self, "requestline", "").split() or ["-"])[0]
+            ),
+            _log_target(self),
             code,
             escape_log_text(message or status.phrase),
             _trace_id(),
@@ -2211,16 +2252,24 @@ class _Handler(BaseHTTPRequestHandler):
             # the problem.  The request line is remote text, so it is escaped
             # like every other request-derived string on this stream.
             log.warning(
-                "%s slow request %.1fms trace_id=%s: %s",
+                "%s slow request %.1fms trace_id=%s: %s %s",
                 self._request_id,
                 elapsed_ms,
                 _trace_id(),
-                escape_log_text(getattr(self, "requestline", "-")),
+                escape_log_text(
+                    getattr(self, "command", "")
+                    or (getattr(self, "requestline", "").split() or ["-"])[0]
+                ),
+                _log_target(self),
             )
         self.log_message(
-            '%s "%s" %s %s %.1fms trace_id=%s',
+            '%s "%s %s" %s %s %.1fms trace_id=%s',
             self._request_id,
-            self.requestline,
+            escape_log_text(
+                getattr(self, "command", "")
+                or (getattr(self, "requestline", "").split() or ["-"])[0]
+            ),
+            _log_target(self),
             str(code),
             str(size),
             elapsed_ms,

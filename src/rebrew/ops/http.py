@@ -694,11 +694,14 @@ class OpsHandler(BaseHTTPRequestHandler):
         if code == 501 and self.command:  # NOT_IMPLEMENTED
             self._not_post_traced()
             return
+        # Bounded like the access line: the raw request line carries the
+        # caller's path and query, which a retained log must not keep.
         logger.log(
             logging.ERROR if code >= 500 else logging.WARNING,
-            "%s rejected %s: code %d trace_id=%s",
+            "%s rejected %s %s: code %d trace_id=%s",
             self.request_id,
-            escape_log_text(getattr(self, "requestline", "") or "-"),
+            escape_log_text(getattr(self, "command", "") or "-"),
+            escape_log_text(self._route()) if self.server is not None else "/unknown",
             code,
             trace_id(),
         )
