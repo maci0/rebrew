@@ -22,8 +22,10 @@ from __future__ import annotations
 
 from pathlib import Path
 lazy import argparse
+lazy import hashlib
 lazy import json
 lazy import math
+lazy import os
 lazy import platform
 lazy import random
 lazy import statistics
@@ -37,6 +39,12 @@ lazy from typing import Any
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _SEED = 20261029
 _SAMPLES = 9
+# One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
+# worker on a loaded host inflates the CPU figure. Forced here and printed
+# beside every report (``native_threads``), as in bench_hotpaths: a report
+# claiming another count timed a different thread budget.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 _CACHE_STATE = "warm: file in OS page cache, capstone primed, OMF decode memo cleared per run"
 
@@ -351,8 +359,10 @@ def main() -> int:
         results = {w["workload"]: w for w in (_bench_archive(work), _bench_omf16(work))}
     report = {
         "benchmark": "bench_perf10_formats",
-        "python": sys.version.split()[0],
+        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "python": sys.version,
         "build_mode": BUILD_MODE,
+        "native_threads": 1,
         "rebrew_source": str(Path(rebrew.__file__).parent),
         "platform": platform.platform(),
         "clock": "process_time_ns (cpu, primary), perf_counter_ns (wall)",

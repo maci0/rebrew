@@ -25,12 +25,14 @@ lazy import argparse
 lazy import hashlib
 lazy import json
 lazy import math
+lazy import platform
 lazy import random
 lazy import statistics
 lazy import struct
 lazy import sys
 lazy import time
 lazy from collections.abc import Callable
+lazy from pathlib import Path
 lazy from typing import Any
 
 # One BLAS thread: process_time sums every thread's CPU, and spinning workers
@@ -351,8 +353,11 @@ def main(argv: list[str] | None = None) -> int:
         wl = build()
         results[wl["name"]] = _measure(wl)
     doc = {
-        "python": sys.version.split()[0],
+        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "python": sys.version,
+        "platform": platform.platform(),
         "build_mode": BUILD_MODE,
+        "native_threads": 1,
         "clock": "process_time_ns",
         "workloads": results,
     }

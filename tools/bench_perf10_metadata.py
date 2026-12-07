@@ -29,6 +29,7 @@ lazy import argparse
 lazy import hashlib
 lazy import json
 lazy import math
+lazy import os
 lazy import platform
 lazy import random
 lazy import shutil
@@ -41,6 +42,12 @@ lazy from typing import Any
 
 SEED = 20260610
 SAMPLES = 9
+# One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
+# worker on a loaded host inflates the CPU figure. Forced here and printed
+# beside every report (``native_threads``), as in bench_hotpaths: a report
+# claiming another count timed a different thread budget.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_var] = "1"
 BUILD_MODE = "optimized" if sys.flags.optimize else "standard"
 MODULES = ("SERVER", "CLIENT", "TOOLS")
 STATUSES = ("EXACT", "RELOC", "NEAR_MATCHING", "STUB", "MATCHING")
@@ -386,10 +393,13 @@ def main() -> int:
     report: dict[str, Any] = {
         "clock": "process_time_ns",
         "wall_clock": "perf_counter_ns",
+        "benchmark_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "seed": SEED,
         "samples": SAMPLES,
-        "python": platform.python_version(),
+        "python": sys.version,
+        "platform": platform.platform(),
         "build_mode": BUILD_MODE,
+        "native_threads": 1,
         "workloads": {name: bench() for name, bench in _BENCHES.items()},
     }
     if args.json:

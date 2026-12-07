@@ -12,6 +12,8 @@ lazy import cProfile
 lazy import hashlib
 lazy import json
 lazy import math
+lazy import os
+lazy import platform
 lazy import sys
 lazy import tempfile
 lazy from collections.abc import Callable
@@ -20,6 +22,13 @@ lazy from pathlib import Path
 lazy from typing import Any
 
 lazy from tools.bench_hotpaths import measure
+
+# One BLAS thread: ``process_time_ns`` sums every thread, so a spinning
+# worker on a loaded host inflates the CPU figure. Forced here and printed
+# beside every report (``native_threads``), as in bench_hotpaths: a report
+# claiming another count timed a different thread budget.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ[_var] = "1"
 
 CASES = (
     "parse_cache",
@@ -255,6 +264,10 @@ def main() -> None:
                 {
                     "case": args.case,
                     "build_mode": "optimized" if sys.flags.optimize else "standard",
+                    "python": sys.version,
+                    "platform": platform.platform(),
+                    "clock": "process_time_ns",
+                    "native_threads": 1,
                     "output_sha256": hashlib.sha256(output).hexdigest(),
                     "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                     **timing,
