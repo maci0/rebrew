@@ -1201,6 +1201,18 @@ class TestChromeTokens:
             in _stylesheet()
         )
 
+    def test_stylesheet_carries_no_comments(self) -> None:
+        """The inlined report stylesheet ships without its template comments.
+
+        ``_stylesheet`` strips them at build, mirroring the dashboard's
+        ``script_for_wire``: the template keeps them for editors, but every
+        report page inlines the stylesheet in its head, so a comment is paid
+        for once per page on the wire.
+        """
+        from rebrew.coverage.report import _stylesheet
+
+        assert "/*" not in _stylesheet()
+
     def test_tokens_resolve_in_the_report_css(self) -> None:
         from rebrew.coverage.dashboard import _INDEX_HTML
         from rebrew.coverage.report import _stylesheet

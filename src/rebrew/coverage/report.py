@@ -169,16 +169,30 @@ def _render_template(name: str, **context: Any) -> str:
     return _template_env().get_template(name).render(**context)
 
 
+#: CSS comments in the report template. Browsers never read them, but the
+#: stylesheet is inlined in every page head, so each comment is paid for
+#: once per page on the wire (721 B raw / 422 B gzip at last measurement).
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+
+
 # The report shares theme tokens and status colors with the dashboard.
 @cache
 def _stylesheet() -> str:
-    return inline(
+    """The inlined report stylesheet with comments stripped.
+
+    The template keeps its comments for the people editing it; the served
+    copy drops them, mirroring ``dashboard_assets.script_for_wire`` for JS.
+    Stripping stays in ``_stylesheet`` (not the template) so the source
+    comments survive where a reader of the template needs them.
+    """
+    css = inline(
         _render_template(
             "report.css.j2",
             status_text_css=status_text_css(),
             status_forced=_status_forced_selectors(),
         )
     )
+    return _CSS_COMMENT_RE.sub("", css)
 
 
 def _paged_href(stem: str, page: int) -> str:

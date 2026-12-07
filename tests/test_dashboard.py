@@ -1151,11 +1151,17 @@ class TestHandle:
         assert "javascript" in content_type
         assert body is _APP_JS_WIRE
         assert 'get("/api/bootstrap")' in body
-        # Full-line comments stay in the source, not on the wire. A comment
-        # after code stays: cutting it needs a real parse.
+        # Comments stay in the source, not on the wire: a full-line comment
+        # is dropped whole, and a comment after code is cut at the marker.
+        # The client carries no ``//`` inside a string literal, so the wire
+        # copy must contain none at all.
         assert "// Hash" in APP_JS
-        assert "\n//" not in body
-        source_lines = [line for line in APP_JS.splitlines() if not line.lstrip().startswith("//")]
+        assert "//" not in body
+        source_lines = [
+            line.split("//", 1)[0].rstrip()
+            for line in APP_JS.splitlines()
+            if not line.lstrip().startswith("//")
+        ]
         assert body.splitlines() == source_lines
 
     def test_boot_guard_is_inline_and_runs_after_the_client(self, dashboard: Dashboard) -> None:
@@ -2737,7 +2743,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12258), ("gzip", None)],
+        [("zstd", 12226), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

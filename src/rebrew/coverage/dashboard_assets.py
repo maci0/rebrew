@@ -1429,14 +1429,21 @@ APP_JS = APP_JS.replace("__STATUS_REFERENCE__", STATUS_REFERENCE_JS).replace(
 
 
 def script_for_wire(source: str) -> str:
-    """Drop full-line comments from a script every cold load downloads.
+    """Drop comments from a script every cold load downloads.
 
     The comments document the client for the people editing it. A browser
     never reads them, and they still cost the compressed body that gates
-    interactivity. A line that is only a comment is removed. A comment after
-    code stays: cutting that needs a real parse, and those lines are few.
+    interactivity. A line that is only a comment is removed. For a comment
+    after code, only the trailing ``// ...`` is cut, and only when it sits
+    outside any string: the client contains no ``//`` inside a string
+    literal, and a test pins the wire copy still parses under bun.
     """
-    kept = [line for line in source.splitlines() if not line.lstrip().startswith("//")]
+    kept: list[str] = []
+    for line in source.splitlines():
+        if line.lstrip().startswith("//"):
+            continue
+        marker = line.find("//")
+        kept.append(line[:marker].rstrip() if marker >= 0 else line)
     if source.endswith("\n"):
         return "\n".join(kept) + "\n"
     return "\n".join(kept)
