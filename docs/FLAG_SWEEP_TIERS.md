@@ -12,13 +12,18 @@ the empty choice; total combinations multiply.
 
 ## Tier Reference
 
-| Tier | Axes | Combinations | Typical runtime | When to use |
+| Tier | Axes¹ | Combinations¹ | Typical runtime | When to use |
 |------|------|-------------|-----------------|-------------|
 | `quick` | 3 | 192 | < 1 min | First attempt on a new STUB; rules out most /O and /G variants fast |
 | `targeted` | 5 | 1,152 | 1–3 min | Default for `rebrew match flags`; adds /Oy and /Op |
-| `normal` | 5 | 5,376 | 3–10 min | Follow-up when `targeted` is close but not EXACT; replaces /Oy and /Op with runtime-library and inlining axes |
-| `thorough` | 9 | 258,048 | hours | Use when `normal` still leaves a near-match; adds struct alignment (`/Zp*`), stack checking (`/Gs`), exception handling (`/GX`) and runtime checks (`/GZ`) |
+| `normal` | 6 | 5,376 | 3–10 min | Follow-up when `targeted` is close but not EXACT; replaces /Oy and /Op with runtime-library and inlining axes |
+| `thorough` | 10 | 258,048 | hours | Use when `normal` still leaves a near-match; adds struct alignment (`/Zp*`), stack checking (`/Gs`), exception handling (`/GX`) and runtime checks (`/GZ`) |
 | `full` | 13 | 6,193,152 | hours | Last resort; sweeps every known axis; adds /TP and /GR |
+
+¹ Counts are for the MSVC6 flag set (`MSVC6_FLAGS`). `MSVC_SWEEP_TIERS` lists
+six ids for `normal` and ten for `thorough`; the extra id, `msvc_fp`
+(`/fp:*`), exists only in `COMMON_MSVC_FLAGS`, so it contributes no choice
+under MSVC6 but multiplies the 7.x counts (21,504 and 1,032,192).
 
 `thorough` and `full` are too large to materialize as a full set (~400 MB):
 `generate_flag_combinations` stride-samples the product stream down to a
@@ -53,23 +58,27 @@ Adds frame-pointer and floating-point consistency toggles to the `quick` set.
 ### `normal`
 Replaces `msvc_fpo`/`msvc_fp_consistency` with the runtime-library and
 inlining axes. Try it after `targeted` when those flags might affect the match.
+Under MSVC6 the listed `msvc_fp` axis resolves to nothing (see note ¹ above);
+it is shown here because 7.x profiles sweep it.
 
 | Axis ID | Flag options |
 |---------|-------------|
 | `msvc_opt_level` | (same as quick) |
 | `msvc_codegen` | (same as quick) |
+| `msvc_fp` | `/fp:precise` `/fp:strict` `/fp:fast` (7.x only; no MSVC6 axis) |
 | `msvc_rtlib` | `/ML` `/MT` `/MD` `/MLd` `/MTd` `/MDd` |
 | `msvc_inline` | `/Ob0` `/Ob1` `/Ob2` |
 | `msvc_callconv` | (same as quick) |
 
 ### `thorough`
 Adds struct alignment, C++ exception handling, stack checking, and runtime
-debug checks on top of `normal`.
+debug checks on top of `normal` (including `msvc_fp`, as above).
 
 | Axis ID | Flag options |
 |---------|-------------|
 | `msvc_opt_level` | (same as quick) |
 | `msvc_codegen` | (same as quick) |
+| `msvc_fp` | (same as normal; 7.x only) |
 | `msvc_rtlib` | (same as normal) |
 | `msvc_inline` | (same as normal) |
 | `msvc_callconv` | (same as quick) |

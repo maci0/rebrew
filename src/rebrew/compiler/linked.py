@@ -120,6 +120,12 @@ def build_linked_link_cmd(
 
 
 def linked_spec(cfg: ProjectConfig, toolchain: str | None) -> tuple[ToolchainSpec | None, str]:
+    """Resolve the MSVC spec linked compare needs, or explain the refusal.
+
+    An explicit *toolchain* wins over ``cfg.compiler_profile``. Returns
+    ``(spec, "")`` only for an image-backed ``cl`` spec; otherwise
+    ``(None, reason)`` naming why linked compare cannot run.
+    """
     profile = getattr(cfg, "compiler_profile", "")
     compile_mod = sys.modules.get("rebrew.compiler.compile")
     registry = (
@@ -145,6 +151,7 @@ def linked_spec(cfg: ProjectConfig, toolchain: str | None) -> tuple[ToolchainSpe
 
 
 def section_for_va(info: BinaryInfo, va: int) -> SectionInfo | None:
+    """Return the section whose raw bytes contain *va*, or ``None``."""
     for sec in info.sections.values():
         if sec.va <= va < sec.va + sec.raw_size:
             return sec

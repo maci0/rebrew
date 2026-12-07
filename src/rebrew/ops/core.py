@@ -509,6 +509,7 @@ class OpsError(RebrewError):
 
 
 def invalid_request(detail: str) -> OpsError:
+    """Build the 400 ``invalid_request`` refusal for a malformed op request."""
     return OpsError(detail, code=INVALID_REQUEST, status=400)
 
 
@@ -584,6 +585,7 @@ def ghidra_outage(exc: Exception) -> OpsError:
 
 
 def address_comment_refused(detail: str) -> OpsError:
+    """Build the 400 refusal for a candidate carrying an ADDRESS anchor."""
     return OpsError(detail, code=CANDIDATE_ADDRESS_COMMENT, status=400)
 
 
@@ -1325,6 +1327,12 @@ class WorkerConfig:
 
 
 def existing_dir(value: Path | None, flag: str) -> Path | None:
+    """Resolve an optional CLI directory to an absolute path, or exit 2.
+
+    ``None`` stays ``None``; a relative or missing path is a usage error
+    naming *flag*, so a mistyped ``--workspace`` fails at startup instead
+    of staging writes in an unexpected tree.
+    """
     if value is None:
         return None
     if not value.is_absolute() or not value.is_dir():

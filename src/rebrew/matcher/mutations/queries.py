@@ -18,7 +18,7 @@ from rebrew.matcher.ast_engine import C_LANGUAGE
 class LazyQuery:
     """Defer tree-sitter query compilation until first use.
 
-    This GA-only module defines ~98 queries; compiling them at import cost
+    This GA-only module defines 84 queries; compiling them at import cost
     ~50ms of EVERY CLI invocation (status/todo/cfg/--help never use them).
 
     Module-level instances are shared across ``match batch -j N`` stub

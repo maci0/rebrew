@@ -62,7 +62,8 @@ the supplied `Retry-After`, subject to the same cap. A replay of a known key
 returns its first outcome without billing the compile again.
 
 `recompile_client._ANSWERS` implements the compile and artifact policies from
-recompile `docs/API.md` ("Client rules"). It treats a key as free only where
+the recompile server's API documentation ("Client rules"; that document lives
+in the recompile checkout, not this tree). It treats a key as free only where
 all supported releases from 12.0.0 through 14.x agree. A response that
 14.0.1 calls unbilled can remain unknown and final if 12.0.0 or 14.0.0 could
 return it after billing. A refusal issued before key lookup can leave the

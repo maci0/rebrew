@@ -63,6 +63,12 @@ def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
 
 
 def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
+    """Render the address-ordered function map SVG for *rows*.
+
+    *rows* maps each target name to ``(va, state)`` pairs in address order;
+    *date* is the snapshot label printed in the corner. Block area is a
+    function count, not byte coverage.
+    """
     heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
     height = 150 + sum(heights.values())
     parts = [
@@ -115,6 +121,13 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
 
 
 def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
+    """Render the summary SVG from a canonical ``status --json`` *report*.
+
+    With ``data=True``, render the data-verification view (initialized bytes,
+    verified records, and EXACT placement) instead of reconstruction metrics.
+    *date* is the snapshot label printed in the corner. Inconsistent counts
+    in *report* raise ``ValueError`` rather than rendering a misleading bar.
+    """
     targets = report["targets"]
     height = 140 + 216 * len(targets)
     title = "Data verification" if data else "Reconstruction status"

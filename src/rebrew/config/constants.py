@@ -249,6 +249,8 @@ MAX_LLM_TIMEOUT = 1_800
 
 
 class ArchPreset(TypedDict):
+    """One row of :data:`ARCH_PRESETS`: Capstone names plus layout sizes."""
+
     capstone_arch: str
     capstone_mode: str
     pointer_size: int

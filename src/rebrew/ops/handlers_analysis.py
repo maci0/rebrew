@@ -142,6 +142,11 @@ if TYPE_CHECKING:
 
 
 def capstone_for(arch: str) -> tuple[int, int]:
+    """Return ``(cs_arch, cs_mode)`` for *arch*, or a 400 refusal.
+
+    Unknown arches and arches Capstone cannot configure here are refused
+    before any bytes are decoded.
+    """
     from rebrew.config import ARCH_PRESETS
     from rebrew.formats.binary_loader import capstone_config_for
     from rebrew.formats.binary_model import BinaryInfo
