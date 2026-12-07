@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [6.111.0] - 2026-12-07
+
 ### Added
 
 - Gate committed and current function verdicts with `rebrew metadata checkpoint`.
