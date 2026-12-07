@@ -829,7 +829,7 @@ _CLUSTER_HOST_SUFFIXES = (".svc", ".svc.cluster.local")
 _MAX_HOST_CHARS = 253
 
 
-def _insecure_cluster_host() -> str:
+def insecure_cluster_host() -> str:
     """The configured in-cluster host allowed to take the API key over HTTP, or "".
 
     One host name of lowercase letters, digits, dots and hyphens, ending in ``.svc`` or
@@ -1343,7 +1343,7 @@ def compile_source(
         api_key = ""
     if api_key and (not api_key.isascii() or any(not 33 <= ord(c) <= 126 for c in api_key)):
         raise RecompileError("invalid REBREW_RECOMPILE_API_KEY", kind="validation")
-    cluster_host = _insecure_cluster_host() if api_key else ""
+    cluster_host = insecure_cluster_host() if api_key else ""
     if (
         api_key
         and parsed.scheme != "https"
@@ -1746,4 +1746,5 @@ __all__ = [
     "accepts_include_bundles",
     "compile_source",
     "installed_compilers",
+    "insecure_cluster_host",
 ]

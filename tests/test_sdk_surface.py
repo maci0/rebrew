@@ -472,6 +472,7 @@ class TestErrorStructuredRoundTrip:
             "message": "connect error",
             "retryable": True,
             "kind": "network",
+            "cost": "free",
         }
 
     def test_to_dict_error_is_json_serializable(self) -> None:
@@ -716,6 +717,9 @@ class TestRecompileClientFlagsFlexibility:
                 captured["json"] = json
                 return SimpleNamespace(
                     status_code=200,
+                    content=b"",
+                    text="",
+                    headers={},
                     json=lambda: {
                         "status": "error",
                         "error_code": "toolchain_failure",
@@ -731,7 +735,9 @@ class TestRecompileClientFlagsFlexibility:
                 headers: object = None,
                 follow_redirects: bool = False,
             ) -> object:
-                return SimpleNamespace(status_code=200, content=b"", text="", close=lambda: None)
+                return SimpleNamespace(
+                    status_code=200, content=b"", text="", headers={}, close=lambda: None
+                )
 
         res = compile_source(
             base_url="http://localhost:8000",
@@ -1142,6 +1148,7 @@ class TestDocumentedTransportInjection:
                 self._payload = payload
                 self.content = payload if isinstance(payload, bytes) else b""
                 self.text = str(payload)
+                self.headers = {"content-length": str(len(self.content))}
 
             def json(self) -> object:
                 return self._payload

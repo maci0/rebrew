@@ -341,6 +341,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "formats.ne_loader",
             "metadata.bindings",
             "metadata.data",
+            "metadata.document",
             "metadata.functions",
             "metadata.storage",
             "source.discovery",
@@ -411,6 +412,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "metadata.bindings",
             "metadata.coordinated",
             "metadata.data",
+            "metadata.document",
             "metadata.functions",
             "metadata.storage",
             "object_evidence",
@@ -467,6 +469,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
             "config",
             "errors",
             "formats.binary_loader",
+            "metadata.document",
             "status_style",
             "utils",
         }

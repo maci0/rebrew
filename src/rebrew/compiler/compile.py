@@ -895,9 +895,9 @@ def _check_recompile_key_destination(cfg: ProjectConfig, url: str) -> None:
         return
     if not recompile_url_from_project(cfg):
         return
-    from rebrew.compiler.recompile_client import _insecure_cluster_host
+    from rebrew.compiler.recompile_client import insecure_cluster_host
 
-    cluster_host = _insecure_cluster_host()
+    cluster_host = insecure_cluster_host()
     if cluster_host and urlparse(url).hostname == cluster_host:
         return
     if not project_endpoint_allowed(url):
@@ -3714,6 +3714,7 @@ __all__ = [
     "preprocess_source",
     "publish_obj_cache",
     "recompile_url",
+    "recompile_url_from_project",
     "remote_bundles_supported",
     "remote_include_bundle",
     "remote_installed_compilers",

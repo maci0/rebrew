@@ -50,6 +50,7 @@ def test_recompile_client_public_all() -> None:
         "accepts_include_bundles",
         "compile_source",
         "installed_compilers",
+        "insecure_cluster_host",
     ]
     for name in rc.__all__:
         assert getattr(rc, name, None) is not None, name

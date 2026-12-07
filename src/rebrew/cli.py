@@ -1979,6 +1979,8 @@ __all__ = [
     "ensure_watch_terminal",
     "error_exit",
     "exit_130_on_interrupt",
+    "honor_force_color_off",
+    "honor_no_color_env",
     "json_mode_active",
     "json_print",
     "no_input_requested",
