@@ -24,6 +24,8 @@ and user-overridden skills.
 | Bare address operands or missing fixups | `rebrew source symbolize --dry-run`, `rebrew binary relocs --json` |
 | Review new external symbol uses and raw string casts | `rebrew source check-symbol-rewrites`, `rebrew source inline-strings --raw-addresses` |
 | Review redundant casts across editions | `rebrew source drop-dead-casts FILE --dry-run --verify --json`. Keep `--verify` on apply to require unchanged native measurements |
+| Check a reconstruction checkpoint | `rebrew metadata checkpoint --base REV --json`. Use `--exceptions FILE` for reviewed exceptions |
+| Require clean lint | `rebrew lint --warnings-as-errors --all-targets --json` |
 | Find repeated declarations that match a header | `rebrew types contracts --all-targets --json`, then review `header_duplicates` and include order |
 | Check new duplicate declarations and raw address casts | `rebrew source check-readability --base HEAD --json`, then review findings and unavailable evidence |
 | Simplify plain typed C expressions | `rebrew source simplify FILE --dry-run --json`; apply its digest with native verification |

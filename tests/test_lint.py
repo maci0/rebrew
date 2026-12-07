@@ -972,6 +972,22 @@ class TestLintCli:
         data = cli_payload(result)
         assert [e["code"] for e in data["files"][0]["errors"]] == ["E001"]
 
+    def test_warnings_can_fail_ci(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        src = tmp_path / "src"
+        src.mkdir()
+        path = src / "ok.c"
+        write_source(
+            path,
+            "/* ADDRESS: SERVER 0x1000 */\nint f(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        result = self._invoke(tmp_path, monkeypatch, ["--warnings-as-errors", "--json", str(path)])
+        data = cli_payload(result)
+        assert data["errors"] == 0
+        assert data["warnings"] > 0
+        assert result.exit_code == 1
+
     def test_summary_flag(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         src = tmp_path / "src"
         src.mkdir()

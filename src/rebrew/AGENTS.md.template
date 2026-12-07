@@ -43,6 +43,8 @@ For commands and public APIs, read
   storage extents and `rebrew source symbolize` for relocation-backed naming.
   Use `rebrew metadata split-functions --dry-run` to plan TOML drop-ins and
   `rebrew library headers FILE --dry-run` to review generated library inventories.
+- Gate stored verdicts with `rebrew metadata checkpoint --base REV` and fail
+  on lint warnings with `rebrew lint --warnings-as-errors`.
 - A binary-specific experiment may live in ignored scratch with its inputs,
   command and result. Keep target VAs and acceptance criteria in the project;
   do not turn the experiment into another permanent CLI or generated store.

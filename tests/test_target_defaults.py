@@ -64,6 +64,8 @@ TARGETLESS_EXEMPT: set[tuple[str, str]] = {
     # Compile-cache inventory and clearing operate across targets at a project root.
     ("cache", "stats"),
     ("cache", "clear"),
+    # Checkpoints verify every configured target against one committed store.
+    ("metadata", "checkpoint"),
     ("coverage", "serve"),
     ("build", "check"),
     ("cfg", "target list"),
