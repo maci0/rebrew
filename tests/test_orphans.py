@@ -8,6 +8,8 @@ from cli_json import cli_payload
 from source_util import write_source, write_store_fixture
 from typer.testing import CliRunner
 
+from rebrew.config import FUNCTION_STRUCTURE_JSON
+
 
 def _mock_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     cfg = SimpleNamespace(
@@ -27,9 +29,11 @@ def _mock_cfg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespac
     return cfg
 
 
-def _write_project(tmp_path: Path, matched_orphan: bool = False) -> None:
+def _write_project(tmp_path: Path, matched_orphan: bool = False, *, inventory: bool = True) -> None:
     src = tmp_path / "reversed"
     src.mkdir(exist_ok=True)
+    if inventory:
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
     write_source(
         src / "foo.c",
         "/* ADDRESS: SERVER 0x1000 */\nint foo(void){return 0;}\n",
@@ -120,6 +124,7 @@ class TestOrphansPrune:
         cfg = load_config(tmp_path)
         if evidence == "source":
             source.write_text("/* ADDRESS: DOS 0x0 */\nint entry(void) { return 0; }\n")
+            inventory_path_for(source.parent, cfg).write_text("[]")
         else:
             inventory = inventory_path_for(source.parent, cfg)
             inventory.parent.mkdir(parents=True, exist_ok=True)
@@ -166,6 +171,25 @@ class TestOrphansPrune:
         assert res.exit_code == 0, res.output
         assert "would be deleted" in res.output
         assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
+
+    def test_missing_inventory_refuses_prune_and_keeps_list(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A missing inventory is not an empty one: prune refuses, list still lists."""
+        from rebrew.metadata.functions import get_entry
+        from rebrew.orphans import app
+
+        _mock_cfg(tmp_path, monkeypatch)
+        _write_project(tmp_path, inventory=False)
+        for args in (["prune", "--dry-run"], ["prune"], ["prune", "--json"]):
+            res = CliRunner().invoke(app, args)
+            assert res.exit_code != 0, (args, res.output)
+            assert "is missing. Refusing to prune" in " ".join(res.output.split())
+            assert "would be deleted" not in res.output
+        assert get_entry(tmp_path, 0x2000, "SERVER").get("status") == "STUB"
+        res = CliRunner().invoke(app, ["list"])
+        assert res.exit_code == 0, res.output
+        assert "0x2000" in res.output
 
     def test_prune_json_deletes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Regression: `orphans prune --json` used to short-circuit on the listing path
@@ -274,6 +298,7 @@ class TestDataOrphansNameExemption:
         _mock_cfg(tmp_path, monkeypatch)
         src = tmp_path / "reversed"
         src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
         write_source(
             src / "g.c",
             "/* ADDRESS: SERVER 0x1000 */\nint g_live;\n",
@@ -343,7 +368,7 @@ class TestDataOrphansNameExemption:
             assert get_data_entry(tmp_path, 0x3000, "SERVER") == {}
             assert get_data_entry(tmp_path, 0x2000, "SERVER") == ({} if include_matched else before)
         else:
-            cfg = SimpleNamespace(metadata_dir=tmp_path)
+            cfg = SimpleNamespace(metadata_dir=tmp_path, reversed_dir=tmp_path / "reversed")
             doomed = split_prunable(
                 cfg,
                 [],
@@ -425,6 +450,7 @@ class TestBatchDeletes:
         _mock_cfg(tmp_path, monkeypatch)
         src = tmp_path / "reversed"
         src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
         write_source(
             src / "foo.c",
             "/* ADDRESS: SERVER 0x1000 */\nint foo(void){return 0;}\n",
@@ -452,6 +478,7 @@ class TestBatchDeletes:
         _mock_cfg(tmp_path, monkeypatch)
         src = tmp_path / "reversed"
         src.mkdir(exist_ok=True)
+        (src / FUNCTION_STRUCTURE_JSON).write_text("[]", encoding="utf-8")
         write_source(
             src / "foo.c",
             "/* ADDRESS: SERVER 0x1000 */\nint foo(void){return 0;}\n",

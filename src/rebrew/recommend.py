@@ -951,10 +951,13 @@ def _collect_hygiene(
                     recs.append(rec)
 
     with _lane("orphans"):
-        from rebrew.orphans import find_orphans, orphan_dicts, split_prunable
+        from rebrew.orphans import OrphanInventoryError, find_orphans, orphan_dicts, split_prunable
 
         fn, data = find_orphans(cfg, scanned=scanned)
-        rec = recommend_orphans(split_prunable(cfg, fn, data))
+        try:
+            rec = recommend_orphans(split_prunable(cfg, fn, data))
+        except OrphanInventoryError:
+            rec = None  # no inventory: prune refuses, so no prune advice
         if rec:
             recs.append(rec)
         recs.extend(recommend_matched_orphans(orphan_dicts(cfg, fn, data)))

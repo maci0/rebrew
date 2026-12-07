@@ -7392,7 +7392,7 @@ Show BLOCKER metadata for a function.
 
 `rebrew orphans [OPTIONS] COMMAND [ARGS]…`
 
-`orphans list` reports metadata with neither a live source binding nor a function-list entry. Import slots and named data are excluded. `orphans prune --dry-run` previews removals; EXACT, RELOC, and PROVEN records are held back unless `--include-matched` is supplied. `orphans drop FUNCTION` removes one explicitly selected record through the locked writers. `verify --prune-orphans` uses the same prune owner for rows.
+`orphans list` reports metadata with neither a live source binding nor a function-list entry. Import slots and named data are excluded. `orphans prune --dry-run` previews removals. `prune` (and `verify --prune-orphans`) refuses when the target has no function inventory, since a missing one would make every unbound row of a real function look orphaned; `list` still reports. In `prune`, EXACT, RELOC, and PROVEN records are held back unless `--include-matched` is supplied. `orphans drop FUNCTION` removes one explicitly selected record through the locked writers. `verify --prune-orphans` uses the same prune owner for rows.
 
 A support-file purpose recorded with `rebrew source register FILE --support` is an orphan of its module once FILE no longer exists; source selection walks only existing files and would never see it. `list` reports these under `support_files` (file, module, purpose), and `prune` removes the target module's entries (`pruned_support_files`). `prune` also removes the module's unearned orphan rows, so to retire one support file use `rebrew orphans drop FILE --support --target T` (preview with `--dry-run`): it removes that module's purpose of FILE whether or not FILE still exists.
 

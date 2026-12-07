@@ -45,7 +45,7 @@ app = typer.Typer(
         "  rebrew orphans prune --dry-run\n\n"
         "  rebrew orphans prune\n\n"
         "  rebrew orphans drop 0x10009310 --dry-run\n\n"
-        "[dim]Orphans are metadata rows without a live source binding, and support-file purposes whose file is gone. Function addresses still in the target inventory are protected. prune also preserves EXACT, RELOC, and PROVEN results and VERIFIED data unless --include-matched is supplied. drop explicitly removes one selected row; inspect and preview it first.[/dim]\n\n"
+        "[dim]Orphans are metadata rows without a live source binding, and support-file purposes whose file is gone. Function addresses still in the target inventory are protected, and prune refuses when the inventory is missing. prune also preserves EXACT, RELOC, and PROVEN results and VERIFIED data unless --include-matched is supplied. drop explicitly removes one selected row; inspect and preview it first.[/dim]\n\n"
     ),
 )
 
@@ -163,7 +163,18 @@ def split_prunable(
     Shared by the ``orphans prune`` path and ``verify --prune-orphans`` so
     both hold back earned function results and byte-verified data unless
     *include_matched*.
+
+    Raises :class:`OrphanInventoryError` when the target has no function
+    inventory: :func:`find_orphans` reads a missing one as empty, which
+    makes every unbound row of a real function look orphaned.
     """
+    structure_path = inventory_path_for(cfg.reversed_dir, cfg)
+    if not structure_path.is_file():
+        raise OrphanInventoryError(
+            f"Function inventory {structure_path} is missing. Refusing to prune: "
+            "without it every unreversed function's metadata row looks orphaned. "
+            "Write it with rebrew intake, or point the target's inventory_file at it."
+        )
     orphans = orphan_dicts(cfg, fn_orphans, data_orphans)
     # Historical transitions survive source retirement; explicit drop is the
     # operation for intentionally discarding that evidence.
@@ -251,7 +262,10 @@ def manage_orphans(
 
     # Earned orphans (EXACT/RELOC/PROVEN with no source binding) are held back
     # — split_prunable is the shared gate with verify --prune-orphans.
-    doomed = split_prunable(cfg, fn_orphans, data_orphans, include_matched=include_matched)
+    try:
+        doomed = split_prunable(cfg, fn_orphans, data_orphans, include_matched=include_matched)
+    except OrphanInventoryError as exc:
+        error_exit(str(exc), json_mode=json_output)
     held_count = total - len(doomed)
     doomed_keys = {(o["module"], o["va"]) for o in doomed}
     doomed_dicts = [o for o in orphans if (o["module"], o["va"]) in doomed_keys]

@@ -89,7 +89,8 @@ class TestStatusHistory:
         from rebrew.orphans import split_prunable
 
         import_status_history(tmp_path, "GAME", [_event()])
-        cfg = SimpleNamespace(metadata_dir=tmp_path)
+        cfg = SimpleNamespace(metadata_dir=tmp_path, reversed_dir=tmp_path)
+        (tmp_path / "function_structure.json").write_text("[]")
         orphans = [("GAME", 0x401000, "rebrew-functions.toml")]
         assert split_prunable(cfg, orphans, []) == []
         assert split_prunable(cfg, orphans, [], include_matched=True) == []

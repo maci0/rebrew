@@ -193,11 +193,13 @@ class TestSourceBindingHistory:
         )
 
     def test_retired_tu_is_inactive_and_history_is_not_pruned(self, tmp_path: Path) -> None:
+        from rebrew.config import inventory_path_for
         from rebrew.lint import lint_file
         from rebrew.orphans import split_prunable
         from rebrew.source.selection import collect_target_sources
 
         cfg = _project(tmp_path)
+        inventory_path_for(cfg.reversed_dir, cfg).write_text("[]")
         change_source_binding(cfg.metadata_dir, "GAME", 0x401000, reason="wrong identity")
         own, foreign = collect_target_sources(cfg, "GAME")
         assert cfg.reversed_dir / "f.c" in foreign
