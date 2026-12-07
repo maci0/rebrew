@@ -1,17 +1,18 @@
-"""qual_sweep.py — sweep declaration qualifiers/types for one function.
+"""qual_sweep.py — sweep declaration qualifiers for one function.
 
 ``rebrew match climb`` moves whole statements.  Functions that converge there do
 so because their residue is register *naming* rather than order: the target
 keeps a loop counter in ``ebx`` where we keep it in ``edi``, the same
 instruction kinds in the same sequence.  The allocator is driven by live
 ranges, so the cheap way to perturb it without changing what the code does
-is to change a local's qualifying type.
+is to add ``volatile`` to a local declaration.
 
 This runs that idea over every declaration in a function, one at a time,
 keeping only moves that improve the score.  It complements the GA's random
 ``mut_toggle_volatile`` (``rebrew match run``): this is the exhaustive,
 deterministic, one-variable-at-a-time sweep for when the GA stalls on an
-allocator wall.
+allocator wall. The candidate set is :data:`QUALIFIERS` (currently only
+``volatile``); declarations already qualified are skipped.
 
 Generalized from guild-rebrew's ``scripts/qualsweep.py`` (MSVC6/x86-32
 campaign).  Scoring goes through ``rebrew.compiler.compile.compile_and_compare``
@@ -60,7 +61,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew match qualifiers src/f.c  # Try every qualifier set, keep winners\n\n"
+        "  rebrew match qualifiers src/f.c  # Try volatile on every declaration, keep winners\n\n"
         "  # Re-sweep until the result stops changing\n"
         "  rebrew match qualifiers src/f.c --rounds 5\n\n"
         "  # List declaration candidates without compiling\n"

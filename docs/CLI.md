@@ -2629,8 +2629,8 @@ Sweep one declaration qualifier at a time over every declaration in the
 bound function and keep winners. The counterpart to `rebrew match climb` for
 residue that is register *naming* rather than order: where the target keeps
 a counter in `ebx` and we keep it in `edi` with identical instruction
-kinds, changing a local's qualifying type perturbs the allocator without
-changing what the code does. Candidates compile from copies under
+kinds, adding `volatile` to a local declaration perturbs the allocator
+without changing what the code does. Candidates compile from copies under
 `.rebrew/qualsweep/`; the real file is written only per winning round,
 with the pre-run bytes copied to `.rebrew/source-backups/` first (removed
 again when the run finishes) so a kill that runs no cleanup still leaves a

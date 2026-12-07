@@ -502,7 +502,7 @@ workflow failures without an additional authority or storage system.
   `cmake --build` still reported success.
   Feature: `rebrew build check` (and a `rebrew doctor` clause) comparing
   `build.make`'s compile lines against CMake's own `flags.make` records;
-  shipped as `src/rebrew/build_check.py`.
+  shipped as `src/rebrew/buildsys/check.py`.
   Evidence: guild-rebrew `docs/workflow-traps.md` §20.
 
 - **Post-link failure messages should report the measurement, not one hypothesis.**
@@ -513,7 +513,7 @@ workflow failures without an additional authority or storage system.
   check every composition round hits.
   Feature: state *measured* vs *expected*, and give the test that separates the
   candidate causes (`== 0x1c` means /debug; anything else means the section
-  length itself). Applied: see the diff to `src/rebrew/postlink.py`.
+  length itself). Applied: see the diff to `src/rebrew/buildsys/postlink.py`.
   Evidence: guild-rebrew `docs/workflow-traps.md` §21.
 
 - **`rebrew verify`'s denominator should not be the annotation count alone.**
