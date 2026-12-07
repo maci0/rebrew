@@ -780,6 +780,16 @@ class TestPackagingMetadata:
             "OLDAP-2.8",
         ):
             assert needle in notice, needle
+        # Vendored ``toolchains.json`` is MIT under a third-party holder:
+        # MIT requires the copyright and permission notices in copies, and
+        # NOTICE is the license file the wheel carries for it (the upstream
+        # LICENSE text itself is not vendored).
+        section = notice.split("Vendored data: recompile-toolchains", 1)[1].split(
+            "\nVendored data:", 1
+        )[0]
+        assert "Copyright (c) 2026 rebrew-toolchains contributors" in section
+        assert "Permission is hereby granted" in section
+        assert "shall be included in all" in section
 
     def test_attribution_family_covers_the_openldap_grant(self) -> None:
         """``_NOTICE_FAMILIES`` must see the grants its own table attributes.

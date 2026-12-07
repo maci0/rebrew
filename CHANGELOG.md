@@ -158,6 +158,7 @@
 
 ### Fixed
 
+- The shipped `NOTICE` now carries the full MIT permission text beside the recompile-toolchains copyright for the vendored `compiler/toolchains.json`, as MIT requires in copies; previously it named the holder and pointed at the upstream LICENSE the wheel does not carry.
 - DOSBox-staged object lookup (`rebrew.compiler.dosbox.find_staged_object`, the DOS compile path in `rebrew.compiler.compile`, and Delphi 16 output in `rebrew.compiler.delphi16`) folds names (NFC + casefold via `rebrew.utils.fold_ident`) instead of uppercasing: an NFD host name from a macOS volume uppercased to a different string than its NFC spelling, so the produced `.OBJ`/`.EXE`/`.MAP` was missed. Ops request bodies carrying a lone surrogate (`\ud800`–`\udfff` escapes `json.loads` accepts but no UTF-8 encoder does) are refused with 400 `invalid-request` at the door (`rebrew.ops._has_lone_surrogate`) instead of raising `UnicodeEncodeError` deep inside an op. (4396107d2)
 - The report and dashboard now pin `color-scheme: light` and paint text selection in the shared link accent, so native scrollbars, search cancel controls, and selected addresses no longer render in the platform-default palette over the warm chrome; the favicon and function-map mug chips take the shared 2px radius token instead of a one-off 3px corner.
 - Metadata backups now carry the scan and parsed-document caches beside a
