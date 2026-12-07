@@ -1736,6 +1736,17 @@ def _project_config(root: Path) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
+def _read_project_config(config: Path) -> dict[str, Any]:
+    """Parsed project config via the shared stat-fingerprint cache.
+
+    Backup/doctor probes re-read rebrew-project.toml several times per
+    run; routing through load_tomllib collapses them to one parse.
+    """
+    from rebrew.utils import load_tomllib
+
+    return load_tomllib(config)
+
+
 def _config_relpaths(
     root: Path, key: str, *, want_dir: bool, required: bool = False
 ) -> list[Path]:
@@ -1753,7 +1764,7 @@ def _config_relpaths(
     if not config.is_file():
         return []
     try:
-        raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+        raw = _read_project_config(config)
     except (ValueError, OSError) as exc:
         if required:
             raise MetadataStorageError(
@@ -1800,7 +1811,7 @@ def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
     raw: Any = {}
     if config.is_file():
         try:
-            raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+            raw = _read_project_config(config)
         except ValueError, OSError:
             return ()
     project = raw.get("project") if isinstance(raw, dict) else None
@@ -1830,7 +1841,7 @@ def uncarried_backup_references(root: Path) -> tuple[tuple[Path, ...], tuple[Pat
     if not config.is_file():
         return (), ()
     try:
-        raw = tomllib.loads(config.read_text(encoding="utf-8-sig"))
+        raw = _read_project_config(config)
     except ValueError, OSError:
         return (), ()
     # An absolute/parent-relative [project].output_dir puts GA checkpoints

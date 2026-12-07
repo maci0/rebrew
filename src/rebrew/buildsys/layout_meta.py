@@ -58,7 +58,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 
 lazy from rebrew.formats.pe_headers import pe_header
-lazy from rebrew.utils import atomic_write_text, last_change_ns
+lazy from rebrew.utils import atomic_write_text, last_change_ns, load_tomllib
 
 #: Cap on import name-table / descriptor slots read from one PE.  A missing
 #: null terminator would otherwise walk past EOF into ``struct.error``.
@@ -226,12 +226,10 @@ def read_layout_geometry(root: Path, target: str) -> tuple[int, int, int]:
     truth, not a TOML block in rebrew-project.toml.  A malformed package is a
     ``ValueError``, like a missing one.
     """
-    import tomllib
-
     txt = Path(root) / "layout" / target / "rebrew-layout.toml"
     try:
-        raw = tomllib.loads(txt.read_text(encoding="utf-8-sig"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raw = load_tomllib(txt)
+    except (OSError, ValueError) as exc:
         raise ValueError(
             f"no layout package at {txt} (run rebrew build layout first): {exc}"
         ) from exc
@@ -256,15 +254,13 @@ def read_layout_header(root: Path, target: str, bin_path: Path) -> dict[str, Any
     or metadata older than the binary's ``last_change_ns``. Callers can then
     fall back to reading the binary.
     """
-    import tomllib
-
     txt = Path(root) / "layout" / target / "rebrew-layout.toml"
     try:
         if last_change_ns(bin_path.stat()) > txt.stat().st_mtime_ns:
             return None  # binary rebuilt after rebrew build layout — parse it instead
         where = f"{txt} layout"
         lay = _table(
-            _field(tomllib.loads(txt.read_text(encoding="utf-8-sig")), "layout", str(txt)),
+            _field(load_tomllib(txt), "layout", str(txt)),
             where,
         )
         base = _uint(lay.get("image_base", 0), f"{where}.image_base", _U64_MAX)
