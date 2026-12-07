@@ -89,7 +89,9 @@ def _pack_placed_functions(
     functions: list[tuple[str, int, bytes]],
 ) -> tuple[bytes, list[tuple[str, int, int]]]:
     """Lay out ``(symbol, offset, bytes)`` into one contiguous ``.text`` body."""
-    body = b""
+    # bytearray: ``bytes +=`` recopies the whole body per function (O(n^2)
+    # on a .text section with one blob per function).
+    body = bytearray()
     symbols: list[tuple[str, int, int]] = []
     for name, offset, blob in functions:
         pad = offset - len(body)
@@ -102,7 +104,7 @@ def _pack_placed_functions(
             )
         body += blob
         symbols.append((name, offset, len(blob)))
-    return body, symbols
+    return bytes(body), symbols
 
 
 def write_elf_object(

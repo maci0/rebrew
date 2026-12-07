@@ -318,9 +318,22 @@ def source_targets_run(
     if path is None or not path.is_file():
         error_exit("--source-targets requires an existing source file", json_mode=json_mode)
     try:
-        source_bytes = path.read_bytes()
+        # A stat fingerprint, not the bytes: the old guard re-read the whole
+        # source before every target run (one full read per target).  Stat
+        # is one syscall; a same-size same-mtime rewrite is the accepted
+        # residual, as with the include-closure fingerprint in
+        # compiler.cache.
+        _st = path.stat()
+        source_stamp = (_st.st_mtime_ns, _st.st_size, _st.st_ino, _st.st_ctime_ns)
     except OSError as exc:
         error_exit(str(exc), json_mode=json_mode)
+
+    def _source_changed() -> bool:
+        try:
+            _s = path.stat()
+        except OSError:
+            return True
+        return (_s.st_mtime_ns, _s.st_size, _s.st_ino, _s.st_ctime_ns) != source_stamp
     resolved = require_root(root, json_mode=json_mode)
     names = configured_target_names(resolved, json_mode=json_mode)
     plans: dict[str, dict[str, Any]] = {}
@@ -339,7 +352,7 @@ def source_targets_run(
             )
         except (OSError, ValueError) as exc:
             plans[name] = {"error": str(exc)}
-    if path.read_bytes() != source_bytes:
+    if _source_changed():
         error_exit("source changed during target preflight; retry", json_mode=json_mode)
 
     def run(name: str) -> None:
@@ -352,7 +365,7 @@ def source_targets_run(
             if "error" in plan:
                 raise typer.Exit(code=EXIT_ERROR)
             return
-        if path.read_bytes() != source_bytes:
+        if _source_changed():
             error_exit("source changed after target preflight; retry", json_mode=json_mode)
         run_one(name)
 

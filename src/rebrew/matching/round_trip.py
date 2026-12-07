@@ -685,6 +685,8 @@ def _run_round_trip(
     info: BinaryInfo | None = None
 
     splice_set, proven_set, other_count = _collect_splice_set(cfg, symbol_filter)
+    # Run-constant: derived only from cfg.arch / cfg.padding_bytes.
+    trailing_padding = _trailing_padding_for_cfg(cfg)
 
     # Naked reconstruction is a round-trip-only capability: the
     # REBREW_ALLOW_NAKED define selects the `__declspec(naked)` + __asm
@@ -775,9 +777,7 @@ def _run_round_trip(
             # len(compiled) < SIZE (e.g. cm_ExAllocThemaPredigt: SIZE 176,
             # compiles to 172, 4 trailing padding bytes).
             original_slice = bytes(original[offset:end])
-            trimmed_size = trim_trailing_padding(
-                original_slice, padding=_trailing_padding_for_cfg(cfg)
-            )
+            trimmed_size = trim_trailing_padding(original_slice, padding=trailing_padding)
             # Compare the compiled code with the trimmed target span. Either
             # length mismatch is reported as "oversize"; a longer candidate
             # would otherwise lose its tail during the splice.

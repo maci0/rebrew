@@ -226,15 +226,14 @@ def _should_include_shared(dir_path: Path, cfg: ProjectConfig | None) -> Path | 
         return None
     shared = getattr(cfg, "shared_dir", None)
     reversed_dir = getattr(cfg, "reversed_dir", None)
-    if (
-        shared is not None
-        and reversed_dir is not None
-        and dir_path.resolve() == Path(reversed_dir).resolve()
-        and shared.is_dir()
-        and Path(shared).resolve() != dir_path.resolve()
-    ):
-        return Path(shared)
-    return None
+    if shared is None or reversed_dir is None:
+        return None
+    # Resolve each path once: this runs on every iter_sources/headers scan,
+    # and resolve() is an lstat walk per component.
+    here = dir_path.resolve()
+    if here != Path(reversed_dir).resolve() or not shared.is_dir():
+        return None
+    return Path(shared) if Path(shared).resolve() != here else None
 
 
 def iter_library_headers(

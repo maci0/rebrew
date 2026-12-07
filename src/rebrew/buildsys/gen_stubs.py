@@ -2011,6 +2011,9 @@ def main(
                             continue
                     rows_by_name.setdefault(row_name, []).append((key, row))
                 defined = _defined_symbols(content)
+                # Accumulate suffixes, join once after the loop: ``content +=``
+                # per symbol recopied the whole stub file each time.
+                suffix_parts = [content]
                 for symbol in update_data_symbol:
                     if not is_safe_c_ident(symbol):
                         raise ValueError(f"invalid symbol: {symbol}")
@@ -2030,10 +2033,12 @@ def main(
                     data_rows.append(
                         (symbol, row.get("type"), row.get("size"), row.get("storage_kind"))
                     )
-                    suffix = ("" if not content or content.endswith("\n") else "\n") + definition
+                    suffix = (
+                        "" if not suffix_parts[-1] or suffix_parts[-1].endswith("\n") else "\n"
+                    ) + definition
                     if not suffix.endswith("\n"):
                         suffix += "\n"
-                    content += suffix
+                    suffix_parts.append(suffix)
                     changes.append(
                         {
                             "symbol": symbol,
@@ -2042,6 +2047,7 @@ def main(
                             "after": definition,
                         }
                     )
+                content = "".join(suffix_parts)
             digest = hashlib.sha256(
                 json.dumps(
                     [original, selected_spec, update_symbol, sorted(data_rows), update_data_symbol],
