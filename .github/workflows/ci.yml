@@ -243,8 +243,12 @@ jobs:
         # attacker-controlled on a fork PR and `$(...)` in it would run
         # before the first command. `gh api -f` URL-encodes the branch
         # query value; `--argjson` binds the run id as a number, not
-        # script text. Failures degrade to an empty id: the report step
-        # names the skip and shards balance by size.
+        # script text. A failed API lookup degrades to an empty id: the
+        # report step names the skip and shards balance by size. A
+        # missing gh/jq fails the step instead: jq is installed pinned
+        # above, and gh ships with the runner, so either going missing
+        # means the image changed underneath this job — silently
+        # degrading every run to size balancing would hide that.
         if: matrix.python-version == '3.15.2'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -254,14 +258,19 @@ jobs:
           WORKFLOW_NAME: ${{ github.workflow }}
         run: |
           set -euo pipefail
-          prev=""
-          if command -v gh >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
-            prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
-              -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
-              --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
-              --argjson current "${CURRENT_RUN_ID}" \
-              2>/dev/null || true)"
+          if ! command -v gh >/dev/null 2>&1; then
+            echo "ERROR: gh not on PATH (the runner image ships it); cannot resolve the previous run" >&2
+            exit 1
           fi
+          if ! command -v jq >/dev/null 2>&1; then
+            echo "ERROR: jq not on PATH (installed pinned above); cannot resolve the previous run" >&2
+            exit 1
+          fi
+          prev="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW_NAME}/runs" \
+            -X GET -f "head_branch=${HEAD_BRANCH}" -f status=completed -f per_page=10 \
+            --jq "[.workflow_runs[] | select(.id != \$current) | .id] | first // empty" \
+            --argjson current "${CURRENT_RUN_ID}" \
+            2>/dev/null || true)"
           printf 'PREVIOUS_RUN_ID=%s\n' "${prev:-}" >> "$GITHUB_ENV"
           if [ -n "${prev:-}" ]; then
             echo "previous-run: $prev"

@@ -737,6 +737,14 @@ class TestCiPins:
         assert resolve["env"]["CURRENT_RUN_ID"] == "${{ github.run_id }}"
         assert '-f "head_branch=${HEAD_BRANCH}"' in resolve["run"]
         assert "--argjson current" in resolve["run"]
+        # A missing gh/jq fails the step: jq is installed pinned above and
+        # gh ships with the runner, so either going missing means the
+        # image changed. A failed API lookup still degrades (the
+        # ``|| true`` below); a missing binary must not silently
+        # degrade every run to size balancing with no red step.
+        assert "gh not on PATH" in resolve["run"]
+        assert "jq not on PATH" in resolve["run"]
+        assert resolve["run"].index("gh not on PATH") < resolve["run"].index("gh api")
         jq_install = next(
             step for step in steps if step["name"] == "Install jq (coverage-timings lookup)"
         )
@@ -986,7 +994,7 @@ class TestCiPins:
         # replaced under a correct launcher would otherwise run
         # unchecked bytes. The digest is recorded at install time.
         assert "Already installed and matching both pins" in text
-        assert '.vnu-jar.sha256' in text
+        assert ".vnu-jar.sha256" in text
         assert 'rm -rf -- "${dest}"\n    mv -- "${staging}" "${dest}"' in text
         # Prints the bin dir for the caller's PATH; the workflow depends on it.
         assert 'echo "${bin_dir}"' in text
@@ -1029,6 +1037,52 @@ class TestCiPins:
         assert not dest.exists()
         # A corrupt download is retried like a failed fetch, so all
         # MAX_ATTEMPTS fetches happen before the pin is named.
+        assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
+
+    def test_vnu_install_replaces_a_tree_without_a_recorded_digest(self, tmp_path: Path) -> None:
+        """A version-matching tree with no recorded jar digest is replaced.
+
+        A cache restored from an entry saved before the digest record
+        existed (or a hand-placed tree) prints the pinned version while
+        the jar beside the launcher is unchecked bytes. The fast path
+        must require the record and a matching jar digest, so such a
+        tree is evicted and re-downloaded like any other mismatch.
+        """
+        helper = (ROOT / "tools" / "ci_install_vnu.sh").read_text(encoding="utf-8")
+        version = re.search(r'(?m)^VNU_VERSION="(\d+\.\d+\.\d+)"$', helper)
+        assert version is not None
+        dest = tmp_path / "vnu"
+        launcher = dest / "vnu-runtime-image" / "bin"
+        launcher.mkdir(parents=True)
+        fake = launcher / "vnu"
+        fake.write_text(
+            f'#!/usr/bin/env bash\necho "{version.group(1)} (fake)"\n', encoding="utf-8"
+        )
+        fake.chmod(0o755)
+        (dest / "vnu-runtime-image" / "vnu.jar").write_bytes(b"unchecked jar bytes")
+        # No .vnu-jar.sha256 beside the tree: the record the fast path requires.
+        assert not (dest / ".vnu-jar.sha256").exists()
+        curl = tmp_path / "curl"
+        curl.write_text(
+            '#!/bin/sh\nset -eu\necho fetch >> "$0.calls"\n'
+            'while [ "$1" != "-o" ]; do shift; done\nprintf corrupt > "$2"\n',
+            encoding="utf-8",
+        )
+        curl.chmod(0o755)
+        for prerequisite in ("tar", "java"):
+            (tmp_path / prerequisite).symlink_to("/bin/false")
+        env = {
+            **os.environ,
+            "REBREW_VNU_DIR": str(dest),
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        }
+        result = subprocess.run(
+            [ROOT / "tools/ci_install_vnu.sh"], env=env, capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 1
+        assert "replacing vnu" in result.stderr
+        assert "vnu archive sha256" in result.stderr
+        assert not dest.exists()
         assert (tmp_path / "curl.calls").read_text().splitlines() == ["fetch"] * 3
 
     def test_biome_install_helper_pins_and_verifies(self) -> None:
@@ -3212,11 +3266,16 @@ class TestCiAptInstall:
             "Components: main universe restricted multiverse\n"
             "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"
         )
-        assert logged(deb822) == "http://archive.ubuntu.com/ubuntu/"
+        assert logged(deb822) == "http://archive.ubuntu.com/ubuntu/ noble"
         assert logged("deb http://azure.archive.ubuntu.com/ubuntu noble main\n") == (
-            "http://azure.archive.ubuntu.com/ubuntu"
+            "http://azure.archive.ubuntu.com/ubuntu noble"
         )
         assert logged("Types: deb\nURIs: http://mirror.example/debian\n") == ""
+        # A deb822 block whose next line is not Suites still names the URI.
+        assert (
+            logged("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nComponents: main\n")
+            == "http://archive.ubuntu.com/ubuntu/"
+        )
 
     def test_every_apt_step_uses_the_helper(self) -> None:
         """No workflow may inline `apt-get install`: the retrying helper is the

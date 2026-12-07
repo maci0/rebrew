@@ -83,12 +83,18 @@ if [[ ${#missing[@]} -eq 0 ]]; then
   exit 0
 fi
 
-# Log the configured Ubuntu archive URI from legacy sources.list or deb822.
-# The URI identifies the archive. Installed package versions are logged below.
+# Log the configured Ubuntu archive URI and suites from legacy sources.list
+# or deb822. URI alone cannot distinguish noble from noble-updates; the
+# suite set is what apt resolves against. Installed versions logged below.
 snapshot="$(
   awk '
-    /^deb / && /ubuntu\.com/ { print $2; exit }
-    $1 == "URIs:" && /ubuntu\.com/ { print $2; exit }
+    /^deb / && /ubuntu\.com/ { print $2, $3; exit }
+    $1 == "URIs:" && /ubuntu\.com/ {
+      uri = $2
+      getline
+      if ($1 == "Suites:") { print uri, $2; exit }
+      print uri; exit
+    }
   ' /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources 2>/dev/null || true
 )"
 if [[ -n "${snapshot}" ]]; then

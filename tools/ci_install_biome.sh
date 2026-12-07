@@ -49,11 +49,11 @@ sha256_of() {
 if [[ -x "${bin_dir}/biome" ]]; then
   have="$("${bin_dir}/biome" --version 2>/dev/null | sed 's/.*Version: //' || true)"
   have_sha="$(sha256_of "${bin_dir}/biome")"
-  if [[ "${have}" == "${BIOME_VERSION}"* && "${have_sha}" == "${BIOME_SHA256}" ]]; then
+  if [[ "${have}" == "${BIOME_VERSION}" && "${have_sha}" == "${BIOME_SHA256}" ]]; then
     echo "${bin_dir}"
     exit 0
   fi
-  if [[ "${have}" == "${BIOME_VERSION}"* ]]; then
+  if [[ "${have}" == "${BIOME_VERSION}" ]]; then
     echo "replacing biome ${have} at ${dest} (sha256 ${have_sha:-unavailable}, pin: ${BIOME_SHA256})" >&2
   else
     echo "replacing biome ${have:-unknown} at ${dest} (pin: ${BIOME_VERSION})" >&2
@@ -105,7 +105,7 @@ while [[ ${attempt} -lt ${MAX_ATTEMPTS} ]]; do
     mv -- "${archive}" "${staging}/biome"
     chmod +x "${staging}/biome"
     have="$("${staging}/biome" --version 2>/dev/null | sed 's/.*Version: //' || true)"
-    if [[ "${have}" != "${BIOME_VERSION}"* ]]; then
+    if [[ "${have}" != "${BIOME_VERSION}" ]]; then
       echo "biome reports '${have:-unknown}', expected ${BIOME_VERSION}" >&2
       echo "The binary digest matched but the tool is not the pinned one;" >&2
       echo "re-check BIOME_VERSION before trusting this gate." >&2
