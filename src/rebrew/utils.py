@@ -738,6 +738,10 @@ class BoundedLRU[K, V]:
         with self.lock, contextlib.suppress(ValueError):
             self._cache[key] = value
 
+    def clear(self) -> None:
+        with self.lock:
+            self._cache.clear()
+
     def replace_where(self, key: K, value: V, predicate: Callable[[K], bool]) -> V:
         """Return existing *key* if present, else drop matching keys and store *value*."""
         with self.lock:

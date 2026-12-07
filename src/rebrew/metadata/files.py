@@ -176,6 +176,11 @@ _PARSED_MEMBERS: BoundedLRU[tuple[Path, tuple[int, int, int, int], str], dict[st
 )
 
 
+def clear_parsed_members() -> None:
+    """Drop every retained parsed TOML member; the next load re-parses."""
+    _PARSED_MEMBERS.clear()
+
+
 def _load_member(path: Path) -> dict[str, Any]:
     """Parse one metadata TOML file through :func:`rendered_toml.loads`."""
     return rendered_toml.loads(read_toml_text(path))

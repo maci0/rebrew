@@ -102,6 +102,7 @@ def _clear_parse_caches() -> None:
     from rebrew.metadata.anchors import clear_anchor_cache
     from rebrew.metadata.bindings import clear_metadata_indexes
     from rebrew.metadata.data import clear_data_cache
+    from rebrew.metadata.files import clear_parsed_members
     from rebrew.metadata.functions import clear_metadata_cache
     from rebrew.utils import clear_source_text_memo
 
@@ -111,6 +112,7 @@ def _clear_parse_caches() -> None:
     clear_metadata_cache()
     clear_data_cache()
     clear_metadata_indexes()
+    clear_parsed_members()
 
 
 def bench_annotation_parsing() -> dict[str, Any]:
@@ -142,6 +144,9 @@ def bench_annotation_parsing() -> dict[str, Any]:
 
 def bench_metadata_load() -> dict[str, Any]:
     """load_metadata over a generated 500-entry rebrew-functions.toml."""
+    import shutil
+
+    from rebrew.metadata.files import clear_parsed_members
     from rebrew.metadata.functions import clear_metadata_cache, load_metadata, save_metadata
 
     rows = {
@@ -152,14 +157,18 @@ def bench_metadata_load() -> dict[str, Any]:
         meta_dir = Path(d)
         save_metadata(meta_dir, rows)
 
-        def run() -> None:
+        def reset() -> None:
             clear_metadata_cache()
+            clear_parsed_members()
+            shutil.rmtree(meta_dir / ".rebrew", ignore_errors=True)
+
+        def run() -> None:
             entries = load_metadata(meta_dir)
             # Full content, not only the count: a loader returning 500
             # placeholder rows would pass ``len == 500`` while timing nothing.
             assert entries == rows, "metadata load returned wrong rows"
 
-        return {"ops": 500, **measure(run, repeat=10)}
+        return {"ops": 500, **measure(run, repeat=10, reset=reset)}
 
 
 def bench_catalog_grid() -> dict[str, Any]:

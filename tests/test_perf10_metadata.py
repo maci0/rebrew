@@ -46,6 +46,15 @@ def _cold(root: Path) -> dict[tuple[str, int], dict[str, Any]]:
     return load_metadata(root, deepcopy=False)
 
 
+def _fully_cold(root: Path) -> dict[tuple[str, int], dict[str, Any]]:
+    """Drop every memo a fresh process would miss, including parsed TOML."""
+    from rebrew.metadata.files import clear_parsed_members
+
+    clear_metadata_cache()
+    clear_parsed_members()
+    return load_metadata(root, deepcopy=False)
+
+
 class TestColdLoadIsolation:
     """A cold read hands rows to the cache uncopied; no store may keep a reference to them."""
 
@@ -258,6 +267,44 @@ class TestBenchmarkWorkloads:
         for row in report["workloads"].values():
             assert len(row["cpu_samples"]) == len(row["wall_samples"]) == 2
             assert row["cache_state"] and row["dimensions"]
+
+
+class TestParsedMemberReset:
+    """The cold-benchmark reset must drop the parsed-TOML memo, not only doc caches."""
+
+    def test_fully_cold_reparses_after_parsed_member_clear(self, tmp_path: Path) -> None:
+        import shutil
+
+        from rebrew.metadata import files
+
+        root = tmp_path.resolve()
+        _project(root, "toml")
+        (root / "rebrew-functions.toml").write_text(
+            'format = 3\n["GAME.0x00401000"]\nfile = "a.c"\nname = "f0"\nsize = 16\n'
+            'globals = ["g0"]\n',
+            encoding="utf-8",
+        )
+        first = _fully_cold(root)
+        assert len(first) == 1
+        parses = 0
+        orig_load = files._load_member
+
+        def counting_load(path: Path) -> Any:
+            nonlocal parses
+            parses += 1
+            return orig_load(path)
+
+        files._load_member = counting_load
+        try:
+            shutil.rmtree(root / ".rebrew", ignore_errors=True)
+            _fully_cold(root)
+            assert parses == 1
+            clear_metadata_cache()
+            shutil.rmtree(root / ".rebrew", ignore_errors=True)
+            load_metadata(root, deepcopy=False)
+            assert parses == 1
+        finally:
+            files._load_member = orig_load
 
 
 class TestColdLoadCopyBudget:

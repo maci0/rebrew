@@ -4,8 +4,8 @@ Two synthetic, seeded workloads, each with an exact-result assertion:
 
 1. ``metadata_cold_load_validate``: ``load_metadata`` of a function store
    (main TOML plus ``.d`` drop-ins) with every cache cold: in-memory
-   document cache cleared and the persisted parsed-document cache removed, so
-   each sample parses and validates the TOML.
+   document cache, parsed-TOML-member memo, and persisted parsed-document
+   cache cleared, so each sample parses and validates the TOML.
 2. ``binding_resolution_inventory``: ``iter_source_bindings(inventory_only=True)``
    over many sources against already-loaded function and data stores. The
    parsed-document caches are warm; the per-store file index and parse caches
@@ -248,6 +248,7 @@ def build_binding_fixture(root: Path) -> tuple[_Fixture, list[Path]]:
 
 
 def bench_cold_load_validate() -> dict[str, Any]:
+    from rebrew.metadata.files import clear_parsed_members
     from rebrew.metadata.functions import clear_metadata_cache, load_metadata
 
     with tempfile.TemporaryDirectory(prefix="bench-meta-load-", dir=_scratch_dir()) as tmp:
@@ -258,6 +259,7 @@ def bench_cold_load_validate() -> dict[str, Any]:
 
         def before() -> None:
             clear_metadata_cache()
+            clear_parsed_members()
             shutil.rmtree(disk_cache, ignore_errors=True)
 
         def run() -> None:
@@ -280,8 +282,8 @@ def bench_cold_load_validate() -> dict[str, Any]:
                 "loaded rows differ from the generated store"
             )
         return {
-            "cache_state": "cold: in-memory document cache cleared and persisted parsed-document "
-            "cache removed before each sample; every sample parses and validates the TOML",
+            "cache_state": "cold: in-memory document cache, parsed-TOML-member memo, and persisted "
+            "parsed-document cache cleared before each sample; every sample parses and validates the TOML",
             "dimensions": fixture.dims,
             **timing,
         }
