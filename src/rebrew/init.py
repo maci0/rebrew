@@ -339,6 +339,7 @@ def _stale_scaffold_files(
     changed since (hand-edited) is reported, never deleted.
     """
     stale: list[tuple[str, str]] = []
+    cwd_resolved = cwd.resolve()
     for rel, digest in sorted(manifest.items()):
         if rel in expected:
             continue
@@ -348,7 +349,7 @@ def _stale_scaffold_files(
         if rel_path.is_absolute() or ".." in rel_path.parts:
             continue
         path = cwd / rel
-        if not path.resolve().is_relative_to(cwd.resolve()):
+        if not path.resolve().is_relative_to(cwd_resolved):
             continue
         if not rel_path.is_relative_to(Path(".agents/skills")):
             logger.warning("ignored non-skill scaffold manifest entry %r", rel)

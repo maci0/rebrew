@@ -86,10 +86,10 @@ def snapshot_prune_targets(cfg: Any, store_names: Sequence[str]) -> list[Path]:
             seen_db.add(location)
             dest = location.with_name(location.name + ".before-prune")
             previous = dest.read_bytes() if dest.is_file() else None
-            fresh = snapshot_metadata_database(location.parent, dest)
-            if previous is not None and previous != fresh.read_bytes():
+            fresh_bytes = snapshot_metadata_database(location.parent, dest).read_bytes()
+            if previous is not None and previous != fresh_bytes:
                 rotate_preserved_copy(dest, previous)
-                atomic_write_bytes(dest, fresh.read_bytes(), mode=0o444)
+                atomic_write_bytes(dest, fresh_bytes, mode=0o444)
             taken.append(dest)
             continue
         data = store.snapshot()
