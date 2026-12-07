@@ -61,7 +61,7 @@ app = typer.Typer(
     rich_markup_mode="rich",
     epilog=(
         "[bold]Examples:[/bold]\n\n"
-        "  rebrew match qualifiers src/f.c  # Try volatile on every declaration, keep winners\n\n"
+        "  rebrew match qualifiers src/f.c  # Try volatile, keep winners\n\n"
         "  # Re-sweep until the result stops changing\n"
         "  rebrew match qualifiers src/f.c --rounds 5\n\n"
         "  # List declaration candidates without compiling\n"

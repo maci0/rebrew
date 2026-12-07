@@ -2,6 +2,9 @@
 
 ### Fixed
 
+- Bare `rebrew` with only global options (e.g. `-v`, `-o json`) now shows
+  root help on stdout with exit 0, like bare `rebrew`, instead of a
+  `Missing command` usage error on stderr.
 - Push the metadata `documents()` parent filter into SQL in both the
   SQLite and PostgreSQL stores instead of fetching every row and
   filtering in Python, so a scoped scan no longer reads the whole

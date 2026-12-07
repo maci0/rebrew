@@ -77,6 +77,18 @@ class TestUmbrellaCli:
         assert r.exit_code == 0
         assert r.stdout == runner.invoke(app, ["--help"]).stdout
 
+    @pytest.mark.parametrize("args", [[], ["-v"], ["-o", "json"], ["-o", "text"], ["-q"]])
+    def test_only_global_options_shows_root_help(self, args: list[str]) -> None:
+        r = runner.invoke(app, args)
+        assert r.exit_code == 0
+        assert r.stderr == ""
+        assert r.stdout == runner.invoke(app, ["--help"]).stdout
+
+    def test_invalid_output_format_without_command_is_usage_error(self) -> None:
+        r = runner.invoke(app, ["-o", "yaml"])
+        assert r.exit_code == 2
+        assert r.stdout == ""
+
     @pytest.mark.parametrize("globals_", [[], ["-o", "json"]])
     def test_help_route_matches_nested_flag(self, globals_: list[str]) -> None:
         result = runner.invoke(app, [*globals_, "help", "binary", "ne-compare"])

@@ -64,8 +64,12 @@ class _RootGroup(VersionedGroup):
     @override
     def parse_args(self, ctx: TyperContext, args: list[str]) -> list[str]:
         if not ctx.resilient_parsing:
-            if not args:
-                args = ["--help"]
+            if not args or _root_command_index(args) is None and _only_root_options(args):
+                # Bare root (``rebrew`` or only global options) shows help on
+                # stdout, exit 0, in every format: help is not a command
+                # result, so ``-o json`` alone must not turn it into a
+                # Missing-command error envelope.
+                args = [*args, "--help"]
             elif (index := _root_command_index(args)) is not None and args[index] == "help":
                 route = args[index + 1 :]
                 if route and route[-1] in ("--help", "-h"):
@@ -287,6 +291,26 @@ def _inline_root_option(token: str) -> bool:
         or token.startswith("--output=")
         or _VERBOSE.fullmatch(token) is not None
     )
+
+
+def _only_root_options(argv: list[str]) -> bool:
+    """Whether *argv* is only root options (values included), no command.
+
+    An invalid ``--output`` value stays a usage error, so only values the
+    root accepts count here; attached ``-o<value>`` forms are in
+    ``_ATTACHED_OUTPUT_OPTIONS`` and ``--output=<value>`` must name one too.
+    """
+    tokens = iter(argv)
+    for token in tokens:
+        if token in _ROOT_VALUE_OPTIONS:
+            if next(tokens, None) not in _OUTPUT_FORMATS:
+                return False
+        elif token.startswith("--output="):
+            if token.removeprefix("--output=") not in _OUTPUT_FORMATS:
+                return False
+        elif not _inline_root_option(token):
+            return False
+    return True
 
 
 def _root_command_index(argv: list[str]) -> int | None:
