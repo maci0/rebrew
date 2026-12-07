@@ -823,6 +823,12 @@ class TestHexDisassembly:
         assert "bl" in text
         assert "; callee" in text
 
+    def test_hex_dump_renders_nonprintable_as_dot(self) -> None:
+        from rebrew.binary.asm import _hex_dump_text
+
+        text = _hex_dump_text(b"\x55\x89\xe5AB\x7f\x80", 0x1000)
+        assert text == "  0x00001000:  55 89 e5 41 42 7f 80                              U..AB..\n"
+
     def test_missing_binary_raises(self, tmp_path: Path) -> None:
         from rebrew.binary.asm import hex_disassembly
         from rebrew.config import ProjectConfig

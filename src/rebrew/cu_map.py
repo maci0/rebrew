@@ -20,6 +20,7 @@ from dataclasses import dataclass
 lazy from typing import Any
 
 lazy from rebrew.binary.analysis import direct_call_target
+lazy from rebrew.binary.sections import is_all_padding
 lazy from rebrew.catalog import (
     RegistryEntry,
     build_function_registry,
@@ -80,7 +81,7 @@ def classify_gap(
     if len(data) == 0:
         return "padding"
 
-    if all(b in padding_bytes for b in data):
+    if is_all_padding(data, padding_bytes):
         return "padding"
 
     if is_jump_table(data, text_va, text_size, arch, endian):

@@ -134,7 +134,7 @@ def signature_for(
                     if (
                         kind == "ret"
                         and 0 < extent < len(code)
-                        and all(b in PADDING_BYTES for b in code[extent:])
+                        and not code[extent:].strip(bytes(PADDING_BYTES))
                     ):
                         code = code[:extent]
         except (OSError, ValueError) as exc:

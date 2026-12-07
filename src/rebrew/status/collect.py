@@ -969,6 +969,7 @@ def _split_tail_fill(
     if not ranges or not cfg.target_binary.is_file():
         return 0, list(ranges)
     try:
+        from rebrew.binary.sections import is_all_padding
         from rebrew.formats.binary_loader import PADDING_BYTES, load_binary
 
         info = load_binary(cfg.target_binary)
@@ -982,7 +983,7 @@ def _split_tail_fill(
     for lo, size in ranges:
         start = lo - sec.va
         chunk = text_bytes[start : start + size]
-        if len(chunk) == size and all(b in PADDING_BYTES for b in chunk):
+        if len(chunk) == size and is_all_padding(chunk, PADDING_BYTES):
             fill += size
         else:
             kept.append((lo, size))

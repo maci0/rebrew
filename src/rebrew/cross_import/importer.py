@@ -76,7 +76,7 @@ def _merged_entry_body_size(
     if gap == 0:
         return body
     tail = extract_bytes_at_va(load_binary(cfg_dst.target_binary), end, gap, trim_padding=False)
-    if tail is not None and len(tail) == gap and all(b in PADDING_BYTES for b in tail):
+    if tail is not None and len(tail) == gap and not tail.strip(bytes(PADDING_BYTES)):
         return body
     return None
 

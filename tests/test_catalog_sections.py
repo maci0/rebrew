@@ -11,6 +11,7 @@ from rebrew.binary.sections import (
     get_globals,
     get_text_section_size,
     has_back_jumps,
+    is_all_padding,
     trim_trailing_padding,
 )
 
@@ -27,6 +28,21 @@ class TestTrimTrailingPadding:
 
     def test_empty(self) -> None:
         assert trim_trailing_padding(b"") == 0
+
+
+class TestIsAllPadding:
+    def test_all_padding(self) -> None:
+        assert is_all_padding(b"\xcc\x90\xcc") is True
+
+    def test_mixed(self) -> None:
+        assert is_all_padding(b"\xcc\x00") is False
+
+    def test_empty(self) -> None:
+        assert is_all_padding(b"") is True
+
+    def test_custom_padding(self) -> None:
+        assert is_all_padding(b"\xcc\x00", (0xCC, 0x00)) is True
+        assert is_all_padding(b"\xcc\x00", b"\xcc") is False
 
 
 class TestHasBackJumps:

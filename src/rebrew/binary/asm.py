@@ -963,13 +963,19 @@ def _hex_text(
     return "".join(line + "\n" for line in lines)
 
 
+# Printable ASCII passes through; every other byte renders as ".".
+_ASCII_RENDER = bytes.maketrans(
+    bytes(range(256)), bytes(b if 32 <= b < 127 else 0x2E for b in range(256))
+)
+
+
 def _hex_dump_text(data: bytes, va_int: int) -> str:
     """The raw hex-dump text the CLI falls back to when capstone is missing."""
     lines: list[str] = []
     for i in range(0, len(data), 16):
         chunk = data[i : i + 16]
-        hex_str = " ".join(f"{b:02x}" for b in chunk)
-        ascii_str = "".join(chr(b) if 32 <= b < 127 else "." for b in chunk)
+        hex_str = chunk.hex(" ")
+        ascii_str = chunk.translate(_ASCII_RENDER).decode("ascii")
         lines.append(f"  0x{va_int + i:08x}:  {hex_str:<48s}  {ascii_str}")
     return "".join(line + "\n" for line in lines)
 
@@ -1829,8 +1835,14 @@ def verify_roundtrip(nasm_source: str, original_bytes: bytes) -> tuple[bool, str
         return True, f"PASS: {len(original_bytes)} bytes identical"
     if len(result) != len(original_bytes):
         return False, f"FAIL: size mismatch (nasm={len(result)}, original={len(original_bytes)})"
-    diffs = [i for i in range(len(original_bytes)) if result[i] != original_bytes[i]]
-    return False, f"FAIL: {len(diffs)} byte diffs at offsets {diffs[:10]}"
+    diffs: list[int] = []
+    total_diffs = 0
+    for i, (got, want) in enumerate(zip(result, original_bytes, strict=True)):
+        if got != want:
+            total_diffs += 1
+            if len(diffs) < 10:
+                diffs.append(i)
+    return False, f"FAIL: {total_diffs} byte diffs at offsets {diffs}"
 
 
 def _parse_annotations(

@@ -46,6 +46,12 @@ def trim_trailing_padding(data: bytes, padding: tuple[int, ...] | None = None) -
     return len(data.rstrip(pad))
 
 
+def is_all_padding(data: bytes, padding: tuple[int, ...] | bytes | None = None) -> bool:
+    """True when every byte of *data* is padding (empty counts as all padding)."""
+    pad = _default_padding() if padding is None else bytes(padding)
+    return not data.strip(pad)
+
+
 # ``jecxz`` / ``jcxz`` / ``jrcxz`` are relative too, and were never part of the
 # out-of-line-tail check (short and near jmp/jcc only).
 _NOT_A_BACK_JUMP = frozenset({"jcxz", "jecxz", "jrcxz"})

@@ -905,7 +905,7 @@ def _fix_size_evidence_ok(
         return all(i in masked or obj_bytes[i] == ext[i] for i in range(n))
     if len(target_bytes) > len(obj_bytes):
         extra = target_bytes[len(obj_bytes) :]
-        if all(b in PADDING_BYTES for b in extra) and _ends_on_instruction(cfg, obj_bytes):
+        if not extra.strip(bytes(PADDING_BYTES)) and _ends_on_instruction(cfg, obj_bytes):
             return True
         # The annotation covers real code beyond the compiled function.  If
         # the disassembly extent matches the compiled size, the annotation
