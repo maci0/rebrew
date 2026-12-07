@@ -41,6 +41,7 @@ from rebrew.config.constants import (
     MAX_CACHE_SIZE_LIMIT_MIB,
     MAX_COMPILE_TIMEOUT,
     MAX_CONTENT_WINDOW,
+    MAX_OPS_CONCURRENCY,
     MAX_PROJECT_JOBS,
     MAX_RECOMPILE_CONCURRENCY,
     MAX_RECOMPILE_RETRIES,
@@ -1519,9 +1520,15 @@ def worker_jobs_limit() -> int | None:
         return None
     # ASCII digits only, and bounded length: ``"²".isdigit()`` passes but
     # ``int()`` raises, and a digit string past the conversion limit raises
-    # as well.  Any job count past ten digits is a typo, not a limit.
-    if not (text.isascii() and text.isdigit()) or len(text) > 10 or int(text) < 1:
-        raise ConfigError(f"{WORKER_MAX_JOBS_ENV} must be a positive integer, got {text!r}")
+    # as well.  The ceiling is MAX_OPS_CONCURRENCY (1024), the same bound
+    # ``rebrew cfg effective`` reports and ``[project] jobs`` clamps at, so
+    # cfg and this consumer agree instead of cfg passing a value the child
+    # then clamps at a different ceiling.
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= MAX_OPS_CONCURRENCY:
+        raise ConfigError(
+            f"{WORKER_MAX_JOBS_ENV} must be a positive integer <= {MAX_OPS_CONCURRENCY}, "
+            f"got {text!r}"
+        )
     return int(text)
 
 

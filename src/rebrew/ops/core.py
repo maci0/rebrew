@@ -272,6 +272,12 @@ DISPATCH_SCHEMA_SHA256 = "d184e2852634b3fbd8329c174b9d71e187460f86ce67b744b892f2
 
 #: Default of ``--concurrency``: calls ``serve`` runs at once.
 DEFAULT_CONCURRENCY = 4
+#: Highest ``--concurrency``/``--max-jobs`` honored (``rebrew.config.MAX_OPS_CONCURRENCY``,
+#: re-exported here so the Typer bounds and ``WorkerConfig`` share one source).
+MAX_CONCURRENCY = 1024
+#: Highest ``--max-download`` honored, in bytes (16 GiB; see
+#: ``rebrew.config.MAX_OPS_DOWNLOAD_BYTES``).
+MAX_DOWNLOAD_BYTES = 16 << 30
 
 #: Accepted HTTP connections allowed to hold a handler thread at once. The call
 #: semaphore bounds engine work, but without a separate admission cap idle or
@@ -1439,6 +1445,20 @@ class WorkerConfig:
         if self.filestore is None:
             raise OpsError("the rebrew worker has no filestore configured (--filestore)")
         return self.filestore
+
+    def __post_init__(self) -> None:
+        # Defense in depth behind the Typer max= bounds and env-knob checks
+        # (rebrew.config.MAX_OPS_*, pinned equal by test): a programmatic
+        # WorkerConfig with a 10**400 cap would otherwise reach the
+        # download streamer / jobs clamp unbounded. Non-int values (a Typer
+        # OptionInfo default leaking through a direct serve_command call,
+        # a bool, a float) refuse here too, as OpsError not TypeError.
+        for name, value, ceiling in (
+            ("max_download_bytes", self.max_download_bytes, MAX_DOWNLOAD_BYTES),
+            ("max_jobs", self.max_jobs, MAX_CONCURRENCY),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= ceiling:
+                raise OpsError(f"{name} must be an integer in 1..{ceiling}")
 
     def require_workspace(self) -> Path:
         if self.workspace is None:

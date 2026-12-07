@@ -26,6 +26,8 @@ from rebrew.config.constants import (
     MAX_LLM_MAX_REQUESTS,
     MAX_LLM_MAX_TOKENS,
     MAX_LLM_TIMEOUT,
+    MAX_OPS_CONCURRENCY,
+    MAX_OPS_DOWNLOAD_BYTES,
     MIN_LLM_TIMEOUT,
     OTLP_ENDPOINT_ENV,
     REBREW_FLIRT_SIGS_DIR_ENV,
@@ -549,8 +551,14 @@ def check_env_rebrew_executable(raw: str) -> None:
         )
 
 
-def check_env_positive_int(raw: str, *, name: str) -> None:
-    """Raise when the named env value is present but not a positive integer."""
+def check_env_positive_int(raw: str, *, name: str, maximum: int | None = None) -> None:
+    """Raise when the named env value is present but not a positive integer.
+
+    *maximum* bounds the count the same way the sibling TOML parsers clamp
+    (``MAX_PROJECT_JOBS``): a digit string past the ceiling feeds a
+    semaphore, thread pool, or ``float()`` downstream, where it overflows or
+    exhausts instead of naming the typo here.
+    """
     value = raw.strip()
     if not value:
         return
@@ -560,6 +568,8 @@ def check_env_positive_int(raw: str, *, name: str) -> None:
         raise ConfigError(f"{name}={value!r} is not an int") from exc
     if parsed < 1:
         raise ConfigError(f"{name}={value!r} must be >= 1")
+    if maximum is not None and parsed > maximum:
+        raise ConfigError(f"{name}={value!r} must be <= {maximum}")
 
 
 def check_env_unix_time(raw: str, *, name: str) -> None:
@@ -580,6 +590,19 @@ def check_env_unix_time(raw: str, *, name: str) -> None:
     # value is a malformed knob, not an already-expired budget (that is 0).
     if parsed < 0:
         raise ConfigError(f"{name}={value!r} must not be negative")
+    # Past one year (in seconds) the value is a typo (extra digits), and the
+    # consumer adds it to ``time.monotonic()``: a 10**20 remaining budget
+    # silently disables the child deadline the knob exists to enforce.
+    # ``REBREW_CALL_DEADLINE`` is an absolute Unix time, so its cap is
+    # now+1yr; ``REBREW_CALL_REMAINING`` is a duration, capped at 1yr.
+    if name == "REBREW_CALL_REMAINING":
+        if parsed > 31_536_000:
+            raise ConfigError(f"{name}={value!r} must be <= 31536000")
+    elif name == "REBREW_CALL_DEADLINE":
+        import time
+
+        if parsed > time.time() + 31_536_000:
+            raise ConfigError(f"{name}={value!r} must be within one year of now")
 
 
 def check_env_progress_fd(raw: str, *, name: str = "REBREW_PROGRESS_FD") -> None:
@@ -682,8 +705,18 @@ def check_env_ops_allowed_hosts(raw: str) -> None:
 
 
 def check_env_ops_positive_int(raw: str, name: str) -> None:
-    """Raise when the named env value is not a positive integer."""
-    check_env_positive_int(raw, name=name)
+    """Raise when the named env value is not a positive integer within its cap.
+
+    The caps mirror the consumers: ``REBREW_OPS_MAX_DOWNLOAD`` is a disk-fill
+    budget (``MAX_OPS_DOWNLOAD_BYTES``); concurrency and max-jobs become a
+    semaphore count / jobs clamp (``MAX_OPS_CONCURRENCY``).
+    """
+    if name == "REBREW_OPS_MAX_DOWNLOAD":
+        check_env_positive_int(raw, name=name, maximum=MAX_OPS_DOWNLOAD_BYTES)
+    elif name in ("REBREW_OPS_CONCURRENCY", "REBREW_OPS_MAX_JOBS"):
+        check_env_positive_int(raw, name=name, maximum=MAX_OPS_CONCURRENCY)
+    else:
+        check_env_positive_int(raw, name=name)
 
 
 def check_env_ops_existing_dir(raw: str, name: str) -> None:
@@ -913,7 +946,11 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_WORKER_ADDRESS_COMMENTS", _worker_address_comments),
         (
             "REBREW_WORKER_MAX_JOBS",
-            partial(check_env_positive_int, name="REBREW_WORKER_MAX_JOBS"),
+            partial(
+                check_env_positive_int,
+                name="REBREW_WORKER_MAX_JOBS",
+                maximum=MAX_OPS_CONCURRENCY,
+            ),
         ),
         ("REBREW_PROGRESS_FD", check_env_progress_fd),
         ("REBREW_CALL_DEADLINE", partial(check_env_unix_time, name="REBREW_CALL_DEADLINE")),

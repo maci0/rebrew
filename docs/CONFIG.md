@@ -678,11 +678,11 @@ rebrew receives.
   to an existing directory.
 - `REBREW_OPS_MAX_DOWNLOAD` / `REBREW_OPS_CONCURRENCY`: defaults for
   `rebrew ops` `--max-download` (largest binary a request `url` may
-  name, default 268435456) and `serve --concurrency` (calls answered at
-  once, default 4). Each must be at least 1.
+  name, default 268435456, at most 17179869184) and `serve --concurrency`
+  (calls answered at once, default 4, at most 1024). Each must be at least 1.
 - `REBREW_OPS_MAX_JOBS`: default for `rebrew ops` `--max-jobs`, the most
   parallel jobs and concurrent remote compiles one call may use (default 4,
-  at least 1). A project's `[project] jobs` and `[compiler]
+  at least 1, at most 1024). A project's `[project] jobs` and `[compiler]
   recompile_concurrency` above it are clamped to it in the worker and in the
   commands it runs (`REBREW_WORKER_MAX_JOBS`); `rebrew` run by hand keeps the
   project's values. A worker sends at most `--concurrency` × `--max-jobs`

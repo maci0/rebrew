@@ -6260,6 +6260,7 @@ class TestHttpTransport:
                 filestore=None,
                 workspace=tmp_path,
                 max_download_bytes=1024,
+                max_jobs=1,
                 concurrency=1,
                 allowed_hosts="",
             )
@@ -6292,6 +6293,7 @@ class TestHttpTransport:
             "filestore": None,
             "workspace": tmp_path,
             "max_download_bytes": 1024,
+            "max_jobs": 1,
             "concurrency": 1,
             "allowed_hosts": "",
         }
@@ -6324,6 +6326,7 @@ class TestHttpTransport:
                 filestore=None,
                 workspace=tmp_path,
                 max_download_bytes=1024,
+                max_jobs=1,
                 concurrency=1,
                 allowed_hosts="",
             )

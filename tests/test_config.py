@@ -2968,6 +2968,12 @@ class TestEnvKnobValidators:
         assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "0"})
         assert env_knob_errors({"REBREW_OPS_MAX_JOBS": "2"}) == {}
         assert "REBREW_OPS_MAX_JOBS" in env_knob_errors({"REBREW_OPS_MAX_JOBS": "0"})
+        assert "REBREW_OPS_MAX_JOBS" in env_knob_errors({"REBREW_OPS_MAX_JOBS": "1025"})
+        assert "REBREW_OPS_CONCURRENCY" in env_knob_errors({"REBREW_OPS_CONCURRENCY": "1025"})
+        assert "REBREW_OPS_MAX_DOWNLOAD" in env_knob_errors(
+            {"REBREW_OPS_MAX_DOWNLOAD": str((16 << 30) + 1)}
+        )
+        assert env_knob_errors({"REBREW_OPS_MAX_DOWNLOAD": str(16 << 30)}) == {}
         assert env_knob_errors({"REBREW_OPS_FILESTORE": ""}) == {}
         assert env_knob_errors({"REBREW_OPS_FILESTORE": str(tmp_path)}) == {}
         assert "REBREW_OPS_FILESTORE" in env_knob_errors({"REBREW_OPS_FILESTORE": "relative/path"})
@@ -3030,6 +3036,8 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "abc"})
         assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "9" * 5000})
         assert not env_knob_errors({"REBREW_WORKER_MAX_JOBS": "2"})
+        assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "1025"})
+        assert not env_knob_errors({"REBREW_WORKER_MAX_JOBS": "1024"})
         assert env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "maybe"})
         assert not env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "1"})
         assert env_knob_errors({"REBREW_PROGRESS_FD": "99999"})
@@ -3039,15 +3047,63 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_CALL_DEADLINE": "inf"})
         assert not env_knob_errors({"REBREW_CALL_DEADLINE": "1730000000"})
         assert env_knob_errors({"REBREW_CALL_DEADLINE": "-1"})
+        assert env_knob_errors({"REBREW_CALL_DEADLINE": "99999999999999999999"})
         assert env_knob_errors({"REBREW_CALL_REMAINING": "-3600"})
         assert not env_knob_errors({"REBREW_CALL_REMAINING": "0"})
         assert not env_knob_errors({"REBREW_CALL_REMAINING": "270"})
+        assert env_knob_errors({"REBREW_CALL_REMAINING": "99999999999999999999"})
         assert env_knob_errors({"REBREW_SKIPPED_RECORDS_FILE": "relative/x"})
         assert not env_knob_errors({"REBREW_SKIPPED_RECORDS_FILE": "/tmp/x.json"})
         assert env_knob_errors({"REBREW_JOB_COMPILE_SOCKET": "relative/sock"})
         assert not env_knob_errors({"REBREW_JOB_COMPILE_SOCKET": "/run/rebrew-job/owner.sock"})
         assert env_knob_errors({"REBREW_UNSHARE_SESSIONS": "relative.sock"})
         assert not env_knob_errors({"REBREW_UNSHARE_SESSIONS": "/run/sessions.sock"})
+
+    def test_bounded_op_knobs_agree_at_point_of_use(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """cfg, the Typer bounds, WorkerConfig, and call_deadline share one ceiling."""
+        import time
+
+        from rebrew.config import MAX_OPS_CONCURRENCY, MAX_OPS_DOWNLOAD_BYTES, worker_jobs_limit
+        from rebrew.errors import ConfigError
+        from rebrew.ops.core import MAX_CONCURRENCY, MAX_DOWNLOAD_BYTES, OpsError, WorkerConfig
+
+        assert MAX_OPS_CONCURRENCY == MAX_CONCURRENCY
+        assert MAX_OPS_DOWNLOAD_BYTES == MAX_DOWNLOAD_BYTES
+        for kwargs in (
+            {"max_jobs": MAX_CONCURRENCY + 1},
+            {"max_download_bytes": MAX_DOWNLOAD_BYTES + 1},
+            {"max_jobs": 0},
+        ):
+            try:
+                WorkerConfig(**kwargs)
+            except OpsError:
+                pass
+            else:
+                raise AssertionError(f"WorkerConfig accepted {kwargs}")
+        monkeypatch.setenv("REBREW_WORKER_MAX_JOBS", str(MAX_CONCURRENCY + 1))
+        try:
+            worker_jobs_limit()
+        except ConfigError:
+            pass
+        else:
+            raise AssertionError("worker_jobs_limit accepted over-ceiling value")
+        from rebrew.compiler.compile import call_deadline
+
+        monkeypatch.setenv("REBREW_CALL_REMAINING", "99999999999999999999")
+        try:
+            call_deadline()
+        except ConfigError:
+            pass
+        else:
+            raise AssertionError("call_deadline accepted over-ceiling remaining")
+        monkeypatch.delenv("REBREW_CALL_REMAINING", raising=False)
+        monkeypatch.setenv("REBREW_CALL_DEADLINE", str(int(time.time()) + 10**20))
+        try:
+            call_deadline()
+        except ConfigError:
+            pass
+        else:
+            raise AssertionError("call_deadline accepted far-future deadline")
 
     def test_remote_compile_internal_knobs_are_reported(self) -> None:
         """Ledger path and attribution JSON are checked before the compile.

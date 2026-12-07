@@ -256,7 +256,13 @@ from rebrew.ops.core import (
     MALFORMED_SIGNATURES as MALFORMED_SIGNATURES,
 )
 from rebrew.ops.core import (
+    MAX_CONCURRENCY as MAX_CONCURRENCY,
+)
+from rebrew.ops.core import (
     MAX_CONNECTIONS as MAX_CONNECTIONS,
+)
+from rebrew.ops.core import (
+    MAX_DOWNLOAD_BYTES as MAX_DOWNLOAD_BYTES,
 )
 from rebrew.ops.core import (
     MAX_READSET_BYTES as MAX_READSET_BYTES,
@@ -1456,6 +1462,7 @@ def call_command(
         "--max-download",
         envvar="REBREW_OPS_MAX_DOWNLOAD",
         min=1,
+        max=MAX_DOWNLOAD_BYTES,
         help=_MAX_DOWNLOAD_HELP,
     ),
     max_jobs: int = typer.Option(
@@ -1463,6 +1470,7 @@ def call_command(
         "--max-jobs",
         envvar="REBREW_OPS_MAX_JOBS",
         min=1,
+        max=MAX_CONCURRENCY,
         help=_MAX_JOBS_HELP,
     ),
 ) -> None:
@@ -1553,6 +1561,7 @@ def serve_command(
         "--max-download",
         envvar="REBREW_OPS_MAX_DOWNLOAD",
         min=1,
+        max=MAX_DOWNLOAD_BYTES,
         help=_MAX_DOWNLOAD_HELP,
     ),
     max_jobs: int = typer.Option(
@@ -1560,6 +1569,7 @@ def serve_command(
         "--max-jobs",
         envvar="REBREW_OPS_MAX_JOBS",
         min=1,
+        max=MAX_CONCURRENCY,
         help=_MAX_JOBS_HELP,
     ),
     concurrency: int = typer.Option(
@@ -1567,6 +1577,7 @@ def serve_command(
         "--concurrency",
         envvar="REBREW_OPS_CONCURRENCY",
         min=1,
+        max=MAX_CONCURRENCY,
         help="Calls answered at once; the next is refused 503 with Retry-After",
     ),
     allowed_hosts: str = typer.Option(

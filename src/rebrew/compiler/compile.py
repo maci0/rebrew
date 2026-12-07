@@ -981,6 +981,8 @@ def call_deadline() -> float | None:
             raise ConfigError(f"{CALL_REMAINING_ENV} must be finite seconds remaining")
         if seconds < 0:
             raise ConfigError(f"{CALL_REMAINING_ENV} must not be negative seconds remaining")
+        if seconds > 31_536_000:
+            raise ConfigError(f"{CALL_REMAINING_ENV} must be <= 31536000 seconds remaining")
         return time.monotonic() + seconds
     raw = os.environ.get(CALL_DEADLINE_ENV)
     if raw is None:
@@ -991,7 +993,10 @@ def call_deadline() -> float | None:
         raise ConfigError(f"{CALL_DEADLINE_ENV} must be a Unix time, got {raw[:40]!r}") from None
     if not math.isfinite(at):
         raise ConfigError(f"{CALL_DEADLINE_ENV} must be a finite Unix time")
-    return time.monotonic() + (at - time.time())
+    remaining_at = at - time.time()
+    if remaining_at > 31_536_000:
+        raise ConfigError(f"{CALL_DEADLINE_ENV} must be within one year of now")
+    return time.monotonic() + remaining_at
 
 
 #: Environment variables carrying a :class:`RemoteCompiles` into a child command

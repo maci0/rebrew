@@ -143,6 +143,12 @@ from rebrew.config.constants import (
     MAX_LLM_TIMEOUT as MAX_LLM_TIMEOUT,
 )
 from rebrew.config.constants import (
+    MAX_OPS_CONCURRENCY as MAX_OPS_CONCURRENCY,
+)
+from rebrew.config.constants import (
+    MAX_OPS_DOWNLOAD_BYTES as MAX_OPS_DOWNLOAD_BYTES,
+)
+from rebrew.config.constants import (
     MAX_PROJECT_JOBS as MAX_PROJECT_JOBS,
 )
 from rebrew.config.constants import (

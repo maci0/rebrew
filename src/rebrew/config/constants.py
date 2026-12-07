@@ -213,6 +213,17 @@ MAX_PROJECT_JOBS = 1024
 MAX_COMPILE_TIMEOUT = 86_400
 #: Highest ``[compiler] recompile_concurrency`` honored before clamping.
 MAX_RECOMPILE_CONCURRENCY = 1024
+#: Highest ops serve/worker cap honored before refusing.  Concurrency becomes a
+#: ``BoundedSemaphore`` count and ``max_jobs`` a thread-pool/jobs clamp, so a
+#: mistyped 10**400 is a resource-exhaustion knob, not a limit; the same
+#: ceiling as ``[project] jobs`` (``MAX_PROJECT_JOBS``).
+MAX_OPS_CONCURRENCY = 1024
+#: Highest ``REBREW_OPS_MAX_DOWNLOAD`` honored, in bytes (16 GiB).  The value
+#: bounds a presigned-binary download streamed to disk one chunk at a time,
+#: so the ceiling is a disk-fill budget: the 256 MiB default is far above a
+#: game binary, and 16 GiB leaves room for deliberate raises without letting
+#: a typo (extra digits) disable the cap.
+MAX_OPS_DOWNLOAD_BYTES = 16 << 30
 #: Highest ``[cache] size_limit_mib`` honored before clamping.  The byte cap
 #: lands in diskcache's SQLite ``INTEGER`` column, so it must fit a signed
 #: 64-bit int; past that the store fails to open and every compile degrades
