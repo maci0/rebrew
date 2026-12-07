@@ -27,11 +27,14 @@ The wrappers on selected LIEF parse and format-check functions reject
 Rebrew. LIEF can interpret bytes as a path: ``b"."`` opened the working
 directory. Rebrew passes a path string, an ``io.BytesIO`` or a list of integers.
 
-The plugin also defaults ``TZ=UTC``, ``LC_ALL=C`` and ``SOURCE_DATE_EPOCH=0`` when
-the caller left them unset, matching the pinned environment ``make test`` /
-``make coverage`` export: a bare run from a non-UTC, non-C-locale shell otherwise
-expands ``__DATE__``/``__TIME__`` in local time and keys compile caches to bytes
-CI never produces. Explicit caller values win (``monkeypatch.setenv`` in a test
+The plugin also defaults ``TZ=UTC``, ``LC_ALL=C`` and ``SOURCE_DATE_EPOCH=315532800``
+(1980-01-01, the DOS/zip epoch floor) when the caller left them unset, matching the
+pinned environment ``make test`` / ``make coverage`` export modulo the committer
+timestamp ``make`` substitutes: a bare run from a non-UTC, non-C-locale shell
+otherwise expands ``__DATE__``/``__TIME__`` in local time and keys compile caches to
+bytes CI never produces. ``0`` would break ``zipfile`` fixture writes, whose
+``_for_archive`` stamps entries from ``SOURCE_DATE_EPOCH`` and packs a DOS date that
+cannot encode 1970. Explicit caller values win (``monkeypatch.setenv`` in a test
 overrides either way); ``PYTHONHASHSEED`` is not defaulted because it only takes
 effect before interpreter startup, which ``make`` controls and a plugin cannot.
 
@@ -58,7 +61,7 @@ import pytest
 os.environ["NO_COLOR"] = "1"
 # Default (never override) the pinned make-test env a bare run lacks:
 # TZ/LC_ALL/SOURCE_DATE_EPOCH steer __DATE__ expansion and cache keys.
-for _name, _value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "0")):
+for _name, _value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "315532800")):
     os.environ.setdefault(_name, _value)
 del _name, _value
 # A reply member an op builds and rebrew.ops.replies does not declare fails the test.

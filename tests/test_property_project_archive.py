@@ -226,7 +226,9 @@ class TestWellFormedArchives:
             st.tuples(_GOOD_PART.map(lambda p: f"src/{p}"), _BODY), max_size=3, unique=True
         ).filter(
             lambda rows: (
-                len({name for name, _ in rows}) == len(rows)
+                # unpack refuses casefold-equal member names (portable paths), so
+                # uniqueness must be judged folded, not exact.
+                len({name.casefold() for name, _ in rows}) == len(rows)
                 and all(name != "src/rebrew-project.toml" for name, _ in rows)
             )
         ),
@@ -234,7 +236,7 @@ class TestWellFormedArchives:
         prefixed=st.booleans(),
         engine=st.lists(
             st.tuples(_GOOD_PART.map(lambda p: f".rebrew/{p}"), _BODY), max_size=2, unique=True
-        ).filter(lambda rows: len({name for name, _ in rows}) == len(rows)),
+        ).filter(lambda rows: len({name.casefold() for name, _ in rows}) == len(rows)),
     )
     def test_well_formed_archive_unpacks_byte_identically(
         self,

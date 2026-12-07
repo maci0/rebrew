@@ -48,7 +48,7 @@ class TestSuiteWorkers:
         """
         source = (_ROOT / "tests" / "pytest_ansi_env.py").read_text(encoding="utf-8")
         assert "os.environ.setdefault(_name, _value)" in source
-        for name, value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "0")):
+        for name, value in (("TZ", "UTC"), ("LC_ALL", "C"), ("SOURCE_DATE_EPOCH", "315532800")):
             assert f'("{name}", "{value}")' in source
             assert os.environ[name] == value or os.environ[name]  # explicit caller wins
 
