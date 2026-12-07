@@ -1,9 +1,5 @@
 ## [Unreleased]
 
-### Fixed
-
-- **Breaking:** the SQLite metadata store (`src/rebrew/metadata/sqlite.py`) is now at schema version 6: `metadata_documents` adds `typeof(path) = 'text'` + NUL rejection, `typeof(revision) = 'integer'`, and `typeof(content) = 'text'` CHECKs, so a hand-edited row with a BLOB/TEXT/REAL mismatch is rejected at write time instead of surfacing later stringified or as a bare `ValueError`. A v5 (or older v2/v3/v4/legacy) database whose rows all carry the declared types is rebuilt in place on first access, preserving every row; a mistyped row aborts the upgrade and rolls back, leaving the old database untouched. The PostgreSQL store's in-place upgrade (`src/rebrew/metadata/pgsql.py`) now also adds missing `revision > 0` / `schema_version = 1` CHECKs `NOT VALID` then validated, so a pre-CHECK table no longer fails validation forever with no writer able to repair it.
-
 ### Added
 
 - `--no-color` (and `NO_COLOR`, per no-color.org) now disables color in help and text output (`rebrew.cli.disable_color` / `honor_no_color_env`, `rebrew.app.main`); `FORCE_COLOR=0` is honored the same way. No command or flag is removed or renamed.
@@ -162,6 +158,7 @@
 
 ### Fixed
 
+- **Breaking:** the SQLite metadata store (`src/rebrew/metadata/sqlite.py`) is now at schema version 6: `metadata_documents` adds `typeof(path) = 'text'` + NUL rejection, `typeof(revision) = 'integer'`, and `typeof(content) = 'text'` CHECKs, so a hand-edited row with a BLOB/TEXT/REAL mismatch is rejected at write time instead of surfacing later stringified or as a bare `ValueError`. A v5 (or older v2/v3/v4/legacy) database whose rows all carry the declared types is rebuilt in place on first access, preserving every row; a mistyped row aborts the upgrade and rolls back, leaving the old database untouched. The PostgreSQL store's in-place upgrade (`src/rebrew/metadata/pgsql.py`) now also adds missing `revision > 0` / `schema_version = 1` CHECKs `NOT VALID` then validated, so a pre-CHECK table no longer fails validation forever with no writer able to repair it.
 - The shipped `NOTICE` now carries the full MIT permission text beside the recompile-toolchains copyright for the vendored `compiler/toolchains.json`, as MIT requires in copies; previously it named the holder and pointed at the upstream LICENSE the wheel does not carry.
 - DOSBox-staged object lookup (`rebrew.compiler.dosbox.find_staged_object`, the DOS compile path in `rebrew.compiler.compile`, and Delphi 16 output in `rebrew.compiler.delphi16`) folds names (NFC + casefold via `rebrew.utils.fold_ident`) instead of uppercasing: an NFD host name from a macOS volume uppercased to a different string than its NFC spelling, so the produced `.OBJ`/`.EXE`/`.MAP` was missed. Ops request bodies carrying a lone surrogate (`\ud800`–`\udfff` escapes `json.loads` accepts but no UTF-8 encoder does) are refused with 400 `invalid-request` at the door (`rebrew.ops._has_lone_surrogate`) instead of raising `UnicodeEncodeError` deep inside an op. (4396107d2)
 - The report and dashboard now pin `color-scheme: light` and paint text selection in the shared link accent, so native scrollbars, search cancel controls, and selected addresses no longer render in the platform-default palette over the warm chrome; the favicon and function-map mug chips take the shared 2px radius token instead of a one-off 3px corner.

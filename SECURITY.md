@@ -355,15 +355,25 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   It refuses resolution errors and pins the validated
   IP for the fetch while retaining the original `Host` header and TLS
   server name. The request waits up to 10 seconds (`DNS_TIMEOUT_SECONDS`).
-  A timed-out resolver can continue in the background, with at most
-  32 outstanding resolvers (`DNS_RESOLUTION_LIMIT`).
+  A timed-out resolver can continue in the background: the staging
+  path retains at most 32 outstanding resolvers (`DNS_RESOLUTION_LIMIT`),
+  and the wildcard-bind Host allow-list resolvers in `ops/http.py`
+  (`allowed_hosts_for`) and `coverage/dashboard.py`
+  (`_local_interface_ips`) are each capped at 4 outstanding
+  (`_DNS_SLOTS`); once a cap is hit, further resolutions are skipped
+  and fall back to loopback aliases with a logged warning, so a hung
+  `getaddrinfo` cannot accumulate unbounded daemon threads.
   Only the worker's environment can opt in to private downloads using
   `REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD`, for example
   `REBREW_OPS_ALLOW_PRIVATE_DOWNLOAD=1`. `parse_env_bool` accepts
   `1`/`true`/`yes`/`on` and `0`/`false`/`no`/`off`, and startup
   validation rejects typos with `ConfigError`. The HTTP client uses
   `trust_env=False` and applies operator-provided `SSL_CERT_FILE` or
-  `SSL_CERT_DIR` explicitly through `verify=`.
+  `SSL_CERT_DIR` explicitly through `verify=`; both knobs are
+  validated at startup/`cfg effective` to name an existing file /
+  directory (`check_env_ssl_cert_file` / `check_env_ssl_cert_dir` in
+  `src/rebrew/config/env.py`), so a dangling CA path is refused early
+  instead of surfacing as an opaque TLS failure.
 
 ## Hardened behavior
 
@@ -374,8 +384,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `path`, including the trailing `/.` and `/..` segments the v4 form
   missed, `revision > 0`, `schema_version = 1`). It caches successful
   checks per connection and revalidates on a fresh connection. An advisory
-  lock serializes first-use DDL. Queries have a 30-second statement timeout
-  and diagnostics are redacted.
+  lock serializes first-use DDL; an upgrade adds any missing
+  `revision > 0` / `schema_version = 1` CHECK `NOT VALID` and validates
+  it in the same transaction (a violating row rolls the upgrade back).
+  Queries have a 30-second statement timeout and diagnostics are redacted.
+- **SQLite schema v6 type guards.** The SQLite metadata schema carries
+  `typeof(path) = 'text'` (plus an embedded-NUL refusal) and the
+  `_PATH_CHECK`, `typeof(revision) = 'integer'` with `revision > 0`, and
+  `typeof(content) = 'text'` CHECKs (`_SCHEMA_VERSION` 6 in
+  `src/rebrew/metadata/sqlite.py`): SQLite affinity could otherwise store
+  a BLOB/`'abc'`/`42` where the columns declare TEXT/INTEGER, surfacing
+  later as a bogus `b'...'` body, a bare `ValueError` from `int()`, or a
+  `TypeError` crashing `documents()`. The v2→v6 rebuild chain enforces
+  the guards on the copy `INSERT`, so a mistyped legacy row aborts the
+  upgrade and rolls back (reject, never silently drop).
 - **Host header folding.** Both sides of the Host allow-list comparison are
   folded through `fold_host` (`src/rebrew/utils.py`), which runs
   `strip_bidi_format` after NFC normalization and before casefold/IDNA, so a
@@ -385,8 +407,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
 - **OTLP endpoint validation at startup.** `OTLP_ENDPOINT_ENV` in
   `src/rebrew/config/constants.py` is `validate_http_url`-checked in
   `env_knob_parsers` / `env_knob_errors` (reported by `rebrew cfg
-  effective`, including child-command knobs such as `REBREW_RUNNER`,
-  `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`,
+  `REBREW_RUNNER`, `TRACEPARENT` (version-00 W3C traceparent only),
+  `SSL_CERT_FILE`/`SSL_CERT_DIR` (existing file/directory),
+  `REBREW_XVFB_AUTH` (absolute path), `SOURCE_DATE_EPOCH` (ASCII decimal,
+  at most 12 significant digits), `REBREW_PROGRESS_FD`, `REBREW_CALL_DEADLINE`,
   `REBREW_CALL_REMAINING` (the monotonic remaining-seconds companion
   that wins when both are set, so a wall-clock step cannot shift a
   child's deadline), and `REBREW_JOB_COMPILE_SOCKET`), and
