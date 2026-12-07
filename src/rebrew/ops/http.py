@@ -1094,7 +1094,7 @@ class OpsHandler(BaseHTTPRequestHandler):
             length = int(lengths[0])
             if any(int(value) != length for value in lengths[1:]) or length < 0:
                 raise ValueError
-        except (ValueError, IndexError):
+        except ValueError, IndexError:
             self._refuse(INVALID_REQUEST, "Content-Length is required", 411)
             return
         if length > MAX_REQUEST_BYTES:

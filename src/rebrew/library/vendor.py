@@ -119,7 +119,8 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
     errors = [
         f"{path.relative_to(root)}: sha256 differs from {manifest.checksums.relative_to(root)}"
         for path, digest in listed.items()
-        if path.is_relative_to(manifest.pristine) and (not path.is_file() or sha256_file(path) != digest)
+        if path.is_relative_to(manifest.pristine)
+        and (not path.is_file() or sha256_file(path) != digest)
     ]
     errors += [
         f"{path.relative_to(root)}: not in {manifest.checksums.relative_to(root)}"

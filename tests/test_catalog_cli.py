@@ -211,9 +211,7 @@ class TestCatalogCli:
             parsed.append(path)
             return _real_parse(path, *a, **k)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(
-            "rebrew.metadata.bindings.read_source_bindings", spy
-        )
+        monkeypatch.setattr("rebrew.metadata.bindings.read_source_bindings", spy)
         monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         r = runner.invoke(catalog_cli.app, ["--fix-sizes"], input="y\n")
         assert r.exit_code == 0

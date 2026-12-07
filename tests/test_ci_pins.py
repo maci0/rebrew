@@ -3575,9 +3575,7 @@ class TestCiUvSync:
         )
         commands = result.stdout.splitlines()
         assert any(
-            line.startswith(
-                "bash tools/ci_uv_sync.sh --locked --all-extras --group similarity"
-            )
+            line.startswith("bash tools/ci_uv_sync.sh --locked --all-extras --group similarity")
             for line in commands
         ), commands
         assert not [line for line in commands if line.startswith("uv sync")], commands

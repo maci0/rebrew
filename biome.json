@@ -82,7 +82,8 @@
 				"noDelete": "error",
 				"noAccumulatingSpread": "error",
 				"noReExportAll": "error"
-			}
+			},
+			"a11y": "error"
 		}
 	}
 }

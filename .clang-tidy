@@ -28,6 +28,9 @@ Checks: >
   -bugprone-reserved-identifier,
   -bugprone-suspicious-string-compare,
   portability-*,
+  performance-*,
+  modernize-*,
+  misc-throw-alias,
   misc-unused-parameters,
   misc-const-correctness,
   misc-redundant-expression,
@@ -40,6 +43,7 @@ Checks: >
   readability-inconsistent-declaration-parameter-name,
   readability-misleading-indentation,
   readability-redundant-declaration,
-  readability-simplify-boolean-expr
+  readability-simplify-boolean-expr,
+  readability-named-parameter
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*compiler/unshare_runner\.c$'
