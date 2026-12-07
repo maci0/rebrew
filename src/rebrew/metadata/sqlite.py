@@ -1370,6 +1370,13 @@ _BINSYNC_MODE = 0o644
 #: fail its appends with PermissionError.
 _COLLECT_PAIRS_MODE = 0o644
 
+#: Mode for the GA run log copy: its append path
+#: (:func:`rebrew.matcher.solutions._append_durable`) keeps appending in
+#: place, so a 0444 restore makes the next recorded run fail with
+#: PermissionError — the restored tree can read its wins but cannot record
+#: new ones. 0644 matches the standalone GA-log backup/restore writes.
+_GA_RUNS_MODE = 0o644
+
 
 def _load_json_object(source: Path) -> dict[str, Any]:
     import json as _json
@@ -1534,7 +1541,9 @@ def _extra_mode(source: Path) -> int:
         return _UPLOADS_MODE
     if source.name == "include-closures.json":
         return _INCLUDE_CLOSURES_MODE
-    if source.name.endswith(".jsonl") and source.name != _GA_RUNS_REL.name:
+    if source.name == _GA_RUNS_REL.name:
+        return _GA_RUNS_MODE
+    if source.name.endswith(".jsonl"):
         return _COLLECT_PAIRS_MODE
     return 0o444
 

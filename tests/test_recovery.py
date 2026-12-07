@@ -1883,6 +1883,29 @@ class TestRestoreDrill:
         with pytest.raises(MetadataStorageError, match="verification failed"):
             verify_backup_bundle(bundle)
 
+    def test_restored_ga_log_stays_appendable(self, tmp_path: Path) -> None:
+        # The GA writer appends in place to ga_runs.jsonl, so a 0444
+        # restore would make the next recorded run fail with
+        # PermissionError: the restored tree could read its wins but
+        # could not record new ones. The standalone GA-log
+        # backup/restore writes 0644; the bundle restore must too.
+        from rebrew.matcher.solutions import record_ga_run
+
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        record_ga_run(
+            tmp_path, target="GAME", va="0x1000", symbol="FUN_1", matched=True, cflags="/O2", size=4
+        )
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        restored = tmp_path / "restored"
+        restore_metadata_toml(bundle, restored)
+        log = restored / ".rebrew" / "ga_runs.jsonl"
+        assert log.stat().st_mode & 0o777 == 0o644
+        record_ga_run(
+            restored, target="GAME", va="0x2000", symbol="FUN_2", matched=True, cflags="/O2", size=4
+        )
+        assert "FUN_2" in log.read_text(encoding="utf-8")
+
     def test_backup_leaves_receipt_never_in_bundle(self, tmp_path: Path) -> None:
         # A published bundle records an in-tree receipt so doctor can
         # tell "backed up" from "back-up-able"; the receipt itself is
