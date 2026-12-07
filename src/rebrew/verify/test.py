@@ -2150,9 +2150,11 @@ def _test_multi(
                 not_run[(tc_name, cf)] = group_errors[0]
                 continue
             if obj_path is None:
+                # No error behind it: the toolchain ran and rejected the source.
                 error_exit(
                     f"COMPILE ERROR (toolchain {tc_name}, cflags {cf}):\n{err}",
                     json_mode=json_output,
+                    kind="failure" if group_errors else TOOLCHAIN_REJECTED_KIND,
                 )
             objs[(tc_name, cf)] = obj_path
 

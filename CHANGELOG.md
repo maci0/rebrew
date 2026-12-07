@@ -46,6 +46,11 @@
 
 ### Fixed
 
+- `rebrew test <file> --json` on a multi-function file reports a source the
+  toolchain ran and rejected with kind `toolchain_rejected`, as the
+  single-function path and `rebrew schema` do; a compile that failed with a
+  backend error keeps kind `failure`. Every multi-function compile error was
+  `failure`. (D-engines10-1611)
 - `rebrew build objdiff-driver` splits a function's CFLAGS the way
   `rebrew test` and `rebrew verify` do, so a quoted flag such as
   `/D "NAME=a b"` stays one argument. It split on whitespace, compiling a

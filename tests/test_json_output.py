@@ -1354,3 +1354,51 @@ class TestRebrewTestBatchDirShared:
         )
         payload = json.loads(capsys.readouterr().out)
         assert payload["files"] == ["../shared/s.c"]
+
+
+class TestMultiFunctionCompileError:
+    """A multi-function file reports a compile failure with the single path's kinds."""
+
+    @pytest.mark.parametrize(
+        ("backend_error", "kind"), [(False, "toolchain_rejected"), (True, "failure")]
+    )
+    def test_kind(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend_error: bool, kind: str
+    ) -> None:
+        from bin_util import make_pe
+        from typer.testing import CliRunner
+
+        from rebrew.app.main import app
+        from rebrew.errors import RebrewError
+
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\nname="multi"\ndefault_target="good"\nshared_dir=""\n'
+            '[compiler]\nprofile="msvc-6.0"\nincludes=""\nlibs=""\n'
+            '[targets.good]\nbinary="game.exe"\nreversed_dir="src"\nmodule="GOOD"\n'
+        )
+        (tmp_path / "game.exe").write_bytes(make_pe(b"\xc3\xc3"))
+        source = tmp_path / "src" / "two.c"
+        source.parent.mkdir()
+        write_source(
+            source,
+            "/* ADDRESS: GOOD 0x401000 */\nint a(void) { return 0; }\n"
+            "/* ADDRESS: GOOD 0x401001 */\nint b(void) { return 0; }\n",
+            metadata_dir=tmp_path,
+            metadata_fields={
+                "GOOD.0x401000": {"kind": "FUNCTION", "name": "a", "size": 1},
+                "GOOD.0x401001": {"kind": "FUNCTION", "name": "b", "size": 1},
+            },
+        )
+
+        def compile_to_obj(*args: object, **kwargs: Any) -> tuple[None, str]:
+            if backend_error:
+                kwargs["backend_errors"].append(RebrewError("runner crashed"))
+            return None, "two.c(2): error C2143: syntax error"
+
+        monkeypatch.setattr("rebrew.verify.test.compile_to_obj", compile_to_obj)
+        monkeypatch.chdir(tmp_path)
+        result = CliRunner().invoke(app, ["test", "src/two.c", "--json", "--no-promote"])
+        assert result.exit_code == EXIT_ERROR, result.output
+        error = json.loads(result.stderr.strip().splitlines()[-1])["error"]
+        assert error["kind"] == kind
+        assert "syntax error" in error["message"]
