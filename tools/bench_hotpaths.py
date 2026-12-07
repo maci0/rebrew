@@ -155,7 +155,8 @@ def bench_annotation_parsing() -> dict[str, Any]:
 
         row = measure(run, repeat=10, reset=_clear_parse_caches)
         expected = [(f"func_{i}", 0x10001000 + i * 0x100) for i in range(200)]
-        assert sink and all(seen == expected for seen in sink), (
+        assert len(sink) == 11, "every timed run must parse the annotations"
+        assert all(seen == expected for seen in sink), (
             "annotation parsing returned wrong bindings"
         )
         return {"ops": 200, **row}
@@ -191,7 +192,8 @@ def bench_metadata_load() -> dict[str, Any]:
         row = measure(run, repeat=10, reset=reset)
         # Full content, not only the count: a loader returning 500
         # placeholder rows would pass ``len == 500`` while timing nothing.
-        assert sink and all(entries == rows for entries in sink), (
+        assert len(sink) == 11, "every timed run must load the full store"
+        assert all(entries == rows for entries in sink), (
             "metadata load returned wrong rows"
         )
         return {"ops": 500, **row}
@@ -304,7 +306,8 @@ def bench_verify_cache() -> dict[str, Any]:
     # Exact round-trip: a shortcut ``from_dict`` returning an empty or
     # partial cache must fail here, not read as a speedup. ``is not None``
     # passed for any dict, including ``{}``.
-    assert sink and all(restored.entries == entries for restored in sink), (
+    assert len(sink) == 11, "every timed run must round-trip the cache"
+    assert all(restored.entries == entries for restored in sink), (
         "verify cache round-trip lost entries"
     )
     return {"ops": 500, **row}
@@ -536,7 +539,8 @@ def bench_parse_tree() -> dict[str, Any]:
         # Full names and addresses, not only the count: 1000 placeholder
         # bindings would pass ``len == 1000`` while timing no parse/merge.
         expected = [(f"f_{i}", 0x10001000 + i * 0x100) for i in range(1000)]
-        assert sink and all(seen == expected for seen in sink), "parse tree returned wrong bindings"
+        assert len(sink) == 6, "every timed run must parse the tree"
+        assert all(seen == expected for seen in sink), "parse tree returned wrong bindings"
         return {"ops": 1000, **row}
 
 
@@ -610,7 +614,8 @@ def bench_registry_build() -> dict[str, Any]:
         # placeholder entries passes ``len == 2000`` while timing no
         # registry build. Compare every entry's name and canonical size
         # (derived from the fixture rows) on every run, after timing.
-        assert sink and all(len(reg) == 2000 for reg in sink), (
+        assert len(sink) == 6, "every timed run must build the registry"
+        assert all(len(reg) == 2000 for reg in sink), (
             "registry holds wrong number of entries, want 2000"
         )
         for reg in sink:
@@ -677,7 +682,8 @@ def bench_status_aggregation() -> dict[str, Any]:
         # total 500 and no aggregation passes ``total == 500`` while
         # timing nothing. Pin every field this fixture decides (500 STUB
         # functions in 500 files, all covered) on every run, after timing.
-        assert sink and all(
+        assert len(sink) == 6, "every timed run must aggregate the status"
+        assert all(
             report.total_functions == 500
             and report.covered_functions == 500
             and report.source_files == 500
@@ -921,7 +927,8 @@ def bench_source_purposes() -> dict[str, Any]:
         # ``len == 20`` while timing no store read. Compare file, module
         # and purpose of every entry on every read, after timing.
         expected = [(f"support{i}.c", "SERVER", "link support") for i in range(20)]
-        assert sink and all(
+        assert len(sink) == 100 * 8, "every timed run must read the purposes"
+        assert all(
             [(p.file, p.module, p.purpose) for p in got] == expected for got in sink
         ), "source purposes returned wrong rows on a timed run"
         return {"ops": 100, **row}

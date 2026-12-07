@@ -471,3 +471,24 @@ class TestMeasurement:
         with pytest.raises(SystemExit) as exc:
             bench.main()
         assert exc.value.code == 2
+
+
+class TestSinkCountPins:
+    def test_annotation_parsing_rejects_short_sink_on_timed_repeats(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Only warm-up entry kept: ``sink and all(...)`` alone passed with
+        # timed runs appending nothing (fewer results than cases).
+        import rebrew.metadata.bindings as bindings_mod
+
+        orig = bindings_mod.read_source_bindings
+        calls = {"n": 0}
+
+        def fake(*args: Any, **kwargs: Any) -> Any:
+            calls["n"] += 1
+            result = orig(*args, **kwargs)
+            return result if calls["n"] <= 1 else []
+
+        monkeypatch.setattr(bindings_mod, "read_source_bindings", fake)
+        with pytest.raises(AssertionError, match="returned wrong bindings"):
+            bench.bench_annotation_parsing()
