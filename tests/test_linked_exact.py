@@ -95,8 +95,16 @@ def _verify(root: Path, *args: str) -> dict[str, Any]:
 
     clear_metadata_cache()
     result = CliRunner().invoke(app, [*args, "--json", "--root", str(root)])
-    assert result.exit_code in (0, 1), result.output
     report: dict[str, Any] = cli_payload(result)
+    # Pin the gate: EXACT/RELOC rows with clean placement pass (0); any
+    # other verdict, or a misplaced/missing text placement, fails (1).
+    # Accepting either here let a test pass on a RELOC row that should have
+    # promoted to EXACT (or vice versa) purely on the row-status assert.
+    assert result.exit_code in (0, 1), result.output
+    text = report.get("text") or {}
+    placement_clean = not text.get("misplaced") and not text.get("missing")
+    expected = 0 if _row(report)["status"] in ("EXACT", "RELOC") and placement_clean else 1
+    assert result.exit_code == expected, result.output
     return report
 
 

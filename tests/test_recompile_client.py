@@ -2752,12 +2752,63 @@ class TestBadJobCompileSocket:
     def test_exact_socket_still_exempts_the_key_gate_and_client(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """Pair assertion: the gate refuses the same destination without the
+        exact socket, passes with it, and the client strips the key only for
+        the exact spelling — a near-miss (`owner.so`) keeps the HTTPS gate.
+        Completing without raising alone would also pass if the gate were
+        deleted outright, so the refusal half is what pins the exemption."""
         from rebrew.compiler.compile import _check_recompile_key_destination
+        from rebrew.config import ConfigError
 
-        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "/run/rebrew-job/owner.sock")
         monkeypatch.setenv("REBREW_RECOMPILE_API_KEY", "k" * 40)
         monkeypatch.delenv("REBREW_RECOMPILE_URL", raising=False)
+        monkeypatch.delenv("REBREW_JOB_COMPILE_SOCKET", raising=False)
+        with pytest.raises(ConfigError, match="may not receive REBREW_RECOMPILE_API_KEY"):
+            _check_recompile_key_destination(self._cfg(tmp_path), "http://evil.example")
+
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "/run/rebrew-job/owner.sock")
         _check_recompile_key_destination(self._cfg(tmp_path), "http://evil.example")
+
+        sent: list[dict[str, str]] = []
+        client = _FakeClient(
+            httpx.Response(200, json={"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"}),
+            httpx.Response(200, content=b"OBJ"),
+        )
+
+        def _record(method: Any) -> Any:
+            def _wrapped(url: str, headers: Any = None, **kwargs: Any) -> Any:
+                sent.append(dict(headers or {}))
+                return method(url, headers=headers, **kwargs)
+
+            return _wrapped
+
+        client.post = _record(client.post)  # type: ignore[method-assign]
+        client.get = _record(client.get)  # type: ignore[method-assign]
+        result = compile_source(
+            "http://rebrew-job",
+            "msvc-6.0",
+            "int f;",
+            [],
+            filename="f.c",
+            timeout=1,
+            client=client,
+            from_project=True,
+        )
+        assert result.ok and result.obj_bytes == b"OBJ"
+        assert sent and all("Authorization" not in headers for headers in sent)
+
+        monkeypatch.setenv("REBREW_JOB_COMPILE_SOCKET", "/run/rebrew-job/owner.so")
+        with pytest.raises(RecompileError, match="requires HTTPS"):
+            compile_source(
+                "http://rebrew-job",
+                "msvc-6.0",
+                "int f;",
+                [],
+                filename="f.c",
+                timeout=1,
+                client=client,
+                from_project=True,
+            )
 
 
 class TestClientRulesTable:

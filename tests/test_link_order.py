@@ -75,8 +75,11 @@ def _invoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
 
 
 def _stdout(result: Any) -> str:
-    """Stdout only — the human summary goes to stderr."""
-    assert result.exit_code in (0, 1)
+    """Stdout only — the human summary goes to stderr.
+
+    Callers pin the exact exit code before reading stdout (0 for a preview,
+    1 for ``--check`` drift), so this helper must not re-accept either.
+    """
     out = result.stdout
     return out if isinstance(out, str) else result.output
 

@@ -1307,7 +1307,7 @@ def test_const_pointer_array_stub_counts_the_pointers() -> None:
 
 
 def _assert_extern_info_shape(info: dict) -> None:
-    assert set(info) >= {
+    assert set(info) == {
         "name",
         "type",
         "is_func",
@@ -1317,13 +1317,29 @@ def _assert_extern_info_shape(info: dict) -> None:
         "is_array",
         "array_size",
     }
-    assert isinstance(info["name"], str) and info["name"]
-    assert isinstance(info["type"], str)
-    assert isinstance(info["is_func"], bool)
-    assert isinstance(info["is_array"], bool)
-    assert info["calling_conv"] is None or isinstance(info["calling_conv"], str)
-    assert info["params"] is None or isinstance(info["params"], str)
-    assert info["array_size"] is None or isinstance(info["array_size"], str)
+    assert isinstance(info["name"], str) and info["name"].isidentifier(), info
+    assert isinstance(info["type"], str), info
+    assert isinstance(info["is_func"], bool), info
+    assert isinstance(info["is_array"], bool), info
+    assert info["calling_conv"] is None or isinstance(info["calling_conv"], str), info
+    assert info["params"] is None or (
+        isinstance(info["params"], str) and info["params"].startswith("(")
+    ), info
+    assert info["array_size"] is None or (
+        isinstance(info["array_size"], str) and int(info["array_size"], 0) >= 0
+    ), info
+    # The two shapes are exclusive: a function carries params and no array
+    # bound; a variable carries no params, and an array bound iff is_array.
+    # A parser that stamped both (or neither) would paste a broken stub.
+    if info["is_func"]:
+        assert info["params"] is not None and info["array_size"] is None, info
+        assert info["is_array"] is False, info
+    else:
+        assert info["params"] is None and info["calling_conv"] is None, info
+        assert (info["array_size"] is not None) is info["is_array"], info
+        # Scalar variables need a real type; only implicit-int functions
+        # (``extern __stdcall f(...)``) may carry an empty one.
+        assert info["type"] and any(ch.isalnum() for ch in info["type"]), info
 
 
 def test_parse_extern_decl_random_text_no_crash() -> None:
