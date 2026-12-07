@@ -9,6 +9,18 @@
 
 ### Fixed
 
+- **Breaking:** the experimental SQLite metadata store
+  (`src/rebrew/metadata/sqlite.py`) is now at schema version 3: it adds
+  expression indexes on the last `len(name) + 1` characters of
+  `metadata_documents.path` for each managed document name, so
+  `provisioned_documents_named` searches instead of scanning the whole
+  table, and its tail equality is case-sensitive where the old
+  `path LIKE '%/' || name` over-matched a differently-cased decoy document.
+  A version-2 database created by 6.112.0 or earlier with the exact v2 DDL
+  is upgraded in place on first access (indexes added, every row preserved);
+  a legacy version-1 database is rebuilt as before and now also gains the
+  indexes. Any other drifted or future-schema database is still rejected.
+  No `rebrew metadata migrate` needed for the v2 upgrade.
 - Format `src/rebrew/compiler/compile.py` so `make format-check` (and
   `make all`) passes on a clean tree.
 - Add `make platforms` (the CI platforms job's serial, `PYTHONHASHSEED=0`

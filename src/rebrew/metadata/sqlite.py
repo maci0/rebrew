@@ -42,21 +42,56 @@ __all__ = [
 ]
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 #: The one DDL this store creates.  ``_check_schema`` compares the stored
 #: ``CREATE TABLE`` against it so a database whose table was hand-altered to
 #: drop the primary key or the revision check is rejected instead of being
 #: trusted — ``user_version`` alone cannot tell those apart.  The integer
-#: primary key makes SQLite pick a rowid alias (no ``sqlite_autoindex``
-#: table), so the no-extra-indexes clause of ``_check_schema`` can stay
-#: narrowly pinned; ``path`` keeps a UNIQUE constraint and every column
-#: keeps its NOT NULL/CHECK, so the store's own access by ``path`` still
-#: resolves on an index.
+#: primary key makes SQLite pick a rowid alias (the ``UNIQUE`` on ``path``
+#: still gets ``sqlite_autoindex_metadata_documents_1``), so the
+#: no-extra-indexes clause of ``_check_schema`` can stay narrowly pinned to
+#: that autoindex plus the path-tail indexes below; ``path`` keeps a UNIQUE
+#: constraint and every column keeps its NOT NULL/CHECK, so the store's own
+#: access by ``path`` still resolves on an index.
 _EXPECTED_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     "path TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL CHECK (revision > 0), "
     "content TEXT NOT NULL)"
 )
+#: Expression indexes on the last ``len(name) + 1`` characters of ``path``
+#: for each managed document name (``_TAIL_LENGTHS``).  An equality on that
+#: tail (plus ``path = name`` for the root case) replaces the unindexable
+#: ``path LIKE '%/' || name`` scan in ``_read_named_digests`` and, unlike
+#: ``LIKE``, is case-sensitive, so a decoy ``Rebrew-Libraries.toml`` document
+#: no longer leaks into the digest token.  SQLite matches an expression index
+#: only for the identical expression, so each distinct tail length needs its
+#: own index; the lengths are ``len(name) + 1`` for the four names in
+#: ``rebrew.metadata.files.METADATA_FILENAMES`` (pinned by test, since this
+#: module cannot import that module without a cycle).  Schema v3 adds only
+#: these indexes over v2, so the upgrade is ``CREATE INDEX`` inside the
+#: writer transaction (see ``_upgrade_v2_schema``); a database without them
+#: is rejected by ``_check_schema`` like any other drift.
+_TAIL_LENGTHS = (17, 18, 22)
+_INDEX_DDLS = tuple(
+    f"CREATE INDEX metadata_documents_path_tail{length} "
+    f"ON metadata_documents(substr(path, -{length}))"
+    for length in _TAIL_LENGTHS
+)
+_INDEX_NAMES = tuple(f"metadata_documents_path_tail{length}" for length in _TAIL_LENGTHS)
+_NAMED_DIGESTS_SQL = {
+    17: (
+        "SELECT path, content FROM metadata_documents "
+        "WHERE path = ? OR substr(path, -17) = ? ORDER BY path"
+    ),
+    18: (
+        "SELECT path, content FROM metadata_documents "
+        "WHERE path = ? OR substr(path, -18) = ? ORDER BY path"
+    ),
+    22: (
+        "SELECT path, content FROM metadata_documents "
+        "WHERE path = ? OR substr(path, -22) = ? ORDER BY path"
+    ),
+}
 #: DDL of the 6.24.0 store (``path`` was the primary key, no surrogate ``id``).
 #: Databases with this exact DDL are upgraded in place on first open: the
 #: table is rebuilt under the new DDL, preserving every (path, revision,
@@ -91,12 +126,25 @@ def _check_database_schema(
     ).fetchone()
     if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
-    extra = connection.execute(
-        "SELECT type, name FROM sqlite_master "
-        "WHERE name NOT LIKE 'sqlite_%' AND NOT (type='table' AND name='metadata_documents') "
-        "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
     ).fetchall()
+    allowed = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    extra = [obj for obj in objects if obj not in allowed]
     if extra:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    indexes = {
+        str(name): " ".join(str(sql).split())
+        for name, sql in connection.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    expected = dict(zip(_INDEX_NAMES, _INDEX_DDLS, strict=True))
+    if any(indexes.get(name) != ddl for name, ddl in expected.items()):
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
     return True
 
@@ -133,17 +181,49 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     if drifted is not None:
         raise MetadataStorageError(f"{location}: legacy metadata migration dropped {drifted[0]!r}")
     connection.execute("DROP TABLE metadata_documents_legacy")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
     connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     # A legacy database may carry stray indexes from the old UNIQUE/PK; the
     # rebuild above drops them with the old table, so only the new
-    # autoindex remains.  Verify no extra survives.
+    # autoindex and the path-tail index remain.  Verify no extra survives.
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    ).fetchall()
+    allowed = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    extra = [obj for obj in objects if obj not in allowed]
+    if extra:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 1")
+
+
+def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Add the path-tail index to a schema-v2 database, preserving every row.
+
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
+    rolls back and leaves the v2 database untouched.  Only a database with
+    the exact v2 table DDL and no other objects is eligible; anything else
+    (including a v2 database already carrying the index under a wrong
+    definition) is rejected rather than trusted.
+    """
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
     extra = connection.execute(
         "SELECT type, name FROM sqlite_master "
         "WHERE name NOT LIKE 'sqlite_%' AND NOT (type='table' AND name='metadata_documents') "
         "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
     ).fetchall()
     if extra:
-        raise MetadataStorageError(f"{location}: unsupported metadata schema 1")
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
 
 
 def _is_migratable_legacy(location: Path) -> bool:
@@ -159,6 +239,30 @@ def _is_migratable_legacy(location: Path) -> bool:
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
             ).fetchone()
             return row is not None and " ".join(str(row[0]).split()) == _LEGACY_DDL
+    except sqlite3.Error:
+        return False
+
+
+def _is_upgradable_v2(location: Path) -> bool:
+    """Whether *location* is a schema-v2 database eligible for the index upgrade."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        ) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version != 2:
+                return False
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()
+            if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
+                return False
+            extra = connection.execute(
+                "SELECT type, name FROM sqlite_master "
+                "WHERE name NOT LIKE 'sqlite_%' AND NOT (type='table' AND name='metadata_documents') "
+                "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
+            ).fetchall()
+            return not extra
     except sqlite3.Error:
         return False
 
@@ -302,11 +406,12 @@ class SqliteStore:
                     pass
                 self._check_schema(connection)
             except MetadataStorageError:
-                # A 6.24.0 database (user_version 1, legacy DDL) is upgraded
-                # in place on first access, even for a read: the read-only
-                # check above rejects it, so upgrade through the write path
-                # and retry the read on the migrated database.
-                if not _is_migratable_legacy(self.location):
+                # A 6.24.0 database (user_version 1, legacy DDL) or a v2
+                # database (no path-tail index) is upgraded in place on
+                # first access, even for a read: the read-only check above
+                # rejects it, so upgrade through the write path and retry
+                # the read on the migrated database.
+                if not (_is_migratable_legacy(self.location) or _is_upgradable_v2(self.location)):
                     raise
                 with self.transaction():
                     pass
@@ -400,11 +505,25 @@ class SqliteStore:
 
     @staticmethod
     def _read_named_digests(connection: sqlite3.Connection, name: str) -> _NamedDocuments:
-        rows = connection.execute(
-            "SELECT path, content FROM metadata_documents WHERE path = ? OR path LIKE ? "
-            "ORDER BY path",
-            (name, "%/" + name),
-        ).fetchall()
+        # ``substr(path, -(len(name)+1)) = '/' || name`` is the indexable form
+        # of ``path LIKE '%/' || name``: it matches exactly the documents whose
+        # path ends in ``/name`` (plus the root-level ``path = name``), is
+        # case-sensitive, and searches the path-tail index instead of scanning
+        # the whole table.  A name containing ``%``/``_`` or differing only in
+        # case no longer over-matches.  Only the four managed names (see
+        # ``_TAIL_LENGTHS``) have an index; any other name keeps the old scan
+        # form with bound parameters and no formatted SQL.
+        if len(name) + 1 in _TAIL_LENGTHS:
+            rows = connection.execute(
+                _NAMED_DIGESTS_SQL[len(name) + 1],
+                (name, "/" + name),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT path, content FROM metadata_documents "
+                "WHERE path = ? OR path LIKE ? ORDER BY path",
+                (name, "%/" + name),
+            ).fetchall()
         return tuple(
             (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
             for path, content in rows
@@ -542,6 +661,8 @@ class SqliteStore:
                                 f"{self.location}: not a Rebrew metadata database"
                             )
                         connection.execute(_EXPECTED_DDL)
+                        for ddl in _INDEX_DDLS:
+                            connection.execute(ddl)
                         connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
                     elif version == 1:
                         row = connection.execute(
@@ -553,6 +674,8 @@ class SqliteStore:
                                 f"{self.location}: unsupported metadata schema {version}"
                             )
                         _migrate_legacy_schema(connection, self.location)
+                    elif version == 2:
+                        _upgrade_v2_schema(connection, self.location)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:

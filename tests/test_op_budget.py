@@ -54,7 +54,7 @@ FLOOR = {
 OVER_FLOOR: dict[tuple[str, str], int] = {
     # The retained snapshot's SQLite store: its validation (schema, integrity
     # check, every document), one reader's schema check, and the document reads.
-    ("coverage_report retained", "sql"): 81,
+    ("coverage_report retained", "sql"): 82,
 }
 
 #: SQLite connections per call: the retained snapshot's validation and one reader.

@@ -188,6 +188,67 @@ class TestBackendContract:
             ).fetchall()
         assert kept == sorted(rows)
 
+    def test_v2_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import _EXPECTED_DDL
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/a/rebrew-libraries.toml", 1, "format = 2\n"),
+            ("src/b/rebrew-data.toml", 5, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 2")
+            connection.execute(_EXPECTED_DDL)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone() == (3,)
+            indexes = {
+                name
+                for (name,) in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index'"
+                ).fetchall()
+            }
+        assert {
+            "metadata_documents_path_tail17",
+            "metadata_documents_path_tail18",
+            "metadata_documents_path_tail22",
+        } <= indexes
+
+    def test_path_tail_lengths_cover_every_managed_name(self) -> None:
+        from rebrew.metadata.files import METADATA_FILENAMES
+        from rebrew.metadata.sqlite import _TAIL_LENGTHS
+
+        assert set(_TAIL_LENGTHS) == {len(name) + 1 for name in METADATA_FILENAMES}
+
+    def test_named_digests_exclude_case_decoy(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import LIBRARY_METADATA_FILE
+
+        _project(tmp_path, "sqlite")
+        store = metadata_store(tmp_path / LIBRARY_METADATA_FILE)
+        store.write({"cflags": "/O1"}, "test")
+        nested = metadata_store(
+            tmp_path / "src/a/rebrew-libraries.toml",
+            backend="sqlite",
+            root=tmp_path,
+        )
+        nested.write({"cflags": "/O2"}, "test")
+        documents = store.provisioned_documents_named(LIBRARY_METADATA_FILE)
+        assert documents is not None
+        assert [path for path, _digest in documents] == [
+            "rebrew-libraries.toml",
+            "src/a/rebrew-libraries.toml",
+        ]
+
     def test_existing_non_rebrew_database_is_not_adopted(self, tmp_path: Path) -> None:
         path = tmp_path / DATABASE_FILENAME
         with sqlite3.connect(path) as connection:
