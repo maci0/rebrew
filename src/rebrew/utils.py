@@ -150,6 +150,12 @@ def portable_path_parts(path: str) -> tuple[str, ...]:
     not end in a space or dot (Win32 strips both, so ``"foo "`` and ``"foo."``
     address ``"foo"``), carries no ``< > : " | ? *`` character, and its stem
     before the first dot is not a DOS device name (:data:`RESERVED_WINDOWS_STEMS`).
+    Invisible format characters (:data:`_BIDI_FORMAT_CHARS`: zero-width
+    space/joiners, bidi overrides and isolates, word joiner, BOM, soft
+    hyphen, tag characters) and lone surrogates are not portable either: a
+    retained path is an identity written to disk and compared bytewise, so
+    ``a\\u200bb.c`` and ``ab.c`` would be two names that render as one, and a
+    surrogateescape byte name cannot encode as UTF-8 at the next boundary.
     Callers that also bound depth/length/NFC check those separately.
     """
     if not path or "\\" in path:
@@ -159,7 +165,8 @@ def portable_path_parts(path: str) -> tuple[str, ...]:
         if (
             part in ("", ".", "..")
             or part.endswith((" ", "."))
-            or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in part)
+            or any(ord(c) < 32 or 127 <= ord(c) <= 159 or 0xD800 <= ord(c) <= 0xDFFF for c in part)
+            or not _BIDI_FORMAT_CHARS.isdisjoint(part)
             or not _WINDOWS_FORBIDDEN_NAME_CHARS.isdisjoint(part)
             or part.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS
         ):

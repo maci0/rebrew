@@ -25,6 +25,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     read_toml_text,
+    strip_bidi_format,
     try_parse_int,
 )
 lazy from rebrew.workspace.config import config_path
@@ -560,8 +561,14 @@ def validate_target_name(name: str, label: str = "target name") -> str:
     """Validate a target name as one path component and normalize it to NFC.
 
     Reject empty names, leading or trailing whitespace, "." and "..", path
-    separators and control characters.  Also reject Win32-invalid names the
-    host cannot judge: a target becomes ``src/<target>/``, ``bin/<target>/``
+    separators, control characters, and invisible format characters
+    (zero-width space/joiners, bidi overrides and marks, word joiner, BOM,
+    soft hyphen, tag characters): a target is an identity that becomes a
+    directory and a ``coverage-<target>.toml`` file, so ``a\\u200bb`` beside
+    ``ab`` would be two targets that render as one, and a leading BOM names a
+    directory no lookup spells the same way.  A lone surrogate is rejected
+    too: it cannot encode as UTF-8 for the derived file name.  Also reject
+    Win32-invalid names the host cannot judge: a target becomes ``src/<target>/``, ``bin/<target>/``
     and ``coverage-<target>.toml``, so ``< > " | ? * :``, a trailing dot
     (stripped by Win32), a DOS device stem (``CON``, ``nul.best.c``) or a name
     whose longest derived file name exceeds ``NAME_MAX`` would load on Linux
@@ -578,6 +585,10 @@ def validate_target_name(name: str, label: str = "target name") -> str:
         raise ConfigError(f"{label} {name!r} must not contain a path separator")
     if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in name):
         raise ConfigError(f"{label} {name!r} must not contain control characters")
+    if strip_bidi_format(name) != name:
+        raise ConfigError(f"{label} {name!r} must not contain invisible format characters")
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in name):
+        raise ConfigError(f"{label} {name!r} must not contain lone surrogates")
     if name.endswith("."):
         raise ConfigError(f"{label} {name!r} must not end with a dot")
     if any(ch in name for ch in '<>"|?*:'):

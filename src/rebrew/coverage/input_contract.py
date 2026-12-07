@@ -114,7 +114,17 @@ def canonical_coverage_input(value: Any) -> bytes:
             raise CoverageInputError(f"invalid {key}")
     if type(value["generation"]) is not str or not _GENERATION.fullmatch(value["generation"]):
         raise CoverageInputError("invalid generation")
-    if type(value["target"]) is not str or not value["target"]:
+    # NFC like ``_path`` and the verification ids: the digest is computed over
+    # the identity bytes, so an NFD ``target`` (a macOS volume spelling) would
+    # encode a second digest for one target and never match the NFC digest the
+    # reader computes.  A lone surrogate is rejected here too, not left to the
+    # strict UTF-8 encode below to reject as generic invalid text.
+    if (
+        type(value["target"]) is not str
+        or not value["target"]
+        or unicodedata.normalize("NFC", value["target"]) != value["target"]
+        or any(0xD800 <= ord(ch) <= 0xDFFF for ch in value["target"])
+    ):
         raise CoverageInputError("invalid target")
     entries = value["readset"]
     if type(entries) is not list or not entries or len(entries) > 4096:

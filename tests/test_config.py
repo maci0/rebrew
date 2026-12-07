@@ -2716,6 +2716,16 @@ class TestTargetNameValidation:
             validate_target_name(bad)
 
     @pytest.mark.parametrize(
+        "bad", ["a\u200bb", "\ufeffcafe", "a\u202eofdm", "a\u2060b", "a\ud800b"]
+    )
+    def test_invisible_or_surrogate_names_rejected(self, bad: str) -> None:
+        """A target is an identity (``src/<target>/``, ``coverage-<target>.toml``):
+        an invisible format char makes two targets that render as one, and a
+        lone surrogate cannot encode as UTF-8 for the derived file name."""
+        with pytest.raises(ConfigError):
+            validate_target_name(bad)
+
+    @pytest.mark.parametrize(
         "bad", ["a:b", "a<b", "a>b", 'a"b', "a|b", "a?b", "a*b", "name.", "CON", "nul.txt", "COM1"]
     )
     def test_windows_invalid_names_rejected(self, bad: str) -> None:

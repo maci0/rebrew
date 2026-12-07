@@ -2911,6 +2911,15 @@ class TestPortablePathParts:
             assert portable_path_parts(f"src/b{chr(code)}c") == ()
         assert portable_path_parts("src/b\xa0c") == ("src", "b\xa0c")
 
+    def test_invisible_and_surrogate_chars_are_not_portable(self) -> None:
+        # A retained path is an identity: ``a<ZWSP>b.c`` beside ``ab.c`` are
+        # two byte-distinct names that render as one, a BOM/BIDI char reorders
+        # the rest, and a lone surrogate (surrogateescape byte name) cannot
+        # encode as UTF-8 at the next boundary.
+        for bad in ("a\u200bb.c", "a\u202e.c", "\ufeffb.c", "a\u2060b.c", "a\ud800b.c"):
+            assert portable_path_parts(f"src/{bad}") == ()
+        assert portable_path_parts("src/café.c") == ("src", "café.c")
+
 
 class TestSourceMemoPreservedMtime:
     def test_text_and_hash_notice_in_place_edit_with_restored_mtime(self, tmp_path: Path) -> None:

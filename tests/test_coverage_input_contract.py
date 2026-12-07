@@ -41,6 +41,21 @@ def contract():
     }
 
 
+def test_target_must_be_nfc():
+    # Like _path and the verification ids: the digest covers the identity
+    # bytes, so an NFD target (macOS volume spelling) would hash differently
+    # from the NFC target the reader computes.
+    value = contract()
+    value["target"] = "cafe\u0301"
+    with pytest.raises(CoverageInputError):
+        canonical_coverage_input(value)
+    value["target"] = "caf\u00e9"
+    assert canonical_coverage_input(value)
+    value["target"] = "bad\ud800target"
+    with pytest.raises(CoverageInputError):
+        canonical_coverage_input(value)
+
+
 def test_cross_engine_canonical_vector():
     value = contract()
     assert (
