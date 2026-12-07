@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
-import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -21,7 +21,13 @@ from rebrew.compiler.toolchain import (
     image_msvc_env,
     kill_container,
 )
-from rebrew.utils import container_backend, container_runtime, run_process_group
+from rebrew.utils import container_backend, container_runtime, remove_tree, run_process_group
+
+
+def _remove_tree_quietly(path: Path) -> None:
+    """Best-effort wipe of a rejected header tree (cleanup must not mask the refusal)."""
+    with contextlib.suppress(OSError):
+        remove_tree(path)
 
 
 class ImageHeaders:
@@ -105,7 +111,9 @@ class ImageHeaders:
             / hashlib.sha256(include.encode("utf-8", errors="surrogateescape")).hexdigest()
         )
         if root.exists():
-            shutil.rmtree(root)
+            # remove_tree: a stale tree may hold read-only entries Windows
+            # refuses to unlink under a bare rmtree.
+            remove_tree(root)
         root.mkdir(parents=True, exist_ok=True)
         manifest: dict[str, str] = {}
         directories: set[str] = set()
@@ -136,17 +144,17 @@ class ImageHeaders:
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     destination.write_bytes(data)
         except (OSError, tarfile.TarError) as exc:
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_tree_quietly(root)
             raise ValueError("invalid compiler image header archive") from exc
         except BaseException:
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_tree_quietly(root)
             raise
         if not manifest:
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_tree_quietly(root)
             raise ValueError("compiler image header archive is empty")
         names = [*manifest, *directories]
         if len({name.casefold() for name in names}) != len(names):
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_tree_quietly(root)
             raise ValueError("ambiguous case-insensitive image header path")
         self.trees[tree_key] = {
             "image": spec.image,

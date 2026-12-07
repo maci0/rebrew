@@ -201,6 +201,54 @@ def test_remove_temp_dir_clears_readonly_entries(
     assert not tree.exists()
 
 
+def test_call_processes_without_proc_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS/Windows have no ``/proc``: the sweep must read as nothing to stop.
+
+    Non-command supervised ops reach ``_stop_call_processes`` after a
+    child that held no command; an unguarded ``os.scandir("/proc")``
+    crashed the worker (500) instead of answering.
+    """
+    from rebrew.ops.supervise import _call_processes, _stop_call_processes
+
+    def _no_proc(path: object) -> None:
+        raise FileNotFoundError(2, "No such file or directory", str(path))
+
+    monkeypatch.setattr(os, "scandir", _no_proc)
+    assert _call_processes(b"TMPDIR=/call") == []
+    _stop_call_processes(Path("."))
+
+
+def test_remove_call_dir_clears_readonly_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A call dir holding a staged 0444 document must still be removable.
+
+    Windows refuses to unlink a read-only file, so the call-dir removal
+    needs the same read-only retry handler ``remove_temp_dir`` uses.
+    """
+    import shutil
+
+    from rebrew.ops.supervise import _remove_call_dir
+
+    real_rmtree = shutil.rmtree
+    call_dir = tmp_path / "call"
+    call_dir.mkdir()
+    blob = call_dir / "rebrew-functions.toml"
+    blob.write_bytes(b"x")
+    blob.chmod(0o444)
+
+    def _windows_rmtree(path: Path, *args: object, onexc: object = None, **kwargs: object) -> None:
+        for entry in sorted(path.rglob("*"), reverse=True):
+            if entry.is_file() and not entry.stat().st_mode & 0o200:
+                assert callable(onexc), "rmtree called without a read-only retry handler"
+                onexc(os.unlink, entry, PermissionError(13, "read-only"))
+        real_rmtree(path)
+
+    monkeypatch.setattr(shutil, "rmtree", _windows_rmtree)
+    _remove_call_dir(call_dir)
+    assert not call_dir.exists()
+
+
 def test_sqlite_restore_survives_unopenable_parent_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

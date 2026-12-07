@@ -116,6 +116,7 @@ lazy from rebrew.toolchain_cli.vendor import (
 lazy from rebrew.utils import (
     TerminalTable,
     container_runtime,
+    remove_tree,
     run_process_group,
     sha256_file,
     untrusted_ident,
@@ -569,8 +570,9 @@ def vendor_cmd(
         return
     # Crash / timeout mid-extract leaves source/ (often empty or partial).
     # Wipe incomplete trees so a re-run succeeds instead of "already has files".
+    # remove_tree clears read-only tar members Windows refuses to unlink.
     if host.exists() and extract_dir.exists() and not _vendor_tree_complete(host, name):
-        shutil.rmtree(extract_dir)
+        remove_tree(extract_dir)
     content = (
         [p for p in host.iterdir() if not any(p.match(m) for m in _TRACKED_META_PATTERNS)]
         if host.exists()

@@ -41,7 +41,6 @@ import mmap
 import multiprocessing
 import os
 import select
-import shutil
 import signal
 import sys
 import tempfile
@@ -75,6 +74,7 @@ lazy from rebrew.compiler.compile import (
     current_remote_compiles,
 )
 lazy from rebrew.config.constants import OTLP_ENDPOINT_ENV
+lazy from rebrew.utils import remove_tree
 
 if TYPE_CHECKING:
     from multiprocessing.connection import Connection
@@ -786,8 +786,18 @@ def _stop_call_processes(call_dir: Path) -> None:
 
 
 def _call_processes(marker: bytes) -> list[int]:
-    """The pids whose environment holds *marker*."""
-    with os.scandir("/proc") as entries:
+    """The pids whose environment holds *marker* (empty where ``/proc`` is absent).
+
+    macOS/Windows have no ``/proc``: ``_sweep_missing`` already refuses
+    command ops there, and non-command ops reach the sweep only as
+    belt-and-braces after a child that ran no command, so an absent
+    ``/proc`` must read as "nothing to stop", not crash the worker.
+    """
+    try:
+        entries = os.scandir("/proc")
+    except OSError:
+        return []
+    with entries:
         return [
             int(entry.name)
             for entry in entries
@@ -829,9 +839,15 @@ def _kill_call_process(pid: int, marker: bytes) -> None:
 
 
 def _remove_call_dir(call_dir: Path) -> None:
-    """Remove a supervised call's directory; a failure is logged and the call's answer stands."""
+    """Remove a supervised call's directory; a failure is logged and the call's answer stands.
+
+    ``remove_tree`` clears read-only entries first: managed metadata the
+    child staged is mode 0444, and Windows refuses to unlink those
+    (``shutil.rmtree`` alone would strand the call dir and log an
+    exception where POSIX deletes happily).
+    """
     try:
-        shutil.rmtree(call_dir)
+        remove_tree(call_dir)
     except OSError:
         logger.exception(
             "%s could not remove supervised call directory %s trace_id=%s",
