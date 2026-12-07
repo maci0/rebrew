@@ -122,7 +122,11 @@ testpaths = ["tests"]
 pythonpath = ["src", ".", "tests"]
 # Force the same ANSI-off env as ``make test`` / CI so bare ``uv run pytest``
 # stays green when FORCE_COLOR or GITHUB_ACTIONS is set in the developer shell.
+# ``-rs`` names every skip reason (a bare count reads as a full run), as every
+# named gate (make test, coverage shards, cli-contract, platforms) already
+# passes; bare runs share this config, so the reasons live here once.
 addopts = [
+    "-rs",
     "-p",
     "pytest_ansi_env",
     "-p",

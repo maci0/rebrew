@@ -2113,6 +2113,9 @@ class TestCiPins:
 
         ``FORCE_COLOR`` / ``GITHUB_ACTIONS`` otherwise split version digits and
         option names across escape sequences and fail CliRunner assertions.
+        ``-rs`` in ``addopts`` names every skip reason on bare runs too: a bare
+        count reads as a full run, the failure mode every named gate already
+        spells out explicitly.
         """
         import tomllib
 
@@ -2126,6 +2129,7 @@ class TestCiPins:
         pytest_ini = ini["tool"]["pytest"]["ini_options"]
         assert "tests" in pytest_ini["pythonpath"]
         assert pytest_ini["addopts"] == [
+            "-rs",
             "-p",
             "pytest_ansi_env",
             "-p",
