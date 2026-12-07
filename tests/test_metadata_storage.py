@@ -249,6 +249,44 @@ class TestBackendContract:
             "src/a/rebrew-libraries.toml",
         ]
 
+    def test_sqlite_prefixed_decoy_object_fails_schema_check(self, tmp_path: Path) -> None:
+        # ``NOT LIKE 'sqlite_%'`` treats ``_`` as a wildcard, so a decoy
+        # named ``sqliteXevil`` slipped past the exact-schema check.
+        from rebrew.metadata.sqlite import _check_database_schema
+
+        _project(tmp_path, "sqlite")
+        store = metadata_store(
+            tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path
+        )
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute("CREATE TABLE sqliteXevil(value TEXT)")
+        with (
+            closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection,
+            pytest.raises(MetadataStorageError, match="unsupported metadata schema"),
+        ):
+            _check_database_schema(connection, path)
+
+    def test_provisioned_ignores_only_literal_rebrew_prefix(self, tmp_path: Path) -> None:
+        # ``LIKE`` is ASCII case-insensitive: ``.REBREW/`` is not internal
+        # state and must count as a provisioned document.
+        _project(tmp_path, "sqlite")
+        store = metadata_store(
+            tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path
+        )
+        store.write({"format": 3}, "test")
+        path = tmp_path / DATABASE_FILENAME
+        path.chmod(0o644)
+        with sqlite3.connect(path) as connection:
+            connection.execute("DELETE FROM metadata_documents")
+            connection.execute(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, 1, 'x')",
+                (".REBREW/evil.toml",),
+            )
+        assert store.provisioned()
+
     def test_existing_non_rebrew_database_is_not_adopted(self, tmp_path: Path) -> None:
         path = tmp_path / DATABASE_FILENAME
         with sqlite3.connect(path) as connection:

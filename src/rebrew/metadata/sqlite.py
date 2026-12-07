@@ -126,8 +126,11 @@ def _check_database_schema(
     ).fetchone()
     if row is None or " ".join(str(row[0]).split()) != _EXPECTED_DDL:
         raise MetadataStorageError(f"{location}: unsupported metadata schema {version}")
+    # ``NOT LIKE 'sqlite_%'`` would filter out decoys such as
+    # ``sqliteXevil`` (``_`` is a wildcard), letting a hand-added object
+    # pass the exact-schema check; compare the prefix literally instead.
     objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
     ).fetchall()
     allowed = {
         ("table", "metadata_documents"),
@@ -188,7 +191,7 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
     # rebuild above drops them with the old table, so only the new
     # autoindex and the path-tail index remain.  Verify no extra survives.
     objects = connection.execute(
-        "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
     ).fetchall()
     allowed = {
         ("table", "metadata_documents"),
@@ -216,7 +219,7 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 2")
     extra = connection.execute(
         "SELECT type, name FROM sqlite_master "
-        "WHERE name NOT LIKE 'sqlite_%' AND NOT (type='table' AND name='metadata_documents') "
+        "WHERE substr(name, 1, 7) != 'sqlite_' AND NOT (type='table' AND name='metadata_documents') "
         "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
     ).fetchall()
     if extra:
@@ -259,7 +262,7 @@ def _is_upgradable_v2(location: Path) -> bool:
                 return False
             extra = connection.execute(
                 "SELECT type, name FROM sqlite_master "
-                "WHERE name NOT LIKE 'sqlite_%' AND NOT (type='table' AND name='metadata_documents') "
+                "WHERE substr(name, 1, 7) != 'sqlite_' AND NOT (type='table' AND name='metadata_documents') "
                 "AND NOT (type='index' AND name='sqlite_autoindex_metadata_documents_1')"
             ).fetchall()
             return not extra
@@ -469,8 +472,10 @@ class SqliteStore:
 
     @staticmethod
     def _provisioned(connection: sqlite3.Connection) -> bool:
+        # ``LIKE`` is case-insensitive for ASCII, so ``.REBREW/…`` would be
+        # mistaken for internal state; compare the prefix literally.
         row = connection.execute(
-            "SELECT 1 FROM metadata_documents WHERE path NOT LIKE '.rebrew/%' LIMIT 1"
+            "SELECT 1 FROM metadata_documents WHERE substr(path, 1, 8) != '.rebrew/' LIMIT 1"
         ).fetchone()
         return row is not None
 
