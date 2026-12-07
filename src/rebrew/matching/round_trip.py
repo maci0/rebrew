@@ -407,36 +407,12 @@ def _extract_string_symbols(obj_path: str | Path, symbol_names: set[str]) -> dic
         return {}
     if magic == b"\x7fELF":
         return _extract_elf_string_symbols(obj_path, symbol_names)
-
-    sg_by_key: dict[str, str] = {}
-    for s in symbol_names:
-        if "$SG" in s:
-            sg_by_key[_sg_key(s)] = s
-        elif s.startswith("??_C@"):
-            sg_by_key[s] = s
-    if not sg_by_key:
-        return {}
     import lief
 
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:
         return {}
-    out: dict[str, bytes] = {}
-    for sym in coff.symbols:
-        name = str(sym.name or "")
-        reloc_name = sg_by_key.get(_sg_key(name))
-        if reloc_name is None or sym.section is None:
-            continue
-        sec_data = bytes(sym.section.content)
-        start = sym.value
-        if start < 0 or start >= len(sec_data):
-            continue
-        # Include the NUL terminator so target search cannot match a prefix.
-        end = sec_data.find(b"\x00", start)
-        content = sec_data[start:] if end < 0 else sec_data[start : end + 1]
-        if content:
-            out[reloc_name] = content
-    return out
+    return _coff_string_symbols(coff, symbol_names)
 
 
 def _resolve_string_symbols_in_target(
@@ -534,22 +510,7 @@ def _extract_local_labels(
     coff = lief.COFF.parse(str(obj_path))
     if coff is None:
         return {}
-    fn_sym = next((s for s in coff.symbols if str(s.name or "") == fn_symbol), None)
-    if fn_sym is None or fn_sym.section is None:
-        return {}
-    fn_sec = fn_sym.section.name
-    fn_off = fn_sym.value
-    out: dict[str, int] = {}
-    for sym in coff.symbols:
-        name = str(sym.name or "")
-        if not name.startswith("$") or sym.section is None:
-            continue
-        if sym.section.name != fn_sec:
-            continue
-        if referenced is not None and name not in referenced:
-            continue
-        out[name] = fn_va + (sym.value - fn_off)
-    return out
+    return _coff_local_labels(coff, fn_symbol, fn_va, referenced)
 
 
 def _name_encoded_va(symbol: str) -> int | None:

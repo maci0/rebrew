@@ -564,6 +564,40 @@ def apply_known_names(
     return NamingResult(code=code, applied=applied)
 
 
+def _subscript_field(
+    sub: Any,
+    data: bytes,
+    var_structs: dict[str, str],
+    layouts: dict[str, FieldLayout],
+    elem_widths: dict[str, int],
+) -> tuple[str, str, int, int] | None:
+    from rebrew.c_syntax.parser import node_text
+
+    sub_arg = _unwrap_parens(sub.child_by_field_name("argument"))
+    sub_idx = _unwrap_parens(sub.child_by_field_name("index"))
+    if (
+        sub_arg is None
+        or sub_arg.type != "identifier"
+        or sub_idx is None
+        or sub_idx.type != "number_literal"
+    ):
+        return None
+    var = node_text(sub_arg, data)
+    struct = var_structs.get(var)
+    elem = elem_widths.get(var)
+    if struct is None or elem is None:
+        return None
+    try:
+        index = parse_int_literal(node_text(sub_idx, data))
+    except ValueError:
+        return None
+    fld = layouts[struct].fields.get(index * elem)
+    if fld is None:
+        return None
+    name, width = fld
+    return var, name, elem, width
+
+
 def _rewrite_expr_node(
     node: Any,
     data: bytes,
@@ -591,28 +625,12 @@ def _rewrite_expr_node(
                     fld = layouts[struct].fields.get(index * width)
                     if fld is not None:
                         return f"({cast_type} *)&{var}->{fld[0]}"
-            sub_arg = _unwrap_parens(inner.child_by_field_name("argument"))
-            sub_idx = _unwrap_parens(inner.child_by_field_name("index"))
-            if (
-                sub_arg is not None
-                and sub_arg.type == "identifier"
-                and sub_idx is not None
-                and sub_idx.type == "number_literal"
-            ):
-                var = node_text(sub_arg, data)
-                struct = var_structs.get(var)
-                elem = elem_widths.get(var)
-                if struct is not None and elem is not None:
-                    try:
-                        index = parse_int_literal(node_text(sub_idx, data))
-                    except ValueError:
-                        return None
-                    fld = layouts[struct].fields.get(index * elem)
-                    if fld is not None:
-                        name, width = fld
-                        if elem == width:
-                            return f"&{var}->{name}"
-                        return f"({_elem_type(elem)} *)&{var}->{name}"
+            sf = _subscript_field(inner, data, var_structs, layouts, elem_widths)
+            if sf is not None:
+                var, name, elem, width = sf
+                if elem == width:
+                    return f"&{var}->{name}"
+                return f"({_elem_type(elem)} *)&{var}->{name}"
         return None
 
     # 2. ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
@@ -661,27 +679,9 @@ def _rewrite_expr_node(
         if sub.type == "pointer_expression" and _node_op(sub, data) == "&":
             sub = _unwrap_parens(sub.child_by_field_name("argument"))
         if sub is not None and sub.type == "subscript_expression":
-            sub_arg = _unwrap_parens(sub.child_by_field_name("argument"))
-            sub_idx = _unwrap_parens(sub.child_by_field_name("index"))
-            if (
-                sub_arg is not None
-                and sub_arg.type == "identifier"
-                and sub_idx is not None
-                and sub_idx.type == "number_literal"
-            ):
-                var = node_text(sub_arg, data)
-                struct = var_structs.get(var)
-                elem = elem_widths.get(var)
-                if struct is None or elem is None:
-                    return None
-                try:
-                    index = parse_int_literal(node_text(sub_idx, data))
-                except ValueError:
-                    return None
-                fld = layouts[struct].fields.get(index * elem)
-                if fld is None:
-                    return None
-                name, width = fld
+            sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
+            if sf is not None:
+                var, name, _elem, width = sf
                 return f"{var}->{name}" if cast_w == width else f"*({cast_type} *)&{var}->{name}"
         return None
 
@@ -697,27 +697,9 @@ def _rewrite_expr_node(
                 if fld is not None:
                     return f"*(({cast_type} *)&{var}->{fld[0]})"
             return None
-        sub_arg = _unwrap_parens(node.child_by_field_name("argument"))
-        sub_idx = _unwrap_parens(node.child_by_field_name("index"))
-        if (
-            sub_arg is not None
-            and sub_arg.type == "identifier"
-            and sub_idx is not None
-            and sub_idx.type == "number_literal"
-        ):
-            var = node_text(sub_arg, data)
-            struct = var_structs.get(var)
-            elem = elem_widths.get(var)
-            if struct is None or elem is None:
-                return None
-            try:
-                index = parse_int_literal(node_text(sub_idx, data))
-            except ValueError:
-                return None
-            fld = layouts[struct].fields.get(index * elem)
-            if fld is None:
-                return None
-            name, width = fld
+        sf = _subscript_field(node, data, var_structs, layouts, elem_widths)
+        if sf is not None:
+            var, name, elem, width = sf
             if elem == width:
                 return f"{var}->{name}"
             return f"*({_elem_type(elem)} *)&{var}->{name}"
