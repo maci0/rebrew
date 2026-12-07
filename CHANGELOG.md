@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** `matching.qual_sweep.QUALIFIERS` now holds compiled
+  `re.Pattern` objects instead of pattern strings. Callers that read the
+  pattern text must use `pat.pattern`; callers that pass it to `re.sub` must
+  call `pat.sub` instead.
+
 ### Fixed
 
 - Format `src/rebrew/compiler/compile.py` so `make format-check` (and
