@@ -82,20 +82,26 @@ _TAIL_INDEX_DDLS = tuple(
 )
 # Literal SQL per tail length (no interpolation into the query text):
 # each form is the exact expression the matching tail index carries, so
-# the planner can use it.  Mirrors ``sqlite.py`` ``_NAMED_DIGESTS_SQL``.
+# the planner can use it.  Mirrors ``sqlite.py`` ``_NAMED_DIGESTS_SQL``
+# apart from the digest: the server hashes ``content`` (as ``_revision``
+# already does), so a remote lookup transfers only ``(path, digest)``
+# rows, never every matching document body to re-hash locally.
 _NAMED_DIGESTS_SQL = {
     17: (
-        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND (path = %s OR right(path, 17) = %s) "
         'ORDER BY path COLLATE "C"'
     ),
     18: (
-        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND (path = %s OR right(path, 18) = %s) "
         'ORDER BY path COLLATE "C"'
     ),
     22: (
-        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+        "FROM public.rebrew_metadata_documents "
         "WHERE project = %s AND (path = %s OR right(path, 22) = %s) "
         'ORDER BY path COLLATE "C"'
     ),
@@ -518,16 +524,14 @@ class PgsqlStore:
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT path, content FROM public.rebrew_metadata_documents "
+                    "SELECT path, encode(sha256(convert_to(content, 'UTF8')), 'hex') "
+                    "FROM public.rebrew_metadata_documents "
                     "WHERE project = %s "
                     "AND (path = %s OR right(path, length(%s) + 1) = %s) "
                     'ORDER BY path COLLATE "C"',
                     (self.project, name, name, "/" + name),
                 ).fetchall()
-            return tuple(
-                (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
-                for path, content in rows
-            )
+            return tuple((str(path), str(digest)) for path, digest in rows)
 
     def text(self) -> str | None:
         """The stored document text; None when absent."""

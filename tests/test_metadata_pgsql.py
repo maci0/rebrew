@@ -639,7 +639,9 @@ class TestPgsqlConfig:
         store.project = "proj"
         store.key = "rebrew-functions.toml"
         store.identity = ("x", "proj")
-        rows = [("a/rebrew-libraries.toml", "x=1"), ("rebrew-libraries.toml", "y=2")]
+        bodies = [("a/rebrew-libraries.toml", "x=1"), ("rebrew-libraries.toml", "y=2")]
+        # The server hashes: the fake returns digests, never bodies.
+        rows = [(path, hashlib.sha256(text.encode()).hexdigest()) for path, text in bodies]
         seen: list[tuple[str, Any]] = []
 
         class _Cursor:
@@ -658,13 +660,15 @@ class TestPgsqlConfig:
         store._connection = _fake_connection  # type: ignore[method-assign]
         store._present = lambda _connection: True  # type: ignore[method-assign]
         documents = store.provisioned_documents_named("rebrew-libraries.toml")
-        assert documents == tuple(
-            (path, hashlib.sha256(text.encode()).hexdigest()) for path, text in rows
-        )
+        assert documents == tuple(rows)
         assert "right(path, 22)" in seen[0][0] and "project = %s" in seen[0][0]
+        # Server-side digest only: no document body crosses the wire.
+        assert "sha256(convert_to(content, 'UTF8'))" in seen[0][0]
+        assert "SELECT path, content" not in seen[0][0]
         assert seen[0][1] == ("proj", "rebrew-libraries.toml", "/rebrew-libraries.toml")
         store.provisioned_documents_named("weird_name.toml")
         assert "right(path, length(%s) + 1)" in seen[1][0]
+        assert "sha256(convert_to(content, 'UTF8'))" in seen[1][0]
         assert seen[1][1] == ("proj", "weird_name.toml", "weird_name.toml", "/weird_name.toml")
         store._present = lambda _connection: False  # type: ignore[method-assign]
         assert store.provisioned_documents_named("rebrew-libraries.toml") is None
