@@ -1352,8 +1352,8 @@ INDEX_HTML = """<!doctype html>
 __STATUS_CSS__
   .table-scroll { overflow-x: auto; position: relative; min-height: 6rem; }
   .table-scroll[aria-busy="true"]::after {
-    content: "Loading…"; position: absolute; inset: 0; display: flex; align-items: center;
-    justify-content: center; background: var(--rb-veil);
+    content: "Loading…"; position: fixed; inset: auto 1rem 1rem auto; padding: .5rem 1rem;
+    border-radius: var(--rb-radius); background: var(--rb-veil);
     font-size: var(--rb-size-note); color: var(--rb-surface); font-weight: 600;
   }
   .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -1389,6 +1389,8 @@ __STATUS_CSS__
   @media (max-width: 40rem) {
     body { margin: 1rem; }
     h1 { margin: -1rem -1rem 1rem; padding: .75rem 1rem; }
+    .table-scroll { max-height: 60vh; overflow-y: auto; }
+    h1 { position: sticky; top: 0; z-index: 1; }
     select, input { min-width: 0; width: 100%; }
     .filters > div { flex: 1 1 100%; }
     .card { min-width: 0; flex: 1 1 6rem; padding: .4rem .6rem; }

@@ -2854,7 +2854,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12538), ("gzip", None)],
+        [("zstd", 12563), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -2973,6 +2973,35 @@ class TestEncodingNegotiation:
         assert f"::selection{{background:{TOKENS['accent']};color:{TOKENS['surface']}}}" in (
             _INDEX_HTML
         )
+
+    def test_busy_veil_is_viewport_pinned_not_centred_in_the_table(self) -> None:
+        """A busy table's "Loading…" sits where the reader is, not mid-table.
+
+        The table scroll region grows with its rows (100 first-page rows, then
+        500-row appends), so an absolutely centred veil lands thousands of
+        pixels from the Show-more button, search box, or tab that started the
+        load: the click reads as dead.  A fixed pill at the viewport corner is
+        visible from wherever the load was triggered.
+        """
+        from rebrew.coverage.dashboard import _INDEX_HTML
+
+        veil = _INDEX_HTML.split('.table-scroll[aria-busy="true"]::after{')[1].split("}")[0]
+        assert "position:fixed" in veil
+        assert "inset:auto 1rem 1rem auto" in veil
+        assert "position:absolute" not in veil
+
+    def test_small_viewport_caps_the_table_and_keeps_the_title_band(self) -> None:
+        """Phone width bounds table height and keeps the page title in reach.
+
+        An uncapped 100-row table pushes Show more (and every control above
+        it) a full scroll away, with no cue that more rows follow; the capped
+        region scrolls in place.  The sticky title band keeps orientation
+        while that region scrolls.
+        """
+        from rebrew.coverage.dashboard import _INDEX_HTML
+
+        assert ".table-scroll{max-height:60vh;overflow-y:auto}" in _INDEX_HTML
+        assert "h1{position:sticky;top:0;z-index:1}" in _INDEX_HTML
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
         """A view with no Show more button supplies no tip; the hint must omit it.
