@@ -119,7 +119,13 @@ Sigstore identity, and they run **before** the `actions/upload-artifact`
 step that publishes `rebrew-dist-<sha>` (commit 339b8a010, asserted in
 `tests/test_ci_pins.py` `test_package_job_attests_before_upload`), so a
 failed attestation cannot leave an unsigned artifact behind for a later
-step to fetch; the job runs only when the lint, test,
+step to fetch. Every artifact-path uv call (`Makefile` `build` /
+`sdist-check` / `smoke-wheel`: `uv build`, `uv run --no-project`,
+`uv venv`, `uv python find`) passes `--managed-python --offline` and
+buildinfo records `python-managed=true` (commit ab45c2fbd), so a system
+CPython reporting the same version string with a different zlib cannot
+silently change the attested bytes; a direct `uv build` outside `make`
+is outside that pin. The job runs only when the lint, test,
 platforms, pre-commit, and cli-contract jobs pass (`needs:` in
 `ci.yml`). A maintainer attaches the verified files to a GitHub
 release by hand. The attestation identifies what CI built. Distribution
