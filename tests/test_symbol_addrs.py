@@ -408,3 +408,17 @@ class TestParseRejectsNegativeVaAndSize:
         text = format_csv(rows, {0x1000: ["caller"]})
         data_line = text.splitlines()[1]
         assert parse_symbol_addrs(data_line + "\n") == rows
+
+    def test_bare_csv_parses_dump_columns_with_quoted_name(self) -> None:
+        """A dump row whose name needs CSV quoting parses back unmangled.
+
+        ``format_csv`` writes through :mod:`csv`, so a name holding a comma
+        or a quote arrives quoted (``"f,oo"`` / ``"f""oo"``).  The bare-CSV
+        reader must undo that quoting instead of storing the raw quoted
+        field (and the following columns) as the symbol name.
+        """
+        for name in ("f,oo", 'f"oo'):
+            rows = [SymbolRow(va=0x1000, name=name, kind="u32", size=0x10)]
+            text = format_csv(rows, {0x1000: ["caller"]})
+            data_line = text.splitlines()[1]
+            assert parse_symbol_addrs(data_line + "\n") == rows

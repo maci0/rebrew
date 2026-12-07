@@ -165,19 +165,27 @@ def _row_from_bare_csv(va: int, rest: str) -> SymbolRow | None:
     the name parse as that shape (a known type token and a hex/empty size),
     keep them instead of mangling the name into ``name,type,size,refs``.
     Anything else keeps the whole remainder as the name.
+
+    Fields are read with :mod:`csv`, the reader :func:`format_csv` writes
+    with: a name holding a comma or a quote arrives quoted (``"f,oo"``),
+    and a plain ``split(",")`` would store the quoted field plus every
+    following column as the name.  The remainder has no VA field of its
+    own, so it is parsed as one synthetic record after a dummy VA cell.
     """
-    name, sep, tail = rest.partition(",")
+    fields = next(csv.reader(io.StringIO(f"0,{rest}")), [])
+    name = fields[1] if len(fields) > 1 else ""
     if not name.strip():
         return None
-    if not sep:
-        return SymbolRow(va=va, name=name.strip())
-    fields = tail.split(",")
-    if len(fields) >= 2:
-        kind = fields[0].strip()
-        size_text = fields[1].strip()
+    if len(fields) >= 4:
+        kind = fields[2].strip()
+        size_text = fields[3].strip()
         size = _parse_int_or_none(size_text) if size_text else None
         if kind and size_text and size is not None and size >= 0 and " " not in kind:
             return SymbolRow(va=va, name=name.strip(), kind=kind, size=size)
+    # Unquoted remainder is the bare writer's raw name, commas included
+    # (``0xVA,f,oo``); a quoted first field keeps its decoded form instead.
+    if rest.lstrip().startswith('"'):
+        return SymbolRow(va=va, name=name.strip())
     return SymbolRow(va=va, name=rest.strip())
 
 

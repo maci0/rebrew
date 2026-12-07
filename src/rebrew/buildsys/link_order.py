@@ -86,6 +86,24 @@ def _base_key(name: str) -> str:
     return name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
 
 
+def _first_va_path_match(path: Path, by_suffix: dict[str, int]) -> str | None:
+    """The longest ``first_va`` path key that is a suffix of *path*, if any.
+
+    Keys and paths are compared ``/``-separated, so ``one/a.c`` matches
+    ``src/one/a.c`` but not ``src/xone/a.c``; a Windows-style key
+    (``one\\a.c``) matches the same file.  Longest wins so ``a/b.c``
+    beats ``b.c`` for ``x/a/b.c``.
+    """
+    if not by_suffix:
+        return None
+    text = path.as_posix()
+    best: str | None = None
+    for key in by_suffix:
+        if (text == key or text.endswith(f"/{key}")) and (best is None or len(key) > len(best)):
+            best = key
+    return best
+
+
 def order_sources(
     files: list[Path],
     first_va: dict[str, int] | None = None,
@@ -102,8 +120,20 @@ def order_sources(
     so ``zlib/adler32.c=0x10001000`` matches ``src/zlib/adler32.c``.
     *target_module_name* scopes stacked shared files to one target's VA.
     *metadata_dir* supplies stored function identities for anchored or anchorless sources.
+
+    A ``first_va`` key that is a path (``one/a.c``) names one file: it
+    wins over the basename table for the input whose path ends with it,
+    so two same-basename files in different directories keep their own
+    VAs instead of collapsing onto the last basename entry.
     """
     first_by_base = {_base_key(k): v for k, v in (first_va or {}).items()}
+    # Path keys (with a separator) resolve per file below; bare basenames
+    # stay in the shared table above.
+    first_by_suffix: dict[str, int] = {}
+    for key, value in (first_va or {}).items():
+        normalized = key.replace("\\", "/")
+        if "/" in normalized:
+            first_by_suffix[normalized.lstrip("./")] = value
     exclude_bases = {_base_key(e) for e in (exclude or set())}
     function_entries: dict[tuple[str, int], dict[str, Any]] | None = None
     if metadata_dir is not None:
@@ -119,17 +149,20 @@ def order_sources(
             excluded.append(f.name)
             continue
         # Presence check, not truthiness: an explicit --first-va of 0x0 is a
-        # real override and must not fall through to the binding.
-        va = (
-            first_by_base[base]
-            if base in first_by_base
-            else file_va(
+        # real override and must not fall through to the binding.  A path
+        # key matching this file's path suffix beats the basename table.
+        path_key = _first_va_path_match(f, first_by_suffix)
+        if path_key is not None:
+            va: int | None = first_by_suffix[path_key]
+        elif base in first_by_base:
+            va = first_by_base[base]
+        else:
+            va = file_va(
                 f,
                 target_module_name,
                 metadata_dir=metadata_dir,
                 function_entries=function_entries,
             )
-        )
         if va is None:
             unknown.append(f)
         else:

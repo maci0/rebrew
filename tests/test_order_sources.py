@@ -232,3 +232,25 @@ class TestFileVaModule:
         assert file_va(lib, "SERVER") == 0x10003960
         assert file_va(stub, "SERVER") == 0x10003D20
         assert order_sources([game, stub, lib], target_module_name="SERVER")[0] == [lib, stub, game]
+
+    def test_first_va_paths_distinguish_same_basename_files(self, tmp_path: Path) -> None:
+        """``--first-va`` keys are paths: two ``a.c`` files in different
+        directories keep their own VAs instead of collapsing to one.
+
+        The table matches on basenames for convenience, but a full
+        ``dir/a.c=0xVA`` key names one file: when that path is among the
+        inputs it must win for that file only, not overwrite (or be
+        overwritten by) a sibling ``other/a.c`` entry.
+        """
+        one = tmp_path / "one"
+        two = tmp_path / "two"
+        one.mkdir()
+        two.mkdir()
+        first = _write(one / "a.c", "int a;\n")
+        second = _write(two / "a.c", "int b;\n")
+        mid = _write(tmp_path / "mid.c", "int m;\n")
+        ordered, _ = order_sources(
+            [first, second, mid],
+            first_va={"one/a.c": 0x3000, "two/a.c": 0x1000, "mid.c": 0x2000},
+        )
+        assert ordered == [second, mid, first]

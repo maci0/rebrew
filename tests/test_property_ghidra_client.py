@@ -234,3 +234,17 @@ class TestModelConstructors:
         content = McpToolContent.from_dict(payload)
         assert isinstance(content.type, str)
         assert isinstance(content.text, str)
+
+
+class TestJsonRpcErrorPresence:
+    """A present-but-empty ``error`` member is still an error reply."""
+
+    def test_empty_error_object_is_not_success(self) -> None:
+        response = JsonRpcResponse.from_dict({"id": 1, "error": {}})
+        assert response.error is not None
+        assert response.error.code == -1
+        assert response.error.message == "Unknown error"
+
+    def test_missing_error_member_is_not_an_error(self) -> None:
+        response = JsonRpcResponse.from_dict({"id": 1, "result": {"content": []}})
+        assert response.error is None
