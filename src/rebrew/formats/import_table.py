@@ -268,7 +268,12 @@ def _elf_version_libraries(elf: Any) -> dict[str, str]:
         library = str(getattr(requirement, "name", "") or "")
         try:
             version_names = [str(aux.name or "") for aux in requirement.get_auxiliary_symbols()]
-        except Exception:  # noqa: S112  # a malformed version table must not cost the import list
+        except Exception:  # a malformed version table must not cost the import list
+            log.debug(
+                "ELF version requirement %r auxiliary symbols unreadable; its version names are skipped",
+                library,
+                exc_info=True,
+            )
             continue
         for version_name in version_names:
             if version_name:

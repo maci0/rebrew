@@ -14,6 +14,7 @@ project's configured toolchain and format handlers.
 
 from __future__ import annotations
 
+import logging
 lazy import difflib
 lazy from pathlib import Path
 lazy from typing import Any
@@ -112,6 +113,12 @@ def _masked_key_insn(insn: Any, reloc: bool) -> bytes:
     try:
         is_branch = bool(insn.group(CS_GRP_JUMP) or insn.group(CS_GRP_CALL))
     except Exception:
+        logging.getLogger(__name__).debug(
+            "capstone groups unreadable for %r at %s; falling back to mnemonic",
+            getattr(insn, "mnemonic", "?"),
+            getattr(insn, "address", "?"),
+            exc_info=True,
+        )
         is_branch = insn.mnemonic in _BRANCHES
     if not is_branch:
         return raw

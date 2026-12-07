@@ -672,8 +672,9 @@ def _compare_state_pairs(
                                 desc_parts.append(f"mem[0x{va:x}]={v_o} vs {v_c}")
                                 break
                     diff_desc = f"; {', '.join(desc_parts)}" if desc_parts else ""
-                except Exception:  # model extraction is best-effort
-                    diff_desc = ""
+                except Exception as exc:  # model extraction is best-effort
+                    log.debug("counterexample model extraction failed: %s", exc, exc_info=True)
+                    diff_desc = f" (difference detail unavailable: {exc})"
                 break
 
         if can_differ:

@@ -737,11 +737,15 @@ def is_racy_stat(mtime_ns: int) -> bool:
     try:
         now_ns = time.time_ns()
     except Exception:  # a broken clock must not serve stale bytes
+        # ``logger`` stamps records with ``time.time_ns()``, so reporting a
+        # broken wall clock through it would raise again and break the
+        # fail-closed return; the racy verdict is the signal here.
         return True
     global _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
     try:
         mono_ns = time.monotonic_ns()
-    except Exception:
+    except Exception as exc:  # logging stamps with wall time, which is known-good here
+        logger.warning("monotonic clock unreadable; treating stat as racy: %s", exc)
         return True
     wall0, mono0 = _RACY_ANCHOR_WALL_NS, _RACY_ANCHOR_MONO_NS
     if wall0 is None or mono0 is None:

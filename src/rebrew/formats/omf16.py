@@ -28,6 +28,7 @@ infers relocation slots from decoded operands. The parser skips OMF fixup record
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from dataclasses import dataclass, field
@@ -255,6 +256,12 @@ def code_relocs(code: bytes, start: int, end: int, *, use32: bool = False) -> di
             md = capstone.Cs(capstone.CS_ARCH_X86, mode)
             md.detail = True
         except Exception:  # pragma: no cover — capstone is a core dep
+            logging.getLogger(__name__).warning(
+                "capstone unavailable; OMF relocation inference at 0x%x..0x%x skipped",
+                start,
+                end,
+                exc_info=True,
+            )
             return relocs
         by_mode[mode] = md
     for insn in md.disasm(code[start:end], 0):

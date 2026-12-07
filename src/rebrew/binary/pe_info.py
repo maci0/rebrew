@@ -33,6 +33,7 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 lazy import datetime as dt
 lazy import math
 lazy from pathlib import Path
@@ -596,6 +597,7 @@ def _entry_bytes(binary: Any, address: int) -> str | None:
     try:
         content = binary.get_content_from_virtual_address(address, _ENTRY_BYTES_LENGTH)
     except Exception:  # guarded LIEF call: an unmapped entry point yields no bytes
+        logging.getLogger(__name__).debug("entry bytes read failed at 0x%x", address, exc_info=True)
         return None
     data = bytes(int(byte) & 0xFF for byte in content or [])
     return data.hex() if data else None

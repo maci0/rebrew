@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -135,6 +136,41 @@ def test_is_racy_stat_forward_wall_step_keeps_fresh_files_racy(
     assert utils.is_racy_stat(base_wall)
     # The re-anchor makes subsequent old-file checks stable again.
     assert not utils.is_racy_stat(base_wall - 3600 * 10**9)
+
+
+def test_is_racy_stat_broken_wall_clock_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A raising wall clock must fail closed (racy), not raise through the logger.
+
+    ``logging`` stamps records with ``time.time_ns()``, so the handler cannot
+    log this failure; the racy verdict itself is the signal.
+    """
+    from rebrew import utils
+
+    def _boom() -> int:
+        raise OSError("clock broke")
+
+    monkeypatch.setattr(
+        utils, "time", SimpleNamespace(time_ns=_boom, monotonic_ns=time.monotonic_ns)
+    )
+    assert utils.is_racy_stat(0)
+
+
+def test_is_racy_stat_broken_monotonic_clock_warns(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A raising monotonic clock fails closed and names the cause at WARNING."""
+    from rebrew import utils
+
+    def _boom() -> int:
+        raise OSError("mono broke")
+
+    monkeypatch.setattr(utils, "time", SimpleNamespace(time_ns=time.time_ns, monotonic_ns=_boom))
+    with caplog.at_level("WARNING", logger="rebrew.utils"):
+        assert utils.is_racy_stat(0)
+    assert "monotonic clock unreadable" in caplog.text
+    assert "mono broke" in caplog.text
 
 
 def test_container_runtime_empty_treated_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:

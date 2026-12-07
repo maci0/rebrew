@@ -928,6 +928,12 @@ def _mz_capstone_sweep(binary: Path) -> list[tuple[int, int, str]]:
 
         md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_16)
     except Exception:
+        logger.debug(
+            "16-bit capstone unavailable; direct-call targets in %d bytes at 0x%x skipped",
+            len(raw),
+            va_base,
+            exc_info=True,
+        )
         md = None
     if md is not None:
         for insn in md.disasm(raw, va_base):

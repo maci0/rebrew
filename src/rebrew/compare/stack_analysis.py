@@ -25,6 +25,7 @@ console output, so ``rebrew.compare.near_analysis`` and the command both import 
 
 from __future__ import annotations
 
+import logging
 lazy from typing import Any
 
 lazy import capstone  # module-level: analyze_frame is a hot path (near-diag calls it per pair)
@@ -77,6 +78,9 @@ def analyze_frame(code: bytes, va: int, cs_mode: int) -> dict[str, Any]:
     try:
         insns = list(md.disasm(code, va))
     except Exception:  # degenerate input yields an empty frame
+        logging.getLogger(__name__).debug(
+            "disassembly failed for %d bytes at 0x%x; frame is empty", len(code), va, exc_info=True
+        )
         insns = []
 
     for idx, insn in enumerate(insns):

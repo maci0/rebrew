@@ -603,6 +603,9 @@ def _wizard_param_explicit(ctx: typer.Context, param_name: str) -> bool:
     try:
         src = ctx.get_parameter_source(param_name)
     except Exception:  # param unknown to the context — assume explicit
+        logger.debug(
+            "parameter source unreadable for %r; assuming explicit", param_name, exc_info=True
+        )
         return True
     if src is None:
         return False
@@ -1299,7 +1302,13 @@ def main(
         # claiming someone else's project.
         try:
             existing_toml = read_project_toml(toml_path)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "existing %s unreadable, refusing to treat it as this project's config: %s",
+                toml_path,
+                exc,
+                exc_info=True,
+            )
             existing_toml = None
         if existing_toml is None:
             error_exit(f"A rebrew-project.toml already exists in {cwd}", json_mode=json_output)

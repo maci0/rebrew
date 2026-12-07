@@ -7,6 +7,7 @@ before it.  Works on capstone instructions; reads no bytes.
 
 from __future__ import annotations
 
+import logging
 import re
 lazy from typing import Any
 
@@ -103,6 +104,11 @@ def _insn_reg_imm(insn: Any) -> tuple[str, int] | None:
     try:
         ops = insn.operands
     except Exception:
+        logging.getLogger(__name__).debug(
+            "capstone operands unreadable for insn at %s; dispatch unrecognized",
+            getattr(insn, "address", "?"),
+            exc_info=True,
+        )
         return None
     from capstone.x86 import X86_OP_IMM, X86_OP_REG
 
@@ -116,6 +122,11 @@ def _insn_reg_reg(insn: Any) -> tuple[str, str] | None:
     try:
         ops = insn.operands
     except Exception:
+        logging.getLogger(__name__).debug(
+            "capstone operands unreadable for insn at %s; dispatch unrecognized",
+            getattr(insn, "address", "?"),
+            exc_info=True,
+        )
         return None
     from capstone.x86 import X86_OP_REG
 
