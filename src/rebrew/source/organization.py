@@ -239,6 +239,12 @@ def review_organization(
         # Read the store once per tree. Otherwise read_source_bindings repeats
         # resolution and fingerprinting per source.
         function_entries = load_metadata(metadata_dir, deepcopy=False)
+        # Invert header->users once: per-source scans below were O(sources x headers).
+        includes_by_source: dict[Path, list[Path]] = {}
+        for header_path, users in contexts.items():
+            for user in users:
+                if user != header_path:
+                    includes_by_source.setdefault(user, []).append(header_path)
         for source in sorted(active):
             annotations = read_source_bindings(
                 source,
@@ -303,9 +309,7 @@ def review_organization(
                         {"toolchain": toolchain, "cflags": cflags}
                         for toolchain, cflags in sorted(settings, key=str)
                     ],
-                    "includes": sorted(
-                        str(p) for p, users in contexts.items() if source in users and p != source
-                    ),
+                    "includes": sorted(str(p) for p in includes_by_source.get(source, ())),
                 }
             )
         if (

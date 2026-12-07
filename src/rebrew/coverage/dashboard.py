@@ -562,6 +562,7 @@ def _folded_match(needle: str, wanted_va: int | None, va: int, name: str, symbol
 _FOLD_CACHE_LOCK = threading.Lock()
 _FOLDED: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[tuple[str, str], ...]]] = {}
 _FOLDED_GLOBALS: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], tuple[str, ...]]] = {}
+_FOLDED_HISTORY: dict[int, tuple[weakref.ReferenceType[CoverageSnapshot], dict[int, str]]] = {}
 
 
 def _folded_functions(snapshot: CoverageSnapshot) -> tuple[tuple[str, str], ...]:
@@ -602,6 +603,31 @@ def _folded_globals(snapshot: CoverageSnapshot) -> tuple[str, ...]:
         _FOLDED_GLOBALS[key] = (reference, folded)
         while len(_FOLDED_GLOBALS) > 8:
             del _FOLDED_GLOBALS[next(iter(_FOLDED_GLOBALS))]
+    return folded
+
+
+def _folded_history_names(snapshot: CoverageSnapshot) -> dict[int, str]:
+    """Folded function name per VA, built once per snapshot object.
+
+    History rows carry only a VA, so a name query folds every current
+    function name; caching per snapshot matches ``functions``/``globals``.
+    Built from ``functions_by_va`` so duplicate VAs keep the same winner
+    the response name lookup uses.
+    """
+    key = id(snapshot)
+    with _FOLD_CACHE_LOCK:
+        hit = _FOLDED_HISTORY.get(key)
+        if hit is not None and hit[0]() is snapshot:
+            return hit[1]
+    folded = {va: _fold(fn.name) for va, fn in snapshot.functions_by_va.items()}
+    reference = weakref.ref(snapshot)
+    with _FOLD_CACHE_LOCK:
+        raced = _FOLDED_HISTORY.get(key)
+        if raced is not None and raced[0]() is snapshot:
+            return raced[1]
+        _FOLDED_HISTORY[key] = (reference, folded)
+        while len(_FOLDED_HISTORY) > 8:
+            del _FOLDED_HISTORY[next(iter(_FOLDED_HISTORY))]
     return folded
 
 
@@ -976,7 +1002,7 @@ class Dashboard:
         if snapshot is not None and q:
             needle = _fold(q)
             wanted_va = _va_query(q)
-            folded_names = {va: _fold(fn.name) for va, fn in by_va.items()}
+            folded_names = _folded_history_names(snapshot)
             rows = tuple(
                 row
                 for row in all_rows
