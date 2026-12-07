@@ -28,8 +28,8 @@ local Unix-socket control listener for the opt-in warm-sessions build path
 (`rebrew build warm-sessions`, unshare backend only): any process that can
 reach that socket can request runs in pooled warm sandboxes — socket
 reachability is the only gate, with no token or peer check (see the
-[warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow)).
-`rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes and ≥8 distinct characters — a repeated low-variety value is refused at startup; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`).
+[warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow); the socket itself is pinned `0600` after bind so a widened session directory does not expose it).
+`rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes and ≥8 distinct characters — a repeated low-variety value is refused at startup; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`). The bearer check runs before any 404/405 routing answer, so an unauthenticated request learns nothing about which paths exist.
 The coverage dashboard defaults to loopback and serves coverage to reachable
 clients that pass the Host check. The separate experimental `rebrew-jobs`
 service binds only to loopback. Its job routes require a bearer token and
@@ -124,7 +124,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   trusted. `docker_hardening_args()` sets `--network=none`,
   `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--pids-limit=256`,
   `--memory=2g` and `--cpus=2`. Compile and CMake bridge runs add
-  `--pull=never`. Stock-library and layout-grep callers pass `pull=False`.
+  `--pull=never`. Compile-only runs always add `--pull=never` (`pull` keyword dropped); build/pull stays explicit.
   The containerd shims always add `--pull=never`.
   A profile that requests KVM passes `--device /dev/kvm` when available.
   Experimental `edera` and `sbx` select their shim with `--runtime`
@@ -443,6 +443,21 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`src/rebrew/ops/supervise.py`, ADR-036). The dispatch schema digest is
   `DISPATCH_SCHEMA_SHA256` in `src/rebrew/ops/core.py` (refreshed with the
   schema in commit a781e0ad5).
+- **Analyst-side git exec pins and BinSync peer confinement.** Checked
+  `git -C` reads (`git_text` in `src/rebrew/utils.py`, used by checkpoint,
+  symbol-rewrite and readability scans) pin `_GIT_EXEC_PINS` on the argv
+  (`core.fsmonitor=`, `core.hooksPath=<devnull>`, `credential.helper=`,
+  pagers to `cat`, and the BinSync set), so a received tree's `.git/config`
+  cannot execute a program through those reads. A BinSync peer name is
+  refused unless it is one plain path component under the peers root
+  (`_peer_dir` in `src/rebrew/binsync/repo.py`).
+- **Target names and flag splitting.** `validate_target_name` in
+  `src/rebrew/config/schema.py` refuses DOS-device stems, trailing dots and
+  Windows-forbidden characters in target names (NFC-normalized, collisions
+  refused), and `safe_shlex_split` in `src/rebrew/utils.py` keeps backslashes
+  in Windows-spelled flag paths instead of silently rewriting the argv.
+  `pe_runner_name` in `src/rebrew/config/env.py` recognizes `wine.exe` /
+  backslash-spelled runner names at every recognition site.
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
   operator's base and refuses input paths outside it, including paths
   that escape through a symlink. `--apply` enables writes to the project.
@@ -462,7 +477,7 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
-- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (`_RACY_NS` in `src/rebrew/verify/hash.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
+- **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
 - **Ops project-archive import.** `rebrew.import_archive` fetches the archive
