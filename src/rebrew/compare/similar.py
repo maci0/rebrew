@@ -36,7 +36,7 @@ from rebrew.compare.instruction_clones import (
     load_function_units,
 )
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 #: Smallest duplicate group ``rebrew similarity function --cluster`` reports.
@@ -231,7 +231,6 @@ def find_similar(
     registry = build_function_registry(
         funcs,
         cfg,
-        inventory_path_for(cfg.reversed_dir, cfg),
         cfg.target_binary,
     )
 
@@ -266,7 +265,7 @@ def find_similar(
         sig = signature(va, cand_size)
         if sig is None:
             continue
-        name = cand.get("list_name") or cand.get("ghidra_name") or ""
+        name = cand.get("list_name") or ""
         candidates.append((va, cand_size, name, sig))
 
     if not candidates:

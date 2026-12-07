@@ -94,7 +94,7 @@ def run_catalog(
     registry = bundle["registry"]
     text_size = bundle["text_size"]
     binary_missing = bundle["binary_missing"]
-    both_count = bundle["counts"]["both"]
+    inventory_count = bundle["counts"]["inventory"]
     thunk_count = bundle["counts"]["thunks"]
 
     by_va: dict[int, list[SourceBinding]] = {}
@@ -146,23 +146,7 @@ def run_catalog(
             console.print(ratio_bar(covered, text_size))
 
         console.print()
-        console.print("=== Tool Detection ===")
-        console.print(
-            f"  func list only: {sum(1 for r in registry.values() if r['detected_by'] == ['list'])}"
-        )
-        console.print(
-            f"  Ghidra only:  {sum(1 for r in registry.values() if r['detected_by'] == ['ghidra'])}"
-        )
-        console.print(f"  Both tools:   {both_count}")
-        console.print(f"  IAT thunks:   {thunk_count}")
-        size_mismatches = sum(
-            1
-            for r in registry.values()
-            if "ghidra" in r["size_by_tool"]
-            and "list" in r["size_by_tool"]
-            and r["size_by_tool"]["ghidra"] != r["size_by_tool"]["list"]
-        )
-        console.print(f"  Size disagree: {size_mismatches}")
+        console.print(f"Inventory functions: {inventory_count}, IAT thunks: {thunk_count}")
 
     from rebrew.utils import atomic_write_text
 

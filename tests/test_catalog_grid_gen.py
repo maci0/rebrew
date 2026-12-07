@@ -162,7 +162,7 @@ class TestGenerateDataJsonGrid:
             0x1060: {"canonical_size": 0x20, "is_thunk": False},
             0x1090: {"canonical_size": 0x20, "is_thunk": False},
             0x1120: {"canonical_size": 0x20, "is_thunk": False},
-            0x10B0: {"canonical_size": 0x70, "is_thunk": True, "ghidra_name": "thunk_x"},
+            0x10B0: {"canonical_size": 0x70, "is_thunk": True, "list_name": "thunk_x"},
         }
 
     def _run(

@@ -126,18 +126,18 @@ a section's `va` and `fileOffset` and a function's optional numbers come back as
 | `cflags` | string or array | The catalog's compilation flags, stored as spelled. |
 | `symbol` | string | Raw mangled or internal symbol name. |
 | `markerType` | string | `FUNCTION` / `LIBRARY` / `STUB` for code rows; `GLOBAL` / `DATA` / `VTABLE` / `STRING` for data rows.  An unknown marker is stored as `FUNCTION`. |
-| `ghidra_name` | string | Name as defined in Ghidra. |
-| `list_name` | string | Name from the function list. |
+| `ghidra_name` | string | `""`: the registry reads no Ghidra source; the inventory name is `list_name`. |
+| `list_name` | string | Name from the function inventory (`function_structure.json`). |
 | `is_thunk` | `0` / `1` | IAT thunk (`jmp [IAT]` stub). |
 | `is_export` | `0` / `1` | Exported from the binary. |
 | `sha256` | string | SHA-256 of the function's original bytes. |
 | `files` | array of strings | Associated source files. |
-| `detected_by` | array of strings | Detectors that found the row (`["ghidra", "list"]`). |
-| `size_by_tool` | inline table | Tool name to reported size (`{ghidra = 302, list = 302}`). |
+| `detected_by` | array of strings | Sources that list the row: `"list"` (the inventory) and `"exports"` (`dll_exports`). |
+| `size_by_tool` | inline table | The inventory size (`{list = 302}`); empty for an export-only VA or one in `r2_bogus_vas`. |
 | `textOffset` | integer or `""` | Offset within the containing section. |
 | `blocker` | string | Blocker text, `""` when none. |
 | `blockerDelta` | integer or `""` | Bytes from the target while blocked. |
-| `size_reason` | string | How the canonical size was chosen (`ghidra`, `list`, `annotation`). |
+| `size_reason` | string | `list` when the inventory sized the row, `none` otherwise. |
 | `similarity` | float or `""` | Structural similarity in `[0, 1]`; `""` when never scored. |
 | `updated_by` | string | Tool tag of the last ordinary metadata change. |
 | `updated_at` | string | UTC stamp of the last ordinary metadata change. |
@@ -382,11 +382,11 @@ never written to disk; it is an intermediate value, not a format.
       "symbol": "_func_name", "markerType": "FUNCTION",
       "fileOffset": 4096, "textOffset": 0, "sha256": "abcd...",
       "files": ["func_name.c"],
-      "detected_by": ["ghidra", "list"],
-      "size_by_tool": {"ghidra": 302, "list": 302},
-      "ghidra_name": "FUN_10001000", "list_name": "fcn.10001000",
+      "detected_by": ["list"],
+      "size_by_tool": {"list": 302},
+      "ghidra_name": "", "list_name": "fcn.10001000",
       "is_thunk": false, "is_export": false,
-      "blocker": "", "blockerDelta": null, "size_reason": "ghidra"
+      "blocker": "", "blockerDelta": null, "size_reason": "list"
     }
   },
   "paths": { "originalDll": "/original/Server/server.dll", "sourceRoot": "/src/server.dll" }

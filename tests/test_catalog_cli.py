@@ -291,30 +291,13 @@ class TestCatalogCliSummary:
             catalog_pipeline, "scan_reversed_dir", lambda _d, cfg=None: self._entries()
         )
         registry = {
-            0x1000: {
-                "canonical_size": 64,
-                "is_thunk": False,
+            va: {
+                "canonical_size": size,
+                "is_thunk": va == 0x4000,
                 "detected_by": ["list"],
-                "size_by_tool": {"list": 64, "ghidra": 64},
-            },
-            0x2000: {
-                "canonical_size": 32,
-                "is_thunk": False,
-                "detected_by": ["ghidra"],
-                "size_by_tool": {"ghidra": 32},
-            },
-            0x3000: {
-                "canonical_size": 16,
-                "is_thunk": False,
-                "detected_by": ["list", "ghidra"],
-                "size_by_tool": {"list": 16, "ghidra": 16},
-            },
-            0x4000: {
-                "canonical_size": 8,
-                "is_thunk": False,
-                "detected_by": ["list"],
-                "size_by_tool": {"list": 8, "ghidra": 8},
-            },
+                "size_by_tool": {"list": size},
+            }
+            for va, size in ((0x1000, 64), (0x2000, 32), (0x3000, 16), (0x4000, 8))
         }
         monkeypatch.setattr(catalog_pipeline, "build_function_registry", lambda *a, **k: registry)
         result = runner.invoke(catalog_cli.app, ["--summary"])
@@ -324,9 +307,29 @@ class TestCatalogCliSummary:
         assert "NEAR_MATCHING: 1" in result.output
         assert "STUB: 1" in result.output
         assert "Byte-matched: 2/4 functions" in result.output
-        assert "func list only: 2" in result.output
-        assert "Ghidra only:  1" in result.output
-        assert "Both tools:   1" in result.output
+        assert "Inventory functions: 4, IAT thunks: 1" in result.output
+
+    def test_summary_over_one_inventory_reports_one_source(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The registry reads one inventory, so the summary counts it once and names no
+        second tool agreeing with it (D-engines10-1007)."""
+        from rebrew.catalog.loaders import cached_function_list
+        from rebrew.catalog.registry import build_function_registry
+
+        cfg = _patch(monkeypatch, tmp_path)
+        cfg.dll_exports = {}
+        (cfg.reversed_dir / "function_structure.json").write_text(
+            json.dumps([{"va": 0x1000, "size": 16, "name": "a"}, {"va": 0x2000, "size": 8}]),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(catalog_pipeline, "cached_function_list", cached_function_list)
+        monkeypatch.setattr(catalog_pipeline, "build_function_registry", build_function_registry)
+        result = runner.invoke(catalog_cli.app, ["--summary"])
+        assert result.exit_code == 0, result.output
+        assert "Inventory functions: 2" in result.output
+        for second_source in ("Ghidra only", "Both tools", "both:", "Size disagree"):
+            assert second_source not in result.output
 
     @pytest.mark.parametrize("text_va", [0, 0x1000])
     def test_export_ghidra_labels(

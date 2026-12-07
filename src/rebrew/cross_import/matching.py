@@ -190,9 +190,7 @@ def registry(cfg: ProjectConfig) -> dict[int, RegistryEntry]:
     from rebrew.catalog import build_function_registry, cached_function_list
 
     funcs = cached_function_list(cfg)
-    return build_function_registry(
-        funcs, cfg, inventory_path_for(cfg.reversed_dir, cfg), cfg.target_binary
-    )
+    return build_function_registry(funcs, cfg, cfg.target_binary)
 
 
 def target_bytes_by_va(cfg: ProjectConfig, vas: dict[int, int]) -> dict[int, bytes]:

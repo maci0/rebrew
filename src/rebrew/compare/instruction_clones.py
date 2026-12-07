@@ -64,7 +64,6 @@ from rebrew.binary.analysis import (
     disasm_insns,
     normalized_operands,
 )
-lazy from rebrew.config import inventory_path_for
 
 #: Shortest common instruction run reported by sub-function matching.  A run
 #: of fewer instructions is noise: a shared prologue of two or three
@@ -131,7 +130,7 @@ class FunctionUnit:
     Attributes:
         va: Function start VA.
         size: Function byte size from the catalog.
-        name: Catalog name (``list_name``/``ghidra_name``), may be empty.
+        name: Catalog name (``list_name``), may be empty.
         instructions: Normalized instructions in address order.
     """
 
@@ -327,7 +326,6 @@ def _registry(cfg: Any) -> dict[int, Any]:
     return build_function_registry(
         cached_function_list(cfg),
         cfg,
-        inventory_path_for(cfg.reversed_dir, cfg),
         cfg.target_binary,
     )
 
@@ -344,7 +342,7 @@ def function_unit(
         if entry is None:
             return None
         size = int(entry.get("canonical_size", 0))
-        name = name or str(entry.get("list_name") or entry.get("ghidra_name") or "")
+        name = name or str(entry.get("list_name") or "")
     cs_arch, cs_mode = _cs_pair(cfg)
     return _unit_for(cfg, va, size, name, cs_arch, cs_mode)
 
@@ -375,7 +373,7 @@ def load_function_units(
         if len(eligible) >= limit:
             skipped += 1
             continue
-        eligible.append((va, size, str(entry.get("list_name") or entry.get("ghidra_name") or "")))
+        eligible.append((va, size, str(entry.get("list_name") or "")))
     from rebrew.formats.binary_loader import extract_bytes_many
 
     codes = extract_bytes_many(cfg.target_binary, [(va, size) for va, size, _name in eligible])

@@ -54,22 +54,22 @@ Rebrew stores tool-specific names as **parallel metadata columns**, keyed by VA:
 ```
 VA (integer)  ←  canonical join key
   ├── name          "func_10001000"  (display name from the selected source binding)
-  ├── ghidra_name   "FUN_10001000"   (Ghidra's name at export time)
-  ├── list_name     "fcn.10001000"   (name from function list file)
-  └── detected_by   ["ghidra", "list"] (which sources found this function)
+  ├── ghidra_name   ""               (kept in the coverage document; no Ghidra source fills it)
+  ├── list_name     "fcn.10001000"   (name from the function inventory)
+  └── detected_by   ["list"]         (sources that list the VA: "list", "exports")
 ```
 
 This design allows:
 
 - **Lookup in any direction**: given `FUN_10001000` from a Ghidra script, find the matching function-list name via the shared VA.
 - **Display name**: the coverage grid uses the selected source binding's name. `ghidra_name` and `list_name` remain separate provenance fields.
-- **Size arbitration**: `size_by_tool` records each tool's size and `canonical_size` resolves disagreements. Ghidra wins on ties or when larger. A larger function-list size can win for tail padding, jump tables, out-of-line code, or an x86 tail containing neither `0xC3` nor `0xC2` return bytes. These are size heuristics; `size_reason` records the selected rule in `catalog/registry.py`.
+- **Size**: the inventory is the only size source. `size_by_tool` holds its size under `list`, `canonical_size` is that size, and `size_reason` is `list` (or `none` when the row has no size).
 
 ### Where This Lives
 
 | Layer | File | Key fields |
 |-------|------|------------|
-| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | Read `ghidra_name`, `list_name`, `detected_by`, and `size_by_tool` here. |
+| Coverage document | `coverage-<target>.toml` (portable export, one file per target) → `functions` array | Read `list_name`, `detected_by`, and `size_by_tool` here (`ghidra_name` is kept, empty). |
 | Dashboard API | `GET /api/functions?target=` (`rebrew coverage serve`) | The response omits `ghidra_name` and `list_name`. See the [dashboard API contract](dashboard-api.yaml). |
 
 ---
@@ -119,7 +119,9 @@ record fields:
 
 ### 2. Function Registry
 
-Update `build_function_registry()` in `catalog/registry.py` to merge the new tool's data:
+`build_function_registry()` in `catalog/registry.py` reads one inventory. A new
+tool is a second source only if it is a separate input (not the same
+`function_structure.json` again): pass its rows in, add a pass that sets
 
 ```python
 registry[va]["<tool>_name"] = entry["<tool>_name"]
@@ -127,8 +129,8 @@ registry[va]["detected_by"].append("<tool>")
 registry[va]["size_by_tool"]["<tool>"] = entry["size"]
 ```
 
-`size_by_tool` records the reported size. Extend canonical size arbitration
-explicitly if the new source should affect the chosen extent.
+and decide in the same change how `canonical_size` and `size_reason` choose
+between the two sizes.
 
 ### 3. Name Normalization
 

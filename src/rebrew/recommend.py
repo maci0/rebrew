@@ -49,7 +49,7 @@ from rebrew.cli import (
     json_print,
     require_config,
 )
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.utils import TerminalTable, last_change_ns, untrusted_ident
 lazy from rebrew.workspace.names import is_placeholder_name
@@ -1233,9 +1233,8 @@ def main(
             "No function inventory (needed here) — run `rebrew intake` first",
             json_mode=json_output,
         )
-    ghidra_path = inventory_path_for(cfg.reversed_dir, cfg)
     info = load_binary(bin_path)
-    registry = build_function_registry(funcs, cfg, ghidra_path=ghidra_path, bin_path=bin_path)
+    registry = build_function_registry(funcs, cfg, bin_path=bin_path)
     clusters = cluster_functions(registry, info, cfg)
 
     tree = scan_files(cfg.reversed_dir)

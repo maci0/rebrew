@@ -47,7 +47,7 @@ lazy from rebrew.catalog.registry import (
     build_function_registry as build_function_registry,
 )
 lazy from rebrew.catalog.registry import (
-    count_detection_sources as count_detection_sources,
+    count_inventory as count_inventory,
 )
 lazy from rebrew.catalog.registry import (
     is_jump_table as is_jump_table,
@@ -64,7 +64,7 @@ __all__ = [
     "cached_function_list",
     "cached_function_vas",
     "cached_sorted_function_vas",
-    "count_detection_sources",
+    "count_inventory",
     "is_jump_table",
     "load_function_structure",
     "load_ghidra_data_labels",

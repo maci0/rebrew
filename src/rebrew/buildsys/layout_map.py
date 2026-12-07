@@ -30,7 +30,7 @@ import typer
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.catalog.loaders import cached_function_list
 lazy from rebrew.catalog.registry import RegistryEntry, build_function_registry
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
@@ -125,11 +125,9 @@ def _section_rows(info: BinaryInfo, pe: lief.PE.Binary | None) -> list[dict[str,
 
 
 def _catalog_vas(cfg: ProjectConfig) -> dict[int, RegistryEntry]:
-    """Function VAs from the catalog registry (list + Ghidra + exports)."""
+    """Function VAs from the catalog registry (inventory + exports)."""
     funcs = cached_function_list(cfg)
-    reversed_dir = cfg.reversed_dir
-    ghidra_path = inventory_path_for(reversed_dir, cfg)
-    return build_function_registry(funcs, cfg, ghidra_path=ghidra_path, bin_path=cfg.target_binary)
+    return build_function_registry(funcs, cfg, bin_path=cfg.target_binary)
 
 
 def _text_functions(registry: dict[int, RegistryEntry], info: BinaryInfo) -> list[tuple[int, int]]:

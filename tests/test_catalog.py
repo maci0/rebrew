@@ -1,6 +1,5 @@
 """Tests for rebrew.catalog — report generation and registry building."""
 
-import json
 from pathlib import Path
 
 import pytest
@@ -9,7 +8,7 @@ from source_util import write_source
 from rebrew.catalog import (
     build_coverage_data,
     build_function_registry,
-    count_detection_sources,
+    count_inventory,
     scan_reversed_dir,
 )
 from rebrew.config import ProjectConfig
@@ -87,19 +86,6 @@ class TestBuildFunctionRegistry:
         # Effective size should be 0 (not the bogus 999999)
         assert reg[bogus_va].get("size", 0) == 0
 
-    def test_with_ghidra(self, tmp_path: Path) -> None:
-        funcs = [{"va": 0x10001000, "size": 64, "name": "_func_a"}]
-        ghidra_json = tmp_path / "function_structure.json"
-        ghidra_data = [
-            {"va": 0x10001000, "size": 64, "name": "func_a"},
-            {"va": 0x10003000, "size": 32, "name": "func_c"},
-        ]
-        ghidra_json.write_text(json.dumps(ghidra_data), encoding="utf-8")
-        reg = build_function_registry(funcs, self.cfg, ghidra_path=ghidra_json)
-        assert 0x10001000 in reg
-        assert 0x10003000 in reg
-        assert "ghidra" in reg[0x10003000]["detected_by"]
-
     def test_iat_thunks(self) -> None:
         funcs = [{"va": 0x10001000, "size": 6, "name": "_thunk_func"}]
         cfg = ProjectConfig(
@@ -122,39 +108,40 @@ class TestBuildFunctionRegistry:
         reg = build_function_registry(funcs, cfg)
         assert reg[0x10001000].get("is_export") is True
 
+    def test_the_inventory_is_the_only_source(self) -> None:
+        """Every entry is detected by the inventory alone and sized by it (D-engines10-1007)."""
+        funcs = [
+            {"va": 0x10001000, "size": 64, "name": "func_a"},
+            {"va": 0x10002000, "size": 0, "name": "func_b"},
+        ]
+        reg = build_function_registry(funcs, self.cfg)
+        assert reg[0x10001000]["detected_by"] == ["list"]
+        assert reg[0x10001000]["size_by_tool"] == {"list": 64}
+        assert (reg[0x10001000]["canonical_size"], reg[0x10001000]["size_reason"]) == (64, "list")
+        assert (reg[0x10002000]["canonical_size"], reg[0x10002000]["size_reason"]) == (0, "none")
 
-class TestCountDetectionSources:
+    def test_a_bogus_size_leaves_the_function_unsized(self) -> None:
+        self.cfg.r2_bogus_vas = [0x10001000]
+        reg = build_function_registry([{"va": 0x10001000, "size": 64, "name": "f"}], self.cfg)
+        assert (reg[0x10001000]["canonical_size"], reg[0x10001000]["size_reason"]) == (0, "none")
+
+
+class TestCountInventory:
     def test_empty_registry(self) -> None:
-        assert count_detection_sources({}) == (0, 0, 0, 0)
+        assert count_inventory({}) == (0, 0)
 
-    def test_breakdown(self, tmp_path: Path) -> None:
+    def test_counts_inventory_rows_and_thunks_not_export_only_vas(self) -> None:
         cfg = ProjectConfig(
             root=Path("/tmp"),
             iat_thunks=[0x10004000],
-            dll_exports={},
+            dll_exports={0x10005000: "Exported"},
             ignored_symbols=[],
         )
         funcs = [
-            {"va": 0x10001000, "size": 64, "name": "_a"},  # list only
-            {"va": 0x10002000, "size": 64, "name": "_b"},  # list + ghidra
+            {"va": 0x10001000, "size": 64, "name": "_a"},
+            {"va": 0x10004000, "size": 6, "name": "_thunk"},
         ]
-        ghidra_json = tmp_path / "function_structure.json"
-        ghidra_json.write_text(
-            json.dumps(
-                [
-                    {"va": 0x10002000, "size": 64, "name": "_b"},
-                    {"va": 0x10003000, "size": 32, "name": "_c"},  # ghidra only
-                    {"va": 0x10004000, "size": 6, "name": "_thunk"},  # thunk
-                ]
-            ),
-            encoding="utf-8",
-        )
-        reg = build_function_registry(funcs, cfg, ghidra_path=ghidra_json)
-        ghidra_count, list_count, both_count, thunk_count = count_detection_sources(reg)
-        assert ghidra_count == 3  # 0x10002000, 0x10003000, 0x10004000
-        assert list_count == 2  # 0x10001000, 0x10002000
-        assert both_count == 1  # 0x10002000
-        assert thunk_count == 1  # 0x10004000
+        assert count_inventory(build_function_registry(funcs, cfg)) == (2, 1)
 
 
 # -------------------------------------------------------------------------

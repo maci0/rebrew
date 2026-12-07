@@ -342,7 +342,7 @@ def _patch_cli(monkeypatch: Any, cfg: Any) -> None:
     )
     monkeypatch.setattr(
         "rebrew.source.merge_sweep.build_function_registry",
-        lambda funcs, cfg_arg, ghidra_path=None, bin_path=None: {
+        lambda funcs, cfg_arg, bin_path=None: {
             A: {"canonical_size": 10},
             B: {"canonical_size": 10},
         },

@@ -28,7 +28,6 @@ lazy from rebrew.config import (
     ProjectConfig,
     arch_byte_order,
     arch_pointer_size,
-    inventory_path_for,
 )
 lazy from rebrew.metadata.data import module_visible_to_target
 lazy from rebrew.utils import (
@@ -1392,11 +1391,9 @@ def build_dispatch_known_functions(
         from rebrew.catalog import build_function_registry, cached_function_list
 
         funcs = cached_function_list(cfg)
-        registry = build_function_registry(
-            funcs, cfg, inventory_path_for(cfg.reversed_dir, cfg), cfg.target_binary
-        )
+        registry = build_function_registry(funcs, cfg, cfg.target_binary)
         for va, reg_entry in registry.items():
-            name = reg_entry.get("list_name") or reg_entry.get("ghidra_name")
+            name = reg_entry.get("list_name")
             if name and va not in known_functions:
                 known_functions[va] = {"name": name, "status": ""}
     except (OSError, ValueError, KeyError, AttributeError) as exc:

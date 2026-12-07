@@ -13,10 +13,11 @@ lazy from rebrew.binary.sections import get_text_section_size
 lazy from rebrew.catalog.grid import build_coverage_data
 lazy from rebrew.catalog.loaders import (
     cached_function_list,
+    load_function_structure,
     scan_reversed_dir,
     trusted_function_list,
 )
-lazy from rebrew.catalog.registry import build_function_registry, count_detection_sources
+lazy from rebrew.catalog.registry import build_function_registry, count_inventory
 lazy from rebrew.config import inventory_path_for
 lazy from rebrew.utils import console
 lazy from rebrew.workspace.status import TrustedCoverage
@@ -39,7 +40,7 @@ def build_catalog_data(
     """
     bin_path = cfg.target_binary
     reversed_dir = cfg.reversed_dir
-    ghidra_json_path = inventory_path_for(reversed_dir, cfg)
+    inventory_path = inventory_path_for(reversed_dir, cfg)
 
     if progress:
         console.print(f"Scanning {reversed_dir}...", style="dim")
@@ -63,21 +64,21 @@ def build_catalog_data(
     else:
         text_size = get_text_section_size(bin_path)
 
-    try:
-        registry = build_function_registry(funcs, cfg, ghidra_json_path, bin_path)
-    except ValueError as exc:
-        # A corrupt function_structure.json must fail with a clean message,
-        # not a raw traceback (skeleton.py guards the identical load).
-        raise ValueError(f"Corrupt {ghidra_json_path}: {exc}") from exc
+    if not funcs and inventory_path.is_file():
+        # cached_function_list reads a corrupt inventory as empty; a coverage
+        # export must not, so read it once more for the error.
+        try:
+            load_function_structure(inventory_path)
+        except ValueError as exc:
+            raise ValueError(f"Corrupt {inventory_path}: {exc}") from exc
+    registry = build_function_registry(funcs, cfg, bin_path)
 
     unique_vas = {e["va"] for e in entries}
-    ghidra_count, list_count, both_count, thunk_count = count_detection_sources(registry)
+    inventory_count, thunk_count = count_inventory(registry)
     if progress:
         console.print(
             f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-            f"inventory: {len(registry)} functions "
-            f"(list: {list_count}, ghidra: {ghidra_count}, both: {both_count}, "
-            f"thunks: {thunk_count})",
+            f"inventory: {inventory_count} functions (thunks: {thunk_count})",
             style="dim",
         )
     data = (
@@ -109,9 +110,7 @@ def build_catalog_data(
         "text_size": text_size,
         "binary_missing": binary_missing,
         "counts": {
-            "ghidra": ghidra_count,
-            "list": list_count,
-            "both": both_count,
+            "inventory": inventory_count,
             "thunks": thunk_count,
         },
         "data": data,

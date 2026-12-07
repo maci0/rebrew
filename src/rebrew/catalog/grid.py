@@ -376,7 +376,7 @@ def build_coverage_data(
     if registry:
         for va, reg_entry in registry.items():
             if reg_entry.get("is_thunk"):
-                name = reg_entry.get("ghidra_name") or reg_entry.get("list_name") or ""
+                name = reg_entry.get("list_name") or ""
                 thunk_offsets[va] = name
     # The binary's import thunks (`jmp [iat slot]`) are imports: each is a
     # boundary no function absorbs across, and paints as a thunk gap.
@@ -506,7 +506,9 @@ def build_coverage_data(
             "files": [x.filepath for x in elist],
             "detected_by": reg.get("detected_by", []),
             "size_by_tool": reg.get("size_by_tool", {}),
-            "ghidra_name": reg.get("ghidra_name", ""),
+            # The registry has one source (the inventory, list_name); the
+            # document keeps the field, empty, for its readers.
+            "ghidra_name": "",
             "list_name": reg.get("list_name", ""),
             "is_thunk": reg.get("is_thunk", False),
             "is_export": reg.get("is_export", False),

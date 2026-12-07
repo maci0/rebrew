@@ -25,7 +25,7 @@ lazy import tomlkit
 
 lazy from rebrew.c_syntax.types import StructDef
 lazy from rebrew.catalog import build_function_registry, cached_function_list, scan_reversed_dir
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import is_safe_c_ident, parse_int_literal, preset_module_key
 
 log = logging.getLogger(__name__)
@@ -301,8 +301,7 @@ def index_local_and_catalog(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
-        ghidra_path = inventory_path_for(cfg.reversed_dir, cfg)
-        registry = build_function_registry(funcs, cfg, ghidra_path, cfg.target_binary)
+        registry = build_function_registry(funcs, cfg, cfg.target_binary)
         for va, reg_entry in registry.items():
             if va in local_by_va:
                 continue

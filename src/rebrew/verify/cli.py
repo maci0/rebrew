@@ -74,7 +74,7 @@ lazy from rebrew.call_progress import ProgressReporter
 lazy from rebrew.catalog import (
     build_function_registry,
     cached_function_list,
-    count_detection_sources,
+    count_inventory,
     scan_reversed_dir,
 )
 lazy from rebrew.compiler.compile import (
@@ -2786,20 +2786,17 @@ def prepare_entries(
     is a different compile input, not a still-valid match.
     """
     reversed_dir = cfg.reversed_dir
-    ghidra_json_path = inventory_path_for(reversed_dir, cfg)
 
     console.print(f"Scanning {untrusted_ident(reversed_dir)}...")
     entries = scan_reversed_dir(reversed_dir, cfg=cfg, inventory_only=True)
     funcs = cached_function_list(cfg)
-    registry = build_function_registry(funcs, cfg, ghidra_json_path, cfg.target_binary)
+    registry = build_function_registry(funcs, cfg, cfg.target_binary)
 
     unique_vas = {e.va for e in entries}
-    ghidra_count, list_count, both_count, thunk_count = count_detection_sources(registry)
+    inventory_count, thunk_count = count_inventory(registry)
     console.print(
         f"Found {len(entries)} annotations ({len(unique_vas)} unique VAs); "
-        f"inventory: {len(registry)} functions "
-        f"(list: {list_count}, ghidra: {ghidra_count}, both: {both_count}, "
-        f"thunks: {thunk_count})"
+        f"inventory: {inventory_count} functions (thunks: {thunk_count})"
     )
 
     if not cfg.target_binary.exists():

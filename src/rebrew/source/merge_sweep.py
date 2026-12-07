@@ -45,7 +45,7 @@ lazy from rebrew.catalog import (
 )
 lazy from rebrew.compare.coff_reloc import build_name_to_va
 lazy from rebrew.compiler.overrides import resolve_compile_overrides
-lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
+lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes, load_binary
 lazy from rebrew.metadata.bindings import derive_c_symbol, read_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_roots
@@ -731,10 +731,7 @@ def main(
     if not funcs:
         error_exit("No function inventory — run `rebrew intake` first", json_mode=json_output)
     info = load_binary(cfg.target_binary)
-    ghidra_path = inventory_path_for(cfg.reversed_dir, cfg)
-    registry = build_function_registry(
-        funcs, cfg, ghidra_path=ghidra_path, bin_path=cfg.target_binary
-    )
+    registry = build_function_registry(funcs, cfg, bin_path=cfg.target_binary)
     if not registry:
         error_exit("No functions in registry", json_mode=json_output)
 

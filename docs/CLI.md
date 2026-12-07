@@ -5691,7 +5691,8 @@ library identified, and the code account when the section size is known) are
 `rebrew status`'s own figures, including the caption
 `Matched functions, identified libraries, and alignment padding.`  `identified_bytes` / `identified_pct` in
 `--json` are the `.text` bytes claimed by any bound function, stubs and
-library code included, and the terminal prints that figure as `Identified spans`.
+library code included, and the terminal prints that figure as `Identified spans`,
+then `Inventory functions: N, IAT thunks: M` from the one inventory the registry reads.
 `registry` is the inventory size.  The coverage
 document `rebrew coverage export --output snapshots/` writes stores the same globals: this target's
 catalog plus annotated globals whose data module is visible to the target (the
@@ -5840,7 +5841,10 @@ rebrew sync watch
 
 `rebrew sync create-functions [OPTIONS]`
 
-Create missing functions through the configured structural backend.
+Request a function for every inventory VA with a canonical size (IAT thunks
+skipped) through the configured structural backend. The registry does not know
+which ones Ghidra has; Ghidra answers "already exists" for those, which counts
+as applied.
 
 A completed apply prints its progress, then exits 2 when `errors` is non-zero.
 `--json` prints `applied`, `errors`, and `operations` on stdout before that exit.

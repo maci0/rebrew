@@ -170,15 +170,18 @@ def build_new_function_commands(
     program_path: str,
     iat_thunks: set[int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Generate create-function commands for functions in the list but not detected by Ghidra."""
+    """Generate create-function commands for every sized inventory function but IAT thunks.
+
+    The registry does not know which of them Ghidra already has; Ghidra answers
+    "already exists" for those, which the apply step counts as done.
+    """
     commands: list[dict[str, Any]] = []
     thunk_set = iat_thunks or set()
 
     for va, entry in sorted(registry.items()):
         if va in thunk_set:
             continue
-        detected = entry.get("detected_by", [])
-        if "list" in detected and "ghidra" not in detected:
+        if "list" in entry.get("detected_by", []):
             canonical = entry.get("canonical_size", 0)
             if canonical <= 0:
                 continue

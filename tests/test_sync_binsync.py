@@ -169,23 +169,19 @@ class TestBuilders:
         assert len(ops) == 1
         assert ops[0]["args"]["addressOrSymbol"] == "0x00000000"
 
-    def test_create_functions_list_only_entry(self) -> None:
+    def test_create_functions_for_every_sized_inventory_function(self) -> None:
+        """The registry has no Ghidra source, so every sized inventory function is
+        requested; Ghidra answers "already exists" for one it has (D-engines10-1007)."""
         registry = {
-            0x1000: {
-                "detected_by": ["list"],  # not in Ghidra → create
-                "canonical_size": 64,
-                "size_by_tool": {"list": 64},
-            },
-            0x2000: {
-                "detected_by": ["list", "ghidra"],  # already there → skip
-                "canonical_size": 32,
-                "size_by_tool": {"list": 32},
-            },
+            0x1000: {"detected_by": ["list"], "canonical_size": 64},
+            0x2000: {"detected_by": ["list"], "canonical_size": 32},
+            0x3000: {"detected_by": ["list"], "canonical_size": 0},
+            0x4000: {"detected_by": ["exports"], "canonical_size": 0},
+            0x5000: {"detected_by": ["list"], "canonical_size": 6},
         }
-        ops = build_new_function_commands(registry, "/x.dll")
-        assert len(ops) == 1
-        assert ops[0]["tool"] == "create-function"
-        assert ops[0]["args"]["address"] == "0x00001000"
+        ops = build_new_function_commands(registry, "/x.dll", iat_thunks={0x5000})
+        assert [op["tool"] for op in ops] == ["create-function"] * 2
+        assert [op["args"]["address"] for op in ops] == ["0x00001000", "0x00002000"]
 
 
 class TestTypeImport:

@@ -881,7 +881,6 @@ def list_uncovered(
         reg = build_function_registry(
             cached_function_list(cfg),
             cfg,
-            None,
             getattr(cfg, "target_binary", None),
         )
         for va, entry in reg.items():
@@ -889,7 +888,7 @@ def list_uncovered(
                 continue  # ghidra size wins on conflict
             funcs_by_va[va] = (
                 entry["canonical_size"],
-                entry.get("list_name") or entry.get("ghidra_name") or f"FUN_{va:08x}",
+                entry.get("list_name") or f"FUN_{va:08x}",
             )
     except OSError, ValueError, KeyError:
         # The batch still works off the Ghidra cache alone, but it loses every
@@ -1647,16 +1646,13 @@ def main(
             reg_entry = build_function_registry(
                 cached_function_list(cfg),
                 cfg,
-                None,
                 getattr(cfg, "target_binary", None),
             ).get(va_int)
         except OSError, ValueError, KeyError:
             reg_entry = None  # no usable inventory — fall through to not-found
         if reg_entry and reg_entry["canonical_size"] > 0:
             size = reg_entry["canonical_size"]
-            ghidra_name = (
-                reg_entry.get("list_name") or reg_entry.get("ghidra_name") or f"FUN_{va_int:08x}"
-            )
+            ghidra_name = reg_entry.get("list_name") or f"FUN_{va_int:08x}"
         else:
             error_exit(
                 f"VA 0x{va_int:08x} not found in {FUNCTION_STRUCTURE_JSON}",

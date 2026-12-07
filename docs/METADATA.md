@@ -544,9 +544,9 @@ See [the CLI contract](CLI.md#rebrew-source-document-assembly).
 
 | Fact | Canonical store | Derived/cached copies |
 |---|---|---|
-| Function **identity** (which VAs are functions) | merged registry (`catalog/registry.py`: discovery inventory + `function_structure.json` + exports, minus IAT slots) | the coverage document's `functions` array (the grid is built in-process by `catalog/grid.py` and has no file of its own) |
+| Function **identity** (which VAs are functions) | registry (`catalog/registry.py`: the discovery inventory `function_structure.json` + exports, minus IAT slots) | the coverage document's `functions` array (the grid is built in-process by `catalog/grid.py` and has no file of its own) |
 | Function **size** | registry `canonical_size` (`+ size_reason`): the compile contract is stored metadata `SIZE` | the coverage document's `functions[].size` |
-| Function **name** | C definition name (or the row's `name` / catalog fallback). The `MODULE.0xVA` key is the address | the coverage document's `functions[].name`, plus `list_name`/`ghidra_name` preserving the other authorities |
+| Function **name** | C definition name (or the row's `name` / catalog fallback). The `MODULE.0xVA` key is the address | the coverage document's `functions[].name`, plus `list_name` (the inventory name; `ghidra_name` is kept empty) |
 | Match **STATUS** | `rebrew-functions.toml`, through `update_source_status` or `update_statuses_batch` in `rebrew.metadata.functions`. See the writer and verdict rules below. | `functions[].status` and `history[]` in coverage, plus the selected verify-cache overlay in status and todo |
 | **BLOCKER / BLOCKER_DELTA** | `rebrew-functions.toml`, through `update_field` and `remove_field` in `rebrew.metadata.functions`. See the CLI writers below. | `functions[].blocker` and `blockerDelta` in coverage, status/todo counts, lint W005 for a STUB without a blocker |
 | **cflags / toolchain** | `rebrew-functions.toml` (per-function) → `rebrew-libraries.toml` (per-library, walk-up) → matching per-module `cflags_presets` (CFLAGS only) → project defaults, resolved by `resolve_compile_overrides` | the coverage document's `functions[].cflags` |
@@ -556,7 +556,7 @@ See [the CLI contract](CLI.md#rebrew-source-document-assembly).
 | **Import order / IAT** | original binary (IAT order), captured into `layout/<target>/` | `crt_region/crt_imports.c` (`#pragma comment(linker, "/include:__imp_...")`), `layout/<target>/rebrew-layout.toml` `imports[]` |
 | **`.data` / BSS layout** | `rebrew-data.toml` (symbols) + `layout/<target>/data.hex` (reference bytes) | `src/link_stubs.c` (`g_bss_tail` pad, mutated by `rebrew build calibrate-bss`), `<reversed_dir>/bss_padding.c` (`rebrew data fix-bss`; `gap_<va:08x>[N]` dummy arrays for detected gaps), `_dpad_<addr>[N]` pads inserted into `.c` files by `rebrew data layout fill` (byte-exact from the reference in the raw region, zero-init for BSS), `rebrew-layout.toml` `sections[.data].vs` |
 | **Export table** | original binary, captured into `layout/<target>/` (`exports`, `export_stamp`, `exp_rva`) | `<target>.def` (`name @ ordinal` for the linker) |
-| **Ghidra provenance** (names/sizes) | `src/<target>/function_structure.json`, `ghidra_data_labels.json` (external exports, provenance-stamped) | registry `list_name`/`ghidra_name`, the coverage document's `functions[].detected_by` / `size_by_tool` / `size_reason` |
+| **Ghidra provenance** (names/sizes) | `src/<target>/function_structure.json`, `ghidra_data_labels.json` (external exports, provenance-stamped) | registry `list_name`, the coverage document's `functions[].detected_by` / `size_by_tool` / `size_reason` |
 
 Byte-match verdicts come from `rebrew test`, `rebrew verify`, validated
 `match` promotions, or the preliminary whole-function byte check in

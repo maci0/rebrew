@@ -1,7 +1,8 @@
-"""catalog/registry.py - Function registry building and size resolution.
+"""catalog/registry.py - Function registry building.
 
-Merges discovery inventory and Ghidra function lists into a unified registry with
-size resolution (jump table detection, padding absorption, etc.).
+Builds one registry from the target's discovery inventory (``function_structure.json``,
+read by :func:`rebrew.catalog.cached_function_list`) and its configured DLL exports.
+The inventory is the only size source.
 """
 
 import logging
@@ -10,7 +11,6 @@ lazy import struct
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-lazy from rebrew.binary.sections import has_back_jumps, trim_trailing_padding
 lazy from rebrew.config import ProjectConfig, arch_byte_order, arch_pointer_size
 
 logger = logging.getLogger(__name__)
@@ -20,15 +20,16 @@ class RegistryEntry(TypedDict, total=False):
     """Type-safe schema for a single function in the registry.
 
     All fields are technically optional (``total=False``), but
-    ``_new_registry_entry`` always sets: ``detected_by``, ``size_by_tool``,
-    ``list_name``, ``ghidra_name``, ``is_thunk``, ``is_export``, ``canonical_size``.
-    ``size_reason`` is set alongside ``canonical_size`` during registry construction.
+    ``_new_registry_entry`` always sets every one.  ``detected_by`` names the
+    sources that list the VA: ``"list"`` (the inventory) and ``"exports"`` (the
+    config's ``dll_exports``).  ``size_by_tool`` holds the inventory size under
+    ``"list"``, absent for an export-only VA or one in ``r2_bogus_vas``;
+    ``canonical_size`` is that size or 0, and ``size_reason`` is ``"list"`` or ``"none"``.
     """
 
     detected_by: list[str]
     size_by_tool: dict[str, int]
     list_name: str
-    ghidra_name: str
     is_thunk: bool
     is_export: bool
     canonical_size: int
@@ -52,10 +53,10 @@ def _new_registry_entry(
         detected_by=[],
         size_by_tool={},
         list_name="",
-        ghidra_name="",
         is_thunk=va in iat_thunks,
         is_export=is_export or (va in cfg.dll_exports if cfg else False),
         canonical_size=0,
+        size_reason="none",
     )
 
 
@@ -136,81 +137,6 @@ def is_jump_table(
 
 
 # ---------------------------------------------------------------------------
-# Canonical size resolution
-# ---------------------------------------------------------------------------
-
-
-def _resolve_canonical_size(
-    sizes: dict[str, int],
-    va: int,
-    text_data: bytes | None,
-    text_va: int,
-    text_size: int,
-    arch: str = "x86_32",
-    endian: str = "",
-) -> tuple[int, str]:
-    """Resolve canonical size when multiple sources disagree.
-
-    Handles missing sources and, when list_size > ghidra_size, checks if
-    the extra bytes are jump table / padding.  *arch* and *endian* are the
-    target's, so the jump-table probe reads pointer slots at the right width
-    and byte order.  Returns (canonical_size, reason_string).
-    """
-    ghidra_size = sizes.get("ghidra", 0)
-    list_size = sizes.get("list", 0)
-
-    if not ghidra_size and not list_size:
-        return 0, "none"
-
-    if not ghidra_size:
-        return list_size, "list (only source)"
-    if not list_size:
-        return ghidra_size, "ghidra (only source)"
-
-    if ghidra_size >= list_size:
-        return ghidra_size, "ghidra (larger or equal)"
-
-    # list_size > ghidra_size — check if extra bytes are jump table / padding
-    if text_data is None:
-        return ghidra_size, "ghidra (no binary data to verify)"
-
-    func_offset = va - text_va
-    ghidra_end = func_offset + ghidra_size
-    list_end = func_offset + list_size
-
-    if func_offset < 0 or ghidra_end < 0 or list_end > len(text_data):
-        return ghidra_size, "ghidra (extra bytes out of range)"
-
-    extra = text_data[ghidra_end:list_end]
-    if not extra:
-        return ghidra_size, "ghidra (no extra bytes)"
-
-    if trim_trailing_padding(extra) == 0:
-        return list_size, "list (includes tail padding)"
-
-    if is_jump_table(extra, text_va, text_size, arch, endian):
-        return list_size, "list (includes jump table)"
-
-    # Out-of-line code: jmp/jcc in the extra bytes targeting func_start..ghidra_end
-    if has_back_jumps(extra, func_offset, ghidra_end, base_offset=ghidra_end):
-        return list_size, "list (includes out-of-line code)"
-
-    # A region with no ret and no padding is straight-line code of the SAME
-    # function — Ghidra truncated the size (out-of-line tails, string-pointer
-    # arrays, etc.).  Trust the list size there: a truncated canonical size
-    # silently drops real code from comparisons, while an over-count at worst
-    # makes the byte comparison visibly mismatch.
-    #
-    # The RET-byte heuristic applies only to x86. Other architectures
-    # take the conservative default when earlier evidence is inconclusive.
-    if arch.startswith("x86") and 0xC3 not in extra and 0xC2 not in extra:
-        return list_size, "list (code tail, no terminator)"
-
-    # Default: trust Ghidra when we can't identify the extra bytes
-    return ghidra_size, "ghidra (unrecognized extra bytes)"
-
-
-# ---------------------------------------------------------------------------
 # Registry builder
 # ---------------------------------------------------------------------------
 
@@ -218,19 +144,11 @@ def _resolve_canonical_size(
 def build_function_registry(
     funcs: Sequence[Mapping[str, Any]],
     cfg: ProjectConfig | None,
-    ghidra_path: Path | None = None,
     bin_path: Path | None = None,
 ) -> dict[int, RegistryEntry]:
-    """Build a unified function registry merging discovery + ghidra + exports.
+    """Build the function registry from the inventory rows *funcs* and the exports.
 
-    Returns dict keyed by VA with:
-        detected_by: list of tool names
-        size_by_tool: {tool: size}
-        list_name / ghidra_name: tool-specific names
-        is_thunk: bool
-        is_export: bool
-        canonical_size: best-known size
-        size_reason: explanation for chosen canonical size
+    Returns a dict keyed by VA; :class:`RegistryEntry` documents the fields.
 
     VAs inside the PE import-address table are dropped — they are data, not
     functions.  MSVC PEs place the IAT at the START of ``.text`` (before the
@@ -261,29 +179,9 @@ def build_function_registry(
         list_size = int(func["size"])
         if va not in r2_bogus:
             entry["size_by_tool"]["list"] = list_size
+            entry["canonical_size"] = list_size
+            entry["size_reason"] = "list" if list_size else "none"
         entry["list_name"] = str(func["name"])
-
-    # --- Function structure (from cached JSON) ---
-    from rebrew.catalog.loaders import load_function_structure
-
-    structure_entries = load_function_structure(ghidra_path) if ghidra_path else []
-
-    for struc_func in structure_entries:
-        va = struc_func.va
-        tool_name = struc_func.tool_name or struc_func.name
-        if (
-            struc_func.size == 0
-            or va in iat_vas
-            or struc_func.name.startswith("case.")
-            or tool_name.startswith("case.")
-        ):
-            continue
-
-        entry = _entry_for(registry, va, cfg, iat_thunks)
-        if "ghidra" not in entry["detected_by"]:
-            entry["detected_by"].append("ghidra")
-        entry["size_by_tool"]["ghidra"] = struc_func.size
-        entry["ghidra_name"] = tool_name
 
     # --- Exports ---
     exports: dict[int, str] = cfg.dll_exports if cfg else {}
@@ -292,63 +190,14 @@ def build_function_registry(
         if "exports" not in entry["detected_by"]:
             entry["detected_by"].append("exports")
 
-    # --- Load .text section data ---
-    text_data: bytes | None = None
-    text_va = 0
-    text_size_val = 0
-    # Target identity for the jump-table probe.  The image header's own byte
-    # order wins over the arch default, so a little-endian MIPS build is not
-    # probed as big-endian.
-    target_arch = "x86_32"
-    target_endian = ""
-    # is_file(), not exists(): an unset target_binary is the truthy ``Path(".")``
-    # (see list_uncovered's function_list note), and handing a directory to
-    # LIEF aborts the process with bad_alloc instead of returning None.
-    if bin_path and Path(bin_path).is_file():
-        try:
-            from rebrew.formats.binary_loader import load_binary
-
-            info = load_binary(bin_path)
-            target_arch = info.arch or target_arch
-            target_endian = info.endian
-            if ".text" in info.sections:
-                sec = info.sections[".text"]
-                text_va = sec.va
-                text_size_val = sec.size
-                raw = getattr(sec, "raw_size", sec.size)
-                text_data = info.data[sec.file_offset : sec.file_offset + raw]
-        except OSError, KeyError, ValueError:
-            logger.debug(".text section load failed for %s", bin_path, exc_info=True)
-
-    # --- Resolve canonical size ---
-    for va, entry in registry.items():
-        sizes = entry["size_by_tool"]
-        canonical, reason = _resolve_canonical_size(
-            sizes, va, text_data, text_va, text_size_val, target_arch, target_endian
-        )
-        entry["canonical_size"] = canonical
-        entry["size_reason"] = reason
-
     return registry
 
 
-def count_detection_sources(registry: dict[int, RegistryEntry]) -> tuple[int, int, int, int]:
-    """Count ghidra/list/both/thunk detection breakdown across registry entries.
+def count_inventory(registry: dict[int, RegistryEntry]) -> tuple[int, int]:
+    """``(inventory functions, IAT thunks)`` in *registry*.
 
-    Shared by the catalog CLI and ``rebrew verify`` summary output so both
-    surfaces report identical source statistics.
+    Shared by the catalog CLI and ``rebrew verify`` so both print the same counts.
     """
-    ghidra_count = list_count = both_count = thunk_count = 0
-    for entry in registry.values():
-        detected = entry["detected_by"]
-        has_ghidra = "ghidra" in detected
-        has_list = "list" in detected
-        if has_ghidra:
-            ghidra_count += 1
-        if has_list:
-            list_count += 1
-        if has_ghidra and has_list:
-            both_count += 1
-        if entry["is_thunk"]:
-            thunk_count += 1
-    return ghidra_count, list_count, both_count, thunk_count
+    listed = sum(1 for entry in registry.values() if "list" in entry["detected_by"])
+    thunks = sum(1 for entry in registry.values() if entry["is_thunk"])
+    return listed, thunks

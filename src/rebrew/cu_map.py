@@ -28,7 +28,7 @@ lazy from rebrew.catalog import (
     build_function_registry,
     is_jump_table,
 )
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.formats.binary_loader import capstone_config_for, extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
 lazy from rebrew.utils import TerminalTable
@@ -362,7 +362,7 @@ def _cluster_to_dict(
     func_dicts: list[dict[str, Any]] = []
     for idx, va in enumerate(cluster.functions):
         entry = registry.get(va, {})
-        name = entry.get("list_name") or entry.get("ghidra_name") or ""
+        name = entry.get("list_name") or ""
         size = int(entry.get("canonical_size", 0))
         # gap_after: gap class for the gap after this function, None for last
         gap_after: str | None = None
@@ -420,10 +420,7 @@ def run_cu_map(json_output: bool = False, target: str | None = None) -> None:
             "No function inventory (needed here) — run `rebrew intake` first", json_mode=json_output
         )
 
-    reversed_dir = cfg.reversed_dir
-    ghidra_path = inventory_path_for(reversed_dir, cfg)
-
-    registry = build_function_registry(funcs, cfg, ghidra_path=ghidra_path, bin_path=bin_path)
+    registry = build_function_registry(funcs, cfg, bin_path=bin_path)
 
     clusters = cluster_functions(registry, info, cfg)
 

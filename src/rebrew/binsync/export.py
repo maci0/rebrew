@@ -42,7 +42,7 @@ lazy from rebrew.binsync.state import (
     sync_health_messages,
 )
 lazy from rebrew.catalog import scan_reversed_dir
-lazy from rebrew.config import ProjectConfig, inventory_path_for
+lazy from rebrew.config import ProjectConfig
 lazy from rebrew.metadata.bindings import span_contains_factory
 lazy from rebrew.utils import is_safe_c_ident, md5_file, parse_int_literal, strip_body
 
@@ -416,9 +416,8 @@ def export_state(
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             funcs = cached_function_list(cfg)
-        ghidra_path = inventory_path_for(cfg.reversed_dir, cfg)
         bin_path = cfg.target_binary
-        registry = build_function_registry(funcs, cfg, ghidra_path, bin_path)
+        registry = build_function_registry(funcs, cfg, bin_path)
         reversed_vas = {e.va for e in func_entries}
         # `va in reversed_vas` is an exact START match, so a catalog VA falling
         # *inside* an annotated function was exported as a separate function.
@@ -449,9 +448,7 @@ def export_state(
             # derives the symbol, so stdcall decoration @N would be double-counted
             # if we pre-decorate here, and calling convention is unknown for
             # catalog-only entries anyway.
-            raw_name = (
-                reg_entry.get("list_name") or reg_entry.get("ghidra_name") or f"func_{va:08x}"
-            )
+            raw_name = reg_entry.get("list_name") or f"func_{va:08x}"
             catalog_func_entries.append(
                 _CatalogFunction(
                     va=va,

@@ -8,7 +8,7 @@ Merges function sources (discovery inventory, Ghidra JSON, binary exports) into 
 |--------|------|
 | `models.py` | `FunctionEntry`, `GhidraDataLabel` |
 | `loaders.py` | Ghidra/discovery I/O, `scan_reversed_dir` (its per-source reads are `scan_source_bindings`, which a caller needing both passes back as `source_bindings=`), `parse_rizin_afl` |
-| `registry.py` | `build_function_registry` + canonical size resolution |
+| `registry.py` | `build_function_registry` (inventory + exports, inventory sizes), `count_inventory`, `is_jump_table` |
 | `grid.py` | `build_coverage_data` (coverage grid) |
 | `pipeline.py` | `build_catalog_data` (scan/registry/grid dict; may write derived caches, no metadata changes or exports) |
 | `inventory.py` | `repair_inventory_extents` (guarded native inventory extent repairs) |
@@ -18,16 +18,11 @@ Externals (the only allowed imports from other Rebrew packages): `binary.section
 
 ## Data flow
 
-Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery/Ghidra JSON → `load_function_structure`; binary → `load_binary`. Then `build_function_registry` (merge by VA, canonical size) → `build_coverage_data` → the dict shared by live project views and `rebrew coverage export --output <directory>`.
+Reversed `.c` + `library_*.h` → `scan_reversed_dir` → annotations; discovery/Ghidra JSON → `load_function_structure`; binary → `load_binary`. Then `build_function_registry` (inventory rows and exports by VA, the inventory size as canonical) → `build_coverage_data` → the dict shared by live project views and `rebrew coverage export --output <directory>`.
 
 ## Invariants
 
-- **Canonical size.** When the discovery list is longer than Ghidra's extent,
-  `_resolve_canonical_size` keeps the list size if the extra bytes are padding
-  (`0x90`/`0xCC`), a jump or switch table, or out-of-line code detected by the
-  x86-32 back-jump probe. On x86 targets it also accepts a tail without the
-  `0xC3`/`0xC2` `ret` bytes. With unavailable or inconclusive bytes, keep the
-  Ghidra size.
+- **One inventory.** `build_function_registry` reads the rows `cached_function_list` returns and nothing else: `detected_by` is `["list"]` (plus `"exports"`), `size_by_tool` holds only `list`, and `canonical_size` is that size (0 for an export-only VA or one in `r2_bogus_vas`). A second read of the same file is not a second source.
 - **Target byte order**: jump-table probes read pointer slots through `config.arch_byte_order(arch, endian)`, where `endian` is `BinaryInfo.endian`. The image header wins over the arch default (a little-endian MIPS build is little-endian); an empty `endian` falls back to `arch_is_big_endian`. Pass the loaded image's `arch`/`endian` down rather than defaulting to `x86_32`, which also picks the wrong pointer width.
 - **Gap absorption.** A predecessor absorbs switch data identified by a Ghidra
   `data` label or jump-table probe, out-of-line code, or a tail of at most

@@ -34,7 +34,7 @@ from rebrew.cli import (
     run_cli,
 )
 from rebrew.ghidra.client import DEFAULT_MCP_ENDPOINT
-lazy from rebrew.config import ConfigError, inventory_path_for, validate_http_url
+lazy from rebrew.config import ConfigError, validate_http_url
 lazy from rebrew.ghidra.commands import (
     build_bookmark_commands,
     build_new_function_commands,
@@ -369,9 +369,7 @@ def execute_sync(
         from rebrew.catalog import build_function_registry, cached_function_list
 
         funcs = cached_function_list(cfg)
-        registry = build_function_registry(
-            funcs, cfg, inventory_path_for(cfg.reversed_dir, cfg), cfg.target_binary
-        )
+        registry = build_function_registry(funcs, cfg, cfg.target_binary)
         structural_ops += build_new_function_commands(
             registry, program_path, iat_thunks=set(cfg.iat_thunks)
         )

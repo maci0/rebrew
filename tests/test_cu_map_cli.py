@@ -43,7 +43,7 @@ def _setup(
     )
     monkeypatch.setattr(
         "rebrew.cu_map.build_function_registry",
-        lambda funcs, cfg, ghidra_path=None, bin_path=None: registry or {},
+        lambda funcs, cfg, bin_path=None: registry or {},
     )
     monkeypatch.setattr(
         "rebrew.cu_map.cluster_functions", lambda *a, **k: clusters if clusters is not None else []

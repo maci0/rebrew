@@ -72,17 +72,12 @@ Function identity and state live in `rebrew-functions.toml`; `status`,
   ADDRESS anchors (ADR-030; old reccmp-style inline marker blocks are rejected).
 - Loads optional `function_structure.json` (discovery inventory / Ghidra
   export).
-- Builds a unified registry merging:
-  - Canonical function metadata rows (`rebrew-functions.toml`) bound to sources
-  - Ghidra functions
-  - Bare discovery entries (size-only, no name)
-- Resolves canonical sizes (catalog wins over the annotation). Ghidra's size
-  wins by default, but byte heuristics can select the larger function-list
-  size for tail padding, a jump table, or out-of-line code. An additional
-  x86-only heuristic selects it when the extra bytes contain neither RET
-  encoding (`0xC3` / `0xC2`); that byte test does not prove a code tail.
-  `--summary` reports `Size disagree: N` when Ghidra and the discovery
-  list disagree on size. The summary gives an aggregate count.
+- Builds a registry from the target's function inventory
+  (`function_structure.json`, written by `rebrew intake`, `rebrew binary
+  functions` or a Ghidra export) and the configured DLL exports, joined with
+  the canonical function metadata rows (`rebrew-functions.toml`) bound to sources.
+- Takes each function's canonical size from the inventory (catalog wins over
+  the annotation). `--summary` prints `Inventory functions: N, IAT thunks: M`.
 - Outputs in any combination of modes:
   - Default (no flags): scan + validate, and print the summary table.  No
     coverage export is written by `catalog` itself; derived caches under
@@ -199,12 +194,11 @@ Output `.bin` files land in the configured `bin_dir`.
 4. The user then runs `rebrew test` on the candidates and many promote to
    EXACT/RELOC because the CRT source already compiles to identical bytes.
 
-### Story 3: Resolving a Ghidra/annotation size disagreement
+### Story 3: Resolving an inventory/annotation size disagreement
 
-1. `rebrew coverage catalog --summary` reports `Size disagree: N`.
-   The user runs `rebrew coverage export --output snapshots/` and inspects
+1. The user runs `rebrew coverage export --output snapshots/` and inspects
    the function's `size_by_tool` at its VA. The stored `SIZE` for
-   `_my_func` is 42, and Ghidra reports 47.
+   `_my_func` is 42, and the inventory reports 47.
 2. After checking that the catalog selected 47 as the canonical extent,
    the user runs `rebrew coverage catalog --fix-sizes` to update
    `rebrew-functions.toml`.

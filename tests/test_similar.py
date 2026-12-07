@@ -99,14 +99,14 @@ class TestFindSimilar:
         self, monkeypatch: pytest.MonkeyPatch, extract: dict[int, bytes]
     ) -> list[dict[str, Any]]:
         registry: dict[int, dict[str, Any]] = {
-            0x1000: {"canonical_size": 6, "list_name": "_query", "ghidra_name": ""},
-            0x2000: {"canonical_size": 6, "list_name": "_twin", "ghidra_name": ""},
-            0x3000: {"canonical_size": 3, "list_name": "_other", "ghidra_name": ""},
+            0x1000: {"canonical_size": 6, "list_name": "_query"},
+            0x2000: {"canonical_size": 6, "list_name": "_twin"},
+            0x3000: {"canonical_size": 3, "list_name": "_other"},
         }
         monkeypatch.setattr("rebrew.catalog.cached_function_list", lambda cfg: [])
         monkeypatch.setattr(
             "rebrew.catalog.build_function_registry",
-            lambda funcs, cfg, ghidra, bin_path: registry,
+            lambda funcs, cfg, bin_path: registry,
         )
         monkeypatch.setattr(binary_loader, "load_binary", lambda _: object())
         monkeypatch.setattr(

@@ -87,9 +87,10 @@ a text editor. Without sync:
 
 ### Structural operations (ReVa MCP)
 
-- `sync create-functions`: creates Ghidra functions for every listed VA Ghidra has
-  not already detected (IAT thunks and entries with no canonical size are
-  skipped); when `sync pull --create-functions` is used, creates the imported VAs in Ghidra.
+- `sync create-functions`: requests a Ghidra function for every inventory VA
+  with a canonical size, IAT thunks skipped; Ghidra answers "already exists" for
+  one it has, which counts as done. When `sync pull --create-functions` is used,
+  creates the imported VAs in Ghidra.
 - `sync bookmarks`: sets status bookmarks in Ghidra via ReVa MCP.
 - `sync pull-data`: pulls data labels from Ghidra and generates `rebrew_globals.h`.
 - `--endpoint URL` overrides the ReVa MCP default
