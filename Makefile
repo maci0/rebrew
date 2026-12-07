@@ -28,6 +28,10 @@ SHELL := /bin/sh
 # own workers.
 .NOTPARALLEL:
 
+# Delete a file target a failed recipe leaves behind (dist/rebrew.buildinfo),
+# so an interrupted build cannot read as up to date on the next run.
+.DELETE_ON_ERROR:
+
 # Prefer lockfile-pinned deps. Override with `make setup UV_SYNC_FLAGS=` if needed.
 # --locked, not --frozen: --frozen only skips the lock update, it never checks
 # that uv.lock still matches pyproject.toml, so a dependency edited without
@@ -736,7 +740,8 @@ doctor:
 # here would cache different objects than CI's pinned run.
 test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
 	mkdir -p build/coverage
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest tests/ -v -rs --tb=short --durations=50 --junitxml=build/coverage/junit-test.xml
 
 # Fast edit-test loop: one file or pytest node id.  Only warns about the host
@@ -748,7 +753,8 @@ test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-u
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-extras
 	mkdir -p build/coverage
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen pytest $(T) --durations=20 --junitxml=$(TEST_ONE_JUNITXML) $(FLAGS) -v -rs --tb=short
 
 # Coverage floor (AGENTS.md: ratchet up, never down).  slipcover ignores
@@ -761,7 +767,8 @@ test-one: warn-nasm warn-bun warn-patch warn-unshare-build ensure-uv warn-test-e
 # clears the previous run in build/coverage as before.
 COVERAGE_TIMINGS_DIR ?=
 coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-uv ensure-test-extras
-	SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \
 		uv run --frozen python tools/coverage_shards.py --fail-under $(COV_FLOOR) $(if $(COVERAGE_TIMINGS_DIR),--timings-dir $(COVERAGE_TIMINGS_DIR),)
 
 # Run linting.  The path is `.` (ruff's default, the same scope the
@@ -770,7 +777,9 @@ coverage: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensu
 # otherwise be invisible to the CI gate while the local hook still flagged it.
 # Gitignored scratch trees are excluded in [tool.ruff] extend-exclude.
 lint: ensure-uv
-	uv run --frozen ruff check .
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen ruff check .
 
 # Run formatting.  Same scope as `lint` (`.`), minus docs/: `ruff format .`
 # also reformats the Python snippets inside docs/*.md, which the pre-commit
@@ -780,11 +789,15 @@ lint: ensure-uv
 # Python file, so a new top-level script is formatted and checked by the same
 # commands the local hook runs.
 format: ensure-uv
-	uv run --frozen ruff format . --exclude docs
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen ruff format . --exclude docs
 
 # Verify formatting without mutating the source tree
 format-check: ensure-uv
-	uv run --frozen ruff format --check . --exclude docs
+	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
+		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 \
+		uv run --frozen ruff format --check . --exclude docs
 
 # Verify every shipped C source is clang-formatted (see .clang-format),
 # derived from `find src -name '*.c' | LC_ALL=C sort` like c-unoptimized-check, so a new

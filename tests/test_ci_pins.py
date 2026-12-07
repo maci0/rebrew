@@ -1262,6 +1262,27 @@ class TestCiPins:
                 "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe
             ), target
 
+    def test_test_and_lint_targets_unset_ambient_python_and_git_env(self) -> None:
+        """`make test` / `lint` / `format*` must not inherit a shadow env.
+
+        Every artifact-producing recipe neutralizes PYTHONPATH and the
+        GIT_* family (a shadow module on PYTHONPATH hijacks the pinned
+        interpreter's imports; a hook-exported GIT_DIR redirects fixture
+        repos), but the test/coverage/lint/format recipes ran `uv run`
+        bare, so the same tree could pass or fail depending on the
+        caller's exported env.  `format` rewrites the tree, so an
+        ambient shadow there is worse than a wrong verdict in `test`.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        ambient = "env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR"
+        for target in ("test:", "test-one:", "coverage:", "lint:", "format:", "format-check:"):
+            recipe = text.split(f"\n{target}", 1)[1].split("\n\n", 1)[0]
+            assert ambient in recipe, target
+            assert (
+                "SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0" in recipe
+            ), target
+            assert "PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1" in recipe, target
+
     def test_buildinfo_rule_rebuilds_on_a_source_edit(self) -> None:
         """A stale dist/ must not pass `sdist-check` / `smoke-wheel`.
 
