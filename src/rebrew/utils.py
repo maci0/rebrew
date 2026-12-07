@@ -699,8 +699,7 @@ _SOURCE_TEXT_MEMO_BY_PATH: dict[str, set[_SourceMemoKey]] = {}
 #: rewrite can share ``(mtime, ctime, size, ino)`` with the bytes a memo
 #: holds.  This is git's racily-clean rule: stat-keyed memos may only be
 #: *published* for a file older than the window, never trusted inside it.
-#: Same policy as ``verify/hash._RACY_NS``; duplicated here because
-#: ``utils`` is the leaf layer.
+#: Duplicated here because ``utils`` is the leaf layer.
 _RACY_NS = 2_000_000_000
 
 #: (wall, monotonic) pair from the first :func:`is_racy_stat` call (or the

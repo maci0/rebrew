@@ -277,11 +277,6 @@ def compiler_error_excerpt(err: str, limit: int = 200) -> str:
     return chosen[-1][-limit:]
 
 
-#: A candidate body this small against a much larger target is an
-#: unimplemented skeleton stub (see classify_compare_result).
-_STUB_BODY_MAX_BYTES = 8
-_STUB_TARGET_MIN_BYTES = 12
-
 # Wine prefixes configured with "Emulate a virtual desktop" (winecfg) pop a
 # window on every compiler invocation, and bare `wine` fails outright under
 # CI with no DISPLAY.  We point wine at a persistent Xvfb (compiler/headless.py) -

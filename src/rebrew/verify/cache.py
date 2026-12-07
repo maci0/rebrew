@@ -214,9 +214,6 @@ _VERIFY_CACHE_MEMO: LRUCache[tuple[str, int, int, int, int], dict[str, Any] | No
 _VERIFY_CACHE_MEMO_LOCK = threading.Lock()
 #: Content hash per memo key, only trusted inside the racy window below.
 _VERIFY_CACHE_MEMO_HASH: dict[tuple[str, int, int, int, int], str | None] = {}
-#: A file whose mtime is this recent may have been rewritten in place at the
-#: same stat tick (coarse mtime/ctime steps); validate by content hash then.
-_VERIFY_CACHE_RACY_NS = 2_000_000_000
 
 
 @atexit.register

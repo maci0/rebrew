@@ -61,13 +61,6 @@ _HASH_CHUNK = 1 << 20
 #: many linked targets without retaining every historical build.
 _HASH_MEMO_MAX = 32
 
-#: A same-size rewrite that restores the old mtime inside one stat tick
-#: leaves (mtime, size, inode, ctime) unchanged, so the memo above cannot
-#: distinguish it.  ctime cannot be restored by utime, so a file whose
-#: ctime is this fresh is rehashed instead of served from the memo (the
-#: same racy-window rule as the verify cache).
-_HASH_RACY_NS = 2_000_000_000
-
 _hash_lock = threading.Lock()
 _hash_memo: dict[tuple[str, int, int, int, int], str] = {}
 

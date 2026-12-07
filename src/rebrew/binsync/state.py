@@ -1307,7 +1307,6 @@ _SIMPLE_TYPE_RE = re.compile(r"[A-Za-z_][\w ]*[\s*]*\Z")
 _ALIAS_DEPTH = 4
 
 _WORD_RE = re.compile(r"\b[A-Za-z_]\w*\b")
-_IDENT_RE = re.compile(r"[A-Za-z_]\w*")
 
 #: Hot-path patterns compiled once at module load.
 _PUNCT_SPACE_RE = re.compile(r"\s*([(),;*])\s*")

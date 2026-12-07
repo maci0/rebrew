@@ -1681,7 +1681,3 @@ def refusing_disagreeing_records() -> Generator[None]:
             trace_id(),
         )
         raise binding_conflict() from None
-
-
-def _undeclared_skipped_records(name: str, skipped: set[tuple[str, int]]) -> None:
-    """Fail under strict replies, or warn, when an op outside :data:`SKIPPED_RECORD_OPS` skipped."""
