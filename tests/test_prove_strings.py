@@ -76,6 +76,31 @@ class TestStringImports:
             )
         )
 
+    @pytest.mark.parametrize("name", ["strrchr", "strrchr-nul", "strspn", "strcspn", "strpbrk"])
+    def test_a_byte_that_may_be_nul_ends_the_search(self, state: Any, name: str) -> None:
+        """A symbolic first byte before ``"a\\0"`` ends the string when it is 0: no model may
+        read the ``a`` after it then (D-engines12-003)."""
+        char = claripy.BVS("first", 8)
+        state.memory.store(0x1000, char)
+        state.memory.store(0x1001, b"a\0")
+        state.memory.store(0x2000, b"a\0")
+        s = claripy.BVV(0x1000, 32)
+
+        def pick(cond: Any, yes: int, no: Any) -> Any:
+            return claripy.If(cond, claripy.BVV(yes, 32), no)
+
+        nul, is_a = char == 0, char == ord("a")
+        expected = {
+            "strrchr": pick(nul, 0, claripy.BVV(0x1001, 32)),
+            "strrchr-nul": pick(nul, 0x1000, claripy.BVV(0x1002, 32)),
+            "strspn": pick(is_a, 2, claripy.BVV(0, 32)),
+            "strcspn": pick(claripy.Or(nul, is_a), 0, claripy.BVV(1, 32)),
+            "strpbrk": pick(nul, 0, pick(is_a, 0x1000, claripy.BVV(0x1001, 32))),
+        }[name]
+        arg = {"strrchr": ord("a"), "strrchr-nul": 0}.get(name, 0x2000)
+        result = _run(state, name.removesuffix("-nul"), s, claripy.BVV(arg, 32))
+        assert not state.solver.satisfiable(extra_constraints=(result != expected,))
+
     def test_missing_terminator_does_not_become_zero_filled(self, state: Any) -> None:
         state.memory.store(0x1000, b"abc")
         with pytest.raises(angr.errors.SimMemoryError):

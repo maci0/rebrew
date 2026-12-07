@@ -235,6 +235,12 @@ def _build_win32_simprocs() -> dict[str, type]:
         raise angr.errors.SimProcedureError(f"string has no definite NUL within {limit} bytes")
 
     class StringSearch(angr.SimProcedure):
+        """strrchr, strspn, strcspn, strpbrk over the bytes before *ptr*'s definite NUL.
+
+        A symbolic byte before it that may be 0 ends the string where it is 0: every
+        result is folded with that condition, so it is exact, never a scan past the end.
+        """
+
         function: str
 
         @override
@@ -245,9 +251,15 @@ def _build_win32_simprocs() -> dict[str, type]:
             if self.function == "strrchr":
                 target = arg[7:0]
                 res = claripy.BVV(0, bits)
+                inside = claripy.true()  # no byte before this one is 0
                 for offset, unit in enumerate(raw):
-                    res = claripy.If(unit == target, claripy.BVV(addr + offset, bits), res)
-                return claripy.If(target == 0, claripy.BVV(addr + len(raw), bits), res)
+                    hit = claripy.And(inside, unit == target)
+                    res = claripy.If(hit, claripy.BVV(addr + offset, bits), res)
+                    inside = claripy.And(inside, unit != 0)
+                end = claripy.BVV(addr + len(raw), bits)
+                for offset in range(len(raw) - 1, -1, -1):
+                    end = claripy.If(raw[offset] == 0, claripy.BVV(addr + offset, bits), end)
+                return claripy.If(target == 0, end, res)
             charset = _concrete_charset(self.state, local, arg)
             if not charset:
                 if self.function == "strspn":
@@ -259,12 +271,17 @@ def _build_win32_simprocs() -> dict[str, type]:
             for offset in range(len(raw) - 1, -1, -1):
                 unit = raw[offset]
                 in_set = claripy.Or(*(unit == ch for ch in charset))
+                # The charset holds no 0, so a 0 byte is never in_set and ends each scan.
                 if self.function == "strspn":
                     res = claripy.If(in_set, res, claripy.BVV(offset, bits))
                 elif self.function == "strcspn":
-                    res = claripy.If(in_set, claripy.BVV(offset, bits), res)
+                    res = claripy.If(claripy.Or(in_set, unit == 0), claripy.BVV(offset, bits), res)
                 else:
-                    res = claripy.If(in_set, claripy.BVV(addr + offset, bits), res)
+                    res = claripy.If(
+                        in_set,
+                        claripy.BVV(addr + offset, bits),
+                        claripy.If(unit == 0, claripy.BVV(0, bits), res),
+                    )
             return res
 
     class ReturnVoid(angr.SimProcedure):
