@@ -1,6 +1,6 @@
 ## [Unreleased]
 
-## [6.113.0] - 2026-12-07
+## [6.114.0] - 2026-12-07
 
 ### Removed
 
@@ -43,6 +43,11 @@
 - Warn on a bare full-suite `uv run --frozen pytest` whose venv lacks the
   `prove` extra or `similarity` group, instead of reporting green with
   those tests skipped (`make test` already refused such a venv).
+## [6.113.0] - 2026-12-07
+
+### Changed
+
+- Publish a minor release from the existing main tree. All local branches were already merged.
 
 ## [6.112.0] - 2026-12-07
 
