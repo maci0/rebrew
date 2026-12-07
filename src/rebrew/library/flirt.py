@@ -1268,6 +1268,7 @@ def main(
             "Also load signature files whose architecture is not stated; on a test "
             "program they added 5,525 matches, 2 of them right"
         ),
+        rich_help_panel="Signature files",
     ),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
     target: str | None = TargetOption,

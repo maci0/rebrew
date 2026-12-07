@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from rebrew.binary.analysis import CapstoneUnavailable as CapstoneUnavailable
     from rebrew.binary.fingerprints import FingerprintError as FingerprintError
     from rebrew.binary.pdb_export import PdbExportError as PdbExportError
+    from rebrew.binsync.serial import DeclibUnavailable as DeclibUnavailable
     from rebrew.buildsys.residue import ResidueError as ResidueError
     from rebrew.c_syntax.struct_recover import NoDecompilationError as NoDecompilationError
     from rebrew.compare.coff_reloc import CatalogScanError as CatalogScanError
@@ -275,6 +276,7 @@ _LAZY_ERRORS: dict[str, tuple[str, str]] = {
     "SourceRefusal": ("rebrew.metadata.bindings", "SourceRefusal"),
     "CatalogScanError": ("rebrew.compare.coff_reloc", "CatalogScanError"),
     "ComponentError": ("rebrew.app.plugin", "ComponentError"),
+    "DeclibUnavailable": ("rebrew.binsync.serial", "DeclibUnavailable"),
     "CompareResultError": ("rebrew.compiler.compile", "CompareResultError"),
     "CompilerNotOffered": ("rebrew.compiler.toolchain", "CompilerNotOffered"),
     "CoverageInputError": ("rebrew.coverage.input_contract", "CoverageInputError"),
@@ -390,6 +392,7 @@ __all__ = [
     "ConfigNotFoundError",
     "CoverageInputError",
     "CoverageTomlError",
+    "DeclibUnavailable",
     "DecompmeContextChanged",
     "DecompmeError",
     "DecompmeErrorKind",

@@ -488,14 +488,9 @@ def _probe_child(
     sender: Connection, cpu_seconds: list[int], address_space_bytes: list[int]
 ) -> None:
     """Report whether this fork server has :data:`PRELOAD`, then what this child could do as
-    a supervised child: its OOM score, and each ceiling, largest first (a limit only lowers)."""
+    a supervised child: each ceiling, largest first (a limit only lowers)."""
     sender.send("rebrew.ops.preload" in sys.modules)
-    lacking = []
-    if OOM_SCORE_ADJ.exists():
-        try:
-            OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
-        except OSError as exc:
-            lacking.append(f"{OOM_SCORE_ADJ} cannot be raised to {CHILD_OOM_SCORE_ADJ} ({exc})")
+    lacking: list[str] = []
     cpu: dict[int, str | None] = {}
     for seconds in cpu_seconds:
         cpu[seconds] = _set_limit(resource.RLIMIT_CPU, (seconds, seconds + CPU_HARD_GRACE_SECONDS))
@@ -863,10 +858,12 @@ def _child_main(
         for name, value in os.environ.items()
         if name in CHILD_ENVIRONMENT or name.startswith("LC_")
     }
-    # Raising its own score needs no privilege; commands the child starts inherit it.  The
-    # probe proved the write where the file exists; a kernel without it has no such score.
+    # Raising its own score needs no privilege; commands the child starts inherit it.  Best
+    # effort only: a kernel or policy that denies the write (even of 0) must not refuse the
+    # call or kill the child — the ceilings, not the OOM score, bound the child.
     if OOM_SCORE_ADJ.exists():
-        OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
     os.environ.clear()
     os.environ.update(kept)
     # Temporary files of the op and of every command it runs go to the call's directory.

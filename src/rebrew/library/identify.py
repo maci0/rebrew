@@ -1038,6 +1038,7 @@ def main(
             "Also load signature files whose architecture is not stated; on a test "
             "program they added 5,525 matches, 2 of them right"
         ),
+        rich_help_panel="Signature files",
     ),
     imports_only: bool = typer.Option(
         False,

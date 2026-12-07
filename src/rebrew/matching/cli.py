@@ -624,7 +624,7 @@ def run(
         metavar="<path>",
     ),
     compare_obj: bool = typer.Option(
-        True, help="Use object comparison instead of full link", rich_help_panel="Build inputs"
+        True, help="Use object comparison instead of full link", rich_help_panel="Comparison"
     ),
     lib: str | None = typer.Option(
         None,
@@ -1023,7 +1023,7 @@ def toolchains(
         "",
         "--exclude-toolchains",
         help="Comma-separated profiles or version prefixes to exclude",
-        rich_help_panel="Search",
+        rich_help_panel="Toolchains",
     ),
     ignore_lint: bool = IgnoreLintOption,
     count: bool = CountOption,
