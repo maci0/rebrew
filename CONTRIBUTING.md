@@ -139,7 +139,16 @@ between releases. For a format change, also bump the relevant format version
    changelog, and published Resembl pin. Tag that commit and push the tag.
 3. Download the green `package` job's `rebrew-dist-<sha>` artifact. Unpack it
    into an empty `dist/` in a checkout of the release commit. Run
-   `make verify-dist` and `make smoke-wheel` against those files.
+   `make verify-dist` and `make smoke-wheel` against those files, and verify
+   the build provenance the `package` job recorded for them:
+
+   ```bash
+   gh attestation verify dist/rebrew-*.whl dist/rebrew-*.tar.gz \
+     --repo maci0/rebrew --predicate-type https://github.com/actions/attest-build-provenance/v1
+   ```
+
+   The wheel and sdist are the attested subjects, so this runs offline
+   against `dist/`; do not publish bytes that fail it.
 4. GitHub Releases is the distribution channel. Copy the dated changelog
    section into `release-notes.md` and attach the verified artifacts. Replace
    `X.Y.Z` with the release version:

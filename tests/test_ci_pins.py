@@ -2550,6 +2550,12 @@ class TestCiPins:
             assert name in release
         assert "rebrew-dist-" in release and "make verify-dist" in release
         assert "--verify-tag" in release
+        # The package job records SLSA attestations for the wheel/sdist;
+        # the release flow must verify them host-side before publishing,
+        # or the attestation is recorded and never checked (the named
+        # subjects are the published files, so verification is offline).
+        assert "gh attestation verify" in release
+        assert "dist/rebrew-*.whl" in release
         assert "uv publish" not in text and "UV_PUBLISH_TOKEN" not in text
 
     def test_makefile_setup_warns_without_nasm(self) -> None:
@@ -3704,7 +3710,12 @@ class TestCiAptInstall:
         )
 
     def test_install_is_skipped_when_the_binary_exists(self, tmp_path: Path) -> None:
-        """A runner image that already ships the package needs no apt round trip."""
+        """A runner image that already ships the package needs no apt round trip.
+
+        The stub dpkg-query reports the APT_PINS version: with dpkg-query on
+        the real PATH but no shellcheck row this host would route to apt and
+        the test would pass or fail on host state, not on the helper.
+        """
         bindir = tmp_path / "bin"
         bindir.mkdir()
         fake = bindir / "apt-get"
@@ -3715,6 +3726,9 @@ class TestCiAptInstall:
             encoding="utf-8",
         )
         fake.chmod(0o755)
+        dpkg = bindir / "dpkg-query"
+        dpkg.write_text("#!/bin/sh\nprintf '0.9.0-1\\n'\n", encoding="utf-8")
+        dpkg.chmod(0o755)
         stub = bindir / "shellcheck"
         stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
         stub.chmod(0o755)
@@ -3769,6 +3783,19 @@ class TestCiAptInstall:
                 path = bindir / command
                 path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
                 path.chmod(0o755)
+            # Report the pinned version so the present-capability skip is
+            # decided by the stub, not by whether the host can answer
+            # dpkg-query for this package (fail-closed helper).
+            pins = {
+                "build-essential": "12.10ubuntu1",
+                "libjson-c-dev": "0.17-1build1",
+                "shellcheck": "0.9.0-1",
+                "ant": "1.10.14-1",
+                "default-jdk": "2:1.21-75+exp1",
+            }
+            dpkg = bindir / "dpkg-query"
+            dpkg.write_text(f"#!/bin/sh\nprintf '{pins[package]}\\n'\n", encoding="utf-8")
+            dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(
             f"#!{sys.executable}\n"
@@ -3825,6 +3852,57 @@ class TestCiAptInstall:
         stub.chmod(0o755)
         dpkg = bindir / "dpkg-query"
         dpkg.write_text("#!/bin/sh\nprintf '0.0.0-wrong\\n'\n", encoding="utf-8")
+        dpkg.chmod(0o755)
+        apt = bindir / "apt-get"
+        apt.write_text(
+            "#!/usr/bin/env python3\nimport os, sys\n"
+            "from pathlib import Path\n"
+            "Path(os.environ['APT_CALLS']).open('a').write(' '.join(sys.argv[1:]) + '\\n')\n",
+            encoding="utf-8",
+        )
+        apt.chmod(0o755)
+        passthrough = bindir / "sudo"
+        passthrough.write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -n ] && shift || break; done\nexec "$@"\n',
+            encoding="utf-8",
+        )
+        passthrough.chmod(0o755)
+        nap = bindir / "sleep"
+        nap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        nap.chmod(0o755)
+        env = {
+            **os.environ,
+            "PATH": f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "APT_CALLS": str(calls),
+        }
+        result = subprocess.run(
+            ["bash", str(self.HELPER), "shellcheck"],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+        assert "already available" not in result.stdout, result.stdout + result.stderr
+        assert calls.exists() and "install" in calls.read_text(encoding="utf-8")
+
+    def test_unreported_version_is_not_accepted(self, tmp_path: Path) -> None:
+        """Presence with no dpkg row must route to the pinned install.
+
+        A hand-placed or non-dpkg binary named like the pinned tool is not
+        evidence of the pin: presence alone let an unpinned tool satisfy the
+        gate the helper exists to enforce.
+        """
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        calls = tmp_path / "calls"
+        stub = bindir / "shellcheck"
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+        dpkg = bindir / "dpkg-query"
+        dpkg.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         dpkg.chmod(0o755)
         apt = bindir / "apt-get"
         apt.write_text(

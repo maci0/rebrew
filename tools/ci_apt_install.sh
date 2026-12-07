@@ -90,14 +90,15 @@ package_available() {
 
 # A preinstalled binary satisfies the request only at the pinned version:
 # the runner image floats, so presence alone let jq 1.7.1-3ubuntu0.24.04.2
-# pass where APT_PINS requires .3. When dpkg-query cannot report the package
-# (no row), presence is the only evidence available.
+# pass where APT_PINS requires .3. Fail closed when dpkg-query is absent or
+# has no row for the package: an unreported version is not the pin, and apt
+# either installs it or fails the step naming the package.
 version_matches_pin() {
   local pkg="$1" spec="$2" want have
   # shellcheck disable=SC2310
   want="$(pinned "${spec}")" || return 1
-  command -v dpkg-query >/dev/null 2>&1 || return 0
-  have="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" || return 0
+  command -v dpkg-query >/dev/null 2>&1 || return 1
+  have="$(dpkg-query -W -f='${Version}' "${pkg}" 2>/dev/null)" || return 1
   [[ "${want}" == "${pkg}=${have}" ]]
 }
 
