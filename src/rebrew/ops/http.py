@@ -593,14 +593,15 @@ class OpsHandler(BaseHTTPRequestHandler):
         """One INFO access line per answered request: id, op, status, and time.
 
         ``send_response`` calls this, so every refusal and reply logs exactly
-        once.  The op comes from the request path (remote text, escaped);
-        the elapsed time is the one number that says the engine, not the
+        once.  The op is the bounded :meth:`_route` label (known op,
+        health/metrics, else ``/unknown``): retaining the raw request path
+        would keep whatever a caller put in an unknown path in the log.
+        The elapsed time is the one number that says the engine, not the
         network, is what a slow call spent its time on.
         """
         elapsed_ms = (time.perf_counter() - self._request_started) * 1000.0
-        op = (
-            escape_log_text(urlsplit(getattr(self, "path", "") or "").path.removeprefix("/")) or "-"
-        )
+        route = self._route() if getattr(self, "server", None) is not None else "/unknown"
+        op = escape_log_text(route.removeprefix("/")) or "-"
         logger.info(
             "%s %s %s %s %.1fms trace_id=%s",
             self.request_id,

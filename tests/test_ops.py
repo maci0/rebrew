@@ -8696,3 +8696,49 @@ def test_access_line_reports_response_size(tmp_path: Path, caplog: Any) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_access_line_buckets_unknown_path(tmp_path: Path, caplog: Any) -> None:
+    """A retained access line must not keep the raw unknown request path.
+
+    The span and metrics already bucket unknown paths to ``/unknown``; the
+    access line is the retained log, so a caller-supplied path segment
+    (a name, an address) must not survive into it verbatim.
+    """
+    import http.client
+    import threading
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(
+        ("127.0.0.1", 0),
+        config,
+        "token",
+        1,
+        ops={"ping"},
+        answer=lambda cfg, name, body: (200, b'{"ok":true}'),
+    )
+    serve = threading.Thread(target=server.serve_forever, daemon=True)
+    serve.start()
+    try:
+        with caplog.at_level(logging.INFO, logger="rebrew.ops"):
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            conn.request(
+                "POST",
+                "/nope/john.smith@example.com?token=secret123",
+                body=b"{}",
+                headers={"Authorization": "Bearer token", "Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+        messages = [r.getMessage() for r in caplog.records]
+        assert any(" unknown " in m for m in messages), messages
+        blob = "\n".join(messages)
+        assert "john.smith" not in blob
+        assert "secret123" not in blob
+    finally:
+        server.shutdown()
+        server.server_close()
