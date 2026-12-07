@@ -1956,8 +1956,17 @@ _LIBRARY_PRESETS_GENERATION = 0
 
 
 def library_presets_generation() -> int:
-    """Return the generation of the current library-preset registry snapshot."""
-    return _LIBRARY_PRESETS_GENERATION
+    """Return the generation of the current library-preset registry snapshot.
+
+    Read under :data:`_LIBRARY_PRESETS_LOCK`, the same lock that publishes
+    ``_LIBRARY_PRESETS_ALL`` and bumps the counter: a bare read of the int
+    is one word on CPython and cannot tear, but pairing the generation with
+    a preset snapshot taken separately would let a refresh landing between
+    the calls mix generations (a memo keyed on the old generation serving
+    a result computed from the new presets).
+    """
+    with _LIBRARY_PRESETS_LOCK:
+        return _LIBRARY_PRESETS_GENERATION
 
 
 def refresh_library_presets() -> dict[str, dict[str, str]]:

@@ -6,9 +6,10 @@ and scans reversed directories for annotated source files.
 
 import threading
 from collections import Counter
+from types import MappingProxyType
 from typing import Any
 lazy import warnings
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 lazy import msgspec
@@ -45,6 +46,13 @@ def _structure_json(path: Path) -> list[Any]:
     """Decoded ``function_structure.json`` payload for *path*, once per revision.
 
     Raises ``ValueError`` if the file is corrupt, ``OSError`` on I/O failure.
+
+    The returned list and its dicts are the cached objects, shared
+    process-wide: the dicts are frozen read-only, and the list itself must
+    not be mutated in place either (a caller that needs to wants a copy).
+    :func:`read_function_structure` only reads them (into fresh
+    :class:`~rebrew.catalog.models.FunctionEntry` objects a caller may
+    edit freely); a caller that needs an editable entry copies it first.
     """
     global _structure_json_chars
     key = str(path)
@@ -59,6 +67,13 @@ def _structure_json(path: Path) -> list[Any]:
         raise ValueError(
             f"Corrupt structure JSON at {path}: Expected a JSON array, got {type(data).__name__}"
         )
+    # Freeze every dict row before publication: the decode is cached and
+    # the same rows are handed to every reader, so a caller writing one in
+    # place would poison later readers (and race a concurrent one).  The
+    # only in-tree reader (:func:`read_function_structure`) reads rows into
+    # fresh ``FunctionEntry`` objects; the list itself stays a plain list
+    # because a nested row inside a row is not a supported shape here.
+    data = [MappingProxyType(row) if isinstance(row, dict) else row for row in data]
     cost = len(text)
     with _structure_json_cache_lock:
         stale = _structure_json_cache.pop(key, None)
@@ -95,7 +110,7 @@ def read_function_structure(path: Path) -> tuple[list[FunctionEntry], Counter[st
         entries = [
             FunctionEntry.from_dict(d)
             for d in data
-            if isinstance(d, dict) and d.get("_generated_by") != "rebrew coverage catalog"
+            if isinstance(d, Mapping) and d.get("_generated_by") != "rebrew coverage catalog"
         ]
     except msgspec.DecodeError as e:
         raise ValueError(f"Corrupt structure JSON at {path}: {e}") from e
@@ -205,7 +220,7 @@ def load_ghidra_data_labels(src_dir: Path | None) -> dict[int, GhidraDataLabel]:
 # and inode. Later revisions replace the same slot.
 # Guarded: eviction is a multi-step next(iter)+del on a shared dict; concurrent
 # catalog/verify callers must not race the check-then-act.
-_function_list_cache: dict[str, tuple[str, tuple[dict[str, Any], ...]]] = {}
+_function_list_cache: dict[str, tuple[str, tuple[Mapping[str, Any], ...]]] = {}
 _FUNCTION_LIST_CACHE_MAX = 32
 _function_list_cache_lock = threading.Lock()
 # VA frozenset derived from the same inventory — avoids rebuilding
@@ -217,7 +232,27 @@ _sorted_vas_cache: dict[str, tuple[str, tuple[int, ...]]] = {}
 # VA → entry, same fingerprint. A size or name lookup runs once per function
 # (verify, asm, binsync import); scanning the inventory each time is the
 # whole list again.
-_function_by_va_cache: dict[str, tuple[str, dict[int, dict[str, Any]]]] = {}
+_function_by_va_cache: dict[str, tuple[str, dict[int, Mapping[str, Any]]]] = {}
+
+
+def _freeze_inventory(
+    loaded: list[dict[str, Any]],
+) -> tuple[Mapping[str, Any], ...]:
+    """Freeze *loaded* inventory rows so a shared cached row can take no write.
+
+    The inventory is handed to every caller as the cache's own objects
+    (copying on each hit dominated the per-function lookup). A plain
+    ``dict`` row let any caller write ``entry["name"] = ...`` in place:
+    the write landed in the cache slot itself, so every later caller — and
+    a verify worker iterating concurrently — read the poisoned row
+    mid-iteration. A row built from a fresh :class:`FunctionEntry` has no
+    nested mutable value below ``va``/``size``/``name``, so a shallow
+    read-only view closes the write without a copy. ``MappingProxyType``
+    is what this codebase publishes shared registries as already
+    (:data:`rebrew.compiler.toolchain.TOOLCHAINS`); a caller that needs
+    to edit a row copies it (``dict(entry)``) first.
+    """
+    return tuple(MappingProxyType(dict(row)) for row in loaded)
 
 
 def _inventory_fingerprint(path: str) -> str:
@@ -231,7 +266,7 @@ def _inventory_fingerprint(path: str) -> str:
     return f"{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_size}:{st.st_ino}"
 
 
-def cached_function_list(cfg: ProjectConfig) -> tuple[dict[str, Any], ...]:
+def cached_function_list(cfg: ProjectConfig) -> tuple[Mapping[str, Any], ...]:
     """Discovery inventory as ``({va, size, name}, ...)``, once per path.
 
     Reads ``function_structure.json`` next to the target (from
@@ -240,10 +275,14 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[dict[str, Any], ...]:
     cannot treat a corrupt inventory as empty (e.g. orphan pruning) should call
     :func:`load_function_structure` and fail closed instead.
 
-    The tuple and its dicts are the cached objects. A hit returns them
-    without copying: verify, asm, and the other per-function lookups call
-    this once per function, and copying every entry each time dominated
-    the lookup. Mutate a copy (``dict(entry)``), not the entry itself.
+    The tuple and its rows are the cached objects, frozen read-only. A hit
+    returns them without copying: verify, asm, and the other per-function
+    lookups call this once per function, and copying every entry each time
+    dominated the lookup. A caller that needs to edit a row copies it first
+    (``dict(entry)``); an in-place write on a returned row raises instead of
+    poisoning the shared slot. A *replacement* slot is safe to swap under
+    readers, because each revision publishes a fresh tuple and readers that
+    already hold the old one keep it whole.
     """
     import logging
 
@@ -270,7 +309,7 @@ def cached_function_list(cfg: ProjectConfig) -> tuple[dict[str, Any], ...]:
             # Not memoized: a transient read error under an unchanged
             # mtime/size would otherwise pin () until the file is rewritten.
             return ()
-    funcs = tuple(loaded)
+    funcs = _freeze_inventory(loaded)
     with _function_list_cache_lock:
         if (
             len(_function_list_cache) >= _FUNCTION_LIST_CACHE_MAX
@@ -333,7 +372,7 @@ def cached_function_vas(cfg: ProjectConfig) -> frozenset[int]:
     return frozenset(va for f in funcs if isinstance((va := f.get("va")), int))
 
 
-def cached_function_by_va(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
+def cached_function_by_va(cfg: ProjectConfig) -> dict[int, Mapping[str, Any]]:
     """Discovery inventory keyed by VA, once per path.
 
     Shares invalidation with :func:`cached_function_list`. The values are
@@ -352,7 +391,7 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
             return dict(cached[1])
         listed = _function_list_cache.get(path)
     funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
-    by_va: dict[int, dict[str, Any]] = {}
+    by_va: dict[int, Mapping[str, Any]] = {}
     for entry in funcs:
         va = entry.get("va")
         if isinstance(va, int):

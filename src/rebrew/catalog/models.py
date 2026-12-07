@@ -7,6 +7,7 @@ labels exported from Ghidra.
 
 import re
 from dataclasses import dataclass
+lazy from collections.abc import Mapping
 lazy from typing import Any
 
 lazy from rebrew.utils import try_parse_int
@@ -83,7 +84,7 @@ class FunctionEntry:
     tool_name: str = ""
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> FunctionEntry:
+    def from_dict(cls, d: Mapping[str, Any]) -> FunctionEntry:
         """Build from a dict (e.g. function_structure.json entry).
 
         Required keys: ``va``, ``size`` (int or hex string).

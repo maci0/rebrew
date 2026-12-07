@@ -523,11 +523,15 @@ class TestCachedFunctionList:
     ) -> None:
         """A hit is the stored tuple, so a second lookup does not copy it.
 
-        The entries are the cache's own dicts. A caller that needs to write
-        copies one entry (``dict(entry)``) instead of the whole inventory.
+        The entries are the cache's own rows, frozen read-only. An in-place
+        write on a returned row raises rather than poisoning the shared slot
+        for every later caller; a caller that needs to write copies one
+        entry (``dict(entry)``) instead of the whole inventory.
         """
         import json
         from types import SimpleNamespace
+
+        import pytest
 
         from rebrew.catalog import loaders as loaders_mod
         from rebrew.config import FUNCTION_STRUCTURE_JSON
@@ -543,6 +547,9 @@ class TestCachedFunctionList:
         second = loaders_mod.cached_function_list(cfg)
         assert first is second
         assert second[0]["name"] == "orig"
+        with pytest.raises(TypeError):
+            second[0]["name"] = "poisoned"  # type: ignore[index]
+        assert loaders_mod.cached_function_list(cfg)[0]["name"] == "orig"
         own = dict(second[0])
         own["name"] = "local"
         assert loaders_mod.cached_function_list(cfg)[0]["name"] == "orig"
@@ -571,6 +578,11 @@ class TestCachedFunctionList:
         second = loaders_mod.cached_function_by_va(cfg)
         assert 0x1000 in second
         assert 0xDEAD not in second
+        # The rows inside the copy are frozen too: writing one in place
+        # must not reach the shared list cache either.
+        with pytest.raises(TypeError):
+            second[0x1000]["name"] = "poisoned"  # type: ignore[index]
+        assert loaders_mod.cached_function_list(cfg)[0]["name"] == "a"
 
     def test_same_mtime_size_change_invalidates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
