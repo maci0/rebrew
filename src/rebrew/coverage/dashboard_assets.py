@@ -608,13 +608,22 @@ async function ensureLazyViews() {
     return false;
   }
 }
+function failViewsChunk(view) {
+  const label = view[0].toUpperCase() + view.slice(1);
+  setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + view + " to try again, or Reload dashboard.");
+  $("retry-view").textContent = "Retry " + view;
+}
 async function loadGlobalsWhenReady(options) {
   if (viewsChunkReady()) return loadGlobals(options);
   if (await ensureLazyViews()) return loadGlobals(options);
+  // Typing, Enter, Clear search and Show more reach this wrapper directly:
+  // a failed chunk must say so here too, not silently swallow the keystroke.
+  failViewsChunk("globals");
 }
 async function loadHistoryWhenReady(options) {
   if (viewsChunkReady()) return loadHistory(options);
   if (await ensureLazyViews()) return loadHistory(options);
+  failViewsChunk("history");
 }
 async function loadCurrentView(force) {
   if (currentView === "functions") {
@@ -623,8 +632,7 @@ async function loadCurrentView(force) {
   }
   if (!force && viewLoaded[currentView]) return;
   if (!viewsChunkReady() && !(await ensureLazyViews())) {
-    const label = currentView[0].toUpperCase() + currentView.slice(1);
-    setLoadError("view", label + " could not be loaded because its script failed to download. Use Retry " + currentView + " to try again, or Reload dashboard.");
+    failViewsChunk(currentView);
     return;
   }
   if (currentView === "sections") return loadSections();

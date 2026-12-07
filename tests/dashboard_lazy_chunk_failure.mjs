@@ -40,7 +40,8 @@ globalThis.fetch = async (path) => {
 
 document.getElementById("target").value = "a.exe";
 
-const { start, setView } = await loadApp(["start", "setView"]);
+const { start, setView, scheduleGlobalsSearch, scheduleHistorySearch } =
+	await loadApp(["start", "setView", "scheduleGlobalsSearch", "scheduleHistorySearch"]);
 await start();
 
 // Functions painted from bootstrap without the chunk.
@@ -58,6 +59,22 @@ assert.equal(
 	false,
 	"Retry globals is offered",
 );
+
+// Typing in Globals search reaches the lazy loader directly: with the
+// chunk still broken it must re-surface the same retryable error instead
+// of silently swallowing the keystrokes.
+document.getElementById("gq").value = "g_flag";
+scheduleGlobalsSearch();
+await new Promise((resolve) => setTimeout(resolve, 400));
+assert.equal(error.hidden, false, "globals search failure is announced");
+assert.match(error.textContent, /Globals could not be loaded/);
+assert.equal(document.getElementById("retry-view").hidden, false, "Retry globals is offered after search");
+
+// Same for History search.
+document.getElementById("hq").value = "func";
+scheduleHistorySearch();
+await new Promise((resolve) => setTimeout(resolve, 400));
+assert.match(error.textContent, /History could not be loaded/);
 
 // Back on Functions, the view error clears and the table still works.
 setView("functions");

@@ -1060,8 +1060,8 @@ is exceeded by the measured append. For the static report's first 250-row
 page, first contentful paint was 32 / 36 ms over 41 file navigations. It
 renders useful HTML directly, with no script required.
 
-The dashboard shell and deferred client total 50,873 B raw, 12,540 B gzip
-or 12,003 B zstd. Compressed entry assets fit the tested 13,600 B body budget
+The dashboard shell and deferred client total 47,886 B raw, 12,458 B gzip
+or 11,973 B zstd. Compressed entry assets fit the tested 13,600 B body budget
 with the header reserve. System fonts and the boot guard avoid external
 dependencies. The bootstrap response and page used 526 and 3,091 B with
 zstd on the handler fixture. Warm zstd handler time was 0.37 / 0.52 ms for
@@ -2951,7 +2951,7 @@ Shell HTML (zstd-19): 3873 bytes on the wire (was ~8.2 KB with inlined JS).
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). At this
-checkpoint, both entry assets totaled 11938 bytes zstd / 12419 gzip (the Sections/Globals/History loaders ride a lazy `/views.js` chunk, 1912 bytes zstd, imported on first use; excluded from the entry total), inside
+checkpoint, both entry assets totaled 11973 bytes zstd / 12458 gzip (the Sections/Globals/History loaders ride a lazy `/views.js` chunk, 1912 bytes zstd, imported on first use; excluded from the entry total), inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before

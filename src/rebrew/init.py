@@ -676,9 +676,9 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
     Scans ``original/`` first, then the cwd root (non-recursive) for known
     binary extensions and offers the hits as numbered choices plus an
     "m" (manual path/name) option; manual input keeps the value on Enter
-    and validates the path with a warning when nothing exists there.  The
-    default is the first listed binary, so Enter takes the obvious choice
-    instead of dropping the user into a second prompt to type it again."""
+    and validates the path with a warning when nothing exists there.  Enter
+    takes the choice the list marks default: the preset binary when listed,
+    else the first listed binary."""
     found: list[Path] = []
     for base in (cwd / "original", cwd):
         if not base.is_dir():
@@ -693,12 +693,19 @@ def _prompt_binary(cwd: Path, binary_name: str) -> str:
             cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)
         )
     labels = [p.relative_to(cwd).as_posix() if p.is_relative_to(cwd) else str(p) for p in found]
+    # Enter must take the choice the list calls the default. When the preset
+    # binary is itself listed, it is that choice; otherwise the first listed
+    # binary is, and the preset is reachable only through `m`.
+    default_index = next(
+        (i for i, p in enumerate(found, 1) if p.name == binary_name), 1
+    )
     console.print("[bold]Select the target binary:[/bold]")
     for i, label in enumerate(labels, 1):
-        console.print(f"  {i}. {markup_escape(label)}")
-    console.print(f"  m. enter a path/name manually (default: {markup_escape(binary_name)})")
+        suffix = " (default)" if i == default_index else ""
+        console.print(f"  {i}. {markup_escape(label)}{suffix}")
+    console.print("  m. enter a path/name manually")
     options = [str(i) for i in range(1, len(labels) + 1)] + ["m"]
-    choice = Prompt.ask("Binary", choices=options, default="1", console=console)
+    choice = Prompt.ask("Binary", choices=options, default=str(default_index), console=console)
     if choice == "m":
         return _resolve_manual_binary(
             cwd, Prompt.ask("Binary path or name", default=binary_name, console=console)

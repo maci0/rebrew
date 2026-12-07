@@ -1355,6 +1355,25 @@ class TestWizardPromptOrder:
         assert init_mod._prompt_binary(tmp_path, "program.exe") == "app.exe"
         assert asked["default"] == "1"
 
+    def test_binary_prompt_defaults_to_listed_preset(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Enter keeps the preset when it is listed, not silently switch to #1."""
+        from rebrew import init as init_mod
+
+        (tmp_path / "original").mkdir()
+        (tmp_path / "original" / "app.exe").write_bytes(b"MZ")
+        (tmp_path / "original" / "zzz.exe").write_bytes(b"MZ")
+        asked: dict[str, Any] = {}
+
+        def ask(prompt: str = "", **kwargs: Any) -> str:
+            asked.update(kwargs)
+            return str(kwargs.get("default", ""))
+
+        monkeypatch.setattr(init_mod.Prompt, "ask", staticmethod(ask))
+        assert init_mod._prompt_binary(tmp_path, "zzz.exe") == "zzz.exe"
+        assert asked["default"] == "2"
+
 
 class TestBinaryFormatDetection:
     """rebrew init auto-detects format/arch from a binary already in
