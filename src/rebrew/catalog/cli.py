@@ -34,7 +34,7 @@ from rebrew.cli import (
 lazy from rebrew.catalog.grid import covered_bytes
 lazy from rebrew.catalog.pipeline import build_catalog_data
 lazy from rebrew.config import ProjectConfig, inventory_path_for
-lazy from rebrew.metadata.bindings import SourceBinding, read_source_bindings
+lazy from rebrew.metadata.bindings import SourceBinding
 lazy from rebrew.utils import floor_pct, untrusted_ident
 
 log = logging.getLogger(__name__)
@@ -187,69 +187,51 @@ def run_catalog(
             )
 
     if fix_sizes:
-        from rebrew.config import target_module
         from rebrew.metadata.bindings import grow_function_extent
-        from rebrew.source.discovery import iter_sources
         from rebrew.utils import rel_display_path
 
-        # The scan above already parsed every source file; keep only the
-        # (file, VA) pairs that can actually change, so a file with nothing
-        # stale is skipped instead of being parsed a second time.
-        stale: set[str] = set()
+        # The pipeline scan already parsed every source file and entries
+        # carry filepath/size/module, so reuse them instead of re-walking
+        # the tree and re-parsing stale files (one full walk + parse saved).
+        stale: list[Any] = []
         for e in entries:
             reg = registry.get(e["va"])
             if reg is None:
                 continue
             if reg["canonical_size"] > 0 and reg["canonical_size"] > e["size"]:
-                stale.add(e["filepath"])
+                stale.append(e)
 
-        from rebrew.metadata.functions import load_metadata
-
-        _entries = load_metadata(cfg.metadata_dir, deepcopy=False)
         updated = 0
         skipped = 0
-        for cfile in iter_sources(reversed_dir, cfg):
-            if rel_display_path(cfile, reversed_dir) not in stale:
-                continue
-            parsed = read_source_bindings(
+        for ann in stale:
+            va = ann.va
+            canonical = registry[va]["canonical_size"]
+            reason = registry[va].get("size_reason", "")
+            cfile = reversed_dir / ann.filepath
+            if grow_function_extent(
                 cfile,
-                target_name=target_module(cfg),
+                canonical,
+                target_va=va,
                 metadata_dir=cfg.metadata_dir,
-                project_root=getattr(cfg, "root", None),
-                function_entries=_entries,
-            )
-            for ann in parsed:
-                va = ann.va
-                if va not in registry:
-                    continue
-                canonical = registry[va]["canonical_size"]
-                if canonical <= 0 or canonical <= ann.size:
-                    continue
-                reason = registry[va].get("size_reason", "")
-                if grow_function_extent(
-                    cfile,
-                    canonical,
-                    target_va=va,
-                    metadata_dir=cfg.metadata_dir,
-                    # A source without an ADDRESS anchor cannot resolve the
-                    # module, and the write target is the TOML either way.
-                    module=ann.module,
-                ):
-                    diff = canonical - ann.size
-                    display = rel_display_path(cfile, reversed_dir)
-                    console.print(
-                        f"  {untrusted_ident(display)}: SIZE {ann.size} → {canonical} "
-                        f"(+{diff}B, {untrusted_ident(reason)})"
-                    )
-                    updated += 1
-                else:
-                    # Say which file: a bare "N skipped" reads as "nothing to
-                    # do" when a run actually left a stale SIZE behind.
-                    console.print(
-                        f"  {untrusted_ident(rel_display_path(cfile, reversed_dir))}: "
-                        f"SIZE not written (no module key, or metadata already at {canonical})"
-                    )
-                    skipped += 1
+                # A source without an ADDRESS anchor cannot resolve the
+                # module, and the write target is the TOML either way.
+                module=ann.module,
+            ):
+                diff = canonical - ann.size
+                display = rel_display_path(cfile, reversed_dir)
+                console.print(
+                    f"  {untrusted_ident(display)}: SIZE {ann.size} → {canonical} "
+                    f"(+{diff}B, {untrusted_ident(reason)})"
+                )
+                updated += 1
+            else:
+                # Say which file: a bare "N skipped" reads as "nothing to
+                # do" when a run actually left a stale SIZE behind.
+                console.print(
+                    f"  {untrusted_ident(rel_display_path(cfile, reversed_dir))}: "
+                    f"SIZE not written (no module key, or metadata already at {canonical})"
+                )
+                skipped += 1
         console.print(f"[green]Updated {updated} SIZE annotations[/] ({skipped} skipped)")
 
     payload: dict[str, Any] = {

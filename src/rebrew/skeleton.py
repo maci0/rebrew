@@ -359,6 +359,7 @@ FuncLookup = dict[int, tuple[str, str]]
 
 _HEX_ADDR_RE = re.compile(r"0x([0-9a-fA-F]+)")
 _DECOR_RE = re.compile(r"@(\d+)\s*$")
+_ANY_NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 #: Most argument bytes a ``name@N`` decoration can count: a stdcall callee pops
 #: its arguments with ``ret imm16`` (at most 65,535 bytes), and a fastcall
 #: callee also takes two register words.  A larger ``@N`` is not a decoration.
@@ -1232,7 +1233,7 @@ def _run_append_mode(
             )
             _retry_text, _retry_encoding = read_source_text(append_path)
             if source_newline(_retry_text) == "\r\n":
-                _retry_block = re.sub(r"\r\n|\r|\n", "\r\n", _retry_block)
+                _retry_block = _ANY_NEWLINE_RE.sub("\r\n", _retry_block)
             if _retry_block.strip() and _retry_block.strip() in _retry_text:
                 rel_path_val = rel_display_path(append_path, root)
                 console.print(
@@ -1293,7 +1294,7 @@ def _run_append_mode(
     if eol == "\r\n":
         # An embedded decompilation body may already carry CRLF; normalise
         # every terminator instead of appending, so it gains no second \r.
-        block = re.sub(r"\r\n|\r|\n", eol, block)
+        block = _ANY_NEWLINE_RE.sub(eol, block)
     # A forced retry must not create another definition of the same symbol.
     if block.strip() and block.strip() in existing_text:
         rel_path_val = rel_display_path(append_path, root)

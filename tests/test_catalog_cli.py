@@ -205,13 +205,15 @@ class TestCatalogCli:
             },
         )
         parsed: list[Path] = []
-        real_parse = catalog_cli.read_source_bindings
+        from rebrew.metadata.bindings import read_source_bindings as _real_parse
 
         def spy(path: Path, *a: object, **k: object) -> object:
             parsed.append(path)
-            return real_parse(path, *a, **k)  # type: ignore[arg-type]
+            return _real_parse(path, *a, **k)  # type: ignore[arg-type]
 
-        monkeypatch.setattr(catalog_cli, "read_source_bindings", spy)
+        monkeypatch.setattr(
+            "rebrew.metadata.bindings.read_source_bindings", spy
+        )
         monkeypatch.setattr("rebrew.cli.stdin_is_tty", lambda: True)
         r = runner.invoke(catalog_cli.app, ["--fix-sizes"], input="y\n")
         assert r.exit_code == 0

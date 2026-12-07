@@ -1764,13 +1764,18 @@ class _StrictLoader(yaml.SafeLoader):  # type: ignore[misc]
 
 # Subset implicit resolvers: drop the 1.1 ``yes``/``no``/``on``/``off`` bools,
 # timestamps and floats; keep null, integer and boolean forms only.
+_SUBSET_BOOL_RE = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$", re.VERBOSE)
+_SUBSET_NULL_RE = re.compile(r"^(?: ~|null|Null|NULL| )$", re.VERBOSE)
+_SUBSET_INT_RE = re.compile(
+    r"^(?:[-+]?0b[0-1_]+|[-+]?0x[0-9a-fA-F_]+|[-+]?(?:0|[1-9][0-9_]*))$",
+    re.VERBOSE,
+)
+
+
 def _subset_implicit_resolvers() -> dict[str, list[tuple[str, Any]]]:
-    bool_re = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$", re.VERBOSE)
-    null_re = re.compile(r"^(?: ~|null|Null|NULL| )$", re.VERBOSE)
-    int_re = re.compile(
-        r"^(?:[-+]?0b[0-1_]+|[-+]?0x[0-9a-fA-F_]+|[-+]?(?:0|[1-9][0-9_]*))$",
-        re.VERBOSE,
-    )
+    bool_re = _SUBSET_BOOL_RE
+    null_re = _SUBSET_NULL_RE
+    int_re = _SUBSET_INT_RE
     base = yaml.resolver.Resolver.yaml_implicit_resolvers
     out: dict[str, list[tuple[str, Any]]] = {}
     for first in base:
