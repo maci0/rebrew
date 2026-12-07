@@ -213,13 +213,22 @@ def _peer_dir(cfg: ProjectConfig, state_dir: Path, peer: str) -> Path:
     """Stable project-local directory a peer's branch is checked out into.
 
     Stable per (state dir, peer) so the sync baseline keyed by that path is
-    the per-peer baseline.
+    the per-peer baseline. *peer* joins as one path component only: a ref
+    suffix carrying ``/``, ``..`` or an absolute path would point the
+    ``worktree add``/``rmtree`` pair at a directory outside the peers
+    root, so it is refused here, at the sink, whatever its source.
     """
+    if not peer or peer in {".", ".."} or "/" in peer or "\\" in peer or "\x00" in peer:
+        raise ValueError(f"invalid BinSync peer name: {peer!r}")
     key = hashlib.sha256(
         str(state_dir.resolve()).encode("utf-8", errors="surrogateescape")
     ).hexdigest()[:16]
     root = Path(getattr(cfg, "root", None) or Path(cfg.reversed_dir).parent)
-    return root / ".rebrew" / "sync" / "peers" / key / peer
+    peers_root = root / ".rebrew" / "sync" / "peers" / key
+    path = peers_root / peer
+    if path.parent != peers_root:
+        raise ValueError(f"invalid BinSync peer name: {peer!r}")
+    return path
 
 
 def _remove_worktree(state_dir: Path, path: Path) -> None:

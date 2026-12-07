@@ -1209,6 +1209,11 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
     try:
         with _short_path(address) as path:
             listener.bind(path)
+        # The socket inherits the umask (often 0755); the 0700 session
+        # directory is the only barrier today. Pin the socket itself
+        # owner-only so a widened or relocated directory cannot expose
+        # the control channel that starts sandboxes.
+        os.chmod(address, 0o600)
         listener.listen()
         accept_thread = threading.Thread(target=_accept, args=(listener, pool), daemon=True)
         accept_thread.start()

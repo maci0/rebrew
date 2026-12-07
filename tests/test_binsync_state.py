@@ -396,3 +396,20 @@ class TestDefinitionFileScan:
         paths = sync_watch_paths(cfg, tmp_path / "state")  # type: ignore[arg-type]
         assert walks == [(cfg.reversed_dir,)]
         assert cfg.reversed_dir / "point.h" in paths
+
+
+class TestPeerDir:
+    """A peer suffix must stay one component under the peers root."""
+
+    def test_peer_name_is_one_component(self, tmp_path: Path) -> None:
+        from rebrew.binsync.repo import _peer_dir
+
+        cfg = SimpleNamespace(root=tmp_path, reversed_dir=tmp_path / "src")
+        state_dir = tmp_path / "state"
+        path = _peer_dir(cfg, state_dir, "alice")  # type: ignore[arg-type]
+        assert path.parent.parent.name == "peers"
+        assert path.parent.parent.parent.name == "sync"
+        assert path.name == "alice"
+        for peer in ("..", "../evil", "/etc", "a/b", "", ".", "a\\b"):
+            with pytest.raises(ValueError, match="invalid BinSync peer name"):
+                _peer_dir(cfg, state_dir, peer)  # type: ignore[arg-type]

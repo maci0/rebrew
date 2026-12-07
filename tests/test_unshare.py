@@ -1783,6 +1783,32 @@ class TestServeSessionsAcceptThread:
         assert waits == [None, 7, 7]
         assert killed == [True]
 
+    def test_control_socket_is_owner_only(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The bind must not leave the sandbox control channel umask-wide."""
+        modes: list[int] = []
+
+        class _FakePool:
+            def close(self) -> None:
+                pass
+
+        class _FakeChild:
+            def __init__(self, address: str) -> None:
+                self._address = address
+
+            def wait(self, timeout: float | None = None) -> int:
+                modes.append(Path(self._address).stat().st_mode & 0o777)
+                return 0
+
+        def _record(*args: Any, **kwargs: Any) -> _FakeChild:
+            return _FakeChild(str(kwargs.get("env", {}).get(unshare.SESSIONS_ENV, "")))
+
+        monkeypatch.setattr(unshare, "_SessionPool", lambda _limit: _FakePool())
+        monkeypatch.setattr(subprocess, "Popen", _record)
+        monkeypatch.setenv(unshare.SESSIONS_ENV, "placeholder")
+        rc = unshare.serve_sessions(["wrapped"], workers=1)
+        assert rc == 0
+        assert modes == [0o600]
+
 
 class TestAnswerReceiveTimeout:
     def test_idle_client_times_out_instead_of_pinning_thread(
