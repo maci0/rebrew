@@ -596,6 +596,9 @@ class TestCiPins:
         shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
         assert "--junitxml=" in shards
         assert "junit-{index}.xml" in shards
+        # `-rs` names every skip reason; without it a shard that skipped
+        # vnu/nasm/angr tests still logs a bare count and reads as a full run.
+        assert '"-rs"' in shards, "coverage shards must report skip reasons (-rs)"
         job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
         steps = job["steps"]
         upload = next(step for step in steps if step["name"] == "Upload per-test timings")
@@ -1836,6 +1839,15 @@ class TestCiPins:
             f"Makefile BIOME_VERSION={m.group(1)} != biome.json schema={schema_v.group(1)}"
         )
         assert "make biome" in text, "warn-biome must point at the helper target"
+        hook = (
+            (ROOT / ".pre-commit-config.yaml")
+            .read_text(encoding="utf-8")
+            .split("- id: biome-check\n", 1)[1]
+            .split("- id:", 1)[0]
+        )
+        assert "SKIPPED-biome: not on PATH" in hook, (
+            "bare SKIPPED token names no reason; the skip must say why"
+        )
 
     def test_native_runner_prerequisites_cover_every_python_matrix_entry(self) -> None:
         import yaml
@@ -2157,6 +2169,9 @@ unshare() {
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: shellcheck\n", 1)[1].split("- id:", 1)[0]
         assert "command -v shellcheck" in hook
+        assert "SKIPPED-shellcheck: not on PATH" in hook, (
+            "bare SKIPPED token names no reason; the skip must say why"
+        )
         assert "types: [shell]" in hook
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(
@@ -2176,6 +2191,9 @@ unshare() {
         text = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
         hook = text.split("- id: yamllint\n", 1)[1].split("- id:", 1)[0]
         assert "command -v yamllint" in hook
+        assert "SKIPPED-yaml: not on PATH" in hook, (
+            "bare SKIPPED token names no reason; the skip must say why"
+        )
         assert "types: [yaml]" in hook
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = next(

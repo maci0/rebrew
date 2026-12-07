@@ -78,7 +78,9 @@ repos:
       - id: shellcheck
         name: ShellCheck
         entry: >-
-          bash -c 'command -v shellcheck 2>/dev/null || { echo SKIPPED-shellcheck; exit 0; }; exec shellcheck "$@"' --
+          bash -c 'command -v shellcheck 2>/dev/null ||
+          { echo "SKIPPED-shellcheck: not on PATH (CI installs it)"; exit 0; };
+          exec shellcheck "$@"' --
         language: system
         types: [shell]
 
@@ -86,7 +88,9 @@ repos:
       - id: yamllint
         name: yamllint
         entry: >-
-          bash -c 'command -v yamllint 2>/dev/null || { echo SKIPPED-yaml; exit 0; }; exec yamllint --strict "$@"' --
+          bash -c 'command -v yamllint 2>/dev/null ||
+          { echo "SKIPPED-yaml: not on PATH (CI installs it)"; exit 0; };
+          exec yamllint --strict "$@"' --
         language: system
         types: [yaml]
 
@@ -97,7 +101,9 @@ repos:
       - id: biome-check
         name: Biome Check (dashboard JS)
         entry: >-
-          bash -c 'command -v biome 2>/dev/null || { echo SKIPPED-biome; exit 0; }; exec biome check "$@"' --
+          bash -c 'command -v biome 2>/dev/null ||
+          { echo "SKIPPED-biome: not on PATH (CI installs it)"; exit 0; };
+          exec biome check "$@"' --
         language: system
         files: ^tests/dashboard_.*\.mjs$
 

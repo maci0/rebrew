@@ -149,7 +149,7 @@ def main() -> int:
         command = [
             sys.executable, "-m", "slipcover", "--json",
             "--out", str(out_dir / f"shard-{index}.json"),
-            "-m", "pytest", *map(str, files), "-q", "--tb=short", "--durations=20", "-p", "no:xdist",
+            "-m", "pytest", *map(str, files), "-q", "-rs", "--tb=short", "--durations=20", "-p", "no:xdist",
             f"--junitxml={out_dir / f'junit-{index}.xml'}",
         ]  # fmt: skip
         runs.append((index, log, subprocess.Popen(command, cwd=root, stdout=log, stderr=log)))
