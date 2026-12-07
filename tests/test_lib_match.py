@@ -709,7 +709,7 @@ class TestVendoredObjects:
 
 
 class TestStockLib:
-    """Docker stock-LIB extraction plus the md5 stock check."""
+    """Docker stock-LIB extraction plus the SHA-256 stock check."""
 
     def _runtime(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import shutil
@@ -836,7 +836,7 @@ class TestStockLib:
         assert len(runs) == 1
         recorded = lm._stock_digests(dest.parent / lm.STOCK_DIGEST_CACHE)
         key = f"{image_id}|/opt/msvc6.0-sp6/VC98/Lib|LIBCMT.LIB"
-        assert recorded[key] == hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+        assert recorded[key] == hashlib.sha256(dest.read_bytes()).hexdigest()
         # Proven current now: a second call reuses without a container run.
         assert lm.ensure_stock_lib(dest, profile="msvc-6.0-sp6", name="LIBCMT.LIB") is True
         assert len(runs) == 1
@@ -855,7 +855,7 @@ class TestStockLib:
         lm._store_stock_digest(
             dest.parent / lm.STOCK_DIGEST_CACHE,
             f"{'sha256:' + 'ab' * 32}|/opt/msvc6.0-sp6/VC98/Lib|LIBCMT.LIB",
-            "0" * 32,
+            "64" * 32,
         )
         runs: list[list[str]] = []
 
@@ -946,7 +946,7 @@ class TestStockLib:
         self._runtime(monkeypatch)
         path = tmp_path / "libcmt_stock.LIB"
         path.write_bytes(b"STOCK")
-        digest = hashlib.md5(b"STOCK").hexdigest()
+        digest = hashlib.sha256(b"STOCK").hexdigest()
         runs: list[list[str]] = []
 
         def fake_run(argv: list[str], **kwargs: object) -> SimpleNamespace:

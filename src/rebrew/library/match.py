@@ -581,7 +581,7 @@ def stock_lib_dir(profile: str, name: str) -> tuple[str, str]:
 def _stock_dest_current(dest: Path, *, profile: str, name: str) -> bool | None:
     """Whether *dest* is proven to be *name* from the profile's current image.
 
-    True when the digest sidecar records *dest*'s md5 under the current
+    True when the digest sidecar records *dest*'s SHA-256 under the current
     image id (the same key :func:`assert_library_is_stock` uses); False when
     the image id is readable but the sidecar has no such entry or the bytes
     differ — the tag was rebuilt/retagged since extraction, or the copy was
@@ -605,7 +605,7 @@ def _stock_dest_current(dest: Path, *, profile: str, name: str) -> bool | None:
     if recorded is None:
         return False
     try:
-        local = hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+        local = hashlib.sha256(dest.read_bytes()).hexdigest()
     except OSError:
         return False
     return local == recorded
@@ -714,7 +714,7 @@ def ensure_stock_lib(dest: Path, *, profile: str, name: str) -> bool:
     image_id = _stock_image_id(runtime, image)
     if image_id:
         try:
-            digest = hashlib.md5(dest.read_bytes(), usedforsecurity=False).hexdigest()
+            digest = hashlib.sha256(dest.read_bytes()).hexdigest()
         except OSError:
             digest = ""
         if digest:
@@ -755,7 +755,7 @@ def assert_library_is_stock(
     cache_key = f"{image_id}|{lib_dir}|{name}"
     cached = _stock_digests(cache_path).get(cache_key) if image_id else None
     if cached is not None:
-        local = hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()
+        local = hashlib.sha256(path.read_bytes()).hexdigest()
         if local != cached:
             _stock_mismatch(path, name, image, json_mode)
         return
@@ -776,7 +776,7 @@ def assert_library_is_stock(
                 bind_mount(path.parent, "/out", readonly=True),
                 image,
                 "-c",
-                _FIND_STOCK_LIB + 'md5sum "$found" "/out/$3"',
+                _FIND_STOCK_LIB + 'sha256sum "$found" "/out/$3"',
                 "sh",
                 lib_dir,
                 name,
