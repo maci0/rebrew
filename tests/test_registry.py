@@ -838,10 +838,12 @@ class TestCliRegistry:
         built-in stays usable instead of being shadowed by a stub.
         """
         fresh = typer.Typer()
+        ran: list[str] = []
 
         @fresh.command(name="test")
         def _packaged_test() -> None:
             """packaged command"""
+            ran.append("packaged")
 
         @fresh.command(name="other")
         def _other() -> None:
@@ -853,8 +855,11 @@ class TestCliRegistry:
         )
         _activate_cli_plugins(fresh, existing={"test"})
         # The packaged command still runs; a shadowing stub would exit 2.
+        # Exit 0 alone also passes a no-op replacement that runs nothing, so
+        # pin that the packaged body itself executed.
         result = CliRunner().invoke(fresh, ["test"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
+        assert ran == ["packaged"]
 
     def test_wrong_kind_plugin_degrades_to_stub(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A module:attr plugin of the wrong kind (non-callable single

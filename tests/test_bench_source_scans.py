@@ -1,8 +1,30 @@
-"""Source-scan benchmark workloads must parse distinct inputs, not memo hits."""
+"""Source-scan benchmark workloads must parse distinct inputs, not memo hits.
+
+Each workload builds a fixed number of variants over a fixed-size source, so
+the sink result has an exact shape: a workload that silently scans one
+variant, returns a cached/empty sink, or truncates its input must fail here
+rather than pass as a spurious speedup. Repeats must reproduce the first
+result by value.
+"""
 
 lazy from pathlib import Path
 
+import pytest
+
 from tools import bench_source_scans as scans
+
+# (outer variant count, inner length of every variant) for the list/dict
+# cases, read from the workload construction in tools/bench_source_scans.py.
+_EXPECTED_INNER: dict[str, tuple[int, int]] = {
+    "signature_walk": (5, 500),
+    "variable_text": (5, 100),
+    "anchor_comments": (5, 200),
+    "data_bindings": (5, 1000),
+    "prototype_lines": (5, 1500),
+    "variable_lines": (5, 3000),
+    "pointer_names": (5, 300),
+    "struct_scan": (5, 2),
+}
 
 
 class TestParseCache:
@@ -13,20 +35,45 @@ class TestParseCache:
         assert len(out) == 200
         assert all(count == 501 for count in out)
 
-    def test_repeated_cases_return_sink_lists(self, tmp_path: Path) -> None:
-        for case in ("signature_walk", "mask_conventions", "variable_text", "variable_lines"):
-            run = scans.workload(case, tmp_path)
-            out = run()
-            assert isinstance(out, list) and out
+    @pytest.mark.parametrize(
+        "case",
+        ["signature_walk", "mask_conventions", "variable_text", "variable_lines"],
+    )
+    def test_repeated_cases_return_sink_lists(self, case: str, tmp_path: Path) -> None:
+        run = scans.workload(case, tmp_path)
+        out = run()
+        assert isinstance(out, list) and out, case
+        if case in _EXPECTED_INNER:
+            variants, inner = _EXPECTED_INNER[case]
+            assert len(out) == variants, case
+            assert all(len(variant) == inner for variant in out), case
+        else:  # mask_conventions: 10 __stdcall variants, then 10 plain
+            assert len(out) == 20, case
+            assert all(isinstance(variant, str) and variant for variant in out), case
+            stdcall, plain = out[:10], out[10:]
+            assert all(len(variant) > len(plain[0]) for variant in stdcall), case
+            # Distinct variant prefixes: a memo hit on one source would repeat it.
+            # The __stdcall block masks to the same spacing, so its prefixes repeat;
+            # require 10 distinct prefixes per block, not 20 overall.
+            assert len({variant[:12] for variant in stdcall}) == 10, case
+            assert len({variant[:12] for variant in plain}) == 10, case
 
 
 def test_timed_cases_return_full_results_on_repeat(tmp_path: Path) -> None:
-    # A repeat must redo the work and return the full result, not a shortcut.
+    # A repeat must redo the work and return the full result, not a shortcut:
+    # exact equality, not merely non-emptiness, so an emptied/truncated or
+    # first-variant-only repeat fails instead of reading as a speedup.
     for case in scans.CASES:
         run = scans.workload(case, tmp_path)
         first = run()
         assert first is not None and first != [], case
+        if case in _EXPECTED_INNER:
+            variants, inner = _EXPECTED_INNER[case]
+            assert len(first) == variants, case
+            assert all(len(variant) == inner for variant in first), case
+        elif case == "named_string_reuse":
+            assert len(first.inlined) == 30, case
+            assert set(first.inlined.values()) == {1}, case
+            assert first.skipped == {}, case
         again = run()
-        assert again is not None and again != [], case
-        if isinstance(first, list):
-            assert len(again) == len(first), case
+        assert again == first, case

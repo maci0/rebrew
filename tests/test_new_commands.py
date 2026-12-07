@@ -429,9 +429,19 @@ class TestCommandWiring:
 
         from rebrew.app.main import app
 
-        for cmd in ("diagnose probe", "match qualifiers", "diagnose gap"):
+        # (mounted path, usage fragment, help purpose fragment): exit 0 alone
+        # also passes a help page mounted for a different command, so pin
+        # that each path shows its own command.
+        cases = (
+            ("diagnose probe", "diagnose probe", "Measure one function"),
+            ("match qualifiers", "match qualifiers", "Sweep declaration qualifiers"),
+            ("diagnose gap", "diagnose gap", "Trace length-gap drift"),
+        )
+        for cmd, usage, purpose in cases:
             r = CliRunner().invoke(app, [*cmd.split(), "--help"])
-            assert r.exit_code == 0, cmd
+            assert r.exit_code == 0, (cmd, r.output)
+            assert usage in r.output, (cmd, r.output)
+            assert purpose in r.output, (cmd, r.output)
 
     def test_residue_defaults_to_target_build_output(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

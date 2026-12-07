@@ -274,7 +274,12 @@ class TestScoreCandidate:
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"
         cand = b"\x55\x8b\xec\x83\xec\x20\xc3"
         score = score_candidate(target, cand)
-        assert score.byte_score > 0.0
+        # One immediate byte differs (0x10 -> 0x20): exactly its weighted
+        # byte cost, no mnemonic cost (same instructions).
+        assert score.byte_score == 3.0
+        assert score.reloc_score == 1.0
+        assert score.mnemonic_score == 0.0
+        assert score.length_diff == 0
 
     def test_different_length(self) -> None:
         target = b"\x55\x8b\xec\xc3"  # 4 bytes
@@ -328,7 +333,12 @@ class TestScoreCandidate:
         target = b"\x55\x8b\xec\xe8\x01\x02\x03\x04\xc3"
         cand = b"\x55\x8b\xec\xe8\x01\x02\x03\x04\x90"  # ret -> nop
         score = score_candidate(target, cand, reloc_offsets=[4])
-        assert score.byte_score > 0.0
+        # The ret->nop byte accounts for the full byte cost; masking the
+        # reloc site must not hide it, shrink it, or add a length diff.
+        assert score.byte_score == 3.0
+        assert score.reloc_score == 1.0
+        assert score.mnemonic_score == 25.0
+        assert score.length_diff == 0
 
     def test_empty(self) -> None:
         score = score_candidate(b"", b"")
@@ -418,8 +428,11 @@ class TestScoreCandidate:
         target = b"\x55\x8b\xec\x83\xec\x10\xc3"  # 7 bytes
         cand = target[:4]  # 4 bytes, 3 missing
         score = score_candidate(target, cand)
-        # byte_score should be >= 3.0 (at least 3 missing bytes at weight 1.0 each)
-        assert score.byte_score >= 3.0
+        # Exactly the 3 missing bytes at weight 1.0 each: a `>=` here would
+        # pass if the penalty double-counted or leaked into other terms.
+        assert score.byte_score == 3.0
+        assert score.length_diff == 3
+        assert score.reloc_score == 0.0
 
     def test_mnemonic_coverage_penalty(self) -> None:
         """A very short candidate shouldn't get a good mnemonic score
@@ -429,11 +442,13 @@ class TestScoreCandidate:
         # Short candidate: 2 NOPs (subset of target mnemonics)
         cand = b"\x90" * 2
         score = score_candidate(target, cand)
-        # mnemonic_score should be > 0 despite matching mnemonics, because
-        # a very short candidate covers only a small fraction of the target.
-        assert score.mnemonic_score > 0.0, (
-            f"Short candidate mnemonic_score should be positive: {score.mnemonic_score:.1f}"
-        )
+        # 19 of 21 target instructions uncovered: the coverage penalty is
+        # exactly 100 * (1 - 2/21) here, not merely "positive" — a candidate
+        # scored as if coverage were free would read 0, one penalised for
+        # every byte would read far higher.
+        assert score.mnemonic_score == pytest.approx(100 * (1 - 2 / 21))
+        assert score.byte_score == 19.0
+        assert score.length_diff == 19
 
 
 # -------------------------------------------------------------------------
@@ -826,7 +841,12 @@ class TestScoreFastPaths:
         a = b"\x55\x8b\xec\xb8\x10\x00\x00\x00\x5d\xc3"  # mov eax, 0x10
         c = b"\x55\x8b\xec\x33\xc0\x5d\xc3"  # xor eax, eax (shorter)
         s = score_candidate(a, c, {})
-        assert s.mnemonic_score > 0.0  # real diff still penalized
+        # mov->xor plus the dropped immediate: exactly 20.0, with byte and
+        # length terms agreeing — a fast path that zeroed the mnemonic term
+        # (or double-counted the byte diff) fails here.
+        assert s.mnemonic_score == 20.0
+        assert s.byte_score == 15.0
+        assert s.length_diff == 3
 
 
 class TestLongMnemonicStreams:

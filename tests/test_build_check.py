@@ -239,8 +239,16 @@ def test_cli_exits_zero_on_a_clean_tree(tmp_path):
     from rebrew.buildsys.check import app
 
     runner = CliRunner()
-    result = runner.invoke(app, ["--build-dir", str(_tree(tmp_path, BUILD_MAKE))])
+    tree = _tree(tmp_path, BUILD_MAKE)
+    result = runner.invoke(app, ["--build-dir", str(tree), "--json"])
     assert result.exit_code == 0, result.output
+    # Exit 0 alone also passes a CLI that checks nothing and reports success
+    # unconditionally: pin the payload the clean-tree verdict carries.
+    payload = cli_payload(result)
+    assert payload["status"] == "ok"
+    assert payload["checked"] == 2
+    assert payload["drift"] == []
+    assert payload["message"] == "build.make agrees with flags.make (2 object(s) checked)"
 
 
 def test_cli_exits_nonzero_on_drift(tmp_path):
