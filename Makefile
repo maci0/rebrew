@@ -776,6 +776,13 @@ test: ensure-nasm ensure-bun ensure-unshare-build ensure-patch warn-vnu ensure-u
 # `--durations=` still wins (pytest keeps the last value).
 TEST_ONE_JUNITXML ?= build/coverage/junit-test-one.xml
 test-one: warn-nasm warn-bun warn-patch warn-unshare-build warn-clang ensure-uv warn-test-extras
+	@if [ -z "$(T)" ]; then \
+	  echo "ERROR: make test-one needs a target (empty T would run the full suite)."; \
+	  echo "Usage: make test-one T=tests/test_annotation_roundtrip.py"; \
+	  echo "       make test-one T=tests/test_dashboard.py::TestSummaryRequests"; \
+	  echo "For the full suite use 'make test'."; \
+	  exit 1; \
+	fi
 	mkdir -p build/coverage
 	env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_COMMON_DIR -u GIT_PREFIX -u GIT_CONFIG -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_GRAFT_FILE -u GIT_IMPLICIT_WORK_TREE -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_SHALLOW_FILE \
 		SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) TZ=UTC LC_ALL=C PYTHONHASHSEED=0 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1 \

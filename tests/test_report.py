@@ -358,8 +358,7 @@ class TestAdjacencyListLabels:
         assert "aria-label" not in row
         assert (
             f"<summary><span class='visually-hidden'>Show full string at 0x00002000: </span>"
-            f"{preview}</summary>"
-            in row
+            f"{preview}</summary>" in row
         )
         assert f"{long_text}</details>" in row
         refs_preview = "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"

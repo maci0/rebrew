@@ -3010,9 +3010,7 @@ class TestGitText:
         marker, env = self._driver_repo(tmp_path)
         # The driver moves into an included file inside the tree: still refused.
         included = tmp_path / "drivers.cfg"
-        included.write_text(
-            f'[filter "evil"]\n\tsmudge = touch {marker}; cat\n', encoding="utf-8"
-        )
+        included.write_text(f'[filter "evil"]\n\tsmudge = touch {marker}; cat\n', encoding="utf-8")
         subprocess.run(
             ["git", "config", "--replace-all", "filter.evil.smudge", "cat"],
             cwd=tmp_path,

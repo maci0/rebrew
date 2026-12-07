@@ -3062,6 +3062,21 @@ unshare() {
             "FLAGS junitxml must be able to override the default record"
         )
 
+    def test_test_one_refuses_empty_target(self) -> None:
+        """``make test-one T=`` must refuse instead of running the full suite.
+
+        With no path argument pytest collects ``testpaths`` from
+        pyproject.toml, so an empty ``T`` silently turned the single-file
+        loop into a full-suite run. The recipe names the usage and the
+        ``make test`` spelling before pytest starts.
+        """
+        makefile = MAKEFILE.read_text(encoding="utf-8")
+        recipe = makefile.split("\ntest-one:", 1)[1].split("\n\n", 1)[0]
+        assert '[ -z "$(T)" ]' in recipe
+        assert "make test-one needs a target" in recipe
+        assert "For the full suite use 'make test'." in recipe
+        assert recipe.index('[ -z "$(T)" ]') < recipe.index("pytest $(T)")
+
     def test_clang_format_is_installed_before_make_check(self) -> None:
         """`make check` skips the C format gate without clang-format.
 

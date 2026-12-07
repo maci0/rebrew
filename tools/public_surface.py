@@ -13,11 +13,12 @@ A name is part of the surface when it is
 - a public method or public class attribute of a public class, or
 - an intra-package re-export, in either spelling this tree uses
   (``from .x import y`` and ``from rebrew.x import y``), plus every import in an
-  ``__init__.py`` — the accidental public API path, since a name the module
-  defines elsewhere is still importable from here.  A re-export carries the
-  origin's descriptor, so moving a definition into a sibling that keeps
-  importing it changes no import path and reads as no change; a third-party or
-  stdlib import is not a re-export, because that name is not rebrew's to move.
+  ``__init__.py`` that names a sibling — the accidental public API path, since
+  a name the package defines elsewhere is still importable from here.  A
+  re-export carries the origin's descriptor, so moving a definition into a
+  sibling that keeps importing it changes no import path and reads as no
+  change; a third-party or stdlib import is not a re-export, because that name
+  is not rebrew's to move.
 
 Descriptors are compared as text, so a changed default, a dropped parameter, a
 reordered argument, a new base class, and a changed constant all read as a
@@ -486,11 +487,13 @@ def _re_export_target(node: ast.ImportFrom, module: str, is_package: bool) -> st
     ``from rebrew.utils import x`` this tree writes everywhere.  An absolute
     import of a stdlib or third-party module is not: the name is not rebrew's
     to move or reshape, and a third-party signature is not this tool's to
-    render.  A package ``__init__`` keeps re-exporting whatever it imports,
-    which is how the root exposes a submodule's names.
+    render.  A package ``__init__`` keeps re-exporting whatever it imports
+    from a sibling, which is how the root exposes a submodule's names; an
+    external import there (``typing.Any`` in ``todo/__init__.py``) is no more
+    rebrew's than it is anywhere else, and dropping it read as a removal.
     """
     name = node.module or ""
-    if not node.level and not (is_package or name == _PACKAGE or name.startswith(f"{_PACKAGE}.")):
+    if not node.level and not (name == _PACKAGE or name.startswith(f"{_PACKAGE}.")):
         return None
     # ``from . import submodule`` names no module of its own; the bound name is
     # a submodule, which no surface describes, so the placeholder is left to

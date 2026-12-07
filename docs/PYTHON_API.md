@@ -206,7 +206,9 @@ from rebrew.errors import OpsError
 from rebrew.ops import RetainedFile, WorkerConfig, retained_target_snapshot
 
 config = WorkerConfig(filestore=filestore, workspace=workspace)
-files = [RetainedFile(path=e.path, digest=e.digest, size=e.size, key=e.key, url=e.url) for e in manifest]
+files = [
+    RetainedFile(path=e.path, digest=e.digest, size=e.size, key=e.key, url=e.url) for e in manifest
+]
 try:
     with retained_target_snapshot(config, files, target, sha256, binary_key, binary_url) as root:
         cfg = load_config(root, target=target)

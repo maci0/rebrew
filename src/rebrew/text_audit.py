@@ -110,9 +110,7 @@ def collect_actual_vas(root: Path, binary: Path) -> dict[str, int]:
     if link_map.is_file():
         from rebrew.data.ownership import decode_link_map, parse_link_map
 
-        return map_function_vas(
-            parse_link_map(decode_link_map(link_map.read_bytes()))
-        )
+        return map_function_vas(parse_link_map(decode_link_map(link_map.read_bytes())))
 
     try:
         objects = link_objects(root)

@@ -334,6 +334,7 @@ def source_targets_run(
         except OSError:
             return True
         return (_s.st_mtime_ns, _s.st_size, _s.st_ino, _s.st_ctime_ns) != source_stamp
+
     resolved = require_root(root, json_mode=json_mode)
     names = configured_target_names(resolved, json_mode=json_mode)
     plans: dict[str, dict[str, Any]] = {}

@@ -195,7 +195,10 @@ class SkippedRecords(TypedDict):
 #: ``toolchain_not_run`` for a local toolchain that gave none (a ``ToolchainError``).
 #: Derived from ``RecompileErrorKind`` so a new client kind cannot be missing here
 #: and make :func:`rebrew.ops.core.not_run_reason` fail an otherwise valid verdict.
-NotRunReason = RecompileErrorKind | Literal["compiler_withdrawn", "compiler_not_installed", "toolchain_not_run"]
+NotRunReason = (
+    RecompileErrorKind
+    | Literal["compiler_withdrawn", "compiler_not_installed", "toolchain_not_run"]
+)
 
 
 class RemoteCompile(TypedDict):
