@@ -8,11 +8,9 @@ Ordinary readers reject old inline blocks and older metadata formats. The explic
 `source consolidate` operation upgrades reviewed format-2 function/source stores;
 preview with `--dry-run --json`, then apply with its `--expected-digest`.
 
-Never hand-edit these files. Use the CLI or the owning metadata APIs, which
-validate writes, lock the edit, and persist through the selected backend. TOML
-files and SQLite databases use mode 0444 at rest; PostgreSQL uses database
-permissions.
-Examples below illustrate managed output.
+Use the CLI or owner APIs to validate, lock, and persist edits through the
+selected backend. Never hand-edit. TOML and SQLite use mode 0444 at rest.
+PostgreSQL uses database permissions. Examples show managed output.
 
 ## Functions
 

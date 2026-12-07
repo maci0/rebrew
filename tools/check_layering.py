@@ -68,12 +68,10 @@ COMPOSITION_LAYER = frozenset(
 LEAF_MODULES = frozenset({"rebrew.utils"})
 LEAF_ALLOWED_IMPORTS = frozenset({"rebrew.errors"})
 
-#: What each subpackage may import outside itself, transcribed from the
-#: "Externals" line of its ``AGENTS.md``.  Names are relative to ``rebrew``
-#: and dotted: ``workspace`` covers ``workspace.status``, and
-#: ``binsync.export`` names the one module of ``binsync/`` that ``ghidra/``
-#: may read.  A package's own submodules are always allowed and are not
-#: listed.
+#: Each subpackage's ``AGENTS.md`` "Externals" as dotted names relative to
+#: ``rebrew``. ``workspace`` covers ``workspace.status``, while
+#: ``binsync.export`` grants ``ghidra/`` only that ``binsync/`` module.
+#: Own submodules are allowed implicitly.
 PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     "app": frozenset(
         {

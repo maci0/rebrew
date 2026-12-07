@@ -303,9 +303,8 @@ def main(
     try:
         result = vendor_trees(base, manifests, write=apply)
     except VendorError as exc:
-        # Infrastructure failures (missing patch tool, timeout) are not a
-        # mismatch: file-not-found / timeout get the error exit, a patch that
-        # simply does not apply stays a mismatch.
+        # Missing or unrunnable patch tool and timeout are infrastructure
+        # errors. A patch that cannot apply is a mismatch.
         if "not found" in str(exc) or "timed out" in str(exc) or "could not be run" in str(exc):
             error_exit(str(exc), json_mode=json_output)
         error_exit(str(exc), json_mode=json_output, code=EXIT_MISMATCH)

@@ -24,7 +24,8 @@ Windows AMD64), a fixed-platform uv project can verify and pin a native wheel in
 `tool.uv.override-dependencies`. See the
 [binding release](https://github.com/maci0/lancelot/releases/tag/python-flirt-v0.10.2-relumea.1).
 
-Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases), then install it from that directory.
+Download a wheel from [GitHub Releases](https://github.com/maci0/rebrew/releases).
+Install it from its download directory.
 
 ```bash
 uv tool install ./rebrew-*.whl
@@ -44,7 +45,7 @@ rebrew doctor
 rebrew todo
 ```
 
-If `rebrew doctor` reports a missing compiler image, prepare it and rerun the check before matching. Follow the
+Prepare any compiler image `rebrew doctor` flags as missing, then rerun it before matching. Follow the
 [first-binary walkthrough](https://github.com/maci0/rebrew/blob/main/docs/GETTING_STARTED.md)
 or use the [manual setup guide](https://github.com/maci0/rebrew/blob/main/docs/ONBOARDING.md).
 
@@ -57,7 +58,7 @@ the full path for a downloaded wheel.
 uv tool install --reinstall "rebrew[prove] @ /path/to/rebrew-X.Y.Z-py3-none-any.whl"
 ```
 
-To reinstall from Git, run the same command with the Git URL.
+Reinstall from Git with its URL.
 
 ```bash
 uv tool install --reinstall 'rebrew[prove] @ git+https://github.com/maci0/rebrew.git'

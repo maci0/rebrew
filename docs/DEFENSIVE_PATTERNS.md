@@ -1,7 +1,7 @@
 # Defensive patterns
 
-Read these rules before writing lifecycle, subprocess, container-staging,
-or cache-key code.
+Check these rules before editing lifecycle, subprocess, container staging,
+or cache keys.
 
 ## Symlinks do not survive the container mount
 
@@ -14,11 +14,10 @@ cannot redirect the write into the source tree.
 
 ## One bad file must not void the batch
 
-CL compiles each TU independently, so siblings of a broken file still
-emit objects, but a batch helper returning `({}, err)` on nonzero exit
-throws all of them away. Collect what was emitted first, then report the
-error. The caller falls back per file for the rest. See
-[ADR 021](adr/021-batch-compiles.md).
+CL compiles each TU independently. On nonzero exit, returning `({}, err)`
+discards objects from healthy siblings. Collect emitted objects before
+reporting the error so the caller can retry missing files individually.
+See [ADR 021](adr/021-batch-compiles.md).
 
 ## Dicts keyed by path silently drop shared files
 

@@ -7,17 +7,14 @@
 
 ## Problem
 
-The original proposal counted 28 of 47 `rebrew ops serve` operations
-running in the worker. Other operations still parsed uploads in the worker
-before starting a child command. One worker process serves every tenant of an engine. In
-process, `timeout_seconds` is only how long a caller waits: nothing stops the
-work (`Op` docstring), a regex or a C extension holds the GIL, and memory is
-the pod's, so one request can stall or kill every other tenant's calls.
+The original proposal counted 28 of 47 `rebrew ops serve` operations in the
+worker. The others parsed uploads there before starting child commands.
+One worker serves every engine tenant. In-process `timeout_seconds` bounds
+caller wait only (`Op` docstring). A regex or C extension can hold the GIL,
+and pod memory is shared, so one request can stall or kill other tenants' calls.
 
-Each bug of this kind has been fixed where it was found, by bounding the one
-input that reached it. The fixes are correct, but each needed a reviewer to
-find the input first, and the class is open: any parser, pattern or count
-that a tenant's bytes can drive is the next instance.
+Each fix bounded the input a reviewer found. Any parser, pattern, or count
+driven by tenant bytes can still expose another instance.
 
 ## Evidence
 

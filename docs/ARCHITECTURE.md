@@ -1,14 +1,14 @@
 # Rebrew Architecture
 
-Rebrew binds C source to native functions, compiles it with the selected profile,
-and compares the output against the target binary. The verifier records byte
-verdicts. Comparison scores guide the search for better candidates.
+Rebrew binds C to native functions, compiles with the selected profile, and
+compares output with the target binary. The verifier records byte verdicts,
+and comparison scores guide candidate search.
 
 ## Ecosystem
 
-See [ecosystem integrations](ECOSYSTEM.md) for public interfaces and how
-Rebrew uses Resembl. Open [architecture.drawio](architecture.drawio) in
-diagrams.net for detailed compile, matching, configuration, and metadata flows.
+See [ecosystem integrations](ECOSYSTEM.md) for public interfaces and Resembl
+integration. Open [architecture.drawio](architecture.drawio) in diagrams.net
+for compile, matching, configuration, and metadata flows.
 
 ## High-level data flow
 

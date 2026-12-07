@@ -11,8 +11,8 @@ license: MIT
 
 # Rebrew Init
 
-Scaffold a project and select its target and compiler profile. Use
-`rebrew-intake` for automatic discovery and initial triage.
+Scaffold a project with its target and compiler profile. Use `rebrew-intake`
+for automatic discovery and initial triage.
 
 ## Scaffold
 
@@ -23,8 +23,8 @@ mkdir -p original && cp <path-to-binary> original/
 rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 ```
 
-- Choose a bare binary stem as an explicit target (`server.dll` → `server`).
-  The name becomes a path component and cannot contain path separators.
+- Use a bare binary stem for an explicit target (`server.dll` → `server`).
+  The name becomes a path component, so omit path separators.
 - Noninteractive `init` defaults to `main`. Pass `--target` to use a different
   name or select an existing configured target key.
 - The wizard suggests a lowercase ASCII stem when possible. `intake` defaults
@@ -34,9 +34,8 @@ rebrew init --target <name> --binary <filename> --guess-compiler --no-wizard
 Target namespaces use `[targets.<name>].module`. Source comments can anchor
 addresses. Function and data kinds and state belong in metadata.
 
-Starting from a splat YAML instead of a bare binary:
-`rebrew source import-splat <config>` plans names, layout, and dedicated metadata, and writes
-nothing until `--apply` (`--force` replaces conflicting metadata entries).
+For splat YAML, `rebrew source import-splat <config>` plans names, layout, and
+dedicated metadata. Only `--apply` writes. `--force` replaces conflicting metadata.
 
 ## Profile selection
 

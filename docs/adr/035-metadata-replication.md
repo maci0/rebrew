@@ -29,9 +29,9 @@ writing repairs; previews remain read-only.
 Track each document's timestamp, causal revision clock and complete payload in
 separate replication state. Preserve deletions as tombstones. Later causal
 versions replace older ones; concurrent divergent versions and conflicting
-unstamped copies require review. Revision clocks, rather than wall clocks,
-establish whether one edit incorporated another. They apply to whole logical
-documents, without merging rows or manufacturing verdicts.
+unstamped copies require review. Revision clocks establish whether one edit
+incorporated another, independent of wall clocks. They cover whole logical
+documents without merging rows or manufacturing verdicts.
 
 Attempt catch-up on the next metadata write and through `metadata reconcile`.
 The command validates domain documents and supports read-only preview. It does

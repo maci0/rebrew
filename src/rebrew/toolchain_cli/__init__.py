@@ -740,10 +740,9 @@ def smoke_cmd(
                 reproducible = False
                 obj.unlink(missing_ok=True)
                 continue
-            # Zero the compiler's build-timestamp fields (e.g. the COFF
-            # TimeDateStamp, or Turbo C's per-run COMENT ticks + record
-            # checksums) — the rest of the object is what determinism
-            # covers.  A single range or a list of ranges both work.
+            # Mask timestamp fields (COFF TimeDateStamp or Turbo C's per-run
+            # COMENT ticks and record checksums) for determinism across the
+            # remaining bytes. Accept one range or a list.
             actual = _masked_obj_sha256(obj, mask)
             if print_goldens:
                 results[tool] = actual

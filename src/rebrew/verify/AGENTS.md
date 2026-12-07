@@ -1,6 +1,6 @@
 # AGENTS.md: verify/
 
-Batch verification (`rebrew verify`), compile-and-compare (`rebrew test`), verification cache and input hashing, export checks, and placement checks.
+Batch verification (`rebrew verify`), compile-and-compare (`rebrew test`), verification cache, input hashing, and export and placement checks.
 
 ## Modules
 

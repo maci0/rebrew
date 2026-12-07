@@ -1,8 +1,8 @@
 # Getting started
 
 Start with one function. Rebrew compiles C with the selected profile and
-compares it against the original bytes. `test` and `verify` record STATUS in
-metadata. Update `rebrew-functions.toml` and `rebrew-data.toml` through the CLI.
+compares it with the original bytes. `test` and `verify` record STATUS in
+metadata. Use the CLI to update `rebrew-functions.toml` and `rebrew-data.toml`.
 Never write STATUS in C. See [metadata ownership](METADATA.md).
 
 ## Prerequisites
@@ -40,8 +40,8 @@ If you know the compiler, pass `--toolchain <profile>`. See
 rebrew doctor
 ```
 
-Check the compiler profile and image before attempting a match. For example,
-if `intake` selected `msvc-8.0`, try:
+Check the compiler profile and image before matching. If `intake` selected
+`msvc-8.0`, try:
 
 ```bash
 rebrew toolchain pull msvc-8.0
@@ -65,7 +65,7 @@ match, pick a small function whose disassembly you understand. See [status and q
 
 ### 5. Check library attribution
 
-Preview which functions Rebrew identifies as library code before writing C.
+Preview library attribution before writing C.
 
 ```bash
 rebrew library identify --dry-run
@@ -80,9 +80,10 @@ compare the function against it. See the [library commands](CLI.md#rebrew-librar
 
 ### 6. Match a function
 
-Open the source path from `rebrew todo`. For a function without source, run
-`rebrew skeleton` with its virtual address (VA) and open the reported path. Replace the stub
-with C based on the disassembly. Substitute your function's address and path.
+Open the source path from `rebrew todo`. If absent, run `rebrew skeleton` with
+the function's virtual address (VA) and open the reported path. Use the
+disassembly to replace the stub with C. Substitute your function's address
+and path.
 
 ```bash
 rebrew skeleton 0x00401000  # if source is missing

@@ -7,8 +7,8 @@ The October 2026 CLI reorganization broke old paths and provides no aliases.
 ## Route mapping
 
 Unlisted daily commands retain their root paths. Build protocol callers must
-regenerate their files; appending command words to an executable pathname is
-incorrect. Entries that now have explicit operations are expanded below.
+regenerate their files. Never append command words to an executable pathname.
+Entries with explicit operations appear below.
 
 | Previous route (after `rebrew`) | Current route |
 | --- | --- |

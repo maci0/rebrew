@@ -1,7 +1,7 @@
 # Project setup and troubleshooting
 
-Choose a setup path or diagnose common errors here. For onboarding and a first
-match, see [Getting started](GETTING_STARTED.md).
+Choose a setup path or diagnose setup errors. See [Getting started](GETTING_STARTED.md)
+for onboarding and a first match.
 
 ## Choose a setup command
 
@@ -12,10 +12,9 @@ match, see [Getting started](GETTING_STARTED.md).
 | `rebrew init --no-wizard --target game --binary game.exe --toolchain msvc-6.0` | Scaffold a project with a known target and compiler. Place the binary at `original/game.exe`. |
 | `rebrew cfg target add <name> --binary <path>` | Add a target to an existing project. See the [CLI reference](CLI.md#rebrew-cfg-target-add). |
 
-`intake` uses the binary's filename without its extension as the target name.
-Pass `--target` to choose another name. For example,
-`rebrew intake game.exe --target demo` copies the binary to `original/demo.exe`.
-In an existing project, the target must already be configured.
+`intake` defaults to the binary's filename stem. Override with `--target`.
+`rebrew intake game.exe --target demo` copies it to `original/demo.exe`.
+In existing projects, the target must already exist in config.
 
 ### Repeat discovery
 

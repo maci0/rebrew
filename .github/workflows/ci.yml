@@ -8,16 +8,15 @@ on:
   # Allow manual runs of the same CI checks.
   workflow_dispatch: {}
 
-# The Actions cache (setup-uv enable-cache) authenticates with the runner's
-# own token, not GITHUB_TOKEN, so no `actions` grant is needed to save it.
+# setup-uv enable-cache uses the runner's token, so GITHUB_TOKEN needs no
+# `actions` grant for cache saves.
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # PR updates supersede the previous run. A push to main must finish:
-  # the package job uploads rebrew-dist-<sha>, and cancelling drops that
-  # commit's verified wheel, sdist, SBOM, and buildinfo.
+  # Supersede PR runs. Keep main pushes running so package uploads the
+  # commit's verified wheel, sdist, SBOM, and buildinfo in rebrew-dist-<sha>.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Both workflows share uv, Python, resembl and setup in .github/actions/uv-env/action.yml.

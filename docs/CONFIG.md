@@ -3,9 +3,9 @@
 Project commands read target and toolchain settings from `rebrew-project.toml`.
 
 Copy the commented [`rebrew-project.toml.example`](../rebrew-project.toml.example)
-to `rebrew-project.toml`. Unknown top-level, project, target, compiler and
-linker keys warn. Unknown keys in strict sections such as `[metadata]` and
-`address_comments` fail. The retired `marker` key also fails.
+to `rebrew-project.toml`. Unknown top-level, project, target, compiler, and
+linker keys warn. The retired `marker` key and unknown keys in strict sections
+such as `[metadata]` and `address_comments` fail.
 
 - [Target settings and defaults](#what-the-config-loader-provides)
 - [Compiler](#compiler-configuration), [linker](#linker-settings-link), and [cache](#compile-cache-backend)
@@ -58,10 +58,10 @@ libs = "toolchain/msvc/6.0-win32/source/VC98/Lib"
 
 ## Metadata storage
 
-`[metadata].backend` selects TOML (default), SQLite or PostgreSQL for managed
-documents. For replication, order `read_backends` and `write_backends`.
-Changing the setting leaves existing metadata in place. See [backend selection](METADATA.md#storage-api-and-backend-selection)
-for the supported combinations, migrations, and backups.
+`[metadata].backend` selects TOML (default), SQLite, or PostgreSQL for managed
+documents without moving existing metadata. For replication, order
+`read_backends` and `write_backends`. See [backend selection](METADATA.md#storage-api-and-backend-selection)
+for supported combinations, migrations, and backups.
 
 ## What the Config Loader Provides
 

@@ -1,16 +1,16 @@
 # Contributing to Rebrew
 
-Start with the [bootstrap](#bootstrap-clean-clone). See [AGENTS.md](AGENTS.md) for repository
-rules, [Development](docs/DEVELOPMENT.md) for coding and test conventions,
-and [Architecture](docs/ARCHITECTURE.md) for the module map and data flow.
+Start with [bootstrap](#bootstrap-clean-clone). See [AGENTS.md](AGENTS.md) for
+repo rules, [Development](docs/DEVELOPMENT.md) for code and test conventions,
+and [Architecture](docs/ARCHITECTURE.md) for modules and data flow.
 
 ## Bootstrap (clean clone)
 
-`make doctor` labels failed checks and warnings `CHECK` and prints details
-below. Missing required host tools cause a nonzero exit. If only the sibling
-checkout or venv extras are missing, it exits zero and points to
-`make clone-resembl` and `make setup`. Rerun after setup. Each Make target
-checks its own prerequisites. uv selects Python from `.python-version`.
+`make doctor` labels failed checks and warnings `CHECK`, with details below.
+Missing required host tools cause a nonzero exit. If only the sibling checkout
+or venv extras are missing, it exits zero and suggests `make clone-resembl` and
+`make setup`. Rerun after setup. Make targets check their own prerequisites.
+uv selects Python from `.python-version`.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|
@@ -50,9 +50,9 @@ make test-one T=tests/test_annotation_roundtrip.py   # smoke the edit-test loop
 
 ## Adding a dependency
 
-Add dependencies through `make add-dep ADD_DEP_SPEC='<spec>'`. It runs `uv add`
-to update `pyproject.toml` and `uv.lock` together. `make setup` and the lockfile
-gates use `--locked` and reject drift. For example, use
+Add dependencies with `make add-dep ADD_DEP_SPEC='<spec>'`, which runs `uv add`
+to update `pyproject.toml` and `uv.lock` together. `make setup` and lockfile
+gates reject drift with `--locked`. Use
 `make add-dep ADD_DEP_SPEC='--dev pytest-timeout'` for the contributor group,
 or `ADD_DEP_SPEC='--group similarity <pkg>'` for the similarity group.
 
@@ -68,8 +68,8 @@ in `tests/test_packaging.py` fails the suite listing every distribution left
 
 ## Quick commands
 
-`make help` lists the contributor targets with a one-line description and the
-bootstrap steps; it is the one list to keep current. The edit-test loop:
+`make help` owns the contributor target list, one-line descriptions, and
+bootstrap steps. The edit-test loop:
 
 ```bash
 make test-one                                              # defaults to tests/test_annotation_roundtrip.py

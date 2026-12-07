@@ -1,9 +1,8 @@
 #define _GNU_SOURCE
-/* Experimental Linux runner. Generated OCI profiles only; not a general OCI
- * runtime. `runner CONFIG` runs the profile's process once. `runner --serve FD
- * CONFIG` keeps one sandbox: it runs the profile's process as the session
- * start, then one request at a time from the SOCK_SEQPACKET socket FD (see
- * serve()). */
+/* Experimental Linux runner for generated OCI profiles only.
+ * `runner CONFIG` runs the profile process once. `runner --serve FD CONFIG`
+ * keeps one sandbox, starts with that process, then serves one request at a
+ * time from SOCK_SEQPACKET FD (see serve()). */
 #include <errno.h>
 #include <fcntl.h>
 #include <json-c/json.h>
@@ -563,11 +562,10 @@ static int finish(pid_t pid) {
     ;
   return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
-/* Start the profile's process once. It must exit 0. Serve until channel EOF.
+/* Require exit 0 from the initial profile process. Serve until channel EOF.
  * Requests carry {"args": [...], "cwd": "/..."} and stdout/stderr descriptors.
- * Run with the profile's environment and reply with int32 exit status
- * (128 + signal number when killed). A malformed request ends the session
- * with status 125. */
+ * Run in the profile environment and return int32 exit status (128 + signal
+ * when killed). A malformed request ends the session with status 125. */
 static void serve(json_object *cfg, int channel) {
   json_object *p = field(cfg, "process");
   char **env = strings(field(p, "env")), **session = strings(field(p, "args"));

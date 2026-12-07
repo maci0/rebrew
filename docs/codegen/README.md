@@ -2,9 +2,9 @@
 
 Identify and match native code by compiler fingerprints.
 
-One file per compiler major version covers prologues, register conventions, integer division, FPU, loops,
-string ops, padding, stack probes; how adjacent major versions differ, and
-which fingerprints are (verified) 100% unique to a version.
+Each major compiler version covers prologues, register conventions, integer
+division, FPU, loops, string ops, padding, stack probes, adjacent-version
+differences, and fingerprints verified 100% unique to that version.
 
 Cross-references: [TOOLCHAIN.md](../TOOLCHAIN.md) (profiles and detection),
 [CODEGEN_PATTERNS.md](../CODEGEN_PATTERNS.md) (MSVC6 C-source rules for byte

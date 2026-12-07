@@ -153,8 +153,8 @@ class TestCompileToObj:
             compiler_runner="",
             root=tmp_path,
         )
-        # Source OUTSIDE the workdir so the copy actually runs (a source
-        # already inside the workdir is served in place, not copied).
+        # Keep source outside the workdir to exercise copying. In-workdir
+        # sources are served in place.
         src_dir = tmp_path / "src"
         src_dir.mkdir()
         source = src_dir / "f.c"

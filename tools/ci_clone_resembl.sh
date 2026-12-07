@@ -1,27 +1,20 @@
 #!/usr/bin/env bash
 # Clone the sibling resembl path-dep for CI (and local mirrors of that layout).
 #
-# [tool.uv.sources] resolves resembl from ../resembl; actions/checkout cannot
-# write outside GITHUB_WORKSPACE, so workflows call this instead.  Retries
-# match the apt-get install step: GitHub/codeload flakes should not fail the
-# job on the first transient error.
+# [tool.uv.sources] resolves ../resembl, outside GITHUB_WORKSPACE where
+# actions/checkout cannot write. Retry like apt-get install so a first
+# transient GitHub/codeload error cannot fail the job.
 #
-# Requires RESEMBL_REF and RESEMBL_SHA in the environment (uv-env action
-# inputs).  The clone fails unless the tag resolves to RESEMBL_SHA: tags are
-# mutable, so a retargeted tag must not silently change the path dependency.
-# When GH_TOKEN or GITHUB_TOKEN is set (workflows map secrets.GITHUB_TOKEN
-# onto this step only — not workflow-wide),
-# clone with an Authorization header so the token never lands in the remote
-# URL and GitHub applies authenticated git rate limits.  The header is written
-# to a temp gitconfig created under umask 077 (GIT_CONFIG_GLOBAL) so the secret
-# does not appear on the git process argv (visible via ps / audit logs) or in
-# a file that is briefly world-readable.  The variables are unset before git
-# runs, so the child does not inherit them via the environment.
-# The tag SHA is checked only after clone.  Hooks, fsmonitor, ext:: remotes,
-# and LFS smudge are disabled so that checkout cannot run a program from the
-# tree being verified.  A rejected or failed clone never touches dest: the
-# attempt lands in a sibling staging directory that is renamed over dest only
-# after the SHA check passes, so a local mirror keeps the checkout it had.
+# Require RESEMBL_REF and RESEMBL_SHA (uv-env inputs). Fail unless the tag
+# resolves to RESEMBL_SHA so retargeting cannot change the path dependency.
+# Workflows expose secrets.GITHUB_TOKEN to this step only. If GH_TOKEN or
+# GITHUB_TOKEN is set, use an Authorization header for authenticated GitHub
+# rate limits. Write it to temporary GIT_CONFIG_GLOBAL under umask 077 to
+# keep the token out of the remote URL, argv (ps/audit logs), and readable
+# temporary files. Unset both variables before invoking git.
+# Disable hooks, fsmonitor, ext:: remotes, and LFS smudge so checkout cannot
+# run programs from the unverified tree. Clone in sibling staging, check SHA,
+# then replace dest. Any failure preserves the existing checkout.
 set -euo pipefail
 
 ref="${RESEMBL_REF:?RESEMBL_REF is required (e.g. v3.0.0)}"

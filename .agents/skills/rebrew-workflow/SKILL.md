@@ -15,10 +15,10 @@ license: MIT
 
 Work loop: `todo` → library check → native review → C → `test`/`diff` → `verify`/lint. Switch to matching when byte improvements stall.
 
-Project commands search upward from the working directory for
-`rebrew-project.toml`. Binary inspection can also take a binary path. See the
-project AGENTS.md CLI Tools section for driver syntax, output and selection
-options. Run `rebrew <command> --help` before combining flags.
+Project commands find `rebrew-project.toml` by searching upward from the
+working directory. Binary inspection also accepts a binary path. See project
+AGENTS.md CLI Tools for driver syntax, output, and selection. Run
+`rebrew <command> --help` before combining flags.
 
 ### Apply confirmation
 
@@ -32,9 +32,9 @@ See [annotation format](references/annotation-format.md) for address anchors.
 ## Before Writing a Helper
 
 Check current CLI help before adding a project script. For inventory, parsing,
-source/store edits, placement or verification, read
-[references/tool-selection.md](references/tool-selection.md) for shipped commands,
-public APIs, scoped scratch experiments and migrating reusable gaps upstream.
+source/store edits, placement, or verification, see
+[references/tool-selection.md](references/tool-selection.md) for shipped
+commands, public APIs, scoped scratch experiments, and upstream migration.
 
 ## When NOT to use this skill
 

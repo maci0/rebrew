@@ -89,8 +89,8 @@ assert.ok(
 	"functions reload for the new target when the tab is shown",
 );
 
-// Links to removed targets still open the dashboard. Never apply their filters to the
-// fallback target: that could silently show unrelated empty results.
+// Links to removed targets still open the dashboard. Their filters could
+// silently empty unrelated fallback results, so never apply them there.
 globalThis.location.hash =
 	"#target=removed&view=globals&status=EXACT&module=GAME&q=Win&gq=g_";
 el("target").value = "";

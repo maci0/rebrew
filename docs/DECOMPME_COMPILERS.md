@@ -1,12 +1,9 @@
 # decomp.me compiler fleet
 
-Rebrew profiles and code generation probes for the decomp.me compiler fleet.
-Companion to [codegen/RULES.md](codegen/RULES.md) (rules J2 and A2 cite this
-fleet) and to the per-version files. Captured 2026-08-24 from the decompme
-GitHub org, then probed (rules catalog rounds 26 and 27).
-
-The decomp.me inventory and probes describe the August 2026 capture. Rebrew
-profile names reflect the current [toolchain registry](TOOLCHAIN.md).
+Rebrew profiles and codegen probes for the decomp.me fleet captured from the
+decompme GitHub org on 2026-08-24 and probed in rounds 26 and 27. This inventory
+supports [codegen/RULES.md](codegen/RULES.md) (J2 and A2) and the per-version
+files. Profile names follow the current [toolchain registry](TOOLCHAIN.md).
 
 ## 1. Where the definitions live
 

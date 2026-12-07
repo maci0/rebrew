@@ -31,10 +31,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # Floors track the audited uv.lock versions: a lock-free `pip install`
-    # cannot resolve older advisories this tree already left behind.
-    # Major-version caps keep dependency upgrades reviewable.
-    # tests/test_package_metadata.py checks that new requirements include a cap.
+    # Floors track audited uv.lock versions so lock-free `pip install`
+    # excludes older vulnerable versions. Major caps keep upgrades reviewable.
+    # tests/test_package_metadata.py requires a cap on new requirements.
     "cachetools>=7.3.5,<8",  # bounded LRU/TTL caches
     "capstone>=5.0.9,<6",  # PYSEC-2026-3544 fixed in 5.0.8; lock is 5.0.9
     "click>=8.5.1,<9",  # direct import (init.py shell completion); 8.3.3 fixes CVE-2025-6143/6144

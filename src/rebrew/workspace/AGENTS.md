@@ -15,7 +15,10 @@ Externals (the only allowed imports from other Rebrew packages): `errors`. `tool
 
 ## Contracts
 
-- **This package resolves projects, it does not store coverage.** `find_root` /
-  `targets_table` own workspace lookup. Live coverage belongs to
-  `rebrew.coverage.project.load_project_coverage`; portable export directories are explicit caller inputs.
-- **An absent config is a default; a broken one is an error.** `read_config` returns `{}` when there is no `rebrew-project.toml` and raises `WorkspaceConfigError` when the file is present but is not readable UTF-8 TOML. The defaults it would otherwise fall back to (the first target, `src/<name>`) name a different workspace, so a parse failure has to stop the command rather than read as an empty one.
+- `find_root` / `targets_table` own workspace lookup. Live coverage belongs to
+  `rebrew.coverage.project.load_project_coverage`. Callers supply portable
+  export directories explicitly.
+- `read_config` returns `{}` for missing `rebrew-project.toml` and raises
+  `WorkspaceConfigError` for unreadable or invalid UTF-8 TOML. Parse failures
+  must stop the command because defaults (the first target, `src/<name>`)
+  name a different workspace.

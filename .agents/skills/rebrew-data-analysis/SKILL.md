@@ -29,11 +29,11 @@ Inspect globals and detect type conflicts across translation units.
 
 ## Use the Existing Data and Link Tools
 
-Use the commands below before creating a data inventory, map/PE parser, placement
-checker, raw-address rewriter or storage emitter. For choosing tools and composing
-public APIs, see `rebrew-workflow/references/tool-selection.md`. Keep native
-VAs/extents and independent project acceptance tests local; generic machinery
-should use Rebrew's existing APIs or an upstream improvement, not a parallel store.
+Use these commands before creating inventory, map/PE parsing, placement checks,
+raw-address rewrites, or storage emitters. See
+`rebrew-workflow/references/tool-selection.md` for tool selection and API
+composition. Keep native VAs/extents and independent acceptance tests local.
+Reuse or improve Rebrew's APIs for generic work. Never add a parallel store.
 
 ## Ownership first
 

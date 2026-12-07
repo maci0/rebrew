@@ -7,11 +7,10 @@
 
 ## Context
 
-Four domains own managed metadata (functions, data, types and
-libraries), while readers, file watchers and review
-guards have also depended on physical TOML paths. Supporting another persistence
-format requires those consumers to share a storage boundary without moving
-schema validation, provenance or comparison verdict ownership into a backend.
+Functions, data, types, and libraries own managed metadata. Readers, file
+watchers, and review guards also depended on physical TOML paths. New formats
+need a shared storage boundary that leaves schema validation, provenance, and
+comparison verdicts with their domain owners.
 
 ## Decision
 
@@ -19,9 +18,8 @@ Use `metadata.storage.MetadataStore` for document reads, writes, discovery,
 fingerprints, snapshots and transactions. Keep the existing function, data,
 type and library APIs as domain owners; source evidence is stored under
 `[source]` in the format-3 `rebrew-functions.toml` per [ADR-033](033-consolidated-source-evidence.md).
-Project configuration remains `rebrew-project.toml` and selects
-`[metadata].backend`; TOML is the default. Optional factories register
-through `rebrew.metadata_backends`.
+`rebrew-project.toml` selects `[metadata].backend` (default TOML).
+Optional factories register through `rebrew.metadata_backends`.
 
 The TOML backend retains main files and ownership-preserving `.d/*.toml` fragments.
 The experimental SQLite backend stores logical documents by project-relative

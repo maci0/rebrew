@@ -1,11 +1,11 @@
 # Project tooling consolidation
 
 The October 2026 audit covered Guild, Holidaydecomp, and `rebrew-test-projects`
-using sibling `rebrew`, `recoverage`, and `recompile-toolchains` checkouts under
-`relumea/repos`. The ledger also records Guild's 6.97.1 migration in December.
-Project-specific reconstruction facts and acceptance checks stay with their
-projects. Reusable operations belong in Rebrew. See [Guild findings](IDEAS-GUILD.md)
-for follow-up work.
+using sibling `rebrew`, `recoverage`, and `recompile-toolchains` under
+`relumea/repos`. This ledger includes Guild's December 6.97.1 migration.
+Keep project-specific reconstruction facts and acceptance checks in their
+projects, and reusable operations in Rebrew. See [Guild findings](IDEAS-GUILD.md)
+for follow-up.
 
 ## Audit and migration ledger
 
