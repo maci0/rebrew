@@ -966,7 +966,7 @@ async function init() {
   // belong on screen: keep the failure line (with its Reload) and append the
   // stale-link sentence after it instead of replacing it.
   if (savedTarget && !targetRestored) {
-    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target above.";
+    const stale = "Target " + savedTarget + " is no longer in the coverage documents; showing " + targets[0] + " instead, without the saved filters. Pick another target in the Target list below.";
     // boot.failures already filled the line with its own Reload button, so the
     // stale-link sentence appends after it rather than replacing it.
     if (boot.failures) $("boot-status").innerHTML += " " + esc(stale);

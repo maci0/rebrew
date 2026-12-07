@@ -1105,7 +1105,11 @@ def _render_strings(cfg: ProjectConfig) -> list[tuple[str, str]]:
                 "rebrew-project.toml, then regenerate this report."
             )
         else:
-            note = f"No printable strings (min length 4) found in {', '.join(data_sections)}."
+            note = (
+                f"No printable strings (min length 4) found in {', '.join(data_sections)}. "
+                "Check the target binary path in rebrew-project.toml points at the "
+                "intended PE binary, then regenerate this report."
+            )
         return [("strings.html", _note_page("Strings", target, "strings.html", "Strings", note))]
 
     refs: dict[int, list[Xref]] | None
@@ -1369,7 +1373,9 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
             target,
             "imports.html",
             "Imports",
-            "No import table found in the target binary.",
+            "No import table found in the target binary. Confirm the target "
+            "binary path in rebrew-project.toml points at the intended PE binary, "
+            "then regenerate this report.",
             extra=extra_first,
         )
         return [("imports.html", page), *stub_pages]

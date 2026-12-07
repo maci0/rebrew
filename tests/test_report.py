@@ -304,8 +304,10 @@ class TestReportCli:
 
         strings_html = (site / "strings.html").read_text(encoding="utf-8")
         assert "no data sections" in strings_html.lower()
+        assert "then regenerate this report" in strings_html
         imports_html = (site / "imports.html").read_text(encoding="utf-8")
         assert "No import table" in imports_html
+        assert "then regenerate this report" in imports_html
         # The other pages are still written.
         assert (site / "index.html").is_file()
         assert (site / "graph.html").is_file()
