@@ -470,6 +470,31 @@ class TestMergeBasic:
         assert not a.exists()
         assert not b.exists()
 
+    def test_rerun_after_delete_converges(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """An exact rerun of a committed --delete merge changes nothing.
+
+        The merge retargets the rows and unlinks the inputs, so a scripted
+        retry (or a rerun after a crash past the commit) used to fail with
+        "at least two source files" even though the work landed. It now
+        converges on the existing output, like `source split`.
+        """
+        a = _write(tmp_path / "a.c", _single(0x10001000, "_a"))
+        b = _write(tmp_path / "b.c", _single(0x10002000, "_b"))
+        metadata = tmp_path / "rebrew-functions.toml"
+
+        result, out = _invoke(tmp_path, monkeypatch, "--delete", "--force", str(a), str(b))
+        assert result.exit_code == 0, result.output
+        before = {path: path.read_bytes() for path in (out, metadata)}
+
+        payloads: list[dict[str, Any]] = []
+        monkeypatch.setattr("rebrew.source.merge.json_print", lambda data: payloads.append(data))
+        result, out = _invoke(
+            tmp_path, monkeypatch, "--delete", "--force", "--json", str(a), str(b)
+        )
+        assert result.exit_code == 0, result.output
+        assert payloads and payloads[-1]["already_merged"] is True
+        assert {path: path.read_bytes() for path in (out, metadata)} == before
+
     def test_json_output_structure(self, tmp_path: Path, monkeypatch: Any) -> None:
         a = _write(tmp_path / "a.c", _single(0x10001000, "_a"))
         b = _write(tmp_path / "b.c", _single(0x10002000, "_b"))
