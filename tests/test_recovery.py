@@ -1911,14 +1911,15 @@ class TestRestoreDrill:
         )
         from rebrew.metadata.sqlite import snapshot_metadata_database
 
-        snap = tmp_path / ".rebrew" / (DATABASE_FILENAME + ".before-prune")
-        snap.parent.mkdir(exist_ok=True)
+        # Real prune snapshots sit beside the live DB at the root
+        # (``orphans.snapshot_prune_targets``), not under ``.rebrew/``.
+        snap = tmp_path / (DATABASE_FILENAME + ".before-prune")
         snapshot_metadata_database(tmp_path, snap)
         backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
-        assert f".rebrew/{DATABASE_FILENAME}.before-prune" in verify_backup_manifest(backup.parent)
+        assert f"{DATABASE_FILENAME}.before-prune" in verify_backup_manifest(backup.parent)
         restored = tmp_path / "restored"
         restore_metadata_database(backup, restored)
-        assert (restored / ".rebrew" / (DATABASE_FILENAME + ".before-prune")).is_file()
+        assert (restored / (DATABASE_FILENAME + ".before-prune")).is_file()
 
     def test_prune_snapshot_rides_along(self, tmp_path: Path) -> None:
         # A non-SQLite prune snapshots the logical document under
@@ -2196,3 +2197,56 @@ class TestRestoreDrill:
         )
         assert ok.exit_code == 0, ok.output
         assert json.loads(ok.stdout)["ok"] is True
+
+
+class TestRestoreSidecarDurability:
+    """Restore-displaced database copies and drill receipts stay durable."""
+
+    def test_before_restore_database_snapshot_rides_along(self, tmp_path: Path) -> None:
+        _project(tmp_path, backend="sqlite")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3, "GAME.0x1000": {"size": 4}}, "test")
+        first = backup_metadata_database(tmp_path, _off_tree(tmp_path, "first"))
+        store.write({"format": 3, "GAME.0x1000": {"size": 8}}, "test")
+        restore_metadata_database(first, tmp_path)
+        # Restore displaces the live DB beside itself at the project root.
+        displaced = tmp_path / (DATABASE_FILENAME + ".before-restore")
+        assert displaced.is_file()
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        rel = f"{DATABASE_FILENAME}.before-restore"
+        assert rel in verify_backup_manifest(backup.parent)
+        assert rel in verify_backup_bundle(backup)["checked"]
+        restored = tmp_path / "restored"
+        restore_metadata_database(backup, restored)
+        assert (restored / (DATABASE_FILENAME + ".before-restore")).is_file()
+
+    def test_toml_restore_clears_stale_verify_json_sidecar(
+        self, tmp_path: Path
+    ) -> None:
+        _project(tmp_path, backend="toml")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        cache = tmp_path / ".rebrew" / "verify_cache.toml"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text('[entries]\n"x" = 1\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        sidecar = cache.with_suffix(".json")
+        sidecar.write_text('{"stale": true}\n', encoding="utf-8")
+        cache.write_text('[entries]\n"y" = 2\n', encoding="utf-8")
+        restore_metadata_toml(bundle, tmp_path)
+        assert cache.read_text(encoding="utf-8") == '[entries]\n"x" = 1\n'
+        assert not sidecar.exists()
+
+    def test_verify_backup_credits_live_tree_receipt(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        (tmp_path / ".rebrew" / "backup-receipt.json").unlink()
+        assert backup_receipt_age(tmp_path) is None
+        monkeypatch.chdir(tmp_path)
+        verify_backup_bundle(bundle)
+        age = backup_receipt_age(tmp_path)
+        assert age is not None and age[1] == "toml" and age[0] < 60

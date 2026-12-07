@@ -1351,6 +1351,11 @@ _BEFORE_TRANSFER_GLOB = DATABASE_FILENAME + ".before-transfer*"
 #: Pre-prune SQLite snapshots (``orphans prune`` / ``verify --prune-orphans``):
 #: beside the live database like the transfer snapshots, rotated on re-run.
 _BEFORE_PRUNE_GLOB = DATABASE_FILENAME + ".before-prune*"
+#: Restore-displaced database copies (``<db>.before-restore`` plus rotated
+#: ``.1``, ``.2`` siblings): the only copy of what a restore replaced.
+#: They ride in every bundle like the transfer/prune snapshots, or a lost
+#: tree loses the bytes the restore existed to preserve.
+_BEFORE_RESTORE_GLOB = DATABASE_FILENAME + ".before-restore*"
 #: Non-SQLite pre-prune snapshots (``orphans.snapshot_prune_targets`` /
 #: ``intake._snapshot_functions_store``): a logical-store document has no
 #: database file to snapshot beside, so its pre-delete bytes ride under
@@ -1471,6 +1476,7 @@ def _validate_extra(source: Path) -> None:
         or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
+        or source.name.startswith(DATABASE_FILENAME + ".before-restore")
         or _PRUNE_SNAPSHOT_SUFFIX in source.name
     ):
         # A kept source pre-image, a FLIRT signature, a GA champion source
@@ -1853,6 +1859,18 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
         if source.relative_to(root_dir) in verified:
             _validate_extra(source)
     result["checked"] = sorted(str(rel) for rel in verified)
+    # A passed drill is restore evidence: credit the live tree doctor
+    # reads (the project enclosing the drill's cwd) with a fresh receipt
+    # so its freshness test sees the verification.  Best-effort: a drill
+    # run on a fresh host has no enclosing project and writes nothing,
+    # and a receipt failure must never fail a good drill.  The bundle's
+    # own config is deliberately not credited — drilling a copied bundle
+    # must not stamp the copy as the live tree's backup.
+    from rebrew.workspace.config import walk_up_to_root
+
+    found = walk_up_to_root(Path.cwd())
+    if found is not None:
+        _record_backup_receipt(found, backend=str(result["backend"]), files=int(result["files"]))
     return result
 
 
@@ -1862,19 +1880,23 @@ def _kept(path: Path) -> bool:
     ``<name>.before-restore`` and the numbered copies a later restore
     rotated aside record what a restore displaced.  They are not project
     state, and backing them up would reinstall them on the next restore.
-    The one exception is a pre-prune snapshot under
-    ``.rebrew/prune-snapshots/``: the ``.before-prune`` suffix there is the
-    only copy of rows a prune deleted, so excluding it would drop exactly
-    the bytes the snapshot exists to preserve off-tree.
+    Two exceptions keep the only copy of destroyed rows off-tree: a
+    pre-prune snapshot under ``.rebrew/prune-snapshots/`` (the
+    ``.before-prune`` suffix there), and the SQLite database's own
+    ``<db>.before-restore`` copies beside the live database — a restore that
+    displaced the live database has no other copy of those rows, so
+    excluding them would lose exactly the bytes the restore preserved.
     """
     if not path.is_file():
         return False
     if ".before-restore" not in path.name:
         return True
-    return _PRUNE_SNAPSHOT_SUFFIX in path.name and any(
+    if _PRUNE_SNAPSHOT_SUFFIX in path.name and any(
         parent.name == _PRUNE_SNAPSHOT_DIR_REL.name and parent.parent.name == ".rebrew"
         for parent in path.parents
-    )
+    ):
+        return True
+    return path.name.startswith(DATABASE_FILENAME + ".before-restore")
 
 
 def extra_durable_sources(root: Path) -> list[Path]:
@@ -2027,15 +2049,22 @@ def extra_durable_sources(root: Path) -> list[Path]:
             )
         )
     rebrew_dir = root / ".rebrew"
-    if rebrew_dir.is_dir():
-        sources.extend(
-            sorted(
-                p
-                for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB)
-                for p in rebrew_dir.glob(pattern)
-                if p.is_file() and _kept(p)
+    # Database snapshots ride in two places: transfer snapshots under
+    # ``.rebrew/`` and prune/restore copies beside the live database at
+    # the project root (``<db>.before-prune`` / ``<db>.before-restore``).
+    # Collect from both, or the root copies — the only copy of pruned or
+    # restore-displaced rows — are silently dropped.
+    for snapshot_dir in (rebrew_dir, root):
+        if snapshot_dir.is_dir():
+            sources.extend(
+                sorted(
+                    p
+                    for pattern in (_BEFORE_TRANSFER_GLOB, _BEFORE_PRUNE_GLOB, _BEFORE_RESTORE_GLOB)
+                    for p in snapshot_dir.glob(pattern)
+                    if p.is_file() and _kept(p) and p not in sources
+                )
             )
-        )
+    if rebrew_dir.is_dir():
         # ``preserve_corrupt`` salvage of the metadata database itself
         # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
         # opaque bytes like the TOML-store salvage beside each store.
@@ -2927,6 +2956,19 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
                     "metadata restore failed during rollback", [original_error, *restore_errors]
                 ) from original_error
             raise
+        # A restored TOML cache invalidates only a sidecar from the previous
+        # live tree, exactly as on SQLite restore: the JSON parse cache
+        # beside a ``verify_cache.toml`` that the bundle did not carry
+        # describes the displaced document.  Removing it is best-effort
+        # housekeeping after a successful install (the SQLite twin does
+        # the same), never a reason to fail the restore.
+        installed_set = set(installed)
+        for path in installed:
+            if path.name in ("verify_cache.toml", "verify_baseline.toml"):
+                sidecar = path.with_suffix(".json")
+                if sidecar not in installed_set:
+                    with contextlib.suppress(OSError):
+                        sidecar.unlink(missing_ok=True)
         return tuple(installed)
 
 
