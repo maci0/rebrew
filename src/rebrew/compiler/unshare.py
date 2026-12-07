@@ -35,6 +35,7 @@ lazy import msgspec
 
 from rebrew.errors import RebrewError
 lazy from rebrew.compiler.temp_dirs import remove_temp_dir, writable_temp_dir, xdg_cache_home
+lazy from rebrew.config.constants import MAX_COMPILE_TIMEOUT
 lazy from rebrew.utils import (
     atomic_write_text,
     container_runtime,
@@ -926,7 +927,7 @@ def _decode_request(message: bytes) -> _SessionRequest:
         not _admitted(request.key.image_id)
         or not request.key.session
         or type(request.timeout) is not int
-        or request.timeout < 1
+        or not 1 <= request.timeout <= MAX_COMPILE_TIMEOUT
         or not workdir.is_absolute()
     ):
         raise UnshareError("malformed warm session request")

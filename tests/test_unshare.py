@@ -1384,6 +1384,38 @@ class TestSessionPoolReleaseRace:
             assert evicted not in pool._busy
 
 
+class TestDecodeRequestTimeout:
+    """A warm-session peer must not pin a worker with an unbounded timeout."""
+
+    @staticmethod
+    def _message(timeout: int) -> bytes:
+        import msgspec
+
+        return msgspec.json.encode(
+            {
+                "key": {
+                    "image_id": "sha256:" + "a" * 64,
+                    "session": ["x"],
+                    "workdir": "/tmp",
+                    "mounts": [],
+                    "env": [],
+                },
+                "entrypoint": None,
+                "args": [],
+                "cwd": "/tmp",
+                "timeout": timeout,
+            }
+        )
+
+    def test_accepts_the_compile_timeout_bound(self) -> None:
+        assert unshare._decode_request(self._message(86_400)).timeout == 86_400
+
+    @pytest.mark.parametrize("timeout", [0, -1, 86_401, 10**9])
+    def test_refuses_timeout_past_the_compile_bound(self, timeout: int) -> None:
+        with pytest.raises(unshare.UnshareError, match="malformed warm session request"):
+            unshare._decode_request(self._message(timeout))
+
+
 class TestWarmSessions:
     @staticmethod
     def _project(

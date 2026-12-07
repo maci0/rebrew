@@ -7777,6 +7777,25 @@ class TestImportArchive:
         assert (status, reply["error"]) == (422, "project-import-refused"), reply
         assert named in reply["detail"]
 
+    @pytest.mark.parametrize(
+        "nested_toml,named",
+        [
+            ('[compiler]\ncommand = "sh -c true"\n', "command"),
+            ('[targets.x]\nraw_link = "linked.exe"\n', "raw_link"),
+        ],
+    )
+    def test_refuses_nested_project_settings_that_run_or_reach_something(
+        self, analysed_project: tuple[WorkerConfig, Path, Path], nested_toml: str, named: str
+    ) -> None:
+        """A nested project config installs with the tree, so it carries the root refusal."""
+        config, filestore, project = analysed_project
+        members = _project_members(project) + [
+            ("export/sub/rebrew-project.toml", nested_toml.encode(), "file")
+        ]
+        status, reply = _import(config, filestore, _tar_bytes(members))
+        assert (status, reply["error"]) == (422, "project-import-refused"), reply
+        assert named in reply["detail"]
+
     def test_an_unreadable_config_is_invalid_project_config(
         self, analysed_project: tuple[WorkerConfig, Path, Path]
     ) -> None:

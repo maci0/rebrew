@@ -1795,7 +1795,7 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
     from rebrew.metadata_transfer import scope_metadata_to_module
     from rebrew.project_archive import ProjectArchiveError, unpack_project_archive
     from rebrew.utils import atomic_write_text, load_toml_for_write_strict
-    from rebrew.workspace import project_table, read_config
+    from rebrew.workspace import project_table, read_config, targets_table
 
     workspace = config.require_workspace()
     relative = _binary_project(config, req.project_id, req.sha256)
@@ -1817,14 +1817,28 @@ def import_archive(config: WorkerConfig, req: ImportArchiveRequest) -> dict[str,
         try:
             raw = read_config(root)
             check_project_address_comment_patterns(raw)
+            nested_configs: list[dict[str, Any]] = []
             for path in root.rglob("rebrew-project.toml"):
                 if path.parent != root and path.is_file():
-                    check_project_address_comment_patterns(read_config(path.parent))
+                    nested_raw = read_config(path.parent)
+                    check_project_address_comment_patterns(nested_raw)
+                    nested_configs.append(nested_raw)
         except WorkerAddressCommentPatternError as exc:
             raise import_refused(str(exc)) from None
         except RebrewError as exc:
             raise invalid_project_config(root, exc) from None
         _import_settings_refusal(raw)
+        # A nested project config is installed with the tree and loads when
+        # a later op roots inside it (find_root walk-up, or project_dir
+        # naming the subdir), so the same forbidden-settings refusal and
+        # raw_link ban apply there, not only to the root config.
+        for nested_raw in nested_configs:
+            _import_settings_refusal(nested_raw)
+            if any(entry.get("raw_link") for entry in targets_table(nested_raw).values()):
+                raise import_refused(
+                    "rebrew-project.toml sets raw_link in a nested project;"
+                    " an imported raw link is an unverified build output, so remove it"
+                )
         target = _import_target(root, raw, req.sha256)
         cfg = _confined_import_targets(root, raw, target)
         try:
