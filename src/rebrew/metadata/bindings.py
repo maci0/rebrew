@@ -1907,12 +1907,18 @@ def set_function_extents(directory: Path, sizes: dict[int, int], *, module: str)
     Unlike ``grow_function_extent``, this writer accepts a shrink as well as a
     grow; returns how many rows changed.
     """
-    from rebrew.metadata.functions import get_entry, set_fields_batch
+    from rebrew.metadata.functions import load_metadata, set_fields_batch
 
+    # One read-only snapshot for the whole comparison: a get_entry per VA
+    # re-reads and re-hashes the whole store on every call (the doc cache
+    # validates its fingerprint by content digest). The batch write below
+    # is the only write, and it happens after every comparison.
+    entries = load_metadata(directory, deepcopy=False)
+    module_key = unicodedata.normalize("NFC", module)
     updates = [
         {"module": module, "va": va, "fields": {"size": size}, "updated_by": "fix-sizes"}
         for va, size in sorted(sizes.items())
-        if size > 0 and size != int(get_entry(directory, va, module=module).get("size", 0))
+        if size > 0 and size != int(entries.get((module_key, va), {}).get("size", 0))
     ]
     return set_fields_batch(directory, updates) if updates else 0
 

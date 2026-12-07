@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import re
+lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -697,6 +698,19 @@ def import_state(
     stub_field_updates: list[dict[str, Any]] = []
     stub_identities: list[dict[str, Any]] = []
 
+    # Read the function store once for the per-VA loop below: a get_entry per
+    # VA re-reads and re-hashes the whole store on every call (the doc cache
+    # validates its fingerprint by content digest). No loop read depends on a
+    # write made earlier in the same loop (stub/note writes are queued for
+    # after it; the one set_fields write is for the VA just read), so this
+    # snapshot stays valid for every read below.
+    from rebrew.metadata.functions import load_metadata
+
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
+
+    def _stored_entry(module: str, va: int) -> dict[str, Any]:
+        return function_entries.get((unicodedata.normalize("NFC", module), va), {})
+
     # --- Function names + prototypes ---
     for va, bs_entry in sorted(funcs_by_va.items()):
         bs_name = bs_entry.get("name", "")
@@ -793,28 +807,25 @@ def import_state(
             except OSError as exc:
                 log.warning("Cannot read stub %s for VA 0x%x: %s", out_path, va, exc)
                 unfinished = False
-            if unfinished:
-                from rebrew.metadata.functions import get_entry
-
-                if not get_entry(cfg.metadata_dir, va, mod).get("status"):
-                    size_hint = int(getattr(local, "size", 0) or 0)
-                    if size_hint <= 0:
-                        size_hint = _inventory_size(cfg, va)
-                    _queue_stub(
-                        stub_identities,
-                        stub_statuses,
-                        stub_field_updates,
-                        cfg=cfg,
-                        path=out_path,
-                        module=mod,
-                        va=va,
-                        bs_name=bs_name,
-                        proto=bs_proto or "",
-                        size_hint=size_hint,
-                    )
-                    applied_names += 1
-                    touched_vas.append(va)
-                    created_vas.append(va)
+            if unfinished and not _stored_entry(mod, va).get("status"):
+                size_hint = int(getattr(local, "size", 0) or 0)
+                if size_hint <= 0:
+                    size_hint = _inventory_size(cfg, va)
+                _queue_stub(
+                    stub_identities,
+                    stub_statuses,
+                    stub_field_updates,
+                    cfg=cfg,
+                    path=out_path,
+                    module=mod,
+                    va=va,
+                    bs_name=bs_name,
+                    proto=bs_proto or "",
+                    size_hint=size_hint,
+                )
+                applied_names += 1
+                touched_vas.append(va)
+                created_vas.append(va)
 
         local_name = getattr(local, "symbol", "") or getattr(local, "name", "") or ""
         raw_proto = getattr(local, "prototype", "") or ""
@@ -898,14 +909,12 @@ def import_state(
         # Note import from [comments] (independent of name/prototype)
         bs_note = bs_entry.get("note", "")
         if bs_note or ("note" in bs_entry and (va, "note") in remote_changes):
-            from rebrew.metadata.functions import get_entry
-
             local_mod = _entry_module(cfg, local)
             if not local_mod:
                 log.warning("skipping note for VA 0x%x: no module", va)
                 skipped += 1
             else:
-                local_note = str(get_entry(cfg.metadata_dir, va, local_mod).get("note") or "")
+                local_note = str(_stored_entry(local_mod, va).get("note") or "")
                 # declib re-wraps comment text at 100 columns; a re-wrapped
                 # copy of the local note is the same note.
                 if normalize_comment_text(local_note) != normalize_comment_text(bs_note):
@@ -982,13 +991,10 @@ def import_state(
                     if local_filepath:
                         fp = Path(cfg.reversed_dir) / local_filepath
                         if _inside_project(fp, cfg) and fp.exists():
-                            from rebrew.metadata.functions import get_entry, set_fields
+                            from rebrew.metadata.functions import set_fields
 
                             origins = dict(
-                                get_entry(cfg.metadata_dir, va, _entry_module(cfg, local)).get(
-                                    "origins"
-                                )
-                                or {}
+                                _stored_entry(_entry_module(cfg, local), va).get("origins") or {}
                             )
                             origins["ghidra"] = {
                                 **origin,
@@ -1047,8 +1053,14 @@ def import_state(
     # Compared against the same local projection the baseline uses, so a
     # global whose shared fields already agree is not rewritten (no new
     # stamps, no origins) and a repeated pull is a no-op.
-    from rebrew.metadata.data import get_data_entry
+    from rebrew.metadata.data import load_data_metadata
 
+    # One snapshot for the per-global loop: a get_data_entry per VA re-reads
+    # and re-hashes the whole data store on every call (same doc-cache
+    # digest validation as the function store). Global writes below are
+    # queued for after the loop, and a rename touches only its own VA's row,
+    # so no read here depends on an earlier loop write.
+    data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
     local_global_keys = keys_by_va(before_sync, "global")
     for va, bs_entry in sorted(globals_by_va.items()):
         bs_name = bs_entry.get("name", "")
@@ -1072,7 +1084,7 @@ def import_state(
         if local is not None:
             record = before_sync.get(local_global_keys.get(va, ""), {})
         else:
-            record = dict(get_data_entry(cfg.metadata_dir, va, mod))
+            record = dict(data_entries.get((unicodedata.normalize("NFC", mod), va), {}))
         try:
             changes = _global_changes(record, bs_entry)
         except ValueError as exc:

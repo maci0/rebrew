@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -666,6 +667,13 @@ def main(
 
     if fix_source:
         updates = 0
+        # Read the function store once for the dry-run loop below: a get_entry
+        # per match re-reads and re-hashes the whole store on every call (the
+        # doc cache validates its fingerprint by content digest). The dry-run
+        # branch writes nothing, so this snapshot stays current throughout.
+        from rebrew.metadata.functions import load_metadata
+
+        function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
         best_by_va: dict[int, CrtMatch] = {}
         for match in matches:
             best = best_by_va.get(match.va)
@@ -683,9 +691,9 @@ def main(
             # set_binding_field falls back to filepath.parent and would
             # create a stray rebrew-functions.toml next to the library header.
             if dry_run:
-                from rebrew.metadata.functions import get_entry
-
-                current = get_entry(cfg.metadata_dir, match.va, ann.module).get("source", "")
+                current = function_entries.get(
+                    (unicodedata.normalize("NFC", ann.module), match.va), {}
+                ).get("source", "")
                 if current != source_ref(match.source):
                     updates += 1
                 continue

@@ -31,6 +31,7 @@ Typical flow::
 from __future__ import annotations
 
 import logging
+lazy import unicodedata
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -358,7 +359,14 @@ def overlay_state(
     (documented ``--json`` keys plus a ``rows`` list for the non-JSON table).
     Writes happen only when *dry_run* is False.
     """
-    from rebrew.metadata.functions import get_entry, set_fields, set_fields_batch
+    from rebrew.metadata.functions import load_metadata, set_fields, set_fields_batch
+
+    # Read the function store once for the per-match loop below: a get_entry
+    # per match re-reads and re-hashes the whole store on every call (the doc
+    # cache validates its fingerprint by content digest). Field writes in
+    # the loop are deferred to set_fields_batch after it, so this snapshot
+    # stays current for every read in the loop.
+    function_entries = load_metadata(cfg.metadata_dir, deepcopy=False)
 
     wanted_module = preset_module_key(module) if module else None
     module_selected = module_predicate(wanted_module)
@@ -550,7 +558,10 @@ def overlay_state(
             bs_note = (remote.get("note") or "").strip()
             if bs_note:
                 local_note = str(
-                    get_entry(cfg.metadata_dir, dst_va, local_module).get("note") or ""
+                    function_entries.get(
+                        (unicodedata.normalize("NFC", local_module), dst_va), {}
+                    ).get("note")
+                    or ""
                 )
                 if local_note.strip() != bs_note:
                     if dry_run:
@@ -655,7 +666,7 @@ def overlay_state(
     applied_globals = 0
     if "global" in fields and globals_by_va:
         from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
-        from rebrew.metadata.data import get_data_entry
+        from rebrew.metadata.data import load_data_metadata
 
         try:
             src_info = load_binary(cfg_src.target_binary)
@@ -693,6 +704,13 @@ def overlay_state(
             skipped += sum(len(group) for group in by_section.values()) - len(mapping)
 
             mod = wanted_module or target_module(cfg)
+            # One snapshot for the per-match loop: a get_data_entry per match
+            # re-reads and re-hashes the whole data store on every call (the
+            # doc cache validates its fingerprint by content digest).
+            # Matched destination VAs are unique (match_globals_by_content
+            # maps a blob only when it occurs exactly once), so no read here
+            # depends on an earlier loop write to the same row.
+            data_entries = load_data_metadata(cfg.metadata_dir, deepcopy=False)
             for src_va, (dst_va, section) in sorted(mapping.items()):
                 entry = globals_by_va.get(src_va, {})
                 bs_name = (entry.get("name") or "").strip()
@@ -700,7 +718,8 @@ def overlay_state(
                     skipped += 1
                     continue
                 local_name = str(
-                    get_data_entry(cfg.metadata_dir, dst_va, mod).get("name") or ""
+                    data_entries.get((unicodedata.normalize("NFC", mod), dst_va), {}).get("name")
+                    or ""
                 ).strip()
                 if fold_ident(local_name) == fold_ident(bs_name):
                     continue
