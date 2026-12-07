@@ -29,7 +29,13 @@ from rebrew.cli import (
 )
 from rebrew.errors import RebrewError
 lazy from rebrew.formats.pe_headers import pe_layout
-lazy from rebrew.utils import atomic_write_text, read_json_text, try_parse_int, untrusted_ident
+lazy from rebrew.utils import (
+    atomic_write_text,
+    floor_pct,
+    read_json_text,
+    try_parse_int,
+    untrusted_ident,
+)
 
 #: Width of the function-name column in the residue table.
 _NAME_COLUMN = 40
@@ -195,7 +201,9 @@ def residue_report(
     return {
         "text_differing": len(diffs),
         "text_size": n,
-        "text_percent": round(100.0 * len(diffs) / max(1, n), 2),
+        # Floored like every progress figure: round-to-nearest reads a
+        # 19999/20000 .text (one byte still differing) as 100.0%.
+        "text_percent": floor_pct(len(diffs), n, 2),
         "inside_nonmatching": len(diffs) - outside,
         "outside": outside,
         "nonmatching_count": len(bad),

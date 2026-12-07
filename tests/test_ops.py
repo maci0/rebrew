@@ -7960,3 +7960,32 @@ class TestMalformedInput:
             "status": 500,
         }
         assert second[0] == 200
+
+
+def test_record_request_drops_nonfinite_and_negative_latency(tmp_path: Path) -> None:
+    """NaN/inf/negative elapsed_ms must not poison latency aggregates.
+
+    A NaN latency made ``latency_ms_avg`` NaN (invalid JSON and invalid
+    Prometheus text) forever after; a negative landed in the first
+    histogram bucket. The request still counts.
+    """
+    import math
+
+    from rebrew.ops.core import WorkerConfig
+    from rebrew.ops.http import OpsServer
+
+    config = WorkerConfig(filestore=tmp_path / "fs", workspace=tmp_path / "ws")
+    server = OpsServer(("127.0.0.1", 0), config, "token", 1)
+    try:
+        server.record_request(200, float("nan"))
+        server.record_request(200, float("inf"))
+        server.record_request(200, -5.0)
+        server.record_request(200, 10.0)
+        metrics, buckets, _per_op = server.metrics_snapshot()
+        assert metrics["request_count"] == 4
+        assert math.isfinite(metrics["latency_ms_avg"])  # type: ignore[arg-type]
+        assert metrics["latency_ms_avg"] == 2.5
+        assert metrics["latency_ms_max"] == 10.0
+        assert buckets[0] == 4
+    finally:
+        server.server_close()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import override
@@ -306,6 +307,13 @@ class OpsServer(ThreadingHTTPServer):
             return self._active
 
     def record_request(self, code: int, elapsed_ms: float, op: str = "/unknown") -> None:
+        # A non-finite or negative latency poisons every aggregate:
+        # NaN makes the average NaN (invalid JSON, invalid Prometheus
+        # text), ``max`` keeps NaN depending on argument order, and a
+        # negative lands in the first bucket. Count the request, drop
+        # the measurement.
+        if not math.isfinite(elapsed_ms) or elapsed_ms < 0:
+            elapsed_ms = 0.0
         with self._metrics_lock:
             self._request_count += 1
             entry = self._per_op.setdefault(

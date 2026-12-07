@@ -283,3 +283,20 @@ def test_section_diffs_clips_span_to_available_bytes() -> None:
     assert _section_diffs(built, reference, {".text": (0, 0, 0, 4)}, {".text": (0, 0, 0, 3)}) == {
         ".text": {"ref_raw": 3, "built_raw": 4, "differing": 0, "span": 3}
     }
+
+
+def test_residue_text_percent_does_not_round_up_to_100() -> None:
+    """19999 of 20000 differing bytes floors to 99.99%, never 100.0%.
+
+    ``round(100.0 * 19999 / 20000, 2)`` is 100.0: one matching byte read
+    as a fully differing .text. Progress figures floor (``floor_pct``).
+    """
+    body = b"\xaa" * 20000
+    reference = _text_image(body)
+    differing = bytearray(body)
+    for i in range(19999):
+        differing[i] = 0x55
+    report = residue_report(_text_image(bytes(differing)), reference, [], 0)
+    assert report["text_differing"] == 19999
+    assert report["text_size"] == 20000
+    assert report["text_percent"] == 99.99

@@ -339,7 +339,9 @@ class CompileCache:
             hits = self.hits
             misses = self.misses
         total_lookups = hits + misses
-        hit_rate = round(100.0 * hits / total_lookups, 1) if total_lookups > 0 else 0.0
+        # Floored like every progress figure: round-to-nearest reads
+        # 2809/2810 lookups (one miss) as a perfect 100.0%.
+        hit_rate = (1000 * hits // total_lookups) / 10 if total_lookups > 0 else 0.0
         with self._store_lock:
             store = self._cache
             size_limit = store.size_limit if store is not None else 0

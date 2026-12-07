@@ -104,3 +104,14 @@ def test_lowered_thresholds_locate_a_short_body() -> None:
     assert best["offset"] == 32
     assert classify(best, True, min_ratio=0.9, min_fixed=16) == "present"
     assert classify(best, True) == "unknown"
+
+
+def test_classify_uses_exact_counts_not_rounded_ratio() -> None:
+    from rebrew.library.presence import classify
+
+    # 84996/100000 = 0.84996 rounds to 0.85 at 4dp but is below the
+    # 0.85 threshold: must not read "present".
+    best = {"ratio": 0.85, "fixed_matched": 84996, "fixed_total": 100000}
+    assert classify(best, True) == "unknown"
+    exact = {"ratio": 0.85, "fixed_matched": 85000, "fixed_total": 100000}
+    assert classify(exact, True) == "present"

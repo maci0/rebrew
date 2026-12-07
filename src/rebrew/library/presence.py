@@ -113,9 +113,20 @@ def classify(
         return "unknown"
     if best is None:
         return "absent"
-    if best["ratio"] >= min_ratio and best["fixed_matched"] >= min_fixed:
+    # Decide on the exact counts, not the ratio rounded to 4dp for the
+    # report: 84996/100000 rounds to 0.85 and read "present" while below
+    # the 0.85 threshold it displays.
+    fixed_total = best.get("fixed_total")
+    fixed_matched = best["fixed_matched"]
+    if isinstance(fixed_total, int) and fixed_total > 0:
+        present = fixed_matched >= min_fixed and fixed_matched / fixed_total >= min_ratio
+        clearly_absent = fixed_matched / fixed_total < 0.5
+    else:
+        present = best["ratio"] >= min_ratio and fixed_matched >= min_fixed
+        clearly_absent = best["ratio"] < 0.5
+    if present:
         return "present"
-    if best["ratio"] < 0.5:
+    if clearly_absent:
         return "absent"
     return "unknown"
 

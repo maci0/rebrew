@@ -189,3 +189,15 @@ def test_a_shorter_build_does_not_score_above_a_complete_one() -> None:
     assert half["informative"]["compared"] == 8
     assert half["file"]["compared"] == 8
     assert one_off["ratio"] > half["ratio"]
+
+
+def test_ratio_does_not_round_up_to_perfect_on_one_byte(monkeypatch: pytest.MonkeyPatch) -> None:
+    """9999999/10000000 floors below 1.0; round-to-6dp read it as perfect."""
+    import rebrew.binary.score as bs
+
+    monkeypatch.setattr(bs, "_VECTOR_COMPARE_MIN_BYTES", 1 << 30)
+    n = 10_000_000
+    result = bs.score(b"\x01" * n, b"\x01" * (n - 1) + b"\x02", {})
+    assert result["file"]["same"] == n - 1
+    assert result["file"]["ratio"] < 1.0
+    assert result["file"]["ratio"] == 0.999999

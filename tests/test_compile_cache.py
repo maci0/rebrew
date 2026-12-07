@@ -2382,7 +2382,7 @@ class TestHitMissCounters:
                 hits = info["session_hits"]
                 misses = info["session_misses"]
                 total = hits + misses
-                expected_rate = round(100.0 * hits / total, 1) if total > 0 else 0.0
+                expected_rate = (1000 * hits // total) / 10 if total > 0 else 0.0
                 assert info["session_hit_rate_pct"] == expected_rate
                 assert info["session_hit_rate_pct"] <= 100.0
         finally:

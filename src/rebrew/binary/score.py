@@ -118,6 +118,22 @@ def _reference_window(
     return same, informative_same, informative_compared, max(0, stop - max(start, 0))
 
 
+def _ratio(same: int, compared: int) -> float:
+    """``same / compared`` floored to 6dp, never up to 1.0 while imperfect.
+
+    ``round(9999999 / 10000000, 6)`` is ``1.0``: a 10 MB image with one
+    differing byte read as a perfect score. Flooring the scaled value
+    keeps 1.0 for an exact ``same == compared`` only.
+    """
+    if not compared:
+        return 0.0
+    if same >= compared:
+        return 1.0
+    if same <= 0:
+        return 0.0
+    return (same * 1_000_000 // compared) / 1_000_000
+
+
 def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) -> dict[str, Any]:
     """Same-offset matches overall and per reference section window."""
     sections: dict[str, dict[str, int]] = {}
@@ -150,17 +166,17 @@ def score(reference: bytes, built: bytes, reference_sections: dict[str, Any]) ->
     return {
         "same": total,
         "compared": compared,
-        "ratio": round(total / compared, 6) if compared else 0.0,
+        "ratio": _ratio(total, compared),
         "sections": sections,
         "informative": {
             "same": info_total,
             "compared": info_compared,
-            "ratio": round(info_total / info_compared, 6) if info_compared else 0.0,
+            "ratio": _ratio(info_total, info_compared),
         },
         "file": {
             "same": file_same,
             "compared": file_compared,
-            "ratio": round(file_same / file_compared, 6) if file_compared else 0.0,
+            "ratio": _ratio(file_same, file_compared),
             "informative_same": file_info_same,
             "informative_compared": file_info_compared,
         },
