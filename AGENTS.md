@@ -4,11 +4,11 @@ Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template` (see [generat
 
 Rebrew (`src/rebrew/`) compares compiled C against native game functions for byte matches. `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone)); `make help` lists targets.
 
-**Never:** weaken ruff/mypy gates or lower `COV_FLOOR`; hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` (raise only; keep Makefile/pyproject in step); hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C; import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
 
 ## Compiler Profiles
 
-New names are `"<image-family>-<version>"` (lowercase, version dots kept; a few packaged imports such as `agbcc` and `saturn-cygnus-2.7-96Q3` predate the rule), e.g. `msvc-6.0`, `gcc-14.2.0`, `mingw-16.2.0`. Append a target suffix only when one family+version spans more than one target (`watcom-2.0-win32` / `watcom-2.0-win16` / `msvc-6.0-win9x`). Service-pack and variant markers keep their words (`msvc-6.0-sp1`, `msvc-7.0-rtm`, `msvc-6.0-sp5-pp`). ADR 017 removed old names without aliases. The default profile is `msvc-6.0`.
+New names are `"<image-family>-<version>"` (lowercase, version dots kept; packaged imports predate the rule). Append a target suffix only when one family+version spans more than one target. Service-pack and variant markers keep their words. ADR 017 removed old names without aliases. Default: `msvc-6.0`.
 
 List packaged images with `rebrew toolchain list`. Prepare them with `rebrew toolchain pull <name>` or `rebrew toolchain build <name>`. Default to local Docker. `[compiler] recompile_url` or `REBREW_RECOMPILE_URL` selects remote execution. Cache identity includes the backend. Image-less plugins and overlays may use bundled host binaries. See [compile backends](docs/TOOLCHAIN.md#compile-backends) for Docker, Podman, experimental unshare/`edera`/`sbx`, and remote execution.
 
@@ -24,13 +24,13 @@ Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16
 - `make test` for the full suite. Run `make pr-check` from a clean commit
   before submitting.
 - `make gen-fixtures` after changing the fixture generator.
-- `make coverage` checks the `COV_FLOOR` floor; raise only.
+- `make coverage` checks the `COV_FLOOR` floor (see Never).
 
 Bare `uv run --frozen pytest` shares the config; make targets check host prerequisites. See [contributor commands](CONTRIBUTING.md#quick-commands), [test conventions](docs/DEVELOPMENT.md#test-conventions).
 
 ## Code Style
 
-- **Python 3.15+**; ruff/mypy gates in `pyproject.toml`; never weaken them
+- **Python 3.15+**; ruff/mypy gates in `pyproject.toml` (see Never)
 - `T | None`, not `Optional`; config as `ProjectConfig` (`getattr` defensively); prefer `Any` over bare `object`
 - Library code raises specific exceptions; no bare `except`
 - Module-level imports are `lazy` (PEP 810) unless read while loading (decorator, base class, default, class body, module statement) or imported for side effects. Tests eager, except annotation-only stdlib imports (ruff TC defers with `lazy`)
@@ -53,7 +53,7 @@ Load only the matching skill and needed references. A `SKILL.md` grants no autho
 
 ## CLI Conventions
 
-Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`). Never add `rebrew-<command>` scripts. Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
+Ship only `rebrew` (`[project.scripts]`: `rebrew.app.main:main`; see Never). Register packaged tools in `app/builtins.py`. The umbrella component graph uses `rebrew.app.plugin`, `rebrew.app.builtins`, and `rebrew.app.main` (ADR 014). External builds use `rebrew build driver <cl|link|lib> -- <arguments>` or `rebrew build objdiff-driver <target> <base-object>` (ADR 027). Pass compiler flags unchanged after `--`.
 
 - **Shared helpers** from `rebrew.cli`: `TargetOption`, `SOURCE_HELP`, `require_config()`, `require_non_negative()`, `error_exit(..., json_mode=json_output)`, `json_print`, `parse_va`, `EXIT_*`. Optional config only: `load_config` from `rebrew.config`.
 - **Param order.** Put `--json` before `--target`, both last. Commands with `--all-targets` place it after `--target` and make the two mutually exclusive.
@@ -87,7 +87,7 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Source anchors**: Optional `ADDRESS: MODULE 0xVA` comments bind exactly the next C definition or variable declaration; stack one per target. New source generators include anchors.
 - **Metadata compatibility**: No inline state, legacy block parser, ordinary legacy reader, or older data schema is supported. Explicit `source consolidate` migrates reviewed format-2 function metadata and the retired format-2 `rebrew-source.toml` evidence (not format-2 `rebrew-data.toml`, which stays current) with a digest.
 - **Metadata writers**: Identity uses `file`, `symbol`, `name`, `kind`; reconstruction source, STRUCT/CALLERS and support purposes are metadata-only. `rebrew source register` validates current addresses and preserves stored fields. STATUS via `update_source_status` / `update_statuses_batch`; BLOCKER via `update_field` / `remove_field`. Writers lock through storage. TOML files and SQLite databases use **mode 0444** at rest; PostgreSQL uses database permissions. BinSync files remain 0644 because its client rewrites them.
-- **STATUS is earned**: Never write `STATUS` in C. `rebrew test` and `rebrew verify` record byte-comparison verdicts in metadata. `rebrew prove` records semantic equivalence as `PROVEN`, which the next byte verdict replaces. `intake` and `source document-unmatched` can seed `STUB`. Normal writes preserve earned `EXACT`, `RELOC`, and `PROVEN` against tooling failures, keep `SKIP` parked, and keep a `STUB` against `SIZE_MISMATCH` or `MISSING_SIZE`. `force=True` bypasses these guards.
+- **STATUS is earned**: `rebrew test`/`verify` record byte verdicts; `prove` records `PROVEN`, replaced by next byte verdict. `intake`/`source document-unmatched` can seed `STUB`. Normal writes preserve earned `EXACT`/`RELOC`/`PROVEN` against tooling failures, keep `SKIP` parked, keep `STUB` against `SIZE_MISMATCH`/`MISSING_SIZE`. `force=True` bypasses guards.
 - **Evidence and integrations**: `METADATA_FIELD_TYPES` owns function field shapes; data validation derives its shared shapes. `origins` records accepted external fields, `verification` records comparison inputs/time, and `updated_by` / `updated_at` describe ordinary edits. Keep those independent. BinSync push/pull/diff share `SYNC_FIELD_RULES` and a binary-scoped baseline; previews/failures never advance it. See [metadata ownership](docs/METADATA.md) and [BinSync reconciliation](docs/BINSYNC_INTEGRATION.md).
 - **Live coverage**: dashboards use `coverage.project.load_project_coverage` (no snapshot). `coverage export --output` creates optional portable documents. Comparison writers own `status_history`; preserve older exports with `coverage import-history` before retiring them. Accounting (status/todo): file agreement, accounted `.text`, stored initialized-data verdict bytes — separate denominators; library/padding visible, data overlaps count once, BSS is not file bytes ([status accounting](docs/CLI.md#rebrew-status)). Read `CompareResult` via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack.
 - **Source contract audits** reuse `source.selection.collect_target_sources` and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings, static scope, ABI/value contradictions, uncertain evidence distinct. Canonical-header edits: exact snapshotted bytes, source/provenance rollback writer. Never edit external SDK files or manufacture verdicts.

@@ -2,17 +2,7 @@
 
 Merges function sources (discovery inventory, Ghidra JSON, binary exports) into a unified registry and builds the cell-level view shared by live dashboards and explicit portable exports.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `models.py` | `FunctionEntry`, `GhidraDataLabel` |
-| `loaders.py` | Ghidra/discovery I/O, `scan_reversed_dir` (its per-source reads are `scan_source_bindings`, which a caller needing both passes back as `source_bindings=`), `parse_rizin_afl` |
-| `registry.py` | `build_function_registry` (inventory + exports, inventory sizes), `count_inventory`, `is_jump_table` |
-| `grid.py` | `build_coverage_data` (coverage grid) |
-| `pipeline.py` | `build_catalog_data` (scan/registry/grid dict; may write derived caches, no metadata changes or exports) |
-| `inventory.py` | `repair_inventory_extents` (guarded native inventory extent repairs) |
-| `cli.py` | `run_catalog` + Typer entry |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `binary.sections`, `cli`, `config`, `formats.binary_loader`, `formats.binary_model`, `formats.import_table`, `function_providers`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `present`, `source.discovery`, `status`, `utils`, `verify.hash`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

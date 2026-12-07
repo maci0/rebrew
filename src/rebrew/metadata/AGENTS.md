@@ -4,30 +4,7 @@ Read and write `rebrew-functions.toml` and `rebrew-data.toml` through this
 package. Follow [field ownership](../../../docs/METADATA.md) and the root
 [managed metadata and STATUS rules](../../../AGENTS.md#key-architectural-rules).
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `functions.py` | `rebrew-functions.toml` store: `METADATA_FIELDS`, `update_field`, `update_source_status`, `update_statuses_batch`, library presets |
-| `data.py` | `rebrew-data.toml` store for DATA/GLOBAL rows |
-| `storage.py` | `MetadataStore` protocol, backend selection, discovery and review-input API |
-| `files.py` | Default TOML backend, `.d/*.toml` discovery and ownership-preserving writes |
-| `sqlite.py` | Experimental project-wide SQLite backend, cross-store transactions, and bulk document validation/reads |
-| `pgsql.py` | Optional PostgreSQL backend, project namespaces and cross-client transactions |
-| `replication.py` | Ordered readers, durable write journal, tombstones and causal reconciliation |
-| `locking.py` | Reentrant project and physical-storage locks |
-| `document.py` | Qualified-key algebra and backend-neutral document cache |
-| `lazydoc.py` | Parses edited TOML records on demand, caches values by exact record text, and falls back to a full parse when the document cannot be split safely |
-| `rendered_toml.py` | `loads`: fast TOML loader backed by `rtoml.loads`, with `tomllib.loads` fallback on parse errors |
-| `records.py` | Record boundaries of a logical document, shared by backends and diffs |
-| `anchors.py` | Configurable address comments bound to the next declaration; C stays AST-based |
-| `pascal.py` | Delphi string/comment masking and implementation routine headings, no ABI inference |
-| `bindings.py` | `SourceBinding`, joining current addresses with canonical metadata |
-| `binding_history.py` | Reviewed source-identity changes without discarding native comparison evidence |
-| `native_identity.py` | Locked publication of reviewed native names, separate from source providers |
-| `source_schema.py` | Strict schemas for addressless definitions and support files in the function store |
-| `source_provenance.py` | Original-assembly evidence and target-scoped support file purposes |
-| `coordinated.py` | Coordinated metadata and source-file edits with failure rollback |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `compiler.toolchain`, `config`, `errors`, `registry`, `source.rename_ops`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

@@ -2,16 +2,7 @@
 
 Centralized project configuration loader (`rebrew-project.toml`), environment variable validators, address-comment dialect settings, and `ProjectConfig`.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `__init__.py` | Public configuration API re-exports and `__all__` |
-| `constants.py` | Constants, `ConfigWarning`, `ARCH_PRESETS`, `LinkConfig`, arch byte-order helpers, and known key sets |
-| `env.py` | `REBREW_*` env knob validators, URL safety checks, and LLM budgets |
-| `schema.py` | TOML field parsers and table checks |
-| `address_comments.py` | `AddressCommentFormat` dialects and cached per-file comment layouts |
-| `project.py` | `ProjectConfig` dataclass, binary layout detection, and `load_config` |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `buildsys.layout_meta`, `compiler.cache`, `compiler.toolchain`, `compiler.toolchain_paths`, `compiler.toolchain_spec`, `errors`, `formats.binary_loader`, `formats.pe_headers`, `metadata.storage`, `registry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

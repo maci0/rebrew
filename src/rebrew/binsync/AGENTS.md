@@ -2,20 +2,7 @@
 
 declib BinSync state I/O: the artifact layer a `rebrew binsync` push/pull moves through.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `state.py` | Shared readers, native field schema, reconciliation baseline, and provenance/freshness facts used by push/pull/diff |
-| `serial.py` | declib wrapper for the artifact dump/load layer |
-| `export.py` | Rebrew's annotations → BinSync state dir (`rebrew binsync export`) |
-| `importer.py` | BinSync state dir → rebrew metadata (`rebrew binsync import`) |
-| `diff.py` | Read-only divergence report between Rebrew and a state dir (`rebrew binsync diff`) |
-| `overlay.py` | Map a related target's BinSync names across VAs onto matched functions (`rebrew binsync overlay`) |
-| `init.py` | Create the git envelope a state dir needs (`rebrew binsync init`) |
-| `repo.py` | The BinSync repo behind a state dir: the validated Rebrew user, checkout of its own branch, other users' branches as detached snapshots |
-| `git.py` | Sandboxed git invocations against that envelope |
-| `cli.py` | `rebrew binsync` umbrella: `push` / `pull` / `summary` (defined here) plus `init` / `diff` / `overlay` mounted as subcommands |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `c_syntax.parser`, `c_syntax.struct_parser`, `c_syntax.types`, `catalog`, `cli`, `config`, `cross_import`, `data.scan`, `errors`, `formats.binary_loader`, `metadata.bindings`, `metadata.data`, `metadata.document`, `metadata.functions`, `metadata.storage`, `naming`, `source.discovery`, `source.rename_ops`, `utils`, `verify.hash`, `workspace.names`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

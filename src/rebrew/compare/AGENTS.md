@@ -2,26 +2,7 @@
 
 Binary/function comparison, relocations, near-match diagnosis, drift, and stack analysis.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `alignment.py` | Instruction alignment shared by comparison reports and statement search. |
-| `coff_reloc.py` | Core matching and relocation handling logic. |
-| `diff.py` | Compile and diff a reversed function against the target binary. |
-| `drift.py` | Localise byte drift between compiled and reference code from branch targets. |
-| `drift_cli.py` | `rebrew diagnose drift` uses Capstone branch targets to locate drift, then compares window bytes directly. |
-| `gap_trace.py` | Where does a function lose (or gain) length vs the reference? |
-| `instruction_clones.py` | Exact duplicate structure over instruction streams. |
-| `instruction_diff.py` | Instruction-level comparison of a function's target bytes and its rebuilt bytes. |
-| `near_analysis.py` | Classify WHY a NEAR_MATCHING function does not match. |
-| `near_diag.py` | The `rebrew diagnose near` command. |
-| `pinned_diff.py` | SequenceMatcher with known line pins. |
-| `reaching_defs.py` | Trace definitions at the first aligned mismatch for `rebrew diagnose near --explain-defs`. |
-| `reloc_diff.py` | Compare PE base relocation sites between the reference and a build. |
-| `similar.py` | Rank functions by structural similarity. |
-| `stack_analysis.py` | Compare the stack frame of a compiled function against the target. |
-| `stack_cmp.py` | The `rebrew diagnose stack` command. |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `angr_analysis`, `binary.analysis`, `binary.asm`, `binary.cfg_ged`, `binary.similarity`, `catalog`, `cli`, `compiler.compile`, `compiler.overrides`, `compiler.temp_dirs`, `config`, `data.ownership`, `data.scan`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.relocations`, `formats.xtensa`, `function_providers`, `matcher`, `matcher.parsers`, `matcher.scoring`, `matching.semantics`, `matching.sweep`, `metadata.bindings`, `metadata.data`, `metadata.functions`, `metadata.native_identity`, `source.discovery`, `source.rename_ops`, `utils`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

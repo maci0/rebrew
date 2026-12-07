@@ -2,13 +2,7 @@
 
 The umbrella `rebrew` CLI composition layer (ADR 014, ADR 026): the only code that knows every command.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `main.py` | Console-script target (`[project.scripts] rebrew = "rebrew.app.main:main"`), global options |
-| `builtins.py` | `DOMAIN_COMPONENTS` / `BUILTIN_COMPONENTS`: one `CliComponent` row per packaged command, by domain |
-| `plugin.py` | `CliComponent`, `Context`, `activate`: the component runtime and the `rebrew.commands` / `rebrew.multicommands` entry-point groups |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `cli`, `errors`, `registry`, `telemetry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

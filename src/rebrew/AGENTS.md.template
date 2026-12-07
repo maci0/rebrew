@@ -11,7 +11,7 @@
 - **Function inventory**: configured `inventory_file` or `<reversed_dir>/function_structure.json`. Format-specific discoverers write `[{{va, size, name}}]`. Preview with `rebrew binary functions`.
 - **Default layout source of truth**: `layout/{target_name}/rebrew-layout.toml` (+ hex blobs)
 
-Use released Rebrew/Recoverage packages in the pinned project environment.
+Use released Rebrew packages in the pinned project environment.
 Editable checkouts require explicit tooling-development opt-in.
 
 ## Quick Start

@@ -3,26 +3,7 @@
 Resolve the toolchain profile, run it through the configured backend, cache
 eligible outputs, and compare the extracted bytes against the target.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `compile.py` | `compile_to_obj`, `compile_and_compare`, batch precompile, and remote backend dispatch |
-| `result.py` | `CompareResult` and verdict classification |
-| `linked.py` | Single-function linked comparison through MSVC LINK.EXE |
-| `cache.py` | Compile cache keys and storage (`CACHE_SCHEMA_VERSION`, diskcache backend, `rebrew.cache_backends` plugins) |
-| `context.py` | `CompileContext`: the declarations document a compile is pinned to |
-| `overrides.py` | Effective `TOOLCHAIN` / `CFLAGS` per source (function → `rebrew-libraries.toml` → project) |
-| `xtensa.py` | Core-aware XCC relocation/relaxation linking and verified native disassembly |
-| `toolchain.py` | Toolchain registry, image id admission, `run_toolchain` (image-backed for shipped profiles) |
-| `toolchain_spec.py` / `toolchain_data.py` | `ToolchainSpec` value types, packaged profile table, source pins (`pinned_sources`) read from the vendored `toolchains.json` |
-| `toolchain_paths.py` | Location of the sibling recompile-toolchains checkout (`REBREW_TOOLCHAINS_DIR`) |
-| `unshare.py` / `unshare_runner.c` | Experimental rootless OCI-profile execution, immutable image export and disposable overlay cleanup |
-| `recompile_client.py` | HTTP client for the remote recompile service |
-| `msvc_env.py` / `headless.py` | Compiler environment and headless X for wine invocations |
-| `temp_dirs.py` | Compile sandbox placement that survives a hard-killed run |
-| `dosbox.py`, `msvc16.py`, `tc16.py`, `delphi16.py` | 16-bit DOSBox compile drivers |
-| `image_headers.py` | Fresh image-bound MSVC header trees for read-only include reviews |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `config`, `errors`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_loader`, `formats.xtensa`, `matcher.parsers`, `metadata.functions`, `registry`, `source.discovery`, `telemetry`, `utils`, `workspace`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

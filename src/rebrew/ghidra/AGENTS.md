@@ -2,15 +2,7 @@
 
 Sync Rebrew's annotations with Ghidra. Field-level sync (names, comments, prototypes, structs, globals) is BinSync-primary and lives in `rebrew.binsync`; the ReVa MCP surface here covers the structural ops BinSync cannot express: function creation, bookmarks, and data pulls.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `models.py` | `JsonRpcResponse`, `McpToolResult`: the wire shapes |
-| `client.py` | ReVa MCP HTTP client: session init, JSON-RPC tool invocation, `McpError` / `McpApplyAborted` |
-| `commands.py` | MCP command builders (`build_new_function_commands`, `build_bookmark_commands`) + apply orchestration |
-| `cli_backend.py` | `ghidra-cli` subprocess backend, the alternative transport to MCP |
-| `cli.py` | the `rebrew sync` group (`push`, `pull`, `summary`, `watch`, `create-functions`, `bookmarks`, `pull-data`) |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `binsync.export`, `binsync.importer`, `binsync.serial`, `binsync.state`, `catalog`, `cli`, `config`, `errors`, `formats.binary_loader`, `metadata.document`, `status_style`, `telemetry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

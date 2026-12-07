@@ -3,20 +3,7 @@
 The GA builds candidates through the configured toolchain backend, scores
 similarity to the target, and mutates source to improve byte matches.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `core.py` | Types: `Score`, `BuildResult`, `GACheckpoint`, `StructuralSimilarity` |
-| `compiler.py` | `build_candidate_obj_only`, `build_candidate`, `flag_sweep`, `generate_flag_combinations` |
-| `scoring.py` | `score_candidate`, `diff_functions`, `structural_similarity` (pure) |
-| `mutator.py` | `mutate_code` / `ALL_MUTATIONS` + GA helpers |
-| `mutations/` | Operators by file (`basic`, `structural`, `advanced`, `enhancements`, `pragmas`) + `queries` / `runtime` (shared `LazyQuery` / `QUERY_*` live in `queries`) |
-| `parsers.py` | Object/binary symbol extraction (LIEF) |
-| `solutions.py` | Solution-transfer DB (seed GA from solved lookalikes) |
-| `ast_engine.py` | tree-sitter C AST for mutations |
-
-Flag axes (`rebrew.flags` / `rebrew.flag_data`) live at the package root so the GA sweep and `rebrew.matching` share one definition.
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `compare.coff_reloc`, `compiler.cache`, `compiler.compile`, `compiler.temp_dirs`, `compiler.toolchain`, `compiler.toolchain_spec`, `config`, `errors`, `flag_data`, `flags`, `formats.binary_loader`, `formats.omf16`, `formats.xtensa`, `metadata.sqlite`, `registry`, `utils`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 

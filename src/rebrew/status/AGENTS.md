@@ -2,13 +2,7 @@
 
 Aggregates reversing progress across annotations, function structure, data metadata, built images, and the verify cache (`rebrew status`), and renders the terminal dashboard.
 
-## Modules
-
-| Module | Role |
-|--------|------|
-| `__init__.py` | `app`, `main`, `main_entry`, and public re-exports |
-| `collect.py` | `VerifyInfo`, `StatusReport`, `collect_status`, text/data accounting, verify-cache readers, and file-similarity helpers |
-| `render.py` | `render_terminal` and Rich terminal dashboard formatting helpers |
+Modules: see `ls`; roles in module docstrings. No table — it drifts and agents can list files.
 
 Externals (the only allowed imports from other Rebrew packages): `binary.sections`, `catalog.loaders`, `cli`, `compiler.cache`, `config`, `data.layout`, `formats.binary_loader`, `formats.binary_model`, `formats.ne_analysis`, `metadata.data`, `metadata.document`, `metadata.functions`, `naming`, `present`, `source.discovery`, `status_style`, `utils`, `verify.cache`, `workspace.status`. `tools/check_layering.py` enforces `PACKAGE_EXTERNALS`.
 
