@@ -2783,7 +2783,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 11944), ("gzip", None)],
+        [("zstd", 11977), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
@@ -2884,6 +2884,24 @@ class TestEncodingNegotiation:
         active = _INDEX_HTML.split("button.card.active")[1].split("}")[0]
         assert "box-shadow: 0 0 0 2px" in active
         assert "border-width" not in active
+
+    def test_shell_pins_native_controls_and_selection_to_the_chrome(self) -> None:
+        """UA defaults must not paint a second palette over the tokens.
+
+        Without ``color-scheme: light`` the browser renders scrollbars and
+        the search-field cancel control in the OS dark palette against the
+        warm ``sunken`` ground; without ``::selection`` a selected address
+        highlights in the platform blue, not the link accent every other
+        interactive role uses. Both rules read the shared tokens, so the
+        shell and the report cannot drift apart on them.
+        """
+        from rebrew.coverage.dashboard import _INDEX_HTML
+        from rebrew.theme import TOKENS
+
+        assert ":root { color-scheme: light; }" in _INDEX_HTML
+        assert f"::selection {{ background: {TOKENS['accent']}; color: {TOKENS['surface']}; }}" in (
+            _INDEX_HTML
+        )
 
     def test_page_hint_never_renders_an_absent_tip(self) -> None:
         """A view with no Show more button supplies no tip; the hint must omit it.

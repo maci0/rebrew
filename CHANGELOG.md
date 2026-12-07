@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- The report and dashboard now pin `color-scheme: light` and paint text selection in the shared link accent, so native scrollbars, search cancel controls, and selected addresses no longer render in the platform-default palette over the warm chrome; the favicon and function-map mug chips take the shared 2px radius token instead of a one-off 3px corner.
+
 ### Performance
 
 - **Fixed:** CI now installs the pinned Rust toolchain (`tools/ci_install_rust.sh`, `RUST_VERSION` 1.99.1) before `uv sync` builds the python-flirt sdist, instead of taking whatever rustup the runner image carried; `make rust` installs the same pin locally, and `tests/test_ci_pins.py` holds the Makefile, helper, and `rust-toolchain.toml` in step.

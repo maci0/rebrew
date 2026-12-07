@@ -111,6 +111,8 @@ class TestFavicon:
 
         assert FAVICON_SVG.startswith("<svg ") and FAVICON_SVG.endswith("</svg>")
         assert f'fill="{TOKENS["ink"]}"' in FAVICON_SVG
+        # The chip takes the shared 2px radius token, not a one-off corner.
+        assert f'rx="{TOKENS["radius"][:-2]}"' in FAVICON_SVG
 
 
 class TestTokenSeparation:

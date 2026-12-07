@@ -1194,8 +1194,10 @@ INDEX_HTML = """<!doctype html>
 <link rel="icon" href="__FAVICON__" type="image/svg+xml" sizes="16x16" fetchpriority="low">
 <style>
   [hidden] { display: none !important; }
+  :root { color-scheme: light; }
   body { font-family: var(--rb-sans); line-height: var(--rb-leading-body); margin: 1.5rem;
     background: var(--rb-sunken); color: var(--rb-ink); }
+  ::selection { background: var(--rb-accent); color: var(--rb-surface); }
   .skip-link { position: absolute; left: -9999px; top: 0; z-index: 100;
     padding: .5rem 1rem; background: var(--rb-surface); color: var(--rb-accent);
     text-decoration: underline; }
