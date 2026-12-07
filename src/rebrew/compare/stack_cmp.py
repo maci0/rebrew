@@ -29,6 +29,7 @@ from rebrew.cli import (
 )
 lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames
 lazy from rebrew.formats.binary_loader import capstone_mode_for_arch
+lazy from rebrew.utils import untrusted_ident
 
 
 def run_stack_cmp(
@@ -89,7 +90,9 @@ def run_stack_cmp(
     if json_output:
         json_print(payload)
     else:
-        console.print(f"[bold]Stack frame 0x{params.va_int:08x}[/bold] ({params.symbol or '?'})")
+        console.print(
+            f"[bold]Stack frame 0x{params.va_int:08x}[/bold] ({untrusted_ident(params.symbol or '?')})"
+        )
         console.print(
             f"  target:   frame 0x{target_frame['frame_size']:x} · "
             f"{'ebp' if target_frame['frame_pointer'] else 'esp(/Oy)'} · "

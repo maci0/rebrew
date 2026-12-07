@@ -38,7 +38,7 @@ lazy from rebrew.compiler.overrides import resolve_compile_overrides
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.binary_loader import extract_raw_bytes
 lazy from rebrew.metadata.bindings import read_function_fields, read_source_bindings
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 # Module-form registration (empty ``attr`` in app/builtins.py) resolves BOTH a
 # ``main`` callable and a module-level ``app``.  A module exposing only ``main``
@@ -256,9 +256,9 @@ def main(
         return
 
     console.print(
-        f"[bold]{symbol}[/bold] @ 0x{va_int:08x}  "
+        f"[bold]{untrusted_ident(symbol)}[/bold] @ 0x{va_int:08x}  "
         f"size {size_val}, object {len(result.obj_bytes)} "
-        f"({len(result.obj_bytes) - size_val:+d})  [{result.status}]\n"
+        f"({len(result.obj_bytes) - size_val:+d})  [{untrusted_ident(result.status)}]\n"
     )
     _emit_text(windows, derived)
 

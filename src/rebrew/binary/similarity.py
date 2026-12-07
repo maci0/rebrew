@@ -38,7 +38,7 @@ lazy from pathlib import Path
 
 import typer
 
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 if TYPE_CHECKING:
     import numpy as np
@@ -433,7 +433,7 @@ def run_binary_similarity(
         return
 
     console.print(
-        f"[bold]Binary similarity:[/bold] {Path(cfg.target_binary).name} → {other_binary.name}"
+        f"[bold]Binary similarity:[/bold] {untrusted_ident(Path(cfg.target_binary).name)} → {untrusted_ident(other_binary.name)}"
     )
     console.print(
         f"  functions: {result['functions_a']} vs {result['functions_b']} "
@@ -461,8 +461,8 @@ def run_binary_similarity(
         for item in result["low"]:
             m = item["matches"]
             console.print(
-                f"  {item['score']:6.1f}  {item['va']} {item['name'] or '?'} "
-                f"({item['size']}B) → {m['va']} {m['name'] or '?'}"
+                f"  {item['score']:6.1f}  {item['va']} {untrusted_ident(item['name'] or '?')} "
+                f"({item['size']}B) → {m['va']} {untrusted_ident(m['name'] or '?')}"
             )
 
 

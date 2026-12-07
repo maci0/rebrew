@@ -202,7 +202,7 @@ def main(
             )
         else:
             console.print(
-                f"[cyan]dry-run:[/cyan] would calibrate {symbol} in {stub} "
+                f"[cyan]dry-run:[/cyan] would calibrate {untrusted_ident(symbol)} in {untrusted_ident(stub)} "
                 f"to .data VS=0x{target_vs_int:x}"
             )
         return

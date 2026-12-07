@@ -34,7 +34,12 @@ from rebrew.cli import TargetOption, console, error_exit, json_print, require_co
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_exts, source_roots
-lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, safe_shlex_split
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    atomic_write_text,
+    safe_shlex_split,
+    untrusted_ident,
+)
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -340,14 +345,14 @@ def _synthesize_target_objects(cfg: Any, out_dir: Path) -> list[dict[str, Any]]:
             except Exception as exc:
                 console.print(
                     f"[yellow]warning:[/yellow] skipping 0x{va:08x} "
-                    f"({a.symbol or a.name or 'unnamed'}): failed to extract bytes "
-                    f"({exc.__class__.__name__}: {exc})"
+                    f"({untrusted_ident(a.symbol or a.name or 'unnamed')}): failed to extract bytes "
+                    f"({untrusted_ident(exc.__class__.__name__)}: {untrusted_ident(exc)})"
                 )
                 continue
             if not raw:
                 console.print(
                     f"[yellow]warning:[/yellow] skipping 0x{va:08x} "
-                    f"({a.symbol or a.name or 'unnamed'}): empty extract "
+                    f"({untrusted_ident(a.symbol or a.name or 'unnamed')}): empty extract "
                     f"(VA/size outside the binary?)"
                 )
                 continue

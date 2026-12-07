@@ -34,7 +34,7 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.cu_map import classify_gap
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary
 lazy from rebrew.formats.binary_model import BinaryInfo
-lazy from rebrew.utils import TerminalTable, atomic_write_text
+lazy from rebrew.utils import TerminalTable, atomic_write_text, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -405,7 +405,7 @@ def _print_summary(manifest: Manifest) -> None:
         table.add_column(col, justify="right")
     for s in manifest["sections"]:
         table.add_row(
-            s["name"],
+            untrusted_ident(s["name"]),
             f"0x{s['va']:x}",
             f"0x{s['virtual_size']:x}",
             f"0x{s['raw_size']:x}",

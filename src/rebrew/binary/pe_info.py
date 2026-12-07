@@ -1130,12 +1130,12 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         if key in _STRUCTURED_KEYS:
             continue
         rendered = _hex(value) if key in ("image_base", "entry_point") else str(value)
-        identity.add_row(key, rendered)
+        identity.add_row(key, untrusted_ident(rendered))
     console.print(identity)
 
     note = info.get("note")
     if isinstance(note, str):
-        console.print(f"[dim]{note}[/dim]")
+        console.print(f"[dim]{untrusted_ident(note)}[/dim]")
 
     sections = info.get("sections")
     if isinstance(sections, list) and sections:
@@ -1171,13 +1171,21 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
         table.add_column("Value", justify="right")
         for key, value in security.items():
             if key == "dll_characteristics":
-                table.add_row(key, f"0x{int(value):04x}" if isinstance(value, int) else str(value))
+                rendered_flag = (
+                    f"0x{int(value):04x}" if isinstance(value, int) else untrusted_ident(value)
+                )
+                table.add_row(untrusted_ident(key), rendered_flag)
             else:
-                table.add_row(key, "[green]yes[/green]" if value else "[dim]no[/dim]")
+                table.add_row(
+                    untrusted_ident(key),
+                    "[green]yes[/green]" if value else "[dim]no[/dim]",
+                )
         console.print(table)
         summary = info.get("flags_summary")
         if isinstance(summary, list):
-            console.print(f"flags_summary: {', '.join(str(item) for item in summary) or '(none)'}")
+            console.print(
+                f"flags_summary: {untrusted_ident(', '.join(str(item) for item in summary) or '(none)')}"
+            )
 
     checklist = info.get("security")
     if isinstance(checklist, dict):
@@ -1198,7 +1206,7 @@ def _print_human(info: dict[str, object], binary: Path) -> None:
             name = item.get("flag_name")
             raw = item.get("flag")
             raw_text = f"0x{raw:04x}" if isinstance(raw, int) and not isinstance(raw, bool) else "-"
-            table.add_row(key, state, f"{name or '-'} {raw_text}")
+            table.add_row(untrusted_ident(key), state, f"{untrusted_ident(name or '-')} {raw_text}")
         console.print(table)
 
     exports = info.get("exports")

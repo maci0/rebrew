@@ -410,3 +410,24 @@ class TestCli:
         result = CliRunner().invoke(app, [str(other)])
         assert result.exit_code == EXIT_ERROR
         assert "function inventory" in result.output
+
+    def test_binary_derived_names_are_literal_terminal_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Crafted filename/function name must not restyle or forge lines."""
+        import rebrew.binary.similarity as bs
+
+        _other, other_list = self._patch(monkeypatch, tmp_path)
+        other = tmp_path / "[bold]PWNED.dll"
+        other.write_bytes(b"MZfake")
+        evil = "x[/][dim]FAKE[/dim]" + chr(10) + "SECOND-LINE"
+        monkeypatch.setattr(
+            bs,
+            "_load_side",
+            lambda binary, func_list, arch, mode: [_fn(0x1000, 100, evil, MOV_RET)],
+        )
+        result = CliRunner().invoke(app, ["--other-list", str(other_list), str(other)])
+        assert result.exit_code == 0, result.output
+        assert "[bold]PWNED.dll" in result.output
+        assert chr(92) + "x0aSECOND-LINE" in result.output
+        assert chr(10) + "SECOND-LINE" not in result.output

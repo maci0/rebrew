@@ -28,7 +28,7 @@ from rebrew.cli import (
 lazy from rebrew.config import target_module
 lazy from rebrew.formats.import_table import find_import_stubs, parse_imports
 lazy from rebrew.source.rename_ops import c_name_from_symbol
-lazy from rebrew.utils import pe_name_token, read_source_text, untrusted_text
+lazy from rebrew.utils import pe_name_token, read_source_text, untrusted_ident, untrusted_text
 
 
 def imports_payload(
@@ -276,7 +276,7 @@ def inspect_imports(
     if not imports:
         console.print(f"[yellow]No import table found in {binary}.[/]")
         return
-    console.print(f"[bold]{len(imports)}[/] imported APIs from [bold]{binary}[/]:")
+    console.print(f"[bold]{len(imports)}[/] imported APIs from [bold]{untrusted_ident(binary)}[/]:")
     for rec in sorted(imports, key=lambda r: r["iat_va"]):
         if rec["name"]:
             console.print(
