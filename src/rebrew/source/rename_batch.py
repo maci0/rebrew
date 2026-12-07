@@ -120,7 +120,7 @@ def main(
     # The project is checked before the plan: a missing config is the first error either way.
     cfg = require_config(target=target, json_mode=json_output)
     try:
-        text = plan_file.read_text(encoding="utf-8")
+        text = plan_file.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         error_exit(f"cannot read plan file {plan_file}: {exc}", json_mode=json_output)
     command = _rename_command()

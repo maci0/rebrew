@@ -43,7 +43,7 @@ lazy from rebrew.source.rename_ops import (
     redecorated_symbol,
     rename_source_name,
 )
-lazy from rebrew.utils import rel_display_path
+lazy from rebrew.utils import read_source_text, rel_display_path
 
 #: Offending sources named in a rename failure, one line each.
 _RENAME_FAILURE_FILE_LIMIT = 10
@@ -655,7 +655,7 @@ def _already_named_plan(
     """An identity already carries *new_name*: the first run landed."""
     plan = RenamePlan("function", name, new_name)
     try:
-        text, encoding = filepath.read_text(encoding="utf-8").encode().decode("utf-8"), "utf-8"
+        text, encoding = read_source_text(filepath)
     except OSError, UnicodeDecodeError:
         plan.files.append(FileChange(filepath, "", "", "utf-8", []))
     else:

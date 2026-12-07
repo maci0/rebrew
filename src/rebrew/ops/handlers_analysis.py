@@ -108,7 +108,7 @@ lazy from rebrew.compiler.compile import (
 )
 lazy from rebrew.formats.binary_loader import load_binary
 lazy from rebrew.metadata.bindings import BindingConflictError
-lazy from rebrew.utils import sha256_file
+lazy from rebrew.utils import read_json_text, sha256_file
 
 if TYPE_CHECKING:
     from rebrew.ops.requests import (
@@ -977,7 +977,7 @@ def run_rebrew(
             with contextlib.suppress(ValueError, TypeError):
                 note_skipped_records(
                     (str(module), int(va))
-                    for module, va in json.loads(skipped_file.read_text(encoding="utf-8"))
+                    for module, va in json.loads(read_json_text(skipped_file))
                 )
         remove_temp_dir(directory)
 

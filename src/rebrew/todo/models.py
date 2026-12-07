@@ -10,6 +10,8 @@ lazy import os
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
+lazy from rebrew.utils import read_json_text
+
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
     from rebrew.verify.cache import VerifyCacheEntry
@@ -373,7 +375,7 @@ def begin_extern_cache(directory: Path) -> dict[str, Any]:
     files: dict[str, dict[str, Any]] = {}
     cache_path = directory / ".rebrew" / "extern-names.json"
     try:
-        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        payload = json.loads(read_json_text(cache_path))
     except (OSError, ValueError, TypeError) as exc:
         if cache_path.exists():
             logging.getLogger(__name__).warning(

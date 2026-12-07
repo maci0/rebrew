@@ -836,7 +836,7 @@ def _stock_image_id(runtime: str, image: str) -> str | None:
 
 def _stock_digests(cache_path: Path) -> dict[str, str]:
     try:
-        data = json.loads(cache_path.read_text(encoding="utf-8"))
+        data = json.loads(read_json_text(cache_path))
     except OSError, ValueError:
         return {}
     if not isinstance(data, dict):

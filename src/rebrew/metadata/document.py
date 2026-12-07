@@ -24,7 +24,7 @@ lazy from rebrew.metadata.replication import RoutedStore
 lazy from rebrew.metadata.source_schema import validate_source_metadata
 lazy from rebrew.metadata.sqlite import SqliteStore
 lazy from rebrew.metadata.storage import Fingerprint, metadata_store
-lazy from rebrew.utils import atomic_write_text, clone_plain
+lazy from rebrew.utils import atomic_write_text, clone_plain, read_json_text
 
 FORMAT_KEY = "format"
 FORMAT_VERSION = 2
@@ -237,7 +237,7 @@ def _read_doc_cache(
     if written is not None and written[1] != token and _sidecar_identity(cache_path) == written[0]:
         return None
     try:
-        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+        payload = json.loads(read_json_text(cache_path))
     except FileNotFoundError:
         return None
     except (OSError, ValueError, TypeError) as exc:

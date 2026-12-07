@@ -42,6 +42,7 @@ lazy from rebrew.source.selection import collect_target_sources
 lazy from rebrew.utils import (
     detect_source_encoding,
     preset_module_key,
+    read_json_text,
     read_source_text,
     split_source_lines,
 )
@@ -818,7 +819,7 @@ def rebind_batch(
     items: list[dict[str, Any]] = []
     failed = False
     try:
-        rows = json.loads(plan_file.read_text(encoding="utf-8"))
+        rows = json.loads(read_json_text(plan_file))
         if not isinstance(rows, list) or not rows:
             raise ValueError("binding plan must be a nonempty JSON array")
         operations = []

@@ -1237,7 +1237,17 @@ def detect_source_encoding(data: bytes) -> str:
     ``utf-8-sig`` strips it on read and re-emits it on write-back.
     """
     if data.startswith(codecs.BOM_UTF8):
-        return "utf-8-sig"
+        try:
+            data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+        else:
+            return "utf-8-sig"
+        # BOM + legacy bytes: fall through on the payload so a strict
+        # decode under the detected encoding cannot crash. Decoding the
+        # full bytes under that encoding reads the BOM as its legacy
+        # glyphs, which encode back to the same BOM bytes on write-back.
+        data = data[len(codecs.BOM_UTF8) :]
     for enc in _SOURCE_ENCODINGS:
         try:
             decoded = data.decode(enc)

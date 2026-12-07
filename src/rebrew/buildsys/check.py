@@ -28,7 +28,7 @@ import typer
 
 lazy from rebrew.cli import EXIT_ERROR, EXIT_MISMATCH, console, json_print
 lazy from rebrew.config import ProjectConfig
-lazy from rebrew.utils import run_process_group
+lazy from rebrew.utils import read_json_text, run_process_group
 
 log = logging.getLogger(__name__)
 
@@ -161,7 +161,7 @@ def _codegen_flags(tokens: Iterable[str]) -> list[str]:
 
 def _load_json_file(path: Path) -> Any:
     """Read and parse one UTF-8 JSON file, raising ``OSError`` or ``ValueError`` on failure."""
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(read_json_text(path))
 
 
 def _cmake_source_groups(

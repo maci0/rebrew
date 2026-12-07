@@ -40,6 +40,7 @@ from rebrew.utils import (
     preset_module_key,
     read_capped_body,
     read_compile_source,
+    read_json_text,
     read_source_text,
     read_toml_text,
     redact_log_personal_data,
@@ -976,6 +977,30 @@ class TestSourceEncoding:
 
     def test_detect_utf8_bom_is_sig(self) -> None:
         assert detect_source_encoding(b"\xef\xbb\xbfint x;\n") == "utf-8-sig"
+
+    def test_detect_bom_with_legacy_bytes_decodes_strictly(self) -> None:
+        """BOM + CP1252 payload must not make strict decoders crash.
+
+        Concrete input: BOM then ``caf\\xe9``. Returning ``utf-8-sig``
+        unconditionally made ``raw.decode(enc)`` raise in organization and
+        binary-name decoding.
+        """
+        raw = b"\xef\xbb\xbf// caf\xe9\n"
+        encoding = detect_source_encoding(raw)
+        assert raw.decode(encoding).endswith("café\n")
+
+    def test_read_source_text_bom_with_legacy_bytes(self, tmp_path: Path) -> None:
+        from rebrew.utils import read_source_text
+
+        f = tmp_path / "mixed.c"
+        f.write_bytes(b"\xef\xbb\xbf// caf\xe9\nint f(void) { return 1; }\n")
+        text, _encoding = read_source_text(f)
+        assert "café" in text
+
+    def test_read_json_text_strips_bom(self, tmp_path: Path) -> None:
+        f = tmp_path / "cache.json"
+        f.write_bytes(b'\xef\xbb\xbf{"cached": "caf\xc3\xa9"}\n')
+        assert read_json_text(f) == '{"cached": "café"}\n'
 
     def test_bom_leading_marker_parses_and_survives_write_back(self, tmp_path: Path) -> None:
         """A Notepad-saved BOM must not hide the first ``// FUNCTION:`` line."""
