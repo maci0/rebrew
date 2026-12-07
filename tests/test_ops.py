@@ -7462,6 +7462,26 @@ class TestSurrogatePaths:
         detail = json.loads(body)["detail"]
         assert detail == "bad path caf\ufffd file"
 
+    def test_error_texts_redact_personal_data(self) -> None:
+        """Refusal text sent to a remote ops caller keeps no email, query, or home user."""
+        import json
+
+        from rebrew.ops.core import bounded, bounded_lines, error_body, without_host_paths
+
+        raw = (
+            "failed for john.smith@example.com at /home/alice/proj/src/f.c "
+            "see https://x.test/p?token=secret123&q=alice"
+        )
+        for shown in (
+            bounded(raw),
+            bounded_lines(raw),
+            without_host_paths(raw),
+            json.loads(error_body("invalid_request", raw, 400))["detail"],
+        ):
+            assert "john.smith" not in shown, shown
+            assert "secret123" not in shown, shown
+            assert "alice" not in shown, shown
+
     def test_call_scans_answers_uncacheable_answer_without_crashing(self) -> None:
         """An answer carrying surrogateescape text is served, just not kept."""
         from rebrew.ops.core import CallScans

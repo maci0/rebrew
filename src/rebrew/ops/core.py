@@ -1209,7 +1209,7 @@ def error_body(
     the text it exists to explain, so each surrogate becomes U+FFFD (the
     same replacement :func:`rebrew.utils.toml_safe` uses).
     """
-    from rebrew.utils import strip_bidi_format
+    from rebrew.utils import redact_log_personal_data, strip_bidi_format
 
     if has_lone_surrogate(detail):
         detail = "".join("\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in detail)
@@ -1218,7 +1218,7 @@ def error_body(
     return msgspec.json.encode(
         {
             "error": code,
-            "detail": strip_bidi_format(detail),
+            "detail": redact_log_personal_data(strip_bidi_format(detail)),
             "status": status,
             **({} if remote_compile is None else {"remote_compile": remote_compile}),
         }
@@ -1226,18 +1226,25 @@ def error_body(
 
 
 def bounded(text: str) -> str:
-    """*text* on one line, cut at :data:`DETAIL_MAX_CHARS`."""
-    from rebrew.utils import strip_bidi_format, truncate_text
+    """*text* on one line, cut at :data:`DETAIL_MAX_CHARS`.
 
-    return truncate_text(" ".join(strip_bidi_format(text).split()), DETAIL_MAX_CHARS)
+    Personal data (emails, URL queries, home paths) is redacted first: this
+    text is the refusal a remote ops caller reads, and exception text it
+    carries may name the operator.
+    """
+    from rebrew.utils import redact_log_personal_data, strip_bidi_format, truncate_text
+
+    clean = redact_log_personal_data(strip_bidi_format(text))
+    return truncate_text(" ".join(clean.split()), DETAIL_MAX_CHARS)
 
 
 def bounded_lines(text: str) -> str:
     """*text* line by line, each line's whitespace collapsed and blank lines dropped, cut at
     :data:`DETAIL_MAX_CHARS`: a compiler's diagnostics stay one per line."""
-    from rebrew.utils import strip_bidi_format, truncate_text
+    from rebrew.utils import redact_log_personal_data, strip_bidi_format, truncate_text
 
-    lines = (" ".join(line.split()) for line in strip_bidi_format(text).splitlines())
+    clean = redact_log_personal_data(strip_bidi_format(text))
+    lines = (" ".join(line.split()) for line in clean.splitlines())
     return truncate_text("\n".join(line for line in lines if line), DETAIL_MAX_CHARS)
 
 
@@ -1291,7 +1298,12 @@ def without_host_paths(text: str, roots: Iterable[Path] = ()) -> str:
                     return "."
         return path.rsplit("/", 1)[-1]
 
-    return _ABSOLUTE_PATH_TEXT.sub(placed, _URL_TEXT.sub("<url>", text))
+    from rebrew.utils import redact_log_personal_data
+
+    # URLs already collapse to ``<url>`` above; run the shared redactor for
+    # the remaining personal data (emails, home-path user names) so a
+    # diagnostic naming the operator cannot ride the refusal verbatim.
+    return redact_log_personal_data(_ABSOLUTE_PATH_TEXT.sub(placed, _URL_TEXT.sub("<url>", text)))
 
 
 #: The step an unexplained failure of the running call escaped from, as
