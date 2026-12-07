@@ -265,6 +265,16 @@ def _parse_lock(text: str) -> _LockGraph:
             hashes = []
             edges_of = set()
             return
+        # A registry or direct-URL artifact with no lock hash cannot be
+        # integrity-checked downstream; refuse it here instead of emitting
+        # a hash-less component a scanner reads as verified.  Git/path
+        # sources carry no artifact hash (commit / sibling checkout), so
+        # they are exempt: their pin is the commit or the path gate.
+        if source_kind in {"registry", "url"} and not hashes:
+            raise ValueError(
+                f"{name}=={version} ({source_kind}) carries no sha256 in the lock: "
+                "re-lock with `uv lock` so every artifact hash is recorded"
+            )
         purl = _purl(name, version, source_kind, source_extra)
         component: dict[str, Any] = {
             "type": "library",
@@ -412,8 +422,9 @@ def validate_bom(bom: dict[str, Any]) -> None:
     """Raise ValueError unless ``bom`` is a scannable CycloneDX document.
 
     Checks the format header, the spec version, a non-trivial component list,
-    a license on every component, and a CycloneDX scope on every component
-    with at least one ``required`` entry.  Deliberately structural:
+    a license on every component, a lock sha256 on every downloaded
+    (registry or direct-URL) artifact, and a CycloneDX scope on every
+    component with at least one ``required`` entry.  Deliberately structural:
     field-level schema validation belongs to the CycloneDX validator, not to
     this generator.
     """
@@ -433,6 +444,21 @@ def validate_bom(bom: dict[str, Any]) -> None:
     unlicensed = sorted(c.get("name", "?") for c in components if not c.get("licenses"))
     if unlicensed:
         raise ValueError(f"components without a license: {unlicensed}")
+    # Registry (pkg:pypi) and direct-URL artifacts are fetched by URL, so a
+    # hash-less entry cannot be verified against the lock.  Git components
+    # carry their commit in the purl and path components name a sibling
+    # checkout; neither has an artifact hash, so neither is gated here.
+    unhashed = sorted(
+        c.get("name", "?")
+        for c in components
+        if not c.get("hashes")
+        and (
+            str(c.get("purl", "")).startswith("pkg:pypi/")
+            or "?download_url=" in str(c.get("purl", ""))
+        )
+    )
+    if unhashed:
+        raise ValueError(f"components without a lock sha256 (unverifiable download): {unhashed}")
     unscoped = sorted(c.get("name", "?") for c in components if c.get("scope") not in _SCOPES)
     if unscoped:
         raise ValueError(f"components without a CycloneDX scope: {unscoped}")

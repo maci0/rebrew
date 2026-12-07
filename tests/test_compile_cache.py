@@ -2515,12 +2515,17 @@ class TestNoPickleDisk:
 
         cache_dir = tmp_path / "cc"
 
-        # Plant a MODE_PICKLE value with the vulnerable default Disk.
+        # Plant a MODE_PICKLE row the way an attacker with write access to
+        # the cache dir would: through upstream's default Disk directly,
+        # bypassing CompileCache/NoPickleDisk store(). Naming the class
+        # explicitly keeps the plant (and the vulnerable path it exercises)
+        # visible to an audit for bare default-Disk stores instead of
+        # hiding it behind Cache's default argument.
         class _Boom:
             def __reduce__(self) -> tuple[object, ...]:
                 return (exec, ("raise RuntimeError('pwned')",))
 
-        with diskcache.Cache(str(cache_dir)) as raw:
+        with diskcache.Cache(str(cache_dir), disk=diskcache.Disk) as raw:
             raw.set("evil", _Boom())
 
         cache = CompileCache(cache_dir)

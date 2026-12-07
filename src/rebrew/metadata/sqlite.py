@@ -2763,7 +2763,7 @@ def _refuse_pgsql_config(root: Path) -> None:
             f"{config}: PostgreSQL metadata is not backed up by this command "
             "(its documents live in the database, not these files); "
             "back up with pg_dump and copy the project files separately "
-            "(see docs/METADATA.md#postgresql-backup-and-restore)"
+            "(see the rebrew repo's docs/METADATA.md#postgresql-backup-and-restore)"
         )
 
 

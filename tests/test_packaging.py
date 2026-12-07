@@ -1612,6 +1612,62 @@ class TestCycloneDxSbom:
         with pytest.raises(ValueError, match="metadata.component"):
             validate_bom({**base, "bomFormat": "CycloneDX", "specVersion": "1.5", "metadata": {}})
 
+    def test_validator_rejects_a_hashless_downloaded_component(self) -> None:
+        """A registry component with no lock sha256 reads as verified to a
+        scanner but cannot be checked against anything it downloads."""
+        from tools.generate_sbom import MIN_COMPONENTS, validate_bom
+
+        def _component(name: str, purl: str) -> dict[str, object]:
+            return {
+                "name": name,
+                "purl": purl,
+                "licenses": [{"expression": "MIT"}],
+                "scope": "required",
+                "hashes": [{"alg": "SHA-256", "content": "a" * 64}],
+            }
+
+        components: list[dict[str, object]] = [
+            _component(f"p{i}", f"pkg:pypi/p{i}@1.0") for i in range(MIN_COMPONENTS)
+        ]
+        bom: dict[str, object] = {
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "metadata": {"component": {"name": "rebrew"}},
+            "components": components,
+        }
+        validate_bom(bom)
+        # Git and path components legitimately carry no artifact hash (commit
+        # pin / sibling checkout); registry and direct-URL ones do not pass.
+        components[0] = {
+            **components[0],
+            "purl": "pkg:generic/m2c@0.1.0?vcs_url=https://example.invalid/m2c.git&commit="
+            + "a" * 40,
+        }
+        components[0].pop("hashes", None)
+        validate_bom(bom)
+        components[1].pop("hashes", None)
+        with pytest.raises(ValueError, match="without a lock sha256"):
+            validate_bom(bom)
+
+    def test_no_distribution_resolves_to_two_versions(self) -> None:
+        """Two locked versions of one distribution double the CVE surface
+        and split the license/floor gates (which key by bare name).  The
+        two direct-URL artifacts of python-flirt/atheris share one version;
+        a second version of anything is a resolution the tree never audited.
+        """
+        locked: dict[str, set[str]] = {}
+        current_name: str | None = None
+        for line in (ROOT / "uv.lock").read_text(encoding="utf-8").splitlines():
+            if line.startswith("name = "):
+                current_name = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("version = ") and current_name is not None:
+                version = line.split("=", 1)[1].strip().strip('"')
+                locked.setdefault(current_name.lower().replace("_", "-"), set()).add(version)
+                current_name = None
+        assert "rebrew" not in locked or locked["rebrew"], "self-package stanza parsed"
+        doubled = {name: sorted(v) for name, v in locked.items() if len(v) > 1}
+        assert not doubled, f"distributions resolved to two versions: {doubled}"
+
 
 class TestWheelSmokeScript:
     """The package job runs tools/smoke_wheel_install.py under the wheel's own
