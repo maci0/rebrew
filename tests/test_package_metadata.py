@@ -374,6 +374,27 @@ class TestDeclaredDependencies:
         ]
         assert not floating, f"git requirements not pinned to a commit: {floating}"
 
+    def test_https_requirements_carry_sha256(self) -> None:
+        """An https direct reference names its artifact; without a ``#sha256``
+        fragment a republished asset at the same URL resolves silently.  The
+        group-floor gate exempts every `` @ `` spec, so an unhashed group URL
+        (the ``atheris`` fuzz specs carry one on each branch) would pass every
+        other gate here.  The environment marker after ``;`` is not part of the
+        URL, so it is stripped before the fragment is read."""
+        project = _pyproject()["project"]
+        assert isinstance(project, dict)
+        specs: list[str] = list(project["dependencies"])
+        for extra in project["optional-dependencies"].values():
+            specs.extend(extra)
+        for group in _pyproject()["dependency-groups"].values():
+            specs.extend(group)
+        unhashed = [
+            spec
+            for spec in specs
+            if " @ https://" in spec and not re.search(r"#sha256=[0-9a-f]{64}(?:\s|$|;)", spec)
+        ]
+        assert not unhashed, f"https requirements without a sha256 pin: {unhashed}"
+
 
 # Distribution names a dependency group carries without a Python import
 # anywhere in the tree, each for a reason other than "it was already there".

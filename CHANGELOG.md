@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+- **Fixed:** `tests/test_package_metadata.py` now requires a `#sha256` fragment on
+  every https direct-reference requirement (runtime, extras, and dependency
+  groups): the group-floor gate exempted every ` @ ` spec, so an unhashed
+  group URL would have passed every pinning gate while a republished asset at
+  the same URL resolved silently.
+- **Changed:** the `tlsh`/`ppdeep` optional-backend install hint in
+  `docs/CLI.md` now carries major-ceiling bounds (`tlsh>=4.0,<5`,
+  `ppdeep>=3.5,<4`) instead of a floating `uv pip install tlsh ppdeep`.
 - **Fixed:** the Biome and vnu CI download helpers (`tools/ci_install_biome.sh`,
   `tools/ci_install_vnu.sh`) now refuse a dest whose basename is not the tool's
   install directory (or $HOME itself) before any `rm -rf`, matching the
