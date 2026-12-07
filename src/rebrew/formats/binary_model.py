@@ -140,6 +140,12 @@ class BinaryInfo:
     # its stat identity can tie across an equal-size rewrite, so the memo
     # key also carries this digest.  ``""`` outside the racy window.
     _cache_content_sha256: str = field(default="", repr=False)
+    # SHA-256 of the image the parse read, when ``load_binary`` could take it.
+    # Stat identity alone cannot tell a same-size in-place rewrite apart when
+    # it lands in the same timestamp tick (ext4 ticks at 4 ms): the content
+    # digest can.  Empty means no digest was taken, so the stat identity
+    # alone decides, as before.
+    _cache_digest: bytes = field(default=b"", repr=False)
 
     @property
     def data(self) -> bytes:

@@ -224,7 +224,12 @@ class TestWellFormedArchives:
     @given(
         extra=st.lists(
             st.tuples(_GOOD_PART.map(lambda p: f"src/{p}"), _BODY), max_size=3, unique=True
-        ).filter(lambda rows: all(name != "src/rebrew-project.toml" for name, _ in rows)),
+        ).filter(
+            lambda rows: (
+                len({name for name, _ in rows}) == len(rows)
+                and all(name != "src/rebrew-project.toml" for name, _ in rows)
+            )
+        ),
         fmt=_FORMAT,
         prefixed=st.booleans(),
         engine=st.lists(

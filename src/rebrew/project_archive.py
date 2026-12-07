@@ -61,6 +61,7 @@ _CHUNK = 1 << 20
 _CENTRAL_RECORD_BYTES = 46
 _CENTRAL_LENGTHS_AT = 28
 _CENTRAL_RECORD_LENGTHS = struct.Struct("<3H")
+_CENTRAL_SIGNATURE = b"PK\x01\x02"
 
 #: End of central directory record (APPNOTE 4.3.16): signature, disk numbers, entry
 #: counts, directory size and offset, comment length; a comment of at most 65535 bytes follows.
@@ -205,6 +206,37 @@ def _zip_central_directory(raw: IO[bytes]) -> bytes | None:
     return raw.read(directory_size)
 
 
+def _is_zip(archive: Path) -> bool:
+    """Whether *archive* is a zip, by its central directory rather than a signature scan.
+
+    ``zipfile.is_zipfile`` accepts any end-record signature in the last 64 KiB
+    whose following fields read as an empty archive, so a tar whose member
+    body holds ``PK\\x05\\x06`` plus zero bytes (a stored empty zip, say) is
+    misread as an empty zip and refused.  A genuine zip's central directory
+    starts with a central-header signature; an empty zip has none, but its
+    end record (and comment, when it has one) ends exactly at end of file,
+    where the lookalike inside a tar is followed by tar block padding.
+    """
+    with archive.open("rb") as raw:
+        central = _zip_central_directory(raw)
+        if central is None:
+            return False
+        if central.startswith(_CENTRAL_SIGNATURE):
+            return True
+        if central:
+            return False
+        # Empty directory: the end record that located it must end at EOF.
+        file_size = raw.seek(0, io.SEEK_END)
+        tail_start = max(0, file_size - _END_RECORD.size - _MAX_COMMENT_BYTES)
+        raw.seek(tail_start)
+        tail = raw.read()
+        found = tail.rfind(_END_SIGNATURE)
+        if found < 0 or found + _END_RECORD.size > len(tail):
+            return False
+        comment_size = _END_RECORD.unpack_from(tail, found)[-1]
+        return bool(tail_start + found + _END_RECORD.size + comment_size == file_size)
+
+
 def _refuse_too_many_zip_records(archive: Path) -> None:
     """Refuse a zip whose central directory holds more than ``ARCHIVE_MAX_ENTRIES`` records.
 
@@ -229,7 +261,7 @@ def _members(
     archive: Path,
 ) -> Iterator[tuple[str, bool, int, _DecodedReader | IO[bytes] | None, str]]:
     """Yield ``(name, is_dir, declared size, reader, refusal)`` per member; refusal is "" for an allowed type."""
-    if zipfile.is_zipfile(archive):
+    if _is_zip(archive):
         _refuse_too_many_zip_records(archive)
         with zipfile.ZipFile(archive) as zipped:
             for info in zipped.infolist():

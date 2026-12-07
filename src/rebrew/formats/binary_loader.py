@@ -545,10 +545,46 @@ def clear_binary_cache() -> None:
         _load_binary_cache_bytes = 0
 
 
+def _stat_matches(entry: BinaryInfo, stat: os.stat_result) -> bool:
+    """Whether *entry*'s recorded stat identity is *stat*'s."""
+    return (
+        getattr(entry, "_cache_mtime_ns", None) == stat.st_mtime_ns
+        and getattr(entry, "_cache_fsize", None) == stat.st_size
+        and getattr(entry, "_cache_ino", None) == stat.st_ino
+        and entry._cache_ctime_ns == stat.st_ctime_ns
+    )
+
+
+def _image_digest(path: Path, expected_size: int) -> bytes | None:
+    """SHA-256 of *path*'s current bytes, or ``None`` when unreadable or changed.
+
+    Streams the file so a large image need not be held whole for the digest.
+    A size change mid-read or any read error yields ``None``, which callers
+    treat as "no digest to compare" rather than a mismatch -- the stat
+    identity and the post-parse re-stat still guard those cases.
+    """
+    try:
+        digest = hashlib.sha256()
+        total = 0
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1 << 20), b""):
+                total += len(chunk)
+                if total > expected_size:
+                    return None
+                digest.update(chunk)
+        if total != expected_size:
+            return None
+        return digest.digest()
+    except OSError:
+        return None
+
+
 # Bounded memo for :func:`iat_slot_vas` (IAT slot VAs).  Keyed on
-# ``resolved:mtime_ns:ctime_ns:size:ino`` so a rebuilt binary at the same path
-# is re-scanned, including a same-size rename-over in one mtime tick and an
-# in-place rewrite that restores the old mtime.
+# ``resolved:mtime_ns:ctime_ns:size:ino`` plus, while the stat is racily
+# fresh, the content digest of the scanned bytes, so a rebuilt binary at
+# the same path is re-scanned, including a same-size rename-over in one
+# mtime tick, an in-place rewrite that restores the old mtime, and a
+# same-size in-place rewrite in the same timestamp tick.
 # Same lock/bounded-dict discipline as ``_load_binary_cache``
 # so tests can clear it when they rewrite a fixture.
 _iat_slot_cache: dict[str, frozenset[int]] = {}
@@ -627,7 +663,10 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     # rename-over that lands in the same mtime tick; change time catches an
     # in-place rewrite that restores the old mtime.  Inside the racily-clean
     # window all four can tie across an equal-size rewrite, so the content
-    # digest joins the key there (and only there, to keep aged files cheap).
+    # digest joins the key there (and only there, to keep aged files cheap);
+    # none catches a same-size in-place rewrite in the same timestamp tick
+    # (ext4 stamps at 4 ms granularity), so a stat-matching entry is also
+    # checked against the digest of the bytes its parse read.
     resolved = str(path.resolve())
     cache_key = (resolved, fmt)
     try:
@@ -641,41 +680,54 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         ctime_ns = 0
         fsize = 0
         ino = 0
+        stat = None
     if fsize > MAX_BINARY_SIZE:
         raise ValueError(f"Binary file too large ({fsize} bytes): {path}")
     racy = bool(mtime_ns) and is_racy_stat(mtime_ns)
+    # Hashing is the price of memoizing a fresh file at all; an
+    # unreadable one keeps "" and simply never matches a tagged entry.
+    # A stat-matching entry's recorded digest: only a racily fresh stat can
+    # hide a same-size rewrite, so only then is it consulted, and after the
+    # window the stat identity alone decides (no re-read of a large image).
+    # No recorded digest (a foreign entry, or the image was unreadable when
+    # it was parsed) likewise leaves the stat identity deciding.
     content_sha256 = ""
     if racy:
-        # Hashing is the price of memoizing a fresh file at all; an
-        # unreadable one keeps "" and simply never matches a tagged entry.
         try:
             content_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
         except OSError:
             content_sha256 = ""
+    cached = None
     with _load_binary_lock:
-        cached = _load_binary_cache.get(cache_key)
-        if cached is not None:
-            cached_mtime = getattr(cached, "_cache_mtime_ns", None)
-            cached_fsize = getattr(cached, "_cache_fsize", None)
-            cached_ino = getattr(cached, "_cache_ino", None)
-            if (
-                cached_mtime == mtime_ns
-                and cached_fsize == fsize
-                and cached_ino == ino
-                and cached._cache_ctime_ns == ctime_ns
-                and (
-                    not racy
-                    or (
-                        content_sha256
-                        and getattr(cached, "_cache_content_sha256", "") == content_sha256
-                    )
-                )
-            ):
-                _load_binary_cache.move_to_end(cache_key)
-                return cached
+        candidate = _load_binary_cache.get(cache_key)
+        if candidate is not None and stat is not None and _stat_matches(candidate, stat):
+            cached = candidate
+        elif candidate is not None:
             stale = _load_binary_cache.pop(cache_key, None)
             if stale is not None:
                 _load_binary_cache_bytes -= getattr(stale, "_cache_fsize", 0) or 0
+    if cached is not None:
+        recorded = getattr(cached, "_cache_digest", b"") or b""
+        recorded_sha256 = getattr(cached, "_cache_content_sha256", "") or ""
+        if not racy or (
+            # A digest tagged at parse must match the current bytes: HEAD's
+            # hex tag against the hash taken above, else the incoming bytes
+            # digest against a fresh streaming digest.
+            (recorded_sha256 and content_sha256 and recorded_sha256 == content_sha256)
+            or (
+                not recorded_sha256
+                and (not recorded or _image_digest(path, fsize) in (None, recorded))
+            )
+        ):
+            with _load_binary_lock:
+                if _load_binary_cache.get(cache_key) is cached:
+                    _load_binary_cache[cache_key] = _load_binary_cache.pop(cache_key)
+            return cached
+        with _load_binary_lock:
+            if _load_binary_cache.get(cache_key) is cached:
+                stale = _load_binary_cache.pop(cache_key, None)
+                if stale is not None:
+                    _load_binary_cache_bytes -= getattr(stale, "_cache_fsize", 0) or 0
 
     # 16-bit Windows NE executables are parsed natively (Borland Delphi /
     # Turbo Pascal Windows targets) — segments become sections with synthetic
@@ -746,6 +798,16 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
     result._cache_fsize = fsize
     result._cache_ino = ino
     result._cache_content_sha256 = content_sha256
+    # A parse that retained its bytes already knows the digest; any other
+    # parse is re-read for it once here, beside the re-stat above, so the
+    # next lookup can tell a same-tick same-size rewrite from this image.
+    # When the re-read cannot be taken (unreadable, or changed since the
+    # stat) the entry keeps no digest and the stat identity decides.
+    retained = result._data
+    if retained is not None and len(retained) == fsize:
+        result._cache_digest = hashlib.sha256(retained).digest()
+    else:
+        result._cache_digest = _image_digest(path, fsize) or b""
     with _load_binary_lock:
         existing = _load_binary_cache.get(cache_key)
         # A racing loader may have published an entry while we parsed.  Reuse
@@ -753,19 +815,22 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         # build that started before ours carries a different fingerprint, and
         # returning it would hand the caller a pre-rebuild parse.  Our own
         # bytes were read after our stat, so they are at least as fresh as the
-        # fingerprint we publish with them.  While racy the digest must also
-        # match, or a same-tick rewrite's parse could be handed to this caller.
+        # fingerprint we publish with them.  While racy the content digest
+        # must also match (HEAD's hex tag, or the incoming bytes digest
+        # against this parse's), or a same-tick rewrite's parse handed to
+        # this caller would pair this stat with another image's sections.
         if (
             existing is not None
-            and getattr(existing, "_cache_mtime_ns", None) == mtime_ns
-            and existing._cache_ctime_ns == ctime_ns
-            and getattr(existing, "_cache_fsize", None) == fsize
-            and getattr(existing, "_cache_ino", None) == ino
+            and _stat_matches(existing, current)
             and (
                 not racy
                 or (
                     content_sha256
                     and getattr(existing, "_cache_content_sha256", "") == content_sha256
+                )
+                or (
+                    result._cache_digest
+                    and getattr(existing, "_cache_digest", b"") == result._cache_digest
                 )
             )
         ):
@@ -1339,7 +1404,8 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
     ``compile_and_compare`` calls this once per function (via
     :func:`rebrew.compare.coff_reloc.build_iat_region`) even on compile-cache hits, so
     a full verify/test batch re-parsed the *same PE* N times (0.05-0.3s each).
-    A rebuild at the same path invalidates via any changed stat field.
+    A rebuild at the same path invalidates via any changed stat field, and
+    while the stat is racily fresh via the content digest as well.
     """
     path = Path(binary_path)
     if not path.exists():
@@ -1356,6 +1422,13 @@ def iat_slot_vas(binary_path: Path | str) -> frozenset[int]:
         fsize = 0
         ino = 0
     cache_key = f"{path.resolve()}:{mtime_ns}:{ctime_ns}:{fsize}:{ino}"
+    if is_racy_stat(mtime_ns):
+        # A same-size in-place rewrite in this tick shares the stat key;
+        # only the bytes tell it from the scanned image.  When the digest
+        # cannot be taken the stat key alone decides, as before.
+        digest = _image_digest(path, fsize)
+        if digest is not None:
+            cache_key += f":{digest.hex()}"
     with _iat_slot_lock:
         cached = _iat_slot_cache.get(cache_key)
         if cached is not None:
@@ -1504,40 +1577,46 @@ def _arch_maps() -> tuple[
     import lief as _lf  # deferred: the 148ms native load happens here, not at import
 
     return (
-        types.MappingProxyType({
-            _lf.PE.Header.MACHINE_TYPES.I386: "x86_32",
-            _lf.PE.Header.MACHINE_TYPES.AMD64: "x86_64",
-            _lf.PE.Header.MACHINE_TYPES.ARM: "arm32",
-            _lf.PE.Header.MACHINE_TYPES.ARM64: "arm64",
-            _lf.PE.Header.MACHINE_TYPES.MIPS16: "mips32",
-            _lf.PE.Header.MACHINE_TYPES.R4000: "mips32",
-            _lf.PE.Header.MACHINE_TYPES.POWERPC: "ppc32",
-            _lf.PE.Header.MACHINE_TYPES.POWERPCFP: "ppc32",
-            _lf.PE.Header.MACHINE_TYPES.POWERPCBE: "ppc32",
-            _lf.PE.Header.MACHINE_TYPES.ALPHA: "alpha",
-            _lf.PE.Header.MACHINE_TYPES.ALPHA64: "alpha64",
-            _lf.PE.Header.MACHINE_TYPES.IA64: "ia64",
-        }),
-        types.MappingProxyType({
-            _lf.ELF.ARCH.I386: "x86_32",
-            _lf.ELF.ARCH.X86_64: "x86_64",
-            _lf.ELF.ARCH.ARM: "arm32",
-            _lf.ELF.ARCH.AARCH64: "arm64",
-            _lf.ELF.ARCH.MIPS: "mips32",
-            _lf.ELF.ARCH.MIPS_X: "mips32",
-            _lf.ELF.ARCH.PPC: "ppc32",
-            _lf.ELF.ARCH.PPC64: "ppc64",
-            _lf.ELF.ARCH.SH: "sh2",
-            _lf.ELF.ARCH.XTENSA: "xtensa",
-        }),
-        types.MappingProxyType({
-            _lf.MachO.Header.CPU_TYPE.X86: "x86_32",
-            _lf.MachO.Header.CPU_TYPE.X86_64: "x86_64",
-            _lf.MachO.Header.CPU_TYPE.ARM: "arm32",
-            _lf.MachO.Header.CPU_TYPE.ARM64: "arm64",
-            _lf.MachO.Header.CPU_TYPE.POWERPC: "ppc32",
-            _lf.MachO.Header.CPU_TYPE.POWERPC64: "ppc64",
-        }),
+        types.MappingProxyType(
+            {
+                _lf.PE.Header.MACHINE_TYPES.I386: "x86_32",
+                _lf.PE.Header.MACHINE_TYPES.AMD64: "x86_64",
+                _lf.PE.Header.MACHINE_TYPES.ARM: "arm32",
+                _lf.PE.Header.MACHINE_TYPES.ARM64: "arm64",
+                _lf.PE.Header.MACHINE_TYPES.MIPS16: "mips32",
+                _lf.PE.Header.MACHINE_TYPES.R4000: "mips32",
+                _lf.PE.Header.MACHINE_TYPES.POWERPC: "ppc32",
+                _lf.PE.Header.MACHINE_TYPES.POWERPCFP: "ppc32",
+                _lf.PE.Header.MACHINE_TYPES.POWERPCBE: "ppc32",
+                _lf.PE.Header.MACHINE_TYPES.ALPHA: "alpha",
+                _lf.PE.Header.MACHINE_TYPES.ALPHA64: "alpha64",
+                _lf.PE.Header.MACHINE_TYPES.IA64: "ia64",
+            }
+        ),
+        types.MappingProxyType(
+            {
+                _lf.ELF.ARCH.I386: "x86_32",
+                _lf.ELF.ARCH.X86_64: "x86_64",
+                _lf.ELF.ARCH.ARM: "arm32",
+                _lf.ELF.ARCH.AARCH64: "arm64",
+                _lf.ELF.ARCH.MIPS: "mips32",
+                _lf.ELF.ARCH.MIPS_X: "mips32",
+                _lf.ELF.ARCH.PPC: "ppc32",
+                _lf.ELF.ARCH.PPC64: "ppc64",
+                _lf.ELF.ARCH.SH: "sh2",
+                _lf.ELF.ARCH.XTENSA: "xtensa",
+            }
+        ),
+        types.MappingProxyType(
+            {
+                _lf.MachO.Header.CPU_TYPE.X86: "x86_32",
+                _lf.MachO.Header.CPU_TYPE.X86_64: "x86_64",
+                _lf.MachO.Header.CPU_TYPE.ARM: "arm32",
+                _lf.MachO.Header.CPU_TYPE.ARM64: "arm64",
+                _lf.MachO.Header.CPU_TYPE.POWERPC: "ppc32",
+                _lf.MachO.Header.CPU_TYPE.POWERPC64: "ppc64",
+            }
+        ),
     )
 
 
