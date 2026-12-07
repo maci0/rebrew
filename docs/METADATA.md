@@ -317,8 +317,9 @@ the root and per-target `verify_cache.json` sidecars, name maps, scan roles, ext
 parsed metadata under `.rebrew/metadata-doc/`, and the FLIRT install
 record `flirt_sigs/.rebrew-installed.json` (which signature copies are
 stock; the `.sig`/`.pat` bytes themselves ride in version control with
-the other derived scaffolding). Use the manual copy procedure below
-for the equivalent recovery set.
+the other derived scaffolding). Scan and parsed-document caches beside a
+nested `metadata_dir` ride along at their nested paths too. Use the manual
+copy procedure below for the equivalent recovery set.
 
 Compile caches, `.rebrew/include-closures.json`, build outputs, and toolchain
 images can be regenerated. Copy the GA run directory separately if you need

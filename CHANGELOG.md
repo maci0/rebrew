@@ -138,6 +138,9 @@
 
 ### Fixed
 
+- Metadata backups now carry the scan and parsed-document caches beside a
+  nested `metadata_dir` (`<metadata_dir>/.rebrew/name-map-cover.json`,
+  `data-scan-roles.json`, `metadata-doc/`), not only the project-root copies.
 - Accessibility gaps on generated surfaces: string-table disclosure summaries
   name the string or reference list they expand, the spilled call-graph
   heading is `h2` like the inline one, standalone progress SVGs and the

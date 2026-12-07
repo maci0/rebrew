@@ -1039,6 +1039,35 @@ class TestBackupManifest:
         restore_metadata_toml(bundle, tmp_path)
         assert sidecar.read_text(encoding="utf-8") == '{"version": 2}\n'
 
+    def test_nested_metadata_dir_caches_ride_along(self, tmp_path: Path) -> None:
+        # Scan/document caches live beside the stores (metadata_dir), which
+        # may nest below root; root-only collection left them unbacked.
+        nested = tmp_path / "src" / "game"
+        (nested / ".rebrew" / "metadata-doc").mkdir(parents=True)
+        (nested / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        cover = nested / ".rebrew" / "name-map-cover.json"
+        roles = nested / ".rebrew" / "data-scan-roles.json"
+        cover.write_text('{"version": 2, "stamp": [], "files": {}}\n', encoding="utf-8")
+        roles.write_text(
+            '{"version": 1, "stamp": [], "identity": "", "files": {}}\n', encoding="utf-8"
+        )
+        doc = nested / ".rebrew" / "metadata-doc" / "rebrew-functions.toml.json"
+        doc.write_text('{"version": 1, "fingerprint": []}\n', encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        checked = verify_backup_manifest(bundle)
+        assert "src/game/.rebrew/name-map-cover.json" in checked
+        assert "src/game/.rebrew/data-scan-roles.json" in checked
+        assert "src/game/.rebrew/metadata-doc/rebrew-functions.toml.json" in checked
+        cover.unlink()
+        roles.unlink()
+        doc.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert cover.read_text(encoding="utf-8") == '{"version": 2, "stamp": [], "files": {}}\n'
+        assert roles.read_text(encoding="utf-8") == (
+            '{"version": 1, "stamp": [], "identity": "", "files": {}}\n'
+        )
+        assert doc.read_text(encoding="utf-8") == '{"version": 1, "fingerprint": []}\n'
+
     def test_corrupt_durable_extra_fails_backup_before_publish(self, tmp_path: Path) -> None:
         # A bundle that restore would refuse must not be published as if
         # it were a good backup: the backup names the corrupt extra.

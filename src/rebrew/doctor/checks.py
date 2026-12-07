@@ -1178,10 +1178,21 @@ def check_backup_readiness(cfg: ProjectConfig) -> CheckResult:
         # swallow that the snapshots themselves ride in the metadata
         # backup bundle (extra_durable_sources covers them).
         snapshot_dir = Path(cfg.root) / ".rebrew" / "pgsql-before-transfer"
+        # Count matches extra_durable_sources: latest *.toml plus rotated
+        # *.toml.<n> copies; rglob("*.toml") alone undercounts the latter.
+        snapshot_count = (
+            len(
+                [
+                    p
+                    for p in snapshot_dir.rglob("*")
+                    if p.is_file() and ".toml" in p.suffixes
+                ]
+            )
+            if snapshot_dir.is_dir()
+            else 0
+        )
         snapshot_note = (
-            " + "
-            + str(len([p for p in snapshot_dir.rglob("*.toml") if p.is_file()]))
-            + " before-transfer snapshot(s) carried by the metadata backup"
+            f" + {snapshot_count} before-transfer snapshot(s) carried by the metadata backup"
             if snapshot_dir.is_dir()
             else ""
         )

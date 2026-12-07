@@ -1379,15 +1379,41 @@ def extra_durable_sources(root: Path) -> list[Path]:
     ghidra_state = root / _GHIDRA_SYNC_STATE_REL
     if _kept(ghidra_state):
         sources.append(ghidra_state)
-    for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL, _EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL):
+    for rel in (_EXTERN_NAMES_REL, _NAME_TO_VA_CACHE_REL):
         candidate = root / rel
         if _kept(candidate):
             sources.append(candidate)
-    doc_cache_dir = root / ".rebrew" / "metadata-doc"
-    if doc_cache_dir.is_dir():
-        # Parsed-document caches carry input fingerprints; a
-        # stale copy degrades to a re-parse, never a wrong verdict.
-        sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
+    # Scan/document caches live beside the stores (metadata_dir), which
+    # may nest below root; collect them at root and every dir holding one.
+    # Walk-based (not toml_store_trees) so SQLite bundles, which carry no
+    # TOML trees, discover the same dirs on backup and restore.
+    cache_dirs = {root}
+    for directory, folders, _files in os.walk(root):
+        parent = Path(directory)
+        if parent != root and _PROJECT_CONFIG_NAME in _files:
+            folders[:] = []
+            continue
+        if any(_kept(parent / rel) for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL)) or (
+            parent / ".rebrew" / "metadata-doc"
+        ).is_dir():
+            cache_dirs.add(parent)
+        folders[:] = [
+            folder
+            for folder in folders
+            if not folder.startswith(".")
+            and folder not in {"node_modules", "__pycache__", TOML_BACKUP_DIRNAME}
+            and not folder.startswith(TOML_BACKUP_DIRNAME + "-")
+        ]
+    for cache_dir in sorted(cache_dirs):
+        for rel in (_NAME_COVER_REL, _DATA_SCAN_ROLES_REL):
+            candidate = cache_dir / rel
+            if _kept(candidate):
+                sources.append(candidate)
+        doc_cache_dir = cache_dir / ".rebrew" / "metadata-doc"
+        if doc_cache_dir.is_dir():
+            # Parsed-document caches carry input fingerprints; a
+            # stale copy degrades to a re-parse, never a wrong verdict.
+            sources.extend(sorted(p for p in doc_cache_dir.iterdir() if _kept(p)))
     sync_dir = root / _SYNC_DIR_REL
     if sync_dir.is_dir():
         sources.extend(sorted(p for p in sync_dir.iterdir() if p.suffix == ".toml" and _kept(p)))

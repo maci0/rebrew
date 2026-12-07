@@ -1068,6 +1068,14 @@ class TestBackupReadiness:
         assert result.status == WARN, result.message
         assert "pg_dump" in result.fix
 
+    def test_pgsql_snapshot_count_includes_rotated_copies(self, tmp_path: Path) -> None:
+        snap = tmp_path / ".rebrew" / "pgsql-before-transfer"
+        snap.mkdir(parents=True)
+        (snap / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (snap / "rebrew-functions.toml.1").write_text("format=3\n", encoding="utf-8")
+        result = check_backup_readiness(self._cfg(tmp_path, "pgsql"))
+        assert "2 before-transfer snapshot(s)" in result.message, result.message
+
     def test_missing_sqlite_database_warns(self, tmp_path: Path) -> None:
         result = check_backup_readiness(self._cfg(tmp_path, "sqlite"))
         assert result.status == WARN, result.message
