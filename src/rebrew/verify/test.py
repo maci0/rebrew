@@ -1784,6 +1784,10 @@ def _run_test_impl(
         # (diff, diagnose near) can resolve it from metadata like STATUS — a
         # hand-written fresh function would otherwise stay at SIZE=0 forever
         # and `rebrew diff` fails with "Invalid SIZE: 0".
+        # Blocks the STATUS promotion below: a verdict recorded against a
+        # SIZE the store never accepted would read EXACT while diff/near
+        # resolve SIZE=0, so the write failure must exit, not warn and claim
+        # the promotion below succeeded.
         if (
             size_val
             and not no_promote
@@ -1804,19 +1808,18 @@ def _run_test_impl(
                     updated_by="test",
                 )
                 console.print(f"[dim]SIZE persisted → {int(size_val)}[/dim]")
-            except Exception as exc:  # metadata write is best-effort
+            except Exception as exc:
                 log.warning(
-                    "Could not persist SIZE for 0x%x: %s (downstream diff/diagnose near "
-                    "may report an invalid size)",
+                    "Could not persist SIZE for 0x%x: %s; refusing to record a verdict "
+                    "against an unpersisted size",
                     va_int_for_promote,
                     exc,
                 )
-                if not json_output:
-                    console.print(
-                        f"[yellow]warning:[/yellow] Could not persist SIZE for "
-                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
-                        "(downstream diff/diagnose near may report an invalid size)"
-                    )
+                error_exit(
+                    f"Could not persist SIZE for 0x{va_int_for_promote:x}: {exc} "
+                    "(refusing to record a verdict against an unpersisted size)",
+                    json_mode=json_output,
+                )
         # Persist an EXPLICIT --cflags override so `rebrew verify` recompiles
         # with the flags that produced the match — without this, verify uses
         # the project defaults and demotes an EXACT /O1 match to NEAR_MATCHING.
@@ -1850,19 +1853,19 @@ def _run_test_impl(
                 # Say so: this is the value every other tool now resolves for the
                 # function, so a measurement run changes the build's flags.
                 console.print(f"[dim]CFLAGS persisted → {untrusted_ident(cflags_str)}[/dim]")
-            except Exception as exc:  # metadata write is best-effort
+            except Exception as exc:
                 log.warning(
-                    "Could not persist CFLAGS for 0x%x: %s (verify may recompile "
-                    "with different flags and demote the match)",
+                    "Could not persist CFLAGS for 0x%x: %s; refusing to record a verdict "
+                    "measured under flags the store never accepted",
                     va_int_for_promote,
                     exc,
                 )
-                if not json_output:
-                    console.print(
-                        f"[yellow]warning:[/yellow] Could not persist CFLAGS for "
-                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
-                        "(verify may recompile with different flags and demote the match)"
-                    )
+                error_exit(
+                    f"Could not persist CFLAGS for 0x{va_int_for_promote:x}: {exc} "
+                    "(refusing to record a verdict measured under flags "
+                    "the store never accepted)",
+                    json_mode=json_output,
+                )
         # Persist an EXPLICIT --toolchain override for the same reason: the
         # function's best compiler may differ from the project default (the
         # target is a mix of MSVC 4.2/5.0/6.0 output), and verify must
@@ -1881,19 +1884,19 @@ def _run_test_impl(
                     updated_by="test",
                 )
                 console.print(f"[dim]TOOLCHAIN persisted → {untrusted_ident(toolchain)}[/dim]")
-            except Exception as exc:  # metadata write is best-effort
+            except Exception as exc:
                 log.warning(
-                    "Could not persist TOOLCHAIN for 0x%x: %s (verify may recompile "
-                    "with the project default compiler)",
+                    "Could not persist TOOLCHAIN for 0x%x: %s; refusing to record a verdict "
+                    "measured under a toolchain the store never accepted",
                     va_int_for_promote,
                     exc,
                 )
-                if not json_output:
-                    console.print(
-                        f"[yellow]warning:[/yellow] Could not persist TOOLCHAIN for "
-                        f"0x{va_int_for_promote:x}: {untrusted_ident(exc)} "
-                        "(verify may recompile with the project default compiler)"
-                    )
+                error_exit(
+                    f"Could not persist TOOLCHAIN for 0x{va_int_for_promote:x}: {exc} "
+                    "(refusing to record a verdict measured under a toolchain "
+                    "the store never accepted)",
+                    json_mode=json_output,
+                )
         # Single-function promotion treats an unclassified function as STUB.
         old_status = (promote_ann.status if promote_ann else "") or "STUB"
         # CompareResult.status is the one classification point, so
@@ -2643,19 +2646,25 @@ def _test_multi(
         if size_updates:
             try:
                 set_fields_batch(cfg.metadata_dir, size_updates)
-            except Exception as exc:  # metadata write is best-effort
+            except Exception as exc:
+                # STATUS writes above already landed against the pre-fix
+                # sizes; warn-and-continue would exit 0 on a run whose
+                # recorded verdicts disagree with the .c.  STATUS above is
+                # already persisted, so this exit cannot unsay it — it only
+                # stops the SIZE failure from reading as a clean run.
                 log.warning(
                     "Could not persist %d fixed SIZE value(s): %s (the .c still claims "
-                    "the stale size)",
+                    "the stale size; STATUS writes above already recorded verdicts "
+                    "against it)",
                     len(size_updates),
                     exc,
                 )
-                if not json_output:
-                    console.print(
-                        f"[yellow]warning:[/yellow] Could not persist "
-                        f"{len(size_updates)} fixed SIZE value(s): {untrusted_ident(exc)} "
-                        "(the .c still claims the stale size)"
-                    )
+                error_exit(
+                    f"Could not persist {len(size_updates)} fixed SIZE value(s): {exc} "
+                    "(the .c still claims the stale size; STATUS writes above "
+                    "already recorded verdicts against it)",
+                    json_mode=json_output,
+                )
 
         if cache_patches:
             from rebrew.verify.cache import patch_verify_cache_entries

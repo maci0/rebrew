@@ -3409,7 +3409,11 @@ def run_verification(
 
                 cleanup_batch_obj_dirs(only=batch_dirs)
             except Exception as exc:
-                logging.getLogger(__name__).debug(
+                # Warning, not debug: the dirs leak for the process lifetime
+                # when cleanup fails, and a debug-only line leaves a long-run
+                # verify with no trace of why disk filled (same rule as the
+                # batch pre-compile skip above).
+                logging.getLogger(__name__).warning(
                     "verify cleanup of batch obj dirs %s failed: %s", batch_dirs, exc
                 )
 

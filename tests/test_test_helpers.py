@@ -329,6 +329,58 @@ class TestSizePersistence:
         assert entry["status"] == "EXACT"
         assert size_writes == [4] * expected_size_writes
 
+    def test_size_write_failure_blocks_status_promotion(
+        self, tmp_path: Path, monkeypatch: Any
+    ) -> None:
+        """A SIZE write that raises must exit, not warn-continue into a STATUS
+        promotion recorded against a size the store never accepted."""
+        import shutil
+
+        from typer.testing import CliRunner
+
+        import rebrew.verify.test as testmod
+        from rebrew.app.main import app as umbrella
+        from rebrew.compiler.compile import CompareResult
+        from rebrew.metadata.functions import get_entry
+
+        fixture = Path(__file__).parent / "fixtures" / "mini_pe.exe"
+        (tmp_path / "original").mkdir()
+        shutil.copy(fixture, tmp_path / "original" / "x.exe")
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "x"\n'
+            '[targets.x]\nbinary = "original/x.exe"\n'
+            '[compiler]\nprofile = "msvc-6.0"\n'
+        )
+        src_dir = tmp_path / "src" / "x"
+        src_dir.mkdir(parents=True)
+        write_source(
+            src_dir / "f.c",
+            "/* ADDRESS: X 0x1000 */\nint f(void) { return 1; }\n",
+            metadata_fields={"X.0x1000": {"kind": "FUNCTION"}},
+        )
+        monkeypatch.setattr(
+            "rebrew.verify.test.compile_and_compare",
+            lambda *a, **k: CompareResult(
+                matched=True,
+                status="EXACT",
+                match_percent=100.0,
+                delta=0,
+                obj_bytes=b"\xc3",
+                reloc_offsets=[],
+            ),
+        )
+
+        def fail_size(*_a: Any, **_k: Any) -> None:
+            raise OSError("read-only metadata store")
+
+        monkeypatch.setattr(testmod, "update_field", fail_size)
+        result = CliRunner().invoke(umbrella, ["test", "src/x/f.c", "--va", "0x1000", "--size", "4"])
+        assert result.exit_code == 2, result.output
+        assert "Could not persist SIZE" in result.output
+        entry = get_entry(tmp_path, 0x1000, "X")
+        assert entry.get("status") != "EXACT", entry
+
     @pytest.mark.parametrize("selector", [["--va", "0x2000"], []])
     def test_va_promotes_under_selected_module_not_first(
         self, tmp_path: Path, monkeypatch: Any, selector: list[str]
