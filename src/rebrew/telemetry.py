@@ -16,7 +16,7 @@ import contextvars
 import logging
 import queue
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 lazy import os
 lazy import re
@@ -195,6 +195,10 @@ class _Exporter:
         self._lock = threading.Lock()
         self._dropped = 0
         self._export_failed = 0
+        # One pooled client for the exporter's lifetime (created lazily in
+        # _post): httpx.post per batch opened a fresh TCP/TLS connection
+        # (and left TIME_WAIT) every flush.
+        self._client: Any = None
         self._thread = threading.Thread(target=self._run, name="rebrew-otlp", daemon=True)
         self._thread.start()
 
@@ -231,6 +235,10 @@ class _Exporter:
     def close(self) -> None:
         if self._closed.is_set():
             self._thread.join(SHUTDOWN_SECONDS)
+            client = getattr(self, "_client", None)
+            if client is not None:
+                client.close()
+                self._client = None
             return
         self._closed.set()
         # Blocking put: a full queue at shutdown would silently drop the
@@ -238,6 +246,11 @@ class _Exporter:
         # so join() below would time out while the thread was still alive.
         self._queue.put(None)
         self._thread.join(SHUTDOWN_SECONDS)
+        client = getattr(self, "_client", None)
+        if client is not None:
+            with suppress(Exception):
+                client.close()
+            self._client = None
 
     def _run(self) -> None:
         done = False
@@ -273,16 +286,27 @@ class _Exporter:
             ]
         }
         try:
-            # trust_env=False: the collector is operator-configured, so ambient
-            # `*_proxy` / `SSL_CERT_FILE` / `REQUESTS_CA_BUNDLE` must not reroute
-            # or re-TLS the span POST (matching the pinned downloaders).
-            resp = httpx.post(
-                self._url,
-                json=payload,
-                timeout=EXPORT_TIMEOUT_SECONDS,
-                trust_env=False,
-            )
-            resp.raise_for_status()
+            # trust_env=False on the pooled client (see __init__): ambient
+            # `*_proxy` / `SSL_CERT_FILE` must not reroute the span POST.
+            # Lazily created so instances built without __init__ (tests)
+            # still export through a client closed on the next _post.
+            client = getattr(self, "_client", None)
+            if client is None:
+                client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
+                self._client = client
+            resp = client.post(self._url, json=payload)
+            try:
+                raise_for_status = getattr(resp, "raise_for_status", None)
+                if raise_for_status is not None:
+                    raise_for_status()
+            finally:
+                # Close (and drain) so the pooled connection is reusable
+                # rather than pinned by an unread body; stand-ins may
+                # lack close(), hence getattr.
+                close = getattr(resp, "close", None)
+                if close is not None:
+                    with suppress(Exception):
+                        close()
         except Exception as exc:
             # The exporter is a long-lived worker. A protocol-level HTTP error
             # must count this batch as lost, not kill the thread and silently

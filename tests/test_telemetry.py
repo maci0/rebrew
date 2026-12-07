@@ -140,20 +140,31 @@ def test_export_worker_survives_http_protocol_errors(
 ) -> None:
     posted = threading.Event()
     calls = 0
+    closed: list[bool] = []
 
     class _OkResp:
         def raise_for_status(self) -> None:
             return
 
-    def _fake_post(*args: Any, **kwargs: Any) -> _OkResp:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise httpx.RemoteProtocolError("malformed collector response")
-        posted.set()
-        return _OkResp()
+        def close(self) -> None:
+            closed.append(True)
 
-    monkeypatch.setattr(httpx, "post", _fake_post)
+    class _FakeClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self._kwargs = kwargs
+
+        def post(self, *args: Any, **kwargs: Any) -> _OkResp:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise httpx.RemoteProtocolError("malformed collector response")
+            posted.set()
+            return _OkResp()
+
+        def close(self) -> None:
+            return
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
     stop = telemetry.configure("http://collector.invalid", "relumea-rebrew", "1.2.3")
     exporter = telemetry._current_exporter()
     assert exporter is not None
@@ -168,6 +179,7 @@ def test_export_worker_survives_http_protocol_errors(
         with telemetry.span("second"):
             pass
         assert posted.wait(2)
+        assert closed == [True]
     finally:
         stop()
 
@@ -200,14 +212,25 @@ def test_compile_request_carries_a_child_traceparent(
             return False
 
         def post(self, url: str, json: Any = None, headers: Any = None, **_: Any) -> _Resp:
-            sent.append(dict(headers))
+            sent.append(dict(headers or {}))
             return _Resp({"status": "ok", "artifact_url": "/api/v1/artifacts/x.obj"})
 
         def get(self, url: str, **_: Any) -> _Resp:
             return _Resp(None)
 
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: Client())
+    real_client = httpx.Client
+
+    def _client_factory(**kwargs: Any) -> Any:
+        # The exporter's pooled client is created lazily in _post and must
+        # reach the real collector; only compile_source's client is faked.
+        # Telemetry posts carry no headers, so record only headered calls.
+        return Client()
+
+    monkeypatch.setattr(httpx, "Client", _client_factory)
     stop = telemetry.configure(collector.url, "relumea-rebrew", "1.2.3")
+    exporter = telemetry._current_exporter()
+    assert exporter is not None
+    exporter._client = real_client(timeout=3.0, trust_env=False)
     with telemetry.span("POST /rebrew.verify.cli", kind=telemetry.KIND_SERVER, traceparent=INBOUND):
         assert compile_source("http://svc", "msvc-6.0", "int f(void){}", ["/c"]).ok
     stop()

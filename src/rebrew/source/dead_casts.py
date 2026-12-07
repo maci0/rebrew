@@ -34,7 +34,12 @@ lazy from rebrew.source.rewrite_gate import (
     rewrite_diff,
 )
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import atomic_write_bytes, detect_source_encoding, is_safe_c_ident
+lazy from rebrew.utils import (
+    atomic_write_bytes,
+    detect_source_encoding,
+    is_safe_c_ident,
+    run_process_group,
+)
 lazy from rebrew.workspace import read_config, targets_table
 
 app = typer.Typer(
@@ -601,11 +606,12 @@ def _clang_ast(
     argv = [clang, "-fsyntax-only", "-Xclang", "-ast-dump=json", *flags]
     if overlay is not None:
         argv.extend(("-ivfsoverlay", str(overlay)))
-    result = subprocess.run(
+    # run_process_group kills the whole session on timeout (and other exits);
+    # plain subprocess.run kills only clang, orphaning any driver children.
+    result = run_process_group(
         [*argv, str(path)],
         cwd=root,
         capture_output=True,
-        check=False,
         timeout=90,
     )
     if result.returncode:

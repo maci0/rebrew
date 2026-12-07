@@ -1125,6 +1125,15 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
             # The terminal interrupted the command too; let it finish exiting.
             child.wait()
             raise
+        except BaseException:
+            # wait()/setup interrupted: reap the child instead of leaving
+            # it orphaned while the finally tears down the pool under it.
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            raise
     finally:
         with contextlib.suppress(OSError):  # never bound, or already shut down
             listener.shutdown(socket.SHUT_RDWR)
