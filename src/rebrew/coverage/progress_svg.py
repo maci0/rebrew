@@ -11,21 +11,43 @@ lazy from pathlib import Path
 import typer
 
 from rebrew.cli import error_exit, stdin_is_tty
+from rebrew.status_style import STATUS_HEX
+from rebrew.theme import TOKENS
 lazy from rebrew.utils import atomic_write_text
 
+#: This graphic ships beside the report and dashboard, so it paints from the
+#: same chrome tokens (``rebrew.theme``) and status marks (``STATUS_HEX``)
+#: instead of a second slate/neon palette.  The ground is the warm
+#: ``sunken`` surface with white panels; ``pressed`` is the bar track, the
+#: lightest ground a status hue is painted on, so every hue here clears
+#: 4.5:1 there.  ``ASSEMBLY`` has no status mark: it is ``status_colors.LIGHT["thunk"]``,
+#: the brand purple.  ``PENDING`` keeps the STATUS_HEX ``SKIP`` grey, the stepped
+#: neutral ladder's parked step.
 MAP_COLORS = {
-    "EXACT": ("#55dbac", "Exact C"),
-    "RELOC": ("#39bdf8", "Reloc C"),
-    "ASSEMBLY": ("#c3a7ff", "Assembly"),
-    "LIBRARY": ("#bdc5cf", "Library"),
-    "PROVEN": ("#ffc68b", "Proven only"),
-    "NEAR_MATCHING": ("#e9a047", "Near match"),
-    "SIZE_MISMATCH": ("#c16f45", "Size differs"),
-    # Pending and the bar track share #5a6b7a: #394a59 sat at ~2:1 on the
-    # #101820 ground, below the 3:1 non-text floor for a mark that carries data.
-    "PENDING": ("#5a6b7a", "Pending"),
-    "COMPILE_ERROR": ("#f16c85", "Compile error"),
+    "EXACT": (STATUS_HEX["EXACT"], "Exact C"),
+    "RELOC": (STATUS_HEX["RELOC"], "Reloc C"),
+    "ASSEMBLY": ("#5b3fa8", "Assembly"),
+    "LIBRARY": (STATUS_HEX["LIBRARY"], "Library"),
+    "PROVEN": (STATUS_HEX["PROVEN"], "Proven only"),
+    "NEAR_MATCHING": (STATUS_HEX["NEAR_MATCHING"], "Near match"),
+    "SIZE_MISMATCH": (STATUS_HEX["SIZE_MISMATCH"], "Size differs"),
+    "PENDING": (STATUS_HEX["SKIP"], "Pending"),
+    "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
+
+#: Chrome literals resolved once from the shared tokens, for the SVG bodies
+#: below.  The radius is the token's 2px (the report/dashboard radius), not a
+#: 16px filler rect; the type is the token mono stack, read like the tables.
+_GROUND = TOKENS["sunken"]
+_PANEL = TOKENS["surface"]
+_TRACK = TOKENS["pressed"]
+_TEXT = TOKENS["ink"]
+_MUTED = TOKENS["faint"]
+_MARK = TOKENS["mark"]
+_RADIUS = "2"
+# The font stack's own quotes stay out of the attribute: one family name,
+# generic name only, so the SVG stays well-formed in any renderer.
+_FONT = "monospace"
 
 
 def collect_map(report: dict[str, Any]) -> dict[str, list[tuple[int, str]]]:
@@ -96,20 +118,22 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         'aria-labelledby="title description">',
         '<title id="title">Address-ordered function map</title>',
         f'<desc id="description">{escape(map_description)}</desc>',
-        f'<rect width="715" height="{height}" rx="16" fill="#101820"/>',
-        '<g font-family="DejaVu Sans, sans-serif">',
-        '<text x="24" y="32" font-size="18" fill="#f1f6fa">FUNCTION MAP</text>',
-        f'<text x="691" y="32" text-anchor="end" font-size="12" fill="#aebdca">{escape(date)}</text>',
-        '<text x="24" y="55" font-size="12" fill="#aebdca">One block per function · left to right, in address order</text>',
+        f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>',
+        f'<g font-family="{_FONT}">',
+        f'<rect x="24" y="16" width="26" height="18" rx="3" fill="{_TEXT}"/>',
+        f'<text x="37" y="32" font-size="13" font-weight="bold" text-anchor="middle" letter-spacing="-0.6" fill="{_MARK}">0x</text>',
+        f'<text x="58" y="32" font-size="18" fill="{_TEXT}">FUNCTION MAP</text>',
+        f'<text x="691" y="32" text-anchor="end" font-size="12" fill="{_MUTED}">{escape(date)}</text>',
+        f'<text x="24" y="55" font-size="12" fill="{_MUTED}">One block per function · left to right, in address order</text>',
     ]
     y = 76
     for name, items in rows.items():
         parts.append(
-            f'<text x="24" y="{y + 16}" font-size="15" fill="#f1f6fa">{escape(name)}</text>'
+            f'<text x="24" y="{y + 16}" font-size="15" fill="{_TEXT}">{escape(name)}</text>'
         )
         parts.append(
             f'<text x="691" y="{y + 16}" text-anchor="end" font-size="12" '
-            f'fill="#aebdca">{len(items):,} blocks, including libraries</text>'
+            f'fill="{_MUTED}">{len(items):,} blocks, including libraries</text>'
         )
         paths: dict[str, list[str]] = {state: [] for state in MAP_COLORS}
         for index, (_, state) in enumerate(sorted(items)):
@@ -128,10 +152,10 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
         cy = y + index // 5 * 22
         parts.append(f'<rect x="{x}" y="{cy}" width="9" height="9" fill="{color}"/>')
         parts.append(
-            f'<text x="{x + 15}" y="{cy + 9}" font-size="11" fill="#aebdca">{label}</text>'
+            f'<text x="{x + 15}" y="{cy + 9}" font-size="11" fill="{_MUTED}">{label}</text>'
         )
     parts.append(
-        f'<text x="24" y="{y + 55}" font-size="11" fill="#aebdca">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
+        f'<text x="24" y="{y + 55}" font-size="11" fill="{_MUTED}">Library and PROVEN blocks do not count as C byte matches. Blocks do not measure code size.</text>'
     )
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
@@ -165,12 +189,12 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         'aria-labelledby="title description">',
         f'<title id="title">{title}</title>',
         f'<desc id="description">{description}</desc>',
-        f'<rect width="715" height="{height}" rx="16" fill="#101820"/>',
-        '<g font-family="DejaVu Sans, sans-serif">',
+        f'<rect width="715" height="{height}" rx="{_RADIUS}" fill="{_GROUND}"/>',
+        f'<g font-family="{_FONT}">',
     ]
 
     def text(
-        x: int, y: int, value: str, size: int = 13, color: str = "#aebdca", anchor: str = "start"
+        x: int, y: int, value: str, size: int = 13, color: str = _MUTED, anchor: str = "start"
     ) -> None:
         parts.append(
             f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" '
@@ -192,14 +216,14 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         )
         text(40, y, f"{label} · {detail}", 12)
         text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", 17, color, "end")
-        parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="#5a6b7a"/>')
+        parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="{_TRACK}"/>')
         if total and count:
             parts.append(
                 f'<rect x="40" y="{y + 9}" width="{635 * count / total:.2f}" '
                 f'height="10" fill="{color}"/>'
             )
 
-    text(24, 33, "DATA VERIFICATION" if data else "RECONSTRUCTION METRICS", 19, "#f1f6fa")
+    text(24, 33, "DATA VERIFICATION" if data else "RECONSTRUCTION METRICS", 19, _TEXT)
     text(691, 32, date, 12, anchor="end")
     text(
         24,
@@ -212,10 +236,10 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         y = 80 + 216 * index
         parts.append(
             f'<rect x="24" y="{y}" width="667" height="204" '
-            'rx="10" fill="#18242f" stroke="#2a3b49"/>'
+            f'rx="{_RADIUS}" fill="{_PANEL}" stroke="{TOKENS["line"]}"/>'
         )
         alt.append(f"{name}:")
-        text(40, y + 27, name, 16, "#f1f6fa")
+        text(40, y + 27, name, 16, _TEXT)
         if data:
             metrics = target.get("data", {})
             total = metrics.get("total", 0)
@@ -246,7 +270,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f"{byte_verified:,} / {byte_total:,} bytes",
                 byte_verified,
                 byte_total,
-                "#55dbac",
+                MAP_COLORS["EXACT"][0],
             )
             bar(
                 y + 94,
@@ -254,7 +278,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f"{verified:,} / {total:,} records",
                 verified,
                 total,
-                "#39bdf8",
+                MAP_COLORS["RELOC"][0],
             )
             bar(
                 y + 137,
@@ -262,7 +286,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 f"{exact:,} / {total:,} records",
                 exact,
                 total,
-                "#c3a7ff",
+                MAP_COLORS["ASSEMBLY"][0],
             )
             alt.append(
                 f"{displaced:,} displaced, {drift - displaced:,} other drift, {unchecked:,} unchecked records. "
@@ -296,7 +320,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f"{accounted:,} / {text_total:,} bytes",
             accounted,
             text_total,
-            "#55dbac",
+            MAP_COLORS["EXACT"][0],
         )
         bar(
             y + 94,
@@ -304,13 +328,20 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f"{recovered:,} / {total:,} functions",
             recovered,
             total,
-            "#39bdf8",
+            MAP_COLORS["RELOC"][0],
         )
         image = target.get("file") or {}
         file_total = image.get("total_bytes", 0)
         file_matched = image.get("matched_bytes", 0)
         detail = f"{file_matched:,} / {file_total:,} bytes" if file_total else "no image compared"
-        bar(y + 137, "Raw file, original offsets", detail, file_matched, file_total, "#ffc68b")
+        bar(
+            y + 137,
+            "Raw file, original offsets",
+            detail,
+            file_matched,
+            file_total,
+            STATUS_HEX["NEAR_MATCHING"],
+        )
         alt.append(
             f"{assembly:,} assembly matches, {total - matched:,} "
             f"function{'s' if total - matched != 1 else ''} still to match."
@@ -335,7 +366,9 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             )
         )
         alt.append(f"{label}.")
-        text(40, y + 192, label, 11, "#55dbac" if equal else "#ffc68b")
+        text(
+            40, y + 192, label, 11, MAP_COLORS["EXACT"][0] if equal else STATUS_HEX["NEAR_MATCHING"]
+        )
 
     y = 80 + 216 * len(targets)
     text(

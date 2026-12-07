@@ -7,7 +7,10 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from rebrew.coverage.progress_svg import render, render_map
+from rebrew.coverage.progress_svg import MAP_COLORS, render, render_map
+from rebrew.status_colors import LIGHT
+from rebrew.status_style import STATUS_HEX
+from rebrew.theme import TOKENS
 
 
 def test_progress_separates_assembly_and_semantic_verdicts() -> None:
@@ -197,3 +200,49 @@ def test_data_chart_rejects_inconsistent_accounting(change: dict) -> None:
     }
     with pytest.raises(ValueError, match="Inconsistent data accounting"):
         render({"targets": {"game": {"data": data}}}, "today", data=True)
+
+
+def test_progress_svg_paints_from_the_shared_chrome_tokens() -> None:
+    """No second palette: every fill is a theme token or a status mark.
+
+    The graphic ships beside the report, so a slate ground, a neon status
+    hue, a 16px radius or a sans stack reads as a different tool.  The
+    ``0x`` mug chip is the one token pair the favicon already defines
+    (``mark`` on ``ink``).
+    """
+    assert MAP_COLORS["EXACT"] == (STATUS_HEX["EXACT"], "Exact C")
+    assert MAP_COLORS["RELOC"] == (STATUS_HEX["RELOC"], "Reloc C")
+    assert MAP_COLORS["LIBRARY"] == (STATUS_HEX["LIBRARY"], "Library")
+    assert MAP_COLORS["PROVEN"] == (STATUS_HEX["PROVEN"], "Proven only")
+    assert MAP_COLORS["NEAR_MATCHING"] == (STATUS_HEX["NEAR_MATCHING"], "Near match")
+    assert MAP_COLORS["SIZE_MISMATCH"] == (STATUS_HEX["SIZE_MISMATCH"], "Size differs")
+    assert MAP_COLORS["PENDING"] == (STATUS_HEX["SKIP"], "Pending")
+    assert MAP_COLORS["COMPILE_ERROR"] == (STATUS_HEX["COMPILE_ERROR"], "Compile error")
+    # ASSEMBLY has no status mark; it keeps the brand thunk purple.
+    assert MAP_COLORS["ASSEMBLY"] == (LIGHT["thunk"], "Assembly")
+
+    chart = render(
+        {
+            "targets": {
+                "game": {"functions": {"total": 1}, "status": {"STUB": 1}, "naked_matched": 0}
+            }
+        },
+        "today",
+    )
+    chrome = {
+        TOKENS["ink"],
+        TOKENS["faint"],
+        TOKENS["surface"],
+        TOKENS["sunken"],
+        TOKENS["pressed"],
+        TOKENS["line"],
+        TOKENS["mark"],
+    }
+    allowed = chrome | {color for color, _label in MAP_COLORS.values()}
+    root = ET.fromstring(chart)
+    namespace = "{http://www.w3.org/2000/svg}"
+    fills = {el.attrib["fill"] for el in root.iter() if "fill" in el.attrib}
+    assert fills <= allowed, fills - allowed
+    # The shared 2px radius, and the mono stack: no 16px filler, no sans.
+    assert {el.attrib["rx"] for el in root.iter(f"{namespace}rect") if "rx" in el.attrib} == {"2"}
+    assert {el.attrib["font-family"] for el in root.iter(f"{namespace}g")} == {"monospace"}
