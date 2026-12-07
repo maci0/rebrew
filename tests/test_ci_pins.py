@@ -3381,13 +3381,29 @@ unshare() {
         """
         if shutil.which("yamllint") is None:
             pytest.skip("yamllint not on PATH")
+
+        def _is_text(path: Path) -> bool:
+            # Fuzz seeds named *.yaml are not always YAML text: review_fixes'
+            # garbage.yaml starts with NUL/0xFF bytes, which crashes yamllint's
+            # UTF-8 decode instead of reporting a lint finding. Exclude binary
+            # seeds; every decodable file still runs the full --strict sweep.
+            try:
+                path.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+            return True
+
         targets = [
-            ROOT / ".pre-commit-config.yaml",
-            ROOT / ".yamllint.yml",
-            *sorted((ROOT / ".github").rglob("*.yml")),
-            *sorted((ROOT / ".github").rglob("*.yaml")),
-            *sorted((ROOT / "docs").rglob("*.yaml")),
-            *sorted((ROOT / "tests").rglob("*.yaml")),
+            p
+            for p in [
+                ROOT / ".pre-commit-config.yaml",
+                ROOT / ".yamllint.yml",
+                *sorted((ROOT / ".github").rglob("*.yml")),
+                *sorted((ROOT / ".github").rglob("*.yaml")),
+                *sorted((ROOT / "docs").rglob("*.yaml")),
+                *sorted((ROOT / "tests").rglob("*.yaml")),
+            ]
+            if _is_text(p)
         ]
         result = subprocess.run(
             ["yamllint", "--strict", "-f", "parsable", *[str(p) for p in targets]],
