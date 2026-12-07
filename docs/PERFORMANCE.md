@@ -2951,7 +2951,7 @@ Shell HTML (zstd-19): 3873 bytes on the wire (was ~8.2 KB with inlined JS).
 shell's inline stylesheet is squeezed to one line (dead space around
 `;,{}>` removed, quoted strings and descendant combinators kept; they stay
 readable in source; the bun harness runs the commented copy). At this
-checkpoint, both entry assets totaled 12286 bytes zstd / 12839 gzip, inside
+checkpoint, both entry assets totaled 12285 bytes zstd / 12841 gzip, inside
 the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
@@ -2961,10 +2961,10 @@ the RFC 6928
 Gzip size also depends on the host's zlib version. These byte counts are a
 measurement checkpoint; tests enforce the 13600-byte budget on every host.
 
-In the November 24 measured-header replay, gzip used 12839 of 13600 budgeted body
-bytes, leaving 761
-(zstd has 1314). With the measured response headers (560 shell, 592 `/app.js`)
-the two entry responses total 13991 bytes, 609 under the 14600-byte window,
+In the November 24 measured-header replay, gzip used 12841 of 13600 budgeted body
+bytes, leaving 759
+(zstd has 1315). With the measured response headers (560 shell, 592 `/app.js`)
+the two entry responses total 13993 bytes, 607 under the 14600-byte window,
 the preloaded bootstrap rides past it, as below. Any shell or client growth
 has to come out of that remaining space, so trim copy before adding an asset.
 `test_cold_flight_fits_the_window_against_measured_headers` is the check that
@@ -3079,6 +3079,11 @@ Measured on synthetic payloads (raw HTML / gzip-9, `mtime=0`):
 |---|---|---|
 | 2000 imports | 187344 / 13220 | 28614 / 3593 (8 pages) |
 | 900-node call graph | 119060 / 16025 | 8026 / 2585 (`callgraph.mmd` is 101956 bytes, gzip 13064) |
+
+`graph.html` inlines a trimmed stylesheet (2,407 B raw / 908 B gzip, against
+the full 5,399 / 1,731): its body has no table, card, legend, or pager, so
+those rules never match there and are dropped for that page only. Every
+other page keeps the full stylesheet.
 
 A rebuild deletes owned pages and `.gz`/`.zst` sidecars it did not write,
 so a static server cannot keep serving the previous body under the same

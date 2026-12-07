@@ -1184,9 +1184,11 @@ class TestHandle:
         assert "//" not in body
         assert chr(96) not in body
         source_lines = [
-            line.split("//", 1)[0].strip()
+            stripped
             for line in APP_JS.splitlines()
             if not line.lstrip().startswith("//")
+            for stripped in [line.split("//", 1)[0].strip()]
+            if stripped
         ]
         assert body.splitlines() == source_lines
 
@@ -2804,7 +2806,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12286), ("gzip", None)],
+        [("zstd", 12285), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None

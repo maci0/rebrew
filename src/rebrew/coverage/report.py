@@ -193,10 +193,34 @@ def _scrub_html_context(value: Any) -> Any:
 #: once per page on the wire (721 B raw / 422 B gzip at last measurement).
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
+#: Selector prefixes only a paged table page can match.  ``graph.html`` has no
+#: table, card, legend, or pager, so carrying those rules in its head paid
+#: ~1.3 KB raw (~0.5 KB gzip) on every load for rules that can never match.
+#: Kept out of the graph page's stylesheet by :func:`_stylesheet`'s
+#: ``graph_only`` path; every other page keeps the full stylesheet.
+_TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
+    ".cards",
+    ".card",
+    ".table-scroll",
+    "table",
+    "th,td",
+    "th",
+    "tbody",
+    "caption",
+    "tr:last-child",
+    "td.",
+    "td ",
+    ".legend",
+    ".s-",
+    ".st",
+    ".pager",
+    ".visually-hidden",
+)
+
 
 # The report shares theme tokens and status colors with the dashboard.
 @cache
-def _stylesheet() -> str:
+def _stylesheet(*, graph_only: bool = False) -> str:
     """The inlined report stylesheet with comments and line breaks stripped.
 
     The template keeps its comments for the people editing it; the served
@@ -215,7 +239,57 @@ def _stylesheet() -> str:
         )
     )
     css = _CSS_COMMENT_RE.sub("", css)
-    return squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
+    squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
+    if not graph_only:
+        return squeezed
+    # graph.html renders no table, card, legend, or pager: drop the rules
+    # only those elements can match.  Rules are ``selector{...}`` at the top
+    # level plus the three media blocks; a media block keeps only its
+    # surviving inner rules (and drops entirely when none survive, except
+    # reduced-motion, which carries no table rule and always survives).
+    return _drop_table_only_rules(squeezed)
+
+
+def _drop_table_only_rules(css: str) -> str:
+    """Remove rules whose selector starts with a table-only prefix.
+
+    Works on the squeezed stylesheet, where rules are ``selector{body}``
+    with no nested braces except inside ``@media`` blocks.
+    """
+
+    def _keep(selector: str) -> bool:
+        return not selector.startswith(_TABLE_ONLY_CSS_PREFIXES)
+
+    out: list[str] = []
+    i = 0
+    while i < len(css):
+        brace = css.find("{", i)
+        if brace < 0:
+            break
+        selector = css[i:brace]
+        if selector.startswith("@media"):
+            # Find the matching close brace, counting nested rules.
+            depth = 1
+            j = brace + 1
+            while j < len(css) and depth:
+                if css[j] == "{":
+                    depth += 1
+                elif css[j] == "}":
+                    depth -= 1
+                j += 1
+            inner = css[brace + 1 : j - 1]
+            kept_inner = _drop_table_only_rules(inner)
+            if kept_inner:
+                out.append(f"{selector}{{{kept_inner}}}")
+            i = j
+        else:
+            close = css.find("}", brace)
+            if close < 0:
+                break
+            if _keep(selector):
+                out.append(css[i : close + 1])
+            i = close + 1
+    return "".join(out)
 
 
 def _paged_href(stem: str, page: int) -> str:
@@ -480,15 +554,19 @@ def _status_legend(statuses: set[str]) -> str:
     return _render_template("status_legend.html.j2", rows=styled_rows)
 
 
-def _page(title: str, target: str, active: str, body: str) -> str:
-    """Wrap *body* in the shared page skeleton (inline CSS, no external assets)."""
+def _page(title: str, target: str, active: str, body: str, *, graph: bool = False) -> str:
+    """Wrap *body* in the shared page skeleton (inline CSS, no external assets).
+
+    ``graph`` selects the trimmed stylesheet for ``graph.html``, whose body
+    has no table, card, legend, or pager for the dropped rules to match.
+    """
     return _render_template(
         "base.html.j2",
         title=title,
         target=target,
         active=active,
         pages=_PAGES,
-        css=_stylesheet(),
+        css=_stylesheet(graph_only=graph),
         body=body,
     )
 
@@ -1328,7 +1406,7 @@ def _render_graph(cfg: ProjectConfig, *, trusted: Any = None) -> tuple[str, str 
         dispatch=len(dispatch_edges),
     )
     return (
-        _page("Call graph", target, "graph.html", body),
+        _page("Call graph", target, "graph.html", body, graph=True),
         adjacency,
         mermaid if spilled else None,
     )

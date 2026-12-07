@@ -1504,7 +1504,11 @@ def script_for_wire(source: str) -> str:
         if line.lstrip().startswith("//"):
             continue
         marker = line.find("//")
-        kept.append((line[:marker].rstrip() if marker >= 0 else line).lstrip())
+        dedented = (line[:marker].rstrip() if marker >= 0 else line).lstrip()
+        # Blank separators between functions are source layout only; the
+        # wire copy joins statements with newlines it already carries.
+        if dedented:
+            kept.append(dedented)
     if chr(96) in "\n".join(kept):
         raise ValueError("script_for_wire: template literal would make dedenting unsafe")
     if source.endswith("\n"):
