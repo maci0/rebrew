@@ -614,19 +614,29 @@ def find_neighbor_file(
     best_file = None
     best_gap = max_gap + 1
 
-    if idx > 0:
-        left_va = covered[idx - 1]
-        gap = va - left_va
-        if gap <= max_gap and gap < best_gap and _is_appendable(existing_vas[left_va]):
+    # Walk outward past header entries: the nearest APPENDABLE neighbour
+    # wins, even when a header sits closer on the same side.
+    left = idx - 1
+    while left >= 0:
+        gap = va - covered[left]
+        if gap >= best_gap:
+            break
+        if _is_appendable(existing_vas[covered[left]]):
             best_gap = gap
-            best_file = existing_vas[left_va]
+            best_file = existing_vas[covered[left]]
+            break
+        left -= 1
 
-    if idx < len(covered):
-        right_va = covered[idx]
-        gap = right_va - va
-        if gap <= max_gap and gap < best_gap and _is_appendable(existing_vas[right_va]):
+    right = idx
+    while right < len(covered):
+        gap = covered[right] - va
+        if gap >= best_gap:
+            break
+        if _is_appendable(existing_vas[covered[right]]):
             best_gap = gap
-            best_file = existing_vas[right_va]
+            best_file = existing_vas[covered[right]]
+            break
+        right += 1
 
     return best_file
 

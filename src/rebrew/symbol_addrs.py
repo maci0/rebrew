@@ -144,16 +144,41 @@ def parse_symbol_addrs(text: str) -> list[SymbolRow]:
             name, _, rest = stripped.partition("=")
             address_text, _, comment = rest.partition(";")
             va = _parse_int_or_none(address_text.strip())
-            if va is None or not name.strip():
+            if va is None or va < 0 or not name.strip():
                 continue
             rows.append(_row_from_comment(name.strip(), va, comment.strip()))
             continue
-        address_text, _, name = stripped.partition(",")
+        address_text, _, rest = stripped.partition(",")
         va = _parse_int_or_none(address_text.strip())
-        if va is None or not name.strip():
+        if va is None or va < 0 or not rest.strip():
             continue
-        rows.append(SymbolRow(va=va, name=name.strip()))
+        row = _row_from_bare_csv(va, rest)
+        if row is not None:
+            rows.append(row)
     return rows
+
+
+def _row_from_bare_csv(va: int, rest: str) -> SymbolRow | None:
+    """A bare ``0xVA,name`` line, or a ``format_csv`` dump line.
+
+    The dump writes ``va,name,type,size,referenced_by``; when the fields after
+    the name parse as that shape (a known type token and a hex/empty size),
+    keep them instead of mangling the name into ``name,type,size,refs``.
+    Anything else keeps the whole remainder as the name.
+    """
+    name, sep, tail = rest.partition(",")
+    if not name.strip():
+        return None
+    if not sep:
+        return SymbolRow(va=va, name=name.strip())
+    fields = tail.split(",")
+    if len(fields) >= 2:
+        kind = fields[0].strip()
+        size_text = fields[1].strip()
+        size = _parse_int_or_none(size_text) if size_text else None
+        if kind and size_text and size is not None and size >= 0 and " " not in kind:
+            return SymbolRow(va=va, name=name.strip(), kind=kind, size=size)
+    return SymbolRow(va=va, name=rest.strip())
 
 
 def _row_from_comment(name: str, va: int, comment: str) -> SymbolRow:
@@ -169,7 +194,10 @@ def _row_from_comment(name: str, va: int, comment: str) -> SymbolRow:
             if token.startswith(_TYPE_PREFIX):
                 kind = token.removeprefix(_TYPE_PREFIX) or KIND_FUNC
             elif token.startswith(_SIZE_PREFIX):
-                size = _parse_int_or_none(token.removeprefix(_SIZE_PREFIX))
+                parsed = _parse_int_or_none(token.removeprefix(_SIZE_PREFIX))
+                # A negative extent is not a size; store sizeless rather than
+                # a negative int that would size a downstream declaration.
+                size = parsed if parsed is not None and parsed >= 0 else None
     return SymbolRow(va=va, name=name, kind=kind, size=size, detail=detail)
 
 

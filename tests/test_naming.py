@@ -315,6 +315,19 @@ class TestNeighborFileSkipsHeaders:
         assert (
             find_neighbor_file(0x1050, {0x1040: "library_crt.h", 0x1080: "func_a.c"}) == "func_a.c"
         )
+        # Same rule when the closer header is the LEFT neighbour: the
+        # appendable file just beyond it is still the nearest appendable.
+        assert (
+            find_neighbor_file(0x1050, {0x1000: "func_a.c", 0x1040: "library_crt.h"}) == "func_a.c"
+        )
+        # Headers on both sides do not hide an appendable file beyond them.
+        assert (
+            find_neighbor_file(
+                0x1050,
+                {0x1000: "func_a.c", 0x1040: "library_crt.h", 0x1060: "library_ieee.h"},
+            )
+            == "func_a.c"
+        )
 
 
 class TestUnmatchableStopsAtFunctionEnd:

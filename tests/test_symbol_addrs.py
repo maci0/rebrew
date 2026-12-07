@@ -386,3 +386,25 @@ class TestMergePeSymbols:
         merged, collisions = merge_pe_symbols([], table)
         assert [row.name for row in merged] == ["alias_a"]
         assert "another PE symbol" in collisions[0]
+
+
+class TestParseRejectsNegativeVaAndSize:
+    def test_negative_va_rows_are_dropped(self) -> None:
+        """A negative VA is not a splat address: the row is skipped, never
+        stored with ``va < 0`` (downstream extent/VMA math assumes >= 0)."""
+        assert parse_symbol_addrs("foo = -0x1000; // type:func\n") == []
+        assert parse_symbol_addrs("-0x1000,foo\n") == []
+
+    def test_negative_size_is_stored_sizeless(self) -> None:
+        """A negative ``size:`` extent parses to no size, not a negative int
+        that would size a C array declaration downstream."""
+        parsed = parse_symbol_addrs("foo = 0x1000; // type:func size:-0x2\n")
+        assert parsed == [SymbolRow(va=0x1000, name="foo", kind="func")]
+
+    def test_bare_csv_parses_dump_columns(self) -> None:
+        """The dump's full ``va,name,type,size,referenced_by`` CSV parses back
+        to the row it was written from (name unmangled, type/size kept)."""
+        rows = [SymbolRow(va=0x1000, name="a", kind="u32", size=0x10)]
+        text = format_csv(rows, {0x1000: ["caller"]})
+        data_line = text.splitlines()[1]
+        assert parse_symbol_addrs(data_line + "\n") == rows
