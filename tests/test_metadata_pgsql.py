@@ -327,6 +327,42 @@ class TestPgsqlConfig:
         assert not [sql for sql in seen if "DROP CONSTRAINT" in sql or "ADD CONSTRAINT" in sql]
         assert any("VALIDATE CONSTRAINT" in sql for sql in seen)
 
+    def test_upgrade_schema_adds_missing_revision_and_schema_checks(self) -> None:
+        # A pre-CHECK table (no revision/schema_version CHECKs) previously
+        # passed VALIDATE yet kept failing ``_present`` on the missing
+        # validated checks, so every transaction rolled back and no writer
+        # could repair it.  The upgrade must ADD both, NOT VALID then
+        # VALIDATE, alongside the path CHECK.
+        from rebrew.metadata import pgsql
+
+        present_checks = [f"CHECK ({pgsql._PATH_CHECK})"]
+
+        class _Cursor:
+            def __init__(self, rows: Any) -> None:
+                self._rows = rows
+
+            def fetchall(self) -> Any:
+                return self._rows
+
+        seen: list[str] = []
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append(sql)
+                if "pg_constraint" in sql:
+                    return _Cursor([(defn,) for defn in present_checks])
+                return _Cursor([])
+
+        store = pgsql.PgsqlStore.__new__(pgsql.PgsqlStore)
+        store._upgrade_schema(_Connection())  # type: ignore[arg-type]
+        adds = [sql for sql in seen if "ADD CONSTRAINT" in sql]
+        validates = [sql for sql in seen if "VALIDATE CONSTRAINT" in sql]
+        assert len(adds) == 2
+        assert all("NOT VALID" in sql for sql in adds)
+        assert any("revision > 0" in sql for sql in adds)
+        assert any("schema_version = 1" in sql for sql in adds)
+        assert len(validates) == 3
+
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
         # ``documents`` must push the parent filter into SQL (PK prefix
         # project=) instead of fetching every project row; the fake

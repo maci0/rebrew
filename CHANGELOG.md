@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking:** the SQLite metadata store (`src/rebrew/metadata/sqlite.py`) is now at schema version 6: `metadata_documents` adds `typeof(path) = 'text'` + NUL rejection, `typeof(revision) = 'integer'`, and `typeof(content) = 'text'` CHECKs, so a hand-edited row with a BLOB/TEXT/REAL mismatch is rejected at write time instead of surfacing later stringified or as a bare `ValueError`. A v5 (or older v2/v3/v4/legacy) database whose rows all carry the declared types is rebuilt in place on first access, preserving every row; a mistyped row aborts the upgrade and rolls back, leaving the old database untouched. The PostgreSQL store's in-place upgrade (`src/rebrew/metadata/pgsql.py`) now also adds missing `revision > 0` / `schema_version = 1` CHECKs `NOT VALID` then validated, so a pre-CHECK table no longer fails validation forever with no writer able to repair it.
+
 ### Added
 
 - `--no-color` (and `NO_COLOR`, per no-color.org) now disables color in help and text output (`rebrew.cli.disable_color` / `honor_no_color_env`, `rebrew.app.main`); `FORCE_COLOR=0` is honored the same way. No command or flag is removed or renamed.

@@ -48,7 +48,7 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 DATABASE_FILENAME = "rebrew-metadata.sqlite3"
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 #: Canonical-key CHECK on ``path``: exactly the shape the writer emits
 #: (``Path.relative_to(root).as_posix()``) and the isolated-database reader
 #: already enforces — nonempty, relative, no empty/``.``/``..`` segment.
@@ -67,6 +67,24 @@ _V4_PATH_CHECK = (
     "AND substr(path, 1, 2) <> './' AND substr(path, 1, 3) <> '../'"
 )
 _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -3) <> '/..'"
+#: Type guards for schema v6.  SQLite type affinity alone does not store
+#: what the columns declare: a BLOB binds into ``content``/``path``
+#: unchanged, ``'abc'``/``1.5`` into ``revision``, and ``42`` into
+#: ``content`` coerces to text — so ``_row`` stringified a BLOB body into
+#: ``b'...'`` (a bogus parse error), a TEXT revision escaped as a bare
+#: ``ValueError`` from ``int()``, and a BLOB path crashed ``documents()``
+#: with ``TypeError``.  ``typeof(...) = '...'`` CHECKs reject those rows
+#: at write time (a rebuild's copy INSERT enforces them too: a legacy
+#: row that violates them aborts the upgrade and rolls back, never a
+#: silent drop).  STRICT tables are not used: they would still coerce
+#: ``42`` into a TEXT column.  ``instr(path, char(0))`` rejects embedded
+#: NULs, which ``Path.as_posix()`` can never emit and which truncate in
+#: C-facing consumers.  ``1.0`` still binds as integer ``1`` (affinity
+#: runs before CHECK), and every writer binds ``str``/``int`` already,
+#: so no legitimate row changes meaning.
+_PATH_TYPE_CHECK = f"typeof(path) = 'text' AND instr(path, char(0)) = 0 AND ({_PATH_CHECK})"
+_REVISION_TYPE_CHECK = "typeof(revision) = 'integer' AND revision > 0"
+_CONTENT_TYPE_CHECK = "typeof(content) = 'text'"
 #: The one DDL this store creates.  ``_check_schema`` compares the stored
 #: ``CREATE TABLE`` against it so a database whose table was hand-altered to
 #: drop the primary key or the revision check is rejected instead of being
@@ -78,6 +96,18 @@ _PATH_CHECK = _V4_PATH_CHECK + " AND substr(path, -2) <> '/.' AND substr(path, -
 #: constraint and every column keeps its NOT NULL/CHECK, so the store's own
 #: access by ``path`` still resolves on an index.
 _EXPECTED_DDL = (
+    "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
+    f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_TYPE_CHECK}), "
+    f"revision INTEGER NOT NULL CHECK ({_REVISION_TYPE_CHECK}), "
+    f"content TEXT NOT NULL CHECK ({_CONTENT_TYPE_CHECK}))"
+)
+#: DDL of schema v5 (the canonical-key CHECK without the type guards).  A
+#: v5 database whose rows all carry the declared types — every row this
+#: store's writer can have produced — is rebuilt under the v6 DDL in
+#: place (see ``_upgrade_v5_schema``); a mistyped row makes the rebuild's
+#: INSERT fail and the transaction roll back, leaving the v5 database
+#: untouched (reject, never silently drop) like any other drift.
+_V5_DDL = (
     "CREATE TABLE metadata_documents(id INTEGER NOT NULL PRIMARY KEY, "
     f"path TEXT NOT NULL UNIQUE CHECK ({_PATH_CHECK}), "
     "revision INTEGER NOT NULL CHECK (revision > 0), "
@@ -248,7 +278,7 @@ def _migrate_legacy_schema(connection: sqlite3.Connection, location: Path) -> No
 
 
 def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Add the path-tail indexes to a schema-v2 database, then rebuild as v5.
+    """Add the path-tail indexes to a schema-v2 database, then rebuild as v6.
 
     Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
     rolls back and leaves the v2 database untouched.  Only a database with
@@ -256,7 +286,7 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     eligible; anything else (including a v2 database already carrying the
     indexes under a wrong definition) is rejected rather than trusted.
     After adding the indexes it chains into ``_upgrade_v3_schema`` in the
-    same transaction, so a v2 database lands directly on the v5 DDL.
+    same transaction, so a v2 database lands directly on the v6 DDL.
     """
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -275,13 +305,14 @@ def _upgrade_v2_schema(connection: sqlite3.Connection, location: Path) -> None:
     # Chain on to the current DDL in the same transaction: the v2 table
     # DDL is the v3 DDL, so only the version stamp distinguishes the stop.
     # The v3 rebuild re-checks eligibility against the now-present
-    # indexes and rebuilds under the v5 DDL.
+    # indexes and rebuilds under the next DDL, whose own rebuild chains
+    # onward the same way to the current v6 DDL.
     connection.execute("PRAGMA user_version = 3")
     _upgrade_v3_schema(connection, location)
 
 
 def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
-    """Rebuild a schema-v3 database under the v5 DDL, preserving every row.
+    """Rebuild a schema-v3 database under the v4 DDL, preserving every row.
 
     Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
     rolls back and leaves the v3 database untouched.  The rebuild is the
@@ -289,7 +320,9 @@ def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
     re-index): the copy ``INSERT`` itself enforces the path CHECK, so a
     v3 row with a non-canonical key aborts the upgrade instead of being
     dropped or trusted.  Only a database with the exact v3 table DDL, the
-    three path-tail indexes and no other objects is eligible.
+    three path-tail indexes and no other objects is eligible.  The v4
+    rebuild then chains onward to the current DDL in the same
+    transaction, so a v3 database lands directly on v6.
     """
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -307,7 +340,7 @@ def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
     if [obj for obj in objects if obj not in allowed]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 3")
     connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v3")
-    connection.execute(_EXPECTED_DDL)
+    connection.execute(_V4_DDL)
     connection.execute(
         "INSERT INTO metadata_documents(id, path, revision, content) "
         "SELECT id, path, revision, content FROM metadata_documents_v3 ORDER BY id"
@@ -324,8 +357,9 @@ def _upgrade_v3_schema(connection: sqlite3.Connection, location: Path) -> None:
     connection.execute("DROP TABLE metadata_documents_v3")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     _reject_extra_schema_objects(connection, location, 3)
+    connection.execute("PRAGMA user_version = 4")
+    _upgrade_v4_schema(connection, location)
 
 
 def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
@@ -336,7 +370,9 @@ def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
     itself enforces the strengthened path CHECK, so a v4 row with a
     trailing ``/.``/``/..`` segment aborts the upgrade instead of being
     dropped or trusted.  Only a database with the exact v4 table DDL, the
-    three path-tail indexes and no other objects is eligible.
+    three path-tail indexes and no other objects is eligible.  The v5
+    rebuild then chains onward to the current DDL in the same
+    transaction, so a v4 database lands directly on v6.
     """
     row = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
@@ -354,7 +390,7 @@ def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
     if [obj for obj in objects if obj not in allowed]:
         raise MetadataStorageError(f"{location}: unsupported metadata schema 4")
     connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v4")
-    connection.execute(_EXPECTED_DDL)
+    connection.execute(_V5_DDL)
     connection.execute(
         "INSERT INTO metadata_documents(id, path, revision, content) "
         "SELECT id, path, revision, content FROM metadata_documents_v4 ORDER BY id"
@@ -371,8 +407,83 @@ def _upgrade_v4_schema(connection: sqlite3.Connection, location: Path) -> None:
     connection.execute("DROP TABLE metadata_documents_v4")
     for ddl in _INDEX_DDLS:
         connection.execute(ddl)
-    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
     _reject_extra_schema_objects(connection, location, 4)
+    connection.execute("PRAGMA user_version = 5")
+    _upgrade_v5_schema(connection, location)
+
+
+def _upgrade_v5_schema(connection: sqlite3.Connection, location: Path) -> None:
+    """Rebuild a schema-v5 database under the v6 DDL, preserving every row.
+
+    Runs inside the caller's ``BEGIN IMMEDIATE`` transaction, so a failure
+    rolls back and leaves the v5 database untouched.  The copy ``INSERT``
+    itself enforces the type guards, so a v5 row whose ``path``/``content``
+    is a BLOB or whose ``revision`` is TEXT/REAL aborts the upgrade instead
+    of being dropped or trusted.  Only a database with the exact v5 table
+    DDL, the three path-tail indexes and no other objects is eligible.
+    """
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+    ).fetchone()
+    if row is None or " ".join(str(row[0]).split()) != _V5_DDL:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 5")
+    objects = connection.execute(
+        "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+    ).fetchall()
+    allowed = {
+        ("table", "metadata_documents"),
+        *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+        ("index", "sqlite_autoindex_metadata_documents_1"),
+    }
+    if [obj for obj in objects if obj not in allowed]:
+        raise MetadataStorageError(f"{location}: unsupported metadata schema 5")
+    connection.execute("ALTER TABLE metadata_documents RENAME TO metadata_documents_v5")
+    connection.execute(_EXPECTED_DDL)
+    connection.execute(
+        "INSERT INTO metadata_documents(id, path, revision, content) "
+        "SELECT id, path, revision, content FROM metadata_documents_v5 ORDER BY id"
+    )
+    drifted = connection.execute(
+        "SELECT path FROM metadata_documents_v5 AS source "
+        "WHERE NOT EXISTS ("
+        "SELECT 1 FROM metadata_documents AS copied "
+        "WHERE copied.id = source.id AND copied.path = source.path "
+        "AND copied.revision = source.revision AND copied.content = source.content)"
+    ).fetchone()
+    if drifted is not None:
+        raise MetadataStorageError(f"{location}: v5 metadata migration dropped {drifted[0]!r}")
+    connection.execute("DROP TABLE metadata_documents_v5")
+    for ddl in _INDEX_DDLS:
+        connection.execute(ddl)
+    connection.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+    _reject_extra_schema_objects(connection, location, 5)
+
+
+def _is_upgradable_v5(location: Path) -> bool:
+    """Whether *location* is a schema-v5 database eligible for the v6 rebuild."""
+    try:
+        with contextlib.closing(
+            sqlite3.connect(location.as_uri() + "?mode=ro", uri=True, timeout=30)
+        ) as connection:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version != 5:
+                return False
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='metadata_documents'"
+            ).fetchone()
+            if row is None or " ".join(str(row[0]).split()) != _V5_DDL:
+                return False
+            objects = connection.execute(
+                "SELECT type, name FROM sqlite_master WHERE substr(name, 1, 7) != 'sqlite_'"
+            ).fetchall()
+            allowed = {
+                ("table", "metadata_documents"),
+                *zip(("index",) * len(_INDEX_NAMES), _INDEX_NAMES, strict=True),
+                ("index", "sqlite_autoindex_metadata_documents_1"),
+            }
+            return not [obj for obj in objects if obj not in allowed]
+    except sqlite3.Error:
+        return False
 
 
 def _is_upgradable_v4(location: Path) -> bool:
@@ -610,16 +721,18 @@ class SqliteStore:
                 self._check_schema(connection)
             except MetadataStorageError:
                 # A 6.24.0 database (user_version 1, legacy DDL), a v2 database
-                # (no path-tail index), a v3 database (no canonical-key CHECK)
-                # or a v4 database (CHECK without trailing-segment tests) is
-                # upgraded in place on first access, even for a read: the
-                # read-only check above rejects it, so upgrade through the
-                # write path and retry the read on the migrated database.
+                # (no path-tail index), a v3 database (no canonical-key CHECK),
+                # a v4 database (CHECK without trailing-segment tests) or a v5
+                # database (no column-type guards) is upgraded in place on
+                # first access, even for a read: the read-only check above
+                # rejects it, so upgrade through the write path and retry the
+                # read on the migrated database.
                 if not (
                     _is_migratable_legacy(self.location)
                     or _is_upgradable_v2(self.location)
                     or _is_upgradable_v3(self.location)
                     or _is_upgradable_v4(self.location)
+                    or _is_upgradable_v5(self.location)
                 ):
                     raise
                 with self.transaction():
@@ -638,7 +751,15 @@ class SqliteStore:
             row = connection.execute(
                 "SELECT content, revision FROM metadata_documents WHERE path = ?", (self.key,)
             ).fetchone()
-            return (str(row[0]), int(row[1])) if row else None
+            if row is None:
+                return None
+            # The v6 CHECK guarantees these types; a mistyped row can only
+            # arrive from a hand-edited file whose DDL was also rewritten.
+            # Reject it as a schema error instead of stringifying a BLOB
+            # body or leaking int()'s bare ValueError for a TEXT revision.
+            if not isinstance(row[0], str) or not isinstance(row[1], int):
+                raise MetadataStorageError(f"{self.location}: unsupported metadata schema")
+            return row[0], row[1]
 
     def read(
         self,
@@ -905,6 +1026,8 @@ class SqliteStore:
                         _upgrade_v3_schema(connection, self.location)
                     elif version == 4:
                         _upgrade_v4_schema(connection, self.location)
+                    elif version == 5:
+                        _upgrade_v5_schema(connection, self.location)
                     self._check_schema(connection)
                     connections[self.location] = connection
                     try:
@@ -977,6 +1100,11 @@ class SqliteStore:
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":
                     continue
+                # Canonical keys are str (v6 CHECK); a mistyped legacy row
+                # reaching here would crash ``root / key`` with TypeError
+                # before the isinstance test below can reject it.
+                if not isinstance(key, str):
+                    raise MetadataStorageError(f"{self.location}: invalid metadata path {key!r}")
                 path = self.root / key
                 # Writer keys are canonical ``relative_to(root).as_posix()``:
                 # nonempty, no empty/``.``/``..`` segment.  ``""`` and ``"."``

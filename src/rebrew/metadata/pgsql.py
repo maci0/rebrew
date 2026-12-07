@@ -241,13 +241,18 @@ class PgsqlStore:
         lock.  The canonical-key CHECK is added ``NOT VALID`` and then
         validated: validation scans existing rows and fails if any violates
         it, which raises and rolls the whole transaction back, leaving the
-        table untouched (reject, never drop rows).  A table already carrying
-        the v4 CHECK has it replaced under the same name in the same
-        transaction (drop, add ``NOT VALID``, validate), so no
-        ``_v4``/``_v5`` pair competes and a violating row rolls the swap
-        back; a table already carrying the current CHECK keeps it
-        (validation is a no-op then).  The index creation is idempotent
-        either way.
+        table untouched (reject, never drop rows).  A table missing the
+        ``revision > 0`` or ``schema_version = 1`` CHECK gets it the same
+        way (``NOT VALID``, then validated) — without that, a pre-CHECK
+        table passed ``VALIDATE`` yet kept failing ``_present`` on its
+        missing validated checks, so every transaction rolled back on a
+        table the upgrade claimed to fix and no writer could ever repair
+        it.  A table already carrying the v4 CHECK has it replaced under
+        the same name in the same transaction (drop, add ``NOT VALID``,
+        validate), so no ``_v4``/``_v5`` pair competes and a violating row
+        rolls the swap back; a table already carrying the current CHECK
+        keeps it (validation is a no-op then).  The index creation is
+        idempotent either way.
         """
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
         present_checks = {
@@ -259,6 +264,26 @@ class PgsqlStore:
             ).fetchall()
         }
         try:
+            # ``CHECK ((revision > 0))`` is the verbatim spelling ``_DDL``
+            # creates (see ``_present_uncached``); add whichever validated
+            # CHECK a pre-CHECK table lacks, ``NOT VALID`` first so a
+            # violating existing row rolls the whole upgrade back.
+            for name, definition in (
+                (
+                    "rebrew_metadata_documents_revision_check",
+                    "CHECK ((revision > 0))",
+                ),
+                (
+                    "rebrew_metadata_documents_schema_version_check",
+                    "CHECK ((schema_version = 1))",
+                ),
+            ):
+                if definition not in present_checks:
+                    connection.execute(
+                        f"ALTER TABLE {_TABLE} ADD CONSTRAINT {name} "
+                        f"{definition} NOT VALID"
+                    )
+                    connection.execute(f"ALTER TABLE {_TABLE} VALIDATE CONSTRAINT {name}")
             if _PATH_CHECK_DEF not in present_checks:
                 if f"CHECK ({_V4_PATH_CHECK})" in present_checks:
                     connection.execute(f"ALTER TABLE {_TABLE} DROP CONSTRAINT {_PATH_CHECK_NAME}")

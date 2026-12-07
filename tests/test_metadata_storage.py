@@ -211,10 +211,10 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            # The v2 upgrade chains through v3 to the current (v5) DDL,
+            # The v2 upgrade chains through v3/v4/v5 to the current (v6) DDL,
             # which only stores ``user_version`` and the table DDL — the
             # path tail indexes are present either way.
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
             indexes = {
                 name
                 for (name,) in connection.execute(
@@ -229,7 +229,7 @@ class TestBackendContract:
             "metadata_documents_path_tail18",
             "metadata_documents_path_tail22",
         } <= indexes
-        assert "CHECK (path <> ''" in " ".join(ddl.split())
+        assert "typeof(path) = 'text'" in " ".join(ddl.split())
 
     def test_v3_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
         from rebrew.metadata.sqlite import _INDEX_DDLS, _V3_DDL, _is_upgradable_v3
@@ -256,7 +256,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
     def test_v3_schema_with_noncanonical_key_is_rejected_not_rebuilt(self, tmp_path: Path) -> None:
         # A v3 database already holding a row the current CHECK forbids
@@ -311,7 +311,7 @@ class TestBackendContract:
                 "SELECT path, revision, content FROM metadata_documents ORDER BY path"
             ).fetchall()
             assert kept == sorted(rows)
-            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
 
     def test_v4_schema_with_trailing_segment_key_is_rejected_not_rebuilt(
         self, tmp_path: Path
@@ -345,6 +345,123 @@ class TestBackendContract:
             ).fetchall()
             assert kept == sorted(rows)
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+
+    def test_v5_schema_upgrades_in_place_keeping_every_row(self, tmp_path: Path) -> None:
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V5_DDL, _is_upgradable_v5
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (
+            ("rebrew-functions.toml", 3, "format = 3\n"),
+            ("src/rebrew-data.toml", 1, "format = 2\n"),
+        )
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 5")
+            connection.execute(_V5_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        assert _is_upgradable_v5(path)
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        assert store.read("test") == {"format": 3}
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            kept = connection.execute(
+                "SELECT path, revision, content FROM metadata_documents ORDER BY path"
+            ).fetchall()
+            assert kept == sorted(rows)
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 6
+            ddl = " ".join(
+                connection.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type='table' AND name='metadata_documents'"
+                ).fetchone()[0].split()
+            )
+        assert "typeof(content) = 'text'" in ddl
+        assert "typeof(revision) = 'integer'" in ddl
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            ("blob.toml", 1, b"\x00\xff"),
+            (b"blobpath.toml", 1, "format = 2\n"),
+            ("revtext.toml", "abc", "format = 2\n"),
+            ("revfloat.toml", 1.5, "format = 2\n"),
+            ("a\x00b.toml", 1, "format = 2\n"),
+        ],
+    )
+    def test_v5_schema_with_mistyped_row_is_rejected_not_rebuilt(
+        self, tmp_path: Path, row: Any
+    ) -> None:
+        # SQLite affinity let a hand-inserted BLOB/TEXT/REAL value into a
+        # typed column: the v6 rebuild's copy INSERT violates the typeof
+        # CHECK, the transaction rolls back, and the v5 rows survive
+        # untouched (reject, never silently drop or coerce).
+        from rebrew.metadata.sqlite import _INDEX_DDLS, _V5_DDL
+
+        path = tmp_path / DATABASE_FILENAME
+        rows = (("rebrew-functions.toml", 3, "format = 3\n"), row)
+        with sqlite3.connect(path) as connection:
+            connection.execute("PRAGMA user_version = 5")
+            connection.execute(_V5_DDL)
+            for ddl in _INDEX_DDLS:
+                connection.execute(ddl)
+            connection.executemany(
+                "INSERT INTO metadata_documents(path, revision, content) VALUES (?, ?, ?)",
+                rows,
+            )
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        with pytest.raises(MetadataStorageError):
+            store.read("test")
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as connection:
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
+            assert connection.execute("SELECT COUNT(*) FROM metadata_documents").fetchone()[0] == 2
+
+    def test_mistyped_rows_are_rejected_at_write_time(self, tmp_path: Path) -> None:
+        # The v6 CHECKs reject affinity-only mismatches on insert, so a
+        # hand-edited database fails closed with IntegrityError at the
+        # write instead of surfacing later as a stringified BLOB body,
+        # a bare ValueError from int(revision), or a TypeError in
+        # documents() for a BLOB path.
+        store = metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path)
+        store.write({"format": 3}, "test")
+        database = tmp_path / DATABASE_FILENAME
+        database.chmod(0o644)
+        try:
+            with sqlite3.connect(database) as connection:
+                for sql, params in (
+                    (
+                        "INSERT INTO metadata_documents(path, revision, content) "
+                        "VALUES ('blob.toml', 1, ?)",
+                        (b"\x00\xff",),
+                    ),
+                    (
+                        "INSERT INTO metadata_documents(path, revision, content) "
+                        "VALUES (?, 1, 'x')",
+                        (b"blobpath.toml",),
+                    ),
+                    (
+                        "INSERT INTO metadata_documents(path, revision, content) "
+                        "VALUES ('rev.toml', 'abc', 'x')",
+                        (),
+                    ),
+                    (
+                        "INSERT INTO metadata_documents(path, revision, content) "
+                        "VALUES ('revf.toml', 1.5, 'x')",
+                        (),
+                    ),
+                    (
+                        "INSERT INTO metadata_documents(path, revision, content) "
+                        "VALUES (?, 1, 'x')",
+                        ("a\x00b.toml",),
+                    ),
+                ):
+                    with pytest.raises(sqlite3.IntegrityError):
+                        connection.execute(sql, params)
+        finally:
+            database.chmod(0o444)
+        assert store.read("test") == {"format": 3}
 
     def test_path_tail_lengths_cover_every_managed_name(self) -> None:
         from rebrew.metadata.files import METADATA_FILENAMES
