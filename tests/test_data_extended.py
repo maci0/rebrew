@@ -826,7 +826,21 @@ class TestDataCli:
         assert result.exit_code == 0
         data = cli_payload(result)
         assert "g_counter" in data["globals"]
-        assert "sections" in data
+        assert (data["sections"], data["unread"]) == ({}, [])
+
+    def test_json_names_sections_of_an_unreadable_binary_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A binary it could not read answered ``sections: {}``, as if it had no data sections."""
+        cfg = _cfg(tmp_path)
+        self._write_global(cfg)
+        cfg.target_binary.write_bytes(b"not an executable\n")
+        result = self._invoke(tmp_path, monkeypatch, ["list", "--json"])
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        assert data["sections"] is None
+        assert data["unread"] == [{"section": "sections", "reason": "scan-failed"}]
+        assert "g_counter" in data["globals"]
 
     def test_summary_text(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cfg = _cfg(tmp_path)

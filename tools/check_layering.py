@@ -388,6 +388,7 @@ PACKAGE_EXTERNALS: dict[str, frozenset[str]] = {
     ),
     "data": frozenset(
         {
+            "binary.analyze",
             "binary.sections",
             "buildsys.layout_meta",
             "c_syntax.cast_rewrite",

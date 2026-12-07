@@ -1392,12 +1392,20 @@ class TypeConflict(TypedDict):
     types: dict[str, list[str]]
 
 
+class DataListUnreadSection(TypedDict):
+    """The binary's sections could not be read; ``sections`` is null."""
+
+    section: Literal["sections"]
+    reason: Literal["scan-failed"]
+
+
 class DataListReply(TypedDict):
     globals: dict[str, GlobalVariable]
     data_annotations: list[DataAnnotation]
     type_conflicts: list[TypeConflict]
     summary: DataSummary
-    sections: dict[str, DataSection]
+    sections: dict[str, DataSection] | None
+    unread: list[DataListUnreadSection]
     skipped_records: NotRequired[SkippedRecords]
 
 

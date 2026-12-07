@@ -91,3 +91,5 @@ in the local fixture unless a backend source is named.
 - Made describe's callers, callees, strings, globals and imports nullable
   and added required unread (section, reason), as analyze has: a section
   whose computation raised is null, not an empty list.
+- Made data_list's sections nullable and added required unread (section,
+  reason): a binary whose sections cannot be read answers sections null.

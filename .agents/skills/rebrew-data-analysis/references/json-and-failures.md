@@ -25,8 +25,14 @@ select terminal views.
                        "section": ".rdata", "note": "lookup table", "filepath": "server/main.c"}],
  "type_conflicts": [{"name": "g_count", "types": {"int": ["a.c"], "short": ["b.c"]}}],
  "summary": {"total": 42, "annotated": 10, "unannotated": 32, "data_entries": 5, "conflicts": 1, "multiple_definitions": 0, "library_owned": 0},
- "sections": {".data": {"va": "0x10022000", "size": 4096}}}
+ "sections": {".data": {"va": "0x10022000", "size": 4096}},
+ "unread": []}
 ```
+
+When the target binary exists but its sections cannot be read, `sections` is
+`null` and `unread` is `[{"section": "sections", "reason": "scan-failed"}]`;
+globals then carry no section. An empty `sections` with empty `unread` means
+the binary has no data sections or is absent.
 
 `defined_in` lists source storage definitions, including tentative definitions and
 initialized externs. `declared_in` lists all source/header declaration sites,

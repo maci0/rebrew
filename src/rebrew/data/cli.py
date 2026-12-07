@@ -28,6 +28,7 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.data.pair import pair as _pair
+lazy from rebrew.binary.analyze import SCAN_FAILED
 lazy from rebrew.config import target_module
 lazy from rebrew.data.scan import (
     BssReport,
@@ -623,6 +624,7 @@ def execute_data(
     scan = scan_globals(src_dir, cfg=cfg, scanned=tree)
 
     sections: dict[str, dict[str, Any]] = {}
+    sections_unread = False  # the binary exists and its sections could not be read
     bin_info: Any = None  # single lazy binary parse, shared with data dispatch
     if bin_path.exists():
         try:
@@ -644,6 +646,7 @@ def execute_data(
             )
             bin_info = None
             sections = {}
+            sections_unread = True
         enrich_with_sections(scan, sections)
 
         # Warn about global addresses outside the target section ranges. These
@@ -770,9 +773,14 @@ def execute_data(
             data["summary"]["library_owned"] = sum(
                 bool(g["library_owners"]) for g in data["globals"].values()
             )
-        data["sections"] = {
-            name: {"va": f"0x{s['va']:08x}", "size": s["size"]} for name, s in sections.items()
-        }
+        data["sections"] = (
+            None
+            if sections_unread
+            else {
+                name: {"va": f"0x{s['va']:08x}", "size": s["size"]} for name, s in sections.items()
+            }
+        )
+        data["unread"] = [{"section": "sections", "reason": SCAN_FAILED}] if sections_unread else []
         if summary:
             # --summary composes with --json: emit a structured section progress view.
             data["summary"] = {

@@ -2,6 +2,13 @@
 
 ### Changed
 
+- **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a
+  target binary whose sections cannot be read (truncated, malformed, or not
+  an executable) with `sections: null` and the new required `unread` list
+  (`[{"section": "sections", "reason": "scan-failed"}]`, the same member as
+  `rebrew.analyze`), where they answered `sections: {}`, the same reply as a
+  binary without data sections. `sections` is nullable in the dispatch
+  schema; `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-1809)
 - **Breaking:** `rebrew binary function --json` and `rebrew.describe` answer a
   section whose computation raised as `null` and name it in the new required
   `unread` list (`{"section", "reason"}`, reason `scan-failed`, the same

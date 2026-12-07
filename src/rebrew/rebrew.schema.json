@@ -5518,23 +5518,30 @@
             "type": "object"
           },
           "sections": {
-            "additionalProperties": {
-              "additionalProperties": false,
-              "properties": {
-                "size": {
-                  "type": "integer"
+            "oneOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "size": {
+                      "type": "integer"
+                    },
+                    "va": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "size"
+                  ],
+                  "type": "object"
                 },
-                "va": {
-                  "type": "string"
-                }
+                "type": "object"
               },
-              "required": [
-                "va",
-                "size"
-              ],
-              "type": "object"
-            },
-            "type": "object"
+              {
+                "type": "null"
+              }
+            ]
           },
           "skipped_records": {
             "additionalProperties": false,
@@ -5619,6 +5626,31 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "unread": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "reason": {
+                  "enum": [
+                    "scan-failed"
+                  ],
+                  "type": "string"
+                },
+                "section": {
+                  "enum": [
+                    "sections"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "section",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -5626,7 +5658,8 @@
           "data_annotations",
           "type_conflicts",
           "summary",
-          "sections"
+          "sections",
+          "unread"
         ],
         "type": "object"
       },

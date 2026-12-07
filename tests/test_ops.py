@@ -102,6 +102,7 @@ _EMPTY_DATA_LIST = {
         0,
     ),
     "sections": {},
+    "unread": [],
 }
 
 # ---------------------------------------------------------------------------
@@ -4289,6 +4290,7 @@ class TestReconstructionOps:
         config, project = world
         listing = _call(config, "rebrew.data_list", {"project_dir": str(project)})
         assert listing["sections"][".text"]["va"] == "0x00401000"
+        assert listing["unread"] == []
         request = {"project_dir": str(project), "va": 0x401050, "note": "seen", "dry_run": True}
         reply = _call(config, "rebrew.data_set", request)
         assert (reply["dry_run"], reply["changed"], reply["set"][0]["note"]) == (True, 1, "seen")
