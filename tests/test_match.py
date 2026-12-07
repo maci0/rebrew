@@ -982,6 +982,48 @@ class TestRunAllBatch:
         serial = self._run(cfg, jobs=1, json_output=True)
         assert parallel == serial == (3, 0)
 
+    def test_threaded_batch_runs_every_job_once_for_odd_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # More jobs than workers, fewer than one job per worker, and one:
+        # every stub must run exactly once, and the threaded counts must agree
+        # with the serial run. A batch that fell back to the serial path would
+        # pass the counts but fail the thread check.
+        import threading
+
+        main_thread = threading.get_ident()
+        for count in (1, 2, 5):
+            stubs = [self._stub(f"f{i}.c", f"0x1000{i:04x}") for i in range(1, count + 1)]
+            monkeypatch.setattr(
+                "rebrew.matching.run.find_all_stubs", lambda *a, _s=stubs, **k: _s
+            )
+            seen: list[str] = []
+            seen_lock = threading.Lock()
+            worker_threads: set[int] = set()
+
+            def _fake_ga(
+                stub, cfg, gens, pop, jobs, timeout, seeds,
+                *,
+                _seen=seen, _lock=seen_lock, _threads=worker_threads,
+                **_kw,
+            ):
+                with _lock:
+                    _seen.append(stub.symbol)
+                    _threads.add(threading.get_ident())
+                return stub.symbol != "f2.c", "MATCHED", 0.0, 3, None
+
+            monkeypatch.setattr("rebrew.matching.run._run_one_stub_ga", _fake_ga)
+            cfg = self._cfg(tmp_path)
+            parallel = self._run(cfg, jobs=3, json_output=True)
+            serial = self._run(cfg, jobs=1, json_output=True)
+            assert parallel == serial
+            assert sorted(seen) == sorted([s.symbol for s in stubs] * 2)
+            seen.clear()
+            if count > 1:
+                # The threaded run really used worker threads, so the equality
+                # above compares two paths, not the serial path with itself.
+                assert worker_threads - {main_thread}
+
     def test_parallel_run_log_is_written_in_stub_order(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

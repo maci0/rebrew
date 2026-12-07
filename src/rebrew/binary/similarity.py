@@ -82,8 +82,11 @@ def _pair_ratio(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """
     import numpy as np  # Defer to save ~60 ms on non-similarity startup.
 
-    a = np.maximum(a, 0)
-    b = np.maximum(b, 0)
+    # A non-finite side (NaN/inf from a corrupt signature) reads as zero,
+    # matching _ratio: unclamped, nan == 0 is False and nan/1 is NaN (poisoning
+    # the score -- and, via the masked divide below, its JSON output).
+    a = np.where(np.isfinite(a), np.maximum(a, 0), 0.0)
+    b = np.where(np.isfinite(b), np.maximum(b, 0), 0.0)
     denom = np.maximum(a, b)
     out = np.divide(np.minimum(a, b), denom, out=np.zeros_like(denom), where=denom > 0)
     return np.where(a == b, 1.0, out)

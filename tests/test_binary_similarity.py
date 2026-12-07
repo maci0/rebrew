@@ -111,6 +111,47 @@ class TestAggregateSimilarity:
         assert 0.0 <= m[0][0] <= 100.0
         assert m[0][0] == 0.6 * 100.0 + 0.2 * 0.0 * 100.0 + 0.2 * 100.0
 
+    def test_non_finite_counts_read_as_zero_like_scalar_ratio(self) -> None:
+        # _ratio reads a non-finite side as zero, then equality decides: nan/nan
+        # and 0/nan both score the full count term, nan/1 none. The vectorised
+        # lane must agree lane for lane (it did not: nan == 0 is False there).
+        nan = float("nan")
+        for left, right, calls_term in [
+            (nan, nan, 20.0),
+            (0, nan, 20.0),
+            (nan, 0, 20.0),
+            (float("inf"), float("-inf"), 20.0),
+            (nan, 1, 0.0),
+            (1, nan, 0.0),
+            (float("inf"), 1, 0.0),
+        ]:
+            m = score_matrix(
+                [_sig(MOV_RET, calls=left, branches=1)],
+                [_sig(MOV_RET, calls=right, branches=1)],
+            )
+            assert m[0][0] == 0.6 * 100.0 + calls_term + 0.2 * 100.0, (left, right)
+
+    def test_pair_ratio_matches_scalar_ratio_on_every_lane(self) -> None:
+        import numpy as np
+
+        from rebrew.binary.similarity import _pair_ratio
+        from rebrew.compare.similar import _ratio
+
+        vals = [0.0, 1.0, 2.0, 5.0, -1.0, -5.0, float("nan"), float("inf"), float("-inf")]
+        a = np.array([[v] for v in vals], dtype=float)
+        b = np.array([vals], dtype=float)
+        got = _pair_ratio(a, b)
+        want = np.array([[_ratio(x, y) for y in vals] for x in vals])
+        assert np.array_equal(got, want)
+
+    def test_large_matrix_non_finite_counts_match_scalar(self) -> None:
+        # Blocked path (>131072 cells): the nan/nan cell must still read as
+        # full agreement, not the divide's masked zero.
+        nan = float("nan")
+        sig = _sig(MOV_RET, calls=nan, branches=1)
+        m = score_matrix([sig] * 600, [sig] * 300)
+        assert m[599, 299] == 100.0
+
     def test_undecodable_skipped(self) -> None:
         a = [
             _fn(0x1000, 100, "f1", MOV_RET),
