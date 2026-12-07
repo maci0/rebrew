@@ -722,10 +722,20 @@ def _run_simulation(
     """Return confirmed function returns and any reason path coverage is incomplete."""
     import angr  # lazy import (angr is an optional extra)
 
-    from rebrew.matching.prove_coverage import track_address_coverage
-
     incomplete: list[str] = []
-    track_address_coverage(state, incomplete)
+
+    def _check_address_coverage(current: Any) -> None:
+        event = current.inspect.attrs
+        selected = event.address_concretization_result
+        if incomplete or selected is None:
+            return
+        address = event.address_concretization_expr
+        if current.solver.satisfiable(extra_constraints=tuple(address != va for va in selected)):
+            incomplete.append(
+                f"address concretization omitted possible {event.address_concretization_action} targets"
+            )
+
+    state.inspect.b("address_concretization", when=angr.BP_AFTER, action=_check_address_coverage)
     sm = proj.factory.simgr(state, save_unconstrained=True)  # type: ignore[no-untyped-call]
     sm.use_technique(angr.exploration_techniques.LoopSeer(bound=loop_bound))  # type: ignore[no-untyped-call]
 

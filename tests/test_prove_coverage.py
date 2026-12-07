@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from rebrew.matching.prove_coverage import track_address_coverage
+from rebrew.matching.prove import _run_simulation
 
 
 class TestAddressCoverage:
@@ -18,11 +18,9 @@ class TestAddressCoverage:
         state.solver.add(claripy.Or(ptr == 0x3000, ptr == 0x3004))
         state.memory.store(0x3000, b"A")
         state.memory.store(0x3004, b"B")
-        incomplete: list[str] = []
-        track_address_coverage(state, incomplete)
-        value = state.memory.load(ptr, 1)
-        assert set(state.solver.eval_upto(value, 2)) == {ord("A"), ord("B")}
-        assert not incomplete
+        returns, reason = _run_simulation(p, state, loop_bound=2, timeout=30)
+        assert returns
+        assert reason is None
 
     def test_store_through_unconstrained_pointer_is_inconclusive(self) -> None:
         pytest.importorskip("angr")

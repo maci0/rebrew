@@ -1,4 +1,4 @@
-"""Render README graphics from `rebrew status --all-targets --json` on stdin."""
+"""Render the progress and function-map SVGs from canonical status JSON."""
 
 from typing import Any
 lazy import json
@@ -21,14 +21,8 @@ def _svg_text(value: str) -> str:
     return escape(html_safe_text(value))
 
 
-#: This graphic ships beside the report and dashboard, so it paints from the
-#: same chrome tokens (``rebrew.theme``) and status marks (``STATUS_HEX``)
-#: instead of a second slate/neon palette.  The ground is the warm
-#: ``sunken`` surface with white panels; ``pressed`` is the bar track, the
-#: lightest ground a status hue is painted on, so every hue here clears
-#: 4.5:1 there.  ``ASSEMBLY`` has no status mark: it is ``THUNK_HEX``,
-#: the brand purple.  ``PENDING`` keeps the STATUS_HEX ``SKIP`` grey, the stepped
-#: neutral ladder's parked step.
+#: Shared chrome/status tokens; ``ASSEMBLY`` uses ``THUNK_HEX`` (no status
+#: mark), ``PENDING`` the ``SKIP`` grey.
 MAP_COLORS = {
     "EXACT": (STATUS_HEX["EXACT"], "Exact C"),
     "RELOC": (STATUS_HEX["RELOC"], "Reloc C"),
@@ -41,9 +35,7 @@ MAP_COLORS = {
     "COMPILE_ERROR": (STATUS_HEX["COMPILE_ERROR"], "Compile error"),
 }
 
-#: Chrome literals resolved once from the shared tokens, for the SVG bodies
-#: below.  The radius is the token's 2px (the report/dashboard radius), not a
-#: 16px filler rect; the type is the token mono stack, read like the tables.
+#: Chrome literals from the shared tokens.
 _GROUND = TOKENS["sunken"]
 _PANEL = TOKENS["surface"]
 _TRACK = TOKENS["pressed"]
@@ -51,9 +43,7 @@ _TEXT = TOKENS["ink"]
 _MUTED = TOKENS["faint"]
 _MARK = TOKENS["mark"]
 _RADIUS = TOKENS["radius"][:-2]
-# The token mono stack, spliced bare into the attribute: quotes inside a
-# family name are doubled, so ``"JetBrains Mono"`` reads as one family and
-# the generic name stays last for renderers with none of the stack.
+# Mono stack with quotes doubled for the attribute.
 _FONT = TOKENS["mono"].replace('"', "&quot;")
 
 
@@ -102,8 +92,7 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     """
     heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
     height = 150 + sum(heights.values())
-    # role="img" makes every <text> child presentational, so the counts a
-    # sighted reader gets from the labels must also live in <desc> (WCAG 1.1.1).
+    # role="img" hides <text> from assistive tech; counts also live in <desc>.
     detail = " ".join(
         f"{name}: {len(items):,} blocks including libraries"
         + "".join(
@@ -208,8 +197,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f'text-anchor="{anchor}">{_svg_text(value)}</text>'
         )
 
-    # role="img" hides every <text> child from assistive tech, so each printed
-    # value is mirrored here and folded into <desc> before returning (WCAG 1.1.1).
+    # Printed values mirrored into <desc> (see render_map).
     alt: list[str] = []
 
     def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> None:
@@ -424,8 +412,7 @@ def main(
     try:
         if mode not in {"summary", "map", "data"}:
             raise ValueError("--mode must be summary, map, or data")
-        # stdin bypass would use the locale encoding (ASCII under C/POSIX,
-        # cp1252 on Windows): status JSON names are UTF-8, so read bytes.
+        # Read bytes: stdin locale encoding would mangle UTF-8 names.
         report = json.loads(
             input_file.read_text(encoding="utf-8-sig")
             if input_file
