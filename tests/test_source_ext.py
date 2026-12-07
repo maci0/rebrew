@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import struct
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +40,7 @@ def test_sources_public_all() -> None:
         "EXCLUDE_DIRS",
         "contained_path",
         "files_with_ext",
+        "fold_suffix",
         "iter_headers",
         "iter_library_headers",
         "iter_sources",
@@ -145,6 +147,17 @@ class TestScanFiles:
         monkeypatch.setattr(Path, "suffix", property(count))
         assert [path.name for path in iter_sources_and_headers(src)] == ["a.c", "b.h"]
         assert len(calls) == 2  # One suffix parse classifies and partitions.
+
+    def test_nfd_suffix_matches_nfc_configured_ext(self, tmp_path: Path) -> None:
+        src = tmp_path / "src"
+        src.mkdir()
+        nfd_name = unicodedata.normalize("NFD", "x.café")
+        (src / nfd_name).write_text("x", encoding="utf-8")
+        (src / "plain.c").write_text("x", encoding="utf-8")
+        cfg = ProjectConfig(root=tmp_path, reversed_dir=src, source_ext=".café")
+        assert [p.name for p in files_with_ext(src, {".café"})] == [nfd_name]
+        assert [p.name for p in iter_sources(src, cfg)] == [nfd_name]
+        assert [p.name for p in iter_sources_and_headers(src, cfg)] == [nfd_name]
 
 
 # ---------------------------------------------------------------------------

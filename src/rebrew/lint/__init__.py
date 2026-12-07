@@ -73,7 +73,7 @@ lazy from rebrew.lint.cflags import (
 )
 lazy from rebrew.metadata.data import load_data_metadata
 lazy from rebrew.metadata.functions import load_metadata
-lazy from rebrew.source.discovery import iter_sources, source_exts
+lazy from rebrew.source.discovery import fold_suffix, iter_sources, source_exts
 lazy from rebrew.utils import TerminalTable, untrusted_ident
 
 log = logging.getLogger(__name__)
@@ -262,12 +262,13 @@ def main(
         # `source_ext` may hold several comma-separated extensions; comparing
         # the raw string against `f.suffix` matched nothing, so `rebrew lint
         # foo.cpp` with `source_ext = ".c,.cpp"` silently checked 0 files.
-        # Both sides are lowercased: `parse_source_ext` keeps the configured
-        # spelling, and `iter_sources` matches suffixes case-insensitively
-        # (sources.files_with_ext), so `rebrew lint FOO.C` with
-        # `source_ext = ".C"` must find the same file as a bare run.
-        lowered = {ext.lower() for ext in exts}
-        c_files = [f for f in files if f.suffix.lower() in lowered]
+        # Both sides are folded (NFC + lower): `parse_source_ext` keeps the
+        # configured spelling, and `iter_sources` matches suffixes
+        # case-insensitively (source.discovery.fold_suffix, NFC included for
+        # an NFD filename from a decomposing volume), so `rebrew lint FOO.C`
+        # with `source_ext = ".C"` must find the same file as a bare run.
+        lowered = {fold_suffix(ext) for ext in exts}
+        c_files = [f for f in files if fold_suffix(f.suffix) in lowered]
     elif reversed_dir:
         c_files = iter_sources(reversed_dir, cfg)
     elif no_config:

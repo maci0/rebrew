@@ -55,6 +55,7 @@ lazy from rebrew.metadata.functions import (
     validate_identity_file,
 )
 lazy from rebrew.source.discovery import (
+    fold_suffix,
     source_exts,
 )
 lazy from rebrew.source.layout import (
@@ -839,7 +840,7 @@ def main(
     expected_exts = set(source_exts(cfg)) or {".c"}
     # iter_sources matches extensions case-insensitively (FOO.C counts as .c,
     # documented), so the explicit-file check must too.
-    if source_path.suffix.lower() not in {e.lower() for e in expected_exts}:
+    if fold_suffix(source_path.suffix) not in {fold_suffix(e) for e in expected_exts}:
         error_exit(
             f"Source must match configured extension(s) '{','.join(sorted(expected_exts))}': {source_path.name}",
             json_mode=json_output,

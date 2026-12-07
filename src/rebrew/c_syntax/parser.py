@@ -3394,7 +3394,7 @@ def function_source_error(
         if parser_pair is None:
             return "C parser is unavailable"
         parser, _ = parser_pair
-        logical = _splice_logical_lines(src).encode("utf-8")
+        logical = _splice_logical_lines(src).encode("utf-8", errors="surrogateescape")
         raw_tree = parser.parse(logical)
         tokens = _spell_digraph_directives(_code_tokens(logical, raw_tree.root_node))
         if _PREPROC_RE.search(tokens):
@@ -3409,7 +3409,7 @@ def function_source_error(
             proto_end = tokens.find("{")
             if proto_end != -1 and _COMPILER_EXT_RE.search(tokens[proto_end:]):
                 return "compiler attributes inside the body are not allowed"
-        code = strip_cc(src).encode("utf-8")
+        code = strip_cc(src).encode("utf-8", errors="surrogateescape")
         tree = parser.parse(code)
         if tree.root_node.has_error:
             return "C syntax contains parser errors"

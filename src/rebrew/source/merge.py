@@ -48,6 +48,7 @@ lazy from rebrew.metadata.functions import (
     validate_identity_file,
 )
 lazy from rebrew.source.discovery import (
+    fold_suffix,
     iter_sources,
     source_exts,
 )
@@ -393,7 +394,7 @@ def _collect_input_files(
     output: that is an in-place merge of other files into it.
     """
     expected_exts = set(source_exts(cfg)) or {".c"}
-    lowered_exts = {e.lower() for e in expected_exts}
+    lowered_exts = {fold_suffix(e) for e in expected_exts}
     resolved_exclude = exclude.resolve() if exclude is not None else None
     files: list[Path] = []
     seen: set[Path] = set()
@@ -412,7 +413,7 @@ def _collect_input_files(
         if not p.exists() or not p.is_file():
             continue
         # iter_sources matches case-insensitively (FOO.C counts as .c).
-        if p.suffix.lower() not in lowered_exts:
+        if fold_suffix(p.suffix) not in lowered_exts:
             continue
         if p not in seen:
             seen.add(p)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 lazy import os
+lazy import unicodedata
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 
@@ -19,6 +20,19 @@ lazy from rebrew.config import ProjectConfig
 lazy from rebrew.utils import is_library_header_name, path_is_relative_to, resolved_path
 
 logger = logging.getLogger(__name__)
+
+
+def fold_suffix(suffix: str) -> str:
+    """``suffix`` for case-insensitive extension matching: NFC, then lower.
+
+    A filename on a decomposing volume (macOS) carries its extension NFD
+    while the configured ``source_ext`` in TOML is NFC, so a plain
+    ``lower()`` comparison misses a file that exists -- the same spelling
+    the rest of the tree folds with :func:`rebrew.utils.fold_ident`, minus
+    casefold, whose sharp-s expansion an extension never needs. ASCII is
+    already NFC, so the normalize pass is a no-op for ``.c``/``.h``.
+    """
+    return suffix.lower() if suffix.isascii() else unicodedata.normalize("NFC", suffix).lower()
 
 
 def source_exts(cfg: ProjectConfig | None) -> list[str]:
@@ -268,14 +282,18 @@ def iter_library_headers(
 def files_with_ext(
     directory: Path | str, wanted: set[str], *, scanned: Sequence[Path] | None = None
 ) -> list[Path]:
-    """Sorted files under *directory* whose lower-cased suffix is in *wanted*.
+    """Sorted files under *directory* whose folded suffix is in *wanted*.
 
     Shared by the target's own scan and the shared-sources scan so both halves
-    apply the same extension set and the same exclusion rules.
+    apply the same extension set and the same exclusion rules. Both sides go
+    through :func:`fold_suffix`, so an NFD filename suffix matches an NFC
+    configured extension (and vice versa) instead of vanishing from the
+    inventory.
 
     *scanned* is a :func:`scan_files` result for the same directory.
     """
-    return _files_matching(directory, lambda p: p.suffix.lower() in wanted, scanned=scanned)
+    folded = {fold_suffix(ext) for ext in wanted}
+    return _files_matching(directory, lambda p: fold_suffix(p.suffix) in folded, scanned=scanned)
 
 
 def iter_sources(
@@ -308,7 +326,7 @@ def iter_sources(
     """
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
     exts = source_exts(cfg) or [".c"]
-    wanted = {ext.lower() for ext in exts}
+    wanted = {fold_suffix(ext) for ext in exts}
     base = files_with_ext(dir_path, wanted, scanned=scanned)
 
     shared = _should_include_shared(dir_path, cfg)
@@ -358,13 +376,13 @@ def iter_sources_and_headers(
     when a command needs this list beside another view of the tree.
     """
     dir_path, cfg = _resolve_dir_and_cfg(directory, cfg)
-    extensions = {ext.lower() for ext in (source_exts(cfg) or [".c"])}
+    extensions = {fold_suffix(ext) for ext in (source_exts(cfg) or [".c"])}
     wanted = extensions | {".h"}
 
     def _suffixes(paths: Sequence[Path]) -> list[tuple[Path, str]]:
         # One suffix parse per file: filtering with it and partitioning on it
         # used to parse it twice.
-        return [(path, suffix) for path in paths if (suffix := path.suffix.lower()) in wanted]
+        return [(path, suffix) for path in paths if (suffix := fold_suffix(path.suffix)) in wanted]
 
     paired = _suffixes(list(scanned) if scanned is not None else scan_files(dir_path))
     shared = _should_include_shared(dir_path, cfg)
@@ -385,6 +403,7 @@ __all__ = [
     "EXCLUDE_DIRS",
     "contained_path",
     "files_with_ext",
+    "fold_suffix",
     "iter_headers",
     "iter_library_headers",
     "iter_sources",

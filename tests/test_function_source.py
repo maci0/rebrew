@@ -61,6 +61,15 @@ class TestCompleteFunctionValidation:
     def test_string_comment_delimiters_cannot_hide_attributes(self, source: str) -> None:
         assert function_source_error(source) == "unexpected compiler attributes"
 
+    def test_surrogateescape_source_is_accepted(self) -> None:
+        legacy = chr(0xDCE9)  # cp1252 byte via read_compile_source surrogateescape
+        assert (
+            function_source_error(f"int f(void) {{ return 0; }} // Caf{legacy}", expect_name="f")
+            is None
+        )
+        src_legacy = 'int f(void) { const char *s = "Caf' + legacy + '"; return 0; }'
+        assert function_source_error(src_legacy, expect_name="f") is None
+
     @pytest.mark.parametrize(
         "declaration", ["int shadow;", "int shadow=7;", "extern int shadow=7;"]
     )
