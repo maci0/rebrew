@@ -353,9 +353,7 @@ class TestAdjacencyListLabels:
             in row
         )
         assert f"{long_text}</details>" in row
-        refs_preview = (
-            "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"
-        )
+        refs_preview = "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"
         assert (
             f"<summary aria-label='Show all 7 references to string at 0x00002000: "
             f"{refs_preview}'>{refs_preview}</summary>"

@@ -13,8 +13,13 @@ or venv extras are missing, it exits zero and suggests `make clone-resembl` and
 uv selects Python from `.python-version`. The bootstrap below is a Linux
 x86_64 host (or WSL2 on Windows); the Makefile, bash helpers, and
 apt/pacman/dnf hints assume it. Native Windows/macOS contributors run only
-the CI `platforms` probe (`uv run --frozen python -m pytest
-tests/test_platforms.py -p no:xdist`); the full gates run in CI.
+the CI `platforms` probe — the `make platforms` invocation without make
+(`PYTHONHASHSEED=0 NO_COLOR=1 TERM=dumb _TYPER_FORCE_DISABLE_TERMINAL=1
+uv run --frozen python -m pytest tests/test_platforms.py -v -rP -rs
+--tb=short --durations=20
+--junitxml=build/coverage/junit-platforms.xml -p no:xdist`, after
+`mkdir -p build/coverage` / `New-Item -ItemType Directory -Force
+build/coverage`); the full gates run in CI.
 
 | Prerequisite | Pin | Needed by | Without it |
 |--------------|-----|-----------|------------|

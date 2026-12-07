@@ -544,16 +544,13 @@ def _merge_history(
             if sort_key[0] == 1:
                 continue
             if (
-                (
-                    history_row.get("va"),
-                    history_row.get("old_status"),
-                    history_row.get("new_status"),
-                    history_row.get("updated_by"),
-                )
-                == triple
-                and 0 <= (now_instant - sort_key[1]).total_seconds()
-                <= HISTORY_REPLAY_WINDOW_SECONDS
-            ):
+                history_row.get("va"),
+                history_row.get("old_status"),
+                history_row.get("new_status"),
+                history_row.get("updated_by"),
+            ) == triple and 0 <= (
+                now_instant - sort_key[1]
+            ).total_seconds() <= HISTORY_REPLAY_WINDOW_SECONDS:
                 replay = True
                 break
         if not replay:
