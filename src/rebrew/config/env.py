@@ -482,6 +482,21 @@ def check_env_wineprefix(raw: str) -> None:
         raise ConfigError(f"REBREW_WINEPREFIX={value!r} must be an absolute path")
 
 
+PE_RUNNERS = ("wine", "wibo", "zine")
+
+
+def _check_pe_runner(raw: str) -> None:
+    if raw.strip() and raw.strip() not in PE_RUNNERS:
+        raise ConfigError("REBREW_RUNNER must be wine, wibo, or zine")
+
+
+def pe_runner_override() -> str:
+    """Return the selected PE loader, or empty to keep the compiler's default."""
+    runner = os.environ.get("REBREW_RUNNER", "").strip()
+    _check_pe_runner(runner)
+    return runner
+
+
 def source_date_epoch() -> str | None:
     """Validated UTC build epoch, or None when the caller leaves real time enabled."""
     raw = os.environ.get("SOURCE_DATE_EPOCH")
@@ -579,6 +594,7 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         (TOOLCHAIN_OVERLAY_ENV, partial(check_env_dir, TOOLCHAIN_OVERLAY_ENV)),
         (TOOLCHAINS_DIR_ENV, partial(check_env_dir, TOOLCHAINS_DIR_ENV)),
         ("REBREW_WINEPREFIX", check_env_wineprefix),
+        ("REBREW_RUNNER", _check_pe_runner),
         ("SOURCE_DATE_EPOCH", check_env_source_date_epoch),
         ("REBREW_TOOLCHAIN", check_env_toolchain_pin),
         ("REBREW_WINE_HEADLESS", _wine_headless),

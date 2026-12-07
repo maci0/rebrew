@@ -20,7 +20,7 @@ tests/test_platforms.py -p no:xdist`); the full gates run in CI.
 |--------------|-----|-----------|------------|
 | **uv** | `UV_VERSION` (`0.13.10`, CI's `uv-version` in `.github/actions/uv-env/action.yml`) | every target that runs `uv run` | fails with `ERROR: uv not on PATH`; an older uv warns |
 | **Python 3.15+** | `.python-version` | Python commands | uv can install the pinned interpreter online. Offline tool targets require it locally. |
-| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v5.4.2`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
+| sibling [`resembl`](https://github.com/maci0/resembl) at `../resembl` | `RESEMBL_REF` (tag `v6.0.0`, CI's `resembl-ref`) and `RESEMBL_SHA` | `uv sync` (path pin in `pyproject.toml` / `uv.lock`) | `make setup` rejects a package version different from `RESEMBL_REF` without its leading `v`, or Git HEAD different from `RESEMBL_SHA` even if the version matches. A non-Git checkout warns. Without the sibling, bare `uv sync` fails with "Distribution not found". |
 | **bash** | | `make clone-resembl`, `make setup`, `make smoke-wheel`, `make biome`, and `make vnu` | fails, naming bash |
 | **git** | | `make clone-resembl`, `make build`, `make pr-check` (HEAD/`git archive`) | fails, naming git |
 | **curl** | | `make biome`, `make vnu` (pinned validator downloads) | warns in `make doctor`/`make setup`; the installers fail naming curl |
@@ -47,7 +47,7 @@ denied, instead of letting the native tests skip silently.
 git clone https://github.com/maci0/rebrew.git
 cd rebrew
 make doctor                   # report every missing prerequisite, with the fix for each
-make clone-resembl            # clones sibling resembl pin (tag v5.4.2) into ../resembl
+make clone-resembl            # clones sibling resembl pin (tag v6.0.0) into ../resembl
 make setup                    # uv sync --locked --all-extras --group similarity + pre-commit/pre-push hooks
 make vnu                      # optional: the W3C HTML gate skips without it, CI runs it
 make biome                    # optional: the dashboard-JS hook skips without it, CI runs it

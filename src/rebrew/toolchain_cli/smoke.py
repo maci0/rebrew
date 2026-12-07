@@ -2542,6 +2542,7 @@ def run_smoke_container(
     flags: list[str],
     *,
     kvm: bool = False,
+    runner: str = "",
     run_fn: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     runtime_fn: Callable[[], str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
@@ -2573,6 +2574,7 @@ def run_smoke_container(
                 bind_mount(workdir, "/work"),
                 "-w",
                 "/work",
+                *(["-e", f"REBREW_RUNNER={runner}"] if runner else []),
                 image,
                 *flags,
             ],

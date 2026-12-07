@@ -1453,7 +1453,7 @@ similarity = [{ name = "resembl", directory = "../resembl" }]
 
 [[package]]
 name = "resembl"
-version = "5.4.2"
+version = "6.0.0"
 source = { directory = "../resembl" }
 dependencies = [
     { name = "numpy" },

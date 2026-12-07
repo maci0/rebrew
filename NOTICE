@@ -17,7 +17,7 @@ inside Rebrew's own artifacts.
 similarity group: resembl
 -------------------------
 
-resembl 5.4.2 (sibling checkout ``../resembl``,
+resembl 6.0.0 (sibling checkout ``../resembl``,
 https://github.com/maci0/resembl) declares
 ``License-Expression: GPL-3.0-only``. ``make setup`` installs this group
 through the path dependency in ``[dependency-groups]`` /

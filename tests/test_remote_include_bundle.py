@@ -153,7 +153,7 @@ class _Recompile:
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         client = httpx.Client(transport=httpx.MockTransport(self.handle))
         # Each test is a fresh service: forget what an earlier one advertised.
-        monkeypatch.setattr("rebrew.compiler.recompile_client._bundle_services", set())
+        monkeypatch.setattr("rebrew.compiler.recompile_client._feature_services", {})
         monkeypatch.setattr(compile_module, "_shared_recompile_client", lambda _timeout: client)
         monkeypatch.setattr(compile_module, "_recompile_release", lambda _client: None)
 

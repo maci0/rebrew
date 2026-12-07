@@ -434,6 +434,16 @@ class TestBindMount:
 
 
 class TestRunToolchain:
+    @pytest.mark.parametrize("runner", ["wine", "wibo", "zine"])
+    def test_pe_runner_reaches_only_pe_images(self, tmp_path: Path, monkeypatch, runner) -> None:
+        monkeypatch.setenv("REBREW_RUNNER", runner)
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        calls = _monkey_docker(monkeypatch)
+        run_toolchain(TOOLCHAINS["msvc-6.0"], ["/c", "f.c"], workdir=tmp_path)
+        run_toolchain(TOOLCHAINS["gcc-14.2.0"], ["-c", "f.c"], workdir=tmp_path)
+        assert f"REBREW_RUNNER={runner}" in calls[0]
+        assert not any(arg.startswith("REBREW_RUNNER=") for arg in calls[1])
+
     @pytest.mark.parametrize("runtime,kvm", [("dosemu2", True), ("daze", False), ("native", False)])
     def test_kvm_device_only_for_dosemu(self, tmp_path: Path, monkeypatch, runtime, kvm) -> None:
         calls = _monkey_docker(monkeypatch)

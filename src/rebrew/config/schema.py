@@ -624,7 +624,7 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     """Resolve ``(runner, command)`` without removing the runner from the command.
 
     Use an explicit ``runner`` when configured. Otherwise detect a leading
-    ``wine`` or ``wibo``, with a warning and whitespace splitting if shell
+    PE loader, warning and splitting on whitespace if shell
     parsing fails. A blank command returns ``("", "")`` for a registered
     image-backed profile and raises ``ConfigError`` otherwise.
     """
@@ -663,7 +663,9 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
         config_warn(f"compiler.command is not shell-parseable ({exc}); splitting on whitespace")
         parts = command_raw.split()
 
-    if parts and parts[0] in {"wine", "wibo"}:
+    from rebrew.config.env import PE_RUNNERS
+
+    if parts and Path(parts[0]).name.lower() in PE_RUNNERS:
         runner = parts[0]
         return runner, command_raw
 

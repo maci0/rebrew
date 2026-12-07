@@ -65,7 +65,7 @@ def test_main_refuses_optimized_mode(
 ) -> None:
     # ``-O`` strips asserts, so profiles taken there cannot stand in for
     # the shipped (standard) interpreter; the runner must refuse.
-    monkeypatch.setattr(scans.sys, "flags", sys.flags.__replace__(optimize=1), raising=False)
+    monkeypatch.setattr(sys, "flags", sys.flags.__replace__(optimize=1), raising=False)
     monkeypatch.setattr(sys, "argv", ["bench", "struct_scan"])
     with pytest.raises(SystemExit) as exc:
         scans.main()

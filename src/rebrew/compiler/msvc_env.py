@@ -53,6 +53,9 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     REBREW_COMPILER_RUNNER to the detected/configured runner name.
     Approximates ``VCVARS32.BAT`` for invoking CL.EXE under Wine.
     """
+    from rebrew.compiler.toolchain import select_host_pe_runner
+    from rebrew.config import PE_RUNNERS
+
     env = {**os.environ}
     # The runner must come from the project config.  An ambient value (a
     # shell export, direnv, a CI job) is prepended to every compile argv by
@@ -61,8 +64,9 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     env.pop("REBREW_COMPILER_RUNNER", None)
     parts = safe_shlex_split(cfg.compiler_command)
     runner = cfg.compiler_runner
-    if not runner and parts and parts[0] in {"wine", "wibo"}:
+    if not runner and parts and Path(parts[0]).name.lower() in PE_RUNNERS:
         runner = parts[0]
+    runner = select_host_pe_runner(runner)
     # Basename match ("tools/wibo" is still wibo) so WINEDEBUG applies to
     # the --install-wibo config shape.
     if runner and Path(runner).name.lower() in {"wine", "wibo"}:
@@ -71,7 +75,7 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
         env["REBREW_COMPILER_RUNNER"] = resolve_runner_path(runner, cfg.root)
     # Skip the runner prefix (wine/wibo) to find the CL.EXE path
     # (match basenames so "tools/wibo /vc/CL.EXE" is handled correctly)
-    cl_parts = [p for p in parts if Path(p).name.lower() not in {"wine", "wibo"}]
+    cl_parts = [p for p in parts if Path(p).name.lower() not in PE_RUNNERS]
     if cl_parts:
         cl_path = Path(cl_parts[0])
         if not cl_path.is_absolute():

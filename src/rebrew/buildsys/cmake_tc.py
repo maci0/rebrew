@@ -34,6 +34,7 @@ lazy import subprocess
 lazy import sys
 lazy import tempfile
 lazy import uuid
+lazy from contextlib import nullcontext
 lazy from dataclasses import replace
 lazy from typing import Any
 
@@ -46,6 +47,8 @@ lazy from rebrew.compiler.toolchain import (
     bind_mount,
     containerd_image_id,
     docker_hardening_args,
+    image_compile_env,
+    image_runner_override,
     kill_container,
 )
 lazy from rebrew.config import (
@@ -135,6 +138,9 @@ _WINE = "/usr/bin/wine"  # the rebrew base image installs wine here
 _WINESERVER = "/usr/bin/wineserver"
 #: The images' wrapper that runs a native tool under the SOURCE_DATE_EPOCH clock.
 _CLOCK = "/usr/local/bin/rebrew-clock"
+_PE_WRAPPER = (
+    '. /usr/local/lib/rebrew/wrapper-common.sh && REBREW_RUNNER_TIMEOUT=3600 rebrew_run "$@"'
+)
 
 
 # ---------------------------------------------------------------------------
@@ -492,15 +498,17 @@ def _docker_run(
     backend = container_backend(runtime)
     if backend in CONTAINERD_SHIMS:
         spec = replace(spec, image=containerd_image_id(spec, backend))
-    prefix = _wineprefix(spec)
-    _ensure_wineprefix(prefix, spec, **runtime_options)
 
     assert spec.tool_root is not None  # _resolve_spec validated it
-    tool_root = Path(spec.tool_root)
     assert spec.image is not None  # _resolve_spec validated it
-    inc = "Z:" + str(tool_root.parent / "Include").replace("/", "\\")
-    lib = "Z:" + str(tool_root.parent / "Lib").replace("/", "\\")
-    epoch = source_date_epoch()
+    env = image_compile_env(spec)
+    wine = (env.get("REBREW_RUNNER") or spec.runtime) == "wine"
+    entrypoint, command = _tool_command(spec, mode, wine, "SOURCE_DATE_EPOCH" in env)
+    prefix = None
+    if wine:
+        prefix = _wineprefix(spec)
+        _ensure_wineprefix(prefix, spec, **runtime_options)
+        env.update(WINEPREFIX=str(prefix), XDG_CACHE_HOME=f"{prefix}/xdg-cache")
 
     name = f"rebrew-{spec.name}-{mode}-{uuid.uuid4().hex[:12]}"
     cmd = [
@@ -511,35 +519,26 @@ def _docker_run(
         "--name",
         name,
         *_docker_user_args(),
-        "-e",
-        f"WINEPREFIX={prefix}",
-        "-e",
-        f"XDG_CACHE_HOME={prefix}/xdg-cache",
-        "-e",
-        f"INCLUDE={inc}",
-        "-e",
-        f"LIB={lib}",
-        "-v",
-        bind_mount(root, root),
-        "-v",
-        bind_mount(prefix, prefix),
+    ]
+    for key, value in env.items():
+        cmd += ["-e", f"{key}={value}"]
+    cmd += ["-v", bind_mount(root, root)]
+    if prefix is not None:
+        cmd += ["-v", bind_mount(prefix, prefix)]
+    cmd += [
         "-w",
         str(Path.cwd()),
         "--entrypoint",
-        _CLOCK if epoch is not None else _WINE,
+        entrypoint,
         spec.image,
+        *command,
     ]
-    if epoch is not None:
-        position = cmd.index("--entrypoint")
-        cmd[position:position] = ["-e", f"SOURCE_DATE_EPOCH={epoch}"]
-        cmd.append(_WINE)
-    cmd.append(str(tool_root / _TOOL_EXES[mode]))
 
     with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
         cmd.extend(
             _rewrite_args(mode, _rewrite_response_files(mode, args, Path(rsp_dir), root=root))
         )
-        with file_lock(prefix / ".run.lock"):
+        with file_lock(prefix / ".run.lock") if prefix is not None else nullcontext():
             try:
                 r = run_process_group(
                     cmd,
@@ -557,6 +556,16 @@ def _docker_run(
     return r.returncode
 
 
+def _tool_command(
+    spec: ToolchainSpec, mode: str, wine: bool, fixed_clock: bool
+) -> tuple[str, list[str]]:
+    assert spec.tool_root is not None
+    tool = str(Path(spec.tool_root) / _TOOL_EXES[mode])
+    if wine:
+        return (_CLOCK, [_WINE, tool]) if fixed_clock else (_WINE, [tool])
+    return "/bin/sh", ["-c", _PE_WRAPPER, "sh", tool]
+
+
 def _unshare_run(
     spec: ToolchainSpec, mode: str, args: list[str], *, image_id: str | None = None
 ) -> int:
@@ -572,11 +581,9 @@ def _unshare_run(
     assert spec.image is not None
     assert spec.tool_root is not None
     epoch = source_date_epoch()
-    clock = [_CLOCK] if epoch is not None else []
-    entrypoint = _CLOCK if epoch is not None else _WINE
-    command = ([_WINE] if epoch is not None else []) + [
-        str(Path(spec.tool_root) / _TOOL_EXES[mode])
-    ]
+    wine = (image_runner_override(spec) or spec.runtime) == "wine"
+    entrypoint, command = _tool_command(spec, mode, wine, epoch is not None)
+    session = ([_CLOCK] if epoch is not None else []) + [_WINESERVER, "-p"] if wine else None
     with tempfile.TemporaryDirectory(prefix="rebrew-rsp-", dir=root) as rsp_dir:
         command.extend(
             _rewrite_args(mode, _rewrite_response_files(mode, args, Path(rsp_dir), root=root))
@@ -589,7 +596,7 @@ def _unshare_run(
             image_id=image_id or unshare_image_id(spec.image),
             execution_backend="unshare",
             timeout=3600,
-            session=[*clock, _WINESERVER, "-p"],
+            session=session,
         )
     sys.stdout.write((result.stdout + result.stderr).replace("\r", ""))
     sys.stdout.flush()
@@ -633,7 +640,7 @@ def driver_main(
         error_exit(EXECUTION_BACKEND_ERROR)
     try:
         if backend == "unshare":
-            if mode == ToolMode.CL:
+            if mode == ToolMode.CL and (image_runner_override(spec) or spec.runtime) == "wine":
                 from rebrew.buildsys.cmake_cache import run_cached_cl
 
                 rc = run_cached_cl(
@@ -648,7 +655,7 @@ def driver_main(
                 rc = _unshare_run(spec, mode.value, argv)
         else:
             rc = _docker_run(spec, mode.value, argv, **({"runtime": backend} if backend else {}))
-    except ToolchainError as exc:
+    except (ConfigError, ToolchainError) as exc:
         error_exit(str(exc))
     except subprocess.TimeoutExpired:
         # A hung wine build must exit with a clean message, not a raw

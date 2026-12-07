@@ -150,7 +150,10 @@ lazy from rebrew.compiler.cache import (
 )
 lazy from rebrew.compiler.context import CONTEXT_UNIT_NAME, CompileContext
 lazy from rebrew.compiler.headless import XVFB_RUN_SERVER_ARGS, ensure_xvfb_session
-lazy from rebrew.compiler.msvc_env import msvc_env_from_config, resolve_runner_path
+lazy from rebrew.compiler.msvc_env import (
+    msvc_env_from_config,
+    resolve_runner_path,
+)
 lazy from rebrew.compiler.recompile_client import Attribution, ServiceGate
 lazy from rebrew.compiler.toolchain import (
     WRAPPER_NOT_RUN,
@@ -160,17 +163,21 @@ lazy from rebrew.compiler.toolchain import (
     cached_image_digest,
     compiler_backend_identity,
     image_content_id,
+    image_runner_override,
     run_toolchain,
+    select_host_pe_runner,
     unshare_image_id,
 )
 lazy from rebrew.config import (
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_RECOMPILE_CONCURRENCY,
     DEFAULT_RECOMPILE_RETRIES,
+    PE_RUNNERS,
     ConfigError,
     ProjectConfig,
     compiler_dir,
     parse_env_bool,
+    pe_runner_override,
     validate_http_url,
 )
 lazy from rebrew.errors import RebrewError
@@ -354,7 +361,7 @@ def resolve_cl_command(cfg: ProjectConfig) -> list[str]:
     if (
         not runner
         and cmd_parts
-        and Path(cmd_parts[0]).name.lower() in {"wine", "wibo"}
+        and Path(cmd_parts[0]).name.lower() in PE_RUNNERS
         and len(cmd_parts) > 1
     ):
         runner = cmd_parts[0]
@@ -384,7 +391,7 @@ def resolve_cl_command(cfg: ProjectConfig) -> list[str]:
                     cl_abs = str(alt)
     command = [cl_abs, *cmd_parts[1:]]
     if runner:
-        return [resolve_runner_path(runner, cfg.root), *command]
+        return [resolve_runner_path(select_host_pe_runner(runner), cfg.root), *command]
     return command
 
 
@@ -1551,6 +1558,8 @@ def _compile_via_recompile(
                 kind="invocation",
                 name=profile,
             )
+    spec = toolchain_registry.TOOLCHAINS.get(profile)
+    pe_runner = image_runner_override(spec) if spec is not None else pe_runner_override()
     timeout = (
         float(getattr(cfg, "compile_timeout", DEFAULT_COMPILE_TIMEOUT) or DEFAULT_COMPILE_TIMEOUT)
         + 120.0
@@ -1582,6 +1591,8 @@ def _compile_via_recompile(
         }
         if bundle is not None:
             logical["bundle"] = bundle.digest
+        if pe_runner:
+            logical["pe_runner"] = pe_runner
         intent = hashlib.sha256(
             _json.dumps(logical, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
@@ -1621,6 +1632,7 @@ def _compile_via_recompile(
                 gate=gate,
                 deadline=None if called_by is None else called_by - timeout,
                 attribution=None if remote is None else remote.attribution,
+                pe_runner=pe_runner,
             )
         # Billed; the verdict counts once it is stored (the object written).
         outcome = "billed"
@@ -1751,9 +1763,11 @@ def _cache_key_for(
         toolchain_id = _toolchain_cache_id(spec, image_id)
         if toolchain_id is None:
             return None
-        runner_id = compiler_backend_identity(backend)
-        if runner_id:
-            toolchain_id += ":" + runner_id
+        backend_id = compiler_backend_identity(backend)
+        if backend_id:
+            toolchain_id += ":" + backend_id
+        if runner := image_runner_override(spec):
+            toolchain_id += ":pe-runner=" + runner
     elif spec is not None:
         # Native (host) spec: the compiler binary is the toolchain.  Two
         # native compilers must never share a cache entry, and neither may

@@ -407,11 +407,12 @@ except Exception as exc:  # import cycle or a plugin that raises: resolve on fir
 
 
 def _compiler_cmd_parts(cl_cmd: str, env: dict[str, str] | None) -> list[str]:
+    from rebrew.compiler.toolchain import select_host_pe_runner
 
     parts = safe_shlex_split(cl_cmd)
-    runner = ""
-    if env is not None:
-        runner = env.get("REBREW_COMPILER_RUNNER", "").strip()
+    if parts:
+        parts[0] = select_host_pe_runner(parts[0])
+    runner = select_host_pe_runner(env.get("REBREW_COMPILER_RUNNER", "").strip()) if env else ""
     if runner and (not parts or Path(parts[0]).name.lower() != Path(runner).name.lower()):
         parts = [runner, *parts]
     return parts

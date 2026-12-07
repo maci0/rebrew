@@ -392,6 +392,7 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
     # every run that touches the binary even when nothing relevant changed.
     from rebrew.compiler.compile import recompile_url as _recompile_url
     from rebrew.compiler.toolchain import compiler_backend_identity
+    from rebrew.config import pe_runner_override
 
     remote_url = _recompile_url(cfg)
     backend_identity = (
@@ -417,6 +418,7 @@ def compiler_config_hash(cfg: ProjectConfig) -> str:
         # changes when the recompile URL changes so verify results do not either.
         remote_url or "",
         backend_identity,
+        pe_runner_override(),
         getattr(cfg, "execution_backend", ""),
         # Content hash of the comparison/extraction logic: a code change that
         # alters results for the SAME source+compiler (e.g. the EXTRACT_ERROR

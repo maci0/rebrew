@@ -50,7 +50,14 @@ lazy from rebrew.compiler.toolchain_spec import (
     arg_style_from_str,
     flags_style_from_str,
 )
-lazy from rebrew.config import TOOLCHAIN_OVERLAY_ENV, ConfigError, env_dir_path, source_date_epoch
+lazy from rebrew.config import (
+    PE_RUNNERS,
+    TOOLCHAIN_OVERLAY_ENV,
+    ConfigError,
+    env_dir_path,
+    pe_runner_override,
+    source_date_epoch,
+)
 lazy from rebrew.registry import RegistryError, merge_provider_dict
 lazy from rebrew.utils import (
     CONTAINERD_SHIMS,
@@ -1663,10 +1670,32 @@ class _ToolchainRun:
     session: list[str] | None
 
 
-def _image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
+def image_runner_override(spec: ToolchainSpec) -> str:
+    """Return the override for an image that loads Windows PE tools."""
+    if spec.image and spec.runtime in PE_RUNNERS:
+        return pe_runner_override()
+    return ""
+
+
+def select_host_pe_runner(runner: str) -> str:
+    """Apply a loader override while retaining a configured path for that loader."""
+    name = Path(runner).name.lower()
+    if name not in PE_RUNNERS:
+        return runner
+    selected = pe_runner_override()
+    return selected if selected and selected != name else runner
+
+
+def image_compile_env(spec: ToolchainSpec) -> dict[str, str]:
+    """Environment shared by image-backed compiler and linker wrappers."""
     env = image_msvc_env(spec)
+    runner = image_runner_override(spec)
+    if runner:
+        env["REBREW_RUNNER"] = runner
     epoch = source_date_epoch()
     if epoch is not None:
+        if (runner or spec.runtime) == "wibo":
+            raise ConfigError("SOURCE_DATE_EPOCH clock requires the wine runner")
         env.update(SOURCE_DATE_EPOCH=epoch, TZ="UTC0")
     return env
 
@@ -1735,7 +1764,7 @@ def _run_unshare_compiler(run: _ToolchainRun) -> RunResult:
             name=spec.name,
         )
     try:
-        env = _image_compile_env(spec)
+        env = image_compile_env(spec)
         run.workdir.mkdir(parents=True, exist_ok=True)
         result = run_unshare(
             admitted,
@@ -1825,7 +1854,7 @@ def _run_container_compiler(run: _ToolchainRun) -> RunResult:
         # must not be able to rewrite the project tree (e.g. .git/hooks).
         cmd += ["-v", bind_mount(host_dir, container_dir, readonly=True)]
     try:
-        for key, value in _image_compile_env(spec).items():
+        for key, value in image_compile_env(spec).items():
             cmd += ["-e", f"{key}={value}"]
     except ConfigError as exc:
         raise ToolchainError(str(exc), kind="validation", name=spec.name) from exc
@@ -2123,10 +2152,12 @@ __all__ = [
     "docker_available",
     "docker_hardening_args",
     "get_toolchain",
+    "image_compile_env",
     "image_content_id",
     "image_environment",
     "image_msvc_env",
     "image_present",
+    "image_runner_override",
     "invalidate_toolchain_digest",
     "kill_container",
     "list_toolchains",
@@ -2140,6 +2171,7 @@ __all__ = [
     "run_compiler_container",
     "run_toolchain",
     "runtime_on_path",
+    "select_host_pe_runner",
     "swap_toolchain_image",
     "toolchain_from_toml",
     "toolchain_link_candidates",

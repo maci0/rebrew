@@ -303,6 +303,44 @@ def test_source_date_epoch_freezes_tool_after_real_wineboot(
     assert "SOURCE_DATE_EPOCH=1071482016" in tool[:entry]
 
 
+@pytest.mark.parametrize("runner", ["wibo", "zine"])
+@pytest.mark.parametrize("mode", ["cl", "link", "lib"])
+def test_alternate_loader_uses_image_without_wine_init(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str, runner: str
+) -> None:
+    from rebrew.buildsys import cmake_tc
+    from rebrew.compiler import toolchain
+
+    (tmp_path / "rebrew-project.toml").touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("REBREW_RUNNER", runner)
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+    spec = TOOLCHAINS["msvc-6.0"]
+    commands: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        commands.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(cmake_tc, "run_process_group", run)
+    monkeypatch.setattr(cmake_tc, "_wineprefix", lambda _: pytest.fail("Wine prefix requested"))
+    assert _docker_run(spec, mode, []) == 0
+    (cmd,) = commands
+    assert cmd[cmd.index("--entrypoint") + 1] == "/bin/sh"
+    assert f"REBREW_RUNNER={runner}" in cmd
+    assert cmd[-1].endswith(f"/{mode.upper()}.EXE")
+
+    def run_unshare(spec, argv, **kwargs):
+        assert spec.image_entrypoint == "/bin/sh"
+        assert argv[-1].endswith(f"/{mode.upper()}.EXE")
+        assert kwargs["session"] is None
+        assert toolchain.image_compile_env(spec)["REBREW_RUNNER"] == runner
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(toolchain, "run_toolchain", run_unshare)
+    assert cmake_tc._unshare_run(spec, mode, [], image_id="sha256:" + "a" * 64) == 0
+
+
 def test_docker_run_timeout_kills_container(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

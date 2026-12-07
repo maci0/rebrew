@@ -14,6 +14,7 @@ lazy from rebrew.compiler.toolchain import (
     bind_mount,
     containerd_image_id,
     docker_hardening_args,
+    image_runner_override,
     run_compiler_container,
 )
 lazy from rebrew.config import DEFAULT_COMPILE_TIMEOUT, ProjectConfig
@@ -91,6 +92,7 @@ def build_linked_link_cmd(
         f"/OUT:{out_name}",
         obj_name,
     ]
+    runner = image_runner_override(spec)
     cmd = [
         container_runtime(backend),
         "run",
@@ -104,6 +106,7 @@ def build_linked_link_cmd(
         f"LIB=Z:{win_root}\\Lib",
         "--env",
         f"REBREW_LINK_EXE={spec.tool_root}/LINK.EXE",
+        *(["--env", f"REBREW_RUNNER={runner}"] if runner else []),
         "-v",
         bind_mount(workdir, "/work"),
         "-w",

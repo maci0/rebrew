@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from types import SimpleNamespace
@@ -2191,13 +2192,57 @@ class TestBundleServiceCache:
             def get(self, url: str, **_kwargs: Any) -> _Resp:
                 return _Resp(200, json_body={"features": [rc.INCLUDE_BUNDLES_FEATURE]})
 
-        rc._bundle_services.clear()
-        for index in range(rc._BUNDLE_SERVICES_MAX + 2):
+        rc._feature_services.clear()
+        for index in range(rc._FEATURE_SERVICES_MAX + 2):
             assert rc.accepts_include_bundles(f"http://service-{index}", client=Client())
-        assert len(rc._bundle_services) <= rc._BUNDLE_SERVICES_MAX
-        assert "http://service-0" not in rc._bundle_services
-        assert f"http://service-{rc._BUNDLE_SERVICES_MAX + 1}" in rc._bundle_services
-        rc._bundle_services.clear()
+        assert len(rc._feature_services) <= rc._FEATURE_SERVICES_MAX
+        assert "http://service-0" not in rc._feature_services
+        assert f"http://service-{rc._FEATURE_SERVICES_MAX + 1}" in rc._feature_services
+        rc._feature_services.clear()
+
+
+@pytest.mark.parametrize(
+    "features, confirmed", [([], None), (["pe-runner"], "wine"), (["pe-runner"], "zine")]
+)
+def test_remote_pe_runner_requires_feature_and_result_confirmation(
+    monkeypatch: pytest.MonkeyPatch, features: list[str], confirmed: str | None
+) -> None:
+    monkeypatch.setattr("rebrew.compiler.recompile_client._feature_services", {})
+    requests: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        if request.url.path == "/api/v1/features":
+            return httpx.Response(200, json={"features": features})
+        if request.url.path == "/api/v1/compile":
+            assert json.loads(request.content)["pe_runner"] == "zine"
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "artifact_url": "/api/v1/artifacts/probe.obj",
+                    "execution": {"pe_runner": confirmed},
+                },
+            )
+        return httpx.Response(200, content=b"OBJ")
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        if confirmed == "zine":
+            result = compile_source(
+                "http://svc", "msvc-6.0", "int x;", [], pe_runner="zine", client=client
+            )
+            assert result.obj_bytes == b"OBJ"
+        else:
+            with pytest.raises(RecompileError, match="PE runner"):
+                compile_source(
+                    "http://svc", "msvc-6.0", "int x;", [], pe_runner="zine", client=client
+                )
+    expected = ["/api/v1/features"]
+    if features:
+        expected.append("/api/v1/compile")
+    if confirmed == "zine":
+        expected.append("/api/v1/artifacts/probe.obj")
+    assert requests == expected
 
 
 class TestCompilerListing:

@@ -210,6 +210,16 @@ def _row(name: str, va: int) -> tuple[list[Any], list[dict[str, Any]]]:
 
 
 class TestCompilerConfigHash:
+    def test_pe_runner_switch_invalidates_verdict_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = _make_cfg(tmp_path)
+        identities = set()
+        for runner in ("wine", "wibo", "zine"):
+            monkeypatch.setenv("REBREW_RUNNER", runner)
+            identities.add(compiler_config_hash(cfg))
+        assert len(identities) == 3
+
     def test_comparison_policy_changes_verification_identity(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
         before = compiler_config_hash(cfg)

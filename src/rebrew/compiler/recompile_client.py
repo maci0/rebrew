@@ -74,6 +74,7 @@ MAX_INCLUDE_PATH_BYTES = 1024
 #: ``source_dir``.  An older service refuses those fields as unknown with a
 #: bare 422, so a bundle is never sent before the service names it.
 INCLUDE_BUNDLES_FEATURE = "include-bundles"
+_PE_RUNNER_FEATURE = "pe-runner"
 
 #: Where the service lists its optional request features (recompile
 #: ``docs/API.md``).  Not ``/``: a hosted ingress sends that to Platform.
@@ -82,13 +83,10 @@ _FEATURES_PATH = "/api/v1/features"
 #: Longest features reply read; the document is a few dozen bytes.
 _MAX_FEATURES_BYTES = 64 * 1024
 
-#: Base URLs whose features listed :data:`INCLUDE_BUNDLES_FEATURE` in this
-#: process.  Only support is remembered, so an upgraded service is seen
-#: without a restart.  A long-lived process can be handed many service URLs;
-#: keep the positive memo bounded like the compiler-listing cache.
-_bundle_services: set[str] = set()
-_BUNDLE_SERVICES_MAX = 8
-_bundle_services_lock = threading.Lock()
+#: Cache only advertised features so a service upgrade needs no restart.
+_feature_services: dict[str, set[str]] = {}
+_FEATURE_SERVICES_MAX = 8
+_feature_services_lock = threading.Lock()
 
 #: Where the service lists its compilers and whether this deployment can run
 #: each (recompile ``docs/API.md``, ``GET /api/v1/compilers``).
@@ -885,18 +883,14 @@ def _check_bundle(includes: Mapping[str, str], source_dir: str) -> None:
 
 
 def accepts_include_bundles(base_url: str, *, client: HttpClient) -> bool:
-    """Whether the service's ``GET /api/v1/features`` lists :data:`INCLUDE_BUNDLES_FEATURE`.
+    """Whether the service advertises support for include bundles."""
+    return _accepts_feature(base_url, INCLUDE_BUNDLES_FEATURE, client)
 
-    A service older than include bundles answers 404 there, or a list without
-    the feature; it would refuse the fields with a bare 422, so the caller
-    refuses the compile instead.  The route needs no credential, so none is
-    sent. A transport failure or another reply raises :class:`RecompileError`
-    (``network`` and transient HTTP codes are retryable). A bounded process
-    cache remembers positive results by base URL.
-    """
+
+def _accepts_feature(base_url: str, feature: str, client: HttpClient) -> bool:
     url = base_url.rstrip("/")
-    with _bundle_services_lock:
-        if url in _bundle_services:
+    with _feature_services_lock:
+        if feature in _feature_services.get(url, ()):
             return True
     try:
         reply = client.get(f"{url}{_FEATURES_PATH}", follow_redirects=False)
@@ -928,13 +922,13 @@ def accepts_include_bundles(base_url: str, *, client: HttpClient) -> bool:
     features = body.get("features") if isinstance(body, dict) else None
     if not isinstance(features, list):
         raise RecompileError(f"recompile {_FEATURES_PATH} has no feature list", kind="protocol")
-    if INCLUDE_BUNDLES_FEATURE not in features:
-        return False
-    with _bundle_services_lock:
-        if len(_bundle_services) >= _BUNDLE_SERVICES_MAX:
-            _bundle_services.clear()
-        _bundle_services.add(url)
-    return True
+    supported = {name for name in (INCLUDE_BUNDLES_FEATURE, _PE_RUNNER_FEATURE) if name in features}
+    if supported:
+        with _feature_services_lock:
+            if len(_feature_services) >= _FEATURE_SERVICES_MAX:
+                _feature_services.clear()
+            _feature_services.setdefault(url, set()).update(supported)
+    return feature in supported
 
 
 def installed_compilers(base_url: str, *, client: HttpClient) -> frozenset[str] | None:
@@ -1043,6 +1037,7 @@ def compile_source(
     gate: ServiceGate | None = None,
     deadline: float | None = None,
     attribution: Attribution | None = None,
+    pe_runner: str = "",
 ) -> RecompileResult:
     """Compile *source* via ``POST <base_url>/api/v1/compile``.
 
@@ -1112,9 +1107,14 @@ def compile_source(
 
     *attribution*, when given, goes on every compile POST in
     :data:`ATTRIBUTION_HEADER`.
+    *pe_runner* selects Wine, Wibo, or Zine on a service advertising ``pe-runner``.
     """
     import httpx
 
+    from rebrew.config import PE_RUNNERS
+
+    if pe_runner and pe_runner not in PE_RUNNERS:
+        raise RecompileError("pe_runner must be wine, wibo, or zine", kind="validation")
     configured_key = os.environ.get("REBREW_RECOMPILE_API_KEY", "")
     if retries < 0:
         raise RecompileError(
@@ -1213,9 +1213,10 @@ def compile_source(
         payload["includes"] = [
             {"path": path, "content": text} for path, text in sorted((includes or {}).items())
         ]
-    # A bundle goes only to a service that names the feature (checked once, in
-    # the first attempt, so a lost reply rides the retry rules below).
+    if pe_runner:
+        payload["pe_runner"] = pe_runner
     bundle_checked = not bundled
+    runner_checked = not pe_runner
 
     nap = sleep if sleep is not None else time.sleep
     started = time.monotonic()
@@ -1258,7 +1259,7 @@ def compile_source(
             raise refusal
 
     def _run_attempt() -> RecompileResult:
-        nonlocal bundle_checked, pending
+        nonlocal bundle_checked, runner_checked, pending
         # One client for POST + GET.  Injected clients are not closed here.
         cm: Any = (
             nullcontext(client)
@@ -1275,6 +1276,13 @@ def compile_source(
                         kind="validation",
                     )
                 bundle_checked = True
+            if not runner_checked:
+                if not _accepts_feature(url, _PE_RUNNER_FEATURE, http):
+                    raise RecompileError(
+                        f"recompile service at {safe_url} does not advertise PE runner selection",
+                        kind="validation",
+                    )
+                runner_checked = True
             if pending is None:
                 try:
                     with telemetry.span("recompile.compile", kind=telemetry.KIND_CLIENT) as sent:
@@ -1385,6 +1393,16 @@ def compile_source(
                             retryable=True,
                         )
                     read(_answer_rule("compile", 200, None))
+                    if pe_runner:
+                        execution = body.get("execution")
+                        if (
+                            not isinstance(execution, dict)
+                            or execution.get("pe_runner") != pe_runner
+                        ):
+                            raise RecompileError(
+                                "recompile result did not confirm the requested PE runner",
+                                kind="protocol",
+                            )
                     pending = (body, artifact_url)
                 finally:
                     close_response(resp)

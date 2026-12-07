@@ -263,6 +263,9 @@ from rebrew.config.env import (
     ENV_TRUE as ENV_TRUE,
 )
 from rebrew.config.env import (
+    PE_RUNNERS as PE_RUNNERS,
+)
+from rebrew.config.env import (
     check_env_absolute_executable as check_env_absolute_executable,
 )
 from rebrew.config.env import (
@@ -357,6 +360,9 @@ from rebrew.config.env import (
 )
 from rebrew.config.env import (
     parse_env_log_level as parse_env_log_level,
+)
+from rebrew.config.env import (
+    pe_runner_override as pe_runner_override,
 )
 from rebrew.config.env import (
     source_date_epoch as source_date_epoch,
@@ -534,6 +540,7 @@ __all__ = [
     "LLM_PROJECT_ENDPOINT_TRUST_ENV",
     "METADATA_FILENAME",
     "OTLP_ENDPOINT_ENV",
+    "PE_RUNNERS",
     "REBREW_FLIRT_SIGS_DIR_ENV",
     "REBREW_PROJECTS_ROOT_ENV",
     "REBREW_SKILLS_DIR_ENV",
@@ -594,6 +601,7 @@ __all__ = [
     "parse_bool",
     "parse_env_bool",
     "parse_env_log_level",
+    "pe_runner_override",
     "profile_flags_style",
     "project_default_target",
     "project_toml_lock",

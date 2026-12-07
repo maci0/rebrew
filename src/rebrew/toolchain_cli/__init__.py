@@ -128,7 +128,13 @@ def _docker_build(tag: str, context: Path, *, stream: bool) -> tuple[int, str]:
 
 
 def _run_smoke_container(
-    image: str, name_prefix: str, workdir: Path, flags: list[str], *, kvm: bool = False
+    image: str,
+    name_prefix: str,
+    workdir: Path,
+    flags: list[str],
+    *,
+    kvm: bool = False,
+    runner: str = "",
 ) -> subprocess.CompletedProcess[str]:
     """Run the smoke container via the module-bound runtime and process runner."""
     return run_smoke_container(
@@ -137,6 +143,7 @@ def _run_smoke_container(
         workdir,
         flags,
         kvm=kvm,
+        runner=runner,
         run_fn=run_process_group,
         runtime_fn=container_runtime,
     )
@@ -644,7 +651,7 @@ def smoke_cmd(
     """
     import os
 
-    from rebrew.compiler.toolchain import get_toolchain
+    from rebrew.compiler.toolchain import get_toolchain, image_runner_override
 
     if fixture is not None and (not print_goldens or name is None):
         error_exit(
@@ -689,12 +696,14 @@ def smoke_cmd(
             os.utime(src_path, (_SDE, _SDE))
             if spec.image is not None:
                 try:
+                    runner = image_runner_override(spec)
                     r = _run_smoke_container(
                         spec.image,
                         f"rebrew-smoke-{spec.name}",
                         workdir,
                         flags,
                         kvm=spec.runtime == "dosemu2",
+                        **({"runner": runner} if runner else {}),
                     )
                 except subprocess.TimeoutExpired:
                     results[tool] = f"FAIL (docker run timed out after {_SMOKE_TIMEOUT_S}s)"
