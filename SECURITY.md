@@ -249,8 +249,16 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 - Metadata `file` checks depend on the consumer. `validate_identity_file`
   rejects absolute paths, drive spellings, and `..` components on write
   and in both compiled-source binders. `rebrew lint` W034 reports those
-  invalid spellings. `contained_path` resolves selected sources under
-  `source_roots`, using the project root as the outer boundary. That
+  invalid spellings. Retained identity paths additionally refuse invisible
+  format characters and lone surrogates where they are written as portable
+  paths (`portable_path_parts` in `src/rebrew/utils.py`, commit 25c3bbeb5)
+  and coverage-input target identities refuse NFD spellings and lone
+  surrogates (`canonical_coverage_input` in
+  `src/rebrew/coverage/input_contract.py`, same commit); target names
+  refuse invisible format characters and lone surrogates
+  (`validate_target_name` in `src/rebrew/config/schema.py`, same commit).
+  `validate_identity_file` itself does not check invisibles.
+  `contained_path` resolves selected sources under `source_roots`, using the project root as the outer boundary. That
   allows project-internal paths and shared source paths recorded relative
   to `reversed_dir`. Verify-cache refresh separately checks the resolved
   path against `reversed_dir`. See the [metadata path inventory](docs/THREAT_MODEL.md#project-tree--host-process)
@@ -388,13 +396,12 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   for their implementations. Ops `download_file` additionally follows
   the worker's IP-pinning policy below.
 
-  `REBREW_OTLP_ENDPOINT` is operator environment configuration and accepts
-  plain `http`. A non-loopback HTTP collector receives spans in cleartext,
-  including trace and span IDs, operation names and status codes. Spans
-  exclude source and credentials. `telemetry.configure` logs a WARNING for
-  an `http://` endpoint whose hostname is not `localhost`/`127.0.0.1`/`::1`
-  (`spans will travel unencrypted — prefer https://`); it does not refuse
-  the plaintext endpoint.
+  `REBREW_OTLP_ENDPOINT` is operator environment configuration. `telemetry.configure`
+  refuses plain `http` to a non-loopback host (commit 066b0f54c): the endpoint
+  must be `https`, or `http` to `localhost`/`127.0.0.1`/`::1`; a non-loopback
+  `http` endpoint raises `ValueError` at `configure()` (called by
+  `configure_from_env` in the CLI, ops serve, and dashboard serve paths, which
+  refuse at startup). Spans exclude source and credentials.
 
   The wibo asset is limited to 64 MiB (`_MAX_WIBO_DOWNLOAD_BYTES`).
   The release digest must contain 64 hexadecimal digits and is lowercased
@@ -511,9 +518,10 @@ These are checked behaviors, not guarantees beyond their stated scope.
   `WorkerConfig.__post_init__` in `src/rebrew/ops/core.py` re-refusing
   programmatic values), and `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
-  `ENDPOINT_ENV` aliases that single source. The endpoint still admits
-  plain `http` (above); `configure()` warns on a non-loopback `http://`
-  host but does not refuse it.
+  `ENDPOINT_ENV` aliases that single source. `validate_http_url` admits
+  plain `http` at the knob-check layer, but `telemetry.configure`
+  (commit 066b0f54c) refuses `http://` to a non-loopback host outright —
+  loopback `http` stays allowed, anything else must be `https`.
   The same knob table also validates `TRACEPARENT` (version-00,
   non-zero ids; blank valid), `SSL_CERT_FILE`/`SSL_CERT_DIR`
   (existing absolute file/directory; blank valid), `REBREW_XVFB_AUTH`
@@ -687,7 +695,29 @@ These are checked behaviors, not guarantees beyond their stated scope.
   userinfo (scheme/host/path kept), and POSIX (`/home/<user>/…`, `/Users/…`,
   `~`) and Windows (`C:\Users\<user>\…`) home paths lose the user-name
   component. `retry_log_detail` and the LLM `sanitize_log_value` run the
-  same redaction before their cuts.
+  same redaction before their cuts. Ops refusal text sent to a remote
+  caller runs the same redaction (`error_body`, `bounded`, `bounded_lines`
+  and `without_host_paths` in `src/rebrew/ops/core.py`, commit 2eba2f1ad),
+  so an exception naming the operator cannot ride the refusal verbatim;
+  Ghidra MCP span errors redact before export (`redact_log_personal_data`
+  in `src/rebrew/ghidra/client.py`, commit 301fe54ae).
+- **Verdicts refused against unpersisted metadata.** `rebrew test`
+  refuses to record a verdict when persisting the promoted `SIZE`,
+  `CFLAGS`, or `TOOLCHAIN` fails (`error_exit` in
+  `src/rebrew/verify/test.py`, commit 9172996b5) instead of warning and
+  promoting anyway: a verdict measured under a size/flags/toolchain the
+  store never accepted would read `EXACT` while other tools resolve the
+  unpersisted value. Batch-object cleanup failure now logs at warning,
+  not debug (`src/rebrew/verify/cli.py`, same commit), so the leaked
+  directories are visible before disk fills.
+- **False PostgreSQL backups refused.** The library backup functions and
+  the restore drill refuse a project whose config selects PostgreSQL
+  (`_refuse_pgsql_config` in `src/rebrew/metadata/sqlite.py`, commit
+  b7d28ec8c): its documents live in the database, so a TOML bundle would
+  manifest a backup that never held them and a green drill would restore
+  files the restored config never reads. `backup_metadata_toml`,
+  `backup_metadata_database`, and `verify_backup_bundle` all refuse,
+  naming `pg_dump`.
 - **Untrusted terminal names.** One-line table cells/verdicts render
   symbol/module/file/status names through `untrusted_ident` in
   `src/rebrew/utils.py` (markup escaped, invisible/control characters as
