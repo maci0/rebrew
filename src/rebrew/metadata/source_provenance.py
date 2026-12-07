@@ -33,6 +33,7 @@ lazy from rebrew.metadata.source_schema import (
     AssemblyProvenance,
     SourceFilePurpose,
     validate_identity_file,
+    validate_source_document,
     validate_source_files,
     validate_source_metadata,
 )
@@ -136,7 +137,7 @@ def _read(
         version=FUNCTION_FORMAT_VERSION,
     )
     source = document.get("source", {"definitions": {}, "files": {}})
-    result = validate_source_metadata(source), validate_source_files(source["files"])
+    result = validate_source_document(source)
     with _READ_CACHE_LOCK:
         if key not in _READ_CACHE and len(_READ_CACHE) >= 16:
             _READ_CACHE.pop(next(iter(_READ_CACHE)))
@@ -649,8 +650,9 @@ def consolidate_source_metadata(
                     "function source section conflicts with rebrew-source.toml; no files changed"
                 )
             store["source"] = imported
-        records = validate_source_metadata(store.get("source", {"definitions": {}, "files": {}}))
-        files = validate_source_files(store.get("source", {"files": {}})["files"])
+        records, files = validate_source_document(
+            store.get("source", {"definitions": {}, "files": {}})
+        )
         changed = (
             function_raw is None or version != FUNCTION_FORMAT_VERSION or source_raw is not None
         )

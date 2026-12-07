@@ -92,11 +92,13 @@ class SourceFilePurpose:
     purpose: str
 
 
-def validate_source_metadata(document: Any) -> tuple[AssemblyProvenance, ...]:
-    """Validate the reserved source section and return its definition receipts."""
+def validate_source_document(
+    document: Any,
+) -> tuple[tuple[AssemblyProvenance, ...], tuple[SourceFilePurpose, ...]]:
+    """Validate the reserved source section once, returning both record sets."""
     if not isinstance(document, dict) or set(document) != {"definitions", "files"}:
         raise ValueError("source metadata requires definitions and files")
-    validate_source_files(document["files"])
+    files = validate_source_files(document["files"])
     definitions = document["definitions"]
     if not isinstance(definitions, dict):
         raise ValueError("source provenance definitions must be a table")
@@ -135,7 +137,12 @@ def validate_source_metadata(document: Any) -> tuple[AssemblyProvenance, ...]:
                         f"original-assembly evidence for {symbol!r} must contain 1–2000 characters"
                     )
                 records.append(AssemblyProvenance(file, symbol, module, digest, evidence))
-    return tuple(records)
+    return tuple(records), files
+
+
+def validate_source_metadata(document: Any) -> tuple[AssemblyProvenance, ...]:
+    """Validate the reserved source section and return its definition receipts."""
+    return validate_source_document(document)[0]
 
 
 def validate_source_files(files: Any) -> tuple[SourceFilePurpose, ...]:

@@ -154,6 +154,41 @@ def data_file_index(
     return _index_copy(index)
 
 
+def _data_index_rows(
+    directory: Path | str | Any, rel: str
+) -> list[tuple[str, int, dict[str, Any]]]:
+    """Copies of the cached-index rows for one ``file`` key only.
+
+    ``data_rows_for_path`` runs once per source file; copying the whole
+    index per call made a whole-tree scan O(files x rows).  Falls back to
+    one whole-index copy on the cold build.  Row dicts stay isolated, as
+    in :func:`data_file_index`.
+    """
+    dir_path = resolve_metadata_dir(directory)
+    path = resolved_path(dir_path / DATA_METADATA_FILENAME)
+    cached = load_metadata_doc(
+        path,
+        _data_metadata_cache,
+        "data metadata",
+        deepcopy=False,
+        known_fields=DATA_METADATA_FIELDS,
+        resolved=True,
+    )
+    if not cached:
+        return []
+    key = id(cached)
+    candidate = unicodedata.normalize("NFC", rel)
+    with _DATA_FILE_INDEX_LOCK:
+        if _DATA_FILE_INDEX_OWNER.get(key) is cached:
+            found = _DATA_FILE_INDEX.get(key)
+            if found is not None:
+                return [(module, va, dict(entry)) for module, va, entry in found.get(candidate, ())]
+    return [
+        (module, va, dict(entry))
+        for module, va, entry in data_file_index(directory).get(candidate, ())
+    ]
+
+
 def data_rows_for_path(
     directory: Path | str | Any,
     filepath: Path,
@@ -165,7 +200,8 @@ def data_rows_for_path(
     The match is the exact metadata-root-relative path. Sibling files with
     the same basename never inherit one another's rows.  *index* is a
     :func:`data_file_index` a whole-tree caller took once; without it each
-    call resolves and fingerprints the store again.
+    call resolves and fingerprints the store again, then copies only this
+    file's rows.
     """
     dir_path = resolve_metadata_dir(directory)
     resolved = os.fspath(resolved_path(filepath))
@@ -178,17 +214,17 @@ def data_rows_for_path(
             rel = resolved_path(filepath).relative_to(resolved_path(dir_path)).as_posix()
         except ValueError:
             rel = Path(os.path.relpath(filepath, dir_path)).as_posix()
+    if index is None:
+        return _data_index_rows(directory, rel)
     seen: set[tuple[str, int]] = set()
     rows: list[tuple[str, int, dict[str, Any]]] = []
-    if index is None:
-        index = data_file_index(directory)
-    for candidate in (unicodedata.normalize("NFC", rel),):
-        for module, va, entry in index.get(candidate, ()):
-            identity = (module, va)
-            if identity in seen:
-                continue
-            seen.add(identity)
-            rows.append((module, va, entry))
+    candidate = unicodedata.normalize("NFC", rel)
+    for module, va, entry in index.get(candidate, ()):
+        identity = (module, va)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rows.append((module, va, entry))
     return rows
 
 

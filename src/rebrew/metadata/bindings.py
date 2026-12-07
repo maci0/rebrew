@@ -881,6 +881,25 @@ def _file_index_copy(
     }
 
 
+def _file_index_rows(
+    entries_by_key: dict[tuple[str, int], dict[str, Any]], rel: str
+) -> list[tuple[str, int, dict[str, Any]]]:
+    """Copies of the cached-index rows for one ``file`` key only.
+
+    ``function_rows_for_file`` is called once per source file; copying the
+    whole index per call made a whole-tree scan O(files x rows).  The copy
+    still isolates row dicts, as in :func:`_metadata_file_index`.
+    """
+    key = id(entries_by_key)
+    with _METADATA_FILE_INDEX_LOCK:
+        if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
+            cached = _METADATA_FILE_INDEX.get(key)
+            if cached is not None:
+                return [(module, va, dict(entry)) for module, va, entry in cached.get(rel, ())]
+    index = _metadata_file_index(entries_by_key)
+    return [(module, va, dict(entry)) for module, va, entry in index.get(rel, ())]
+
+
 def _metadata_file_index(
     entries_by_key: dict[tuple[str, int], dict[str, Any]],
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
@@ -945,14 +964,29 @@ def function_rows_for_file(
     *,
     project_root: Path | None = None,
 ) -> list[tuple[str, int, dict[str, Any]]]:
-    """Exact source rows, respecting compiled libraries' project-root namespace."""
+    """Exact source rows, respecting compiled libraries' project-root namespace.
+
+    Without a prebuilt index only this file's rows are copied out of the
+    cached index; whole-tree callers use :func:`_indexed_function_rows`
+    over one index built for the scan.
+    """
     from rebrew.metadata.functions import resolve_metadata_dir
 
     metadata_dir = resolve_metadata_dir(metadata_dir)
     project_root = project_root or _binding_project_root(metadata_dir)
-    return _indexed_function_rows(
-        filepath, metadata_dir, project_root, _metadata_file_index(function_entries)
+    rel = _relative_posix(filepath, metadata_dir)
+    if project_root == metadata_dir:
+        return _file_index_rows(function_entries, rel)
+    project_rel = _relative_posix(filepath, project_root)
+    rows = [
+        row for row in _file_index_rows(function_entries, rel) if row[2].get("kind") != "LIBRARY"
+    ]
+    rows.extend(
+        row
+        for row in _file_index_rows(function_entries, project_rel)
+        if row[2].get("kind") == "LIBRARY"
     )
+    return rows
 
 
 def _indexed_function_rows(

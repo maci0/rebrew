@@ -344,3 +344,37 @@ class TestLocalSyncWork:
         )
         assert len(records) == len(entries)
         assert loads == ["data", "functions"]
+
+
+def test_row_slices_hand_out_copies_not_cached_rows(tmp_path: Path) -> None:
+    """Per-file row lookups must not let a caller rewrite the cached index."""
+    from rebrew.metadata.data import data_rows_for_path
+    from rebrew.metadata.functions import load_metadata
+
+    save_metadata(
+        tmp_path,
+        {
+            ("S", 0x1000): {"file": "a.c", "name": "f", "kind": "FUNCTION"},
+            ("S", 0x2000): {"file": "pool.c", "name": "g", "kind": "FUNCTION"},
+        },
+    )
+    save_data_metadata(
+        tmp_path,
+        {
+            ("S", 0x3000): {"file": "a.c", "name": "d", "size": 4},
+            ("S", 0x4000): {"file": "pool.c", "name": "e", "size": 4},
+        },
+        expected_hash=None,
+    )
+    returned = bindings.function_rows_for_file(
+        tmp_path / "a.c", tmp_path, load_metadata(tmp_path, deepcopy=False)
+    )
+    returned[0][2]["name"] = "BROKEN"
+    again = bindings.function_rows_for_file(
+        tmp_path / "a.c", tmp_path, load_metadata(tmp_path, deepcopy=False)
+    )
+    assert again[0][2]["name"] == "f"
+
+    data_rows = data_rows_for_path(tmp_path, tmp_path / "a.c")
+    data_rows[0][2]["size"] = 99
+    assert data_rows_for_path(tmp_path, tmp_path / "a.c")[0][2]["size"] == 4
