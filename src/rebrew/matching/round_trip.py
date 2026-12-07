@@ -71,6 +71,7 @@ lazy from rebrew.utils import (
     merged_span_bytes,
     preset_module_key,
     safe_shlex_split,
+    try_parse_int,
     untrusted_ident,
 )
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -209,7 +210,11 @@ def _collect_splice_set(
             fn = _SpliceFn(
                 symbol=resolve_symbol(ann, path),
                 va=ann.va,
-                size=int(getattr(ann, "size", 0) or md.get("size", 0) or 0),
+                # try_parse_int: bare int() truncates a hand-edited float
+                # size in md (12.9 -> 12); annotation size wins when valid.
+                size=try_parse_int(getattr(ann, "size", 0) or 0)
+                or try_parse_int(md.get("size", 0) or 0)
+                or 0,
                 status=status,
                 path=path,
                 module=ann.module,

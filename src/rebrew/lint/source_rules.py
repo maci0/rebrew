@@ -61,6 +61,7 @@ lazy from rebrew.utils import (
     rel_display_path,
     resolved_path,
     split_source_lines,
+    try_parse_int,
 )
 lazy from rebrew.workspace.names import is_placeholder_name
 lazy from rebrew.workspace.status import MATCHED_STATUSES
@@ -279,10 +280,9 @@ def check_W028_stale_annotation(
     # an annotated function whose SIZE ends at or before this binding, so the
     # two annotations tile the host's range and discovery joined them.
     if host is not None and metadata is not None:
-        try:
-            host_size = int(metadata.get((module, host[0]), {}).get("size") or 0)
-        except TypeError, ValueError:
-            host_size = 0
+        # try_parse_int: bare int() truncates a hand-edited float size
+        # (12.9 -> 12) and its except missed OverflowError on inf.
+        host_size = try_parse_int(metadata.get((module, host[0]), {}).get("size") or 0) or 0
         if host_size and host[0] + host_size <= va_int:
             return
     # Append the staleness fix hint only to the first stale address in the

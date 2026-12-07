@@ -85,6 +85,7 @@ lazy from rebrew.utils import (
     parse_int_literal,
     preset_module_key,
     strip_body,
+    try_parse_int,
 )
 
 log = logging.getLogger(__name__)
@@ -605,7 +606,8 @@ def overlay_state(
         # addrs inside the source function's range.
         source_comments = src_comments_by_func.get(src_va)
         if source_comments:
-            src_size = int(str(remote.get("size") or 0) or 0)
+            # try_parse_int: int(str(12.9)) raised; bare int() truncated it.
+            src_size = try_parse_int(remote.get("size") or 0) or 0
             shifted: dict[str, dict[str, Any]] = {}
             for addr, info in source_comments.items():
                 if src_size <= 0 or not (src_va <= addr < src_va + src_size):
@@ -678,7 +680,8 @@ def overlay_state(
             # destination's same-named section (never guessed across sections).
             by_section: dict[str, dict[int, bytes]] = {}
             for src_va, entry in sorted(globals_by_va.items()):
-                size = int(entry.get("size") or 0)
+                # try_parse_int: bare int() truncates a remote float size (12.9 -> 12).
+                size = try_parse_int(entry.get("size") or 0) or 0
                 if size <= 0:
                     skipped += 1
                     continue

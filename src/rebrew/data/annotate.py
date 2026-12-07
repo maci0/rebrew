@@ -21,6 +21,7 @@ lazy from rebrew.utils import (
     read_source_text,
     split_source_lines,
     strip_generated_timestamp,
+    try_parse_int,
 )
 
 log = logging.getLogger(__name__)
@@ -538,7 +539,8 @@ def gen_globals_header(
                 continue
 
             section = ann.section or str(se.get("section", ""))
-            size = ann.size or int(se.get("size", 0) or 0)
+            # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
+            size = ann.size or try_parse_int(se.get("size", 0) or 0) or 0
             note = str(se.get("note", ""))
             type_str = source_types.get(va) or str(se.get("type", ""))
 

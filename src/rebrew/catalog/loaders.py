@@ -24,7 +24,13 @@ lazy from rebrew.metadata.bindings import (
     read_source_bindings,
 )
 lazy from rebrew.source.discovery import iter_library_headers, iter_sources, scan_files
-lazy from rebrew.utils import is_racy_stat, parse_int_literal, preset_module_key, read_json_text
+lazy from rebrew.utils import (
+    is_racy_stat,
+    parse_int_literal,
+    preset_module_key,
+    read_json_text,
+    sha256_file,
+)
 
 # ---------------------------------------------------------------------------
 # Ghidra function loader
@@ -287,8 +293,11 @@ def _inventory_fingerprint(path: str) -> str:
     if is_racy_stat(st.st_mtime_ns):
         import contextlib
 
+        # sha256_file streamed, not read_bytes().hex(): the hex form held the
+        # whole inventory in memory and doubled it, and drifted from every
+        # sibling fingerprint (binary_fingerprint, metadata_fingerprint).
         with contextlib.suppress(OSError):
-            fingerprint += f":{Path(path).read_bytes().hex()}"
+            fingerprint += f":{sha256_file(Path(path))}"
     return fingerprint
 
 

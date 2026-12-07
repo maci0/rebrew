@@ -12,7 +12,7 @@ lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE, is_fun
 lazy from rebrew.catalog import RegistryEntry
 lazy from rebrew.config import ProjectConfig, inventory_path_for, target_module
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, try_parse_int
 lazy from rebrew.workspace.status import MATCHED_STATUSES
 
 _log = logging.getLogger(__name__)
@@ -283,8 +283,14 @@ def matched_source_bytes(cfg_src: ProjectConfig, only_va: int | None = None) -> 
     metadata_dir = getattr(cfg_src, "metadata_dir", None)
     metadata = load_metadata(metadata_dir, deepcopy=False) if metadata_dir is not None else {}
     module = (target_module(cfg_src) or "") if metadata else ""
+    # try_parse_int per source: a corrupt stored float size falls back to
+    # the registry size instead of truncating (12.9 -> 12) or shadowing it.
     sizes = {
-        va: int(metadata.get((module, va), {}).get("size") or reg.get("canonical_size") or 0)
+        va: (
+            try_parse_int(metadata.get((module, va), {}).get("size") or 0)
+            or try_parse_int(reg.get("canonical_size") or 0)
+            or 0
+        )
         for va, reg in entries.items()
     }
     vas = {

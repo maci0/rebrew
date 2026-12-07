@@ -722,7 +722,12 @@ def adopt_cmd(
     from rebrew.metadata.functions import get_entry, record_function_identity
     from rebrew.metadata.storage import input_digest, metadata_store
     from rebrew.source.rename_ops import c_name_from_symbol
-    from rebrew.utils import library_header_name, preset_module_key, sha256_file
+    from rebrew.utils import (
+        library_header_name,
+        preset_module_key,
+        sha256_file,
+        try_parse_int,
+    )
 
     cfg = require_config(target=target, json_mode=json_output)
     address = parse_va(va, json_mode=json_output)
@@ -741,7 +746,9 @@ def adopt_cmd(
         error_exit(str(exc), json_mode=json_output)
     inventory = inventory_path_for(cfg.reversed_dir, cfg)
     inventory_digest = input_digest(inventory) if inventory.is_file() else None
-    size = native_sizes(cfg).get(address, 0) or int(row.get("size") or 0)
+    # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12),
+    # which then hid the stored-size conflict check below.
+    size = native_sizes(cfg).get(address, 0) or try_parse_int(row.get("size") or 0) or 0
     if (input_digest(inventory) if inventory.is_file() else None) != inventory_digest:
         error_exit(
             "library inventory changed while reading; review a new preview", json_mode=json_output

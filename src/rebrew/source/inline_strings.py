@@ -63,6 +63,7 @@ lazy from rebrew.utils import (
     join_source_lines,
     read_source_text,
     split_source_lines,
+    try_parse_int,
 )
 
 _EXTERN_CHAR_RE = re.compile(r"^(\s*)extern\s+(?:char|unsigned char)\s+")
@@ -955,7 +956,8 @@ def inline_raw_addresses(
 
     image = load_binary(cfg.target_binary)
     owned = sorted(
-        (va, va + int(row.get("size") or 1))
+        # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
+        (va, va + (try_parse_int(row.get("size") or 1) or 1))
         for (module, va), row in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
         if module_visible_to_target(module, cfg) and row.get("storage_kind") != "span"
     )

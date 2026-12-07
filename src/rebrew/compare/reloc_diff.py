@@ -46,6 +46,7 @@ from rebrew.cli import (
 lazy from rebrew.data.scan import classify_section
 lazy from rebrew.formats.binary_loader import extract_bytes_at_va, load_binary, section_dict
 lazy from rebrew.formats.binary_model import BinaryInfo
+lazy from rebrew.utils import try_parse_int
 
 _DEFAULT_LIMIT = 50
 
@@ -108,8 +109,9 @@ def data_row_index(cfg: Any) -> NameIndex:
     """The active target's ``rebrew-data.toml`` rows that carry a name."""
     from rebrew.metadata.data import load_data_metadata, module_visible_to_target
 
+    # try_parse_int: bare int() truncates a hand-edited float size (12.9 -> 12).
     rows = [
-        (va, int(fields.get("size") or 0), str(fields["name"]))
+        (va, try_parse_int(fields.get("size") or 0) or 0, str(fields["name"]))
         for (module, va), fields in load_data_metadata(cfg.metadata_dir, deepcopy=False).items()
         if fields.get("name") and module_visible_to_target(module, cfg)
     ]
