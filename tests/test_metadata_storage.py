@@ -520,9 +520,12 @@ class TestBackendContract:
 
     def test_path_tail_lengths_cover_every_managed_name(self) -> None:
         from rebrew.metadata.files import METADATA_FILENAMES
+        from rebrew.metadata.pgsql import _TAIL_LENGTHS as _PG_TAIL_LENGTHS
         from rebrew.metadata.sqlite import _TAIL_LENGTHS
 
-        assert set(_TAIL_LENGTHS) == {len(name) + 1 for name in METADATA_FILENAMES}
+        expected = {len(name) + 1 for name in METADATA_FILENAMES}
+        assert set(_TAIL_LENGTHS) == expected
+        assert set(_PG_TAIL_LENGTHS) == expected
 
     def test_named_digests_exclude_case_decoy(self, tmp_path: Path) -> None:
         from rebrew.metadata.functions import LIBRARY_METADATA_FILE

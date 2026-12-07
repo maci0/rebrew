@@ -425,19 +425,23 @@ def named_documents_token(
 ) -> tuple[object, ...] | None:
     """Exact change token for every document named *name*; None when not cacheable.
 
-    Covers a SQLite store and a replicated store whose first read backend is a
-    provisioned SQLite database: the ``(path, content SHA-256)`` of each such document
-    plus the replication journal's stat.  Other backends, and an unprovisioned
-    replica whose reads fall back to TOML, return None.
+    Covers a SQLite or PostgreSQL store and a replicated store whose first read
+    backend is a provisioned SQLite or PostgreSQL database: the ``(path, content
+    SHA-256)`` of each such document plus the replication journal's stat.  Other
+    backends, and an unprovisioned replica whose reads fall back to TOML, return None.
 
-    A store just selected by normal routing can supply the SQLite reader for
+    A store just selected by normal routing can supply the database reader for
     the same resolved root. Transaction pins can differ per path.
     """
     store: MetadataStore
     if (
-        (
-            type(selected) is SqliteStore
-            or (type(selected) is RoutedStore and selected.factories[selected.name] is SqliteStore)
+        selected is not None
+        and (
+            type(selected) in (SqliteStore, PgsqlStore)
+            or (
+                type(selected) is RoutedStore
+                and selected.factories[selected.name] in (SqliteStore, PgsqlStore)
+            )
         )
         and name in METADATA_FILENAMES
         and not _PINNED_STORES.get()
@@ -452,9 +456,11 @@ def named_documents_token(
         primary = store.read_backends[0]
         if type(store) is RoutedStore and store.factories[primary] is SqliteStore:
             store = _builtin_store(store.path, "sqlite", store.root)
+        elif type(store) is RoutedStore and store.factories[primary] is PgsqlStore:
+            store = _builtin_store(store.path, "pgsql", store.root)
         else:
             store = store.store(primary, store.key)
-    if not isinstance(store, SqliteStore):
+    if not isinstance(store, (SqliteStore, PgsqlStore)):
         return None
     documents = store.provisioned_documents_named(name)
     return None if documents is None else (journal, documents)

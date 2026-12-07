@@ -387,26 +387,31 @@ class TestPgsqlConfig:
         # returns the catalog row ``_ensure_prefix_index`` keys on.
         from rebrew.metadata import pgsql
 
-        valid = (True, "project,path", "text_ops,text_pattern_ops", None)
+        tail_def = "CREATE INDEX x ON t (project, (right(path, %d)))"
+        valid = (True, "project,path", "text_ops,text_pattern_ops", None, "")
         valid_root = (
             True,
             "project,path",
             "text_ops,text_pattern_ops",
             "position('/'::text IN path) = 0",
+            "",
         )
+        bad = (False, "project,path", "text_ops,text_pattern_ops", None, "")
         cases = (
-            # (catalog row for prefix, catalog row for root, drops, creates)
-            (valid, valid_root, 0, 0),
-            ((False, "project,path", "text_ops,text_pattern_ops", None), valid_root, 1, 1),
-            ((True, "path,project", "text_pattern_ops,text_ops", None), valid_root, 1, 1),
-            ((True, "project,path", "text_ops,text_ops", None), valid_root, 1, 1),
-            (None, valid_root, 0, 1),
+            # (prefix row, root row, tail_ok, drops, creates)
+            (valid, valid_root, True, 0, 0),
+            (bad, valid_root, True, 1, 1),
+            ((True, "path,project", "text_pattern_ops,text_ops", None, ""), valid_root, True, 1, 1),
+            ((True, "project,path", "text_ops,text_ops", None, ""), valid_root, True, 1, 1),
+            (None, valid_root, True, 0, 1),
             # Root partial index: wrong predicate or a plain (unfiltered)
             # index must be dropped and rebuilt with the predicate.
-            (valid, (True, "project,path", "text_ops,text_pattern_ops", None), 1, 1),
-            (valid, None, 0, 1),
+            (valid, (True, "project,path", "text_ops,text_pattern_ops", None, ""), True, 1, 1),
+            (valid, None, True, 0, 1),
+            # Tail indexes: a definition without ``right(path, N)`` is rebuilt.
+            (valid, valid_root, False, 3, 3),
         )
-        for prefix_row, root_row, drops, creates in cases:
+        for prefix_row, root_row, tail_ok, drops, creates in cases:
 
             class _Cursor:
                 def __init__(self, value: Any) -> None:
@@ -425,11 +430,21 @@ class TestPgsqlConfig:
                     _seen: Any = seen,
                     _prefix_row: Any = prefix_row,
                     _root_row: Any = root_row,
+                    _tail_ok: Any = tail_ok,
                 ) -> Any:
                     _seen.append(sql)
                     if "pg_index" in sql:
-                        qualified = params[1] if params else ""
-                        return _Cursor(_root_row if "path_root" in str(qualified) else _prefix_row)
+                        qualified = str(params[1]) if params else ""
+                        if "path_root" in qualified:
+                            return _Cursor(_root_row)
+                        if "path_tail" in qualified:
+                            definition = (
+                                tail_def % int(qualified.rsplit("tail", 1)[1])
+                                if _tail_ok
+                                else "CREATE INDEX x ON t (project, path)"
+                            )
+                            return _Cursor((True, "project,", "text_ops,", None, definition))
+                        return _Cursor(_prefix_row)
                     return _Cursor(None)
 
             pgsql._ensure_prefix_index(_Connection())  # type: ignore[arg-type]
@@ -443,8 +458,9 @@ class TestPgsqlConfig:
             )
 
     def test_fresh_transaction_creates_root_index(self, tmp_path: Path) -> None:
-        # A first-use transaction (no table yet) must create both indexes
-        # ``_ensure_prefix_index`` maintains.  Creating only the prefix
+        # A first-use transaction (no table yet) must create every index
+        # ``_ensure_prefix_index`` maintains (prefix, root-partial and the
+        # three path-tail expression indexes).  Creating only the prefix
         # index left the root-level listing scanning until a later
         # present-branch transaction repaired it.
         import contextlib
@@ -485,9 +501,11 @@ class TestPgsqlConfig:
         with store.transaction():
             pass
         creates = [sql for sql in seen if sql.startswith("CREATE INDEX")]
-        assert len(creates) == 2
+        assert len(creates) == 2 + len(pgsql._TAIL_INDEX_DDLS)
         assert any(pgsql._INDEX_NAME in sql for sql in creates)
         assert any(pgsql._ROOT_INDEX_NAME in sql for sql in creates)
+        for name, _expr in pgsql._TAIL_INDEXES:
+            assert any(name in sql for sql in creates)
         assert any(sql.startswith("CREATE TABLE") for sql in seen)
 
     def test_documents_filters_in_sql(self, tmp_path: Path) -> None:
@@ -538,6 +556,48 @@ class TestPgsqlConfig:
         # every child (D-engines12-002; the fake cannot run the SQL, no server here).
         assert "position('/' in substr(path, length(%s) + 2)) = 0" in seen[0][0]
         assert seen[1][1] == ("proj", "my_dir/", "my_dir0", "my_dir")
+
+    def test_provisioned_documents_named_filters_in_sql(self, tmp_path: Path) -> None:
+        # SQLite parity: named-document token must work for PostgreSQL too,
+        # filtering on path tail in SQL; missing table reads as None.
+        import contextlib
+        import hashlib
+
+        store = PgsqlStore.__new__(PgsqlStore)
+        store.path = tmp_path / "rebrew-functions.toml"
+        store.root = tmp_path
+        store.project = "proj"
+        store.key = "rebrew-functions.toml"
+        store.identity = ("x", "proj")
+        rows = [("a/rebrew-libraries.toml", "x=1"), ("rebrew-libraries.toml", "y=2")]
+        seen: list[tuple[str, Any]] = []
+
+        class _Cursor:
+            def fetchall(self) -> Any:
+                return rows
+
+        class _Connection:
+            def execute(self, sql: str, params: Any = None) -> Any:
+                seen.append((sql, params))
+                return _Cursor()
+
+        @contextlib.contextmanager
+        def _fake_connection() -> Any:
+            yield _Connection()
+
+        store._connection = _fake_connection  # type: ignore[method-assign]
+        store._present = lambda _connection: True  # type: ignore[method-assign]
+        documents = store.provisioned_documents_named("rebrew-libraries.toml")
+        assert documents == tuple(
+            (path, hashlib.sha256(text.encode()).hexdigest()) for path, text in rows
+        )
+        assert "right(path, 22)" in seen[0][0] and "project = %s" in seen[0][0]
+        assert seen[0][1] == ("proj", "rebrew-libraries.toml", "/rebrew-libraries.toml")
+        store.provisioned_documents_named("weird_name.toml")
+        assert "right(path, length(%s) + 1)" in seen[1][0]
+        assert seen[1][1] == ("proj", "weird_name.toml", "weird_name.toml", "/weird_name.toml")
+        store._present = lambda _connection: False  # type: ignore[method-assign]
+        assert store.provisioned_documents_named("rebrew-libraries.toml") is None
 
     def test_fingerprint_tells_a_recreated_document_apart(self, tmp_path: Path) -> None:
         # A removed document written again starts over at revision 1, so the revision alone

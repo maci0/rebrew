@@ -63,10 +63,64 @@ _ROOT_INDEX = (
     f"CREATE INDEX IF NOT EXISTS {_ROOT_INDEX_NAME} ON {_TABLE} (project, path text_pattern_ops) "
     "WHERE position('/' IN path) = 0"
 )
+#: Expression indexes on the last ``len(name) + 1`` characters of ``path``
+#: for each managed document name, mirroring the SQLite path-tail indexes
+#: (``metadata/sqlite.py`` ``_TAIL_LENGTHS``, pinned by test against
+#: ``METADATA_FILENAMES``).  ``provisioned_documents_named`` filters on
+#: ``right(path, len(name) + 1) = '/' || name`` (plus ``path = name`` for
+#: the root case); without an index on that expression the lookup scans
+#: every row of the project on each call.  The leading ``project`` column
+#: keeps the lookup inside one tenant namespace, like the primary key.
+_TAIL_LENGTHS = (17, 18, 22)
+_TAIL_INDEXES = tuple(
+    (f"rebrew_metadata_documents_path_tail{length}", f"right(path, {length})")
+    for length in _TAIL_LENGTHS
+)
+_TAIL_INDEX_DDLS = tuple(
+    f"CREATE INDEX IF NOT EXISTS {name} ON {_TABLE} (project, ({expr}))"
+    for name, expr in _TAIL_INDEXES
+)
+# Literal SQL per tail length (no interpolation into the query text):
+# each form is the exact expression the matching tail index carries, so
+# the planner can use it.  Mirrors ``sqlite.py`` ``_NAMED_DIGESTS_SQL``.
+_NAMED_DIGESTS_SQL = {
+    17: (
+        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND (path = %s OR right(path, 17) = %s) "
+        'ORDER BY path COLLATE "C"'
+    ),
+    18: (
+        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND (path = %s OR right(path, 18) = %s) "
+        'ORDER BY path COLLATE "C"'
+    ),
+    22: (
+        "SELECT path, content FROM public.rebrew_metadata_documents "
+        "WHERE project = %s AND (path = %s OR right(path, 22) = %s) "
+        'ORDER BY path COLLATE "C"'
+    ),
+}
+
+
+def _index_row_ok(row: Any, want_predicate: str | None, want_expr: str | None) -> bool:
+    if row is None or row[0] is not True:
+        return False
+    predicate = " ".join(str(row[3]).split()) if row[3] is not None else None
+    if predicate != want_predicate:
+        return False
+    if want_expr is not None:
+        # Expression index: ``indkey`` holds a zero for the expression and
+        # ``_TAIL_LENGTHS`` is pinned by test, so the index definition
+        # (``pg_get_indexdef``, a full ``CREATE INDEX`` string) carrying
+        # ``right(path, N)`` is the discriminator, not column names.  The
+        # parenthesised length keeps N=1 from matching N=17/18 substrings.
+        definition = str(row[4]) if len(row) > 4 and row[4] is not None else ""
+        return bool(want_expr in definition)
+    return bool(row[1] == "project,path" and row[2] == "text_ops,text_pattern_ops")
 
 
 def _ensure_prefix_index(connection: Any) -> None:
-    """Create the prefix and root-partial indexes, rebuilding either wrong one.
+    """Create the prefix, root-partial and path-tail indexes, rebuilding wrong ones.
 
     Runs inside the caller's transaction under the first-use advisory lock.
     ``CREATE INDEX IF NOT EXISTS`` alone cannot repair either case that
@@ -76,12 +130,18 @@ def _ensure_prefix_index(connection: Any) -> None:
     Drop and recreate unless the catalog shows a valid index over exactly
     ``(project, path)`` with ``text_pattern_ops`` on ``path`` — and, for the
     root partial index, exactly the ``position('/' in path) = 0`` predicate
-    (``pg_get_expr`` deparse, whitespace-normalized).
+    (``pg_get_expr`` deparse, whitespace-normalized).  The path-tail indexes
+    are expression indexes on ``right(path, N)``; the same catalog check
+    runs with the deparsed expression as the discriminator (an index whose
+    ``indkey`` carries a zero for the expression has no usable column list).
     """
-    for index_sql, index_qualified, want_predicate in (
-        (_INDEX, _INDEX_QUALIFIED, None),
-        (_ROOT_INDEX, _ROOT_INDEX_QUALIFIED, "position('/'::text IN path) = 0"),
-    ):
+    specs: list[tuple[str, str, str | None, str | None]] = [
+        (_INDEX, _INDEX_QUALIFIED, None, None),
+        (_ROOT_INDEX, _ROOT_INDEX_QUALIFIED, "position('/'::text IN path) = 0", None),
+    ]
+    for (name, expr), ddl in zip(_TAIL_INDEXES, _TAIL_INDEX_DDLS, strict=True):
+        specs.append((ddl, f"public.{name}", None, expr))
+    for index_sql, index_qualified, want_predicate, want_expr in specs:
         row = connection.execute(
             "SELECT i.indisvalid, "
             "(SELECT string_agg(a.attname, ',' ORDER BY k.ord) "
@@ -90,20 +150,14 @@ def _ensure_prefix_index(connection: Any) -> None:
             "(SELECT string_agg(o.opcname, ',' ORDER BY k.ord) "
             "FROM unnest(i.indclass) WITH ORDINALITY AS k(oid, ord) "
             "JOIN pg_opclass o ON o.oid = k.oid), "
-            "pg_get_expr(i.indpred, i.indrelid) "
+            "pg_get_expr(i.indpred, i.indrelid), "
+            "(SELECT string_agg(pg_get_indexdef(i.indexrelid)) "
+            "FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE i.indexrelid = to_regclass(%s)) "
             "FROM pg_index i WHERE i.indrelid = to_regclass(%s) AND i.indexrelid = to_regclass(%s)",
-            (_TABLE, index_qualified),
+            (_TABLE, index_qualified, _TABLE, index_qualified),
         ).fetchone()
-        predicate = (
-            " ".join(str(row[3]).split()) if row is not None and row[3] is not None else None
-        )
-        if (
-            row is not None
-            and row[0] is True
-            and row[1] == "project,path"
-            and row[2] == "text_ops,text_pattern_ops"
-            and predicate == want_predicate
-        ):
+        if _index_row_ok(row, want_predicate, want_expr):
             continue
         if row is not None:
             connection.execute(f"DROP INDEX IF EXISTS {index_qualified}")
@@ -421,6 +475,41 @@ class PgsqlStore:
         """The database is the storage; an unreachable server raises on access instead."""
         return True
 
+    def provisioned_documents_named(self, name: str) -> tuple[tuple[str, str], ...] | None:
+        """Hash every document named *name* in this project, or None before first use.
+
+        Mirrors ``SqliteStore.provisioned_documents_named`` (which
+        ``named_documents_token`` consumes for the memo): the
+        ``(path, content SHA-256)`` of each document whose path is exactly
+        *name* or ends in ``/name``, case-sensitively, in C path order.
+        The suffix predicate rides the path-tail expression indexes for
+        the four managed names; any other name keeps the exact suffix
+        form with bound parameters and no formatted SQL.  A missing table
+        is unprovisioned (None), never an empty token — like SQLite's
+        ``_provisioned`` gate, a caller must not treat "no storage yet"
+        as "no documents".
+        """
+        with self._connection() as connection:
+            if not self._present(connection):
+                return None
+            if len(name) + 1 in _NAMED_DIGESTS_SQL:
+                rows = connection.execute(
+                    _NAMED_DIGESTS_SQL[len(name) + 1],
+                    (self.project, name, "/" + name),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT path, content FROM public.rebrew_metadata_documents "
+                    "WHERE project = %s "
+                    "AND (path = %s OR right(path, length(%s) + 1) = %s) "
+                    'ORDER BY path COLLATE "C"',
+                    (self.project, name, name, "/" + name),
+                ).fetchall()
+            return tuple(
+                (str(path), hashlib.sha256(str(content).encode("utf-8")).hexdigest())
+                for path, content in rows
+            )
+
     def text(self) -> str | None:
         """The stored document text; None when absent."""
         row = self._row()
@@ -503,12 +592,15 @@ class PgsqlStore:
                     # Serialize first-use DDL across projects sharing the same database.
                     connection.execute("SELECT pg_advisory_xact_lock(%s)", (7354829341,))
                     connection.execute(_DDL)
-                    # Both indexes ``_ensure_prefix_index`` maintains: the
+                    # Every index ``_ensure_prefix_index`` maintains: the
                     # prefix index alone leaves the root listing
-                    # (``position('/' in path) = 0``) scanning until the
-                    # next present-branch transaction repairs it.
+                    # (``position('/' in path) = 0``) and the named-document
+                    # lookup scanning until the next present-branch
+                    # transaction repairs them.
                     connection.execute(_INDEX)
                     connection.execute(_ROOT_INDEX)
+                    for ddl in _TAIL_INDEX_DDLS:
+                        connection.execute(ddl)
                     # Clear any connection-local schema validation after DDL.
                     try:
                         cache = getattr(connection, "_rebrew_present_cache", None)
