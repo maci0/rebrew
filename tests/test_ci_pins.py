@@ -2464,6 +2464,24 @@ unshare() {
             "bash tools/ci_apt_install.sh pkg-config libjson-c-dev"
         ) < lint_job.index("          make c-unoptimized-check")
 
+    def test_json_c_headers_are_installed_before_clang_tidy(self) -> None:
+        """clang-tidy parses `unshare_runner.c`, which includes `<json-c/json.h>`.
+
+        Without libjson-c-dev the header is missing and `clang-tidy-check`
+        fails with a compiler error (run 47753778610). The lint job runs the
+        gate as its own step; the pre-commit job runs it inside `make check`,
+        whose `c-unoptimized-check` also needs pkg-config and json-c or it
+        warns and skips.
+        """
+        ci = CI_YML.read_text(encoding="utf-8")
+        lint_job = ci.split("\n  lint:\n", 1)[1].split("\n  test:\n", 1)[0]
+        tidy = lint_job.index("          make clang-tidy-check")
+        assert "libjson-c-dev" in lint_job[:tidy].rsplit("- name:", 1)[1]
+        pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
+        check = pre_commit_job.index("\n          make check")
+        install = "bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev"
+        assert install in pre_commit_job[:check]
+
     def test_every_tracked_yaml_passes_the_configured_rules(self) -> None:
         """`.yamllint.yml` is the rule set; the tree must already pass it.
 

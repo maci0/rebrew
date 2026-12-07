@@ -8,6 +8,11 @@
   "docker image rebrew/msvc:6.0-win32 not built" (run 47753778610).
 - `make lint` passes again: the bare-root help check in `rebrew.app.main`
   parenthesizes its `and` inside `or` (RUF021). Behavior is unchanged.
+- The CI lint and pre-commit jobs install `libjson-c-dev` before
+  `clang-tidy-check`, which failed on the missing `<json-c/json.h>` that
+  `unshare_runner.c` includes. The pre-commit job also installs
+  `pkg-config`, so `make check` runs `c-unoptimized-check` instead of
+  skipping it. `tests/test_ci_pins.py` pins both installs.
 
 ## [6.116.0] - 2026-12-07
 

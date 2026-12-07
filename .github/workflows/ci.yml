@@ -73,8 +73,10 @@ jobs:
           bash tools/ci_apt_install.sh clang-format
           make clang-format-check
       - name: C analysis check
+        # unshare_runner.c includes <json-c/json.h>; without libjson-c-dev
+        # clang-tidy stops at a missing-header compiler error.
         run: |
-          bash tools/ci_apt_install.sh clang-tidy
+          bash tools/ci_apt_install.sh clang-tidy libjson-c-dev
           make clang-tidy-check
       - name: C unoptimized check
         # `make c-unoptimized-check` warns and skips without cc/pkg-config/
@@ -307,7 +309,9 @@ jobs:
         # the binary is absent (same posture as clang-format). The lint
         # job installs it for its own step; this job needs it too or its
         # `make check` reports green having never run the C analysis gate.
-        run: bash tools/ci_apt_install.sh clang-tidy
+        # clang-tidy needs the json-c headers unshare_runner.c includes, and
+        # `make check`'s c-unoptimized-check skips without pkg-config/json-c.
+        run: bash tools/ci_apt_install.sh clang-tidy pkg-config libjson-c-dev
       - name: Install clang-format
         # `make check` runs clang-format-check, which warns and skips when
         # the binary is absent (same posture as the hooks above). The lint
