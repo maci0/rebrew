@@ -580,6 +580,32 @@ class TestCiPins:
         assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in head
         assert "cancel-in-progress: true" not in head
 
+    def test_coverage_timings_are_retained(self) -> None:
+        """Per-test times must outlive the runner, including on failure.
+
+        ``tools/coverage_shards.py`` writes ``junit-{index}.xml`` per shard
+        and never discards them itself; without an upload step the only
+        timing record of the coverage gate died with the runner, so a slow
+        shard or a growing test was invisible until the job timeout. The
+        step runs after `make coverage` under ``!cancelled()`` so a failed
+        run keeps its record too, and warns rather than errors when a run
+        died before any shard wrote one.
+        """
+        import yaml
+
+        shards = (ROOT / "tools" / "coverage_shards.py").read_text(encoding="utf-8")
+        assert "--junitxml=" in shards
+        assert "junit-{index}.xml" in shards
+        job = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))["jobs"]["test"]
+        steps = job["steps"]
+        upload = next(step for step in steps if step["name"] == "Upload per-test timings")
+        assert upload["if"] == "${{ !cancelled() }}"
+        assert upload["uses"].startswith("actions/upload-artifact@")
+        assert upload["with"]["path"] == "build/coverage/junit-*.xml"
+        assert upload["with"]["if-no-files-found"] == "warn"
+        coverage = next(i for i, step in enumerate(steps) if step.get("run") == "make coverage")
+        assert steps.index(upload) > coverage
+
     def test_html_surfaces_are_validated_in_ci(self) -> None:
         """The W3C gate must run in the test job, not skip there.
 

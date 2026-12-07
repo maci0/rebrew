@@ -12,6 +12,11 @@ decides which test files share a process, so its default is fixed at the CI
 runner's count, not this host's CPUs: a test that leaks state into a later
 file then fails here exactly as it does in CI.
 
+Each shard also writes ``junit-{index}.xml`` (per-test times) beside its
+coverage JSON, kept even when a shard fails so a crashed or slow shard still
+leaves its record; CI uploads them (see ``.github/workflows/ci.yml``) rather
+than discarding the timings with the log.
+
 Usage: coverage_shards.py --fail-under PERCENT [--shards N] [--out-dir DIR]
 """
 
@@ -58,6 +63,8 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     for stale in out_dir.glob("shard-*"):
         stale.unlink()
+    for stale in out_dir.glob("junit-*.xml"):
+        stale.unlink()
     shards = partition(sorted((root / "tests").glob("test_*.py")), args.shards)
     # A separate interpreter per shard: slipcover instruments the process it
     # starts, so in-process parallelism would not be measured.
@@ -68,6 +75,7 @@ def main() -> int:
             sys.executable, "-m", "slipcover", "--json",
             "--out", str(out_dir / f"shard-{index}.json"),
             "-m", "pytest", *map(str, files), "-q", "--tb=short", "--durations=20", "-p", "no:xdist",
+            f"--junitxml={out_dir / f'junit-{index}.xml'}",
         ]  # fmt: skip
         runs.append((index, log, subprocess.Popen(command, cwd=root, stdout=log, stderr=log)))
     failed = []
