@@ -979,9 +979,25 @@ class TestRedundantCflagsMoved:
     """check_redundant_cflags now lives in lint as W029 — smoke the new home."""
 
     def test_w029_importable_from_lint(self) -> None:
+        # Behaviour, not mere importability: a preset restating project
+        # cflags (order-insensitively) is the W029 hit; a differing preset
+        # and a None config are not. A stub returning ([], []) or raising
+        # on these inputs would pass a callable() smoke test.
         from rebrew.lint import check_redundant_cflags as lint_cflags
 
-        assert callable(lint_cflags)
+        cfg = SimpleNamespace(
+            cflags="/O2 /Gd",
+            cflags_explicit=True,
+            cflags_presets={"SERVER": "/Gd /O2", "CLIENT": "/O1"},
+            posix_style=False,
+            metadata_dir=Path("/nonexistent"),
+        )
+        presets, functions = lint_cflags(cfg, {})  # type: ignore[arg-type]
+        assert [(p.module, p.cflags, p.inherited) for p in presets] == [
+            ("SERVER", "/Gd /O2", "/O2 /Gd")
+        ]
+        assert functions == []
+        assert lint_cflags(None) == ([], [])
 
     def test_no_longer_in_doctor(self) -> None:
         import rebrew.doctor as _d

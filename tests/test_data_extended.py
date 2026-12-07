@@ -1008,8 +1008,12 @@ class TestDataCli:
         )
         monkeypatch.setattr("rebrew.data.cli.verify_bss_layout", lambda scan, sections: report)
         result = self._invoke(tmp_path, monkeypatch, ["fix-bss"])
-        assert result.exit_code == 0
-        assert (cfg.reversed_dir / "bss_padding.c").exists()
+        assert result.exit_code == 0, result.output
+        padding = cfg.reversed_dir / "bss_padding.c"
+        assert padding.exists()
+        # The generated file carries the gap array for the mocked report,
+        # not merely some file a broken writer touched.
+        assert "char gap_00001004[16];" in padding.read_text(encoding="utf-8")
 
     def test_fix_bss_leaves_handwritten_padding_alone(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1347,7 +1351,13 @@ class TestGenGlobalsHeaderMetadata:
         monkeypatch.setattr("rebrew.metadata.bindings.read_source_bindings", _flaky)
         gen_globals_header(cfg, cfg.reversed_dir)
         out = cfg.reversed_dir / "rebrew_globals.h"
-        assert out.exists()  # bad.c skipped, no crash
+        # bad.c skipped without crashing, and its DATA binding must not leak
+        # into the header: an empty/comment-only header, no extern for it.
+        # Existence alone would pass even if the failure abort left a stale
+        # or wrong header behind.
+        assert out.exists()
+        text = out.read_text(encoding="utf-8")
+        assert "0x1000" not in text
 
 
 class TestDataMoreBranches:

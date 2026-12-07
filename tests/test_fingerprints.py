@@ -231,7 +231,15 @@ class TestRichHeader:
     def test_real_stub_mutation_fuzz(self, offset: int, noise: bytes) -> None:
         blob = CL_EXE_RICH[:offset] + noise + CL_EXE_RICH[offset + len(noise) :]
         parts = _rich_header_parts_from_dos_stub(blob)
-        assert parts is None or parts[1]
+        if parts is not None:
+            # Same invariants as test_malformed_stub_fuzz: a non-None result
+            # must carry the real key space and a non-empty entry list whose
+            # dwords are all in uint32 range. `parts[1]` truthiness alone
+            # would let entries like [(2**40, -1)] through.
+            key, entries = parts
+            assert 0 <= key <= 0xFFFFFFFF
+            assert entries
+            assert all(0 <= a <= 0xFFFFFFFF and 0 <= b <= 0xFFFFFFFF for a, b in entries)
 
     def test_missing_returns_none(self, tmp_path: Path) -> None:
         assert rich_header_hash(tmp_path / "absent.exe") is None

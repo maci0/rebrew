@@ -390,9 +390,20 @@ class TestBatchExtractNasm:
         )
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: _CODE)
         out_dir = tmp_path / "nasm"
-        batch_extract_nasm(cfg, out_dir, verify_flag=True)  # type: ignore[arg-type]
+        result = batch_extract_nasm(cfg, out_dir, verify_flag=True)  # type: ignore[arg-type]
         # Multi-function sources share a stem — output names carry the VA.
-        assert (out_dir / "f.c.00001000.asm").exists()
+        out_file = out_dir / "f.c.00001000.asm"
+        assert out_file.exists()
+        assert result["total"] == 1
+        assert result["written"] == 1
+        assert result["ok"] + result["failed"] == 1
+        assert result["skipped"] == 0
+        assert result["files"] == [str(out_file)]
+        # The written file is the NASM disassembly of the extracted bytes,
+        # not an empty/truncated placeholder a broken extractor could leave.
+        text = out_file.read_text(encoding="utf-8")
+        assert "bits 32" in text
+        assert "push ebp" in text or "push    ebp" in text
 
     def test_batch_skips_stubs_only_filter(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -400,16 +411,24 @@ class TestBatchExtractNasm:
         from rebrew.binary.asm import batch_extract_nasm
 
         cfg = _cfg(tmp_path)
+        # write_source defaults status to STUB, which stubs_only would admit;
+        # an EXACT entry is the non-STUB case the filter must reject.
         write_source(
             cfg.reversed_dir / "f.c",
             "/* ADDRESS: SERVER 0x1000 */\n\n\nint f(void) { return 0; }\n",
             encoding="utf-8",
-            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION", "size": 12}},
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION", "size": 12, "status": "EXACT"}},
         )
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", lambda *a, **k: _CODE)
         out_dir = tmp_path / "nasm"
-        batch_extract_nasm(cfg, out_dir, stubs_only=True)  # type: ignore[arg-type]
+        result = batch_extract_nasm(cfg, out_dir, stubs_only=True)  # type: ignore[arg-type]
+        # Non-STUB entry is filtered out entirely: no VA-suffixed file, no
+        # bare-stem file, and the payload reports zero selected entries.
+        assert result["total"] == 0
+        assert result["files"] == []
+        assert not (out_dir / "f.c.00001000.asm").exists()
         assert not (out_dir / "f.c.asm").exists()
+        assert list(out_dir.glob("*.asm")) == []
 
     def test_batch_extraction_error_skips(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -429,8 +448,15 @@ class TestBatchExtractNasm:
 
         monkeypatch.setattr("rebrew.formats.binary_loader.extract_raw_bytes", _none)
         out_dir = tmp_path / "nasm"
-        batch_extract_nasm(cfg, out_dir)  # type: ignore[arg-type]
+        result = batch_extract_nasm(cfg, out_dir)  # type: ignore[arg-type]
+        assert result["total"] == 1
+        assert result["skipped"] == 1
+        assert result["ok"] == 0
+        assert result["written"] == 0
+        assert result["files"] == []
+        assert not (out_dir / "f.c.00001000.asm").exists()
         assert not (out_dir / "f.c.asm").exists()
+        assert list(out_dir.glob("*.asm")) == []
 
 
 class TestBatchOutDirResolution:
