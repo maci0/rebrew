@@ -262,7 +262,7 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   server retains the request query or an unknown path either: the
   dashboard reduces its stored line to `METHOD` + a known route (else
   `/unknown`) at `_stamp_request`, and ops logs the bounded `_route()`
-  label (known op/`health`/`metrics`, else `/unknown`, commits
+  label (known op/`/health`/`/metrics`, else `/unknown`, commits
   f03416986/7071f636b) — so a `?q=` search name, a caller-supplied or
   unknown path segment, or a query value is not kept in either log.
   The dashboard's more specific Host-refusal, over-capacity, and
@@ -504,6 +504,18 @@ These are checked behaviors, not guarantees beyond their stated scope.
   cannot emit non-strict JSON. `utils.parse_int_literal` treats `010` as
   decimal ten by default.
   `utils.parse_c_integer_literal` follows C syntax and reads it as octal eight.
+- **Unpinned-epoch time-varying macros never hit the compile store.**
+  When no epoch is pinned and the unit source names
+  `__DATE__`/`__TIME__`/`__TIMESTAMP__` (expanding from the build
+  clock/zone), the key salt in `src/rebrew/compiler/cache.py` salts
+  the digest per call (`os.urandom(32)`, `_TIME_VARYING_RE`, commit
+  8dcf721a6) so later bytes never reuse first-compile bytes;
+  header-carried macros are not scanned (named ceiling at the site).
+- **Persisted STATUS is canonical.** The writers in
+  `src/rebrew/metadata/functions.py` alias-fold/upper-case the value
+  and require it in `KNOWN_STATUSES` (empty allowed) before writing
+  (commit 30aacd242), so no writer persists a spelling readers will
+  not recognize.
 - **Content-digest cache keys.** The verify-cache sidecar/memo and the metadata document/member caches key on a SHA-256 content digest on every read, so an equal-size rewrite — including one with a restored mtime on an aged file, where stat alone cannot distinguish the new bytes — is not served pre-rewrite bytes/verdicts (`_content_hash` in `src/rebrew/verify/cache.py`, `_parsed_member` in `src/rebrew/metadata/files.py`, `store.digest()` beside the fingerprint in `src/rebrew/metadata/document.py` `cache_key`; a changed file mid-read is not memoized). Inside 2 s after mtime — where an equal-size rewrite can share one stat tick on coarse-timestamp filesystems — the source/headers fingerprints likewise revalidate by SHA-256 (2 s window via `_is_racy`/`is_racy_stat` in `src/rebrew/verify/hash.py`/`utils.py`). The plain in-process stat-keyed memos with no content-hash fallback — `_obj_table` in `src/rebrew/data/layout.py`, `image_sha256` in `src/rebrew/buildsys/linked_exact.py`, `_source_sha` in `src/rebrew/matcher/solutions.py` — instead skip both lookup and publish inside the racy window (`is_racy_stat`/`_is_racy`), so a same-tick rewrite re-reads/re-parses rather than serving previous bytes. `_source_body` in `src/rebrew/verify/hash.py` is the exception since commit e85dec66f: inside the racy window its hit is never served blindly — the file is re-read, the digest checked before serving, a changed body replaces the stale entry under the same key, and no new entry is published under a shareable stat identity. Older files keep the stat fast path for the fingerprint memos.
 - **Ops download client lifetime.** `download_file` closes its `httpx.Client`
   through a context manager.
@@ -548,8 +560,12 @@ These are checked behaviors, not guarantees beyond their stated scope.
   compiling-op refusals keep their `remote_compile` totals, including
   the transport engine-failure 500 (`_request_error_body` in
   `src/rebrew/ops/http.py`).
-- **Backup carry for exports and transfer snapshots.** Metadata backup
-  bundles carry in-tree `coverage-*.toml` exports and TOML-backend
+- **Backup carry for the include-closure sidecar.** The
+  `.rebrew/include-closures.json` sidecar rides metadata bundles
+  checksum/object-validated and restored 0600
+  (`src/rebrew/metadata/sqlite.py`, commit 6cbb16418); exports below
+  ride alongside it. Metadata backup bundles carry in-tree
+  `coverage-*.toml` exports and TOML-backend
   `.before-transfer` snapshots beside each store
   (`extra_durable_sources` in `src/rebrew/metadata/sqlite.py`); durable
   sources not carried are named (`uncarried_backup_references`) instead
@@ -561,7 +577,9 @@ These are checked behaviors, not guarantees beyond their stated scope.
   (`_snapshot_functions_store` in `src/rebrew/intake.py`, commit
   bcb96cf28), so a prune mistake is restorable there as under
   `orphans prune`. An absolute `--output` outside the tree
-  remains the operator's separate copy.
+  remains the operator's separate copy. Bundle staging fsyncs before
+  rename and preserved-copy rotation is bounded at 1024 slots
+  (commit 57f66e065).
 - **Latency, coverage-percent, and token-estimate guards.** Ops and
   dashboard latency aggregation drops a non-finite/negative clock step
   to 0.0 (`OpsServer.record_request` in `src/rebrew/ops/http.py`,
