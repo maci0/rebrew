@@ -75,6 +75,10 @@ MOVING_RELEASE_URL_MARKERS = (
     "/releases/download/latest/",
     "/releases/download/main/",
     "/releases/download/master/",
+    "/releases/download/release/",
+    "/releases/download/cp/",
+    "/releases/download/initial/",
+    "/releases/download/n64/",
     "/tar.gz/refs/tags/",
 )
 

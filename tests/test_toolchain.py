@@ -1770,6 +1770,29 @@ class TestToolchainSources:
             assert len(src.sha256) == 64, name
             assert src.layout == "tar-strip1", name
 
+    def test_versionless_release_tags_are_moving(self) -> None:
+        """Tags without a version number can be republished in place.
+
+        ``release`` (pret/agbcc), ``cp`` (agbccpp), ``initial``
+        (powerpc-darwin-cross) and ``n64`` (pcsx-redux) name no immutable
+        version, so check-updates must re-hash them instead of reporting
+        the source static. Versioned tags (``0.17``, ``fe8j-v1``) stay
+        static."""
+        from rebrew.toolchain_cli.updates import is_moving_release_url
+
+        for url in (
+            "https://github.com/pret/agbcc/releases/download/release/agbcc.tar.gz",
+            "https://github.com/notyourav/agbcc/releases/download/cp/agbcc.tar.gz",
+            "https://github.com/ChrisNonyminus/powerpc-darwin-cross/releases/download/initial/gcc.tar.gz",
+            "https://github.com/Mr-Wiseguy/pcsx-redux/releases/download/n64/cc1n64.exe",
+        ):
+            assert is_moving_release_url(url), url
+        for url in (
+            "https://github.com/decompals/old-gcc/releases/download/0.17/gcc-2.5.7.tar.gz",
+            "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz",
+        ):
+            assert not is_moving_release_url(url), url
+
 
 class TestCompatLinksRemoved:
     """The legacy `tools/<name> → toolchain/<dir>` compat symlinks are gone:
