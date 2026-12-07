@@ -48,12 +48,12 @@ class TestInventoryRepair:
         )
         update_source_status(cfg.metadata_dir, "EXACT", va=0x401000, module="GAME")
         metadata = cfg.metadata_dir / "rebrew-functions.toml"
-        metadata_before = metadata.read_bytes(), metadata.stat()
-        snapshot = inventory.read_bytes(), inventory.stat()
+        metadata_before = metadata.read_bytes(), metadata.stat().st_mtime_ns
+        snapshot = inventory.read_bytes(), inventory.stat().st_mtime_ns
         preview = repair_inventory_extents(
             cfg, {0x401000: 16}, reason="complete native body", dry_run=True
         )
-        assert (inventory.read_bytes(), inventory.stat()) == snapshot
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == snapshot
         assert not inventory.with_suffix(".json.lock").exists()
         result = repair_inventory_extents(
             cfg,
@@ -67,7 +67,7 @@ class TestInventoryRepair:
         assert document[0]["size"] == 16
         assert document[0]["extent_history"][0]["old_size"] == 40
         assert result["measurements_changed"] is False
-        assert (metadata.read_bytes(), metadata.stat()) == metadata_before
+        assert (metadata.read_bytes(), metadata.stat().st_mtime_ns) == metadata_before
 
     @pytest.mark.parametrize(
         "updates",
@@ -84,10 +84,10 @@ class TestInventoryRepair:
         self, tmp_path: Path, updates: dict[int, int], dry_run: bool
     ) -> None:
         cfg, inventory = _project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError):
             repair_inventory_extents(cfg, updates, reason="native evidence", dry_run=dry_run)
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
         assert not inventory.with_suffix(".json.lock").exists()
 
     @pytest.mark.parametrize("changed", ["binary", "inventory"])
@@ -101,12 +101,12 @@ class TestInventoryRepair:
             cfg.target_binary.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
         else:
             inventory.write_text(inventory.read_text() + "\n")
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="inputs changed"):
             repair_inventory_extents(
                 cfg, {0x401000: 16}, reason="proof", expected_digest=preview["input_digest"]
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_multiple_rows_publish_once(self, tmp_path: Path) -> None:
         from rebrew.utils import atomic_write_text
@@ -129,10 +129,10 @@ class TestInventoryRepair:
     ) -> None:
         cfg, inventory = _project(tmp_path)
         inventory.write_text(json.dumps(document))
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError):
             repair_inventory_extents(cfg, {0x401000: 8}, reason="proof", dry_run=True)
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
 
 class TestReviewedAdmission:
@@ -142,7 +142,7 @@ class TestReviewedAdmission:
         from rebrew.app.main import app
 
         cfg, inventory = _project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with patch("rebrew.binary.inventory_repair.require_config", return_value=cfg):
             result = CliRunner().invoke(
                 app,
@@ -159,7 +159,7 @@ class TestReviewedAdmission:
             )
         assert result.exit_code == 0, result.output
         assert json.loads(result.stdout)["repairs"][0]["old_size"] is None
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_sync_rows_carries_a_shrunk_extent_into_the_row(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner
@@ -214,12 +214,12 @@ class TestReviewedAdmission:
     def test_admit_missing_function_preserves_existing_evidence(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         original = json.loads(inventory.read_text())
-        snapshot = inventory.read_bytes(), inventory.stat()
+        snapshot = inventory.read_bytes(), inventory.stat().st_mtime_ns
         updates = {0x401000: 16, 0x401010: 3}
         preview = repair_inventory_extents(
             cfg, updates, reason="reviewed native entries", add_missing=True, dry_run=True
         )
-        assert (inventory.read_bytes(), inventory.stat()) == snapshot
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == snapshot
         assert not inventory.with_suffix(".json.lock").exists()
         repair_inventory_extents(
             cfg,
@@ -236,30 +236,30 @@ class TestReviewedAdmission:
         assert rows[1]["size"] == 3
         assert rows[1]["extent_history"][0]["old_size"] is None
         assert not (cfg.metadata_dir / "rebrew-functions.toml").exists()
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         result = repair_inventory_extents(
             cfg, updates, reason="reviewed native entries", add_missing=True
         )
         assert result["repairs"] == []
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     @pytest.mark.parametrize("updates", [{0x401010: 3}, {0x40101F: 3}, {0x900000: 3}])
     def test_admission_rejects_overlap_and_noncode_without_writes(
         self, tmp_path: Path, updates: dict[int, int]
     ) -> None:
         cfg, inventory = _project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError):
             repair_inventory_extents(
                 cfg, updates, reason="reviewed native entry", add_missing=True, dry_run=True
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     @pytest.mark.parametrize("changed", ["updates", "reason", "add_missing"])
     def test_preview_binds_the_reviewed_operation(self, tmp_path: Path, changed: str) -> None:
         cfg, inventory = _project(tmp_path)
         preview = repair_inventory_extents(cfg, {0x401000: 16}, reason="native proof", dry_run=True)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="inputs changed"):
             repair_inventory_extents(
                 cfg,
@@ -268,7 +268,7 @@ class TestReviewedAdmission:
                 add_missing=changed == "add_missing",
                 expected_digest=preview["input_digest"],
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
 
 class TestActualFileExtent:
@@ -278,10 +278,10 @@ class TestActualFileExtent:
         cfg, inventory = _project(tmp_path)
         section = load_binary(cfg.target_binary).sections[".text"]
         cfg.target_binary.write_bytes(cfg.target_binary.read_bytes()[: section.file_offset + 4])
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="complete file-backed executable span"):
             repair_inventory_extents(cfg, {0x401000: 16}, reason="proof", dry_run=True)
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
         assert not inventory.with_suffix(".json.lock").exists()
 
 
@@ -293,7 +293,7 @@ class TestReviewedInventoryProtection:
 
         cfg, inventory = _project(tmp_path)
         repair_inventory_extents(cfg, {0x401000: 16}, reason="native body evidence")
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with (
             patch("rebrew.binary.discover.resolve_binary_arg", return_value=cfg.target_binary),
             patch(
@@ -310,7 +310,7 @@ class TestReviewedInventoryProtection:
                 target=None,
             )
         assert caught.value.exit_code == 2
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
 
 def _contiguous_project(tmp_path: Path) -> tuple[ProjectConfig, Path]:
@@ -357,7 +357,7 @@ class TestInventoryMerge:
     def test_merge_replay_is_already_applied_noop(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         repair_inventory_extents(cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)])
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         result = repair_inventory_extents(
             cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)]
         )
@@ -371,7 +371,7 @@ class TestInventoryMerge:
             }
         ]
         assert result["repairs"] == []
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
         # A tail never recorded in the head's history still fails.
         with pytest.raises(ValueError, match="absent"):
             repair_inventory_extents(cfg, {}, reason="x", merges=[(0x401000, 0x401099)])
@@ -385,7 +385,7 @@ class TestInventoryMerge:
             merges=[(0x401000, 0x401010), (0x401000, 0x401018)],
             dry_run=True,
         )
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         repair_inventory_extents(
             cfg,
             {},
@@ -400,7 +400,7 @@ class TestInventoryMerge:
             0x401010,
             0x401018,
         ]
-        assert (inventory.read_bytes(), inventory.stat()) != before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) != before
 
     @pytest.mark.parametrize(
         "merges",
@@ -416,10 +416,10 @@ class TestInventoryMerge:
         self, tmp_path: Path, merges: list[tuple[int, int]], dry_run: bool
     ) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError):
             repair_inventory_extents(cfg, {}, reason="proof", merges=merges, dry_run=dry_run)
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
         assert not inventory.with_suffix(".json.lock").exists()
 
     @pytest.mark.parametrize("dry_run", [True, False])
@@ -428,40 +428,40 @@ class TestInventoryMerge:
         rows = json.loads(inventory.read_text())
         rows[0]["size"] = 24
         inventory.write_text(json.dumps(rows))
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="next"):
             repair_inventory_extents(
                 cfg, {}, reason="proof", merges=[(0x401000, 0x401018)], dry_run=dry_run
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_merge_rejects_tail_overlapping_next_row(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         rows = json.loads(inventory.read_text())
         rows[1]["size"] = 16
         inventory.write_text(json.dumps(rows))
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="next"):
             repair_inventory_extents(
                 cfg, {}, reason="proof", merges=[(0x401000, 0x401010)], dry_run=True
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_merge_and_resize_of_one_row_is_refused(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="both merged and resized"):
             repair_inventory_extents(
                 cfg, {0x401000: 8}, reason="proof", merges=[(0x401000, 0x401010)]
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_preview_digest_binds_the_merge_list(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
         preview = repair_inventory_extents(
             cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)], dry_run=True
         )
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError, match="inputs changed"):
             repair_inventory_extents(
                 cfg,
@@ -470,7 +470,7 @@ class TestInventoryMerge:
                 merges=[(0x401000, 0x401018)],
                 expected_digest=preview["input_digest"],
             )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_merge_leaves_source_metadata_untouched(self, tmp_path: Path) -> None:
         cfg, inventory = _contiguous_project(tmp_path)
@@ -485,9 +485,9 @@ class TestInventoryMerge:
             size=16,
         )
         metadata = cfg.metadata_dir / "rebrew-functions.toml"
-        before = metadata.read_bytes(), metadata.stat()
+        before = metadata.read_bytes(), metadata.stat().st_mtime_ns
         repair_inventory_extents(cfg, {}, reason="one routine", merges=[(0x401000, 0x401010)])
-        assert (metadata.read_bytes(), metadata.stat()) == before
+        assert (metadata.read_bytes(), metadata.stat().st_mtime_ns) == before
 
 
 class TestMergeCli:
@@ -497,7 +497,7 @@ class TestMergeCli:
         from rebrew.app.main import app
 
         cfg, inventory = _contiguous_project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with patch("rebrew.binary.inventory_repair.require_config", return_value=cfg):
             result = CliRunner().invoke(
                 app,
@@ -515,7 +515,7 @@ class TestMergeCli:
         assert result.exit_code == 0, result.output
         payload = json.loads(result.stdout)
         assert payload["merges"][0]["tail"] == "0x401010"
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_cli_rejects_a_merge_without_equals(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner
@@ -523,7 +523,7 @@ class TestMergeCli:
         from rebrew.app.main import app
 
         cfg, inventory = _contiguous_project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with patch("rebrew.binary.inventory_repair.require_config", return_value=cfg):
             result = CliRunner().invoke(
                 app,
@@ -542,14 +542,14 @@ class TestMergeCli:
         # for exit 1 (mismatch outcome) or a crash with a different message.
         assert result.exit_code == 2
         assert "merges require 0xHEAD=0xTAIL" in result.stderr
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
 
 class TestReviewedRetirement:
     def test_retirement_and_enclosing_replacement_keep_receipt(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
         original = json.loads(inventory.read_text())
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         preview = repair_inventory_extents(
             cfg,
             {0x401000: 48},
@@ -557,7 +557,7 @@ class TestReviewedRetirement:
             reason="interior discovery artifact",
             dry_run=True,
         )
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
         assert preview["retirements"][0]["row"] == original[1]
         result = repair_inventory_extents(
             cfg,
@@ -570,6 +570,41 @@ class TestReviewedRetirement:
         assert len(json.loads(inventory.read_text())) == 1
         assert json.loads(inventory.read_text())[0]["size"] == 48
         assert result["measurements_changed"] is False
+
+    def test_replayed_retirement_converges_without_rewrite(self, tmp_path: Path) -> None:
+        cfg, inventory = _project(tmp_path)
+        preview = repair_inventory_extents(
+            cfg,
+            {0x401000: 48},
+            retire=[0x401020],
+            reason="interior discovery artifact",
+            dry_run=True,
+        )
+        repair_inventory_extents(
+            cfg,
+            {0x401000: 48},
+            retire=[0x401020],
+            reason="interior discovery artifact",
+            expected_digest=preview["input_digest"],
+        )
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
+        replay_preview = repair_inventory_extents(
+            cfg,
+            {0x401000: 48},
+            retire=[0x401020],
+            reason="interior discovery artifact",
+            dry_run=True,
+        )
+        assert replay_preview["retirements"][0]["already_applied"] is True
+        result = repair_inventory_extents(
+            cfg,
+            {0x401000: 48},
+            retire=[0x401020],
+            reason="interior discovery artifact",
+            expected_digest=replay_preview["input_digest"],
+        )
+        assert result["retirements"][0]["already_applied"] is True
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_missing_head_can_replace_retired_interior_row(self, tmp_path: Path) -> None:
         cfg, inventory = _project(tmp_path)
@@ -596,10 +631,10 @@ class TestReviewedRetirement:
         self, tmp_path: Path, retire: list[int]
     ) -> None:
         cfg, inventory = _project(tmp_path)
-        before = inventory.read_bytes(), inventory.stat()
+        before = inventory.read_bytes(), inventory.stat().st_mtime_ns
         with pytest.raises(ValueError):
             repair_inventory_extents(cfg, {}, retire=retire, reason="proof")
-        assert (inventory.read_bytes(), inventory.stat()) == before
+        assert (inventory.read_bytes(), inventory.stat().st_mtime_ns) == before
 
     def test_cli_retirement_requires_reviewed_digest(self, tmp_path: Path) -> None:
         from typer.testing import CliRunner

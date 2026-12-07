@@ -137,6 +137,8 @@ def repair_inventory_extents(
     inventory start. Preview creates no files; apply rechecks both full inputs
     under the inventory lock before one atomic publication. Explicit admission
     may add reviewed missing entries, but cannot overlap any retained extent.
+    Replaying a retirement whose row is already absent under a retained
+    covering extent is an already-applied no-op, as with merges below.
 
     A merge pair ``(head, tail)`` is the inverse of a split: when the head row
     is immediately followed by the tail row and the reviewed evidence shows one
@@ -230,6 +232,30 @@ def repair_inventory_extents(
         retired = []
         for va in sorted(retire_list):
             if va not in rows:
+                # Replayed retirement (retry after lost response, crash-
+                # restart): the row is already gone. Converge as
+                # already-applied instead of failing, matching the merge
+                # replay above. Only when the retirement is not stale:
+                # covered by a retained extent (adjacent resize in the
+                # same reviewed batch widened over the interior row).
+                covering = [
+                    r
+                    for rva, r in rows.items()
+                    if rva < va
+                    and rva
+                    + (r["size"] if isinstance(r["size"], int) else parse_int_literal(str(r["size"])))
+                    > va
+                ]
+                if covering:
+                    retired.append(
+                        {
+                            "va": f"0x{va:x}",
+                            "row": None,
+                            "reason": reason.strip(),
+                            "already_applied": True,
+                        }
+                    )
+                    continue
                 raise ValueError(f"retirement address 0x{va:x} is absent from inventory")
             row = rows.pop(va)
             if row.get("_generated_by"):
@@ -436,7 +462,7 @@ def repair_inventory_extents(
             if (
                 report["repairs"]
                 or any(not merge.get("already_applied") for merge in report["merges"])
-                or report["retirements"]
+                or any(not r.get("already_applied") for r in report["retirements"])
             ):
                 atomic_write_text(
                     inventory,
