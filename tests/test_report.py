@@ -343,16 +343,23 @@ class TestAdjacencyListLabels:
         row = _string_rows_html([(_ascii_string(0x2000, long_text), xrefs)])
         assert "title=" not in row
         # Each summary names the string it expands (WCAG 4.1.2): a list of
-        # summaries alone is a list of identical long strings otherwise.
+        # summaries alone is a list of identical long strings otherwise. The
+        # accessible name also carries the visible preview text, so a voice
+        # command naming what is on screen ("Show full string… AAAA…") matches
+        # the control (WCAG 2.5.3) instead of being matched only by address.
+        preview = "A" * 80 + "…"
         assert (
-            f"<summary aria-label='Show full string at 0x00002000'>{'A' * 80}…</summary>"
+            f"<summary aria-label='Show full string at 0x00002000: {preview}'>{preview}</summary>"
             in row
         )
         assert f"{long_text}</details>" in row
+        refs_preview = (
+            "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004 (+2 more)"
+        )
         assert (
-            "<summary aria-label='Show all 7 references to string at 0x00002000'>"
-            "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004"
-            " (+2 more)</summary>0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004,"
+            f"<summary aria-label='Show all 7 references to string at 0x00002000: "
+            f"{refs_preview}'>{refs_preview}</summary>"
+            "0x00001000, 0x00001001, 0x00001002, 0x00001003, 0x00001004,"
             " 0x00001005, 0x00001006</details>" in row
         )
 
