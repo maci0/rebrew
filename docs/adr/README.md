@@ -48,10 +48,10 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 018 | [Single-file verify scope and baseline](018-single-file-verify.md) |
 | 019 | [Todo blocked category](019-todo-blocked.md) *(superseded by [025](025-remove-todo-blocked-lens.md))* |
 | 020 | [Init scaffolding skill](020-init-skill.md) |
-| 021 | [Batch container compiles](021-batch-compiles.md) *(amended 2026-10-11 for nested sources; see status line)* |
+| 021 | [Batch container compiles](021-batch-compiles.md) *(accepted; amended 2026-10-11 for nested sources, see Decision)* |
 | 022 | [Shared single-file imports (`source import-related --shared`)](022-shared-single-file-imports.md) *(amended by [030](030-address-only-source.md))* |
 | 023 | [Markers: TOML single source (pure-C sources)](023-markers-toml-single-source.md) *(superseded by [030](030-address-only-source.md))* |
-| 024 | [PROVEN is not matched and not sticky](024-proven-is-not-matched.md) |
+| 024 | [PROVEN is not matched and not sticky](024-proven-is-not-matched.md) *(accepted; amended for lint W028, see Decision)* |
 | 025 | [Remove the todo blocked lens](025-remove-todo-blocked-lens.md) |
 | 026 | [One installed CLI for routine commands](026-unified-cli-entry-point.md) *(amended by [027](027-build-hooks-under-umbrella.md))* |
 | 027 | [Build hooks under the umbrella CLI](027-build-hooks-under-umbrella.md) *(amended by [028](028-cli-domains-and-explicit-operations.md))* |
@@ -63,4 +63,4 @@ maps old routes to new ones, and [CLI.md](../CLI.md) has current flags.
 | 033 | [Source evidence shares the function metadata store](033-consolidated-source-evidence.md) |
 | 034 | [Managed metadata storage backends](034-metadata-storage-backends.md) *(amended by [035](035-metadata-replication.md))* |
 | 035 | [Ordered metadata reads and durable replicated writes](035-metadata-replication.md) |
-| 036 | [Supervised subprocesses for tenant parsers](036-supervised-tenant-parsers.md) |
+| 036 | [Supervised subprocesses for tenant parsers](036-supervised-tenant-parsers.md) *(accepted; stage (c) partial, see status line)* |

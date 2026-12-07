@@ -88,6 +88,8 @@ read-only. `summary` previews field changes without applying them, and
 can initialize missing peer-baseline fields from the existing baseline.
 `push` / `pull` / `export` / `init` also accept `--user FILTER` (the
 BinSync user rebrew writes as); `pull` / `import` accept `--create-missing`.
+`summary` accepts `--module` but not `--dry-run` or `--user`; `overlay`
+accepts neither `--user` nor `--create-missing`.
 
 ### F2: `push` writes via declib
 

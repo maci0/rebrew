@@ -1,6 +1,6 @@
 # ADR-036: Supervised subprocesses for tenant parsers
 
-- **Status**: Accepted (stage (c) partial: other tenant parsers still run in process, named in-process under the coverage rule in the Decision)
+- **Status**: Accepted. Stage (c) is partial: other tenant parsers still run in process, named in-process under the coverage rule in the Decision.
 - **Date**: 2026-11-30
 
 ## Context
