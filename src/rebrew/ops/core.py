@@ -619,9 +619,25 @@ CFLAGS_MAX_CHARS = 256
 _CFLAGS_TOKEN = re.compile(r"[/-][A-Za-z0-9_:=.+-]+")
 # Case-sensitive: /O1 and /MT are flags, /Fo names an output. MSVC-style options
 # first, then the GCC-style options that take a path or run another program.
+# The POSIX side also refuses the options that consume a following argv
+# token as a path, sysroot, overlay, plugin or pass-through: a token tail
+# cannot name them (``-Xpreprocessor`` carries its payload in the next
+# token), so each is listed whole. The trailing comma in ``-Wa,``/``-Wp,``
+# tails is not a plain token, so the bare ``-Wa``/``-Wp`` forms need their
+# own entries. On the MSVC side, ``/export:``/``/ALTERNATENAME:``/``/merge:``
+# are linker directives ``cl /link`` would act on, and ``/analyze:plugin=``
+# loads a plugin DLL. The remote backend applies the same rule (see module
+# doc).
 _CFLAGS_REFUSED = re.compile(
     r"/(?:F|I|Y|AI|Tc|Tp|LD)|/(?:E|EP|P)$|/[Ll][Ii][Nn][Kk]"
+    r"|/(?:export|ALTERNATENAME|merge)(?:[:=]|$)"
+    r"|/analyze:plugin"
     r"|-(?:o|I|L|l|B|T|x|M|include|isystem|iquote|specs|wrapper|Xlinker|fplugin|dump)"
+    r"|--?"
+    r"(?:imacros|idirafter|iwithprefix|iwithprefixbefore|iprefix|isysroot|sysroot"
+    r"|resource-dir|ivfsoverlay|internal-isystem|gcc-toolchain"
+    r"|Xpreprocessor|Xassembler|Xassembler-with-cpp|Xcompiler|Xclang|mllvm"
+    r"|Wa|Wp|plugin)(?:$|[=])"
 )
 
 
