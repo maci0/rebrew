@@ -275,7 +275,13 @@ from rebrew.config.env import (
     check_env_display as check_env_display,
 )
 from rebrew.config.env import (
+    check_env_file_path as check_env_file_path,
+)
+from rebrew.config.env import (
     check_env_insecure_cluster_host as check_env_insecure_cluster_host,
+)
+from rebrew.config.env import (
+    check_env_job_compile_socket as check_env_job_compile_socket,
 )
 from rebrew.config.env import (
     check_env_job_docker_image as check_env_job_docker_image,
@@ -311,6 +317,12 @@ from rebrew.config.env import (
     check_env_ops_token as check_env_ops_token,
 )
 from rebrew.config.env import (
+    check_env_positive_int as check_env_positive_int,
+)
+from rebrew.config.env import (
+    check_env_progress_fd as check_env_progress_fd,
+)
+from rebrew.config.env import (
     check_env_recompile_api_key as check_env_recompile_api_key,
 )
 from rebrew.config.env import (
@@ -318,6 +330,9 @@ from rebrew.config.env import (
 )
 from rebrew.config.env import (
     check_env_toolchain_pin as check_env_toolchain_pin,
+)
+from rebrew.config.env import (
+    check_env_unix_time as check_env_unix_time,
 )
 from rebrew.config.env import (
     check_env_wineprefix as check_env_wineprefix,
@@ -565,7 +580,9 @@ __all__ = [
     "check_env_absolute_executable",
     "check_env_dir",
     "check_env_display",
+    "check_env_file_path",
     "check_env_insecure_cluster_host",
+    "check_env_job_compile_socket",
     "check_env_job_docker_image",
     "check_env_job_token",
     "check_env_jobs_addr",
@@ -577,9 +594,12 @@ __all__ = [
     "check_env_ops_existing_dir",
     "check_env_ops_positive_int",
     "check_env_ops_token",
+    "check_env_positive_int",
+    "check_env_progress_fd",
     "check_env_recompile_api_key",
     "check_env_source_date_epoch",
     "check_env_toolchain_pin",
+    "check_env_unix_time",
     "check_env_wineprefix",
     "check_project_address_comment_patterns",
     "check_project_document",

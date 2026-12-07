@@ -2934,6 +2934,64 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_LLM_MAX_REQUESTS": ""})
         assert not env_knob_errors({"REBREW_LLM_TIMEOUT": ""})
 
+    def test_worker_and_child_knobs_are_reported(self) -> None:
+        """Child-command knobs are validated like the operator ones.
+
+        ``REBREW_WORKER_MAX_JOBS`` / ``REBREW_WORKER_ADDRESS_COMMENTS`` /
+        ``REBREW_PROGRESS_FD`` / ``REBREW_CALL_DEADLINE`` /
+        ``REBREW_SKIPPED_RECORDS_FILE`` / ``REBREW_JOB_COMPILE_SOCKET`` /
+        ``REBREW_UNSHARE_SESSIONS`` are set by ``rebrew ops`` on its child
+        commands and read lazily there, so a typo aborted a child mid-call
+        instead of being named by ``cfg effective``.  The strict-replies and
+        Ghidra endpoint knobs are operator-set and read the same way.
+        """
+        from rebrew.config import env_knob_errors
+
+        assert env_knob_errors({"REBREW_GHIDRA_MCP_ENDPOINT": "ftp://x"})
+        assert not env_knob_errors({"REBREW_GHIDRA_MCP_ENDPOINT": "https://h:1"})
+        assert not env_knob_errors({"REBREW_GHIDRA_MCP_ENDPOINT": ""})
+        assert env_knob_errors({"REBREW_OPS_STRICT_REPLIES": "maybe"})
+        assert not env_knob_errors({"REBREW_OPS_STRICT_REPLIES": "false"})
+        assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "0"})
+        assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "abc"})
+        assert not env_knob_errors({"REBREW_WORKER_MAX_JOBS": "2"})
+        assert env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "maybe"})
+        assert not env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "1"})
+        assert env_knob_errors({"REBREW_PROGRESS_FD": "99999"})
+        assert not env_knob_errors({"REBREW_PROGRESS_FD": "1"})
+        assert env_knob_errors({"REBREW_CALL_DEADLINE": "not-a-time"})
+        assert env_knob_errors({"REBREW_CALL_DEADLINE": "inf"})
+        assert not env_knob_errors({"REBREW_CALL_DEADLINE": "1730000000"})
+        assert env_knob_errors({"REBREW_SKIPPED_RECORDS_FILE": "relative/x"})
+        assert not env_knob_errors({"REBREW_SKIPPED_RECORDS_FILE": "/tmp/x.json"})
+        assert env_knob_errors({"REBREW_JOB_COMPILE_SOCKET": "relative/sock"})
+        assert not env_knob_errors({"REBREW_JOB_COMPILE_SOCKET": "/run/rebrew-job/owner.sock"})
+        assert env_knob_errors({"REBREW_UNSHARE_SESSIONS": "relative.sock"})
+        assert not env_knob_errors({"REBREW_UNSHARE_SESSIONS": "/run/sessions.sock"})
+
+    def test_worker_address_comments_env_is_a_strict_bool(self, monkeypatch: Any) -> None:
+        """A mistyped worker flag is refused, not read as on by truthiness.
+
+        ``check_address_comment_pattern`` read the variable with
+        ``os.environ.get(...)`` truthiness, so ``REBREW_WORKER_ADDRESS_COMMENTS=maybe``
+        (or ``=0``) turned the gate on; ``=0`` is now off and ``=maybe`` a
+        ``ConfigError`` naming the knob, like every other boolean env knob.
+        """
+        from rebrew.config import (
+            WORKER_ADDRESS_COMMENTS_ENV,
+            ConfigError,
+            check_address_comment_pattern,
+        )
+
+        monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "maybe")
+        with pytest.raises(ConfigError, match=WORKER_ADDRESS_COMMENTS_ENV):
+            check_address_comment_pattern("custom")
+        monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "0")
+        check_address_comment_pattern("custom")
+        monkeypatch.setenv(WORKER_ADDRESS_COMMENTS_ENV, "1")
+        with pytest.raises(Exception, match="must use the built-in pattern"):
+            check_address_comment_pattern("custom")
+
     def test_go_jobs_knobs_are_reported(self, tmp_path: Path) -> None:
         """Go ``rebrew-jobs`` env knobs are validated like the ops ones.
 

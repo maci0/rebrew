@@ -18,6 +18,7 @@ from rebrew.config.constants import (
     ADDRESS_COMMENT_TEMPLATES,
     DEFAULT_ADDRESS_COMMENT_REGEX,
 )
+from rebrew.config.env import parse_env_bool
 from rebrew.config.schema import (
     as_table,
     normalized_targets,
@@ -53,7 +54,16 @@ def worker_address_comments() -> Generator[None]:
 def check_address_comment_pattern(regex: object, *, worker: bool = False) -> None:
     """Refuse custom expressions before a worker compiles or matches them."""
     if regex != DEFAULT_ADDRESS_COMMENT_REGEX and (
-        worker or _WORKER_ADDRESS_COMMENTS.get() or os.environ.get(WORKER_ADDRESS_COMMENTS_ENV)
+        worker
+        or _WORKER_ADDRESS_COMMENTS.get()
+        or (
+            os.environ.get(WORKER_ADDRESS_COMMENTS_ENV) is not None
+            and parse_env_bool(
+                WORKER_ADDRESS_COMMENTS_ENV,
+                os.environ.get(WORKER_ADDRESS_COMMENTS_ENV, ""),
+                default=False,
+            )
+        )
     ):
         raise WorkerAddressCommentPatternError(
             "address_comments.regex must use the built-in pattern in a shared worker"

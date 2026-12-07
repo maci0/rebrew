@@ -187,9 +187,9 @@ def _helper(root: Path) -> Path:
     # built with still match.  Comparing the recorded values in the hit
     # path (instead of merely recording them) makes a toolchain
     # upgrade rebuild instead of reusing a stale helper.
-    epoch = os.environ.get("SOURCE_DATE_EPOCH", "0")
-    if not epoch.isdigit():
-        epoch = "0"
+    from rebrew.config import source_date_epoch
+
+    epoch = source_date_epoch() or "0"
     cc, pkg = shutil.which("cc"), shutil.which("pkg-config")
     if not cc or not pkg:
         raise UnshareError(

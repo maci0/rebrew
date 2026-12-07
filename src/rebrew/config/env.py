@@ -19,6 +19,7 @@ from rebrew.config.constants import (
     DEFAULT_LLM_MAX_TOKENS,
     DEFAULT_LLM_TIMEOUT,
     ENV_DISPLAY_RE,
+    GHIDRA_MCP_ENDPOINT_ENV,
     KEY_CONTROL_RE,
     KUNA_SPECS_ENV,
     LLM_PROJECT_ENDPOINT_TRUST_ENV,
@@ -30,6 +31,7 @@ from rebrew.config.constants import (
     REBREW_FLIRT_SIGS_DIR_ENV,
     REBREW_PROJECTS_ROOT_ENV,
     REBREW_SKILLS_DIR_ENV,
+    STRICT_REPLIES_ENV,
     TOOLCHAIN_OVERLAY_ENV,
     XVFB_DISPLAY_ENV,
     config_warn,
@@ -242,6 +244,21 @@ def warn_env_dir(name: str, raw: str) -> None:
         config_warn(str(exc))
 
 
+def check_env_file_path(raw: str, *, name: str) -> None:
+    """Raise when the named env value is present but not an absolute file path.
+
+    The parent directory need not exist yet: the consumer writes the file
+    at exit, creating it.  A relative value would resolve against whatever
+    cwd the child happens to run in, which is never the cwd the parent
+    meant, so it is refused here instead of failing the write at exit.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    if not Path(value).expanduser().is_absolute():
+        raise ConfigError(f"{name}={value!r} must be an absolute path")
+
+
 def check_env_display(raw: str) -> None:
     """Raise unless ``REBREW_XVFB_DISPLAY`` is a local ``:N`` / ``:N.S`` display.
 
@@ -435,6 +452,61 @@ def check_env_job_docker_image(raw: str) -> None:
         )
 
 
+def check_env_positive_int(raw: str, *, name: str) -> None:
+    """Raise when the named env value is present but not a positive integer."""
+    value = raw.strip()
+    if not value:
+        return
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name}={value!r} is not an int") from exc
+    if parsed < 1:
+        raise ConfigError(f"{name}={value!r} must be >= 1")
+
+
+def check_env_unix_time(raw: str, *, name: str) -> None:
+    """Raise when the named env value is present but not a finite Unix time."""
+    value = raw.strip()
+    if not value:
+        return
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise ConfigError(f"{name}={value!r} must be a finite Unix time") from exc
+    if parsed != parsed or abs(parsed) == float("inf"):  # noqa: PLR0124 - NaN check
+        raise ConfigError(f"{name}={value!r} must be a finite Unix time")
+
+
+def check_env_progress_fd(raw: str) -> None:
+    """Raise when ``REBREW_PROGRESS_FD`` does not name an open file descriptor.
+
+    Mirrors ``ProgressReporter.from_environment``: the value must parse as
+    an integer and name a descriptor open in this process.  Without this
+    ``cfg effective`` listed the variable with no error beside it while a
+    verify child aborted on startup.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    try:
+        fd = int(value)
+        os.fstat(fd)
+    except ValueError, OSError:
+        raise ConfigError(
+            f"REBREW_PROGRESS_FD must name an open file descriptor, got {value!r}"
+        ) from None
+
+
+def check_env_job_compile_socket(raw: str) -> None:
+    """Raise when ``REBREW_JOB_COMPILE_SOCKET`` names anything but the owner socket."""
+    value = raw.strip()
+    if not value:
+        return
+    if value != "/run/rebrew-job/owner.sock":
+        raise ConfigError(f"REBREW_JOB_COMPILE_SOCKET={value!r} must be /run/rebrew-job/owner.sock")
+
+
 def check_env_ops_allowed_hosts(raw: str) -> None:
     """Raise when ``REBREW_OPS_ALLOWED_HOSTS`` holds a non-DNS host or port."""
     from rebrew.utils import fold_host
@@ -579,8 +651,36 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         if raw.strip():
             validate_llm_model(raw.strip())
 
+    def _ghidra_endpoint(raw: str) -> None:
+        if raw.strip():
+            validate_http_url(raw, GHIDRA_MCP_ENDPOINT_ENV)
+
+    def _strict_replies(raw: str) -> None:
+        parse_env_bool(STRICT_REPLIES_ENV, raw, default=False)
+
+    def _worker_address_comments(raw: str) -> None:
+        parse_env_bool("REBREW_WORKER_ADDRESS_COMMENTS", raw, default=False)
+
     return (
         (ALLOW_PRIVATE_DOWNLOAD_ENV, _allow_private_download),
+        (GHIDRA_MCP_ENDPOINT_ENV, _ghidra_endpoint),
+        (STRICT_REPLIES_ENV, _strict_replies),
+        ("REBREW_WORKER_ADDRESS_COMMENTS", _worker_address_comments),
+        (
+            "REBREW_WORKER_MAX_JOBS",
+            partial(check_env_positive_int, name="REBREW_WORKER_MAX_JOBS"),
+        ),
+        ("REBREW_PROGRESS_FD", check_env_progress_fd),
+        ("REBREW_CALL_DEADLINE", partial(check_env_unix_time, name="REBREW_CALL_DEADLINE")),
+        ("REBREW_JOB_COMPILE_SOCKET", check_env_job_compile_socket),
+        (
+            "REBREW_UNSHARE_SESSIONS",
+            partial(check_env_file_path, name="REBREW_UNSHARE_SESSIONS"),
+        ),
+        (
+            "REBREW_SKIPPED_RECORDS_FILE",
+            partial(check_env_file_path, name="REBREW_SKIPPED_RECORDS_FILE"),
+        ),
         (OTLP_ENDPOINT_ENV, _otlp_endpoint),
         ("REBREW_CONTAINER_RUNTIME", container_runtime),
         ("REBREW_OCI_RUNTIME", container_oci_runtime),
