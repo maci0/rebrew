@@ -7,7 +7,7 @@
 ### Changed
 
 - **Breaking:** `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`: `(partition, score, moves, compile_count, exhausted)`, where 6.116.0 returned four. A caller unpacking `final, best, moves, compiles` now raises `ValueError`; unpack five values, or index `[0]` to `[3]` when the flag is not needed. (D-engines12-004)
-- **Breaking:** the coverage dashboard's `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` and `rebrew.coverage.dashboard_assets.APP_JS` are the rendered page and script (dashboard card names, accessible names, `type="button"` on generated buttons), `rebrew.coverage.progress_svg.MAP_COLORS` and the progress SVG paint from the shared chrome/status tokens (`PENDING` is the `SKIP` grey `#616873`, where it was `#5a6b7a`; the ground, panels, track and type are the warm `sunken`/`surface`/`pressed` tokens in the mono stack at the shared 2px radius, and the map opens with the `0x` mug chip; the progress SVG also carries counts in `<desc>`), `rebrew.app.builtins.DOMAIN_COMPONENTS` drops the two-sentence help of the `inline-strings` source component to one sentence, and `rebrew.metadata.files.metadata_fingerprint` entries gain a sixth element, a content digest, when the file was modified within two seconds of the read, so a same-stat rewrite is not served stale: a caller comparing entries element by element across the change must compare the five stat fields. Refresh any snapshot holding the old literals; no import moves.
+- **Breaking:** the coverage dashboard's `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` and `rebrew.coverage.dashboard_assets.APP_JS` are the rendered page and script (dashboard card names, accessible names, `type="button"` on generated buttons), `rebrew.coverage.progress_svg.MAP_COLORS` and the progress SVG paint from the shared chrome/status tokens (`PENDING` is the `SKIP` grey `#616873`, where it was `#394a59`; the ground, panels, track and type are the warm `sunken`/`surface`/`pressed` tokens in the mono stack at the shared 2px radius, and the map opens with the `0x` mug chip; the progress SVG also carries counts in `<desc>`), `rebrew.app.builtins.DOMAIN_COMPONENTS` moves the `symbolize` and `check-readability` components to their split CLI modules (see the split entry below), and `rebrew.metadata.files.metadata_fingerprint` entries for a file modified within the last two seconds carry a sixth element, the SHA-256 hex digest of its bytes (`"unreadable"` when it cannot be read), where they were always `(path, mtime_ns, ctime_ns, size, ino)`; older files keep the five-element form. Callers that unpack exactly five fields must accept the longer tuple, and a caller comparing entries element by element across the change must compare the five stat fields. This serves fresh bytes after a same-stat rewrite. Refresh any snapshot holding the old literals; no import moves.
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
   binary that does not exist with `sections: null` and `unread`
   `[{"section": "sections", "reason": "missing"}]`
@@ -127,27 +127,8 @@
 - **Breaking:** the AGENTS.md that `rebrew init` and `--refresh-agents` write for an MSVC profile names one language, C89. Every MSVC profile but `msvc-6.0*` got the block "C99 subset: `for(int i=...)` OK, supports `/fp:*` and `/GS-`", beside "Language: C89" for the 16-bit, pre-6.0 and some later profiles; the MSVC 7.0, 7.1, 8.0 and 9.0 C compilers reject `for (int i = ...)`, 7.x knows neither `/fp:` nor `/GS-`, and 8.0 turns `/GS` on by default (compiled in their toolchain images). Profiles before 7.0 keep `MSVC_CONSTRAINTS`; 7.x gets the rewritten `rebrew.init_profiles.MSVC7_CONSTRAINTS` (`rebrew.init.MSVC7_CONSTRAINTS`), and 8.0 on, including `msvc-ppc-14.00.2110` and `msvc-ppc-16.00.11886`, the new `MSVC8_CONSTRAINTS`. `COMPILER_DEFAULTS` gives `msvc-7.0` through `msvc-10.0-sp1` the `lang` C89, where it said C99. (D-engines10-1013)
 - **Breaking:** `rebrew.matching.run` and `rebrew.matching.sweep` no longer import `capstone_mode_for_arch`; import it from `rebrew.formats.binary_loader`, which also has the new `capstone_target_config(cfg)` returning the `(cs_arch, mode)` the GA and both sweeps score with. (D-engines10-1209)
 - **Breaking:** `rebrew source graph --json` writes `"va": null` for a node with no address (an unresolved extern callee), where it wrote the fabricated `"0x0"`. (D-engines10-1015)
-- **Breaking:** `rebrew.metadata.files.metadata_fingerprint` entries for a
-  file modified within the last two seconds carry a sixth element, the
-  SHA-256 hex digest of its bytes (`"unreadable"` when it cannot be read),
-  where they were always `(path, mtime_ns, ctime_ns, size, ino)`; older
-  files keep the five-element form. Callers that unpack exactly five fields
-  must accept the longer tuple. This serves fresh bytes after a same-stat
-  rewrite.
-- The coverage dashboard shell and assets changed without breaking their
-  contracts: `rebrew.coverage.dashboard_assets.INDEX_HTML` and the
-  re-exported `rebrew.coverage.dashboard.INDEX_HTML` give input placeholders
-  a readable colour (`input::placeholder` with `--rb-faint` at full opacity),
-  `rebrew.coverage.dashboard_assets.APP_JS` names its summary cards from
-  their visible text (`aria-label` with the hint kept as the accessible
-  description) and gives its Reload buttons an explicit `type='button'`,
-  and `rebrew.coverage.progress_svg.MAP_COLORS` lightens the `PENDING`
-  entry from `#394a59` to `#5a6b7a` (the bar-track colour, at least the 3:1
-  non-text floor on the dashboard ground) while the progress maps gain
-  `<desc>` text alternatives. `rebrew.app.builtins.DOMAIN_COMPONENTS` now
-  carries the shorter `inline-strings` help ("Inline string-literal globals
-  from the reference binary."), dropping the `s_<hint>_<ADDR>`/`g_<hex>`
-  detail from the help text only; the command still inlines both forms.
+- The coverage dashboard shell also gives input placeholders a readable
+  colour (`input::placeholder` with `--rb-faint` at full opacity).
 
 ### Fixed
 
