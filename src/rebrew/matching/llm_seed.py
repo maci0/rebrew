@@ -116,6 +116,7 @@ lazy from rebrew.utils import (
     fold_ident,
     never_sent,
     read_capped_body,
+    redact_log_personal_data,
     retry_backoff_delay,
     strip_bidi_format,
     truncate_text,
@@ -284,15 +285,17 @@ def sanitize_log_value(value: Any, *, max_len: int = 256, secrets: Sequence[str]
     console also parses ``[...]`` as markup and a terminal interprets the
     escape sequences a control character starts.
 
-    *secrets* are literal substrings to overwrite with :data:`_REDACTED` before
-    the text leaves the process.  Each is also overwritten in its ``repr``-escaped
-    form, because a message that quotes a value with ``!r`` has escaped the
-    control characters in it and the raw secret is then no longer a substring:
+    Personal data (emails, URL queries, home paths) is redacted first, as in
+    :func:`rebrew.utils.retry_log_detail`.  *secrets* are literal substrings to
+    overwrite with :data:`_REDACTED` before the text leaves the process.  Each
+    is also overwritten in its ``repr``-escaped form, because a message that
+    quotes a value with ``!r`` has escaped the control characters in it and
+    the raw secret is then no longer a substring:
     ``_reject_control_chars_in_key`` stops that reaching the transport at all,
     and this covers any other quoting path.  A message carrying a bare secret
     is redacted by the first pass either way.
     """
-    text = str(value)
+    text = redact_log_personal_data(str(value))
     text = _CTRL_CHAR_RE.sub(" ", text)
     for secret in secrets:
         if secret:

@@ -220,8 +220,9 @@ _LOG_CONTROL_CHARS[ord("\\")] = "\\\\"
 _LOG_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _LOG_URL_RE = re.compile(r"https?://[^\s'\"<>\\]+")
 _LOG_HOME_PATH_RE = re.compile(
-    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"]+((?:/[^\s'\"]*)?)"
-    r"|(?<![\w.~/-])~((?:/[^\s'\"]*)?)"
+    r"(?<![\w.~/-])(?:[A-Za-z]:)?/(?:home|Users)/[^/\s'\"\\]+((?:/[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])(?:[A-Za-z]:)?\\(?:home|Users)\\[^\\\s'\"]+((?:\\[^\s'\"]*)?)"
+    r"|(?<![\w.~/-])~((?:[\\/][^\s'\"]*)?)"
 )
 
 
@@ -254,7 +255,9 @@ def redact_log_personal_data(text: str) -> str:
     """
     text = _LOG_URL_RE.sub(_bare_url, text)
     text = _LOG_EMAIL_RE.sub("[redacted-email]", text)
-    return _LOG_HOME_PATH_RE.sub(lambda m: m.group(1) or m.group(2) or "[redacted-home]", text)
+    return _LOG_HOME_PATH_RE.sub(
+        lambda m: m.group(1) or m.group(2) or m.group(3) or "[redacted-home]", text
+    )
 
 
 def escape_log_text(text: str) -> str:

@@ -637,6 +637,15 @@ class TestSanitizeLogValue:
         assert len(out) == 257
         assert out.endswith("…")
 
+    def test_redacts_personal_data(self) -> None:
+        out = sanitize_log_value(
+            r"failed john.smith@example.com https://x.test/p?token=x C:\Users\alice\f.c"
+        )
+        assert "john.smith" not in out
+        assert "token=x" not in out
+        assert "alice" not in out
+        assert "[redacted-email]" in out
+
     def test_provider_error_cannot_forge_a_log_line(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(logging.WARNING):
             assert _parse_response({"error": {"message": "rate limited\nWARNING forged"}}) == ""

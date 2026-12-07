@@ -2738,6 +2738,15 @@ class TestRedactLogPersonalData:
         assert redact_log_personal_data("/home/alice") == "[redacted-home]"
         assert redact_log_personal_data("~/notes.txt") == "/notes.txt"
 
+    def test_windows_backslash_home_path(self) -> None:
+        out = redact_log_personal_data(r"failed at C:\Users\alice\proj\src\f.c:1: error")
+        assert "alice" not in out
+        assert r"\proj\src\f.c" in out
+        assert redact_log_personal_data(r"C:\Users\alice") == "[redacted-home]"
+        assert redact_log_personal_data(r"~\proj\f.c") == r"\proj\f.c"
+        # Non-home Windows paths carry no user name; leave them whole.
+        assert redact_log_personal_data(r"C:\SDK\CRT.lib") == r"C:\SDK\CRT.lib"
+
 
 class TestBinaryFingerprint:
     """The change detector the analysis caches and the IAT-region cache key on."""
