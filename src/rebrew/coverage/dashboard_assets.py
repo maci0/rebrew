@@ -1132,7 +1132,12 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="var(--rb-ink)">
+<meta name="theme-color" content="#2a201a">
+<meta name="description" content="0x Rebrew coverage dashboard: byte-matched function verdicts per target.">
+<meta property="og:title" content="0x Rebrew coverage dashboard">
+<meta property="og:description" content="Byte-matched function verdicts per target: EXACT, RELOC, PROVEN, stubs.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary">
 <title>Rebrew coverage dashboard</title>
 <link rel="preload" href="/api/bootstrap" as="fetch" crossorigin fetchpriority="high">
 <link rel="preload" href="__APP_JS_URL__" as="script" fetchpriority="high">
@@ -1157,11 +1162,11 @@ INDEX_HTML = """<!doctype html>
     background: var(--rb-surface); color: inherit; }
   input::placeholder { color: var(--rb-faint); opacity: 1; }
   :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
-  h1 { font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
+  h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
     background: var(--rb-ink); color: var(--rb-surface); }
-  h1 .mark { font-family: var(--rb-mono); font-size: var(--rb-size-heading); color: var(--rb-mark); }
-  h2 { font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
+  h1 .mark { font-family: var(--rb-display); font-size: var(--rb-size-heading); color: var(--rb-mark); }
+  h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
   .cards { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0;
     min-height: 4.3rem; }
   .card { border: 1px solid var(--rb-line); border-radius: var(--rb-radius);

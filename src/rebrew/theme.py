@@ -73,6 +73,11 @@ TOKENS: dict[str, str] = {
     # mark in mono. The old ``sans`` value named only mono families, so
     # every surface rendered body text in mono whatever the token said.
     "sans": 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+    # Display rides the mono stack: the title band's ``0x`` mark and heading
+    # already read in mono at the heading step, so leading the band with the
+    # same face makes the band one voice instead of a sans heading wearing a
+    # mono badge. Body stays sans; tables stay mono where they already were.
+    "display": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
     "mono": '"JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
     # One scale, ratio 1.5625 above the 16px body step, for display
     # (25/18.75) and text (15/14/13): the "0x mug" mark in the title band
@@ -105,6 +110,10 @@ LIGHT: dict[str, str] = {
     "near": "#445b99",
     "warn": "#8a5a00",
     "stub": "#5f6673",
+    # Neutral ladder tail: parked, then unset. Steps of one grey family,
+    # lighter than ``stub`` in order (tests/test_theme ladder gate).
+    "skip": "#616873",
+    "unknown": "#636a73",
     "live": "#0b5c8a",
     "fail": "#a32318",
 }
@@ -117,6 +126,7 @@ TERMINAL: dict[str, str] = {
     "thunk": "#7c68be",
     "near": "#6173ac",
     "stub": "#717581",
+    "unknown": "#74767a",
     "live": "#397ba8",
     "fail": "#bf544c",
     "warn": "#9a6d20",

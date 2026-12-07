@@ -145,6 +145,34 @@ class TestTypeTokens:
         assert "ui-monospace" in mono and mono.endswith("monospace"), mono
         assert TOKENS["sans"] != mono
 
+    def test_display_token_rides_the_mono_stack(self) -> None:
+        """Title bands and headings speak in the mark's face, not the OS sans.
+
+        The ``0x`` chip already set the band's voice in mono; a sans heading
+        under it read as a framework default wearing a badge.  Display is
+        its own token so body sans and table mono stay put if it ever moves.
+        """
+        display = TOKENS["display"]
+        assert "ui-monospace" in display and display.endswith("monospace"), display
+        assert display != TOKENS["sans"]
+
+    def test_neutral_ladder_lives_in_theme_tokens(self) -> None:
+        """SKIP/UNKNOWN marks are palette roles, not literals in a consumer.
+
+        The ladder (stub, skip, unknown) is one grey family owned by
+        ``theme``; ``status_style`` reads it through ``LIGHT``/``TERMINAL``
+        like every other mark, so a retune lands in one file.
+        """
+        assert STATUS_HEX["SKIP"] == LIGHT["skip"]
+        assert STATUS_HEX["UNKNOWN"] == LIGHT["unknown"]
+        dashes = {c.lstrip("#") for c in (LIGHT["stub"], LIGHT["skip"], LIGHT["unknown"])}
+        assert len(dashes) == 3, dashes
+        from rich.style import Style
+
+        unknown = Style.parse(STATUS_COLORS["UNKNOWN"])
+        assert unknown.color is not None
+        assert unknown.color.get_truecolor().hex == TERMINAL["unknown"]
+
     def test_squeeze_css_drops_dead_space_only(self) -> None:
         """The served stylesheets squeeze, without changing what they select.
 

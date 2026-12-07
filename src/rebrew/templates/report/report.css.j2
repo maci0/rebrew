@@ -13,8 +13,8 @@ body { font-family: var(--rb-sans); line-height: var(--rb-leading-body);
 .skip-link:focus-visible { inset-inline-start: 1rem; top: 1rem; }
 header { background: var(--rb-ink); color: var(--rb-surface); padding: 0.75rem 1.5rem;
          display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; }
-header h1 { font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display); margin: 0; }
-header h1 .mark { font-family: var(--rb-mono); font-size: var(--rb-size-heading); color: var(--rb-mark); vertical-align: baseline; }
+header h1 { font-family: var(--rb-display); font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display); margin: 0; }
+header h1 .mark { font-family: var(--rb-display); font-size: var(--rb-size-heading); color: var(--rb-mark); vertical-align: baseline; }
 header nav, footer nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 header nav a, footer nav a { color: var(--rb-nav); text-decoration: underline; min-height: 2.75rem; padding: 0.5rem 0.35rem;
         display: inline-flex; align-items: center; }
@@ -25,7 +25,7 @@ header nav a:focus-visible, footer nav a:focus-visible { outline-color: var(--rb
 footer { background: var(--rb-ink); color: var(--rb-surface); padding: 0.75rem 1.5rem;
          display: flex; flex-wrap: wrap; align-items: baseline; gap: 1rem 2rem; margin-top: 1.5rem; }
 main { max-width: 1100px; margin: 1.5rem auto; padding: 0 1.5rem; }
-h2 { font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
+h2 { font-family: var(--rb-display); font-size: var(--rb-size-heading); letter-spacing: var(--rb-track-display); margin: 1.5rem 0 .5rem; }
 h3 { font-size: var(--rb-size-note); letter-spacing: var(--rb-track-display); margin: 1rem 0 .5rem; }
 .cards { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 1.5rem; }
 /* Read label first (dt before dd). column-reverse puts the value above. */

@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/maci0/rebrew/main/docs/mascot.png" alt="Rebrew mascot" width="256" height="256" />
 </p>
 
-# Rebrew
+# `0x` Rebrew
 
 Rebrew matches decompiled game functions by compiling C with the target's compiler and comparing each function against the original binary.
 
