@@ -21,7 +21,7 @@ from rebrew.source.refactor import _analyse_file, _collect_python_files, _make_s
 # --- suggestion heuristics --------------------------------------------------
 
 _TOO_LONG = "Consider splitting this module into smaller, focused files."
-_TYPING = "Add `from __future__ import annotations` and complete type hints."
+_TYPING = "Add type hints to functions and variables."
 _CLEAN = "No obvious refactoring triggers detected."
 
 
@@ -59,7 +59,8 @@ def _write(root: Path, body: str) -> Path:
 def test_counts_are_reported_relative_to_root(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
-        "from __future__ import annotations\n"
+        "def f(x: int) -> int:\n"
+        "    return x\n"
         "for a in x:\n    pass\n"
         "  for b in y:\n    pass\n"
         "while z:\n    pass\n"
@@ -67,7 +68,7 @@ def test_counts_are_reported_relative_to_root(tmp_path: Path) -> None:
     )
     info = _analyse_file(path, tmp_path)
     assert info["file"] == "mod.py"
-    assert info["lines"] == 8
+    assert info["lines"] == 9
     assert info["for_loops"] == 2
     assert info["while_loops"] == 1
     assert info["todos"] == 1
@@ -81,14 +82,13 @@ def test_for_loop_counter_needs_the_stripped_prefix(tmp_path: Path) -> None:
     assert _analyse_file(path, tmp_path)["for_loops"] == 1
 
 
-def test_missing_typing_tracks_the_future_import(tmp_path: Path) -> None:
-    """A module carrying the future import is never reported; a bare one is.
-    The second escape hatch in the heuristic is a bare ``": ["`` substring,
-    so it is deliberately not exercised as an annotation."""
-    imported = _write(tmp_path, "from __future__ import annotations\ndef f():\n    return 1\n")
-    assert _analyse_file(imported, tmp_path)["missing_typing"] is False
-    bare = _write(tmp_path, "def f() -> int:\n    return 1\n")
-    assert _analyse_file(bare, tmp_path)["missing_typing"] is True
+def test_missing_typing_tracks_actual_annotations(tmp_path: Path) -> None:
+    """Python 3.15 defers annotations by default, so the future import
+    alone does not count; any real annotation clears the flag."""
+    future_only = _write(tmp_path, "from __future__ import annotations\ndef f():\n    return 1\n")
+    assert _analyse_file(future_only, tmp_path)["missing_typing"] is True
+    annotated = _write(tmp_path, "def f() -> int:\n    return 1\n")
+    assert _analyse_file(annotated, tmp_path)["missing_typing"] is False
 
 
 def test_too_long_is_strictly_above_500_lines(tmp_path: Path) -> None:

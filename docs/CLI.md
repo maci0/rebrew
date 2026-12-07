@@ -8354,7 +8354,7 @@ Use `rebrew dev <operation> --help` for exact arguments and examples.
 
 Scan the repository's Python files and print lightweight refactoring
 recommendations per file: oversized modules, TODO density, missing
-`from __future__ import annotations` / type hints, and for/while-loop
+type hints, and for/while-loop
 counts (heuristics only; a starting point for maintainers, not an
 enforced rule).  `--min-lines` selects files with at least N lines
 (default 200; 0 reports every file).  `--json` emits

@@ -1,14 +1,15 @@
 """Report size and style signals for the rebrew source tree.
 
 For each ``.py`` file under ``src/`` and ``tests/`` the command counts lines,
-TODO markers, loop statements, and missing ``from __future__ import
-annotations`` imports, then prints files above the requested line threshold.
-These are prompts for a human, not refactoring rules.
+TODO markers, loop statements, and files with no type annotations, then
+prints files above the requested line threshold. These are prompts for a
+human, not refactoring rules.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+lazy import ast
 lazy from typing import Any
 
 import typer
@@ -43,6 +44,38 @@ def _collect_python_files(root: Path) -> list[Path]:
     return sorted(py_files)
 
 
+def _has_no_annotations(text: str) -> bool:
+    """True when *text* parses and carries no annotations.
+
+    Python 3.15 defers annotations by default, so the
+    ``from __future__ import annotations`` import is not required; what
+    matters is whether functions, arguments or variables are annotated
+    at all. Unparseable text yields False: syntax errors are not a
+    typing signal, and the caller already tolerates legacy encodings.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AnnAssign):
+            return False
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.returns is not None:
+                return False
+            args = node.args
+            if args.vararg is not None and args.vararg.annotation is not None:
+                return False
+            if args.kwarg is not None and args.kwarg.annotation is not None:
+                return False
+            if any(
+                arg.annotation is not None
+                for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs]
+            ):
+                return False
+    return True
+
+
 def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     """Per-file line and loop counts for the suggestions."""
     relative = path.relative_to(root).as_posix()
@@ -57,7 +90,7 @@ def _analyse_file(path: Path, root: Path) -> dict[str, Any]:
     num_lines = len(lines)
     too_long = num_lines > 500
     many_todos = sum(1 for line in lines if "TODO" in line.upper())
-    missing_typing = "from __future__ import annotations" not in text and ": [" not in text
+    missing_typing = _has_no_annotations(text)
     for_loop_count = sum(1 for line in lines if line.strip().startswith("for "))
     while_loop_count = sum(1 for line in lines if line.strip().startswith("while "))
 
@@ -90,7 +123,7 @@ def _make_suggestions(
             f"Address {todos} TODO comment(s) – they often indicate unfinished refactoring."
         )
     if missing_typing:
-        suggestions.append("Add `from __future__ import annotations` and complete type hints.")
+        suggestions.append("Add type hints to functions and variables.")
     if for_loops > 10:
         suggestions.append(
             "Many for-loops detected – review for vectorisation or parallel execution opportunities."
