@@ -1612,6 +1612,29 @@ class TestTomlBackup:
         restore_metadata_toml(bundle, tmp_path)
         assert (tmp_path / ".rebrew" / (DATABASE_FILENAME + ".before-transfer")).is_file()
 
+    def test_backup_rerun_reuses_generation(self, tmp_path: Path) -> None:
+        from rebrew.metadata.functions import record_function_rows
+
+        record_function_rows(
+            tmp_path, [{"module": "GAME", "va": 0x1000, "identity": {"file": "src/a.c"}}]
+        )
+        off = _off_tree(tmp_path)
+        first = backup_metadata_toml(tmp_path, off)
+        names_after_first = sorted(p.name for p in off.iterdir())
+        again = backup_metadata_toml(tmp_path, off)
+        assert again == first
+        assert sorted(p.name for p in off.iterdir()) == names_after_first
+        record_function_rows(
+            tmp_path, [{"module": "GAME", "va": 0x2000, "identity": {"file": "src/b.c"}}]
+        )
+        changed = backup_metadata_toml(tmp_path, off)
+        assert changed != first
+        assert changed.is_dir() and first.is_dir()
+        stable = backup_metadata_toml(tmp_path, off)
+        assert stable == changed
+        generations = sorted(p.name for p in off.iterdir() if p.is_dir())
+        assert first.name in generations and changed.name in generations
+
     def test_extern_and_name_map_caches_ride_along(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         rebrew_dir = tmp_path / ".rebrew"

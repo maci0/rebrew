@@ -2440,7 +2440,8 @@ def _require_off_tree(root: Path, backup_dir: Path) -> Path:
 
 
 def _bundle_matches(staged: Path, existing: Path) -> bool:
-    """Whether *existing* already holds exactly the staged bundle's bytes.
+    """Whether *existing* (a canonical bundle or a nested generation) already
+    holds exactly the staged bundle's bytes.
 
     Both sides are verified against their own manifest first, so a corrupt
     or manifest-less existing bundle never counts as a match and is left
@@ -2482,6 +2483,92 @@ def _bundle_matches(staged: Path, existing: Path) -> bool:
         return result
 
     return _tree(staged) == _tree(existing, is_existing=True)
+
+
+def _manifest_digests(
+    bundle: Path,
+) -> tuple[tuple[str, int, str], ...] | None:
+    """Sorted ``(path, size, sha256)`` rows of *bundle*'s manifest, or None.
+
+    None when the manifest is absent or malformed, so a rerun can never
+    mistake a corrupt or foreign directory for the bundle it would reuse.
+    """
+    import json as _json
+
+    try:
+        document = _json.loads((bundle / BACKUP_MANIFEST_FILENAME).read_bytes())
+    except ValueError, OSError:
+        return None
+    if not isinstance(document, dict):
+        return None
+    entries = document.get("files")
+    if not isinstance(entries, list):
+        return None
+    rows: list[tuple[str, int, str]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        rel, size, digest = entry.get("path"), entry.get("size"), entry.get("sha256")
+        if not isinstance(rel, str) or not isinstance(size, int) or not isinstance(digest, str):
+            return None
+        rows.append((rel, size, digest))
+    return tuple(sorted(rows))
+
+
+def _file_digests(bundle: Path) -> tuple[tuple[str, int, str], ...] | None:
+    """Sorted digests of every file under *bundle*, or None if unreadable.
+
+    Used for nested generations, which hold no manifest of their own
+    (the manifest lives at the destination root): their identity is the
+    exact set of files they contain.
+    """
+    import hashlib
+
+    rows: list[tuple[str, int, str]] = []
+    try:
+        paths = sorted(
+            p for p in bundle.rglob("*") if p.is_file() and p.name != BACKUP_MANIFEST_FILENAME
+        )
+        for path in paths:
+            payload = path.read_bytes()
+            rows.append(
+                (str(path.relative_to(bundle)), len(payload), hashlib.sha256(payload).hexdigest())
+            )
+    except OSError:
+        return None
+    return tuple(sorted(rows))
+
+
+def _nested_bundle_matches(existing: Path, staged: Path) -> bool:
+    """Whether a manifest-less nested generation holds the staged bytes."""
+    staged_rows = _manifest_digests(staged)
+    if staged_rows is None:
+        return False
+    return _file_digests(existing) == staged_rows
+
+
+def _existing_matches(destination: Path, staged: Path, *, nested: bool) -> Path | None:
+    """First already-published generation byte-identical to *staged*, or None.
+
+    Scans the canonical bundle first, then uuid siblings (nested
+    generations inside a ``nested`` destination), reusing the first
+    verified match; the staged copy is discarded by the caller.
+    """
+    candidates = [destination]
+    if nested:
+        with contextlib.suppress(OSError):
+            candidates.extend(sorted(destination.iterdir()))
+    else:
+        with contextlib.suppress(OSError):
+            candidates.extend(sorted(destination.parent.glob(f"{destination.name}-*")))
+    for existing in candidates:
+        if not existing.is_dir():
+            continue
+        if nested and existing != destination and not existing.name.startswith(".rebrew-backup-"):
+            continue
+        if _bundle_matches(staged, existing) or _nested_bundle_matches(existing, staged):
+            return existing
+    return None
 
 
 class _StagedBackup:
@@ -2550,6 +2637,7 @@ class _StagedBackup:
                 published = self.published
                 assert stage is not None and published is not None
                 verify_backup_manifest(stage)
+
                 # Fsync the bundle directory before publishing: the manifest
                 # is written inside the caller body, and a rename that lands
                 # before the directory entries are durable exits the
@@ -2563,10 +2651,16 @@ class _StagedBackup:
                         os.fsync(fd)
                     finally:
                         os.close(fd)
-                if published != self._destination and _bundle_matches(stage, self._destination):
-                    # Identical rerun: converge on the existing generation;
-                    # the staged duplicate dies with the staging tree.
-                    self.published = self._destination
+                # Identical rerun: converge on the generation already
+                # published (the canonical bundle, or an earlier uuid
+                # sibling); the staged duplicate dies with the staging tree.
+                reused = (
+                    _existing_matches(self._destination, stage, nested=self._nested)
+                    if published != self._destination
+                    else None
+                )
+                if reused is not None:
+                    self.published = reused
                 else:
                     stage.rename(published)
                     with contextlib.suppress(OSError):
@@ -2820,7 +2914,7 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         os.close(fd)
     # A newly created *dest* also needs its directory entry fsynced, or
     # power loss drops the file although its bytes were durable.  Best
-    # effort, as in _staged_backup: mounts that refuse directory fsync
+    # effort, as in _StagedBackup: mounts that refuse directory fsync
     # must not fail a verified snapshot.
     with contextlib.suppress(OSError):
         dir_fd = os.open(dest.parent, os.O_RDONLY)
