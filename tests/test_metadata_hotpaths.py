@@ -169,6 +169,26 @@ class TestBindingWork:
         assert len(reads) == 1
 
 
+def test_function_indexes_hand_out_copies_not_cached_rows() -> None:
+    """Worker edits to an indexed row must not rewrite the shared document cache."""
+    entries = {("S", 0x1000): {"file": "a.c", "name": "f", "status": "EXACT"}}
+
+    by_file = bindings._metadata_file_index(entries)
+    by_file["a.c"][0][2]["status"] = "STUB"
+    by_file["a.c"].append(("S", 0x2000, {}))
+    by_module = bindings._metadata_module_index(entries)
+    by_module[("S", 0x1000)][0][1]["status"] = "STUB"
+    by_module[("S", 0x1000)].append(("S", {}))
+
+    assert entries[("S", 0x1000)]["status"] == "EXACT"
+    assert bindings._metadata_file_index(entries)["a.c"] == [
+        ("S", 0x1000, {"file": "a.c", "name": "f", "status": "EXACT"})
+    ]
+    assert bindings._metadata_module_index(entries) == {
+        ("S", 0x1000): [("S", {"file": "a.c", "name": "f", "status": "EXACT"})]
+    }
+
+
 def test_load_metadata_follows_retargeted_project_symlink(tmp_path: Path) -> None:
     first = tmp_path / "first"
     second = tmp_path / "second"

@@ -823,13 +823,20 @@ def clear_metadata_indexes() -> None:
         _METADATA_MODULE_INDEX_OWNER.clear()
 
 
+def _module_index_copy(
+    index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]],
+) -> dict[tuple[str, int], list[tuple[str, dict[str, Any]]]]:
+    """A per-call copy of a built module index: new dict, new lists, new row dicts."""
+    return {key: [(module, dict(entry)) for module, entry in rows] for key, rows in index.items()}
+
+
 def _metadata_module_index(
     entries: dict[tuple[str, int], dict[str, Any]],
 ) -> dict[tuple[str, int], list[tuple[str, dict[str, Any]]]]:
     key = id(entries)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            return _METADATA_MODULE_INDEX[key]
+            return _module_index_copy(_METADATA_MODULE_INDEX[key])
     index: dict[tuple[str, int], list[tuple[str, dict[str, Any]]]] = {}
     for (module, va), entry in entries.items():
         index.setdefault((preset_module_key(module), va), []).append((module, entry))
@@ -839,14 +846,24 @@ def _metadata_module_index(
         # this one walked the table would overwrite a newer index.  Keep the
         # stored one, and evict the oldest entries past the cap.
         if _METADATA_MODULE_INDEX_OWNER.get(key) is entries:
-            return _METADATA_MODULE_INDEX[key]
+            return _module_index_copy(_METADATA_MODULE_INDEX[key])
         _METADATA_MODULE_INDEX[key] = index
         _METADATA_MODULE_INDEX_OWNER[key] = entries
         while len(_METADATA_MODULE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_MODULE_INDEX))
             del _METADATA_MODULE_INDEX[oldest]
             _METADATA_MODULE_INDEX_OWNER.pop(oldest, None)
-    return index
+    return _module_index_copy(index)
+
+
+def _file_index_copy(
+    index: dict[str, list[tuple[str, int, dict[str, Any]]]],
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """A per-call copy of a built file index: new dict, new lists, new row dicts."""
+    return {
+        path: [(module, va, dict(entry)) for module, va, entry in rows]
+        for path, rows in index.items()
+    }
 
 
 def _metadata_file_index(
@@ -857,13 +874,19 @@ def _metadata_file_index(
     Keyed on the identity of the cached document, so a metadata reload
     invalidates the index and a fresh caller that mutated a deepcopy builds
     its own.
+
+    Each call returns copies of the rows.  ``entries_by_key`` is the shared
+    document cache's mapping (``load_metadata(..., deepcopy=False)``) read by
+    every pool worker, so handing out its row dicts — or the cached index's
+    lists — lets one caller's overlay rewrite the store other workers read
+    and strand the row under its old path.  Mirrors ``data.data_file_index``.
     """
     key = id(entries_by_key)
     with _METADATA_FILE_INDEX_LOCK:
         if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
             cached = _METADATA_FILE_INDEX.get(key)
             if cached is not None:
-                return cached
+                return _file_index_copy(cached)
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries_by_key.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
@@ -874,14 +897,14 @@ def _metadata_file_index(
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
-            return existing_index
+            return _file_index_copy(existing_index)
         _METADATA_FILE_INDEX[key] = index
         _METADATA_FILE_INDEX_OWNER[key] = entries_by_key
         while len(_METADATA_FILE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_FILE_INDEX))
             del _METADATA_FILE_INDEX[oldest]
             _METADATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return index
+    return _file_index_copy(index)
 
 
 def _relative_posix(path: Path, base: Path) -> str:
