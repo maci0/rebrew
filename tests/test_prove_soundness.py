@@ -180,6 +180,32 @@ class TestTimeoutFailClosed:
         proven, msg = self._prove_no_relocs(monkeypatch)
         assert proven is True, msg
 
+    def test_clock_reaches_both_simulations(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A replayed proof bounds both sides by the injected virtual clock.
+
+        ``_run_simulation`` already accepted ``clock=``; without forwarding
+        it from ``prove_equivalence`` every proof read the wall clock, so
+        the same bytes could prove on a fast machine and time out on a
+        slow one — not replayable from any seed.
+        """
+        o, c = self._equal_states()
+        _fake_run_simulation(monkeypatch, ([o], None), ([c], None))
+        seen: list[Any] = []
+        real_fake = prove_mod._run_simulation
+
+        def _capture(proj: object, state: object, **kw: object) -> tuple[list[Any], str | None]:
+            seen.append(kw.get("clock"))
+            return real_fake(proj, state, **kw)  # type: ignore[arg-type]
+
+        _install_fake_angr(monkeypatch)
+        monkeypatch.setattr(prove_mod, "_run_simulation", _capture)
+        clock = lambda: 0.0  # noqa: E731
+        proven, msg = prove_mod.prove_equivalence(
+            b"\xc3", b"\xc3", None, "int __cdecl foo(void)", clock=clock
+        )
+        assert proven is True, msg
+        assert seen == [clock, clock]
+
 
 # ---------------------------------------------------------------------------
 # 2. Bounded symbolic copy length

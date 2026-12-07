@@ -849,6 +849,7 @@ def prove_equivalence(
     dir32_watched: dict[int, int] | None = None,
     stub_thunks: bool = False,
     write_observations: WriteObservations | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> tuple[bool, str]:
     """Compare return registers and watched memory for two x86 blobs under the modeled paths.
 
@@ -871,6 +872,9 @@ def prove_equivalence(
             least one ``watched_vas`` is required — otherwise the proof has
             nothing to compare and is refused (it would be trivially true).
         write_observations: Collect observed destinations without issuing a proof verdict.
+        clock: Time source for both sides' step budgets (the default is the
+            monotonic wall clock), so a replayed proof is bounded by virtual
+            time and lands on the same path coverage on every run.
         watched_vas: Optional list of virtual addresses whose first 4 bytes must
             also compare equal across state pairs (memory side effects).  VAs
             unmapped in both states are skipped; unmapped in one is a difference.
@@ -1264,10 +1268,10 @@ def prove_equivalence(
 
     try:
         states_orig, incomplete_orig = _run_simulation(
-            proj_orig, state_orig, loop_bound=loop_bound, timeout=timeout
+            proj_orig, state_orig, loop_bound=loop_bound, timeout=timeout, clock=clock
         )
         states_comp, incomplete_comp = _run_simulation(
-            proj_comp, state_comp, loop_bound=loop_bound, timeout=timeout
+            proj_comp, state_comp, loop_bound=loop_bound, timeout=timeout, clock=clock
         )
     except Exception as e:
         return False, f"Symbolic execution failed: {e}"
