@@ -26,6 +26,7 @@ import logging
 from typing import Any, NamedTuple
 lazy import bisect
 lazy import heapq
+lazy from collections.abc import Callable
 
 import typer
 lazy from rich.panel import Panel
@@ -49,6 +50,7 @@ lazy from rebrew.binary.analysis import (
     section_range,
     string_refs,
 )
+lazy from rebrew.binary.analyze import SCAN_FAILED
 lazy from rebrew.catalog import cached_function_list
 lazy from rebrew.config import ProjectConfig, target_module
 lazy from rebrew.formats.binary_loader import load_binary
@@ -85,6 +87,7 @@ JSON_KEYS = (
     "strings",
     "globals",
     "imports",
+    "unread",
 )
 
 # ---------------------------------------------------------------------------
@@ -315,15 +318,6 @@ def _import_table(cfg: ProjectConfig) -> dict[int, str]:
         return {}
 
 
-def _safe_section(compute: Any, default: Any) -> Any:
-    """Run a dossier section computation, degrading to *default* on failure."""
-    try:
-        return compute()
-    except Exception:  # dossier must survive section failure
-        logger.debug("dossier section failed (degraded to default)", exc_info=True)
-        return default
-
-
 def _compute_callers(
     refs: list[Xref],
     va: int,
@@ -452,6 +446,10 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
 
     Returns the dossier dict: the JSON contract keys plus terminal-only
     ``blocker``/``note`` entries (``JSON_KEYS`` names the JSON subset).
+    A section whose computation raised is null and named in ``unread``
+    (reason :data:`rebrew.binary.analyze.SCAN_FAILED`). When the reference
+    scan raises, ``callers``, ``callees``, ``globals`` and ``imports`` are
+    unread and ``strings`` runs its own scan.
     """
     try:
         annotations, names, ranges = _build_lookup(cfg)
@@ -488,8 +486,34 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
         )
     start, end = _function_range(info, va, size)
 
-    all_refs = _safe_section(lambda: scan_references(info), [])
+    unread: list[dict[str, str]] = []
+
+    def read(
+        section: str, compute: Callable[[], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]] | None:
+        try:
+            return compute()
+        except Exception:  # one failed section never aborts the dossier; ``unread`` names it
+            logger.debug("dossier section %s failed at 0x%08x", section, va, exc_info=True)
+            unread.append({"section": section, "reason": SCAN_FAILED})
+            return None
+
+    all_refs: list[Xref] | None
+    try:
+        all_refs = scan_references(info)
+    except Exception:  # the sections built on it are named in ``unread``
+        logger.debug("reference scan failed for 0x%08x", va, exc_info=True)
+        all_refs = None
     import_table = _import_table(cfg)
+
+    def from_refs(
+        section: str, compute: Callable[[list[Xref]], list[dict[str, Any]]]
+    ) -> list[dict[str, Any]] | None:
+        refs = all_refs
+        if refs is None:
+            unread.append({"section": section, "reason": SCAN_FAILED})
+            return None
+        return read(section, lambda: compute(refs))
 
     # Function-level pattern + calling convention (rebrew binary asm show's inference) —
     # the skip-vs-decompile decision at a glance.
@@ -513,7 +537,7 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
             logger.debug("calling-convention inference failed at 0x%08x", va, exc_info=True)
             convention = None
 
-    return {
+    dossier: dict[str, Any] = {
         "va": va,
         "name": name,
         "status": status,
@@ -523,14 +547,21 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
         "note": note,
         "pattern": pattern,
         "convention": convention,
-        "callers": _safe_section(lambda: _compute_callers(all_refs, va, names, range_index), []),
-        "callees": _safe_section(
-            lambda: _compute_callees(all_refs, start, end, names, import_table, range_index), []
+        "callers": from_refs(
+            "callers", lambda refs: _compute_callers(refs, va, names, range_index)
         ),
-        "strings": _safe_section(lambda: _compute_strings(info, start, end, all_refs), []),
-        "globals": _safe_section(lambda: _compute_globals(info, all_refs, start, end), []),
-        "imports": _safe_section(lambda: _compute_imports(all_refs, start, end, import_table), []),
+        "callees": from_refs(
+            "callees",
+            lambda refs: _compute_callees(refs, start, end, names, import_table, range_index),
+        ),
+        "strings": read("strings", lambda: _compute_strings(info, start, end, all_refs)),
+        "globals": from_refs("globals", lambda refs: _compute_globals(info, refs, start, end)),
+        "imports": from_refs(
+            "imports", lambda refs: _compute_imports(refs, start, end, import_table)
+        ),
     }
+    dossier["unread"] = unread
+    return dossier
 
 
 # ---------------------------------------------------------------------------
@@ -538,8 +569,13 @@ def build_dossier(cfg: ProjectConfig, info: BinaryInfo, va: int) -> dict[str, An
 # ---------------------------------------------------------------------------
 
 
-def _print_section(title: str, columns: tuple[str, ...], rows: list[tuple[Any, ...]]) -> None:
-    """Print one dossier section as a rich table (or a dim "none" line)."""
+def _print_section(
+    title: str, columns: tuple[str, ...], rows: list[tuple[Any, ...]] | None
+) -> None:
+    """Print one dossier section as a rich table (or a dim "none" / "not read" line)."""
+    if rows is None:
+        console.print(f"[yellow]{title}: not read (scan failed)[/]")
+        return
     if not rows:
         console.print(f"[dim]{title}: none[/]")
         return
@@ -573,19 +609,36 @@ def _print_terminal(dossier: dict[str, Any]) -> None:
     console.print(Panel("\n".join(identity), title="Function", border_style="cyan"))
     console.print()
 
-    callers = [(f"0x{c['from_va']:08x}", untrusted_ident(c["name"])) for c in dossier["callers"]]
-    _print_section("Callers", ("from", "name"), callers)
-    callees = [
-        (f"0x{c['to_va']:08x}", untrusted_ident(c["name"] or "-"), c["kind"])
-        for c in dossier["callees"]
-    ]
-    _print_section("Callees", ("target", "name", "kind"), callees)
-    strings = [(f"0x{s['va']:08x}", untrusted_ident(s["text"])) for s in dossier["strings"]]
-    _print_section("Strings", ("va", "text"), strings)
-    globals_rows = [(f"0x{g['va']:08x}", g["kind"]) for g in dossier["globals"]]
-    _print_section("Globals", ("va", "kind"), globals_rows)
-    imports = [(f"0x{i['slot']:08x}", untrusted_ident(i["name"])) for i in dossier["imports"]]
-    _print_section("Imports", ("slot", "name"), imports)
+    def rows(name: str, row: Callable[[dict[str, Any]], tuple[Any, ...]]) -> Any:
+        section = dossier[name]
+        return None if section is None else [row(entry) for entry in section]
+
+    _print_section(
+        "Callers",
+        ("from", "name"),
+        rows("callers", lambda c: (f"0x{c['from_va']:08x}", untrusted_ident(c["name"]))),
+    )
+    _print_section(
+        "Callees",
+        ("target", "name", "kind"),
+        rows(
+            "callees",
+            lambda c: (f"0x{c['to_va']:08x}", untrusted_ident(c["name"] or "-"), c["kind"]),
+        ),
+    )
+    _print_section(
+        "Strings",
+        ("va", "text"),
+        rows("strings", lambda s: (f"0x{s['va']:08x}", untrusted_ident(s["text"]))),
+    )
+    _print_section(
+        "Globals", ("va", "kind"), rows("globals", lambda g: (f"0x{g['va']:08x}", g["kind"]))
+    )
+    _print_section(
+        "Imports",
+        ("slot", "name"),
+        rows("imports", lambda i: (f"0x{i['slot']:08x}", untrusted_ident(i["name"]))),
+    )
 
 
 # ---------------------------------------------------------------------------

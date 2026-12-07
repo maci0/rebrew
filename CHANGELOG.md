@@ -2,6 +2,16 @@
 
 ### Changed
 
+- **Breaking:** `rebrew binary function --json` and `rebrew.describe` answer a
+  section whose computation raised as `null` and name it in the new required
+  `unread` list (`{"section", "reason"}`, reason `scan-failed`, the same
+  member as `rebrew.analyze`), where `callers`, `callees`, `strings`,
+  `globals` and `imports` read as empty, the same reply as a function nothing
+  references. A failed reference scan (every Alpha or IA-64 image, or any
+  Capstone error) leaves `callers`, `callees`, `globals` and `imports`
+  unread. The five sections are nullable in the dispatch schema;
+  `DISPATCH_SCHEMA_SHA256` changes. The terminal view prints
+  "not read (scan failed)" for such a section. (D-engines10-1407)
 - **Breaking:** the module global `rebrew.buildsys.postlink.EXACT_LAYOUT` and
   the branch it guarded are removed. Nothing in rebrew set it and
   `rebrew build postlink` had no option for it; only a test reached it by

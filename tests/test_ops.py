@@ -1448,6 +1448,24 @@ class TestFunctionOps:
         config, project = world
         reply = _call(config, "rebrew.describe", self._address(project))
         assert (reply["name"], reply["size"], reply["status"]) == ("fcn_00401000", 11, "STUB")
+        assert reply["unread"] == []
+
+    def test_describe_names_the_sections_a_failed_reference_scan_left_unread(
+        self, world: tuple[WorkerConfig, Path], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every Alpha or IA-64 image answered empty callers, the same as an unreferenced function."""
+        import rebrew.binary.describe as describe
+
+        def fail(*_args: Any, **_kwargs: Any) -> Any:
+            raise NotImplementedError("capstone has no mode for alpha")
+
+        monkeypatch.setattr(describe, "scan_references", fail)
+        config, project = world
+        reply = _call(config, "rebrew.describe", self._address(project))
+        unread = ["callers", "callees", "globals", "imports"]
+        assert [reply[name] for name in unread] == [None] * len(unread)
+        assert reply["unread"] == [{"section": name, "reason": "scan-failed"} for name in unread]
+        assert "alpha" not in json.dumps(reply)
 
     def test_describe_refuses_an_address_outside_the_image(
         self, world: tuple[WorkerConfig, Path]

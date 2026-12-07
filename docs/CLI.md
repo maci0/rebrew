@@ -3316,6 +3316,12 @@ decoded instruction. Register calls in x86-64 images are not resolved.
 `rebrew binary function [OPTIONS] VA`
 
 Per-function recon dossier: callers, callees, strings, imports, globals.
+A section whose computation raised is `null` and named in `unread`
+(`[{"section", "reason"}]`, reason `scan-failed`), as in
+[`rebrew binary analyze`](#rebrew-binary-analyze). When the reference scan
+raises (every Alpha or IA-64 image), `callers`, `callees`, `globals` and
+`imports` are unread; `strings` runs its own scan. `rebrew.describe`
+answers this dossier.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |

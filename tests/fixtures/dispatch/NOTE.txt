@@ -88,3 +88,6 @@ in the local fixture unless a backend source is named.
 - Made analyze's strings, imports, references, dispatch_tables, vtordisp
   and float_consts nullable, added required unread (section, reason) and
   removed library, which needs a project the standalone dossier lacks.
+- Made describe's callers, callees, strings, globals and imports nullable
+  and added required unread (section, reason), as analyze has: a section
+  whose computation raised is null, not an empty list.

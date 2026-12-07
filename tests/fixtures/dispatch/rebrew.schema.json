@@ -6320,53 +6320,67 @@
         "additionalProperties": false,
         "properties": {
           "callees": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "name": {
-                  "oneOf": [
-                    {
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
                       "type": "string"
                     },
-                    {
-                      "type": "null"
+                    "name": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "to_va": {
+                      "type": "integer"
                     }
-                  ]
+                  },
+                  "required": [
+                    "to_va",
+                    "name",
+                    "kind"
+                  ],
+                  "type": "object"
                 },
-                "to_va": {
-                  "type": "integer"
-                }
+                "type": "array"
               },
-              "required": [
-                "to_va",
-                "name",
-                "kind"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "callers": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "from_va": {
-                  "type": "integer"
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from_va": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "from_va",
+                    "name"
+                  ],
+                  "type": "object"
                 },
-                "name": {
-                  "type": "string"
-                }
+                "type": "array"
               },
-              "required": [
-                "from_va",
-                "name"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "cflags": {
             "oneOf": [
@@ -6389,42 +6403,56 @@
             ]
           },
           "globals": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "kind": {
-                  "type": "string"
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "va": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "kind"
+                  ],
+                  "type": "object"
                 },
-                "va": {
-                  "type": "integer"
-                }
+                "type": "array"
               },
-              "required": [
-                "va",
-                "kind"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "imports": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "name": {
-                  "type": "string"
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "slot": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "name"
+                  ],
+                  "type": "object"
                 },
-                "slot": {
-                  "type": "integer"
-                }
+                "type": "array"
               },
-              "required": [
-                "slot",
-                "name"
-              ],
-              "type": "object"
-            },
-            "type": "array"
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"
@@ -6483,19 +6511,55 @@
             ]
           },
           "strings": {
+            "oneOf": [
+              {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "va": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "va",
+                    "text"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unread": {
             "items": {
               "additionalProperties": false,
               "properties": {
-                "text": {
+                "reason": {
+                  "enum": [
+                    "scan-failed"
+                  ],
                   "type": "string"
                 },
-                "va": {
-                  "type": "integer"
+                "section": {
+                  "enum": [
+                    "callers",
+                    "callees",
+                    "strings",
+                    "globals",
+                    "imports"
+                  ],
+                  "type": "string"
                 }
               },
               "required": [
-                "va",
-                "text"
+                "section",
+                "reason"
               ],
               "type": "object"
             },
@@ -6517,7 +6581,8 @@
           "callees",
           "strings",
           "globals",
-          "imports"
+          "imports",
+          "unread"
         ],
         "type": "object"
       },

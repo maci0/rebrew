@@ -355,7 +355,9 @@ class TestDescribeCli:
             "strings",
             "globals",
             "imports",
+            "unread",
         }
+        assert data["unread"] == []
         assert isinstance(data["va"], int)
         assert isinstance(data["name"], str)
         assert data["status"] is None or isinstance(data["status"], str)
@@ -390,6 +392,39 @@ class TestDescribeCli:
         assert "caller_fn" in result.output
         assert "helper_fn" in result.output
         assert "HeapCreate" in result.output
+        assert "Hello World" in result.output
+
+    def test_failed_reference_scan_is_named_unread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A reference scan that raised is null and listed, never read as no callers."""
+        import rebrew.binary.describe as describe_mod
+
+        def fail(_info: Any) -> Any:
+            raise NotImplementedError("capstone has no mode for alpha")
+
+        monkeypatch.setattr(describe_mod, "scan_references", fail)
+        result = self._invoke(tmp_path, monkeypatch, "--json", f"0x{PROBE_VA:x}")
+        assert result.exit_code == 0, result.output
+        data = cli_payload(result)
+        unread = ["callers", "callees", "globals", "imports"]
+        assert [data[name] for name in unread] == [None] * len(unread)
+        assert data["unread"] == [{"section": name, "reason": "scan-failed"} for name in unread]
+        assert {"va": 0x40101E, "text": "Hello World"} in data["strings"]
+
+    def test_terminal_names_a_section_it_could_not_read(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import rebrew.binary.describe as describe_mod
+
+        def fail(_info: Any) -> Any:
+            raise NotImplementedError("capstone has no mode for alpha")
+
+        monkeypatch.setattr(describe_mod, "scan_references", fail)
+        result = self._invoke(tmp_path, monkeypatch, f"0x{PROBE_VA:x}")
+        assert result.exit_code == 0, result.output
+        assert "Callers: not read (scan failed)" in result.output
+        assert "Callers: none" not in result.output
         assert "Hello World" in result.output
 
     def test_explicit_target_option(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

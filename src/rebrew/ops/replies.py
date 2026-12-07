@@ -736,7 +736,16 @@ class DescribeImport(TypedDict):
     name: str
 
 
+class DescribeUnreadSection(TypedDict):
+    """A dossier section whose computation raised; the section itself is null."""
+
+    section: Literal["callers", "callees", "strings", "globals", "imports"]
+    reason: Literal["scan-failed"]
+
+
 class DescribeReply(TypedDict):
+    """A null section is named in ``unread``."""
+
     va: int
     name: str
     status: str | None
@@ -744,11 +753,12 @@ class DescribeReply(TypedDict):
     cflags: str | None
     pattern: str | None
     convention: str | None
-    callers: list[DescribeCaller]
-    callees: list[DescribeCallee]
-    strings: list[DescribeString]
-    globals: list[DescribeGlobal]
-    imports: list[DescribeImport]
+    callers: list[DescribeCaller] | None
+    callees: list[DescribeCallee] | None
+    strings: list[DescribeString] | None
+    globals: list[DescribeGlobal] | None
+    imports: list[DescribeImport] | None
+    unread: list[DescribeUnreadSection]
     skipped_records: NotRequired[SkippedRecords]
 
 
