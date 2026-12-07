@@ -2969,6 +2969,53 @@ class TestEnvKnobValidators:
         assert env_knob_errors({"REBREW_UNSHARE_SESSIONS": "relative.sock"})
         assert not env_knob_errors({"REBREW_UNSHARE_SESSIONS": "/run/sessions.sock"})
 
+    def test_remote_compile_internal_knobs_are_reported(self) -> None:
+        """Ledger path and attribution JSON are checked before the compile.
+
+        ``current_remote_compiles`` reads both lazily on the first remote
+        compile of a child command; a relative ledger or a malformed
+        attribution aborted there instead of being named by ``cfg
+        effective``, unlike the sibling internal knobs above.
+        """
+        from rebrew.config import env_knob_errors
+
+        assert env_knob_errors({"REBREW_REMOTE_COMPILES": "relative/ledger"})
+        assert not env_knob_errors({"REBREW_REMOTE_COMPILES": "/tmp/ledger"})
+        assert env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": "not-json"})
+        assert env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": '{"org": "o"}'})
+        assert env_knob_errors(
+            {
+                "REBREW_RECOMPILE_ATTRIBUTION": '{"org": "o", "project": "p", "user": "u", "job": "j", "extra": "x"}'
+            }
+        )
+        assert env_knob_errors(
+            {"REBREW_RECOMPILE_ATTRIBUTION": '{"org": "", "project": "p", "user": "u", "job": "j"}'}
+        )
+        assert not env_knob_errors(
+            {
+                "REBREW_RECOMPILE_ATTRIBUTION": '{"org": "o", "project": "p", "user": "u", "job": "j"}'
+            }
+        )
+        assert env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": ""}) == {}
+
+    def test_recompile_attribution_matches_point_of_use_shape(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The knob check and ``current_remote_compiles`` agree on validity."""
+        import json
+
+        from rebrew.compiler.compile import current_remote_compiles
+        from rebrew.config import env_knob_errors
+
+        good = json.dumps({"org": "o", "project": "p", "user": "u", "job": "j"})
+        assert not env_knob_errors({"REBREW_RECOMPILE_ATTRIBUTION": good})
+        monkeypatch.setenv("REBREW_REMOTE_COMPILES", "/tmp/ledger")
+        monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", good)
+        assert current_remote_compiles() is not None
+        monkeypatch.setenv("REBREW_RECOMPILE_ATTRIBUTION", '{"org": "o"}')
+        with pytest.raises(Exception, match="REBREW_RECOMPILE_ATTRIBUTION"):
+            current_remote_compiles()
+
     def test_worker_address_comments_env_is_a_strict_bool(self, monkeypatch: Any) -> None:
         """A mistyped worker flag is refused, not read as on by truthiness.
 

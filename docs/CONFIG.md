@@ -578,7 +578,11 @@ by the CLI layer and win for that invocation.
   into its `remote_compile`; a call sent and never ended (the child killed) is unsettled.
 - `REBREW_RECOMPILE_ATTRIBUTION`: internal, set beside it when the op's request named an
   `attribution`: the JSON object every recompile call of the child sends in
-  `X-Relumea-Attribution`. A value that is not one fails the compile.
+  `X-Relumea-Attribution`. A value that is not exactly `org`/`project`/`user`/`job`
+  (each 1 to 128 printable ASCII characters) fails the compile and is reported by
+  `rebrew cfg effective`.
+- `REBREW_REMOTE_COMPILES` must name an absolute ledger path; `rebrew cfg effective`
+  reports a relative one.
 - `REBREW_SKIPPED_RECORDS_FILE`: internal, set by `rebrew ops` on each child command it runs:
   the file the command writes, at exit, the `[module, va]` keys of the function records its
   reads skipped (their source's anchor names another function), which the op's reply then

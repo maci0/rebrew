@@ -326,10 +326,19 @@ from rebrew.config.env import (
     check_env_recompile_api_key as check_env_recompile_api_key,
 )
 from rebrew.config.env import (
+    check_env_recompile_attribution as check_env_recompile_attribution,
+)
+from rebrew.config.env import (
+    check_env_remote_compiles_ledger as check_env_remote_compiles_ledger,
+)
+from rebrew.config.env import (
     check_env_source_date_epoch as check_env_source_date_epoch,
 )
 from rebrew.config.env import (
     check_env_toolchain_pin as check_env_toolchain_pin,
+)
+from rebrew.config.env import (
+    check_env_unix_socket_path as check_env_unix_socket_path,
 )
 from rebrew.config.env import (
     check_env_unix_time as check_env_unix_time,
@@ -597,8 +606,11 @@ __all__ = [
     "check_env_positive_int",
     "check_env_progress_fd",
     "check_env_recompile_api_key",
+    "check_env_recompile_attribution",
+    "check_env_remote_compiles_ledger",
     "check_env_source_date_epoch",
     "check_env_toolchain_pin",
+    "check_env_unix_socket_path",
     "check_env_unix_time",
     "check_env_wineprefix",
     "check_project_address_comment_patterns",

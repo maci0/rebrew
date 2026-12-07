@@ -507,6 +507,66 @@ def check_env_job_compile_socket(raw: str) -> None:
         raise ConfigError(f"REBREW_JOB_COMPILE_SOCKET={value!r} must be /run/rebrew-job/owner.sock")
 
 
+def check_env_unix_socket_path(raw: str, *, name: str) -> None:
+    """Raise when the named env value is present but not an absolute socket path.
+
+    The unshare warm-session consumer connects to this path as a Unix socket
+    (``REBREW_UNSHARE_SESSIONS`` in ``compiler.unshare``). A relative one
+    never connects, and the consumer silently runs a fresh sandbox instead of
+    the warm one the operator named, so it must be reported, not passed.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    if not Path(value).expanduser().is_absolute() or "\x00" in value or "\n" in value:
+        raise ConfigError(f"{name}={value!r} must be an absolute socket path")
+
+
+def check_env_remote_compiles_ledger(raw: str) -> None:
+    """Raise when ``REBREW_REMOTE_COMPILES`` does not name an absolute ledger path.
+
+    ``compiler.compile.current_remote_compiles`` appends to this file on every
+    remote compile of a child command (opened without ``O_CREAT``); a relative
+    value resolves against the child's cwd and fails on the first compile.
+    """
+    check_env_file_path(raw, name="REBREW_REMOTE_COMPILES")
+
+
+def check_env_recompile_attribution(raw: str) -> None:
+    """Raise when ``REBREW_RECOMPILE_ATTRIBUTION`` is not a valid attribution.
+
+    ``compiler.compile.current_remote_compiles`` parses this JSON on every
+    remote compile of a child command and raises ``ConfigError`` there; the
+    knob check reports the same defect from ``rebrew cfg effective`` before
+    the compile, matching the sibling internal knobs. The shape is the one
+    ``Attribution.__post_init__`` enforces: exactly ``org``/``project``/
+    ``user``/``job``, each 1..128 printable ASCII characters.
+    """
+    value = raw.strip()
+    if not value:
+        return
+    import json
+
+    try:
+        parsed = json.loads(value)
+    except ValueError as exc:
+        raise ConfigError(f"REBREW_RECOMPILE_ATTRIBUTION is not an attribution: {exc}") from None
+    if not isinstance(parsed, dict) or set(parsed) != {"org", "project", "user", "job"}:
+        raise ConfigError(
+            "REBREW_RECOMPILE_ATTRIBUTION must name exactly org, project, user and job"
+        )
+    for member in ("org", "project", "user", "job"):
+        member_value = parsed[member]
+        if (
+            not isinstance(member_value, str)
+            or not 1 <= len(member_value) <= 128
+            or any(not " " <= char <= "~" for char in member_value)
+        ):
+            raise ConfigError(
+                f"REBREW_RECOMPILE_ATTRIBUTION {member} must be 1 to 128 printable ASCII characters"
+            )
+
+
 def check_env_ops_allowed_hosts(raw: str) -> None:
     """Raise when ``REBREW_OPS_ALLOWED_HOSTS`` holds a non-DNS host or port."""
     from rebrew.utils import fold_host
@@ -675,8 +735,10 @@ def env_knob_parsers() -> tuple[tuple[str, Callable[[str], Any]], ...]:
         ("REBREW_JOB_COMPILE_SOCKET", check_env_job_compile_socket),
         (
             "REBREW_UNSHARE_SESSIONS",
-            partial(check_env_file_path, name="REBREW_UNSHARE_SESSIONS"),
+            partial(check_env_unix_socket_path, name="REBREW_UNSHARE_SESSIONS"),
         ),
+        ("REBREW_REMOTE_COMPILES", check_env_remote_compiles_ledger),
+        ("REBREW_RECOMPILE_ATTRIBUTION", check_env_recompile_attribution),
         (
             "REBREW_SKIPPED_RECORDS_FILE",
             partial(check_env_file_path, name="REBREW_SKIPPED_RECORDS_FILE"),
