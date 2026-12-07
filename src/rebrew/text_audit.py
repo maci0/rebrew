@@ -29,6 +29,7 @@ from rebrew.cli import (
     require_non_negative,
 )
 lazy from rebrew.data.layout import built_text_va
+lazy from rebrew.utils import untrusted_ident
 lazy from rebrew.verify.hash import expected_text_function_extents as _expected_extents
 lazy from rebrew.verify.hash import expected_text_functions as _expected_functions
 
@@ -321,17 +322,19 @@ def main(
         for r in shown:
             if r["status"] == "MISPLACED":
                 console.print(
-                    f"  {r['symbol']:32} exp {int(r['expected'], 16):#010x}  "
+                    f"  {untrusted_ident(r['symbol']):32} exp {int(r['expected'], 16):#010x}  "
                     f"our {int(r['actual'], 16):#010x}  d {r['delta']:+#x}"
                 )
             else:
-                console.print(f"  {r['symbol']:32} exp {r['expected']}  MISSING from build")
+                console.print(
+                    f"  {untrusted_ident(r['symbol']):32} exp {r['expected']}  MISSING from build"
+                )
         if rounding_report is not None:
             deviations = rounding_report["deviations"]
             console.print(
                 f"extent deviations: {len(deviations)}"
                 + (
-                    f", earliest {deviations[0]['symbol']} "
+                    f", earliest {untrusted_ident(deviations[0]['symbol'])} "
                     f"{deviations[0]['linked_extent']}B vs padded "
                     f"{deviations[0]['reference_padded']}B "
                     f"({deviations[0]['deviation']:+#x}); "
@@ -342,7 +345,7 @@ def main(
             )
             for r in deviations[:limit]:
                 console.print(
-                    f"  {r['symbol']:32} extent {r['linked_extent']:5}B  "
+                    f"  {untrusted_ident(r['symbol']):32} extent {r['linked_extent']:5}B  "
                     f"padded {r['reference_padded']:5}B  d {r['deviation']:+#x}  "
                     f"later {r['following_shifted']}"
                 )

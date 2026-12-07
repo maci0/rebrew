@@ -15,6 +15,7 @@ import typer
 from rebrew.cli import TargetOption, console, error_exit, json_print
 lazy from rebrew.buildsys.link_order import order_sources
 lazy from rebrew.config import ConfigError, ConfigNotFoundError, load_config, target_module
+lazy from rebrew.utils import untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -133,7 +134,10 @@ def main(
         for f in ordered:
             print(f)
         if excluded:
-            console.print(f"[yellow]# excluded (absent from original): {sorted(excluded)}[/yellow]")
+            console.print(
+                f"[yellow]# excluded (absent from original):"
+                f" {sorted(untrusted_ident(name) for name in excluded)}[/yellow]"
+            )
 
 
 def main_entry() -> None:

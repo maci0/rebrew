@@ -29,7 +29,7 @@ import typer
 
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.c_syntax.pseudo_c import sanitize_tokens
-lazy from rebrew.utils import atomic_write_text, read_source_text
+lazy from rebrew.utils import atomic_write_text, read_source_text, untrusted_text
 
 
 @dataclass
@@ -169,7 +169,7 @@ def main(
 
     console.print(f"[bold]{source_file.name}[/bold]:")
     for c in result.changes:
-        console.print(f"  [dim]fix:[/dim] {c}")
+        console.print(f"  [dim]fix:[/dim] {untrusted_text(c)}")
     if not result.changes:
         console.print("  [dim]no fixes applied[/dim]")
 

@@ -78,6 +78,7 @@ lazy from rebrew.utils import (
     read_source_text,
     rel_display_path,
     source_newline,
+    untrusted_ident,
 )
 
 app = typer.Typer(
@@ -610,7 +611,9 @@ def _split_definitions(
         f"[bold green]{action}[/] [bold]{len(rendered)}[/] function(s) from {source_path.name}"
     )
     for item in files_json:
-        console.print(f"  {item['output']} ← [cyan]{item['va']}[/] {item['symbol']}")
+        console.print(
+            f"  {item['output']} ← [cyan]{item['va']}[/] {untrusted_ident(item['symbol'])}"
+        )
 
 
 def _already_split_va(

@@ -58,7 +58,11 @@ from rebrew.formats.pe_symbols import KIND_FUNC, PeSymbolTable, pe_symbols
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import iter_sources
-lazy from rebrew.utils import atomic_write_text, parse_int_literal
+lazy from rebrew.utils import (
+    atomic_write_text,
+    parse_int_literal,
+    untrusted_text,
+)
 
 #: Trailing-comment markers the rich format uses inside ``// ...`` comments.
 _TYPE_PREFIX = "type:"
@@ -397,9 +401,9 @@ def main(
     atomic_write_text(output, body, encoding="utf-8")
 
     for collision in collisions:
-        console.print(f"[yellow]PE symbol dropped:[/yellow] {collision}")
+        console.print(f"[yellow]PE symbol dropped:[/yellow] {untrusted_text(collision)}")
     for note in notes:
-        console.print(f"[dim]pe-symbols: {note}[/dim]")
+        console.print(f"[dim]pe-symbols: {untrusted_text(note)}[/dim]")
 
     if json_output:
         json_print(

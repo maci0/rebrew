@@ -15,6 +15,7 @@ lazy from typing import Any
 import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
+lazy from rebrew.utils import untrusted_ident
 
 app = typer.Typer(
     help="Point function and data rows at the source file that now defines them.",
@@ -354,9 +355,15 @@ def main(
         json_print(payload)
         return
     for r in rows:
-        console.print(f"{r['va']} {r['name']}: {r['old_file'] or '-'} -> {r['file']}")
+        console.print(
+            f"{untrusted_ident(r['va'])} {untrusted_ident(r['name'])}:"
+            f" {untrusted_ident(r['old_file'] or '-')} -> {untrusted_ident(r['file'])}"
+        )
     for r in data:
-        console.print(f"data {r['va']} {r['name'] or '-'}: {r['old_file']} -> {r['file']}")
+        console.print(
+            f"data {untrusted_ident(r['va'])} {untrusted_ident(r['name'] or '-')}:"
+            f" {untrusted_ident(r['old_file'])} -> {untrusted_ident(r['file'])}"
+        )
 
 
 def main_entry() -> None:

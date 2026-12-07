@@ -116,6 +116,8 @@ lazy from rebrew.utils import (
     container_runtime,
     run_process_group,
     sha256_file,
+    untrusted_ident,
+    untrusted_text,
 )
 
 
@@ -276,9 +278,9 @@ def status_cmd(
     if json_output:
         json_print(data)
         return
-    console.print(f"[bold]{spec.name}[/bold]: {spec.description}")
+    console.print(f"[bold]{untrusted_ident(spec.name)}[/bold]: {untrusted_text(spec.description)}")
     image_state = "pulled" if image_ok else ("not pulled" if image_ok is False else "")
-    console.print(f"  image:  {spec.image or 'host-only'}  {image_state}")
+    console.print(f"  image:  {untrusted_ident(spec.image or 'host-only')}  {image_state}")
     if resolved_cmd:
         console.print(f"  host:   {resolved_cmd}  present (resolved mirror)")
     elif host_probe_error is not None:
@@ -390,40 +392,51 @@ def detect_cmd(
         return
 
     console.print(
-        f"[bold]{info.family}[/bold]"
-        f"{(' — ' + info.version_hint) if info.version_hint else ''}"
-        f"  [dim](confidence: {info.confidence}"
-        f"{', via ' + info.detected_by if info.detected_by else ''})[/dim]"
+        f"[bold]{untrusted_ident(info.family)}[/bold]"
+        f"{(' — ' + untrusted_text(info.version_hint)) if info.version_hint else ''}"
+        f"  [dim](confidence: {untrusted_ident(info.confidence)}"
+        f"{', via ' + untrusted_ident(info.detected_by) if info.detected_by else ''})[/dim]"
     )
     if info.arch:
-        console.print(f"  arch:      {info.arch}")
+        console.print(f"  arch:      {untrusted_ident(info.arch)}")
     if info.msvc_version:
-        console.print(f"  msvc:      {info.msvc_version}")
+        console.print(f"  msvc:      {untrusted_ident(info.msvc_version)}")
     if info.codegen:
-        console.print(f"  codegen:   {info.codegen}")
+        console.print(f"  codegen:   {untrusted_ident(info.codegen)}")
     if info.suggested_profiles:
-        console.print(f"  suggest:   {', '.join(info.suggested_profiles)}")
+        console.print(
+            f"  suggest:   {', '.join(untrusted_ident(p) for p in info.suggested_profiles)}"
+        )
     if info.packed:
-        console.print(f"  packed:    [yellow]{info.packer}[/yellow] (unpack before analysis)")
+        console.print(
+            f"  packed:    [yellow]{untrusted_ident(info.packer or '')}[/yellow] (unpack before analysis)"
+        )
     if info.flags:
-        console.print(f"  flags:     {' '.join(info.flags)}")
+        console.print(f"  flags:     {' '.join(untrusted_ident(flag) for flag in info.flags)}")
     if info.crt:
-        console.print(f"  crt:       {info.crt} ({info.crt_linkage})")
+        console.print(
+            f"  crt:       {untrusted_ident(info.crt)} ({untrusted_ident(info.crt_linkage)})"
+        )
         if info.base_cflags:
-            console.print(f"  base flags: {info.base_cflags} (use in [cyan]base_cflags[/])")
+            console.print(
+                f"  base flags: {untrusted_text(info.base_cflags)} (use in [cyan]base_cflags[/])"
+            )
     for e in info.evidence:
-        console.print(f"  [dim]•[/dim] {e}")
+        console.print(f"  [dim]•[/dim] {untrusted_text(e)}")
     compat = data["compatible_profiles"]
     if compat:
-        console.print(f"  compatible profiles: {', '.join(compat)}")
+        console.print(f"  compatible profiles: {', '.join(untrusted_ident(p) for p in compat)}")
     elif info.family != "unknown":
         console.print("[yellow]  no rebrew compiler profile can byte-match this family[/yellow]")
     if "aligned" in data:
         if data["aligned"]:
-            console.print(f"[green]  profile {data['profile']} aligns with detection[/green]")
+            console.print(
+                f"[green]  profile {untrusted_ident(data['profile'])} aligns with detection[/green]"
+            )
         else:
             console.print(
-                f"[red]  profile {data['profile']} does NOT align:[/red] {data['explanation']}"
+                f"[red]  profile {untrusted_ident(data['profile'])} does NOT align:[/red] "
+                f"{untrusted_text(data['explanation'])}"
             )
 
 
@@ -451,9 +464,9 @@ def pull_cmd(
     if json_output:
         json_print({"pulled": tag, "already_present": was_present})
     elif was_present:
-        console.print(f"[green]Already present[/green] {tag} (locally built)")
+        console.print(f"[green]Already present[/green] {untrusted_ident(tag)} (locally built)")
     else:
-        console.print(f"[green]Pulled[/green] {tag}")
+        console.print(f"[green]Pulled[/green] {untrusted_ident(tag)}")
 
 
 @app.command(
@@ -546,7 +559,9 @@ def vendor_cmd(
                 _safe_extract_tar(archive, extract_dir, strip_components=1)
             else:
                 _safe_extract_tar(archive, extract_dir)
-            console.print(f"[green]Downloaded + verified[/green] {src.url} -> {src.host_dir}")
+            console.print(
+                f"[green]Downloaded + verified[/green] {untrusted_text(src.url)} -> {src.host_dir}"
+            )
     except ToolchainError as exc:
         _abort_incomplete_vendor(extract_dir, str(exc), json_mode=json_output)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
@@ -1056,7 +1071,7 @@ def install_wibo(
             json_print({"path": str(wibo_path), "downloaded": False, "runner_updated": False})
         return
     tag_name = download_wibo(wibo_path)
-    console.print(f"Downloaded wibo {tag_name} to {wibo_path}")
+    console.print(f"Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}")
 
     # Docker-backed profiles execute through their image, which runs
     # WINE by default (REBREW_RUNNER defaults to wine; wibo is opt-in and

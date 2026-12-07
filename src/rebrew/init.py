@@ -60,7 +60,12 @@ if TYPE_CHECKING:
     from rebrew.toolchain_detect import ToolchainInfo
 lazy from rebrew.cli import console
 lazy from rebrew.compiler.toolchain import toolchain_link_candidates
-lazy from rebrew.utils import ascii_slug, atomic_write_text, read_json_text
+lazy from rebrew.utils import (
+    ascii_slug,
+    atomic_write_text,
+    read_json_text,
+    untrusted_ident,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1567,7 +1572,7 @@ def main(
 
         wibo_path = cwd / "tools" / "wibo"
         tag_name = download_wibo(wibo_path)
-        console.print(f"[green]Downloaded wibo {tag_name} to {wibo_path}[/]")
+        console.print(f"[green]Downloaded wibo {untrusted_ident(tag_name)} to {wibo_path}[/]")
 
     # 9. Optionally symlink the profile toolchain from a master directory
     linked_toolchain: Path | None = None

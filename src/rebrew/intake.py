@@ -34,7 +34,6 @@ lazy from typing import Any
 
 import typer
 lazy import msgspec
-lazy from rich.markup import escape
 lazy from typer.testing import CliRunner
 
 from rebrew.utils import (
@@ -56,7 +55,7 @@ lazy from rebrew.metadata.bindings import derive_c_symbol, iter_source_bindings
 lazy from rebrew.metadata.storage import metadata_store
 lazy from rebrew.source.discovery import iter_sources
 lazy from rebrew.source.rename_ops import is_valid_new_name
-lazy from rebrew.utils import preset_module_key
+lazy from rebrew.utils import preset_module_key, untrusted_ident, untrusted_text
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -942,9 +941,13 @@ def main(
             }
         )
     else:
-        console.print(f"[green]Intake complete:[/green] {result.target} ({result.profile})")
         console.print(
-            f"  detected family: {result.family} ({escape(result.version_hint or 'n/a')})"
+            f"[green]Intake complete:[/green] {untrusted_ident(result.target)}"
+            f" ({untrusted_ident(result.profile)})"
+        )
+        console.print(
+            f"  detected family: {untrusted_ident(result.family)}"
+            f" ({untrusted_text(result.version_hint or 'n/a')})"
         )
         console.print(f"  functions: {result.function_count}, documented: {result.documented}")
         if linked:
