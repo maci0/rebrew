@@ -604,17 +604,13 @@ def _plan_function(
         selected = Selection(KIND_FUNCTION, module, va)
     actual_old = rename_source_name(old_name, old_sym)
     if actual_old == new_name and filepath.is_file():
-        return _already_named_plan(
-            cfg, selected, actual_old, filepath, new_name, json_output, dry_run
-        )
+        return _already_named_plan(selected, actual_old, filepath, new_name)
     if not filepath.is_file() and filepath.stem in (actual_old, old_name):
         # The definition file moved with the landed rename; the stem
         # now carries the new name.
         moved = filepath.with_name(f"{new_name}{filepath.suffix}")
         if moved.is_file():
-            return _already_named_plan(
-                cfg, selected, new_name, moved, new_name, json_output, dry_run
-            )
+            return _already_named_plan(selected, new_name, moved, new_name)
     # A library header alias can share the compiled definition's native identity.
     others = [
         entry
@@ -651,13 +647,10 @@ def _plan_function(
 
 
 def _already_named_plan(
-    cfg: Any,
     selected: Selection,
     name: str,
     filepath: Path,
     new_name: str,
-    json_output: bool,
-    dry_run: bool,
 ) -> tuple[RenamePlan, dict[str, Any]]:
     """An identity already carries *new_name*: the first run landed."""
     plan = RenamePlan("function", name, new_name)

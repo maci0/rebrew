@@ -2165,9 +2165,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_error_parsed(code, message)
 
-    def _send_error_parsed(
-        self, code: int, message: str | None, explain: str | None = None
-    ) -> None:
+    def _send_error_parsed(self, code: int, message: str | None) -> None:
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
         status = HTTPStatus(code)
         # Rejected before routing, so there is no route to log the failure:
