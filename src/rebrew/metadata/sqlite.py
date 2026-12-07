@@ -724,7 +724,10 @@ class SqliteStore:
             if connection is None:
                 return ()
             prefix = self.path.parent.relative_to(self.root).as_posix()
-            escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
+            # Paths under ``<prefix>/`` are exactly those in [``<prefix>/``, ``<prefix>0``) by
+            # the column's binary collation ("0" follows "/"): case-sensitive, no wildcards,
+            # and the primary key serves it.  ``LIKE`` folds ASCII case.
+            under = (prefix + "/", prefix + "0")
             query: str
             params: tuple[str, ...]
             if prefix == ".":
@@ -738,15 +741,15 @@ class SqliteStore:
             elif recursive:
                 query = (
                     "SELECT path FROM metadata_documents WHERE path = ? "
-                    "OR path LIKE ? ESCAPE '\\' ORDER BY path"
+                    "OR (path >= ? AND path < ?) ORDER BY path"
                 )
-                params = (prefix, escaped)
+                params = (prefix, *under)
             else:
                 query = (
-                    "SELECT path FROM metadata_documents WHERE path LIKE ? ESCAPE '\\' "
+                    "SELECT path FROM metadata_documents WHERE path >= ? AND path < ? "
                     "AND instr(substr(path, ?), '/') = 0 ORDER BY path"
                 )
-                params = (escaped, str(len(prefix) + 2))
+                params = (*under, str(len(prefix) + 2))
             result = []
             for (key,) in connection.execute(query, params):
                 if key == ".rebrew/metadata-replication.toml":

@@ -75,6 +75,7 @@
 - Op `rebrew.import_archive` refuses a zip member compressed with LZMA, bzip2 or zstd whose data is damaged with 422 `project-import-refused` (`the archive is damaged (<codec error>)`), as it refuses the same damage inside a compressed tar. It answered 500 `engine-error` with the codec's raw message. (D-engines12-301, reopening D-engines10-1001)
 - `rebrew status` with `raw_link` credits an embedded-data range (a jump table, a literal pool, adjacent ones merged) in `embedded_data_matched_bytes` only when the raw link reproduces every byte of it, as a function is credited whole or not at all. It counted each equal byte, so a table whose built copy points elsewhere was credited for the high address bytes it shares. (D-engines12-304)
 - `rebrew.formats.binary_loader.extract_bytes_many` (used by `rebrew similar`) answers each request through `extract_bytes_at_va`, as its documentation promised. With overlapping sections it read `b""` for a VA past a section nested inside another, where the single-request path reads the outer section, and it returned bytes for a request over `MAX_BINARY_SIZE` instead of raising. (D-engines12-305)
+- On the SQLite metadata backend, listing the stores under a directory (rename inputs, contracts and anchors inputs, organization, `metadata_inputs`) returns only that directory's documents: `src/` listed `SRC/` too, since SQLite's `LIKE` ignores ASCII case. The prefix test is now an exact, case-sensitive range on the path key, as the TOML backend is case-sensitive. (D-engines12-001)
 
 ## [6.116.0] - 2026-12-07
 

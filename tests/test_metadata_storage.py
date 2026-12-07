@@ -309,6 +309,36 @@ class TestBackendContract:
         with pytest.raises(MetadataStorageError, match="invalid metadata path"):
             root_store.documents(recursive=True)
 
+    def test_documents_match_the_directory_exactly(self, tmp_path: Path) -> None:
+        """``src/`` does not list ``SRC/`` (SQLite ``LIKE`` folds ASCII case), and ``_`` or
+        ``%`` in a directory name matches only itself (D-engines12-001)."""
+        _project(tmp_path, "sqlite")
+
+        def store(relative: str) -> Any:
+            return metadata_store(tmp_path / relative, backend="sqlite", root=tmp_path)
+
+        for relative in (
+            "src/rebrew-functions.toml",
+            "SRC/rebrew-functions.toml",
+            "SRC/x/rebrew-functions.toml",
+            "s_c/rebrew-functions.toml",
+            "sxc/rebrew-functions.toml",
+            "a%/rebrew-functions.toml",
+            "ab/rebrew-functions.toml",
+        ):
+            store(relative).write({"format": 3}, "test")
+        src = store("src/rebrew-functions.toml")
+        assert src.documents() == src.documents(recursive=True) == (src.path,)
+        upper = store("SRC/rebrew-functions.toml")
+        assert upper.documents() == (upper.path,)
+        assert upper.documents(recursive=True) == (
+            upper.path,
+            tmp_path / "SRC/x/rebrew-functions.toml",
+        )
+        for relative in ("s_c/rebrew-functions.toml", "a%/rebrew-functions.toml"):
+            wild = store(relative)
+            assert wild.documents() == wild.documents(recursive=True) == (wild.path,)
+
     def test_sqlite_prefixed_decoy_object_fails_schema_check(self, tmp_path: Path) -> None:
         # ``NOT LIKE 'sqlite_%'`` treats ``_`` as a wildcard, so a decoy
         # named ``sqliteXevil`` slipped past the exact-schema check.
