@@ -1037,6 +1037,24 @@ class TestPatchVerifyCacheEntries:
         assert entry["match_percent"] == 50.0
         assert entry["delta"] == 8
 
+    def test_patch_huge_int_percent_clamps_not_raises(self, tmp_path: Path) -> None:
+        """A percent past float range clamps instead of aborting the patch.
+
+        ``float(10**400)`` raises OverflowError before _clamp_percent can
+        compare; the patch path must clamp (positive to 100.0) and still
+        write the row, like the match_count/total branch.
+        """
+        cfg = _make_cfg(tmp_path)
+        self._make_cache(tmp_path, cfg, status="STUB")
+        self._patch(
+            cfg,
+            [{"va": 0x1000, "status": "STUB", "match_percent": 10**400, "delta": 1}],
+        )
+        entry = tomllib.loads(
+            (tmp_path / ".rebrew" / "verify_cache.toml").read_text(encoding="utf-8")
+        )["entries"]["0x00001000"]
+        assert entry["match_percent"] == 100.0
+
     def test_patch_keeps_percent_below_near_threshold(self, tmp_path: Path) -> None:
         """A STUB at 59.96% must not be cached as 60.0 (the NEAR_MATCHING line)."""
         from rebrew.compiler.compile import NEAR_MATCH_THRESHOLD

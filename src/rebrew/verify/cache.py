@@ -927,7 +927,16 @@ def patch_verify_cache_entries(cfg: ProjectConfig, patches: list[dict[str, Any]]
             total = p.get("total", 0)
             match_pct: float | None
             if p.get("match_percent") is not None:
-                raw_pct = float(p["match_percent"])
+                # float(huge_int) raises OverflowError before _clamp_percent
+                # can compare it (its own docstring clamps huge ints); a
+                # corrupt patch percent must not abort the whole patch write.
+                # Positive huge clamps to 100.0, negative to 0.0, like the
+                # count-recompute branch below.
+                _raw_pct = p["match_percent"]
+                try:
+                    raw_pct = float(_raw_pct)
+                except OverflowError, TypeError, ValueError:
+                    raw_pct = 100.0 if isinstance(_raw_pct, int) and _raw_pct > 0 else 0.0
                 # Reject NaN/inf so a corrupt patch cannot poison status/todo
                 # ranking (NaN sorts break; isfinite comparisons are always false),
                 # and clamp to 0-100: a percent above 100 makes the report's

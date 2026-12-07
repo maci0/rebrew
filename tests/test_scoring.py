@@ -590,11 +590,12 @@ class TestStructuralSimilarity:
         assert sim.flag_sensitive is False
 
     def test_flag_sensitive_round_trips_through_json(self) -> None:
-        """The stored ratios decide the flag, so a JSON reload agrees.
+        """The flag rides along verbatim; stored ratios stay 4-decimal.
 
-        A flag decided from the raw ratios while the record carries the
-        4-decimal ones means a consumer re-deriving the flag from the
-        persisted numbers can get the opposite answer.
+        Deciding from the rounded stored ratios let round-to-nearest
+        flip a below-cut share (9999/20000 stored as 0.5), so the flag
+        is decided on exact counts / raw ratio.  The record carries the
+        counts, so a consumer can recompute it exactly.
         """
         target = b"\x90" * 7 + b"\x40\x40\x40"
         cand = b"\x90" * 7 + b"\x48\x48\x48"
@@ -603,12 +604,21 @@ class TestStructuralSimilarity:
         assert reloaded.flag_sensitive == sim.flag_sensitive
         assert reloaded.structural_ratio == sim.structural_ratio
         assert reloaded.mnemonic_match_ratio == sim.mnemonic_match_ratio
-        # The ratios the record carries are the 4-decimal ones the flag is
-        # decided from. Round-tripping the dataclass alone proves nothing: a
-        # record built from the unrounded ratios reloads to itself either way.
         assert sim.structural_ratio == round(sim.structural_ratio, 4)
         assert sim.mnemonic_match_ratio == round(sim.mnemonic_match_ratio, 4)
         assert reloaded.structural_ratio == round(reloaded.structural_ratio, 4)
+
+    def test_flag_sensitive_decided_on_exact_ratio_not_rounded(self) -> None:
+        # 9999 structural of 20000 insns: raw 0.49995 < 0.5 qualifies, but
+        # round(..., 4) is 0.5, which read as at-cut and skipped the sweep.
+        # Same-mnemonic mov-immediates keep the mnemonic ratio at 1.0.
+        target = b"\x90" * 10001 + b"\xb8\x01\x00\x00\x00" * 9999
+        cand = b"\x90" * 10001 + b"\xb8\x02\x00\x00\x00" * 9999
+        sim = structural_similarity(target, cand)
+        assert sim.total_insns == 20000
+        assert sim.structural == 9999
+        assert sim.structural_ratio == 0.5  # stored, rounded to nearest
+        assert sim.flag_sensitive is True
 
     def test_flag_sensitive_moderate_structural(self) -> None:
         # 7 identical nops + 3 structurally different: inc eax (40) vs dec eax (48)

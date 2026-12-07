@@ -226,6 +226,23 @@ class TestBuildDossier:
         d = build_dossier(_cfg(), FIXTURES / "mini_pe.exe")
         assert d["strings"] == {"count": 0, "top": []}
 
+    def test_float_const_text_shortest_round_trip(self) -> None:
+        """A float32 0.1 spells ``0.1``, not its widened-double repr.
+
+        repr(float32 0.1) is ``0.10000000149011612``; re-parsing that as a
+        double literal yields different bytes than the stored constant.
+        The dossier text must pack back to the stored float32 bytes.
+        """
+        import struct as _struct
+
+        from rebrew.binary.analyze import _float_const_text
+
+        for raw in (0.1, 3.5, 1e20, 1 / 3):
+            stored = _struct.unpack("<f", _struct.pack("<f", raw))[0]
+            text = _float_const_text(stored, 4)
+            assert _struct.pack("<f", float(text)) == _struct.pack("<f", stored)
+        assert _float_const_text(_struct.unpack("<f", _struct.pack("<f", 0.1))[0], 4) == "0.1"
+
     def test_missing_binary_raises(self) -> None:
         with pytest.raises(FileNotFoundError):
             build_dossier(_cfg(), FIXTURES / "nope.exe")

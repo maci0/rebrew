@@ -45,8 +45,11 @@ _DEFAULT_CS_MODE = capstone.CS_MODE_32
 
 #: ``flag_sensitive`` cuts: a structural ratio under this with a mnemonic
 #: agreement above :data:`_FLAG_SENSITIVE_MNEMONIC` means compiler flags alone
-#: may close the diff.  Compared against the 4-decimal ratios the record
-#: stores, so a JSON round-trip recomputes the same flag.
+#: may close the diff.  Decided on the exact counts / raw ratio, not the
+#: 4-decimal stored ratio: ``round(9999/20000, 4)`` is ``0.5``, so deciding
+#: from the stored value read a below-cut structural share as at-cut and
+#: skipped the flag sweep.  The counts are in the record, so a consumer can
+#: recompute the flag exactly; the stored ratio is display only.
 _FLAG_SENSITIVE_STRUCTURAL = 0.5
 _FLAG_SENSITIVE_MNEMONIC = 0.8
 
@@ -1117,19 +1120,24 @@ def structural_similarity(
         ).ratio()
     structural_ratio = structural / total if total > 0 else 0.0
 
-    # Decide from the rounded ratios the record carries, not the raw ones: a
-    # StructuralSimilarity that round-trips through JSON must recompute the
-    # same flag_sensitive, and 0.49996 stored as 0.5 would flip it.
     mnemonic_stored = round(mnemonic_ratio, 4)
     structural_stored = round(structural_ratio, 4)
 
+    # Decide on the exact values, not the rounded stored ratios:
+    # round(9999/20000, 4) == 0.5 reads a below-cut structural share as
+    # at-cut, and round(0.80004, 4) == 0.8 reads an above-cut mnemonic
+    # ratio as at-cut; both skipped the flag sweep for a candidate the
+    # raw ratios qualify.  Structural is exact integer counts
+    # (structural/total < 1/2  <=>  2*structural < total); the mnemonic
+    # legs use the raw ratio, matching presence.classify's exact-count rule.
+    structural_below_cut = total > 0 and 2 * structural < total
     # Sweep only when structure is close but not identical: register-only or
     # wildly different mnemonics won't be fixed by flags alone.
     flag_sensitive = (
         structural > 0
         and not s.get("invalid", 0)
-        and structural_stored < _FLAG_SENSITIVE_STRUCTURAL
-        and mnemonic_stored > _FLAG_SENSITIVE_MNEMONIC
+        and structural_below_cut
+        and mnemonic_ratio > _FLAG_SENSITIVE_MNEMONIC
     )
 
     return StructuralSimilarity(

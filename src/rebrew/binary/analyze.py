@@ -19,6 +19,8 @@ section is null and ``unread`` names it.
 from __future__ import annotations
 
 import logging
+import math
+import struct
 lazy from collections import Counter
 lazy from collections.abc import Callable
 lazy from pathlib import Path
@@ -462,6 +464,30 @@ def _collect_vtordisp(info: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _float_const_text(value: float, size: int) -> str:
+    """Shortest text that re-parses to the same stored bytes.
+
+    ``repr`` of a float32 widened to double spells the exact binary value
+    (``0.1f`` reads ``0.10000000149011612``), which a reader recompiling
+    the literal as a double gets wrong bytes for.  The shortest ``.Ng``
+    spelling that packs back to the same 4/8 bytes is the constant the
+    binary actually holds.  Non-finite values keep ``repr`` (``inf`` /
+    ``nan`` have no shorter packing-stable spelling).
+    """
+    if not math.isfinite(value):
+        return repr(value)
+    fmt = "<f" if size == 4 else "<d"
+    packed = struct.pack(fmt, value)
+    for prec in range(1, 18):
+        text = format(value, f".{prec}g")
+        try:
+            if struct.pack(fmt, float(text)) == packed:
+                return text
+        except OverflowError:
+            continue
+    return repr(value)
+
+
 def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
     """Float constant pool referenced from code (reccmp-adapted)."""
     from rebrew.c_syntax.float_const import find_float_consts
@@ -490,7 +516,10 @@ def _collect_float_consts(info: Any) -> list[dict[str, Any]]:
             byte_order=order,
         )
     )
-    return [{"va": f"0x{c.address:08x}", "size": c.size, "value": repr(c.value)} for c in consts]
+    return [
+        {"va": f"0x{c.address:08x}", "size": c.size, "value": _float_const_text(c.value, c.size)}
+        for c in consts
+    ]
 
 
 #: ``unread`` reason: the section's scan raised, so the section is null.
