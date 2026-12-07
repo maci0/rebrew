@@ -2816,7 +2816,58 @@ _GIT_EXEC_PINS: tuple[str, ...] = (
     "pager.diff=cat",
     "pager.log=cat",
     "pager.show=cat",
+    "diff.external=",
 )
+
+#: Config keys, as ``(section, key)`` under a named subsection, whose value
+#: git runs as a program during ``diff``/checkout and a ``-c`` pin cannot
+#: cover because the sender chooses the driver name (``filter.<name>.smudge``).
+#: A tree defining one is refused before the command runs; the same limit
+#: :mod:`rebrew.binsync.git` applies to a received state directory.
+_GIT_DRIVER_KEYS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("filter", "clean"),
+        ("filter", "smudge"),
+        ("filter", "process"),
+        ("diff", "textconv"),
+        ("diff", "command"),
+        ("merge", "driver"),
+    }
+)
+
+
+def _git_driver_refusal(root: Path, timeout: float) -> str:
+    """The first driver key *root*'s local config defines, or ``""`` when none.
+
+    Listing config runs no program.  ``--includes`` is explicit: a plain
+    ``--local --list`` does not follow ``include.path``, so a driver defined
+    in an included file inside the tree would otherwise go unseen.  An
+    unreadable listing (no repository) refuses nothing here; the checked
+    command below raises its own error for that.
+    """
+    argv = ["git"]
+    for pin in _GIT_EXEC_PINS:
+        argv.extend(("-c", pin))
+    try:
+        listed = run_process_group(
+            [*argv, "-C", str(root), "config", "--local", "--list", "--name-only", "--includes"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if listed.returncode != 0:
+        return ""
+    listing: str = listed.stdout
+    for name in listing.split():
+        section, _, rest = name.lower().partition(".")
+        subsection, _, key = rest.rpartition(".")
+        if subsection and (section, key) in _GIT_DRIVER_KEYS:
+            return name
+    return ""
 
 
 def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
@@ -2829,8 +2880,14 @@ def git_text(root: Path, *args: str, timeout: float = 60.0) -> str:
     :func:`run_process_group` so a timeout takes git's children too.
     Repo-local execution settings are pinned out by :data:`_GIT_EXEC_PINS`
     so a received tree's ``.git/config`` cannot make a read-only check run
-    a program.
+    a program, and a tree whose config defines a filter/diff/merge driver
+    (which no pin can name) is refused outright.
     """
+    if driver := _git_driver_refusal(root, timeout):
+        raise ValueError(
+            f"refusing to run git in {root}: its git config sets {driver}, "
+            "which can make git run a program; remove it"
+        )
     git_argv: list[str] = ["git"]
     for pin in _GIT_EXEC_PINS:
         git_argv.extend(("-c", pin))

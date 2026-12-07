@@ -2972,3 +2972,63 @@ class TestGitText:
         source.write_text("int y;\n", encoding="utf-8")
         assert git_text(tmp_path, "diff", "--name-only", "-z", "HEAD", "--") == "file.c\x00"
         assert not marker.exists()
+
+    def _driver_repo(self, tmp_path: Path) -> tuple[Path, dict[str, str]]:
+        """A committed repo whose config filters ``*.c`` through a marker-touching command."""
+        marker = tmp_path / "pwned"
+        env = dict(os.environ)
+        env.update(
+            {
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            }
+        )
+        for args in (["init", "-q"], ["config", "user.email", "test@example.invalid"]):
+            subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=tmp_path, env=env, check=True)
+        for key in ("filter.evil.smudge", "filter.evil.clean"):
+            subprocess.run(
+                ["git", "config", key, f"touch {marker}; cat"], cwd=tmp_path, env=env, check=True
+            )
+        (tmp_path / ".gitattributes").write_text("*.c filter=evil\n", encoding="utf-8")
+        (tmp_path / "file.c").write_text("int x;\n", encoding="utf-8")
+        for args in (["add", "-A"], ["commit", "-qm", "baseline"]):
+            subprocess.run(["git", *args], cwd=tmp_path, env=env, check=True)
+        marker.unlink(missing_ok=True)
+        return marker, env
+
+    def test_repo_local_filter_driver_is_refused(self, tmp_path: Path) -> None:
+        marker, _env = self._driver_repo(tmp_path)
+        (tmp_path / "file.c").write_text("int y;\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="filter\\.evil\\.smudge"):
+            git_text(tmp_path, "diff", "--name-only", "-z", "HEAD", "--")
+        assert not marker.exists()
+
+    def test_included_filter_driver_is_refused(self, tmp_path: Path) -> None:
+        marker, env = self._driver_repo(tmp_path)
+        # The driver moves into an included file inside the tree: still refused.
+        included = tmp_path / "drivers.cfg"
+        included.write_text(
+            f'[filter "evil"]\n\tsmudge = touch {marker}; cat\n', encoding="utf-8"
+        )
+        subprocess.run(
+            ["git", "config", "--replace-all", "filter.evil.smudge", "cat"],
+            cwd=tmp_path,
+            env=env,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "include.path", str(included)], cwd=tmp_path, env=env, check=True
+        )
+        (tmp_path / "file.c").write_text("int y;\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="filter\\.evil\\."):
+            git_text(tmp_path, "diff", "--name-only", "-z", "HEAD", "--")
+        assert not marker.exists()
+
+    def test_benign_local_config_still_runs(self, tmp_path: Path) -> None:
+        _marker, _env = self._driver_repo(tmp_path)
+        for key in ("filter.evil.smudge", "filter.evil.clean"):
+            subprocess.run(["git", "config", "--unset-all", key], cwd=tmp_path, check=True)
+        assert git_text(tmp_path, "rev-parse", "--verify", "HEAD") != ""
