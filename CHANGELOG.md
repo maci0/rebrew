@@ -46,6 +46,10 @@
 
 ### Fixed
 
+- `rebrew build objdiff-driver` splits a function's CFLAGS the way
+  `rebrew test` and `rebrew verify` do, so a quoted flag such as
+  `/D "NAME=a b"` stays one argument. It split on whitespace, compiling a
+  different object from the one verify judged. (D-engines10-1608)
 - `rebrew data list` prints a view's backing (data metadata, written by
   `data set --backing` and BinSync) as literal text. It was read as Rich
   markup, so a backing such as `[red]g_arr[/]` restyled the table and lost

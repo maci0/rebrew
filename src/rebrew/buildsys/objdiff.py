@@ -34,7 +34,7 @@ from rebrew.cli import TargetOption, console, error_exit, json_print, require_co
 lazy from rebrew.config import target_module
 lazy from rebrew.metadata.bindings import iter_source_bindings
 lazy from rebrew.source.discovery import contained_path, iter_sources, source_exts, source_roots
-lazy from rebrew.utils import atomic_write_bytes, atomic_write_text
+lazy from rebrew.utils import atomic_write_bytes, atomic_write_text, safe_shlex_split
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -456,7 +456,7 @@ def _build_one_object(cfg: Any, base_object: Path, *, json_mode: bool = False) -
     obj_path, err = compile_to_obj(
         cfg,
         source,
-        cflags.split(),
+        safe_shlex_split(cflags),
         base_object.parent,
         obj_name=base_object.name,
         toolchain=toolchain,

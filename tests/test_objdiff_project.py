@@ -242,6 +242,33 @@ class TestObjdiffProject:
         assert calls[0][0] == src_file
         assert calls[0][3] == base.name
 
+    def test_build_entry_splits_quoted_flags_like_test(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A quoted define stays one argument, as `rebrew test` passes it."""
+        cfg = self._cfg(tmp_path)
+        (cfg.reversed_dir / "a.c").write_text("int a(void){return 0;}\n", encoding="utf-8")
+        monkeypatch.setattr(
+            objdiff_project, "require_config", lambda target=None, json_mode=False: cfg
+        )
+        flags: list[object] = []
+
+        def _fake_compile(cfg_, source, cflags, workdir, **kw):
+            flags.append(cflags)
+            return str(workdir / kw["obj_name"]), ""
+
+        monkeypatch.setattr("rebrew.compiler.compile.compile_to_obj", _fake_compile)
+        monkeypatch.setattr(
+            "rebrew.compiler.overrides.resolve_compile_overrides",
+            lambda cfg, d, a, b, c: (None, '/O2 /D "GREETING=hi there"'),
+        )
+        from rebrew.app.main import app
+
+        base = tmp_path / "build" / "objdiff" / "current" / "a.c.o"
+        result = runner.invoke(app, ["build", "objdiff-driver", "T", str(base)])
+        assert result.exit_code == 0, result.output
+        assert flags == [["/O2", "/D", "GREETING=hi there"]]
+
     def test_build_entry_refuses_parent_escape(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
