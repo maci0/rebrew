@@ -914,6 +914,11 @@ class TestCiPins:
         assert ci.index("- name: Cache vnu") < ci.index("- name: Install vnu")
         cache = ci.split("- name: Cache vnu", 1)[1].split("- name:", 1)[0]
         assert "hashFiles('tools/ci_install_vnu.sh')" in cache
+        # The fallback prefix must be a prefix of the saved key: an
+        # inserted ${{ runner.arch }} segment never matched any saved
+        # entry, so a helper edit re-downloaded the 66 MB archive.
+        assert "vnu-${{ runner.os }}-" in cache
+        assert "runner.arch" not in cache
         # Only the helper may fetch it, so the URL is not restated in a
         # workflow that would drift from the pin beside it.
         assert "registry.npmjs.org/vnu-jar" not in ci
@@ -1053,6 +1058,9 @@ class TestCiPins:
         assert ci.index("- name: Cache biome") < ci.index("- name: Install biome")
         cache = ci.split("- name: Cache biome", 1)[1].split("- name:", 1)[0]
         assert "hashFiles('tools/ci_install_biome.sh', 'biome.json')" in cache
+        # Same fallback-prefix rule as the vnu cache above.
+        assert "biome-${{ runner.os }}-" in cache
+        assert "runner.arch" not in cache
         assert "npm install" not in ci
         # The Makefile contributor path wraps the same helper.
         assert "tools/ci_install_biome.sh" in MAKEFILE.read_text(encoding="utf-8")
@@ -2760,6 +2768,11 @@ unshare() {
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = makefile.split("\ncheck:", 1)[1].split("\n#", 1)[0]
         assert "SKIPPED-hooks:" in recipe
+        # The shellcheck/yamllint/biome hooks self-skip (exit 0 with their
+        # own line) exactly like the C checks; the recipe names them too.
+        assert "SKIPPED-shellcheck:" in recipe
+        assert "SKIPPED-yaml:" in recipe
+        assert "SKIPPED-biome:" in recipe
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe

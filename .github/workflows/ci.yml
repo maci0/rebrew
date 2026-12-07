@@ -203,7 +203,7 @@ jobs:
           # not a 66 MB re-download on every helper change.  The prefix
           # keeps the fallback on this OS only.
           restore-keys: |
-            vnu-${{ runner.os }}-${{ runner.arch }}-
+            vnu-${{ runner.os }}-
       - name: Install vnu (W3C validation of the HTML surfaces)
         # tests/html_validate.py skips when `vnu` is absent, and the runner
         # image does not ship it, so without this step the dashboard shell and
@@ -458,7 +458,7 @@ jobs:
           # mismatched binary, so a stale restore is a check, not a trust.
           # The prefix keeps the fallback on this OS only.
           restore-keys: |
-            biome-${{ runner.os }}-${{ runner.arch }}-
+            biome-${{ runner.os }}-
       - name: Install biome
         # Same reason as shellcheck/yamllint: the biome hook skips itself
         # when the binary is missing, so the dashboard-JS gate exists only

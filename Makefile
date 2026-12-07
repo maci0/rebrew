@@ -880,6 +880,15 @@ check: warn-shellcheck warn-yamllint warn-biome warn-clang-format warn-clang-tid
 	if [ "$$missing" ]; then \
 	  echo "SKIPPED-pre-push: $$missing (pre-push hooks not run by 'make check'; run 'make test' to exercise them)"; \
 	fi; \
+	if ! command -v shellcheck >/dev/null 2>&1; then \
+	  echo "SKIPPED-shellcheck: not on PATH (shell hook skipped; CI installs it)"; \
+	fi; \
+	if ! command -v yamllint >/dev/null 2>&1; then \
+	  echo "SKIPPED-yaml: not on PATH (YAML hook skipped; CI installs it)"; \
+	fi; \
+	if ! command -v biome >/dev/null 2>&1; then \
+	  echo "SKIPPED-biome: not on PATH (dashboard-JS hook skipped; CI installs it)"; \
+	fi; \
 	if ! command -v clang-format >/dev/null 2>&1; then \
 	  echo "SKIPPED-clang-format: not on PATH (C format check skipped; CI installs it)"; \
 	fi; \
