@@ -1,7 +1,7 @@
 # PRD 09: Full BinSync Integration
 
 - **Status**: Partial (umbrella + declib I/O shipped; divergent git merge remains open)
-- **Date**: 2026-05 (updated 2026-09)
+- **Date**: 2026-05 (updated 2026-12)
 - **Owner**: rebrew team
 
 > `rebrew sync push` / `pull --state-dir D` share the same declib state I/O

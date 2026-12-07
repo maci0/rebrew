@@ -13,4 +13,4 @@ RFC or link to the [ADR](../adr/README.md) that records it.
 
 | #   | RFC | Status |
 | --- | --- | ------ |
-| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted (2026-11-30). Stages (a), (b), (d), and part of (c) shipped. |
+| 001 | [Supervised subprocesses for tenant parsers](001-supervised-tenant-parsers.md) | Accepted as ADR-036 (2026-11-30). Stages (a), (b), (d), and part of (c) shipped. |
