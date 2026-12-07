@@ -2539,6 +2539,15 @@ def compile_batch_objs(
 #: Guarded: append (precompile, per-compile release) and pop (cleanup/atexit)
 #: share the list; two overlapping runs must not lose a dir handle.
 _BATCH_OBJ_DIRS: list[Path] = []
+#: Published-object roots of runs still in flight (``precompile_batch``).
+#: Separate from the busy queue above: a busy dir is one whose remove failed,
+#: so any sweep may retry it, but a lasting root holds ``.obj`` files its run
+#: has not extracted yet.  An overflow drain triggered from a worker thread
+#: (``_discard_temp_dir``) must never claim one — deleting it under the
+#: extracting caller loses verified objects.  Only the owning run's scoped
+#: cleanup (``only=``) or the atexit sweep, when no worker can be running,
+#: claims a lasting root.  Guarded by ``_BATCH_OBJ_DIRS_LOCK``.
+_BATCH_LASTING_DIRS: list[Path] = []
 _BATCH_ATEXIT_REGISTERED = False
 _BATCH_OBJ_DIRS_LOCK = threading.Lock()
 #: Cap on :data:`_BATCH_OBJ_DIRS`.  Only ``verify`` drains it per pass, so a
@@ -2595,7 +2604,11 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
     :func:`precompile_batch`'s ``lasting`` list).  Without it, a verify pass
     in a long-lived process would delete the batch dirs of an earlier pass
     whose interrupted workers are still compiling and reading them; the
-    atexit hook stays the owner of those until the process exits.
+    atexit hook stays the owner of those until the process exits.  The
+    full sweep therefore claims only the busy queue; a lasting root still
+    tracked belongs to a live run and stays put.  Scoped cleanup (the
+    owning run, after extraction) and the atexit sweep are what remove
+    lasting roots.
 
     A path is dropped from the tracking list only after a successful remove
     (or when it is already gone).  A busy mount that raises leaves the entry
@@ -2610,34 +2623,54 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
         if only is None:
             pending = list(_BATCH_OBJ_DIRS)
             _BATCH_OBJ_DIRS.clear()
+            lasting_pending: list[Path] = []
         else:
             selected = set(only)
             pending = [path for path in _BATCH_OBJ_DIRS if path in selected]
             _BATCH_OBJ_DIRS[:] = [path for path in _BATCH_OBJ_DIRS if path not in selected]
+            lasting_pending = [path for path in _BATCH_LASTING_DIRS if path in selected]
+            if lasting_pending:
+                claimed = set(lasting_pending)
+                _BATCH_LASTING_DIRS[:] = [p for p in _BATCH_LASTING_DIRS if p not in claimed]
+    pending.extend(lasting_pending)
     remaining: list[Path] = []
+    remaining_lasting: list[Path] = []
     for path in pending:
         try:
             remove_temp_dir(path)
         except OSError:
             remaining.append(path)
-    if len(remaining) > _BATCH_OBJ_DIRS_MAX:
-        logging.getLogger(__name__).debug(
-            "%d temp dirs still busy, keeping the newest %d for a later pass",
-            len(remaining),
-            _BATCH_OBJ_DIRS_MAX,
-        )
-        remaining = remaining[-_BATCH_OBJ_DIRS_MAX:]
     if remaining:
+        remaining_lasting = [p for p in remaining if p in lasting_pending]
+        if len(remaining) > _BATCH_OBJ_DIRS_MAX:
+            logging.getLogger(__name__).debug(
+                "%d temp dirs still busy, keeping the newest %d for a later pass",
+                len(remaining),
+                _BATCH_OBJ_DIRS_MAX,
+            )
+            remaining = remaining[-_BATCH_OBJ_DIRS_MAX:]
+            remaining_lasting = [p for p in remaining if p in lasting_pending]
         with _BATCH_OBJ_DIRS_LOCK:
-            _BATCH_OBJ_DIRS.extend(remaining)
+            _BATCH_OBJ_DIRS.extend(p for p in remaining if p not in remaining_lasting)
+            if remaining_lasting:
+                _BATCH_LASTING_DIRS.extend(remaining_lasting)
+
+
+def _cleanup_at_exit() -> None:
+    """Atexit sweep: no worker can still be extracting, so claim lasting roots too."""
+    with _BATCH_OBJ_DIRS_LOCK:
+        lasting = list(_BATCH_LASTING_DIRS)
+    cleanup_batch_obj_dirs()
+    if lasting:
+        cleanup_batch_obj_dirs(only=lasting)
 
 
 def _register_batch_obj_atexit() -> None:
-    """Register :func:`cleanup_batch_obj_dirs` once per process."""
+    """Register the atexit sweep once per process."""
     global _BATCH_ATEXIT_REGISTERED
     with _BATCH_OBJ_DIRS_LOCK:
         if not _BATCH_ATEXIT_REGISTERED:
-            atexit.register(cleanup_batch_obj_dirs)
+            atexit.register(_cleanup_at_exit)
             _BATCH_ATEXIT_REGISTERED = True
 
 
@@ -3082,16 +3115,14 @@ def precompile_batch(
         log.warning("batch obj dir unavailable, falling back to per-file compile: %s", exc)
         return out
     with _BATCH_OBJ_DIRS_LOCK:
-        _BATCH_OBJ_DIRS.append(lasting_root)
+        _BATCH_LASTING_DIRS.append(lasting_root)
         overflow = len(_BATCH_OBJ_DIRS) > _BATCH_OBJ_DIRS_MAX
     if lasting is not None:
         lasting.append(lasting_root)
     _register_batch_obj_atexit()
     if overflow:
-        # Same bound as _discard_temp_dir: precompile_batch is called on every
-        # verify --watch pass and every GA/batch run, so without this drain
-        # _BATCH_OBJ_DIRS grows one entry per pass for the process lifetime.
-        # The drain drops the oldest entries to the stale sweep, as before.
+        # Drain the busy queue (never lasting roots: this run is about to
+        # publish into its own root, and a peer run may be extracting).
         cleanup_batch_obj_dirs()
     batch_jobs = max(1, min(getattr(cfg, "default_jobs", 4) or 4, len(batchable)))
     with interruptible_pool(batch_jobs) as pool:

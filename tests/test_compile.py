@@ -2801,7 +2801,7 @@ class TestPrecompileBatchCleanup:
         monkeypatch.setattr("rebrew.compiler.temp_dirs.remove_temp_dir", _remove)
         compile_mod._discard_temp_dir(busy)
         assert [busy] == compile_mod._BATCH_OBJ_DIRS
-        assert registered and registered[0][0] is compile_mod.cleanup_batch_obj_dirs
+        assert registered and registered[0][0] is compile_mod._cleanup_at_exit
 
     def test_discard_leaves_no_handle_when_the_remove_succeeds(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -2885,22 +2885,59 @@ class TestPrecompileBatchCleanup:
         )
         monkeypatch.setattr(compile_mod, "_BATCH_ATEXIT_REGISTERED", False)
         monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [])
+        monkeypatch.setattr(compile_mod, "_BATCH_LASTING_DIRS", [])
         compile_mod._register_batch_obj_atexit()
         compile_mod._register_batch_obj_atexit()
         assert len(registered) == 1, "one atexit hook for every batch run"
         fn, args = registered[0]
-        assert fn is compile_mod.cleanup_batch_obj_dirs
+        assert fn is compile_mod._cleanup_at_exit
 
         d1 = tmp_path / "objs1"
         d1.mkdir()
         d2 = tmp_path / "objs2"
         d2.mkdir()
+        lasting = tmp_path / "lasting_objs"
+        lasting.mkdir()
         compile_mod._BATCH_OBJ_DIRS.extend([d1, d2])
+        compile_mod._BATCH_LASTING_DIRS.append(lasting)
         fn(*args)
         assert compile_mod._BATCH_OBJ_DIRS == []
+        assert compile_mod._BATCH_LASTING_DIRS == []
         assert not d1.exists()
         assert not d2.exists()
+        assert not lasting.exists()
         fn(*args)  # inverse is idempotent
+
+    def test_full_sweep_never_deletes_an_inflight_lasting_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A worker's overflow drain must not claim a live run's lasting root.
+
+        ``precompile_batch`` workers publish ``.obj`` files under the lasting
+        root and the owning run extracts them after the pool joins.  A
+        concurrent ``_discard_temp_dir`` overflow called the full sweep,
+        which claimed every tracked dir including that root, deleting the
+        published objects before extraction.
+        """
+        import rebrew.compiler.compile as compile_mod
+
+        lasting = tmp_path / "lasting_objs"
+        lasting.mkdir()
+        published = lasting / "a.obj"
+        published.write_bytes(b"OBJ")
+        busy = tmp_path / "busy_objs"
+        busy.mkdir()
+        monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [busy])
+        monkeypatch.setattr(compile_mod, "_BATCH_LASTING_DIRS", [lasting])
+
+        compile_mod.cleanup_batch_obj_dirs()
+        assert published.is_file(), "full sweep deleted an in-flight lasting root"
+        assert [lasting] == compile_mod._BATCH_LASTING_DIRS
+        assert not busy.exists()
+
+        compile_mod.cleanup_batch_obj_dirs(only=[lasting])
+        assert not lasting.exists()
+        assert compile_mod._BATCH_LASTING_DIRS == []
 
 
 class TestEffectiveCompileFlags:
