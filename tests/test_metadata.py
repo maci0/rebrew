@@ -1435,6 +1435,31 @@ class TestProvenance:
         assert entry["updated_by"] == "blocker"
         assert entry["updated_at"]
 
+    def test_updated_at_requires_an_aware_stamp_and_normalizes_to_utc(self) -> None:
+        from rebrew.metadata.functions import validate_metadata_field
+
+        assert (
+            validate_metadata_field("updated_at", "2026-01-01T02:00:00+02:00")
+            == "2026-01-01T00:00:00+00:00"
+        )
+        assert validate_metadata_field("updated_at", "") == ""
+        for bad in ("2026-01-01T00:00:00", "not-a-date"):
+            with pytest.raises(ValueError, match="updated_at requires a timezone"):
+                validate_metadata_field("updated_at", bad)
+
+    def test_verification_measured_at_requires_an_aware_stamp(self) -> None:
+        from rebrew.metadata.functions import validate_provenance_table
+
+        evidence = {"status": "EXACT", "writer": "verify", "input_hash": "a" * 64}
+        normalized = validate_provenance_table(
+            "verification", {**evidence, "measured_at": "2026-01-01T02:00:00+02:00"}
+        )
+        assert normalized["measured_at"] == "2026-01-01T00:00:00+00:00"
+        with pytest.raises(ValueError, match="verification measured_at requires a timezone"):
+            validate_provenance_table(
+                "verification", {**evidence, "measured_at": "2026-01-01T00:00:00"}
+            )
+
 
 class TestProvenanceReplay:
     """A replayed run replays its writes, so the stamp is an input, not output.

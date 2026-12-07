@@ -18,6 +18,7 @@ Otherwise ordinary STATUS promotion rules apply.
 from __future__ import annotations
 
 import threading
+import time
 lazy import hashlib
 lazy import json
 lazy import stat
@@ -61,6 +62,13 @@ _HASH_CHUNK = 1 << 20
 #: many linked targets without retaining every historical build.
 _HASH_MEMO_MAX = 32
 
+#: A same-size rewrite that restores the old mtime inside one stat tick
+#: leaves (mtime, size, inode, ctime) unchanged, so the memo above cannot
+#: distinguish it.  ctime cannot be restored by utime, so a file whose
+#: ctime is this fresh is rehashed instead of served from the memo (the
+#: same racy-window rule as the verify cache).
+_HASH_RACY_NS = 2_000_000_000
+
 _hash_lock = threading.Lock()
 _hash_memo: dict[tuple[str, int, int, int, int], str] = {}
 
@@ -75,10 +83,11 @@ def image_sha256(path: Path) -> str:
     if not stat.S_ISREG(st.st_mode):  # a FIFO blocks the read, a device never ends
         raise OSError(f"{resolved} is not a regular file")
     key = (str(resolved), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
-    with _hash_lock:
-        cached = _hash_memo.get(key)
-    if cached is not None:
-        return cached
+    if time.time_ns() - st.st_ctime_ns >= _HASH_RACY_NS:
+        with _hash_lock:
+            cached = _hash_memo.get(key)
+        if cached is not None:
+            return cached
     digest = hashlib.sha256()
     with resolved.open("rb") as fh:
         while chunk := fh.read(_HASH_CHUNK):

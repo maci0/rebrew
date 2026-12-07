@@ -490,6 +490,13 @@ def validate_provenance_table(key: str, value: Any) -> Any:
             raise ValueError("verification evidence is produced only by test/verify")
         if "linked_image" in value and not portable_path_parts(value["linked_image"]):
             raise ValueError("verification linked_image must be a path inside the project")
+        if "measured_at" in value:
+            # A zone-less or offset spelling names a different instant (or
+            # none) to every reader that compares stamps as text, so only an
+            # aware stamp survives the write boundary, normalized to UTC
+            # like status_history changed_at.
+            stamp = parse_stamp(str(value["measured_at"]), field="verification measured_at")
+            value = {**value, "measured_at": stamp.astimezone(UTC).isoformat()}
     return value
 
 
@@ -569,6 +576,16 @@ def validate_metadata_field(key: str, value: Any) -> Any:
         return value
     if key in {"origins", "verification"}:
         return validate_provenance_table(key, value)
+    if key == "updated_at":
+        if not isinstance(value, str):
+            raise ValueError(f"updated_at must be str, got {type(value).__name__}")
+        if not value.strip():
+            return value
+        # The provenance pair stamps an aware UTC instant; a zone-less or
+        # non-UTC spelling written directly would sort and display as a
+        # different instant than the one it names.
+        stamp = parse_stamp(value, field="updated_at")
+        return stamp.astimezone(UTC).isoformat()
     want = METADATA_FIELD_TYPES.get(key)
     if want is not None and not isinstance(value, want):
         raise ValueError(f"{key} must be {want}, got {type(value).__name__}")

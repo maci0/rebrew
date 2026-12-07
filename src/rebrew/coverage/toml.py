@@ -528,8 +528,32 @@ def _merge_history(
         if key not in seen:
             seen.add(key)
             unique.append(history_row)
-    unique.sort(key=lambda r: str(r.get("changed_at", "")))
+    unique.sort(key=_changed_at_instant)
     return unique[-HISTORY_RETENTION:]
+
+
+def _changed_at_instant(row: dict[str, Any]) -> tuple[int, Any]:
+    """Sort key ordering history rows by instant, not by stamp spelling.
+
+    Carried rows keep the spelling the previous snapshot had, so string
+    order is chronological only while every stamp shares one UTC offset
+    spelling: ``2026-01-01T02:00:00+02:00`` (00:00Z) sorts after
+    ``2026-01-01T01:00:00+00:00`` (01:00Z) as text, and the retention tail
+    then keeps the older transition.  Parse the instant (a zone-less stamp
+    reads as UTC, like every other stamp reader); unparseable rows keep
+    their text order after the dated ones.
+    """
+    raw = str(row.get("changed_at", ""))
+    text = raw.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return (1, raw)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return (0, moment.astimezone(UTC))
 
 
 # ---------------------------------------------------------------------------

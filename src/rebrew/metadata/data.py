@@ -41,6 +41,7 @@ lazy from rebrew.metadata.document import (
     clear_metadata_doc_cache,
     load_metadata_doc,
     load_metadata_for_write,
+    parse_stamp,
     pop_metadata_doc_cache,
     qualified_key,
     resolve_metadata_key,
@@ -346,6 +347,12 @@ def validate_data_field(key: str, value: Any) -> Any:
                 f"invalid data STATUS {value!r}: not one of {', '.join(sorted(DATA_STATUSES))}"
             )
         return value
+    if key == "updated_at" and value.strip():
+        # Same rule as the function store: only an aware stamp, normalized
+        # to UTC, may be stored as the provenance pair's instant.
+        from datetime import UTC
+
+        return parse_stamp(value, field="updated_at").astimezone(UTC).isoformat()
     if key == "file":
         return validate_identity_file(value)
     if key == "kind":

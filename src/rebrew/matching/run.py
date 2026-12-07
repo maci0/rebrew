@@ -1091,7 +1091,11 @@ def _filter_recently_run(
             dt = _as_utc_instant(rec.get("ts", ""))
             if dt is None:
                 continue
-            if dt >= cutoff:
+            # ``dt <= end``: a stamp past the window's end is a skewed or
+            # seeded-future clock, not a run that happens later; without the
+            # upper bound a far-future stamp never ages out of the window
+            # and suppresses the stub forever.
+            if cutoff <= dt <= end:
                 recent_vas.add(str(rec.get("va")))
     except OSError:
         log.warning("GA run log unreadable; --skip-recent keeps every stub", exc_info=True)

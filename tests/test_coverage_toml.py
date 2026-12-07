@@ -449,6 +449,32 @@ class TestHistory:
         assert (history[-1]["old_status"], history[-1]["new_status"]) == ("STUB", "EXACT")
         assert history[-1]["updated_by"] == "tester"
 
+    def test_history_orders_by_instant_not_stamp_spelling(self, data: dict[str, Any]) -> None:
+        # 02:00+02:00 is 00:00Z, before 01:00+00:00; as text it sorts after.
+        previous = {
+            "version": _TOML_VERSION,
+            "functions": [{"va": 0x10001000, "status": "EXACT"}],
+            "history": [
+                {
+                    "va": 0x10001000,
+                    "old_status": "STUB",
+                    "new_status": "RELOC",
+                    "changed_at": "2026-01-01T01:00:00+00:00",
+                    "updated_by": "seed",
+                },
+                {
+                    "va": 0x10001000,
+                    "old_status": "STUB",
+                    "new_status": "EXACT",
+                    "changed_at": "2026-01-01T02:00:00+02:00",
+                    "updated_by": "seed",
+                },
+            ],
+        }
+        doc = tomllib.loads(render_coverage_toml(TARGET, copy.deepcopy(data), previous=previous))
+        stamps = [row["changed_at"] for row in doc["history"]]
+        assert stamps == ["2026-01-01T02:00:00+02:00", "2026-01-01T01:00:00+00:00"]
+
     def test_older_version_file_starts_history_empty(self, data: dict[str, Any]) -> None:
         previous = {
             "version": _TOML_VERSION - 1,
