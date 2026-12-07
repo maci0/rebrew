@@ -321,7 +321,7 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
     tree, raw = parse_c_source(candidate)
     removals = []
     for node in comment_nodes(tree):
-        comment = raw[node.start_byte : node.end_byte].decode("utf-8")
+        comment = raw[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
         body = comment_body(comment)
         if not body.startswith("ADDRESS:"):
             continue
@@ -347,7 +347,7 @@ def _candidate_with_anchor(candidate: str, module: str, va: int) -> str:
         return candidate
     for start, end in reversed(removals):
         raw = raw[:start] + raw[end:]
-    candidate = raw.decode("utf-8")
+    candidate = raw.decode("utf-8", errors="surrogateescape")
     ((_, line),) = find_c_function_definitions(candidate)
     newline = "\r\n" if "\r\n" in candidate else "\n"
     lines = split_source_lines(candidate, keepends=True)
@@ -423,7 +423,10 @@ def _run_candidate(
         if apply and not module:
             raise invalid_request("the function has no address anchor in the retained source")
         candidate = _candidate_with_anchor(req.candidate, module, req.va)
-        source.write_text(candidate, encoding="utf-8")
+        # Candidate may carry surrogateescape code points from a legacy
+        # retained source (cp1252 byte -> U+DCE9); strict UTF-8 raised on
+        # write and lost the byte. Encode raw so bytes round-trip.
+        source.write_bytes(candidate.encode("utf-8", errors="surrogateescape"))
         rewritten = apply_project_cflags(root, req.rebrew_target, req.project_cflags)
         cfg = project_config(root, req.rebrew_target)
         confined_snapshot_config(cfg, root)

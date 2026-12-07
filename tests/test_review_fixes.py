@@ -41,6 +41,39 @@ def _write_tidy(
     )
 
 
+class TestLegacyEncoding:
+    def test_body_view_survives_cp1252_byte(self) -> None:
+        from rebrew.source.review_fixes import _body_view
+
+        raw = b'int f(void){ char *s="Caf\xe9"; return 0; }\n'
+        bodies, _outside, static = _body_view(raw)
+        assert bodies == [("f", b'{ char *s="Caf\xe9"; return 0; }')]
+        assert static == [b'"Caf\xe9"']
+
+    def test_preview_diff_survives_cp1252_byte(self, tmp_path: Path) -> None:
+        before = b'int f(void){ char *s="Caf\xe9"; return 0; }\n'
+        source = tmp_path / "unit.c"
+        source.write_bytes(before)
+        cfg = ProjectConfig(root=tmp_path, reversed_dir=tmp_path, target_name="main", module="MAIN")
+        (tmp_path / "rebrew-project.toml").write_text("[targets.main]\n")
+        proposal = tmp_path / "fixes.yaml"
+        _write_tidy(proposal, source, "return 0;", "return 1;")
+        doc = yaml.safe_load(proposal.read_text())
+        repl = doc["Diagnostics"][0]["DiagnosticMessage"]["Replacements"][0]
+        repl["Offset"] = before.index(b"return")
+        repl["Length"] = 9
+        proposal.write_text(yaml.safe_dump(doc))
+        with (
+            patch("rebrew.source.review_fixes.require_config", return_value=cfg),
+            patch("rebrew.source.review_fixes.load_config", return_value=cfg),
+        ):
+            result = CliRunner().invoke(
+                app, ["source", "review-fixes", str(proposal), "--dry-run", "--json"]
+            )
+        assert result.exit_code == 0, (result.output, result.exception)
+        assert source.read_bytes() == before
+
+
 class TestReviewFixes:
     def test_refuses_a_patch_that_changes_file_mode(self, tmp_path: Path) -> None:
         source = tmp_path / "unit.c"

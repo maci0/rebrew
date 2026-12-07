@@ -3409,6 +3409,15 @@ class TestReconstructionOps:
         )["targets"][0]
         assert [(f["va"], f["size"]) for f in target["functions"]] == [(0x401000, 10)]
 
+    def test_candidate_anchor_survives_legacy_byte(self) -> None:
+        from rebrew.ops.handlers_project import _candidate_with_anchor
+
+        cand = 'int f(void){ char *s="Caf\udce9"; return 0; }\n'
+        out = _candidate_with_anchor(cand, "GAME", 0x1000)
+        assert out.encode("utf-8", "surrogateescape") == (
+            b'/* ADDRESS: GAME 0x00001000 */\nint f(void){ char *s="Caf\xe9"; return 0; }\n'
+        )
+
     def test_candidate_uses_private_retained_snapshot(
         self, tmp_path: Path, monkeypatch: Any
     ) -> None:

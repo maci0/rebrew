@@ -157,8 +157,8 @@ def _patch(root: Path, raw: bytes, strip: int) -> dict[Path, tuple[bytes, bytes]
 
 
 def _body_view(raw: bytes) -> tuple[list[tuple[str, bytes]], list[bytes], list[bytes]]:
-    # Legacy cp1252/Shift-JIS bytes round-trip via surrogateescape; a bare
-    # UTF-8 decode crashes on the first non-ASCII comment/string byte.
+    # Legacy cp1252/Shift-JIS bytes survive via surrogateescape round-trip;
+    # a bare strict UTF-8 decode crashes on the first non-ASCII byte.
     parsed = ParsedSource.parse(raw.decode("utf-8", errors="surrogateescape"))
     if parsed.tree.root_node.has_error:
         raise ValueError("source contains a C syntax error")
