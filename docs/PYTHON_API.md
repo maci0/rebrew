@@ -34,8 +34,11 @@ for name, spec in sorted(TOOLCHAINS.items()):
 
 `list_toolchains()` returns one dictionary per profile, including `origin`.
 Each row repeats the same Docker availability flag under `docker`.
-`rebrew toolchain list --json` returns this shape:
-`{"toolchains": list_toolchains(), "docker_available": <bool>}`.
+`rebrew toolchain list --json` returns this shape (the default page is every
+row; `--offset`/`--limit`/`--fields` page and project it, and `items` and
+`toolchains` name the same page):
+`{"items": <page>, "toolchains": <page>, "total": <int>, "offset": <int>, "limit": <int|null>, "truncated": <bool>, "docker_available": <bool>}`
+with `<page>` equal to `list_toolchains()` when unpaged.
 
 `compile_and_compare(cfg, source_path, symbol, target_bytes, cflags)` returns
 a `CompareResult`. Read `matched`, `status` (`CompareStatus`), `delta`,

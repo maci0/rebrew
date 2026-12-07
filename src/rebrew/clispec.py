@@ -505,6 +505,34 @@ def _command(path: str, cmd: Any) -> dict[str, Any]:
         entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
         entry["fields_arg"] = "--fields"
         entry["stdout_schema"] = {}
+    elif path == "toolchain list":
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["fields_arg"] = "--fields"
+        entry["output_fields"] = [
+            {"name": "binary", "type": "string"},
+            {"name": "description", "type": "string"},
+            {"name": "docker", "type": "boolean"},
+            {"name": "flags_style", "type": "string"},
+            {"name": "host_path", "type": ["string", "null"]},
+            {"name": "image", "type": "string"},
+            {"name": "name", "type": "string"},
+            {"name": "obj_ext", "type": "string"},
+            {"name": "origin", "type": "string"},
+            {"name": "runtime", "type": "string"},
+            {"name": "withdrawn", "type": ["string", "null"]},
+        ]
+    elif path == "library list":
+        entry["cardinality"] = "unbounded"
+        entry["pagination"] = {"style": "offset", "offset_arg": "--offset", "limit_arg": "--limit"}
+        entry["fields_arg"] = "--fields"
+        entry["output_fields"] = [
+            {"name": "cflags", "type": "string"},
+            {"name": "file", "type": "string"},
+            {"name": "library", "type": "string"},
+            {"name": "presets", "type": "array", "items": {"type": "string"}},
+            {"name": "toolchain", "type": "string"},
+        ]
     elif path == "cfg target list":
         entry["cardinality"] = "bounded"
         entry["output_fields"] = [

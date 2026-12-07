@@ -29,6 +29,8 @@ from rebrew.cli import (
     json_print,
     parse_va,
     require_config,
+    require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.metadata.functions import (
     LIBRARY_METADATA_FILE,
@@ -453,6 +455,7 @@ def show_cmd(
     epilog=(
         "[bold]Examples:[/bold]\n\n"
         "  rebrew library list --json\n\n"
+        "  rebrew library list --json --limit 50 --offset 100 --fields file,toolchain\n\n"
         "Overrides are resolved per function, nearest library configuration, then project defaults."
     ),
 )
@@ -461,9 +464,17 @@ def list_cmd(
         ".",
         help="Project root (recursively finds rebrew-libraries.toml)",
     ),
+    limit: int | None = typer.Option(None, "--limit", help="Maximum libraries to list"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many libraries"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """List every rebrew-libraries.toml under root (all library overrides)."""
+    available_fields = ("cflags", "file", "library", "presets", "toolchain")
+    selected = select_output_fields(fields, available_fields, json_mode=json_output) or None
+    offset = require_non_negative(offset, "--offset", json_mode=json_output)
+    if limit is not None:
+        limit = require_non_negative(limit, "--limit", json_mode=json_output)
     # The default is the project root, not the CWD: `library list` run from a
     # source subdirectory must still see every override in the project. An
     # explicit ROOT outside any project (no marker anywhere above it) is taken
@@ -488,13 +499,31 @@ def list_cmd(
                 "presets": list(presets),
             }
         )
+    page = found[offset : offset + limit if limit is not None else None]
+    truncated = len(found) - offset - len(page) > 0
     if json_output:
-        json_print(found)
+        rendered = (
+            page if selected is None else [{key: row[key] for key in selected} for row in page]
+        )
+        json_print(
+            {
+                "items": rendered,
+                "total": len(found),
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
+            }
+        )
         return
     if not found:
         console.print(f"[yellow]no {LIBRARY_METADATA_FILE} found under {base}[/yellow]")
         return
-    for lib in found:
+    if truncated:
+        console.print(
+            f"[dim]showing {len(page)} of {len(found)} (offset {offset}, limit {limit}); "
+            "increase --limit or omit it for all[/dim]"
+        )
+    for lib in page:
         tc = lib["toolchain"] or "(inherit)"
         cf = lib["cflags"] or "(inherit)"
         console.print(f"{lib['file']}  toolchain={tc}  cflags={cf}")

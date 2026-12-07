@@ -28,6 +28,8 @@ from rebrew.cli import (
     error_exit,
     json_print,
     require_config,
+    require_non_negative,
+    select_output_fields,
 )
 lazy from rebrew.compiler.toolchain import (
     ToolchainError,
@@ -171,16 +173,63 @@ app = typer.Typer(
 
 @app.command(
     "list",
-    epilog=("[bold]Examples:[/bold]\n\n  rebrew toolchain list --json\n\n"),
+    epilog=(
+        "[bold]Examples:[/bold]\n\n"
+        "  rebrew toolchain list --json\n\n"
+        "  rebrew toolchain list --json --limit 50 --offset 100 --fields name,runtime\n"
+    ),
 )
 def list_cmd(
+    limit: int | None = typer.Option(None, "--limit", help="Maximum toolchains to list"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many toolchains"),
+    fields: str | None = typer.Option(None, "--fields", help="Comma-separated JSON fields"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
     """List known toolchains and how each is invoked."""
+    available_fields = (
+        "binary",
+        "description",
+        "docker",
+        "flags_style",
+        "host_path",
+        "image",
+        "name",
+        "obj_ext",
+        "origin",
+        "runtime",
+        "withdrawn",
+    )
+    selected = select_output_fields(fields, available_fields, json_mode=json_output) or None
+    offset = require_non_negative(offset, "--offset", json_mode=json_output)
+    if limit is not None:
+        limit = require_non_negative(limit, "--limit", json_mode=json_output)
     rows = list_toolchains()
+    page = rows[offset : offset + limit if limit is not None else None]
+    truncated = len(rows) - offset - len(page) > 0
     if json_output:
-        json_print({"toolchains": rows, "docker_available": docker_available()})
+        rendered = (
+            page if selected is None else [{key: row[key] for key in selected} for row in page]
+        )
+        # `toolchains` keeps the documented envelope; `items` is the same
+        # page under the collection key every other list command uses.
+        json_print(
+            {
+                "items": rendered,
+                "toolchains": rendered,
+                "total": len(rows),
+                "offset": offset,
+                "limit": limit,
+                "truncated": truncated,
+                "docker_available": docker_available(),
+            }
+        )
         return
+    if truncated:
+        console.print(
+            f"[dim]showing {len(page)} of {len(rows)} (offset {offset}, limit {limit}); "
+            "increase --limit or omit it for all[/dim]"
+        )
+    rows = page
     table = TerminalTable(title="Toolchains", header_style="bold")
     show_origin = any(r.get("origin", "packaged") != "packaged" for r in rows)
     columns = ["Name", "Image", "Binary", "Runtime", "Flags", "Obj"]

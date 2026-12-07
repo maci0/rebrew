@@ -309,6 +309,111 @@ def test_placement_checks_declare_pagination(schema_document: dict) -> None:
         }, path
 
 
+def test_toolchain_and_library_lists_declare_pagination(schema_document: dict) -> None:
+    commands = _commands(schema_document)
+    for path, fields in (
+        (
+            "toolchain list",
+            {
+                "binary",
+                "description",
+                "docker",
+                "flags_style",
+                "host_path",
+                "image",
+                "name",
+                "obj_ext",
+                "origin",
+                "runtime",
+                "withdrawn",
+            },
+        ),
+        ("library list", {"cflags", "file", "library", "presets", "toolchain"}),
+    ):
+        command = commands[path]
+        assert command["effects"] == "read_only", path
+        assert command["cardinality"] == "unbounded", path
+        assert command["pagination"] == {
+            "style": "offset",
+            "offset_arg": "--offset",
+            "limit_arg": "--limit",
+        }, path
+        assert command["fields_arg"] == "--fields", path
+        assert {field["name"] for field in command["output_fields"]} == fields, path
+        args = {arg["name"]: arg for arg in command["args"]}
+        assert args["--offset"]["type"] == "integer", path
+        assert args["--limit"]["type"] == "integer", path
+        assert args["--fields"]["type"] == "string", path
+
+
+def test_toolchain_list_paginates_and_projects_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = cli_payload(_invoke(["toolchain", "list", "--json"], tmp_path, monkeypatch))
+    assert full["items"] == full["toolchains"]
+    assert full["total"] == len(full["toolchains"]) > 3
+    assert full["truncated"] is False
+    page = cli_payload(
+        _invoke(
+            [
+                "-o",
+                "json",
+                "toolchain",
+                "list",
+                "--offset",
+                "1",
+                "--limit",
+                "2",
+                "--fields",
+                "name",
+            ],
+            tmp_path,
+            monkeypatch,
+        )
+    )
+    assert page["items"] == page["toolchains"]
+    assert [row["name"] for row in page["items"]] == [
+        row["name"] for row in full["toolchains"][1:3]
+    ]
+    assert all(set(row) == {"name"} for row in page["items"])
+    assert page["total"] == full["total"]
+    assert (page["offset"], page["limit"], page["truncated"]) == (1, 2, True)
+    invalid = _invoke(["toolchain", "list", "--json", "--fields", "missing"], tmp_path, monkeypatch)
+    assert invalid.exit_code == 2
+    assert json.loads(invalid.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+
+
+def test_library_list_paginates_and_projects_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "proj"
+    (root / "a").mkdir(parents=True)
+    (root / "b").mkdir(parents=True)
+    (root / "a" / "rebrew-libraries.toml").write_text('library = "a"\n', encoding="utf-8")
+    (root / "b" / "rebrew-libraries.toml").write_text(
+        'library = "b"\ntoolchain = "gcc-14.2.0"\n', encoding="utf-8"
+    )
+    full = cli_payload(_invoke(["library", "list", str(root), "--json"], tmp_path, monkeypatch))
+    assert full["total"] >= 2
+    page = cli_payload(
+        _invoke(
+            ["library", "list", str(root), "--json", "--limit", "1", "--fields", "file"],
+            tmp_path,
+            monkeypatch,
+        )
+    )
+    assert len(page["items"]) == 1
+    assert set(page["items"][0]) == {"file"}
+    assert page["items"][0]["file"] == full["items"][0]["file"]
+    assert page["total"] == full["total"]
+    assert (page["offset"], page["limit"], page["truncated"]) == (0, 1, True)
+    invalid = _invoke(
+        ["library", "list", str(root), "--json", "--limit", "-1"], tmp_path, monkeypatch
+    )
+    assert invalid.exit_code == 2
+    assert json.loads(invalid.stderr.splitlines()[-1])["error"]["kind"] == "usage"
+
+
 def test_fields_hint_respects_explicit_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

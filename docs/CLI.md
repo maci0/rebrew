@@ -6495,7 +6495,13 @@ List every rebrew-libraries.toml under root (all library overrides).
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `ROOT` | path | `.` | Project root (recursively finds rebrew-libraries.toml) |
+| `--limit` | int | none | Maximum libraries to list |
+| `--offset` | int | `0` | Skip this many libraries |
+| `--fields` | str | none | Comma-separated JSON fields |
 | `--json` | flag | `False` | Output results as JSON |
+
+JSON is `{"items": [...], "total": N, "offset": ..., "limit": ..., "truncated":
+...}`; omitting `--limit` lists every override.
 
 ### `rebrew library set`
 
@@ -6880,7 +6886,15 @@ List known toolchains and how each is invoked.
 
 | Argument or option | Type | Default | Meaning |
 | --- | --- | --- | --- |
+| `--limit` | int | none | Maximum toolchains to list |
+| `--offset` | int | `0` | Skip this many toolchains |
+| `--fields` | str | none | Comma-separated JSON fields |
 | `--json` | flag | `False` | Output results as JSON |
+
+JSON is one document with `items` and `toolchains` naming the same page, plus
+`total`, `offset`, `limit`, `truncated`, and `docker_available`. Omitting
+`--limit` lists every toolchain; a truncated page says so instead of silently
+cutting the list.
 
 ### `rebrew toolchain status`
 

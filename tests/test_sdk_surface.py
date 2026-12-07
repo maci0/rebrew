@@ -920,8 +920,9 @@ class TestDocumentedToolchainRegistryViews:
     ``TOOLCHAINS`` (name -> spec) and ``list_toolchains()`` (a row per
     profile, carrying ``origin`` and the docker flag) are what the library
     section tells a consumer to enumerate, and it states the shape
-    ``rebrew toolchain list --json`` prints: the rows verbatim inside a
-    ``{"toolchains": ..., "docker_available": ...}`` envelope.  A consumer
+    ``rebrew toolchain list --json`` prints: the (paged) rows inside a
+    ``{"items": ..., "toolchains": ..., "total": ..., "docker_available": ...}``
+    envelope, ``items`` and ``toolchains`` naming the same page.  A consumer
     reading ``payload["toolchains"]`` breaks if the envelope is dropped, and
     one reading ``payload`` as the list breaks if it is ever flattened.
     """
@@ -930,7 +931,11 @@ class TestDocumentedToolchainRegistryViews:
         readme = (ROOT / "docs" / "PYTHON_API.md").read_text(encoding="utf-8")
         assert "from rebrew.compiler.toolchain import TOOLCHAINS, get_toolchain" in readme
         assert "list_toolchains()" in readme
-        assert '{"toolchains": list_toolchains(), "docker_available": <bool>}' in readme
+        assert (
+            '{"items": <page>, "toolchains": <page>, "total": <int>, '
+            '"offset": <int>, "limit": <int|null>, "truncated": <bool>, '
+            '"docker_available": <bool>}' in readme
+        )
 
     def test_toolchain_list_json_wraps_the_rows(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """`--json` is the envelope, not the bare row list the README used to claim."""
@@ -945,9 +950,23 @@ class TestDocumentedToolchainRegistryViews:
         result = CliRunner().invoke(cli_mod.app, ["list", "--json"])
         assert result.exit_code == 0, result.output
         payload = cli_payload(result)
-        assert set(payload) == {"toolchains", "docker_available"}
+        assert set(payload) == {
+            "items",
+            "toolchains",
+            "total",
+            "offset",
+            "limit",
+            "truncated",
+            "docker_available",
+        }
         assert payload["docker_available"] is False
-        assert payload["toolchains"] == toolchain_mod.list_toolchains()
+        rows = toolchain_mod.list_toolchains()
+        assert payload["toolchains"] == rows
+        assert payload["items"] == rows
+        assert payload["total"] == len(rows)
+        assert payload["offset"] == 0
+        assert payload["limit"] is None
+        assert payload["truncated"] is False
 
     def test_the_two_views_cover_the_same_profiles(self) -> None:
         """Both registry views expose the same profiles in the same order."""
