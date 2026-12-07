@@ -58,6 +58,8 @@ _NON_NEWLINE_RE = re.compile(rb"[^\r\n]")
 _CDECL_WORD_RE = re.compile(r"\b__cdecl\b")
 _PUNCT_SPACE_RE = re.compile(r"\s*([(),*\[\]])\s*")
 _PROTO_PUNCT_RE = re.compile(r"\s*([(),*])\s*")
+_OPEN_PAREN_WS_RE = re.compile(r"\(\s+")
+_WS_CLOSE_PAREN_RE = re.compile(r"(?<!\s)\s+\)")
 
 # ---------------------------------------------------------------------------
 # Lazy tree-sitter initialisation
@@ -2779,8 +2781,8 @@ def type_from_declaration(decl: str, var_name: str) -> str | None:
     if not after:
         return before or None
     result = f"{before}{after}" if after.startswith((")", "[", "(")) else f"{before} {after}"
-    result = re.sub(r"\(\s+", "(", result)
-    result = re.sub(r"(?<!\s)\s+\)", ")", result)
+    result = _OPEN_PAREN_WS_RE.sub("(", result)
+    result = _WS_CLOSE_PAREN_RE.sub(")", result)
     return result.strip() or None
 
 
