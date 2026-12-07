@@ -471,6 +471,9 @@ class BinaryMatchingGA:
         # Content-addressed keys already present in collect_pairs_path (lazy).
         # Re-runs skip duplicates so the JSONL does not accumulate copies.
         self._pair_keys: set[str] | None = None
+        # File stat behind ``_pair_keys``; a sibling stub's append moves it,
+        # which is how a warm instance notices its key set went stale.
+        self._pair_keys_stat: tuple[int, int, int, int] | None = None
         # Appends since the last corpus-memo publish (see _refresh_pair_keys_memo).
         self._pair_keys_dirty = False
         # Lazily hexed target bytes — every pair record repeats them, and
@@ -899,6 +902,26 @@ class BinaryMatchingGA:
         )
         return keys
 
+    def _pair_keys_stale(self) -> bool:
+        """Whether the corpus file changed since ``_pair_keys`` was loaded.
+
+        Caller holds ``_COLLECT_PAIRS_LOCK`` and the file lock, so no append
+        is in flight. A missing file before any append is not stale: the
+        first append creates it, and there is nothing to revalidate.
+        """
+        return self._corpus_stat() != getattr(self, "_pair_keys_stat", None)
+
+    def _corpus_stat(self) -> tuple[int, int, int, int] | None:
+        """Stat fingerprint of the corpus file, or ``None`` when absent."""
+        path = self.collect_pairs_path
+        if path is None:
+            return None
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+
     def _write_pair(self, src: str, obj_bytes: bytes, score: float) -> None:
         """Append a source-binary pair to the JSONL collection file.
 
@@ -917,6 +940,24 @@ class BinaryMatchingGA:
         ):
             if self._pair_keys is None:
                 self._pair_keys = self._load_pair_keys()
+                self._pair_keys_stat = self._corpus_stat()
+            elif key not in self._pair_keys and self._pair_keys_stale():
+                # A sibling stub sharing this corpus may have appended the
+                # pair since this instance loaded its keys; revalidate
+                # against disk under the same locks that serialize appends,
+                # or every overlapping stub re-appends the duplicates the
+                # load was meant to skip. ``_load_pair_keys`` serves the
+                # stat-validated memo, so the re-scan is spent only when
+                # the file actually changed under this instance.
+                fresh = self._load_pair_keys()
+                self._pair_keys_stat = self._corpus_stat()
+                # Union, never replace: this run's own appends are durable
+                # on disk, so ``fresh`` already contains them, but a memo
+                # row published mid-scan by another writer must not drop a
+                # key this instance has written and not yet republished.
+                self._pair_keys |= fresh
+                if key in self._pair_keys:
+                    return
             if key in self._pair_keys:
                 return
             if self._target_hex is None:
@@ -956,6 +997,7 @@ class BinaryMatchingGA:
             finally:
                 os.close(fd)
             self._pair_keys.add(key)
+            self._pair_keys_stat = self._corpus_stat()
             self._pairs_count += 1
             self._pair_keys_dirty = True
 

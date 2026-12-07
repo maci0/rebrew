@@ -968,6 +968,42 @@ class TestRunAllParallel:
 
         assert pairs.read_text(encoding="utf-8").count("\n") == 1
 
+    def test_write_pair_dedups_across_overlapping_instances(self, tmp_path: Path) -> None:
+        """Two live stubs sharing one corpus must not each append the same
+        pair: the second instance's key set was loaded before the first
+        appended, so a warm-instance check alone re-appends the duplicate
+        in every overlapping ``match batch`` run."""
+        from rebrew.matching.ga import BinaryMatchingGA
+
+        pairs = tmp_path / "pairs.jsonl"
+
+        def _engine() -> BinaryMatchingGA:
+            return BinaryMatchingGA(
+                seed_source="int f(void){return 0;}",
+                target_bytes=b"\x90\x90",
+                cl_cmd="cl",
+                inc_dir=str(tmp_path),
+                cflags="/O2",
+                symbol="_f",
+                out_dir=tmp_path,
+                pop_size=2,
+                num_generations=1,
+                num_jobs=1,
+                collect_pairs_path=pairs,
+                verbose=0,
+            )
+
+        first, second = _engine(), _engine()
+        first._write_pair("int f(void){return 1;}", b"\x55\x8b", 1.0)
+        second._write_pair("int f(void){return 1;}", b"\x55\x8b", 2.0)
+        # Warm both instances, then have the first append a new pair: the
+        # second's loaded set is now stale for exactly this pair.
+        first._write_pair("int f(void){return 2;}", b"\x55\x8c", 1.0)
+        second._write_pair("int f(void){return 2;}", b"\x55\x8c", 3.0)
+        lines = pairs.read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2
+        assert [json.loads(line)["score"] for line in lines] == [1.0, 1.0]
+
     def test_scoring_follows_population_order_not_completion_order(self, tmp_path: Path) -> None:
         """Parallel compiles finishing out of order must still be scored in
         population order, so --collect-pairs lines replay under one seed."""
