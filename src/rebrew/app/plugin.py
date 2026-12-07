@@ -346,6 +346,7 @@ class Context:
         raise ComponentError(f"service {key!r} is not provided")
 
     def has(self, key: str) -> bool:
+        """Whether *key* resolves in this context or an enclosing one."""
         if key in self._services:
             return True
         return self._parent is not None and self._parent.has(key)
@@ -423,6 +424,7 @@ class Context:
 
     @property
     def disposed(self) -> bool:
+        """Whether :meth:`dispose` has run on this context."""
         return self._disposed
 
     def dispose(self) -> None:
@@ -1143,6 +1145,7 @@ class CliComponent(Component):
 
     @property
     def group(self) -> str:
+        """Registry group for this component: multi-command when ``is_group``."""
         return MULTI_COMMANDS_GROUP if self.is_group else COMMANDS_GROUP
 
     @override

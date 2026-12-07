@@ -249,7 +249,8 @@ def cluster_functions(
     Args:
         registry: Function VA → registry entry.
         info: Loaded target binary.
-        cfg: Project config (padding bytes, capstone arch/mode, ``arch``).
+        cfg: Project config (``padding_bytes`` and ``arch``; Pass 2 also
+            reads its capstone arch/mode).
     """
     padding_bytes = tuple(cfg.padding_bytes) if cfg else (0xCC, 0x90)
     text_va = info.text_va
