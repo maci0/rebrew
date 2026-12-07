@@ -46,6 +46,11 @@
 
 ### Fixed
 
+- An Xtensa L32R relocation resolves a literal up to 262,144 bytes back
+  again. Its offset is `(0xffff0000 | imm16) << 2` (binutils
+  `Operand_uimm16x4_decode`), so imm16 is unsigned; reading it as signed
+  refused literals 131,076 to 262,144 bytes back as out of range and failed
+  the comparison of a function with such a literal pool. (D-engines10-1408)
 - `rebrew binary strings` and op `rebrew.strings` report a Pascal string
   whose length byte is the first byte of an NE data segment. A printable
   length byte (0x20 and up) at offset 0 started the scan at offset -1, so

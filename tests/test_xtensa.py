@@ -31,6 +31,9 @@ class TestXtensa:
         [
             ("e50000a7", 0x320143A0, "e58308a7", 0x3200BB63),
             ("310000a7", 0x3200B01C, "3156fda7", 0x3200BAC3),
+            # L32R reaches (0xffff0000 | imm16) << 2 back: -200000 and the -262144 floor.
+            ("310000a7", 0x3200BB64 - 200000, "31b03ca7", 0x3200BB63),
+            ("310000a7", 0x3200BB64 - 262144, "310000a7", 0x3200BB63),
         ],
     )
     def test_native_encodings(self, raw: str, destination: int, expected: str, pc: int) -> None:
@@ -63,9 +66,8 @@ class TestXtensa:
             (20, "e50000", 0x330143A0),
             (20, "310000", 0x3200BB64),
             (20, "310000", 0x31000000),
-            # L32R imm16 is signed 16-bit scaled by 4: -131072 is the floor.
-            (20, "310000", 0x3200BB63 - 200000),
-            (20, "310000", 0x3200BB63 - 262144),
+            # L32R: one word below the -262144 floor.
+            (20, "310000", 0x3200BB64 - 262148),
             (20, "1df000", 0x320143A0),
             (21, "e50000", 0x320143A0),
             (35, "e50000", 0x320143A0),
