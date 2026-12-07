@@ -1811,6 +1811,18 @@ def verify_backup_bundle(bundle: Path) -> dict[str, Any]:
             _lt(config)
         except (ValueError, OSError) as exc:
             raise MetadataStorageError(f"{config}: corrupt backup: {exc}") from exc
+        # The drill promises "restorable", not merely "what is here
+        # parses": a configured project-relative target binary absent
+        # from the manifest (a backup taken while it was missing from
+        # disk, or a hand-assembled bundle) restores to a tree that
+        # cannot verify.  Fail the drill naming it; the operator backs
+        # the binary up separately, exactly as for an absolute path.
+        missing = _missing_configured_binaries(root_dir, verified)
+        if missing:
+            raise MetadataStorageError(
+                f"{root_dir}: configured target binary not in backup bundle: "
+                + ", ".join(str(rel) for rel in missing)
+            )
     for source in extra_durable_sources(root_dir):
         if source.relative_to(root_dir) in verified:
             _validate_extra(source)
@@ -2244,6 +2256,48 @@ def binsync_state_relpaths(root: Path, *, required: bool = False) -> list[Path]:
     return _config_relpaths(root, "binsync_state_dir", want_dir=True, required=required)
 
 
+def _configured_binary_relpaths(root: Path) -> list[Path]:
+    """Project-relative target binaries the config names, present or not.
+
+    Unlike :func:`target_binary_relpaths` (which unions in an existence
+    test), these are the paths a backup bundle *should* carry: every
+    ``[targets.*].binary`` entry that is project-relative and
+    ``..``-free.  A backup taken while such a binary was missing from
+    disk publishes without it, and a restore drill that only re-checks
+    files the bundle happens to contain passes that bundle as
+    restorable — the restored tree then cannot verify against the
+    binary it has no copy of.  Absolute/parent-relative entries are
+    excluded: the bundle never carries them and doctor names them as
+    separately backed up instead.
+    """
+    config = root / _PROJECT_CONFIG_NAME
+    if not config.is_file():
+        return []
+    try:
+        raw = _read_project_config(config)
+    except ValueError, OSError:
+        return []
+    targets = raw.get("targets")
+    if not isinstance(targets, dict):
+        return []
+    rels: list[Path] = []
+    for table in targets.values():
+        if not isinstance(table, dict):
+            continue
+        entry = table.get("binary")
+        if not isinstance(entry, str) or not entry.strip():
+            continue
+        rel = Path(entry.strip())
+        if not rel.is_absolute() and ".." not in rel.parts and rel not in rels:
+            rels.append(rel)
+    return sorted(rels)
+
+
+def _missing_configured_binaries(root: Path, verified: set[Path]) -> list[Path]:
+    """Configured binaries *root*'s bundle does not carry (see above)."""
+    return [rel for rel in _configured_binary_relpaths(root) if rel not in verified]
+
+
 def _ga_output_dirs(root: Path) -> tuple[Path, ...]:
     """Project-relative GA run dirs (``<output_dir>/ga_runs``) present at *root*.
 
@@ -2429,6 +2483,17 @@ def backup_metadata_toml(root: Path, backup_dir: Path) -> Path:
         sources = [path for store in sorted(collections) for path in metadata_paths(store)]
         if config is not None:
             sources.append(config)
+        for rel in _configured_binary_relpaths(root):
+            if not (root / rel).is_file():
+                # Publishing anyway: the stores are still worth backing
+                # up, but the bundle/receipt must not claim completeness
+                # silently — the drill (verify_backup_bundle) refuses
+                # this bundle until the binary is backed up separately.
+                logger.warning(
+                    "%s: configured target binary missing; backup bundle will not carry it — "
+                    "back it up separately and restore it alongside this bundle",
+                    root / rel,
+                )
         for rel in target_binary_relpaths(root, required=True):
             sources.append(root / rel)
         for rel in binsync_state_relpaths(root, required=True):
@@ -2485,6 +2550,17 @@ def restore_metadata_toml(bundle: Path, root: Path) -> tuple[Path, ...]:
             planned.append(relative)
             collections.add(
                 relative if source.parent == directory else relative.parent.with_suffix(".toml")
+            )
+    if has_config:
+        # Name a configured binary the bundle lacks instead of silently
+        # installing a tree that cannot verify; the stores still restore
+        # (the binary may be backed up separately), and the drill
+        # (verify_backup_bundle) is the strict gate that refuses this.
+        for rel in _missing_configured_binaries(bundle, verified):
+            logger.warning(
+                "%s: configured target binary not in backup bundle; "
+                "restore it separately or the tree cannot verify",
+                bundle / rel,
             )
     for rel in target_binary_relpaths(bundle, required=True) if has_config else ():
         if rel in verified and rel not in planned:
@@ -2599,6 +2675,16 @@ def snapshot_metadata_database(root: Path, dest: Path) -> Path:
         os.fsync(fd)
     finally:
         os.close(fd)
+    # A newly created *dest* also needs its directory entry fsynced, or
+    # power loss drops the file although its bytes were durable.  Best
+    # effort, as in _staged_backup: mounts that refuse directory fsync
+    # must not fail a verified snapshot.
+    with contextlib.suppress(OSError):
+        dir_fd = os.open(dest.parent, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     os.chmod(dest, 0o444)
     check = sqlite3.connect(dest.as_uri() + "?mode=ro", uri=True, timeout=30)
     try:
@@ -2690,6 +2776,14 @@ def backup_metadata_database(root: Path, backup_dir: Path) -> Path:
     with _staged_backup(backup_dir, nested=True) as (bundle, published):
         dest = snapshot_metadata_database(root, bundle / METADATA_BACKUP_FILENAME)
         written: list[tuple[str, bytes]] = [(METADATA_BACKUP_FILENAME, dest.read_bytes())]
+        for rel in _configured_binary_relpaths(root):
+            if not (root / rel).is_file():
+                # As in the TOML backup: publish the stores, name the gap.
+                logger.warning(
+                    "%s: configured target binary missing; backup bundle will not carry it — "
+                    "back it up separately and restore it alongside this bundle",
+                    root / rel,
+                )
         for rel in target_binary_relpaths(root, required=True):
             payload = (root / rel).read_bytes()
             copied = bundle / rel
@@ -2758,6 +2852,15 @@ def restore_metadata_database(backup: Path, root: Path) -> Path:
     # here once drifted from the backup list and silently dropped the
     # verify cache and Ghidra state on SQLite restore.
     config = _backup_root / _PROJECT_CONFIG_NAME if Path(_PROJECT_CONFIG_NAME) in verified else None
+    if config is not None:
+        # Same naming as the TOML restore: warn, do not silently install
+        # a tree missing its configured binary (the drill refuses it).
+        for rel in _missing_configured_binaries(_backup_root, verified):
+            logger.warning(
+                "%s: configured target binary not in backup bundle; "
+                "restore it separately or the tree cannot verify",
+                _backup_root / rel,
+            )
     extras = ([config] if config is not None else []) + extra_durable_sources(_backup_root)
     for _src in extras:
         if _src.relative_to(_backup_root) not in verified:

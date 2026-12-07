@@ -359,7 +359,12 @@ non-regenerable reference the whole project verifies against. TOML and SQLite
 backups include existing binaries whose configured paths are project-relative
 and contain no `..` component. Absolute paths and parent-relative paths are
 skipped. `rebrew doctor`'s Backup readiness check names a skipped reference
-as not carried and warns; back it up separately. A carried durable extra that
+as not carried and warns; back it up separately. A configured
+project-relative binary missing from disk at backup time publishes a
+bundle without it (named in a warning); `rebrew metadata verify-backup`
+then refuses that bundle naming the binary, and restore installs the
+stores with a warning naming the gap — back the binary up separately
+and restore it alongside the bundle. A carried durable extra that
 no longer parses fails the backup before anything is published.
 
 Back up source trees separately: the metadata backup command does not walk C or

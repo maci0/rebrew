@@ -1961,8 +1961,37 @@ class TestRestoreDrill:
         assert aged is not None
         assert aged[0] > BACKUP_RECEIPT_STALE_SECONDS
 
+    def test_verify_refuses_bundle_missing_configured_binary(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A backup taken while the configured (project-relative) target
+        # binary was missing publishes stores + receipt but no binary;
+        # the drill must refuse it naming the binary, not pass a bundle
+        # whose restore leaves a tree that cannot verify. Restore still
+        # installs the stores (binary may be backed up separately) and
+        # warns naming the gap instead of succeeding silently.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "rebrew-project.toml").write_text(
+            '[project]\ndefault_target = "game"\n'
+            '[targets.game]\nbinary = "original/game.exe"\n'
+            'reversed_dir = "src"\nmodule = "GAME"\n'
+            '[metadata]\nbackend = "toml"\n',
+            encoding="utf-8",
+        )
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert "original/game.exe" not in verify_backup_manifest(bundle)
+        with pytest.raises(MetadataStorageError, match=r"original/game\.exe"):
+            verify_backup_bundle(bundle)
+        restored = tmp_path / "restored"
+        with caplog.at_level("WARNING"):
+            restore_metadata_toml(bundle, restored)
+        assert (restored / "rebrew-functions.toml").is_file()
+        assert not (restored / "original" / "game.exe").exists()
+        assert "not in backup bundle" in caplog.text
+
     def test_verify_backup_bundle_sqlite(self, tmp_path: Path) -> None:
         _project(tmp_path, backend="sqlite")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
         metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
             {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
         )
@@ -1978,6 +2007,7 @@ class TestRestoreDrill:
         # bundle, a JSON error and nonzero exit on a tampered one -- a
         # scheduled job can alert on either.
         _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         monkeypatch.chdir(tmp_path)
         dest = _off_tree(tmp_path, "off-tree")
@@ -2010,6 +2040,7 @@ class TestRestoreDrill:
         # Restore drill on a fresh host (live tree lost): verify-backup
         # needs only the bundle, so it must not demand a project config.
         _project(tmp_path, backend="toml")
+        (tmp_path / "game.exe").write_bytes(b"MZ\x00\x01\x02")
         (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
         dest = _off_tree(tmp_path, "off-tree")
         backup_metadata_toml(tmp_path, dest)
