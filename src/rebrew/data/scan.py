@@ -36,6 +36,7 @@ lazy from rebrew.utils import (
     merged_span_bytes,
     read_source_text,
     rel_display_path,
+    replace_lone_surrogates,
 )
 
 log = logging.getLogger(__name__)
@@ -417,10 +418,13 @@ _NAME_COVER_VERSION = 3
 
 
 def _path_key(path: Path) -> str:
+    # Surrogateescape bytes (non-UTF-8 filename) become U+FFFD: the key is
+    # persisted in JSON caches msgspec encodes strictly, and the stamp check
+    # (inode/mtime/size) still separates two names that sanitize alike.
     try:
-        return str(path.resolve())
+        return replace_lone_surrogates(str(path.resolve()))
     except OSError:
-        return str(path)
+        return replace_lone_surrogates(str(path))
 
 
 def _source_stamp(path: Path) -> list[int] | None:

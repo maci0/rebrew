@@ -62,6 +62,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     join_source_lines,
     read_source_text,
+    replace_lone_surrogates,
     split_source_lines,
     try_parse_int,
 )
@@ -1001,12 +1002,22 @@ def inline_raw_addresses(
         if any(va in literals for _, _, va in sites)
     }
     items = [
-        {"file": path.relative_to(root).as_posix(), "va": f"0x{va:x}", "literal": literals[va]}
+        {
+            "file": replace_lone_surrogates(path.relative_to(root).as_posix()),
+            "va": f"0x{va:x}",
+            "literal": literals[va],
+        }
         for path, (_, _, sites) in selected.items()
         for _, _, va in sites
         if va in literals
     ]
-    digest = hashlib.sha256(msgspec.json.encode([snapshots, items], order="sorted")).hexdigest()
+    # Snapshot keys are absolute disk paths: a non-UTF-8 filename arrives as
+    # surrogateescape code points msgspec refuses. The digest covers a
+    # sanitized copy; the originals still key every lookup below.
+    safe_snapshots = {replace_lone_surrogates(key): value for key, value in snapshots.items()}
+    digest = hashlib.sha256(
+        msgspec.json.encode([safe_snapshots, items], order="sorted")
+    ).hexdigest()
     if expected_digest is not None:
         if expected_digest != digest:
             raise ValueError("raw string review inputs changed; review a new preview")

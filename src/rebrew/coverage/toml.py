@@ -283,6 +283,16 @@ def _row_va(row: tuple[Any, ...]) -> Any:
     return row[1]
 
 
+def _json_cell(value: Any) -> str:
+    """JSON text for one row cell, safe for a TOML string on the next write.
+
+    ``msgspec`` refuses lone surrogates (carried by disk-derived names), and
+    the TOML writer would refuse them too; :func:`toml_safe` already maps
+    surrogates to U+FFFD for exactly this boundary.
+    """
+    return msgspec.json.encode(toml_safe(value)).decode("utf-8")
+
+
 # ---------------------------------------------------------------------------
 # Row builders
 # ---------------------------------------------------------------------------
@@ -356,9 +366,9 @@ def _function_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ..
                 int(bool(fn.get("is_thunk", False))),
                 int(bool(fn.get("is_export", False))),
                 fn.get("sha256"),
-                msgspec.json.encode(fn.get("files", [])).decode("utf-8"),
-                msgspec.json.encode(fn.get("detected_by", [])).decode("utf-8"),
-                msgspec.json.encode(fn.get("size_by_tool", {})).decode("utf-8"),
+                _json_cell(fn.get("files", [])),
+                _json_cell(fn.get("detected_by", [])),
+                _json_cell(fn.get("size_by_tool", {})),
                 text_off,
                 fn.get("blocker", ""),
                 blocker_delta,
@@ -408,13 +418,13 @@ def _global_rows(target_name: str, data: dict[str, Any]) -> list[tuple[Any, ...]
                 va_int,
                 str(g.get("name") or ""),
                 str(g.get("decl") or ""),
-                msgspec.json.encode(g.get("files", [])).decode("utf-8"),
+                _json_cell(g.get("files", [])),
                 str(g.get("module") or g.get("origin") or ""),
                 g_size,
                 g_status,
-                msgspec.json.encode(g.get("owners", [])).decode("utf-8"),
-                msgspec.json.encode(g.get("referenced_in", [])).decode("utf-8"),
-                msgspec.json.encode(g.get("declared_in", g.get("files", []))).decode("utf-8"),
+                _json_cell(g.get("owners", [])),
+                _json_cell(g.get("referenced_in", [])),
+                _json_cell(g.get("declared_in", g.get("files", []))),
                 str(g.get("storage_kind") or "object"),
                 str(g.get("backing") or ""),
             )
@@ -1561,5 +1571,9 @@ def load_coverage_from(db_directory: Path, target: str) -> CoverageSnapshot:
     """Read one portable snapshot from an explicit directory and target name."""
     if not target or Path(target).name != target:
         raise CoverageTomlError(f"{target!r} is not a target name")
+    # NFC: the writer stores the NFC config spelling in the filename, so an
+    # NFD caller (a decomposing volume's listing) must name the same file —
+    # matching snapshot_from_document, which compares NFC against *target*.
+    target = unicodedata.normalize("NFC", target)
     path = Path(db_directory) / f"{_FILENAME_PREFIX}{target}{_FILENAME_SUFFIX}"
     return _read_document(path, target)

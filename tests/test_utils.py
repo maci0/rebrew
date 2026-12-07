@@ -599,6 +599,17 @@ class TestFilterWineStderr:
         assert "error C2143" in result
 
 
+class TestReplaceLoneSurrogates:
+    def test_surrogateescape_bytes_become_replacement_char(self) -> None:
+        from rebrew.utils import replace_lone_surrogates
+
+        assert replace_lone_surrogates("src/caf\udce9.c") == "src/caf\ufffd.c"
+        assert replace_lone_surrogates("plain") == "plain"
+        assert replace_lone_surrogates("caf\u00e9") == "caf\u00e9"
+        # The point: a strict UTF-8 encoder accepts the result.
+        replace_lone_surrogates("x\ud800y").encode("utf-8")
+
+
 class TestFoldIdent:
     def test_nfd_matches_nfc_and_sharp_s_matches_ss(self) -> None:
         from rebrew.utils import fold_ident

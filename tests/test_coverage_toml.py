@@ -1593,6 +1593,27 @@ class TestReaderFailures:
                 load_coverage_from(tmp_path / "db", bad)
 
 
+def test_load_coverage_from_accepts_nfd_target_spelling(
+    write: Callable[[dict[str, Any]], list[Path]], data: dict[str, Any], tmp_path: Path
+) -> None:
+    """An NFD target argument names the NFC file the writer stored.
+
+    ``snapshot_from_document`` already compared NFC; the filename lookup in
+    ``load_coverage_from`` did not, so a decomposing volume's listing missed.
+    """
+    write(data)
+    nfd = unicodedata.normalize("NFD", TARGET.replace("server", "café"))
+    nfc = unicodedata.normalize("NFC", nfd)
+    assert nfd != nfc
+    # Rename the stored document to the NFC accented spelling the writer
+    # would have used for that target, then load it by the NFD spelling.
+    stored = tmp_path / "db" / f"coverage-{TARGET}.toml"
+    atomic_write_text(stored, render_coverage_toml(nfc, data, previous={}), encoding="utf-8")
+    stored.rename(tmp_path / "db" / f"coverage-{nfc}.toml")
+    snap = load_coverage_from(tmp_path / "db", nfd)
+    assert snap.target == nfc
+
+
 def test_lone_surrogate_in_a_name_still_renders_a_parsable_document() -> None:
     """A cp1252 byte read with surrogateescape must not poison the whole file.
 
@@ -1607,6 +1628,22 @@ def test_lone_surrogate_in_a_name_still_renders_a_parsable_document() -> None:
     fns[key] = {**fns[key], "name": "Caf\udc80"}
     doc = tomllib.loads(render_coverage_toml(TARGET, data, previous={}))
     assert any(fn["name"] == "Caf\ufffd" for fn in doc["functions"])
+
+
+def test_lone_surrogate_in_a_list_cell_still_renders() -> None:
+    """List columns serialize through msgspec, which refuses surrogates outright.
+
+    A disk-derived ``files`` entry carrying surrogateescape bytes must land
+    as U+FFFD, like the plain name column above, not abort the export.
+    """
+    from rebrew.coverage.toml import render_coverage_toml
+
+    data = copy.deepcopy(SAMPLE_DATA)
+    fns = data["functions"]
+    key = next(iter(fns))
+    fns[key] = {**fns[key], "files": ["src/caf\udce9.c"]}
+    doc = tomllib.loads(render_coverage_toml(TARGET, data, previous={}))
+    assert any(fn.get("files") == ["src/caf\ufffd.c"] for fn in doc["functions"])
 
 
 def test_text_outside_the_bmp_and_del_round_trip(

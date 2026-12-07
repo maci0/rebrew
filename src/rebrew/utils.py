@@ -1560,6 +1560,20 @@ _SURROGATE_CHARS = frozenset(chr(code) for code in range(0xD800, 0xE000))
 _REPLACEMENT_CHAR = "�"
 
 
+def replace_lone_surrogates(value: str) -> str:
+    """*value* with every surrogate code point replaced by U+FFFD.
+
+    Strict UTF-8 encoders (``msgspec.json.encode``, ``str.encode("utf-8")``)
+    refuse lone surrogates, which ``surrogateescape`` disk names and legacy
+    source reads carry for bytes that are not valid UTF-8.  Replacing (not
+    dropping) keeps the byte's position, matching :func:`toml_safe`.  ASCII
+    text is unchanged and needs no scan.
+    """
+    if value.isascii():
+        return value
+    return "".join(_REPLACEMENT_CHAR if ch in _SURROGATE_CHARS else ch for ch in value)
+
+
 def toml_safe(value: Any) -> Any:
     """Strip control characters from strings before TOML serialization.
 
