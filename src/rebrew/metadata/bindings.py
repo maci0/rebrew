@@ -474,6 +474,7 @@ class SourceBinding:
             "callers": self.callers,
             "globals": self.globals_list,
             "line": self.line,
+            "skip": self.skip,
         }
         if self.section:
             d["section"] = self.section
@@ -483,6 +484,20 @@ class SourceBinding:
             d["locals"] = self.locals
         if self.comments:
             d["comments"] = self.comments
+        if self.updated_by:
+            d["updated_by"] = self.updated_by
+        if self.updated_at:
+            d["updated_at"] = self.updated_at
+        if self.origins:
+            d["origins"] = self.origins
+        if self.verification:
+            d["verification"] = self.verification
+        if self.similarity is not None:
+            d["similarity"] = self.similarity
+        if self.comparison_inputs is not None:
+            d["comparison_inputs"] = self.comparison_inputs
+        if self.verify_snapshot is not None:
+            d["verify_snapshot"] = self.verify_snapshot
         # Derived predicates ride along so dict-shaped annotations answer
         # the same "compilable?" question without re-spelling the sets.
         d["is_data"] = self.is_data
