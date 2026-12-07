@@ -2,6 +2,7 @@
 
 ### Performance
 
+- Status marks now use the short `s-` CSS class prefix on the dashboard shell and every report page, not `status-`. The cold entry flight drops from 12003 to 11994 bytes zstd (12540 to 12534 gzip), and the report stylesheet from 1712 to 1709 zstd, inside the same 13600 B wire budget.
 - **Fixed:** CI now installs the pinned Rust toolchain (`tools/ci_install_rust.sh`, `RUST_VERSION` 1.99.1) before `uv sync` builds the python-flirt sdist, instead of taking whatever rustup the runner image carried; `make rust` installs the same pin locally, and `tests/test_ci_pins.py` holds the Makefile, helper, and `rust-toolchain.toml` in step.
 - **Fixed:** `rebrew toolchain build` passes `SOURCE_DATE_EPOCH` (validated, or 0 when unset) as a Docker build arg, so toolchain image layers that honor it no longer stamp the build wall clock.
 

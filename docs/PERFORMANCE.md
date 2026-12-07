@@ -2949,7 +2949,7 @@ gzip-5 4728 → zstd-5 2912 bytes. Gates: `TestEncodingNegotiation`,
 Shell HTML (zstd-19): 3850 bytes on the wire (was ~8.2 KB with inlined JS).
 `/app.js` is served without its comments or leading indentation, and the
 shell's inline stylesheet collapses to one line (they stay readable in
-source; the bun harness runs the commented copy). At this checkpoint, both entry assets totaled 12003 bytes zstd / 12540 gzip, inside the RFC 6928
+source; the bun harness runs the commented copy). At this checkpoint, both entry assets totaled 11994 bytes zstd / 12534 gzip, inside the RFC 6928
 14600-byte initial window less a 500-byte-per-response header reserve
 (`_ENTRY_WIRE_BUDGET_BYTES`, 13600), so the loading chrome paints before
 `/app.js` finishes. Gate:

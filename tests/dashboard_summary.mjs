@@ -75,7 +75,7 @@ const row = rowHtml(["0x10", "start", "_start", 8, "EXACT", "game", "src/a.c"]);
 assert.equal([...row.matchAll(/<td\b/g)].length, 7);
 assert.match(row, /<td>src\/a\.c<\/td><\/tr>$/);
 assert.ok([...row.matchAll(/<[a-z]+\b/g)].length <= 8);
-assert.match(row, /<td class='st status-EXACT'>EXACT<\/td>/);
+assert.match(row, /<td class='st s-EXACT'>EXACT<\/td>/);
 assert.match(
 	rowHtml(["", "", "", 0, "<tag>", "", ""]),
 	/<td>&lt;tag&gt;<\/td>/,
@@ -124,13 +124,13 @@ for (const staleFailure of [false, true]) {
 	assert.equal(element("status-reference").hidden, false);
 	assert.match(
 		element("status-reference-list").innerHTML,
-		/<dt class='st status-EXACT'>EXACT<\/dt><dd>Compiled bytes match the target exactly\.<\/dd>/,
+		/<dt class='st s-EXACT'>EXACT<\/dt><dd>Compiled bytes match the target exactly\.<\/dd>/,
 	);
 	// Button cards: aria-label carries the visible text so name-from-content
 	// cannot fold the hidden hint into the name; the hint stays the description.
 	assert.match(
 		element("cards").innerHTML,
-		/<button[^>]*aria-label='1 EXACT'[^>]*aria-describedby='card-desc-\d+'[^>]*><span class=value>1<\/span> <span class='label st status-EXACT'>EXACT<\/span><span class=visually-hidden id='card-desc-\d+'>Filter Functions by EXACT<\/span><\/button>/,
+		/<button[^>]*aria-label='1 EXACT'[^>]*aria-describedby='card-desc-\d+'[^>]*><span class=value>1<\/span> <span class='label st s-EXACT'>EXACT<\/span><span class=visually-hidden id='card-desc-\d+'>Filter Functions by EXACT<\/span><\/button>/,
 	);
 	assert.match(
 		element("cards").innerHTML,
@@ -397,19 +397,19 @@ renderHistory({
 		["0x18", "h", "STUB", "EXACT", "not a date"],
 	],
 });
-// The class attribute is quoted: the marks carry a space ("st status-X"), and
+// The class attribute is quoted: the marks carry a space ("st s-X"), and
 // an unquoted value would truncate at it and drop the colour class.
 assert.match(
 	element("history-rows").innerHTML,
-	/<td class='st status-STUB'>STUB<\/td>/,
+	/<td class='st s-STUB'>STUB<\/td>/,
 );
 assert.match(
 	element("history-rows").innerHTML,
-	/<td class='st status-EXACT'>EXACT<\/td>/,
+	/<td class='st s-EXACT'>EXACT<\/td>/,
 );
 assert.match(
 	element("history-rows").innerHTML,
-	/<td class='st status-RELOC'>RELOC<\/td>/,
+	/<td class='st s-RELOC'>RELOC<\/td>/,
 );
 const stamps = [
 	...element("history-rows").innerHTML.matchAll(/<td>([^<]*)<\/td><\/tr>/g),

@@ -373,7 +373,7 @@ function resetHistoryPaging() {
   retryHistoryAppend = false;
 }
 function statusMark(s) {
-  return /^[A-Z][A-Z0-9_]*$/.test(s || "") ? "st status-" + s : "";
+  return /^[A-Z][A-Z0-9_]*$/.test(s || "") ? "st s-" + s : "";
 }
 function statusCell(s) {
   const mark = statusMark(s);

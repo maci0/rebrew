@@ -157,7 +157,9 @@ def status_text_css(indent: str = "") -> str:
     """
     lines: list[str] = []
     for statuses, color in status_mark_groups():
-        selectors = ", ".join(f".status-{name}" for name in statuses)
+        # Short ``s-`` prefix: these selectors ride in every dashboard shell
+        # and report page head, so six bytes per status is wire weight.
+        selectors = ", ".join(f".s-{name}" for name in statuses)
         weight = "" if statuses == ("UNKNOWN",) else " font-weight: 600;"
         lines.append(f"{indent}{selectors} {{ color: {color};{weight} }}")
     return "\n".join(lines)

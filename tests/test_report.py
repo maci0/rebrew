@@ -1090,12 +1090,12 @@ class TestStatusLegend:
         lines = css.splitlines()
         assert len(lines) == len(status_mark_groups())
         for line in lines:
-            assert line.startswith(".status-")
+            assert line.startswith(".s-")
             assert " { color: " in line
-        unknown = next(line for line in lines if ".status-UNKNOWN" in line)
+        unknown = next(line for line in lines if ".s-UNKNOWN" in line)
         assert "font-weight" not in unknown
-        assert all("font-weight: 600;" in line for line in lines if ".status-UNKNOWN" not in line)
-        error_line = next(line for line in lines if ".status-SIZE_MISMATCH" in line)
+        assert all("font-weight: 600;" in line for line in lines if ".s-UNKNOWN" not in line)
+        error_line = next(line for line in lines if ".s-SIZE_MISMATCH" in line)
         for status in (
             "COMPILE_ERROR",
             "EXTRACT_ERROR",
@@ -1105,7 +1105,7 @@ class TestStatusLegend:
             "INTERNAL_ERROR",
             "NOT_RUN",
         ):
-            assert f".status-{status}" in error_line
+            assert f".s-{status}" in error_line
         assert "DISPATCH" not in css
 
     def test_text_css_indent_prefixes_every_rule(self) -> None:
@@ -1129,15 +1129,15 @@ class TestStatusLegend:
         assert "<details class='legend'><summary>Status reference (5)</summary>" in page
         # The five the page names: the two the fixture's metadata holds, plus
         # the three the fixed cards print at a hard zero.
-        assert "<dt class='st status-EXACT'>EXACT</dt>" in page
+        assert "<dt class='st s-EXACT'>EXACT</dt>" in page
         assert "Compiled bytes match the target exactly." in page
-        assert "<dt class='st status-NEAR_MATCHING'>NEAR_MATCHING</dt>" in page
-        assert "<dt class='st status-PROVEN'>PROVEN</dt>" in page
+        assert "<dt class='st s-NEAR_MATCHING'>NEAR_MATCHING</dt>" in page
+        assert "<dt class='st s-PROVEN'>PROVEN</dt>" in page
         # A status no card names gets no line of its own (the stylesheet
         # still carries a mark rule for every status, so the check is on the
         # legend's <dt>, not on the class anywhere in the page).
-        assert "<dt class='st status-SKIP'>" not in page
-        assert "<dt class='st status-COMPILE_ERROR'>" not in page
+        assert "<dt class='st s-SKIP'>" not in page
+        assert "<dt class='st s-COMPILE_ERROR'>" not in page
 
     def test_legend_lists_a_status_the_extra_cards_add(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1154,7 +1154,7 @@ class TestStatusLegend:
         result = runner.invoke(app, ["--output", str(site)])
         assert result.exit_code == 0, result.output
         page = (site / "index.html").read_text(encoding="utf-8")
-        assert "<dt class='st status-COMPILE_ERROR'>COMPILE_ERROR</dt>" in page
+        assert "<dt class='st s-COMPILE_ERROR'>COMPILE_ERROR</dt>" in page
         assert "The source did not compile." in page
 
     def test_legend_ships_with_the_zero_count_cards(
@@ -1172,7 +1172,7 @@ class TestStatusLegend:
         page = (site / "index.html").read_text(encoding="utf-8")
         assert "No reversed functions found" in page
         assert "<details class='legend'>" in page
-        assert "<dt class='st status-PROVEN'>PROVEN</dt>" in page
+        assert "<dt class='st s-PROVEN'>PROVEN</dt>" in page
 
     def test_empty_project_names_the_directory_it_read(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1283,10 +1283,10 @@ class TestChromeTokens:
                 "blocker": "",
             }
 
-        assert "class='st status-EXACT'" in _function_rows_html([row("EXACT")])
+        assert "class='st s-EXACT'" in _function_rows_html([row("EXACT")])
         unknown = _function_rows_html([row("FOO BAR")])
         assert "class='st'" in unknown
-        assert "status-FOO" not in unknown
+        assert "s-FOO" not in unknown
         # The served client keeps the same rule for the dashboard tables.
         assert "/^[A-Z][A-Z0-9_]*$/" in _APP_JS_WIRE
 

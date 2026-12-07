@@ -1028,12 +1028,12 @@ class TestHandle:
         assert _js_list(body, "VIEWS") == _js_list(body, "viewLoaded")
         assert "border: 1px solid #767676" in body  # WCAG 1.4.11 non-text contrast
         assert "#ccc" not in body
-        assert ".status-EXACT" in html  # same marks as the report
+        assert ".s-EXACT" in html  # same marks as the report
         assert STATUS_HEX["STUB"] in html
         assert STATUS_HEX["EXACT"] in html
         assert "#e74c3c" not in body
         assert "#9b59b6" not in body
-        # A status mark renders two classes ("st status-EXACT"); an unquoted
+        # A status mark renders two classes ("st s-EXACT"); an unquoted
         # class value ends at the space and the colour class is dropped, so
         # every status in the tables renders in the default ink.
         assert "class=st" not in js
@@ -2787,7 +2787,7 @@ class TestEncodingNegotiation:
 
     @pytest.mark.parametrize(
         ("accept", "expected_body"),
-        [("zstd", 12003), ("gzip", None)],
+        [("zstd", 11994), ("gzip", None)],
     )
     def test_the_documented_entry_flight_matches_the_wire(
         self, accept: str, expected_body: int | None
