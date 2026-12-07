@@ -66,6 +66,7 @@ lazy from rebrew.utils import (
     preset_module_key,
     read_source_text,
     rel_display_path,
+    resolved_path,
     source_newline,
     split_source_lines,
     strip_comment_blocks,
@@ -1380,13 +1381,13 @@ def _merge_include_inputs(
                 f"{item['context']}: {', '.join(item.get('missing', []))}"
             )
         watched.update(
-            resolved_path for path in closure if (resolved_path := path.resolve()) not in selected
+            resolved for path in closure if (resolved := resolved_path(path)) not in selected
         )
         for path, resolved in lexical:
             if identities[path]["links"]:
                 raise ValueError(f"{path}: symlinked include search context requires manual review")
             if (
-                path.resolve() != resolved
+                resolved_path(path) != resolved
                 or resolved.read_bytes() != observed[resolved]
                 or path_identity_digest(path) != json.dumps(identities[path], sort_keys=True)
             ):
@@ -1400,7 +1401,7 @@ def _merge_include_inputs(
         for path, content in observed.items():
             if path.read_bytes() != content:
                 raise ValueError(f"{path}: include changed while loading closure")
-            key = str(path.resolve())
+            key = str(resolved_path(path))
             digest = hashlib.sha256(content).hexdigest()
             if key in observed_inputs and observed_inputs[key] != digest:
                 raise ValueError(f"{path}: include differs across target contexts")
@@ -1409,9 +1410,10 @@ def _merge_include_inputs(
             watched.update(Path(root).absolute() for root in roots)
         for _, roots in probes:
             watched.update(Path(root).absolute() for root in roots)
+        root_parent = resolved_path(context.root).parent
         for source in selected:
             for parent in (source.parent, *source.parents):
-                if parent == context.root.resolve().parent:
+                if parent == root_parent:
                     break
                 watched.add(parent / "rebrew-libraries.toml")
     return (

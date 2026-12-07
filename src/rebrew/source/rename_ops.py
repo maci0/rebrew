@@ -77,6 +77,11 @@ logger = logging.getLogger(__name__)
 # stripping one ``@N`` is not enough to rebuild either spelling.
 _AT_DECORATION_RE = re.compile(r"@\d+$")
 
+#: Linker response-file options whose symbol operand a rename rewrites.
+_LINKER_OPTION_RE = re.compile(
+    r'(?<!\S)/(INCLUDE|ALTERNATENAME|EXPORT):("[^"\r\n]*"|[^\s"]+)', re.I
+)
+
 #: C89 keywords: valid identifier shapes that are not names.
 C_KEYWORDS = frozenset(
     {
@@ -617,7 +622,8 @@ def _linker_reference_changes(
         return []
     names = getattr(cfg, "all_targets", [])
     targets = [load_config(root, target=name) for name in names] if names else [cfg]
-    pattern = re.compile(r'(?<!\S)/(INCLUDE|ALTERNATENAME|EXPORT):("[^"\r\n]*"|[^\s"]+)', re.I)
+    pattern = _LINKER_OPTION_RE
+    root_resolved = resolved_path(root)
     changes = []
     for target in targets:
         target_key = preset_module_key(target.module)
@@ -631,7 +637,7 @@ def _linker_reference_changes(
             continue
         directory = root / "layout" / (target.target_name or target.target_binary.name)
         for path in sorted(directory.rglob("*.rsp")):
-            if not path.resolve().is_relative_to(root.resolve()):
+            if not resolved_path(path).is_relative_to(root_resolved):
                 raise RenameError("linker response file escapes the project", files=[path])
             try:
                 text, encoding = read_source_text(path)

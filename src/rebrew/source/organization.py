@@ -26,7 +26,7 @@ lazy from rebrew.source.c_rename import definitions as source_definitions
 lazy from rebrew.source.contracts import contract_contexts
 lazy from rebrew.source.rename_ops import c_name_from_symbol
 lazy from rebrew.source.selection import collect_target_sources
-lazy from rebrew.utils import detect_source_encoding
+lazy from rebrew.utils import detect_source_encoding, resolved_path
 lazy from rebrew.workspace.config import read_config, targets_table
 
 
@@ -84,9 +84,10 @@ def review_organization(
             ),
         }
         candidates.update(metadata_store_paths(metadata_dir))
+        root_parent = resolved_path(cfg.root).parent
         for source in paths:
             for parent in (source.parent, *source.parents):
-                if parent == cfg.root.resolve().parent:
+                if parent == root_parent:
                     break
                 library = parent / "rebrew-libraries.toml"
                 candidates.add(library)
