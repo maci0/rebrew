@@ -1061,6 +1061,25 @@ class TestRecordWiseDigest:
         assert renamed != text
         assert _digest(renamed) == _RENAMED_STORE_DIGEST
 
+    def test_concurrent_same_content_merge_ignores_a_skewed_wall_stamp(self) -> None:
+        """Two concurrent replicas with identical content merge on the clocks.
+
+        A host whose wall clock runs a decade fast stamps far-future
+        ``updated_at_ns`` values; if the merge tiebreak read that stamp,
+        the skewed value would win and then propagate through every later
+        ``prior + 1`` fence on every replica.
+        """
+        from rebrew.metadata.replication import _Record, _winner
+
+        content = "format = 3\n"
+        honest = _Record({"node:a:1": 1}, 1_700_000_000_000_000_000, content, False)
+        skewed = _Record({"node:b:1": 1}, 2_000_000_000_000_000_000, content, False)
+        merged = _winner("rebrew-functions.toml", [honest, skewed])
+        assert merged is not None
+        assert merged.content == content
+        assert merged.clock == {"node:a:1": 1, "node:b:1": 1}
+        assert merged.updated_at_ns == honest.updated_at_ns
+
     def test_key_order_and_comments_do_not_change_the_digest(self) -> None:
         from rebrew.metadata.replication import _digest
 

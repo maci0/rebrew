@@ -2603,3 +2603,16 @@ class TestSourceDateEpochCacheIdentity:
             )
         assert len({key[0] for key in keys}) == 3
         assert len({key[1] for key in keys}) == 3
+
+    def test_time_varying_source_without_epoch_never_keys_stably(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # __DATE__ expands from the build clock/zone: with no pinned epoch
+        # the bytes differ by day and host, so no stable key may serve them.
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+        first = compile_cache_key("char date[] = __DATE__;", "date.c", [], [], "clock-test")
+        second = compile_cache_key("char date[] = __DATE__;", "date.c", [], [], "clock-test")
+        assert first != second
+        plain_first = compile_cache_key("int x;", "x.c", [], [], "clock-test")
+        plain_second = compile_cache_key("int x;", "x.c", [], [], "clock-test")
+        assert plain_first == plain_second

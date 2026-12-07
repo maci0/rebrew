@@ -353,12 +353,25 @@ def _winner(key: str, records: list[_Record]) -> _Record | None:
             f"conflicting metadata replicas for {key}{detail}; preserve both copies and review with "
             "rebrew metadata reconcile --dry-run"
         )
-    chosen = max(maxima, key=lambda record: record.updated_at_ns)
+    # Every maximum carries the same digest here (a disagreement raised
+    # above), so the content choice is settled by the vector clocks; only
+    # the merged stamp remains. Break the tie on the digest, never on
+    # ``updated_at_ns``: that stamp is each host's wall clock, so a skewed
+    # or fast-clocked replica's far-future stamp would win every tie and,
+    # once merged, propagate through every later ``prior + 1`` fence.
+    # The merged stamp is the least stamp among the maxima: the earliest
+    # host claim both twins' contents already satisfy.
+    chosen = max(maxima, key=lambda record: record.digest)
     clock: dict[str, int] = {}
     for record in maxima:
         for node, revision in record.clock.items():
             clock[node] = max(clock.get(node, 0), revision)
-    merged = _Record(clock, chosen.updated_at_ns, chosen.content, chosen.deleted)
+    merged = _Record(
+        clock,
+        min(record.updated_at_ns for record in maxima),
+        chosen.content,
+        chosen.deleted,
+    )
     if "digest" in chosen.__dict__:
         # Same content and deletion flag: the digest carries over unparsed.
         merged.__dict__["digest"] = chosen.__dict__["digest"]

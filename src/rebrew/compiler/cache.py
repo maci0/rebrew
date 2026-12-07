@@ -1829,6 +1829,10 @@ def dir_fingerprint_hash(source_dir: str | None, include_dirs: list[str]) -> str
 #: no-deps fingerprint must be a non-empty, stable value.
 _NO_DEPS_HASH = hashlib.sha256(b"").hexdigest()
 
+#: Predefined macros whose expansion reads the build clock (and zone):
+#: the same source yields different objects on different days/hosts.
+_TIME_VARYING_RE = re.compile(r"__(?:DATE|TIME|TIMESTAMP)__")
+
 #: Flag prefixes that inject a header the source never ``#include``s:
 #: MSVC ``/FI`` (also spelled ``-FI``), GCC/Clang ``-include`` /
 #: ``--include`` / ``-imacros``, Watcom ``-fi=``.  Case-sensitive: MSVC
@@ -2025,7 +2029,21 @@ def compile_cache_key(
     h.update(f"\0toolchain={toolchain_id}\0".encode("utf-8", errors="surrogateescape"))
     from rebrew.config import source_date_epoch
 
-    h.update(f"\0source_date_epoch={source_date_epoch()}\0".encode())
+    epoch = source_date_epoch()
+    h.update(f"\0source_date_epoch={epoch}\0".encode())
+    if epoch is None and _TIME_VARYING_RE.search(source_content):
+        # ``__DATE__``/``__TIME__``/``__TIMESTAMP__`` expand from the build
+        # clock (and, for ``__DATE__``, the host zone), so the same source
+        # compiles to different bytes on different days and machines. With
+        # no pinned epoch a stable key would serve the first compile's
+        # bytes forever, making verdicts depend on cache age and host TZ.
+        # Salt the key per call (the ``forced_include_fingerprint``
+        # precedent) so such a unit never hits; publishing under the
+        # unique key is inert. Header-carried macros are not scanned:
+        # the reached-header digests above pin header bytes, but a macro
+        # defined in a header still expands per-compile — the known
+        # ceiling of this source-text check.
+        h.update(os.urandom(32))
     return h.hexdigest()
 
 

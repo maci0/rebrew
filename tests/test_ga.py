@@ -1620,6 +1620,11 @@ class TestSkipRecent:
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.run import _filter_recently_run
 
+        # The window ends at SOURCE_DATE_EPOCH when set (the test harness
+        # pins it to the committer time); these stamps are wall-relative,
+        # so clear it and let the window end at the wall clock.
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
+
         cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
         stubs = [
             StubInfo(
@@ -1647,17 +1652,17 @@ class TestSkipRecent:
         assert "0x10000000" not in vas  # recent -> skipped
         assert "0x10001000" in vas  # old -> kept
 
-    def test_window_ends_at_the_wall_clock_under_source_date_epoch(
+    def test_window_ends_at_source_date_epoch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """SOURCE_DATE_EPOCH pins run stamps, not the --skip-recent window: a
-        run from years ago is not recent because a build epoch is set."""
-        from datetime import UTC, datetime
-
+        """The --skip-recent window ends at SOURCE_DATE_EPOCH when set: a run
+        stamped at the epoch counts as recent under it (a replay skips the
+        same stubs), while a run older than the window is kept even though
+        both are ancient under the wall clock."""
         from rebrew.matching.batch import StubInfo
         from rebrew.matching.run import _filter_recently_run
 
-        monkeypatch.setenv("SOURCE_DATE_EPOCH", "315532800")
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1546300800")  # 2019-01-01T00:00:00Z
         cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
         stubs = [
             StubInfo(
@@ -1673,20 +1678,24 @@ class TestSkipRecent:
         ]
         runs = tmp_path / ".rebrew"
         runs.mkdir(parents=True)
-        now = datetime.now(UTC).isoformat()
         (runs / "ga_runs.jsonl").write_text(
-            f'{{"ts": "{now}", "target": "SERVER", "va": "0x10000000", "symbol": "_s0", "matched": false}}\n'
-            '{"ts": "2019-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10001000", '
+            '{"ts": "2019-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10000000", '
+            '"symbol": "_s0", "matched": false}\n'
+            '{"ts": "2018-01-01T00:00:00+00:00", "target": "SERVER", "va": "0x10001000", '
             '"symbol": "_s1", "matched": false}\n',
             encoding="utf-8",
         )
         kept = _filter_recently_run(stubs, cfg, hours=1, json_output=True)
         assert [s.va for s in kept] == ["0x10001000"]
 
-    def test_naive_timestamp_treated_as_utc(self, tmp_path: Path) -> None:
+    def test_naive_timestamp_treated_as_utc(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from datetime import UTC, datetime, timedelta
 
         from rebrew.matching.batch import StubInfo
+
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         from rebrew.matching.run import _filter_recently_run
 
         cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
@@ -1727,10 +1736,14 @@ class TestSkipRecent:
         )
         assert _filter_recently_run(stubs, cfg, hours=2, json_output=True) == stubs
 
-    def test_z_suffix_timestamp_compared_as_utc(self, tmp_path: Path) -> None:
+    def test_z_suffix_timestamp_compared_as_utc(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from datetime import UTC, datetime, timedelta
 
         from rebrew.matching.batch import StubInfo
+
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         from rebrew.matching.run import _filter_recently_run
 
         cfg = SimpleNamespace(root=tmp_path, target_name="SERVER", reversed_dir=tmp_path)
