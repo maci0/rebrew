@@ -1989,16 +1989,18 @@ class TestCLIEffective:
     def test_bad_env_knob_is_reported_with_its_own_message(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        """A knob only read at use time is reported here, not from inside a compile."""
+        """A bad knob is reported here with its own message, not from inside a compile."""
         _make_project(tmp_path, '[project]\ndefault_target = "server.dll"\n\n' + SAMPLE_TOML)
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "dockre")
         monkeypatch.setenv("REBREW_WINE_HEADLESS", "flase")
         result = runner.invoke(cfg_app, ["effective", "--json"])
-        assert result.exit_code == 0
-        errors = cli_payload(result)["env_errors"]
+        assert result.exit_code == 2
+        payload = cli_payload(result)
+        errors = payload["env_errors"]
         assert "dockre" in errors["REBREW_CONTAINER_RUNTIME"]
         assert "flase" in errors["REBREW_WINE_HEADLESS"]
+        assert "REBREW_CONTAINER_RUNTIME" in payload["error"]
 
     def test_path_env_knobs_are_reported(self, tmp_path: Path, monkeypatch) -> None:
         """A wineprefix and a skills dir the code would reject are named here too."""
@@ -2056,7 +2058,8 @@ class TestCLIEffective:
         assert result.exit_code == 2
         payload = cli_payload(result)
         assert payload["config"] is None
-        assert "REBREW_LLM_MAX_REQUESTS" in payload["error"]
+        assert "REBREW_CONTAINER_RUNTIME" in payload["error"]
+        assert "REBREW_LLM_MAX_REQUESTS" in payload["env_errors"]
         assert "REBREW_CONTAINER_RUNTIME" in payload["env_errors"]
 
     def test_effective_json_failure_is_one_document(self, tmp_path: Path, monkeypatch) -> None:

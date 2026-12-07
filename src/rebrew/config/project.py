@@ -1012,6 +1012,14 @@ def load_config(
         raise ConfigError(EXECUTION_BACKEND_ERROR)
     environment_backend = os.environ.get("REBREW_CONTAINER_RUNTIME", "").strip()
     backend_label = "compiler.execution_backend"
+    if environment_backend and environment_backend != "unshare":
+        # Fail here, not at spawn time inside a compile: a typo'd env value
+        # used to load cleanly (backend="") and only surface when the first
+        # container run tried to exec it. ``unshare`` is a valid execution
+        # backend spelling, not a container frontend name.
+        from rebrew.utils import container_backend
+
+        container_backend(environment_backend)
     if not execution_backend and environment_backend in CONTAINERD_SHIMS:
         execution_backend = environment_backend
         backend_label = "REBREW_CONTAINER_RUNTIME"
@@ -1398,7 +1406,14 @@ def load_config(
         config_warn(f"rebrew-project.toml [llm]: unrecognized keys: {sorted(unknown_llm)}")
 
     raw_endpoint = as_str(llm_raw.get("endpoint"), "", "llm.endpoint").strip()
-    if raw_endpoint:
+    # A present-but-empty env disables the TOML endpoint for this run, like
+    # the API key and budgets below: an operator must be able to switch LLM
+    # seeding off without editing a committed project file. A non-empty TOML
+    # endpoint still wins over a non-empty env one (the trust gate in
+    # matching.llm_seed depends on the project naming its own host).
+    if "REBREW_LLM_ENDPOINT" in os.environ and not os.environ["REBREW_LLM_ENDPOINT"].strip():
+        cfg.llm_endpoint = ""
+    elif raw_endpoint:
         cfg.llm_endpoint = validate_http_url(raw_endpoint, "llm.endpoint")
         cfg.llm_endpoint_from_project = True
     elif "REBREW_LLM_ENDPOINT" in os.environ and os.environ["REBREW_LLM_ENDPOINT"].strip():

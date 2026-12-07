@@ -2366,6 +2366,25 @@ profile = "msvc-6.0"
             cfg = load_config(root)
         assert cfg.llm_api_key == ""
 
+    def test_llm_endpoint_empty_env_clears_toml(self, tmp_path: Path, monkeypatch) -> None:
+        toml = self.BASE_TOML + '\n[llm]\nendpoint = "https://project.example/v1"\n'
+        root = _make_project(tmp_path, toml)
+        monkeypatch.setenv("REBREW_LLM_ENDPOINT", "")
+        cfg = load_config(root)
+        assert cfg.llm_endpoint == ""
+        assert cfg.llm_endpoint_from_project is False
+
+    def test_invalid_container_runtime_env_fails_load(self, tmp_path: Path, monkeypatch) -> None:
+        root = _make_project(tmp_path, self.BASE_TOML)
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "podamn-typo")
+        with pytest.raises(ConfigError, match="REBREW_CONTAINER_RUNTIME='podamn-typo'"):
+            load_config(root)
+
+    def test_unshare_container_runtime_env_loads(self, tmp_path: Path, monkeypatch) -> None:
+        root = _make_project(tmp_path, self.BASE_TOML)
+        monkeypatch.setenv("REBREW_CONTAINER_RUNTIME", "unshare")
+        assert load_config(root).execution_backend == ""
+
     def test_llm_model_unpinned_alias_raises(self, tmp_path: Path) -> None:
         toml = self.BASE_TOML + '\n[llm]\nmodel = "latest"\n'
         root = _make_project(tmp_path, toml)

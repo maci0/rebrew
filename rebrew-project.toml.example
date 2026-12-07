@@ -243,7 +243,7 @@ timeout = 60
 # -----------------------------------------------------------------------------
 
 # [llm]
-# endpoint = "http://localhost:11434/v1"
+# endpoint = "http://localhost:11434/v1"  # non-empty TOML wins over REBREW_LLM_ENDPOINT; empty env disables it for one run
 # model = "gpt-4o-mini-2024-07-18"
 # api_key = ""  # Prefer setting REBREW_LLM_API_KEY in environment
 # max_requests = 32    # 0 disables LLM calls; REBREW_LLM_MAX_REQUESTS wins
