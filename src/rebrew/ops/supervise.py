@@ -394,7 +394,7 @@ def _probe_capabilities() -> Supervision:
                 probe.kill()
                 probe.join(CHILD_STOP_SECONDS)
         else:
-            probe.join()
+            probe.join(CHILD_STOP_SECONDS)
         receiver.close()
     if not preloaded:
         # multiprocessing records nothing about who started its server, so the caller
@@ -710,7 +710,29 @@ def _answer_in_child(
             child.join(CHILD_STOP_SECONDS)
             if child.is_alive():
                 child.kill()
-        child.join()
+                # Bound the re-wait too: a child that ignores SIGKILL (D-state)
+                # must not park the worker forever after the first grace fired.
+                child.join(CHILD_STOP_SECONDS)
+                if child.is_alive():
+                    logger.error(
+                        "supervised child for %s did not exit after SIGTERM+SIGKILL "
+                        "(%s+%ss); leaving it orphaned and answering the call",
+                        name,
+                        CHILD_STOP_SECONDS,
+                        CHILD_STOP_SECONDS,
+                    )
+        else:
+            child.join(CHILD_STOP_SECONDS)
+            if child.is_alive():
+                # Answered but not yet exited: give it the same bounded grace
+                # rather than an unbounded join that can hang the worker.
+                logger.error(
+                    "supervised child for %s answered but did not exit within %ss; killing it",
+                    name,
+                    CHILD_STOP_SECONDS,
+                )
+                child.kill()
+                child.join(CHILD_STOP_SECONDS)
         receiver.close()
     return message, child.exitcode
 

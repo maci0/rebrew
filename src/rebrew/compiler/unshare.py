@@ -1221,8 +1221,15 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         try:
             return child.wait()
         except KeyboardInterrupt:
-            # The terminal interrupted the command too; let it finish exiting.
-            child.wait()
+            # The terminal interrupted the command too; let it finish exiting,
+            # but bound the wait: a wedged wrapped command must not park
+            # teardown (and its temp-dir removal) forever after Ctrl+C.
+            try:
+                child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=_SESSION_STOP_TIMEOUT_S)
             raise
         except BaseException:
             # wait()/setup interrupted: reap the child instead of leaving
@@ -1231,7 +1238,8 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
-                child.wait(timeout=5)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    child.wait(timeout=5)
             raise
     finally:
         with contextlib.suppress(OSError):  # never bound, or already shut down

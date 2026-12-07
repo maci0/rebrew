@@ -1754,3 +1754,31 @@ class TestServeSessionsAcceptThread:
             unshare.serve_sessions([str(Path("no-such-command"))], workers=1)
         assert joined, "accept thread was never joined"
         assert closed == [True]
+
+    def test_interrupt_bounds_the_wrapped_command_wait(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        waits: list[float | None] = []
+        killed: list[bool] = []
+
+        class _FakePool:
+            def close(self) -> None:
+                pass
+
+        class _FakeChild:
+            def wait(self, timeout: float | None = None) -> int:
+                waits.append(timeout)
+                if timeout is None:
+                    raise KeyboardInterrupt
+                raise subprocess.TimeoutExpired(["wrapped"], timeout)
+
+            def kill(self) -> None:
+                killed.append(True)
+
+        monkeypatch.setattr(unshare, "_SessionPool", lambda _limit: _FakePool())
+        monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeChild())
+        monkeypatch.setattr(unshare, "_SESSION_STOP_TIMEOUT_S", 7)
+        with pytest.raises(KeyboardInterrupt):
+            unshare.serve_sessions([str(Path("wrapped"))], workers=1)
+        assert waits == [None, 7, 7]
+        assert killed == [True]
