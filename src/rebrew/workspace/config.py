@@ -7,7 +7,6 @@ export directories are explicit caller inputs, not workspace configuration.
 
 from __future__ import annotations
 
-import re
 lazy import os
 lazy import tomllib
 lazy import unicodedata
@@ -33,9 +32,6 @@ def config_path(rel: str | Path) -> Path:
 
 #: Default reversed-source root when a target sets no ``reversed_dir``.
 DEFAULT_REVERSED_ROOT = "src"
-
-#: Characters kept in a derived target module (identifier-shaped only).
-_MODULE_KEEP = re.compile(r"[^A-Za-z0-9_]")
 
 
 class WorkspaceNotFound(RebrewError, FileNotFoundError):
@@ -144,25 +140,6 @@ def default_target(config: dict[str, Any]) -> str | None:
         if configured in targets:
             return configured
     return next(iter(targets), None)
-
-
-def target_module(name: str, entry: dict[str, Any]) -> str:
-    """SourceBinding module for *name*: its ``module``, else the name sanitized.
-
-    An explicit module is normalized to NFC, matching
-    :func:`rebrew.config.target_module`: the module is the ``MODULE`` half of
-    every ``MODULE.0xVA`` metadata key, so an NFD-spelled config value would
-    miss the NFC-spelled entry a reader derives from the source.  The derived
-    branch keeps only ASCII, so it needs no normalization.
-    """
-    if "marker" in entry:
-        raise WorkspaceConfigError(
-            f"targets.{name}.marker was replaced by module; retain its value"
-        )
-    target_module_name = entry.get("module")
-    if isinstance(target_module_name, str) and target_module_name.strip():
-        return unicodedata.normalize("NFC", target_module_name)
-    return _MODULE_KEEP.sub("", name).upper()
 
 
 def target_reversed_dir(root: Path, name: str, entry: dict[str, Any]) -> Path:

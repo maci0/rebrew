@@ -34,6 +34,7 @@ lazy from rebrew.config import (
     DEFAULT_PROJECT_JOBS,
     ConfigError,
     read_project_toml,
+    target_module_value,
     validate_target_name,
 )
 lazy from rebrew.init_profiles import (
@@ -55,7 +56,6 @@ if TYPE_CHECKING:
 lazy from rebrew.cli import console
 lazy from rebrew.compiler.toolchain import toolchain_link_candidates
 lazy from rebrew.utils import ascii_slug, atomic_write_text, read_json_text
-lazy from rebrew.workspace.config import target_module
 
 logger = logging.getLogger(__name__)
 
@@ -933,10 +933,22 @@ def _refresh_agents(
             json_mode=json_output,
         )
     profile = _docker_only(profile, compiler_profile)
+    if "marker" in target_cfg:
+        error_exit(
+            f"Config error: rebrew-project.toml [targets.{target_name}]: marker was "
+            "replaced by module; rename the key and retain its existing value",
+            json_mode=json_output,
+        )
+    try:
+        module_name = target_module_value(
+            target_cfg.get("module"), target_name, f"[targets.{target_name}].module"
+        )
+    except ConfigError as exc:
+        error_exit(f"Config error: {exc}", json_mode=json_output)
     content = _render_agents_md(
         cwd.name,
         target_name=target_name,
-        module_name=target_module(target_name, target_cfg),
+        module_name=module_name,
         binary_name=Path(str(target_cfg.get("binary", ""))).name,
         binary_format=str(target_cfg.get("format") or profile.get("format", "pe")),
         arch=str(target_cfg.get("arch") or profile.get("arch", "x86_32")),
@@ -1359,11 +1371,15 @@ def main(
             cflags = f"{tc.opt_level} /Gd"
 
     # 1. Render rebrew-project.toml (written after the steps that can fail)
+    try:
+        new_module = target_module_value(None, target_name, f"[targets.{target_name}].module")
+    except ConfigError as exc:
+        error_exit(f"Config error: {exc}", json_mode=json_output)
     toml_content = DEFAULT_REBREW_TOML.format(
         project_name=_toml_basic(cwd.name),
         target_name=_toml_basic(target_name),
         binary_name=_toml_basic(binary_name),
-        module=_toml_basic(target_module(target_name, {})),
+        module=_toml_basic(new_module),
         compiler_profile=_toml_basic(compiler_profile),
         compiler_command=_toml_basic(compiler_command),
         compiler_includes=_toml_basic(profile["includes"]),
@@ -1398,7 +1414,7 @@ def main(
     agents_content = _render_agents_md(
         cwd.name,
         target_name=target_name,
-        module_name=target_module(target_name, {}),
+        module_name=new_module,
         binary_name=binary_name,
         binary_format=binary_format,
         arch=target_arch,

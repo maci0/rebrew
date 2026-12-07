@@ -393,6 +393,22 @@ class TestInit:
         assert cfg.target_binary == tmp_path / 'a"b' / "original" / 'x"y.exe'
         assert cfg.reversed_dir == tmp_path / 'a"b' / "src" / 't"q'
 
+    def test_target_without_a_module_writes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A target name that derives no module is refused before any write."""
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(Exit):
+            main(
+                target_name="日本",
+                binary_name="game.exe",
+                compiler_profile="msvc-6.0",
+                install_wibo=False,
+                json_output=False,
+                write_completion_scripts=False,
+            )
+        assert list(tmp_path.iterdir()) == []
+
     def test_failed_init_reruns_to_completion(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1671,6 +1687,21 @@ class TestRefreshAgents:
         assert "`other.exe` (ne, x86_16)" in text
         assert "delphi-1.0" in text
         assert "src/other/" in text
+
+    def test_module_is_the_one_the_loader_reads(self, tmp_path: Path) -> None:
+        from rebrew.init import _refresh_agents
+
+        root = self._project(tmp_path, "msvc-6.0")
+        config = root / "rebrew-project.toml"
+        base = config.read_text()
+        config.write_text(base + 'module = " GAME "\n')
+        _refresh_agents(root, config, json_output=False)
+        assert "/* ADDRESS: GAME 0x10001234 */" in (root / "AGENTS.md").read_text()
+
+        for bad in ('module = "MY GAME"\n', 'marker = "GAME"\n'):
+            config.write_text(base + bad)
+            with pytest.raises(Exit):
+                _refresh_agents(root, config, json_output=False)
 
     def _project(self, tmp_path: Path, profile: str) -> Path:
         root = tmp_path / "proj"
