@@ -1589,6 +1589,8 @@ class TestCiPins:
         step = next(step for step in job["steps"] if step["name"] == "C sanitizer check")
         assert "make c-sanitizer-check" in step["run"]
         assert "pkg-config libjson-c-dev" in step["run"]
+        assert "c-sanitizer-check" in _makefile_prereqs("all")
+        assert "c-sanitizer-check" in _makefile_prereqs("check")
 
     def test_sdist_check_and_sbom_pin_build_path_prefix_map(self) -> None:
         """Every `uv build` line maps the build dir; `sdist-check`/`sbom` did not.
@@ -3160,6 +3162,7 @@ unshare() {
         assert "SKIPPED-clang-format:" in recipe
         assert "SKIPPED-clang-tidy:" in recipe
         assert "SKIPPED-c-unoptimized:" in recipe
+        assert "SKIPPED-c-sanitizer:" in recipe
         assert "SKIPPED-pre-push: $$missing" in recipe
         ci = CI_YML.read_text(encoding="utf-8")
         pre_commit_job = ci.split("\n  pre-commit:\n", 1)[1].split("\n  package:", 1)[0]
