@@ -10,7 +10,7 @@ These PRDs cover the core reversing loop. For current commands and options, see 
 | 02 | [Function Catalog](02-function-catalog.md) | Shipped | `coverage catalog/export`, `binary functions`, `library scan-signatures/crt-match/match` |
 | 03 | [Skeleton & Iteration](03-skeleton-and-iteration.md) | Shipped | `skeleton`, `test`, `diff`, `lint`, `source register`, `source split`/`merge`/`rename`, `todo` |
 | 04 | [Byte-Matching Engine](04-byte-matching-engine.md) | Shipped | `match` (GA), flag sweeps, `prove` |
-| 05 | [Verification & Progress](05-verification-and-progress.md) | Shipped | `verify`, `status`, `source graph`, `cache`, `matching round-trip` |
+| 05 | [Verification & Progress](05-verification-and-progress.md) | Shipped | `verify`, `status`, `source graph`, `cache`, `build round-trip` |
 | 06 | [Data Section Analysis](06-data-section-analysis.md) | Shipped | `data list/resolve/status/dispatch/bss/header/layout` |
 | 07 | [Ghidra Sync](07-ghidra-sync.md) | Shipped | `sync` (BinSync state-dir field sync and ReVa MCP structural ops) |
 | 08 | [Agent Skills](08-agent-skills.md) | Shipped | The six `agent-skills/*/SKILL.md` workflows |
