@@ -5057,6 +5057,8 @@ files. Pairs with `rebrew build cmake-flags` (per-file CFLAGS) and
 Check the generated build tree for changes to CMake's per-file flags.
 When `build/` is ignored, `git status` omits edits to `build.make`.
 
+Without a CMake File API reply, it reads every `CMakeFiles/<target>.dir`
+that holds a `flags.make`, and `compile_commands.json` when there is none.
 CMake regenerates `flags.make` beside `build.make` and records each object's
 per-file flags there as `# Custom flags: <obj>_FLAGS = ...` and
 `# Custom options: <obj>_OPTIONS = ...`. Every codegen flag token in

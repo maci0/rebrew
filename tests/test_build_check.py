@@ -251,6 +251,49 @@ def test_cli_exits_zero_on_a_clean_tree(tmp_path):
     assert payload["message"] == "build.make agrees with flags.make (2 object(s) checked)"
 
 
+def test_cli_reads_a_target_of_any_name(tmp_path):
+    from typer.testing import CliRunner
+
+    from rebrew.buildsys.check import app
+
+    tree = _tree(tmp_path, BUILD_MAKE)
+    (tree / "CMakeFiles" / "server_dll.dir").rename(tree / "CMakeFiles" / "game.dir")
+    result = CliRunner().invoke(app, ["--build-dir", str(tree), "--json"])
+    assert result.exit_code == 0, result.output
+    payload = cli_payload(result)
+    assert (payload["status"], payload["checked"]) == ("ok", 2)
+
+
+def test_cli_checks_every_target(tmp_path):
+    """A clean first target does not hide drift in the next one."""
+    from typer.testing import CliRunner
+
+    from rebrew.buildsys.check import app
+    from rebrew.cli import EXIT_MISMATCH
+
+    tree = _tree(tmp_path, BUILD_MAKE)
+    edited = tree / "CMakeFiles" / "zz_tool.dir"
+    edited.mkdir()
+    (edited / "build.make").write_text(
+        BUILD_MAKE.replace("/Ox /Gd", "/Ox /Gd /Ob1"), encoding="utf-8"
+    )
+    (edited / "flags.make").write_text(FLAGS_MAKE, encoding="utf-8")
+    result = CliRunner().invoke(app, ["--build-dir", str(tree), "--json"])
+    assert result.exit_code == EXIT_MISMATCH, result.output
+    assert [d["flag"] for d in cli_payload(result)["drift"]] == ["/Ob1"]
+
+
+def test_target_with_only_global_flags_is_not_a_refusal(tmp_path):
+    """The no-Custom-comment refusal looks at the whole tree, not each target."""
+    tree = _tree(tmp_path, BUILD_MAKE)
+    tool = tree / "CMakeFiles" / "zz_tool.dir"
+    tool.mkdir()
+    (tool / "build.make").write_text(BUILD_MAKE, encoding="utf-8")
+    (tool / "flags.make").write_text("C_FLAGS = /nologo\n", encoding="utf-8")
+    result = check(tree)
+    assert (result["status"], result["checked"]) == ("ok", 2), result
+
+
 def test_cli_exits_nonzero_on_drift(tmp_path):
     from typer.testing import CliRunner
 

@@ -702,6 +702,127 @@ def _check_compile_commands(
     }
 
 
+def _makefile_objects_stale(
+    build_dir: Path,
+    build_make: Path,
+    build_text: str,
+    compile_lines: list[tuple[str, str]],
+    checked: int,
+) -> dict[str, Any] | None:
+    """The ``--objects`` verdict for one Makefile target, or ``None`` when its objects are fresh."""
+
+    # Host make can execute expansions and recursive recipes even with -q.
+    # Refuse known executing forms; this preflight is not a sandbox.
+    def _probe_expansion(
+        text: str, where: Path, depth: int = 0, seen: frozenset[Path] = frozenset()
+    ) -> str | None:
+        if depth >= _MAKE_INCLUDE_DEPTH_MAX:
+            return f"{where} reaches make include depth cap {_MAKE_INCLUDE_DEPTH_MAX}"
+        recursive = _MAKE_RECURSIVE_RE.search(text)
+        if recursive is not None:
+            line = text.count("\n", 0, recursive.start()) + 1
+            return f"{where}:{line} uses a recursive recipe form"
+        if _MAKE_EXPANSION_RE.search(text):
+            return f"{where} expands make functions"
+        for inc in _MAKE_INCLUDE_RE.finditer(text):
+            for name in inc.group(1).split():
+                if "$" in name:
+                    return f"{where} includes a computed makefile"
+                inc_path = Path(name)
+                inc_path = inc_path if inc_path.is_absolute() else (build_dir / inc_path)
+                try:
+                    resolved = inc_path.resolve()
+                except OSError:
+                    continue
+                if resolved in seen:
+                    continue
+                try:
+                    if inc_path.is_file():
+                        hit = _probe_expansion(
+                            inc_path.read_text(encoding="utf-8", errors="replace"),
+                            inc_path,
+                            depth + 1,
+                            seen | {resolved},
+                        )
+                        if hit:
+                            return hit
+                except OSError:
+                    continue
+        return None
+
+    expansion = _probe_expansion(build_text, build_make)
+    if expansion is not None:
+        return {
+            "status": "not-configured",
+            "checked": checked,
+            "drift": [],
+            "message": (
+                f"object freshness probe refused: {expansion} -- "
+                f"{build_make} is not trusted to run on the host; re-run the configure step"
+            ),
+        }
+    if shutil.which("make") is None:
+        return {
+            "status": "not-configured",
+            "checked": checked,
+            "drift": [],
+            "message": "object freshness requires Make on PATH",
+        }
+    # Make owns the dependency graph, including headers; source-only mtime
+    # checks miss stale objects after a shared header changes. The preflight
+    # above refuses known forms that execute even in query mode.
+    # make echoes build.make paths in the host encoding; decode losslessly so a
+    # non-UTF-8 byte under LC_ALL=C cannot raise UnicodeDecodeError.  Bounded
+    # and group-killed: make -q can recurse into a hung sub-make or stall on a
+    # wedged mount, and a probe that did not finish must not read as clean.
+    try:
+        result = run_process_group(
+            [
+                "make",
+                "-q",
+                "-f",
+                str(build_make.resolve()),
+                *dict.fromkeys(obj for obj, _ in compile_lines),
+            ],
+            cwd=build_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+            timeout=MAKE_QUERY_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "not-configured",
+            "checked": checked,
+            "drift": [],
+            "message": (
+                f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s "
+                f"(make -q over {len(compile_lines)} target(s) in {build_make})"
+            ),
+        }
+    except OSError as exc:
+        # make left PATH or lost its exec bit after the which() above.
+        return {
+            "status": "not-configured",
+            "checked": checked,
+            "drift": [],
+            "message": f"could not run make for the object freshness check: {exc}",
+        }
+    if result.returncode:
+        return {
+            "status": "drift" if result.returncode == 1 else "not-configured",
+            "checked": checked,
+            "drift": [{"obj": str(build_dir), "flag": "STALE OBJECTS"}]
+            if result.returncode == 1
+            else [],
+            "message": "native objects need rebuilding (including header dependencies)"
+            if result.returncode == 1
+            else f"object freshness check failed: {result.stderr.strip()}",
+        }
+    return None
+
+
 def check(
     build_dir: Path = DEFAULT_BUILD_DIR,
     project_root: Path | None = None,
@@ -712,7 +833,8 @@ def check(
 
     Supports CMake File API (``codemodel-v2`` under ``.cmake/api/v1/reply/``)
     and ``compile_commands.json`` (Ninja and modern CMake generators), falling
-    back cleanly to legacy ``build.make``/``flags.make`` scraping.
+    back cleanly to legacy ``build.make``/``flags.make`` scraping of every
+    ``CMakeFiles/<target>.dir`` that holds a ``flags.make``.
 
     ``status`` is one of ``ok``, ``drift`` or ``not-configured``.  The last is a
     distinct state and callers must not read it as success: a mistyped
@@ -723,76 +845,94 @@ def check(
     if api is not None:
         return _check_file_api(build_dir, api, project_root, objects=objects)
 
-    bm_dir = build_dir / "CMakeFiles" / "server_dll.dir"
-    build_make, flags_make = bm_dir / "build.make", bm_dir / "flags.make"
-    if not build_make.exists() or not flags_make.exists():
+    # Every compile target of the Makefile generator has a flags.make; utility
+    # targets have only build.make.
+    target_dirs = sorted(
+        d for d in (build_dir / "CMakeFiles").glob("*.dir") if (d / "flags.make").is_file()
+    )
+    if not target_dirs:
         cc = parse_compile_commands(build_dir)
         if cc is not None:
             return _check_compile_commands(build_dir, cc, project_root, objects=objects)
-        missing = build_make if not build_make.exists() else flags_make
         return {
             "status": "not-configured",
             "checked": 0,
             "drift": [],
-            "message": f"{missing} does not exist -- {build_dir} is not configured",
-        }
-
-    # CMake writes UTF-8; never decode with the platform default (cp1252 on
-    # Windows, etc.) — a non-ASCII path in build.make would mojibake or raise.
-    build_text = build_make.read_text(encoding="utf-8", errors="replace")
-    root = project_root if project_root is not None else build_dir.parent
-
-    # A source renamed or deleted since configure leaves stale build rules.
-    # Check before comparing flags: missing objects are absent from `recorded`,
-    # so the flag check would silently skip them.
-    absent = [s for s in parse_sources(build_text) if not _source_exists(s, root)]
-    if absent:
-        first = ", ".join(absent[:4])
-        return {
-            "status": "drift",
-            "checked": 0,
-            "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
             "message": (
-                f"{len(absent)} source(s) in build.make no longer exist (first: {first}) -- "
-                f"{build_dir} is stale; re-run the configure step"
+                f"no {build_dir / 'CMakeFiles'}/<target>.dir holds build.make and flags.make "
+                f"-- {build_dir} is not configured"
             ),
         }
 
-    recorded = parse_recorded(flags_make.read_text(encoding="utf-8", errors="replace"))
+    root = project_root if project_root is not None else build_dir.parent
     compiler_args = _compiler_args(build_dir)
     drift: list[dict[str, str]] = []
     checked = 0
-    compile_lines = parse_compile_lines(build_text)
-    for obj, line in compile_lines:
-        # No Custom comment means no per-file flags: the object compiles with the
-        # global C_FLAGS.  That is the normal case for most of a tree, and
-        # comparing it would report every global flag as drift.
-        if obj not in recorded:
-            continue
-        checked += 1
-        known = recorded[obj]
-        if compiler_args:
-            head, found, tail = line.partition(compiler_args)
-            if not found:
-                drift.append({"obj": obj, "flag": "CMAKE_C_COMPILER_ARG1"})
-                continue
-            line = head + tail
-        for token in _codegen_flags(line.split()):
-            if token not in known:
-                drift.append({"obj": obj, "flag": token})
+    targets: list[tuple[Path, str, list[tuple[str, str]]]] = []
+    for bm_dir in target_dirs:
+        build_make, flags_make = bm_dir / "build.make", bm_dir / "flags.make"
+        if not build_make.is_file():
+            return {
+                "status": "not-configured",
+                "checked": 0,
+                "drift": [],
+                "message": f"{build_make} does not exist -- {build_dir} is not configured",
+            }
+        # CMake writes UTF-8; never decode with the platform default (cp1252 on
+        # Windows, etc.) — a non-ASCII path in build.make would mojibake or raise.
+        build_text = build_make.read_text(encoding="utf-8", errors="replace")
 
-    if checked == 0 and compile_lines and not drift:
+        # A source renamed or deleted since configure leaves stale build rules.
+        # Check before comparing flags: missing objects are absent from `recorded`,
+        # so the flag check would silently skip them.
+        absent = [s for s in parse_sources(build_text) if not _source_exists(s, root)]
+        if absent:
+            first = ", ".join(absent[:4])
+            return {
+                "status": "drift",
+                "checked": 0,
+                "drift": [{"obj": s, "flag": "MISSING SOURCE"} for s in absent],
+                "message": (
+                    f"{len(absent)} source(s) in build.make no longer exist (first: {first}) -- "
+                    f"{build_dir} is stale; re-run the configure step"
+                ),
+            }
+
+        recorded = parse_recorded(flags_make.read_text(encoding="utf-8", errors="replace"))
+        compile_lines = parse_compile_lines(build_text)
+        targets.append((build_make, build_text, compile_lines))
+        for obj, line in compile_lines:
+            # No Custom comment means no per-file flags: the object compiles with the
+            # global C_FLAGS.  That is the normal case for most of a tree, and
+            # comparing it would report every global flag as drift.
+            if obj not in recorded:
+                continue
+            checked += 1
+            known = recorded[obj]
+            if compiler_args:
+                head, found, tail = line.partition(compiler_args)
+                if not found:
+                    drift.append({"obj": obj, "flag": "CMAKE_C_COMPILER_ARG1"})
+                    continue
+                line = head + tail
+            for token in _codegen_flags(line.split()):
+                if token not in known:
+                    drift.append({"obj": obj, "flag": token})
+
+    all_lines = [obj for _, _, compile_lines in targets for obj, _ in compile_lines]
+    if checked == 0 and all_lines and not drift:
         # Every object lost its Custom comment (a CMake format change, a
         # hand-edited flags.make), so nothing was compared.  Reporting "ok"
         # here is the silent pass this command exists to prevent.
-        first = ", ".join(sorted({o for o, _ in compile_lines})[:4])
+        first = ", ".join(sorted(set(all_lines))[:4])
+        where = target_dirs[0] / "flags.make" if len(target_dirs) == 1 else build_dir / "CMakeFiles"
         return {
             "status": "not-configured",
             "checked": 0,
             "drift": [],
             "message": (
                 f"no object in build.make has a Custom flags comment in "
-                f"{flags_make} (first: {first}) -- re-run the configure step"
+                f"{where} (first: {first}) -- re-run the configure step"
             ),
         }
 
@@ -806,116 +946,14 @@ def check(
             "drift": drift,
             "message": (f"{len(drift)} unrecorded flag token(s) in build.make (first: {first})"),
         }
-    if objects and compile_lines:
-        # Host make can execute expansions and recursive recipes even with -q.
-        # Refuse known executing forms; this preflight is not a sandbox.
-        def _probe_expansion(
-            text: str, where: Path, depth: int = 0, seen: frozenset[Path] = frozenset()
-        ) -> str | None:
-            if depth >= _MAKE_INCLUDE_DEPTH_MAX:
-                return f"{where} reaches make include depth cap {_MAKE_INCLUDE_DEPTH_MAX}"
-            recursive = _MAKE_RECURSIVE_RE.search(text)
-            if recursive is not None:
-                line = text.count("\n", 0, recursive.start()) + 1
-                return f"{where}:{line} uses a recursive recipe form"
-            if _MAKE_EXPANSION_RE.search(text):
-                return f"{where} expands make functions"
-            for inc in _MAKE_INCLUDE_RE.finditer(text):
-                for name in inc.group(1).split():
-                    if "$" in name:
-                        return f"{where} includes a computed makefile"
-                    inc_path = Path(name)
-                    inc_path = inc_path if inc_path.is_absolute() else (build_dir / inc_path)
-                    try:
-                        resolved = inc_path.resolve()
-                    except OSError:
-                        continue
-                    if resolved in seen:
-                        continue
-                    try:
-                        if inc_path.is_file():
-                            hit = _probe_expansion(
-                                inc_path.read_text(encoding="utf-8", errors="replace"),
-                                inc_path,
-                                depth + 1,
-                                seen | {resolved},
-                            )
-                            if hit:
-                                return hit
-                    except OSError:
-                        continue
-            return None
-
-        expansion = _probe_expansion(build_text, build_make)
-        if expansion is not None:
-            return {
-                "status": "not-configured",
-                "checked": checked,
-                "drift": [],
-                "message": (
-                    f"object freshness probe refused: {expansion} -- "
-                    f"{build_make} is not trusted to run on the host; re-run the configure step"
-                ),
-            }
-        if shutil.which("make") is None:
-            return {
-                "status": "not-configured",
-                "checked": checked,
-                "drift": [],
-                "message": "object freshness requires Make on PATH",
-            }
-        # Make owns the dependency graph, including headers; source-only mtime
-        # checks miss stale objects after a shared header changes. The preflight
-        # above refuses known forms that execute even in query mode.
-        # make echoes build.make paths in the host encoding; decode losslessly so a
-        # non-UTF-8 byte under LC_ALL=C cannot raise UnicodeDecodeError.  Bounded
-        # and group-killed: make -q can recurse into a hung sub-make or stall on a
-        # wedged mount, and a probe that did not finish must not read as clean.
-        try:
-            result = run_process_group(
-                [
-                    "make",
-                    "-q",
-                    "-f",
-                    str(build_make.resolve()),
-                    *dict.fromkeys(obj for obj, _ in compile_lines),
-                ],
-                cwd=build_dir,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="surrogateescape",
-                timeout=MAKE_QUERY_TIMEOUT_S,
-            )
-        except subprocess.TimeoutExpired:
-            return {
-                "status": "not-configured",
-                "checked": checked,
-                "drift": [],
-                "message": (
-                    f"object freshness check timed out after {MAKE_QUERY_TIMEOUT_S:g}s "
-                    f"(make -q over {len(compile_lines)} target(s) in {build_make})"
-                ),
-            }
-        except OSError as exc:
-            # make left PATH or lost its exec bit after the which() above.
-            return {
-                "status": "not-configured",
-                "checked": checked,
-                "drift": [],
-                "message": f"could not run make for the object freshness check: {exc}",
-            }
-        if result.returncode:
-            return {
-                "status": "drift" if result.returncode == 1 else "not-configured",
-                "checked": checked,
-                "drift": [{"obj": str(build_dir), "flag": "STALE OBJECTS"}]
-                if result.returncode == 1
-                else [],
-                "message": "native objects need rebuilding (including header dependencies)"
-                if result.returncode == 1
-                else f"object freshness check failed: {result.stderr.strip()}",
-            }
+    if objects:
+        for build_make, build_text, compile_lines in targets:
+            if compile_lines:
+                stale = _makefile_objects_stale(
+                    build_dir, build_make, build_text, compile_lines, checked
+                )
+                if stale is not None:
+                    return stale
     return {
         "status": "ok",
         "checked": checked,

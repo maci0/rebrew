@@ -46,6 +46,12 @@
 
 ### Fixed
 
+- `rebrew build check` reads a legacy Makefile tree whatever its targets are
+  named: it checks every `CMakeFiles/<target>.dir` that holds a
+  `flags.make`, where it read only `server_dll.dir` and answered
+  `not-configured` (exit 2) for any other name. Drift in any target is
+  drift; the "no Custom flags comment" refusal applies when no object of
+  any target was compared. (D-engines10-1607)
 - The `rebrew.ghidra.client.MAX_MCP_RESPONSE_BYTES` comment no longer
   claims the ceiling bounds the process: `client.post` reads the whole body
   before the check, so it bounds what is parsed and embedded, not what a
