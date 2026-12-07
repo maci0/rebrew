@@ -10,7 +10,7 @@ lazy import json
 from rebrew.compression import precompress
 from rebrew.status_style import STATUS_LEGEND_ORDER, STATUS_SUMMARIES, status_text_css
 from rebrew.theme import FAVICON_SVG as FAVICON_SVG
-from rebrew.theme import inline, squeeze_css
+from rebrew.theme import TOKENS, inline, squeeze_css
 
 FAVICON_PATH = "/favicon.svg"
 # Zone-less date-times are UTC.  Held as a raw string so the digit-class
@@ -1146,7 +1146,7 @@ INDEX_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#2a201a">
+<meta name="theme-color" content="__THEME_COLOR__">
 <meta name="description" content="0x Rebrew coverage dashboard: byte-matched function verdicts per target.">
 <meta property="og:title" content="0x Rebrew coverage dashboard">
 <meta property="og:description" content="Byte-matched function verdicts per target: EXACT, RELOC, PROVEN, stubs.">
@@ -1764,6 +1764,10 @@ INDEX_HTML = (
     .replace("__VIEWS_JS_URL__", VIEWS_JS_URL)
     .replace("__BOOT_GUARD_JS__", BOOT_GUARD_JS)
     .replace("__FAVICON__", FAVICON_URL)
+    # Browser chrome rides the ink token like the report head and the
+    # favicon chip: a retune of ``ink`` moves the tab with the title band
+    # instead of leaving a stale literal behind.
+    .replace("__THEME_COLOR__", TOKENS["ink"])
 )
 _style_start = INDEX_HTML.index("<style>") + len("<style>")
 _style_end = INDEX_HTML.index("</style>")

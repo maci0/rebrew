@@ -203,6 +203,32 @@ class TestFavicon:
         assert f'rx="{TOKENS["radius"][:-2]}"' in FAVICON_SVG
 
 
+class TestSurfaceTokenDrift:
+    """No visual surface re-literals a chrome colour the tokens already own."""
+
+    def test_dashboard_shell_carries_no_hex_literal(self) -> None:
+        """Browser chrome and the title band cannot drift on a retune.
+
+        The dashboard ``theme-color`` was the one hex literal in the HTML
+        surfaces: retuning ``ink`` moved the band and the favicon chip but
+        left the tab painted in the old brown. The shell now resolves
+        ``__THEME_COLOR__`` from ``TOKENS["ink"]`` like the report head, so
+        the source carries no colour literal at all — mirroring the report
+        templates, which likewise name only tokens.
+        """
+        from pathlib import Path
+
+        import rebrew.coverage.dashboard_assets as assets
+
+        source = Path(assets.__file__).read_text(encoding="utf-8")
+        assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", source), (
+            "dashboard_assets hex literal: paint from rebrew.theme TOKENS"
+        )
+        assert "__THEME_COLOR__" in source
+        assert f'<meta name="theme-color" content="{TOKENS["ink"]}">' in assets.INDEX_HTML
+        assert "__THEME_COLOR__" not in assets.INDEX_HTML
+
+
 class TestTokenSeparation:
     """The token set is disjoint from the status vocabulary, and ordered."""
 
