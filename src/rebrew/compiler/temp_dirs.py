@@ -14,7 +14,7 @@ lazy import re
 lazy import time
 lazy from collections.abc import Callable
 
-lazy from rebrew.utils import SOURCE_CHECKOUT, xdg_cache_home
+lazy from rebrew.utils import SOURCE_CHECKOUT, remove_tree, xdg_cache_home
 
 __all__ = [
     "STALE_TEMP_DIR_AGE_S",
@@ -181,8 +181,6 @@ def sweep_stale_temp_dirs(
     shared table; it keeps the same rule, that the sweep only ever removes a
     name the caller declares.
     """
-    import shutil
-
     if now is None:
         now = time.time()
     # Forward NTP steps can age live sandboxes past age_s. Backward steps
@@ -227,7 +225,7 @@ def sweep_stale_temp_dirs(
                         if hasattr(os, "getuid") and directory.stat().st_uid != os.getuid():
                             continue
                         directory.chmod(directory.stat().st_mode | 0o700)
-            shutil.rmtree(entry)
+            remove_tree(entry)
         except OSError as exc:
             # Busy mount, or a peer that recreated it: leave it for the next
             # run rather than failing the compile that asked for a temp dir.
@@ -362,8 +360,6 @@ def remove_temp_dir(
     replay the unmount race from virtual time.  Left unset it reads
     :func:`time.sleep` per attempt, so a patched clock is honoured.
     """
-    import shutil
-
     # retries=0 would make the loop below vacuous: the dir would be neither
     # removed nor reported, silently stranding a temp dir.
     if retries < 1:
@@ -371,7 +367,7 @@ def remove_temp_dir(
     nap = sleep if sleep is not None else time.sleep
     for attempt in range(retries):
         try:
-            shutil.rmtree(path)
+            remove_tree(path)
             return
         except FileNotFoundError:
             return

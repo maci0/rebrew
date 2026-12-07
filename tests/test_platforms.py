@@ -128,6 +128,79 @@ def test_coordinated_publish_without_fchmod(
     assert not target.exists()
 
 
+def test_coordinated_publish_readonly_mode_on_windows_unlink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 0444 publish must survive Windows DeleteFile refusing read-only inodes.
+
+    The temp name and the published name share one inode, so chmodding the
+    temp read-only before linking made its unlink raise PermissionError
+    after publication on Windows (POSIX unlinks by directory permission).
+    Simulated by deleting ``fchmod`` and refusing unlink of files without
+    the owner-write bit; the platforms job runs the real branch too.
+    """
+    from rebrew.metadata.coordinated import CoordinatedStage
+
+    real_unlink = os.unlink
+
+    def _windows_unlink(path: object, *args: object, **kwargs: object) -> None:
+        candidate = Path(str(path))
+        if (
+            not candidate.is_symlink()
+            and candidate.is_file()
+            and not candidate.stat().st_mode & 0o200
+        ):
+            raise PermissionError(13, "read-only file")
+        real_unlink(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    monkeypatch.setattr(os, "unlink", _windows_unlink)
+    target = tmp_path / "rebrew-functions.toml"
+    stage = CoordinatedStage([target])
+    stage.publish(target, b"format = 3\n", mode=0o444)
+    assert target.read_bytes() == b"format = 3\n"
+    assert target.stat().st_mode & 0o777 == 0o444
+    assert stage.is_unchanged_publication(target)
+    assert not list(tmp_path.glob(".rebrew-publish-*"))
+    stage.remove_publication(target)
+    assert not target.exists()
+    assert not list(tmp_path.glob(".rebrew-rollback-*"))
+
+
+def test_remove_temp_dir_clears_readonly_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A scratch tree holding a read-only file must still be removable.
+
+    Windows refuses DeleteFile on a read-only inode where POSIX deletes by
+    directory permission, so a bare ``rmtree`` strands caches holding 0444
+    blobs there. Simulated with a Windows-shaped ``rmtree`` that refuses
+    read-only files unless the onexc handler makes the entry writable and
+    retries, as the stdlib documents.
+    """
+    import shutil
+
+    from rebrew.compiler.temp_dirs import remove_temp_dir
+
+    real_rmtree = shutil.rmtree
+    tree = tmp_path / "sandbox"
+    tree.mkdir()
+    blob = tree / "blob.bin"
+    blob.write_bytes(b"x")
+    blob.chmod(0o444)
+
+    def _windows_rmtree(path: Path, *args: object, onexc: object = None, **kwargs: object) -> None:
+        for entry in sorted(path.rglob("*"), reverse=True):
+            if entry.is_file() and not entry.stat().st_mode & 0o200:
+                assert callable(onexc), "rmtree called without a read-only retry handler"
+                onexc(os.unlink, entry, PermissionError(13, "read-only"))
+        real_rmtree(path)
+
+    monkeypatch.setattr(shutil, "rmtree", _windows_rmtree)
+    remove_temp_dir(tree, retries=1)
+    assert not tree.exists()
+
+
 def test_sqlite_restore_survives_unopenable_parent_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

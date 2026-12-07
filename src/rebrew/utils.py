@@ -18,7 +18,8 @@ groups its commonly used helpers by purpose.
   ``detect_source_encoding``, ``read_toml_text``, ``load_tomllib``,
   ``load_toml_for_write`` / ``load_toml_for_write_strict``, ``read_json_text``
 - **Atomic and locked writes**: ``atomic_write_text`` / ``atomic_write_bytes``,
-  ``atomic_write_locked``, ``unlink_readonly``, ``file_lock`` / ``file_handle_lock``,
+  ``atomic_write_locked``, ``unlink_readonly``, ``remove_tree``,
+  ``file_lock`` / ``file_handle_lock``,
   ``preserve_corrupt``, ``source_backup`` / ``SOURCE_BACKUP_DIRNAME`` (the
   pre-run copy of a source a sweep rewrites in place)
 - **Subprocesses**: ``run_process_group`` (process-tree teardown, timeout,
@@ -1928,6 +1929,36 @@ def unlink_readonly(filepath: Path, *, missing_ok: bool = False) -> None:
         if not mode & 0o200:
             os.chmod(filepath, mode | 0o200)
         filepath.unlink(missing_ok=missing_ok)
+
+
+def _rmtree_retry_readonly(
+    function: Callable[..., object], path: object, exc: BaseException
+) -> None:
+    """``rmtree`` onexc handler: make a read-only entry removable, then retry.
+
+    Windows DeleteFile and RemoveDirectory refuse read-only entries where
+    POSIX deletes by directory permission, so a tree holding a 0444 file
+    (a managed metadata store, a git pack) strands there. Clearing the
+    owner-write bit on the refused entry and retrying the failed operation
+    once is the stdlib-documented remedy; a refusal for any other reason
+    (locked file, busy mount) re-raises unchanged via the retry.
+    """
+    entry = Path(str(path))
+    if not entry.is_symlink():
+        with contextlib.suppress(OSError):
+            entry.chmod(entry.stat().st_mode | 0o200)
+    function(path)
+
+
+def remove_tree(path: Path) -> None:
+    """``shutil.rmtree`` that also removes read-only entries (Windows).
+
+    Same refuse-on-failure contract as ``shutil.rmtree``: a locked file or
+    busy mount still raises, so callers keep their own retry/logging.
+    """
+    import shutil
+
+    shutil.rmtree(path, onexc=_rmtree_retry_readonly)
 
 
 def _relock_quietly(filepath: Path) -> None:

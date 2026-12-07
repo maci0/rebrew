@@ -20,7 +20,6 @@ from __future__ import annotations
 import logging
 from contextlib import contextmanager
 lazy import hashlib
-lazy import shutil
 lazy import subprocess
 lazy from collections.abc import Generator
 lazy from pathlib import Path
@@ -28,6 +27,7 @@ lazy from typing import Any
 
 lazy from rebrew.binsync.git import GIT_NETWORK_TIMEOUT, one_line, run_git, validate_remote
 lazy from rebrew.config import ProjectConfig
+lazy from rebrew.utils import remove_tree
 
 log = logging.getLogger(__name__)
 
@@ -235,7 +235,9 @@ def _remove_worktree(state_dir: Path, path: Path) -> None:
     """Drop a peer worktree and its registration; a missing one is fine."""
     run_git(state_dir, "worktree", "remove", "--force", str(path))
     if path.exists():
-        shutil.rmtree(path)
+        # Worktrees hold git pack files (read-only 0444); a bare rmtree
+        # strands them on Windows, where DeleteFile honors the bit.
+        remove_tree(path)
     run_git(state_dir, "worktree", "prune")
 
 

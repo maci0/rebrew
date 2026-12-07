@@ -16,7 +16,32 @@ lazy from rebrew.metadata.storage import (
     pin_metadata_stores,
     toml_fragment_paths,
 )
-lazy from rebrew.utils import atomic_write_bytes, path_identity
+lazy from rebrew.utils import atomic_write_bytes, path_identity, unlink_readonly
+
+
+def _unlink_one_name(
+    name: Path, *, survivor: Path | None = None, survivor_mode: int | None = None
+) -> None:
+    """Unlink one hard-link name without widening a surviving name's mode.
+
+    Windows DeleteFile refuses a read-only inode, and the read-only bit is
+    per-inode: clearing it to drop *name* would also widen the surviving
+    name sharing the inode (publish temp -> published path, rollback held
+    -> restored path).  Drop the name, then put the survivor's mode back.
+    With no survivor the plain read-only unlink suffices.
+    """
+    if survivor is None:
+        unlink_readonly(name, missing_ok=True)
+        return
+    try:
+        name.unlink(missing_ok=True)
+    except PermissionError:
+        mode = name.stat().st_mode
+        if not mode & 0o200:
+            os.chmod(name, mode | 0o200)
+        name.unlink(missing_ok=True)
+        if survivor_mode is not None:
+            os.chmod(survivor, survivor_mode)
 
 
 def _fsync_dir_best_effort(directory: Path) -> None:
@@ -122,8 +147,16 @@ class CoordinatedStage(dict[Path, Path]):
                     os.fchmod(output.fileno(), mode)
                 os.fsync(output.fileno())
             if not hasattr(os, "fchmod"):
-                os.chmod(temp, mode)
-            os.link(temp, path)
+                # Link while the temp is still writable, drop the temp name,
+                # then apply the final mode to the published name: applying
+                # a read-only mode first would make the temp name
+                # undeletable on Windows (DeleteFile honors the bit).
+                os.link(temp, path)
+                _unlink_one_name(temp, survivor=path, survivor_mode=mode)
+                os.chmod(path, mode)
+            else:
+                os.link(temp, path)
+                temp.unlink(missing_ok=True)
             _fsync_dir_best_effort(path.parent)
             stat = path.lstat()
             self.published[path] = (
@@ -133,7 +166,10 @@ class CoordinatedStage(dict[Path, Path]):
                 stat.st_mode & 0o777,
             )
         finally:
-            temp.unlink(missing_ok=True)
+            if path not in self.published:
+                # Failure before linking completed: the temp is the only
+                # name, so dropping it may widen its own mode freely.
+                _unlink_one_name(temp)
 
     def is_unchanged_publication(self, path: Path) -> bool:
         """True only when the path still contains the inode and bytes we published."""
@@ -175,7 +211,7 @@ class CoordinatedStage(dict[Path, Path]):
                 == expected
             )
             if unchanged:
-                held.unlink()
+                _unlink_one_name(held)
                 return
             try:
                 # *held* is verified a regular non-symlink above, so the
@@ -187,7 +223,7 @@ class CoordinatedStage(dict[Path, Path]):
                 raise FileExistsError(
                     f"concurrent output retained at {held}; output exists at {path}"
                 ) from exc
-            held.unlink()
+            _unlink_one_name(held, survivor=path, survivor_mode=stat.st_mode & 0o777)
             raise FileExistsError(f"concurrent output preserved at {path}")
         except BaseException:
             if held.exists() or held.is_symlink():
@@ -327,7 +363,7 @@ def coordinated_transaction(
                                 raise ValueError(f"source changed during staging: {path}")
                             os.replace(path, backup)
                     except BaseException:
-                        backup.unlink(missing_ok=True)
+                        _unlink_one_name(backup)
                         raise
                     staged[path] = backup
                     if (
@@ -383,7 +419,7 @@ def coordinated_transaction(
                 current = {path for store in stores for path in toml_fragment_paths(store)}
                 for path in current - original.keys():
                     try:
-                        path.unlink()
+                        unlink_readonly(path)
                     except OSError as exc:
                         failures.append(exc)
                 for path, (content, mode) in original.items():
@@ -411,7 +447,11 @@ def coordinated_transaction(
                         # of a checked regular source); default link keeps
                         # Windows, where follow_symlinks=False is unimplemented.
                         os.link(staged[path], path)
-                        staged[path].unlink()
+                        _unlink_one_name(
+                            staged[path],
+                            survivor=path,
+                            survivor_mode=staged[path].stat().st_mode & 0o777,
+                        )
                 except OSError as exc:
                     failures.append(exc)
             if failures:
@@ -422,6 +462,6 @@ def coordinated_transaction(
         else:
             for backup in staged.values():
                 try:
-                    backup.unlink(missing_ok=True)
+                    _unlink_one_name(backup)
                 except OSError:
                     logging.getLogger(__name__).warning("could not remove staged backup %s", backup)
