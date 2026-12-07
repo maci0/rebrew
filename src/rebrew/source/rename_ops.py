@@ -964,13 +964,21 @@ def plan_symbol_rename(
         if reference_owners or preserved_references or pending_owners or guarded
         else {}
     )
-    if definition_file is not None and not dry_run:
+    if definition_file is not None and not dry_run and old_name != new_name:
         read_source_text(definition_file)  # a missing definition is reported as itself
     from rebrew.utils import preset_module_key
 
     project = _Project(cfg, [definition_file] if definition_file is not None else [])
     kind = KIND_DATA if store == KIND_DATA else KIND_FUNCTION
     plan = RenamePlan(kind=kind, old_name=old_name, new_name=new_name)
+
+    if old_name == new_name and store == KIND_FUNCTION:
+        for path in sorted(project.containing(new_name), key=str):
+            if definitions(project.parsed(path), new_name):
+                text, enc = read_source_text(path)
+                plan.files.append(FileChange(path, text, text, enc, []))
+        if plan.files:
+            return plan
 
     candidates = project.containing(old_name)
     if store == KIND_FUNCTION:
@@ -1144,6 +1152,20 @@ def plan_symbol_rename(
         else:
             collision_modules = frozenset(visible)
     collisions = _ordinary_collisions(project, new_name, collision_modules)
+    if collisions and not plan.files and store == KIND_FUNCTION:
+        # A retry of a landed rename: the new name already sits at the
+        # definition, and no old token remains anywhere in the set.
+        new_defs = {
+            p for p in project.containing(new_name) if definitions(project.parsed(p), new_name)
+        }
+        if new_defs and (definition_file is None or definition_file in new_defs):
+            if old_name == new_name:
+                return plan
+            landed = RenamePlan(kind=kind, old_name=old_name, new_name=new_name)
+            for path in sorted(new_defs, key=str):
+                text, enc = read_source_text(path)
+                landed.files.append(FileChange(path, text, text, enc, []))
+            return landed
     if collisions and allow_counterpart_name:
         # One source tree carries each target's counterpart body in the same
         # file behind that target's define, and shared headers declare the name
@@ -2094,7 +2116,20 @@ def apply_rename_plan(cfg: ProjectConfig, plan: RenamePlan) -> int:
 
     Guarded edits, moves and owner-row changes use coordinated exception rollback. Concurrent
     replacements may require manual reconciliation; crash recovery is not implied.
+
+    Re-applying the plan that already landed (a retry whose reply was lost)
+    is a no-op: every file already carries its new text, so no edit moves
+    and the rename reports zero files instead of failing to find *old_name*.
     """
+    if plan.files and (plan.move is None or (not plan.move[0].exists() and plan.move[1].exists())):
+        source = plan.move[0] if plan.move else plan.files[0].path
+        disk = source.read_text(encoding=plan.files[0].encoding)
+        if disk == plan.files[0].new_text and all(
+            change.path.read_text(encoding=change.encoding) == change.new_text
+            for change in plan.files
+            if change.path != source
+        ):
+            return 0
     if plan.input_hashes:
         check_rename_inputs(cfg, plan)
     from rebrew.metadata.source_provenance import (

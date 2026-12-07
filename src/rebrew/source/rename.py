@@ -29,6 +29,7 @@ lazy from rebrew.source.discovery import contained_path, source_roots
 lazy from rebrew.source.rename_ops import (
     KIND_DATA,
     KIND_FUNCTION,
+    FileChange,
     RenameError,
     RenamePlan,
     Selection,
@@ -601,6 +602,19 @@ def _plan_function(
                 f"function file escapes reversed_dir: {rel!r}", json_mode=json_output, kind="usage"
             )
         selected = Selection(KIND_FUNCTION, module, va)
+    actual_old = rename_source_name(old_name, old_sym)
+    if actual_old == new_name and filepath.is_file():
+        return _already_named_plan(
+            cfg, selected, actual_old, filepath, new_name, json_output, dry_run
+        )
+    if not filepath.is_file() and filepath.stem in (actual_old, old_name):
+        # The definition file moved with the landed rename; the stem
+        # now carries the new name.
+        moved = filepath.with_name(f"{new_name}{filepath.suffix}")
+        if moved.is_file():
+            return _already_named_plan(
+                cfg, selected, new_name, moved, new_name, json_output, dry_run
+            )
     # A library header alias can share the compiled definition's native identity.
     others = [
         entry
@@ -610,7 +624,6 @@ def _plan_function(
     _check_scan_collision(
         others, match, new_name, json_output, allow_other_module=shared_definition
     )
-    actual_old = rename_source_name(old_name, old_sym)
     plan = plan_symbol_rename(
         cfg,
         actual_old,
@@ -634,6 +647,31 @@ def _plan_function(
         "module": selected.module,
         "va": f"0x{selected.va:08x}",
         "new_symbol": redecorated_symbol(old_sym or actual_old, new_name, underscore=True),
+    }
+
+
+def _already_named_plan(
+    cfg: Any,
+    selected: Selection,
+    name: str,
+    filepath: Path,
+    new_name: str,
+    json_output: bool,
+    dry_run: bool,
+) -> tuple[RenamePlan, dict[str, Any]]:
+    """An identity already carries *new_name*: the first run landed."""
+    plan = RenamePlan("function", name, new_name)
+    try:
+        text, encoding = filepath.read_text(encoding="utf-8").encode().decode("utf-8"), "utf-8"
+    except OSError, UnicodeDecodeError:
+        plan.files.append(FileChange(filepath, "", "", "utf-8", []))
+    else:
+        plan.files.append(FileChange(filepath, text, text, encoding, []))
+    return plan, {
+        "module": selected.module,
+        "va": f"0x{selected.va:08x}",
+        "new_symbol": redecorated_symbol(f"_{name}", new_name, underscore=True),
+        "already_named": True,
     }
 
 
@@ -661,6 +699,21 @@ def _plan_source_level(
         dry_run=dry_run,
     )
     if not plan.files:
+        # A retry after the first run landed, under either name: the old
+        # token is gone because the rename is done.
+        landed = plan_symbol_rename(
+            cfg,
+            new_name,
+            new_name,
+            store=KIND_FUNCTION,
+            all_modules=all_modules,
+            comments=comments,
+            dry_run=dry_run,
+        )
+        if landed.files:
+            for change in landed.files:
+                change.old_text = change.new_text
+            return landed, {"module": None, "va": None, "already_named": True}
         error_exit(
             f"Could not find function matching '{old_name}'", json_mode=json_output, kind="usage"
         )

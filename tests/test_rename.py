@@ -1062,6 +1062,26 @@ class TestRenameCli:
         assert data["new_name"] == "new_fn"
         assert data["files_updated"] >= 1
 
+    def test_rerun_is_a_noop(self, tmp_path: Path, monkeypatch: Any) -> None:
+        """Running the same rename twice ends where one run ends."""
+        f = tmp_path / "src" / "SERVER" / "old_fn.c"
+        f.parent.mkdir(parents=True)
+        write_source(
+            f,
+            "/* ADDRESS: SERVER 0x1000 */\nint old_fn(void) { return 0; }\n",
+            encoding="utf-8",
+            metadata_fields={"SERVER.0x1000": {"kind": "FUNCTION"}},
+        )
+        first = self._invoke(tmp_path, monkeypatch, "--json", "old_fn", "new_fn")
+        assert first.exit_code == 0
+        moved = f.parent / "new_fn.c"
+        landed = moved.read_text(encoding="utf-8")
+        assert "int new_fn(void)" in landed
+        for target in ("old_fn", "new_fn"):
+            again = self._invoke(tmp_path, monkeypatch, "--json", target, "new_fn")
+            assert again.exit_code == 0, again.output
+            assert moved.read_text(encoding="utf-8") == landed
+
     @pytest.mark.parametrize("cause", ["disk", "store"])
     def test_a_disk_or_store_failure_is_no_usage_error(
         self, tmp_path: Path, monkeypatch: Any, cause: str
