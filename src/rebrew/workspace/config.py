@@ -8,9 +8,12 @@ export directories are explicit caller inputs, not workspace configuration.
 from __future__ import annotations
 
 lazy import os
+lazy import threading
 lazy import tomllib
 lazy import unicodedata
+lazy from collections import OrderedDict
 lazy from pathlib import Path
+lazy from stat import S_ISREG
 lazy from typing import Any
 
 from rebrew.errors import RebrewError
@@ -47,6 +50,41 @@ class WorkspaceConfigError(RebrewError):
     """
 
 
+#: Memo for :func:`walk_up_to_root`, keyed on the resolved start and a stamp
+#: of every ``rebrew-project.toml`` stat seen on the walk (creation, edit or
+#: removal changes a stamp and re-walks).  Discovery asks per source file
+#: (10,900-file trees call ``address_comments_for_file`` -> walk-up per file);
+#: the walk itself is one ``resolve`` plus one ``stat`` per ancestor.
+_WALK_UP_MAX = 512
+_WALK_UP_LOCK = threading.Lock()
+_WALK_UP_CACHE: OrderedDict[
+    str, tuple[tuple[tuple[int, int, int, int] | None, ...], Path | None]
+] = OrderedDict()
+
+
+def _walk_up_stamp(candidate: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = (candidate / CONFIG_NAME).stat()
+    except OSError:
+        return None
+    if not S_ISREG(st.st_mode):
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def _walk_up_uncached(
+    candidate: Path,
+) -> tuple[Path | None, tuple[tuple[int, int, int, int] | None, ...]]:
+    stamps: list[tuple[int, int, int, int] | None] = []
+    while candidate != candidate.parent:
+        stamps.append(_walk_up_stamp(candidate))
+        if stamps[-1] is not None:
+            return candidate, tuple(stamps)
+        candidate = candidate.parent
+    stamps.append(_walk_up_stamp(candidate))
+    return None, tuple(stamps)
+
+
 def walk_up_to_root(start: Path | str) -> Path | None:
     """Walk up from *start* (inclusive) looking for ``rebrew-project.toml``.
 
@@ -56,11 +94,30 @@ def walk_up_to_root(start: Path | str) -> Path | None:
     satisfy the search.
     """
     candidate = Path(start).resolve()
-    while candidate != candidate.parent:
-        if (candidate / CONFIG_NAME).is_file():
-            return candidate
-        candidate = candidate.parent
-    return None
+    key = str(candidate)
+    with _WALK_UP_LOCK:
+        hit = _WALK_UP_CACHE.get(key)
+        if hit is not None:
+            stamps, found = hit
+            current = candidate
+            matched = True
+            for stamp in stamps:
+                if _walk_up_stamp(current) != stamp:
+                    matched = False
+                    break
+                if stamp is not None:
+                    break
+                current = current.parent
+            if matched:
+                _WALK_UP_CACHE.move_to_end(key)
+                return found
+            del _WALK_UP_CACHE[key]
+    found, stamps = _walk_up_uncached(candidate)
+    with _WALK_UP_LOCK:
+        _WALK_UP_CACHE[key] = (stamps, found)
+        while len(_WALK_UP_CACHE) > _WALK_UP_MAX:
+            _WALK_UP_CACHE.popitem(last=False)
+    return found
 
 
 def find_root(start: Path | str | None = None) -> Path:

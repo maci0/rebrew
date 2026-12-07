@@ -71,6 +71,33 @@ def symbolic_expression(value: int, rows: list[DataRow], starts: list[int]) -> s
     return None
 
 
+def _containing_rows(
+    value: int, rows: list[DataRow], starts: list[int], ends_prefix_max: list[int]
+) -> int:
+    """How many rows contain *value* (rows sorted by VA), capped at 2.
+
+    Only rows starting at or before *value* can contain it.  The prefix-max
+    end list bounds that prefix's reach in one probe: if even the furthest
+    end does not cover *value*, no row does.  Otherwise the backward scan
+    stops at the first start whose prefix-max end is at or before *value* —
+    every earlier row also ends at or before *value* — so overlapping rows
+    are counted exactly without scanning rows that cannot match.
+    """
+    hi = bisect.bisect_right(starts, value)
+    if hi == 0 or ends_prefix_max[hi - 1] <= value:
+        return 0
+    count = 0
+    for index in range(hi - 1, -1, -1):
+        if ends_prefix_max[index] <= value:
+            break
+        row = rows[index]
+        if value < row.va + row.size:
+            count += 1
+            if count > 1:
+                break
+    return count
+
+
 def _sites_in(spans: list[tuple[int, int]], starts: list[int], va: int, size: int) -> set[int]:
     """Offsets from *va* of the fixups inside ``[va, va + size)``."""
     lo, hi = bisect.bisect_left(starts, va), bisect.bisect_left(starts, va + size)
@@ -118,6 +145,13 @@ def missing_relocations(
         cfg, {sym.name for sym in symbols if not sym.is_function}, unique=unique
     )
     row_starts = [row.va for row in rows]
+    # Prefix-max of row ends: lets the unique-site check below decide
+    # containment by bisect instead of scanning every row per site.
+    row_ends_prefix_max: list[int] = []
+    furthest_end = 0
+    for row in rows:
+        furthest_end = max(furthest_end, row.va + row.size)
+        row_ends_prefix_max.append(furthest_end)
 
     reference = load_binary(Path(cfg.target_binary))
     ref_spans = relocation_spans(reference)
@@ -156,7 +190,10 @@ def missing_relocations(
             expression = symbolic_expression(value, rows, row_starts)
             if unique:
                 key = function, value
-                if key in claimed or sum(row.va <= value < row.va + row.size for row in rows) != 1:
+                if (
+                    key in claimed
+                    or _containing_rows(value, rows, row_starts, row_ends_prefix_max) != 1
+                ):
                     report.targets.get(function, {}).pop(value, None)
                     expression = None
                 claimed.add(key)

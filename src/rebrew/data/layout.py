@@ -1590,6 +1590,75 @@ def _find_definition(text: str, name: str) -> tuple[int, int, str, str] | None:
     return None
 
 
+def _definitions_in_text(text: str) -> dict[str, tuple[int, int, str, str]]:
+    """``name -> (start, end, type, size_suffix)`` for initialized definitions.
+
+    One parse serves every name looked up in the unit; ``_find_definition``
+    re-parsed per name, so a header with N globals cost O(N) parses.
+    A multi-declarator declaration (``int a, b = 1;``) yields no entry,
+    matching ``_find_definition``; the first definition of a name wins.
+    """
+    found: dict[str, tuple[int, int, str, str]] = {}
+    for decl_node, raw in _iter_file_scope_decls(text):
+        declarators = decl_node.children_by_field_name("declarator")
+        if len(declarators) != 1:
+            continue
+        child = declarators[0]
+        if child.type != "init_declarator":
+            continue
+        analyzed = _analyze_var_declarator(child, raw)
+        if analyzed is None:
+            continue
+        var_name, _is_ptr_to_arr, own_brackets, _ptr_prefix = analyzed
+        if var_name in found:
+            continue
+        decl_inner = child.child_by_field_name("declarator")
+        type_end = int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
+        typ = _WS_RE.sub(
+            " ",
+            raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
+        ).strip()
+        start = _line_indent_start(text, _byte_to_char(text, raw, int(decl_node.start_byte)))
+        end = _byte_to_char(text, raw, int(decl_node.end_byte))
+        found[var_name] = (start, end, typ, own_brackets)
+    return found
+
+
+def _decl_infos_in_text(text: str) -> dict[str, tuple[str, int | None]]:
+    """``name -> (type, array size or None)`` for every file-scope declaration.
+
+    One parse serves every name; ``_decl_info`` re-parsed per name.  The
+    first declaration of a name wins, matching ``_decl_info``.
+    """
+    found: dict[str, tuple[str, int | None]] = {}
+    for decl_node, raw in _iter_file_scope_decls(text):
+        for child in decl_node.children_by_field_name("declarator"):
+            analyzed = _analyze_var_declarator(child, raw)
+            if analyzed is None:
+                continue
+            var_name, is_ptr_to_arr, own_brackets, ptr_prefix = analyzed
+            if var_name in found:
+                continue
+            decl_inner = (
+                child.child_by_field_name("declarator")
+                if child.type == "init_declarator"
+                else child
+            )
+            type_end = (
+                int(decl_inner.start_byte) if decl_inner is not None else int(child.start_byte)
+            )
+            base = _WS_RE.sub(
+                " ",
+                raw[int(decl_node.start_byte) : type_end].decode("utf-8", errors="surrogateescape"),
+            ).strip()
+            if is_ptr_to_arr:
+                found[var_name] = (base, None)
+                continue
+            typ = f"{base} {ptr_prefix}".strip() if ptr_prefix else base
+            found[var_name] = (typ, _declared_element_count(own_brackets))
+    return found
+
+
 def _definition_to_extern(span: str) -> str:
     """The ``extern`` left behind when a definition moves to another file.
 
@@ -1771,6 +1840,11 @@ def fix_ownership(
 
     removals: dict[Path, list[str]] = defaultdict(list)
     additions: dict[Path, list[tuple[str, str, bool]]] = defaultdict(list)
+    # One parse per unit serves every lookup below (owner TU and, for a
+    # moved definition, the destination TU), instead of re-parsing per name.
+    definitions_by_tu: dict[Path, dict[str, tuple[int, int, str, str]]] = {
+        path: _definitions_in_text(text) for path, text in source_text.items()
+    }
     for name, (addr, typ) in sorted(toml.items(), key=lambda kv: kv[1][0]):
         cur = original_owner.get(name)
         tu = new_owner.get(name) or cur
@@ -1778,13 +1852,11 @@ def fix_ownership(
             continue
         if cur is not None:
             text = source_text[cur]
-            definition = _find_definition(text, name)
+            definition = definitions_by_tu[cur].get(name) if name in text else None
             if definition is None:
                 continue
             start, end, source_type, _suffix = definition
-            if cur != tu and (
-                "static" in source_type.split() or _find_definition(source_text[tu], name)
-            ):
+            if cur != tu and ("static" in source_type.split() or name in definitions_by_tu[tu]):
                 continue
             def_line = text[start:end].strip()
         elif addr < raw_end:
@@ -1828,6 +1900,9 @@ def fix_ownership(
     try:
         for tu, names in removals.items():
             text, encoding = read_source_text(tu)
+            # Pass-one text is pass-zero text: ``definitions_by_tu`` spans
+            # computed against ``source_text`` stay valid through this pass.
+            tu_definitions = definitions_by_tu.get(tu) or _definitions_in_text(text)
             # Collect spans and splice once, back to front: rewriting per name
             # copied the whole translation unit on every iteration, so a header
             # with N moved globals cost O(N * len(text)).  Later lookups see the
@@ -1835,7 +1910,7 @@ def fix_ownership(
             # replaces, which no other name's pattern matches.
             spans: list[tuple[int, int, str]] = []
             for name in names:
-                r = _find_definition(text, name)
+                r = tu_definitions.get(name) if name in text else None
                 if r:
                     s, e, _, _ = r
                     spans.append((s, e, _definition_to_extern(text[s:e])))
@@ -1845,13 +1920,18 @@ def fix_ownership(
             if not dry_run:
                 atomic_write_text(tu, text, encoding=encoding)
         for tu, lines in additions.items():
+            pass_text, _pass_encoding = original.get(tu, read_source_text(tu))
+            # Pass-two lookups see the un-appended prefix (see below), which
+            # is the pass-zero text: one parse serves every name.
+            tu_definitions = definitions_by_tu.get(tu) or _definitions_in_text(pass_text)
+            tu_decl_infos = _decl_infos_in_text(pass_text)
             text, encoding = read_source_text(tu)
             text = text.rstrip("\n") + "\n"
             appended: list[str] = []
             for name, line, moved_definition in lines:
-                if _find_definition(text, name):
+                if name in tu_definitions:
                     continue
-                di = _decl_info(text, name)
+                di = tu_decl_infos.get(name)
                 if di and not di[0].startswith("extern"):
                     continue
                 if di and not moved_definition:
