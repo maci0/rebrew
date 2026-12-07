@@ -9,7 +9,15 @@ lazy from pathlib import Path
 
 import pytest
 
-from tools.coverage_shards import discover_test_files, junit_problems, partition, recorded_weights
+from tools.coverage_shards import (
+    MERGE_TIMEOUT_S,
+    SHARD_TIMEOUT_S,
+    discover_test_files,
+    junit_problems,
+    partition,
+    recorded_weights,
+    shard_wait_timeout,
+)
 
 
 def _files(tmp_path: Path, sizes: list[int]) -> list[Path]:
@@ -437,3 +445,19 @@ def test_main_balances_from_separate_timings_dir_without_clearing_it(
     assert shards_mod.main() == 0
     assert seen["timings_dir"] == timings
     assert (timings / "junit-0.xml").read_text(encoding="utf-8") == record
+
+
+def test_shard_bound_stays_below_the_ci_job_timeout() -> None:
+    # The CI test job allows 30 minutes; a shard bound at or above it
+    # (the old 30-minute bound) meant the job kill landed unnamed
+    # before this gate could name the hung shard, and stacking the
+    # bound per shard let four hung shards consume 2 hours.
+    assert SHARD_TIMEOUT_S < 30 * 60
+    assert MERGE_TIMEOUT_S < 30 * 60
+
+
+def test_shard_wait_timeout_counts_down_one_shared_deadline() -> None:
+    deadline = 100.0
+    assert shard_wait_timeout(deadline, 90.0) == 10.0
+    assert shard_wait_timeout(deadline, 100.0) == 1.0
+    assert shard_wait_timeout(deadline, 150.0) == 1.0

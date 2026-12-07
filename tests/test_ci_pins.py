@@ -869,6 +869,12 @@ class TestCiPins:
         )
         assert "<testcase" in report["run"]
         assert "hold no testcase" in report["run"]
+        # Every restored record must be checked, not just the first
+        # find hit: a testcase-less junit-0.xml beside a good
+        # junit-1.xml must fail, not balance shards by the survivor.
+        assert "while IFS= read -r record" in report["run"]
+        assert "print 2>/dev/null" in report["run"]
+        assert "-print -quit" not in report["run"]
 
     def test_uv_env_names_the_resembl_clone_skip(self) -> None:
         """``clone-resembl: false`` must print its skip, like the matrix legs.

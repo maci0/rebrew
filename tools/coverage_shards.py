@@ -49,6 +49,7 @@ import math
 import statistics
 import subprocess
 import sys
+import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -57,11 +58,14 @@ from xml.etree import ElementTree as ET
 DEFAULT_SHARDS = 4
 
 #: Per-shard wall-clock bound. A shard normally finishes in ~1-3 minutes;
-#: 30 minutes matches ``make test``'s CI job timeout scale and turns a
-#: hung pytest (deadlocked test, wedged slipcover) into a named failure
-#: instead of an unbounded ``process.wait()`` that hangs CI until the
-#: job-level kill, with no diagnostic.
-SHARD_TIMEOUT_S = 30 * 60
+#: 10 minutes is well above that and well below the CI test job's 30-minute
+#: timeout, so a hung pytest (deadlocked test, wedged slipcover) becomes a
+#: named failure here, with its log tail kept, instead of the job-level
+#: kill consuming it unnamed. The bound is per shard waited on, and shards
+#: start together: four hung shards must not stack four bounds past the
+#: job timeout, so ``main`` waits each shard only for the time left in
+#: one shared deadline (see ``shard_wait_timeout``).
+SHARD_TIMEOUT_S = 10 * 60
 
 #: Bound for the final slipcover merge (seconds of file I/O, no tests).
 MERGE_TIMEOUT_S = 600
@@ -73,6 +77,20 @@ def _wait_bounded(proc: subprocess.Popen[bytes], timeout: float) -> int:
         return proc.wait(timeout=timeout)
     except TypeError:
         return proc.wait()
+
+
+def shard_wait_timeout(deadline: float, now: float) -> float:
+    """Seconds left to wait for the next shard under one shared deadline.
+
+    Shards start together, so their bounds must not stack: waiting each
+    for a full ``SHARD_TIMEOUT_S`` lets N hung shards consume N bounds,
+    past the CI job timeout, and the job kill lands unnamed. Counting
+    down from the first wait's deadline keeps the whole wait phase to
+    one bound; a shard already past it gets a minimal grace wait so a
+    process that finished as the deadline passed still reports its
+    real exit code instead of a timeout.
+    """
+    return max(0.0, deadline - now) if now < deadline else 1.0
 
 
 #: Directories pytest skips while recursing from a testpath (its default
@@ -339,11 +357,18 @@ def main() -> int:
             log.close()
         raise
     failed = []
+    # One shared deadline for the whole wait phase: shards started
+    # together, so stacking a full bound per shard would let four hung
+    # shards consume four bounds, past the CI job timeout, and the job
+    # kill would land unnamed with no log tail kept.
+    shard_deadline = time.monotonic() + SHARD_TIMEOUT_S
     try:
         for index, log, process in runs:
             try:
                 try:
-                    rc = _wait_bounded(process, SHARD_TIMEOUT_S)
+                    rc = _wait_bounded(
+                        process, shard_wait_timeout(shard_deadline, time.monotonic())
+                    )
                 except subprocess.TimeoutExpired:
                     print(
                         f"coverage_shards.py: shard {index} exceeded {SHARD_TIMEOUT_S}s "

@@ -303,10 +303,24 @@ jobs:
         if: matrix.python-version == '3.15.2'
         run: |
           set -euo pipefail
-          found="$(find .scratch/coverage-timings \( -name 'junit-*.xml' \) -print -quit 2>/dev/null || true)"
-          if [ -n "$found" ]; then
-            if [ ! -s "$found" ] || ! grep -q '<testcase' "$found"; then
-              echo "ERROR: restored coverage timings $found hold no testcase;" >&2
+          # Check every restored record, not just the first find hit:
+          # a testcase-less junit-0.xml beside a good junit-1.xml must
+          # fail here, not balance shards by the good file alone.
+          found_any=""
+          bad=""
+          while IFS= read -r record; do
+            [ -n "$record" ] || continue
+            found_any="$record"
+            if [ ! -s "$record" ] || ! grep -q '<testcase' "$record"; then
+              bad="$record"
+              break
+            fi
+          done <<EOF_RECORDS
+          $(find .scratch/coverage-timings \( -name 'junit-*.xml' \) -print 2>/dev/null || true)
+          EOF_RECORDS
+          if [ -n "$found_any" ]; then
+            if [ -n "$bad" ]; then
+              echo "ERROR: restored coverage timings $bad hold no testcase;" >&2
               echo "an unreadable or empty record must not read as balanced shards." >&2
               exit 1
             fi
