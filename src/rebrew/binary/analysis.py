@@ -164,7 +164,12 @@ class StringEntry:
 # ``disasm`` call, so one instance cannot be shared across threads.
 # ``iter_instructions`` runs per function over whole code sections; a
 # per-thread cache elides repeated constructor calls without handle races.
+# Each table is bounded: an ops thread pool mints one table per worker, and
+# a cache keyed on caller-chosen arch/mode combos must not grow with the
+# number of distinct combos ever requested.  Eviction is oldest-first; the
+# victim is simply reconstructed on its next request.
 _capstone_tls = threading.local()
+_CAPSTONE_TLS_MAX = 16
 
 
 def capstone_for(info: BinaryInfo | None = None) -> Any:
@@ -199,6 +204,8 @@ def capstone_for(info: BinaryInfo | None = None) -> Any:
         md.skipdata = True
         md.skipdata_setup = ("db", None, None)
         cache[key] = md
+        while len(cache) > _CAPSTONE_TLS_MAX:
+            cache.pop(next(iter(cache)))
     return md
 
 
@@ -232,6 +239,8 @@ def capstone_handle(
         md.detail = detail
         md.skipdata = skipdata
         cache[key] = md
+        while len(cache) > _CAPSTONE_TLS_MAX:
+            cache.pop(next(iter(cache)))
     return md
 
 

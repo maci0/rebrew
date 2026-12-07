@@ -101,6 +101,15 @@ class TestQualifiedDropins:
             assert get(tmp_path, 0x1000, "S")["status"] == "EXACT"
         else:
             assert data_file_index(tmp_path)["a.c"][0][:2] == ("S", 0x1000)
+            # Mutating a returned row must not rewrite the cached document
+            # or strand the row under its old path on the next lookup.
+            handed_out = data_file_index(tmp_path)["a.c"][0][2]
+            handed_out["size"] = 99
+            handed_out["file"] = "b.c"
+            again = data_file_index(tmp_path)["a.c"][0][2]
+            assert again["size"] == 4
+            assert again["file"] == "a.c"
+            assert get_data_entry(tmp_path, 0x1000, "S")["size"] == 4
             set_data_field(tmp_path, 0x1000, "note", "reviewed", "S")
         assert not main.exists()
         assert load_tomllib(shard)["S.0x00001000"]["note"] == "reviewed"

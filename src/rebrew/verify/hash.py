@@ -66,10 +66,16 @@ def defines_fingerprint(defines: Iterable[str] | None) -> str:
 #: tokenization behind every entry fingerprint is memoized on the raw string.
 _FLAG_SPLIT_CACHE_MAX = 256
 
-#: Guard for :data:`_HEADERS_HASH_CACHE`.  Eviction is clear-then-store on a
-#: shared dict; concurrent ``headers_hash`` callers (parallel saves / tests /
-#: a ThreadingHTTPServer next to verify) must not race the compound mutation.
+#: Guard for :data:`_HEADERS_HASH_CACHE` and its singleflight table.
+#: Eviction is clear-then-store on a shared dict; concurrent
+#: ``headers_hash`` callers (parallel saves / tests / a
+#: ThreadingHTTPServer next to verify) must not race the compound
+#: mutation, and parallel cache misses on one header tree must hash it
+#: once (the ``_accepts_feature`` discipline in ``recompile_client``).
 _HEADERS_HASH_CACHE_LOCK = threading.Lock()
+_HEADERS_HASH_INFLIGHT: dict[tuple[tuple[str, int, int, int, int] | str, ...], threading.Event] = {}
+#: Bounds one wait before rechecking; a live leader keeps owning the hash.
+_HEADERS_HASH_WAIT_TIMEOUT_S = 30.0
 
 
 @dataclass
@@ -164,10 +170,14 @@ def entry_fingerprint(cfg: ProjectConfig, entry: Any) -> EntryFingerprint | None
 #: ``id(entry)`` -> ``(weakref, fingerprint, mtime_ns, size, ino, ctime_ns, path)``.
 #: SourceBinding is unhashable (it defines equality), so this cannot be a
 #: WeakKeyDictionary.  The weakref drops the row when the entry is collected
-#: and rejects an id that a new object reused.
+#: and rejects an id that a new object reused.  A long run pins every entry
+#: it fingerprinted until the caller drops it, so the stash is capped
+#: oldest-first like the other in-process memos; a victim's writer simply
+#: recomputes (``_recall_fingerprint`` misses), never serves a wrong row.
 _FRESH_FINGERPRINTS: dict[
     int, tuple[weakref.ReferenceType[Any], EntryFingerprint, int, int, int, int, str]
 ] = {}
+_FRESH_FINGERPRINTS_MAX = 8192
 #: Reentrant because the weakref callback :func:`_drop` runs synchronously on
 #: the thread that triggers collection, including inside the ``with`` block
 #: below: allocating the row can cross the GC threshold and collect an older
@@ -201,6 +211,7 @@ def _remember_fingerprint(
         # recomputes.  The hit check never reads the stash.
         return
     with _FRESH_FINGERPRINT_LOCK:
+        is_new = ident not in _FRESH_FINGERPRINTS
         _FRESH_FINGERPRINTS[ident] = (
             ref,
             fingerprint,
@@ -210,6 +221,14 @@ def _remember_fingerprint(
             ctime_ns,
             path_str,
         )
+        if is_new:
+            while len(_FRESH_FINGERPRINTS) > _FRESH_FINGERPRINTS_MAX:
+                oldest = next(iter(_FRESH_FINGERPRINTS))
+                row = _FRESH_FINGERPRINTS.pop(oldest, None)
+                # A dropped row's weakref callback fires on collection and
+                # finds nothing; a live victim just recomputes on recall.
+                if row is not None and row[0]() is entry:
+                    break
 
 
 def _recall_fingerprint(
@@ -561,12 +580,41 @@ def headers_hash(cfg: ProjectConfig) -> str:
         ext_digest,
     )
     racy = any(_is_racy(stat[0]) for _p, _r, _f, stat in entries if stat[0] >= 0)
-    if not racy:
+    if racy:
+        return _headers_digest(entries, ext_digest)
+    while True:
         with _HEADERS_HASH_CACHE_LOCK:
             cached = _HEADERS_HASH_CACHE.get(stat_fp)
             if cached is not None:
                 return cached
+            event = _HEADERS_HASH_INFLIGHT.get(stat_fp)
+            if event is None:
+                event = threading.Event()
+                _HEADERS_HASH_INFLIGHT[stat_fp] = event
+                break
+        # A peer owns this tree's hash.  Recheck after every bounded wait
+        # rather than hashing a second copy while the leader is merely slow.
+        event.wait(timeout=_HEADERS_HASH_WAIT_TIMEOUT_S)
+    try:
+        digest = _headers_digest(entries, ext_digest)
+        with _HEADERS_HASH_CACHE_LOCK:
+            # Re-check: another worker may have filled while we hashed.
+            cached = _HEADERS_HASH_CACHE.get(stat_fp)
+            if cached is not None:
+                return cached
+            if len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX:
+                _HEADERS_HASH_CACHE.clear()
+            _HEADERS_HASH_CACHE[stat_fp] = digest
+        return digest
+    finally:
+        with _HEADERS_HASH_CACHE_LOCK:
+            if _HEADERS_HASH_INFLIGHT.get(stat_fp) is event:
+                del _HEADERS_HASH_INFLIGHT[stat_fp]
+        event.set()
 
+
+def _headers_digest(entries: list[_HeaderEntry], ext_digest: str) -> str:
+    """Digest *entries*' header bytes plus *ext_digest*; unreadable reads as a marker."""
     h = hashlib.sha256()
     for hfile, rel, _fingerprint_name, _stat in entries:
         try:
@@ -586,17 +634,7 @@ def headers_hash(cfg: ProjectConfig) -> str:
             h.update(b"\x01")
     h.update(ext_digest.encode("utf-8"))
     h.update(b"\x03")
-    digest = h.hexdigest()
-    with _HEADERS_HASH_CACHE_LOCK:
-        if not racy:
-            # Re-check: another worker may have filled (or cleared) while we hashed.
-            cached = _HEADERS_HASH_CACHE.get(stat_fp)
-            if cached is not None:
-                return cached
-            if len(_HEADERS_HASH_CACHE) >= _HEADERS_HASH_CACHE_MAX:
-                _HEADERS_HASH_CACHE.clear()
-            _HEADERS_HASH_CACHE[stat_fp] = digest
-    return digest
+    return h.hexdigest()
 
 
 # Key: resolved source root, per-header name and stat identity, then the
@@ -710,18 +748,26 @@ def _source_body(
     *ino* catches a same-size rename-over (editor save, ``atomic_write_text``)
     landing in the same mtime tick, and *ctime_ns* catches an in-place rewrite
     that restores the old mtime and size.
+
+    Inside the racily-clean window the whole stat identity can repeat for
+    new bytes.  A hit there is served only from this process's own bytes:
+    the annotation scan's text memo refuses its bytes in the window, so a
+    hit costs one read and is checked against the stored digest before it
+    is served (the ``_load_binary_cache`` discipline).  The re-read
+    replaces a changed entry under the same key; publishing a fresh read
+    under a fresh stat is what made the next same-tick rewrite alias it.
     """
     global _SOURCE_MEMO_BYTES
     key = (path_str, mtime_ns, size, ino, ctime_ns)
     # Inside the racily-clean window a same-stat rewrite can hide behind
-    # this key: never trust or publish the memo there (see ``_is_racy``).
+    # this key: never serve its hit blindly (see ``_is_racy``).  Peek only
+    # so the re-read below can replace a stale entry under the same key.
     racy = _is_racy(mtime_ns)
-    if not racy:
-        with _SOURCE_MEMO_LOCK:
-            hit = _SOURCE_MEMO.get(key)
-            if hit is not None:
-                _SOURCE_MEMO.move_to_end(key)
-                return hit
+    with _SOURCE_MEMO_LOCK:
+        hit = _SOURCE_MEMO.get(key)
+        if hit is not None and not racy:
+            _SOURCE_MEMO.move_to_end(key)
+            return hit
     from rebrew.utils import cached_source_bytes
 
     # The annotation scan just read these bytes. Reuse them instead of a
@@ -730,17 +776,29 @@ def _source_body(
     if data is None:
         data = Path(path_str).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    if not racy:
-        with _SOURCE_MEMO_LOCK:
-            if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
-                _SOURCE_MEMO.move_to_end(key)
-                return _SOURCE_MEMO[key]
-            _SOURCE_MEMO[key] = (data, digest)
-            _SOURCE_MEMO_BYTES += len(data)
-            # Keep the newest entry even if its source alone exceeds the budget.
-            while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
-                _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
-                _SOURCE_MEMO_BYTES -= len(evicted)
+    if racy:
+        # Fresh read; never publish a new entry under a stat identity a
+        # same-tick rewrite can share.  But a changed body replaces the
+        # stale entry under the same key so no later reader validates
+        # against bytes the file no longer holds.  An unchanged body
+        # republishes nothing.
+        if hit is not None and hit[1] != digest:
+            with _SOURCE_MEMO_LOCK:
+                current = _SOURCE_MEMO.get(key)
+                if current is hit:
+                    _SOURCE_MEMO[key] = (data, digest)
+                    _SOURCE_MEMO_BYTES += len(data) - len(hit[0])
+        return data, digest
+    with _SOURCE_MEMO_LOCK:
+        if key in _SOURCE_MEMO:  # raced with another thread's read of the same file
+            _SOURCE_MEMO.move_to_end(key)
+            return _SOURCE_MEMO[key]
+        _SOURCE_MEMO[key] = (data, digest)
+        _SOURCE_MEMO_BYTES += len(data)
+        # Keep the newest entry even if its source alone exceeds the budget.
+        while _SOURCE_MEMO_BYTES > _SOURCE_MEMO_MAX_BYTES and len(_SOURCE_MEMO) > 1:
+            _, (evicted, _) = _SOURCE_MEMO.popitem(last=False)
+            _SOURCE_MEMO_BYTES -= len(evicted)
     return data, digest
 
 

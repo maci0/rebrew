@@ -343,6 +343,26 @@ class TestSourceHash:
 
         assert hash_a != hash_b
 
+    def test_source_body_busts_on_same_stat_same_tick_rewrite(self, tmp_path: Path) -> None:
+        """``_source_body`` must not serve the old bytes inside the racy window.
+
+        ``source_hash`` already drops and re-reads there; the body memo it
+        shares with :func:`entry_fingerprint` kept serving the previous
+        body for a same-size, same-stat rewrite, so the fingerprint's
+        ``mtime_ns`` (the new stat) paired with the old ``source_hash``.
+        """
+        import rebrew.verify.hash as vh
+
+        path = tmp_path / "func.c"
+        path.write_text("int foo(void) { return 1; }\n", encoding="utf-8")
+        st = path.stat()
+        key = (str(path.resolve()), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
+        _, digest_a = vh._source_body(*key)
+        path.write_text("int foo(void) { return 2; }\n", encoding="utf-8")
+        _, digest_b = vh._source_body(*key)
+        assert digest_b != digest_a
+        assert digest_b == source_hash(path)
+
     def test_hash_busts_when_size_changes_at_same_mtime(self, tmp_path: Path) -> None:
         """Same-ns / restored-mtime rewrite must not keep hashing old bytes.
 
@@ -1891,6 +1911,46 @@ class TestHeadersHash:
         hash_v2 = headers_hash(cfg)
         assert hash_v1 != hash_v2
 
+    def test_parallel_misses_hash_once_per_tree(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Concurrent ``headers_hash`` misses on one tree share one hash.
+
+        The clear-then-store eviction runs under the lock, but the hashing
+        itself ran unlocked, so N threads expiring onto the same tree paid
+        N full header walks at once.  One leader hashes; peers recheck.
+        """
+        import threading
+
+        import rebrew.verify.hash as vh
+
+        cfg = _make_cfg(tmp_path)
+        (cfg.reversed_dir / "types.h").write_text("typedef int BOOL;\n", encoding="utf-8")
+        # Age the header out of the racy window so the stat key is stable.
+        header = cfg.reversed_dir / "types.h"
+        st = header.stat()
+        os.utime(header, ns=(st.st_atime_ns, time.time_ns() - 10 * 10**9))
+
+        reads: list[Path] = []
+        real_digest = vh._headers_digest
+
+        def counted_reads(entries: Any, ext: Any) -> str:
+            reads.extend(path for path, *_rest in entries)
+            return real_digest(entries, ext)
+
+        monkeypatch.setattr(vh, "_headers_digest", counted_reads)
+        results: list[str] = []
+        threads = [
+            threading.Thread(target=lambda: results.append(headers_hash(cfg))) for _ in range(8)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        assert all(not thread.is_alive() for thread in threads)
+        assert len(set(results)) == 1
+        assert reads.count(header) == 1
+
     def test_changes_when_header_added(self, tmp_path: Path) -> None:
         cfg = _make_cfg(tmp_path)
         hash_before = headers_hash(cfg)
@@ -2196,6 +2256,33 @@ class TestFreshFingerprintReuse:
 
         monkeypatch.setattr("rebrew.source.discovery.contained_path", refuse)
         assert fresh_entry_fingerprint(cfg, entry) is first
+
+    def test_stash_stays_bounded_over_a_long_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A run that fingerprints more entries than the cap must not pin them all.
+
+        The stash holds a row per entry until the caller drops it, so a
+        full-tree verify grew it without bound.  Past the cap the oldest
+        rows fall out and their writers recompute instead.
+        """
+        import rebrew.verify.hash as vh
+
+        monkeypatch.setattr(vh, "_FRESH_FINGERPRINTS_MAX", 4)
+
+        class _Source:
+            filepath = "a.c"
+            size = 4
+            cflags = ""
+            module = ""
+            toolchain = ""
+
+        fingerprint = vh.EntryFingerprint("t", "c", "d", 4, "h", "s", 1, "/tmp/a.c")
+        entries = [_Source() for _ in range(6)]
+        for entry in entries:
+            vh._remember_fingerprint(entry, fingerprint, 1, 2, 3, 4, "/tmp/a.c")
+        assert len(vh._FRESH_FINGERPRINTS) <= 4
+        # The newest entry survives; the oldest was evicted, never wrong-served.
+        assert vh._recall_fingerprint(entries[-1]) is not None
+        assert vh._recall_fingerprint(entries[0]) is None
 
     def test_in_place_rewrite_with_restored_mtime_recomputes(self, tmp_path: Path) -> None:
         """Reuse must key change time, not just mtime/size/inode.
@@ -2643,6 +2730,15 @@ class TestEntryFingerprint:
         header = cfg.reversed_dir / "h.h"
         source.write_text('#include "h.h"\nint a(void) { return VALUE; }\n')
         header.write_text("#define VALUE 1\n")
+        # Age both files past the racily-clean window: on a coarse-timestamp
+        # filesystem a just-written file's mtime does not advance on edit,
+        # and inside the window a warm hit re-reads to validate instead of
+        # trusting the stat key.  Aged, the warm path is the stat memo this
+        # test pins; the racy path has its own test above.
+        old_ns = time.time_ns() - 10 * 10**9
+        for aged in (source, header):
+            st = aged.stat()
+            os.utime(aged, ns=(st.st_atime_ns, old_ns))
         entry = SimpleNamespace(filepath="a.c", size=4, cflags="", module="", toolchain="")
         reads: list[Path] = []
         scans: list[bool] = []

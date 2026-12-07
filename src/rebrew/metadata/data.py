@@ -83,6 +83,16 @@ def clear_data_cache() -> None:
         _DATA_FILE_INDEX_OWNER.clear()
 
 
+def _index_copy(
+    index: dict[str, list[tuple[str, int, dict[str, Any]]]],
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """A per-call copy of a built index: new dict, new lists, new row dicts."""
+    return {
+        path: [(module, va, dict(entry)) for module, va, entry in rows]
+        for path, rows in index.items()
+    }
+
+
 def _invalidate_data_cache(path: Path) -> None:
     """Drop the cached parse for *path* (resolved) after a write."""
     pop_metadata_doc_cache(_data_metadata_cache, path.resolve())
@@ -96,8 +106,13 @@ def data_file_index(
 ) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
     """Index ``rebrew-data.toml`` rows by their stored ``file`` path.
 
-    The returned lists alias the cached entry dicts.  Callers read them and
-    do not mutate them.  An empty store returns an empty index.
+    Each row is a shallow copy of the cached entry: the index outlives the
+    fingerprint check that guards the document cache, so a caller mutating
+    a returned row (status overlays do) must not rewrite the cached
+    document or strand the row under its old path.  Top-level field edits
+    stay local to the copy; nested containers (``origins``,
+    ``verification``) still alias the cache and must not be mutated.
+    An empty store returns an empty index.
     """
     dir_path = resolve_metadata_dir(directory)
     path = resolved_path(dir_path / DATA_METADATA_FILENAME)
@@ -116,23 +131,23 @@ def data_file_index(
         if _DATA_FILE_INDEX_OWNER.get(key) is cached:
             found = _DATA_FILE_INDEX.get(key)
             if found is not None:
-                return found
+                return _index_copy(found)
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
         if stored:
-            index.setdefault(stored, []).append((module, va, entry))
+            index.setdefault(stored, []).append((module, va, dict(entry)))
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            return existing_index
+            return _index_copy(existing_index)
         _DATA_FILE_INDEX[key] = index
         _DATA_FILE_INDEX_OWNER[key] = cached
         while len(_DATA_FILE_INDEX) > _DATA_FILE_INDEX_MAX:
             oldest = next(iter(_DATA_FILE_INDEX))
             del _DATA_FILE_INDEX[oldest]
             _DATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return index
+    return _index_copy(index)
 
 
 def data_rows_for_path(

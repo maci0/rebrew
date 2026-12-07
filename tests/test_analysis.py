@@ -70,6 +70,32 @@ def _code_image(code: bytes, *, arch: str, endian: str = "little") -> object:
     )
 
 
+class TestCapstoneThreadCaches:
+    def test_handle_cache_stays_bounded_per_thread(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Caller-chosen arch/mode combos must not grow the per-thread table.
+
+        An ops thread pool mints one table per worker; without a bound the
+        table grows with every distinct combo ever requested.  Eviction is
+        oldest-first and a victim is reconstructed on its next request.
+        """
+        import capstone
+
+        import rebrew.binary.analysis as analysis
+
+        monkeypatch.setattr(analysis, "_CAPSTONE_TLS_MAX", 4)
+        x86 = capstone.CS_ARCH_X86
+        modes = [capstone.CS_MODE_32, capstone.CS_MODE_64]
+        combos = [(detail, skipdata) for detail in (False, True) for skipdata in (False, True)]
+        for detail, skipdata in combos:
+            for mode in modes:
+                analysis.capstone_handle(x86, mode, detail=detail, skipdata=skipdata)
+        cache = analysis._cs_handle_tls.cache
+        assert len(cache) <= 4
+        # The newest request survives and is still returned by identity.
+        newest = analysis.capstone_handle(x86, capstone.CS_MODE_64, detail=True, skipdata=True)
+        assert cache[(x86, capstone.CS_MODE_64, True, True)] is newest
+
+
 class TestScanReferences:
     def test_pointer_comparisons_reference_immediate_and_memory(self) -> None:
         # cmp ebx, 0x1020; cmp [0x1030], 0x1020; cmp eax, 1; ret

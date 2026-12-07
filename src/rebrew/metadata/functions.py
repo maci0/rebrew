@@ -2152,8 +2152,11 @@ _LibraryWatch = tuple[str, _LibraryStat]
 #: every function under one directory asks the same question, and the walk
 #: is pathlib resolution.  A hit re-stats those directories and the file.
 #: A new ``rebrew-libraries.toml`` bumps a parent directory; an in-place
-#: edit bumps the file.  Either misses.  ``clear_library_override_cache``
-#: drops the map after a tool write that can land in the same timestamp.
+#: edit bumps the file.  Either misses.  Inside the racily-clean window
+#: (``utils.is_racy_stat``) a newly created fragment leaves its directory's
+#: stat unchanged, so the hit is never trusted there — the caller re-walks
+#: instead.  ``clear_library_override_cache`` drops the map after a tool
+#: write that can land in the same timestamp.
 _LIBRARY_FP_MEMO: OrderedDict[
     tuple[str, str],
     tuple[
@@ -2220,11 +2223,21 @@ def _library_watch_unchanged(
     link: _LibraryWatch,
     found: tuple[str, MetadataDocFingerprint] | None,
 ) -> bool:
-    """True while the watched directories, the start path, and the file match."""
-    if _library_stat_id(link[0], follow=False) != link[1]:
+    """True while the watched directories, the start path, and the file match.
+
+    Any watched stat inside the racily-clean window rejects the hit: a
+    same-tick creation (a first fragment in ``rebrew-libraries.d``) leaves
+    the directory stat untouched on a coarse-timestamp filesystem, and
+    trusting the watch would serve the pre-creation ``None`` until the
+    process exits.  The same discipline as ``_DIR_INDEX`` validation in
+    ``compiler.cache``.
+    """
+    from rebrew.utils import is_racy_stat
+
+    if _library_stat_id(link[0], follow=False) != link[1] or is_racy_stat(link[1][0]):
         return False
     for path, identity in dirs:
-        if _library_stat_id(path, follow=True) != identity:
+        if is_racy_stat(identity[0]) or _library_stat_id(path, follow=True) != identity:
             return False
     if found is None:
         return True
