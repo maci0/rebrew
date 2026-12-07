@@ -267,6 +267,14 @@ def test_name_column_keeps_a_wide_name_and_cuts_a_long_one() -> None:
     assert len(_name_column("🎮" * 40)) < 40
 
 
+def test_name_column_truncation_keeps_grapheme_whole() -> None:
+    """A ZWJ sequence at the cut backs off whole, never ending on a joiner."""
+    family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+    column = _name_column("a" * 39 + family + "zzzz")
+    assert not column.rstrip().endswith("\u200d")
+    assert not column.rstrip().endswith("\U0001f468")
+
+
 def test_section_diffs_clips_span_to_available_bytes() -> None:
     """Vector diff span is clipped: negative wraps no tail, overruns compare prefix only.
 

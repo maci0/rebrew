@@ -21,6 +21,7 @@ lazy from rebrew.utils import (
     RETRYABLE_HTTP_STATUS,
     close_response,
     console,
+    truncate_text,
     try_parse_int,
     untrusted_text,
 )
@@ -1072,12 +1073,12 @@ def apply_commands_via_mcp(
                     else:
                         still_failing.append(cmd)
                         if retry == MCP_STRUCT_RETRY_PASSES - 1:
-                            defn = cmd["args"].get("cDefinition", "")[:80]
+                            defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                             console.print(f"  PERMANENT FAIL: {untrusted_text(error_msg)} | {defn}")
                 except httpx.HTTPError as exc:
                     still_failing.append(cmd)
                     if retry == MCP_STRUCT_RETRY_PASSES - 1:
-                        defn = cmd["args"].get("cDefinition", "")[:80]
+                        defn = truncate_text(cmd["args"].get("cDefinition", ""), 80)
                         console.print(f"  PERMANENT FAIL (HTTP): {exc} | {defn}")
             resolved = len(struct_failures) - len(still_failing)
             if resolved > 0:

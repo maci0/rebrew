@@ -159,7 +159,9 @@ def report_skipped_records() -> Generator[None]:
         try:
             yield
         finally:
-            Path(target).write_text(json.dumps(sorted([m, va] for m, va in skipped)))
+            Path(target).write_text(
+                json.dumps(sorted([m, va] for m, va in skipped)), encoding="utf-8"
+            )
 
 
 def note_skipped_records(keys: Iterable[tuple[str, int]]) -> None:

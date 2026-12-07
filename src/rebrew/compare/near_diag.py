@@ -31,7 +31,7 @@ from rebrew.cli import (
 lazy from rebrew.binary.analysis import DEFAULT_CS_ARCH, DEFAULT_CS_MODE
 lazy from rebrew.compare.near_analysis import analyze, blocker_text, catalog_markdown
 lazy from rebrew.metadata.bindings import find_source_binding_by_symbol
-lazy from rebrew.utils import TerminalTable, untrusted_ident
+lazy from rebrew.utils import TerminalTable, truncate_text, untrusted_ident
 lazy from rebrew.workspace.status import NEAR_MATCH_CANDIDATE_STATUSES
 
 _HEX_VA_RE = re.compile(r"^0[xX][0-9a-fA-F]+$")
@@ -336,7 +336,7 @@ def _run_all_batch(cfg: Any, fix_blocker: bool, json_output: bool, dry_run: bool
         classified += 1
         if not json_output:
             console.print(
-                f"  [bold]{result['verdict']}[/bold] — {untrusted_ident(result['suggestion'][:60])}"
+                f"  [bold]{result['verdict']}[/bold] — {untrusted_ident(truncate_text(result['suggestion'], 60))}"
             )
             _print_first_mismatch(console, result.get("first_mismatch"), indent="    ")
             if result.get("mutations"):
@@ -564,7 +564,9 @@ def main(
         # the write), so the wording must follow the mode — the batch path in
         # this module already prints "would write".
         verb = "would write BLOCKER metadata:" if dry_run else "Wrote BLOCKER metadata:"
-        console.print(f"[green]{verb}[/green] {untrusted_ident(blocker_text(result)[:80])}...")
+        console.print(
+            f"[green]{verb}[/green] {untrusted_ident(truncate_text(blocker_text(result), 80))}..."
+        )
 
 
 def main_entry() -> None:

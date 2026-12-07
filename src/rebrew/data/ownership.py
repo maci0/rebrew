@@ -17,6 +17,7 @@ lazy import json
 lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.formats.binary_loader import decode_binary_name
+lazy from rebrew.utils import fold_ident
 lazy from rebrew.utils import sha256_file as sha256_file
 
 if TYPE_CHECKING:
@@ -131,8 +132,8 @@ def parse_link_map(text: str, *, include_imports: bool = False) -> list[LinkSymb
 
 
 def library_key(name: str) -> str:
-    """Archive identity of a library spec or map library name: its stem, casefolded."""
-    return PureWindowsPath(name).stem.casefold()
+    """Archive identity of a library spec or map library name: its stem, NFC-folded."""
+    return fold_ident(PureWindowsPath(name).stem)
 
 
 def ownership_inputs(cfg: ProjectConfig) -> set[Path]:
@@ -226,7 +227,7 @@ def _common_definitions(
     found: dict[str, list[str]] = {}
     for member, body in parse_archive_bytes(data, str(archive)):
         basename = PureWindowsPath(member).name
-        if basename.casefold() not in selected:
+        if fold_ident(basename) not in selected:
             continue
         obj = lief.COFF.parse(io.BytesIO(body))
         if obj is None:
@@ -327,7 +328,7 @@ def enrich_library_owners(
             key = library_keys.get(row.library)
             if key is None:
                 key = library_keys[row.library] = library_key(row.library)
-            selected.setdefault(key, set()).add(row.member.casefold())
+            selected.setdefault(key, set()).add(fold_ident(row.member))
             library_names[key] = row.library
     common_names = {row.name for row in rows if row.common}
     explicit_names = {entry.link_symbol for entry in scan.globals.values() if entry.link_symbol}
@@ -364,7 +365,7 @@ def enrich_library_owners(
                 if not source.is_absolute():
                     source = Path(command["directory"]) / source
                 if (inside := project_build_file(cfg, source)) is not None:
-                    source_objects.setdefault(source.name.casefold() + ".obj", set()).add(inside)
+                    source_objects.setdefault(fold_ident(source.name) + ".obj", set()).add(inside)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("cannot resolve data object sources from %s: %s", compilation_db, exc)
     function_symbols = {row.name for row in rows if row.is_function}
@@ -409,7 +410,7 @@ def enrich_library_owners(
             )
         elif linked.object and not entry.defined_in:
             source_candidates = source_objects.get(
-                PureWindowsPath(linked.object).name.casefold(), set()
+                fold_ident(PureWindowsPath(linked.object).name), set()
             )
             if len(source_candidates) == 1:
                 source_path = next(iter(source_candidates))

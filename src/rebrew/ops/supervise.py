@@ -486,7 +486,7 @@ def _probe_child(
     lacking = []
     if OOM_SCORE_ADJ.exists():
         try:
-            OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ))
+            OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
         except OSError as exc:
             lacking.append(f"{OOM_SCORE_ADJ} cannot be raised to {CHILD_OOM_SCORE_ADJ} ({exc})")
     cpu: dict[int, str | None] = {}
@@ -830,7 +830,7 @@ def _child_main(
     # Raising its own score needs no privilege; commands the child starts inherit it.  The
     # probe proved the write where the file exists; a kernel without it has no such score.
     if OOM_SCORE_ADJ.exists():
-        OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ))
+        OOM_SCORE_ADJ.write_text(str(CHILD_OOM_SCORE_ADJ), encoding="utf-8")
     os.environ.clear()
     os.environ.update(kept)
     # Temporary files of the op and of every command it runs go to the call's directory.

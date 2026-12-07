@@ -82,6 +82,7 @@ lazy from rebrew.utils import (
     retry_backoff_delay,
     retry_log_detail,
     split_source_lines,
+    truncate_text,
     untrusted_text,
 )
 
@@ -382,7 +383,7 @@ def _post_scratch(
                         data = json.loads(body)
                     except ValueError as exc:
                         raise DecompmeError(
-                            f"decomp.me returned an unparseable response: {text[:200]}",
+                            f"decomp.me returned an unparseable response: {truncate_text(text, 200)}",
                             kind="protocol",
                         ) from exc
             if body is None:
@@ -399,7 +400,7 @@ def _post_scratch(
                 )
             if status_code >= 400:
                 raise DecompmeError(
-                    f"decomp.me rejected the scratch (HTTP {status_code}): {text[:500]}",
+                    f"decomp.me rejected the scratch (HTTP {status_code}): {truncate_text(text, 500)}",
                     kind="http",
                     status_code=status_code,
                     retryable=status_code in _UNPROCESSED_HTTP,
@@ -423,7 +424,7 @@ def _post_scratch(
                 if resp.status_code >= 400:
                     raise DecompmeError(
                         f"decomp.me rejected the scratch (HTTP {resp.status_code}): "
-                        f"{(resp.text or '')[:500]}",
+                        f"{truncate_text(resp.text or '', 500)}",
                         kind="http",
                         status_code=resp.status_code,
                         retryable=resp.status_code in _UNPROCESSED_HTTP,
@@ -432,7 +433,7 @@ def _post_scratch(
                     data = resp.json()
                 except ValueError as exc:
                     raise DecompmeError(
-                        f"decomp.me returned an unparseable response: {resp.text[:200]}",
+                        f"decomp.me returned an unparseable response: {truncate_text(resp.text, 200)}",
                         kind="protocol",
                     ) from exc
             finally:

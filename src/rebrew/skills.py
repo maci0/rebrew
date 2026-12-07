@@ -30,7 +30,7 @@ from rich.console import Console
 
 lazy from rebrew.cli import console, error_exit, json_print, require_non_negative
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
-lazy from rebrew.utils import TerminalTable
+lazy from rebrew.utils import TerminalTable, truncate_text
 
 logger = logging.getLogger(__name__)
 
@@ -265,7 +265,7 @@ def list_skills(
     table.add_column("Description")
     for s in page:
         name = f"{s['name']} [dim](user)[/dim]" if s["origin"] == "user" else s["name"]
-        table.add_row(name, s["first_line"] or s["description"][:80])
+        table.add_row(name, s["first_line"] or truncate_text(s["description"], 80))
     console.print(table)
 
 

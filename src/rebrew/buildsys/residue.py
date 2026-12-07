@@ -33,6 +33,7 @@ lazy from rebrew.utils import (
     atomic_write_text,
     floor_pct,
     read_json_text,
+    truncate_text,
     try_parse_int,
     untrusted_ident,
 )
@@ -58,7 +59,10 @@ def _name_column(name: str) -> str:
     """
     out = name
     while cell_len(out) > _NAME_COLUMN:
-        out = out[:-1]
+        # Trim by grapheme, not code point: dropping one code point at a
+        # time can end the column mid-cluster — a trailing ZWJ or a lone
+        # emoji base whose width cell_len still counts as the full cluster.
+        out = truncate_text(out, len(out) - 1)
     while cell_len(out) < _NAME_COLUMN:
         out += " "
     return out

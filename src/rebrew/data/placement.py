@@ -13,6 +13,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path, PureWindowsPath
 
 lazy from rebrew.formats.coff import load_coff
+lazy from rebrew.utils import fold_ident
 
 if TYPE_CHECKING:
     from rebrew.config import ProjectConfig
@@ -108,7 +109,12 @@ def coff_data_symbols(
 
 def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dict[str, int]:
     """Read selected project objects and cached archives, without compiling."""
-    from rebrew.data.ownership import cached_data_archives, parse_link_map, project_build_file
+    from rebrew.data.ownership import (
+        cached_data_archives,
+        library_key,
+        parse_link_map,
+        project_build_file,
+    )
     from rebrew.formats.archives import parse_archive
     from rebrew.formats.binary_loader import load_binary
 
@@ -122,9 +128,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     )
     for row in rows:
         by_object[PureWindowsPath(row.object or row.member).name].append(row)
-        by_library_member[PureWindowsPath(row.library).stem.casefold()][
-            row.member.casefold()
-        ].append(row)
+        by_library_member[library_key(row.library)][fold_ident(row.member)].append(row)
 
     def read(va: int, size: int) -> bytes:
         for section in image.sections.values():
@@ -171,7 +175,7 @@ def private_data_symbols(cfg: ProjectConfig, built: Path, map_path: Path) -> dic
     for library, archive in cached_data_archives(cfg).items():
         members = by_library_member.get(library, {})
         for member, body in parse_archive(str(archive)):
-            name = PureWindowsPath(member).name.casefold()
+            name = fold_ident(PureWindowsPath(member).name)
             if name in members:
                 add(body, members[name])
     return {name: next(iter(v)) for name, v in values.items() if len(v) == 1}

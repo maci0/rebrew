@@ -225,7 +225,16 @@ def section_at_va(info: BinaryInfo, va: int) -> SectionInfo | None:
     at = bisect_right(starts, va) - 1
     while at >= 0:
         section: SectionInfo | None = rows[at]
-        if section is None or sections.get(section.name) is not section:
+        # ``.get`` with the section's own key (falling back to a scan for
+        # sections that carry no name): a same-length replacement swaps the
+        # object under that key, so identity must be re-checked.
+        section_name = getattr(section, "name", None) if section is not None else None
+        still_mapped = (
+            sections.get(section_name) is section
+            if section_name is not None
+            else section is not None and any(row is section for row in sections.values())
+        )
+        if section is None or not still_mapped:
             refreshed: tuple[SectionInfo, ...] = tuple(
                 sorted(sections.values(), key=lambda s: s.va)
             )

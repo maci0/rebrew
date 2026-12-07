@@ -53,6 +53,7 @@ lazy from rebrew.utils import (
     read_source_text,
     source_backup,
     split_source_lines,
+    truncate_text,
     untrusted_ident,
 )
 
@@ -271,7 +272,7 @@ def main(
             )
             return
         for k, lab, text in candidates:
-            console.print(f"  [{k:3d}] {lab}: {untrusted_ident(text[:70])}")
+            console.print(f"  [{k:3d}] {lab}: {untrusted_ident(truncate_text(text, 70))}")
         return
 
     # Resolved from the real source dir: candidates compile from a scratch

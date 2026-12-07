@@ -125,6 +125,13 @@ def test_library_keys_are_normalized_once_per_spelling_per_call(
     assert calls == ["CRT.lib", "crt.LIB"] * 2
 
 
+def test_library_key_unifies_nfd_and_sharp_s_spellings() -> None:
+    from rebrew.data.ownership import library_key
+
+    assert library_key("cafe\u0301.lib") == library_key("CAFÉ.LIB")
+    assert library_key("straße.lib") == library_key("STRASSE.LIB")
+
+
 def test_library_key_collision_keeps_last_map_spelling_for_common_owner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

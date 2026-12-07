@@ -712,7 +712,7 @@ def _render_markdown(dossier: dict[str, Any], fn: dict[str, Any] | None) -> str:
         out += ["", "## NEAR_MATCHING", ""]
         for nm in near_match:
             blocker = nm["blocker"] or "(no blocker documented)"
-            out.append(f"- `{nm['va']}` — {blocker[:100]}")
+            out.append(f"- `{nm['va']}` — {truncate_text(blocker, 100)}")
 
     dispatch = dossier["dispatch_tables"]
     if dispatch:
@@ -943,7 +943,9 @@ def main(
     if near_match:
         console.print(f"[bold]NEAR_MATCHING:[/bold] {len(near_match)} function(s)")
         for nm in near_match[:10]:
-            console.print(f"  [dim]{nm['va']}[/dim] {untrusted_ident(nm['blocker'][:70])}")
+            console.print(
+                f"  [dim]{nm['va']}[/dim] {untrusted_ident(truncate_text(nm['blocker'], 70))}"
+            )
         if len(near_match) > 10:
             console.print(f"  [dim]... and {len(near_match) - 10} more[/dim]")
 

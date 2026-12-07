@@ -18,7 +18,7 @@ lazy from rebrew.metadata.functions import (
     validate_identity_file,
 )
 lazy from rebrew.source.discovery import contained_path, source_roots
-lazy from rebrew.utils import preset_module_key, rel_display_path
+lazy from rebrew.utils import fold_ident, preset_module_key, rel_display_path
 
 
 def select_source_bindings(
@@ -296,7 +296,7 @@ def resolve_library_providers(
     link_map = Path(raw).with_suffix(".map") if raw else None
     symbols: dict[str, set[tuple[str, str, str]]] = {}
     prebuilt_archives = {
-        PureWindowsPath(spec).stem.casefold()
+        fold_ident(PureWindowsPath(spec).stem)
         for spec in (getattr(cfg, "external_libs", None) or {}).values()
         if spec
     }
@@ -315,6 +315,6 @@ def resolve_library_providers(
         matches = symbols.get(name, set()) | symbols.get("_" + name, set()) if name else set()
         if len(matches) == 1:
             library, member, _ = next(iter(matches))
-            if PureWindowsPath(library).stem.casefold() in prebuilt_archives:
+            if fold_ident(PureWindowsPath(library).stem) in prebuilt_archives:
                 row.update(provider="prebuilt", library=library, member=member, map=str(link_map))
     return [rows[va] for va in sorted(rows)]

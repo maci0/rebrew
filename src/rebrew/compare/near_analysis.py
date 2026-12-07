@@ -40,7 +40,7 @@ from rebrew.binary.analysis import (
 lazy from rebrew.compare.pinned_diff import SequenceMatcherWithPins
 lazy from rebrew.compare.stack_analysis import analyze_frame, compare_frames
 lazy from rebrew.matching.semantics import is_effective_match
-lazy from rebrew.utils import floor_pct
+lazy from rebrew.utils import floor_pct, truncate_text
 
 # Jump-equivalence checks — adapted from reccmp (isledecomp/reccmp, MIT
 # License) ``compare/asm/fixes.py``: a flipped ``cmp`` operand order paired
@@ -483,7 +483,7 @@ def blocker_text(result: dict[str, Any]) -> str:
             head = suggestion.split(".")[0].strip() + "."
             if len(text) + len(head) + 2 <= 200:
                 text += f": {head}"
-    return text[:200]
+    return truncate_text(text, 200)
 
 
 def analyze(

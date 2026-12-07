@@ -40,7 +40,7 @@ import typer
 
 from rebrew.cli import TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.formats.pe_image import derive_link_options, parse_pe
-lazy from rebrew.utils import TerminalTable, run_process_group, untrusted_ident
+lazy from rebrew.utils import TerminalTable, run_process_group, truncate_text, untrusted_ident
 
 _EPILOG = (
     "[bold]Examples:[/bold]\n\n"
@@ -310,7 +310,9 @@ def main(
         for r in results:
             if r.get("link_failed"):
                 table.add_row(
-                    r["candidate"], "LINK FAILED", untrusted_ident((r.get("stderr") or "")[:80])
+                    r["candidate"],
+                    "LINK FAILED",
+                    untrusted_ident(truncate_text(r.get("stderr") or "", 80)),
                 )
                 continue
             names = ", ".join(r["diffs"]) if r["diffs"] else "(none)"

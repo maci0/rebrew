@@ -33,7 +33,7 @@ import typer
 from rebrew.cli import EXIT_ERROR, TargetOption, console, error_exit, json_print, require_config
 lazy from rebrew.formats.archives import parse_archive, stock_lib_cache
 lazy from rebrew.formats.binary_loader import decode_binary_name
-lazy from rebrew.utils import container_runtime
+lazy from rebrew.utils import container_runtime, fold_ident
 
 # IMAGE_FILE_HEADER is 20 bytes; a short import header starts with Sig1=0, Sig2=0xFFFF.
 _IMPORT_SIGNATURE = b"\x00\x00\xff\xff"
@@ -198,7 +198,9 @@ def definitions_of(row: dict[str, Any], symbol: str) -> list[str]:
 
 
 def _member_selected(member: str, wanted: set[str]) -> bool:
-    return not wanted or bool({member.casefold(), PureWindowsPath(member).name.casefold()} & wanted)
+    return not wanted or bool(
+        {fold_ident(member), fold_ident(PureWindowsPath(member).name)} & wanted
+    )
 
 
 def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Path:
@@ -216,13 +218,13 @@ def resolve_archive(library: str, target: str | None, *, json_mode: bool) -> Pat
     if given.is_file():
         return given
     cfg = require_config(target=target, json_mode=json_mode)
-    wanted = library.casefold()
+    wanted = fold_ident(library)
     specs = [
         spec.strip()
         for key, spec in (getattr(cfg, "external_libs", None) or {}).items()
         if (spec or "").strip()
         and wanted
-        in {key.casefold(), spec.strip().casefold(), PureWindowsPath(spec).stem.casefold()}
+        in {fold_ident(key), fold_ident(spec.strip()), fold_ident(PureWindowsPath(spec).stem)}
     ]
     if not specs:
         error_exit(
@@ -319,7 +321,7 @@ def main(
     if refs is not None and defines is not None:
         error_exit("--refs and --defines are separate queries; pass one", json_mode=json_output)
     path = resolve_archive(library, target, json_mode=json_output)
-    wanted = {m.casefold() for m in member or []}
+    wanted = {fold_ident(m) for m in member or []}
     try:
         rows = [r for r in inspect_archive(path) if _member_selected(r["member"], wanted)]
     except (OSError, ValueError, struct.error) as exc:

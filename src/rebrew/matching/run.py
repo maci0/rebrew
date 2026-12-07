@@ -56,6 +56,7 @@ lazy from rebrew.utils import (
     floor_pct,
     interruptible_pool,
     read_compile_source,
+    truncate_text,
     untrusted_ident,
     untrusted_literal,
 )
@@ -661,7 +662,7 @@ def _run_one_stub_ga(
                             "(%s: %s) — not promoting",
                             stub.symbol,
                             cmp_res.status,
-                            cmp_res.message[:120],
+                            truncate_text(cmp_res.message, 120),
                         )
             except Exception as exc:  # validation is best-effort
                 log.warning("GA match validation failed for %s: %s", stub.symbol, exc)
@@ -1765,7 +1766,7 @@ def _run_batch_flag_sweep(
                             f"  [yellow]sweep exact not confirmed:[/] "
                             f"{untrusted_ident(stub.symbol)} "
                             f"({untrusted_ident(cmp_res.status)}: "
-                            f"{untrusted_ident(cmp_res.message[:80])}) — not promoting"
+                            f"{untrusted_ident(truncate_text(cmp_res.message, 80))}) — not promoting"
                         )
             except Exception as exc:  # validation is best-effort
                 log.warning(

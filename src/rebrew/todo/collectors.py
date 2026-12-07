@@ -26,7 +26,7 @@ lazy from rebrew.naming import (
     parse_byte_delta,
 )
 lazy from rebrew.status.collect import find_built_image, span_is_copied
-lazy from rebrew.utils import console
+lazy from rebrew.utils import console, truncate_text
 lazy from rebrew.workspace.status import (
     EARNED_STATUSES,
     FUZZY_STATUSES,
@@ -254,7 +254,7 @@ def collect_active_functions(
                     name=name,
                     size=size,
                     filename=filename,
-                    description=f"Documented non-target — {blocker[:60]}",
+                    description=f"Documented non-target — {truncate_text(blocker, 60)}",
                     command="",
                     status=status,
                     blocker=blocker,
@@ -344,7 +344,7 @@ def collect_active_functions(
             category = CAT_IMPROVE_MATCH
             desc = "PROVEN, bytes still differ"
             if blocker:
-                desc += f" — Blocked: {blocker[:50]}"
+                desc += f" — Blocked: {truncate_text(blocker, 50)}"
             score = calculate_roi(size, v_match, calc_delta)
             cmd = f"rebrew diff 0x{va:08x}"
 
@@ -376,10 +376,10 @@ def collect_active_functions(
             # offering it as one.
             if "STRUCTURAL" in blocker:
                 category = CAT_IMPROVE_MATCH
-                desc = f"Needs implementation/fixing — Blocked: {blocker[:70]}"
+                desc = f"Needs implementation/fixing — Blocked: {truncate_text(blocker, 70)}"
                 cmd = f"rebrew diff 0x{va:08x}"
             elif blocker:
-                desc += f" — Blocked: {blocker[:60]}"
+                desc += f" — Blocked: {truncate_text(blocker, 60)}"
                 if calc_delta <= 4:
                     # Use the VA instead of a reversed_dir-relative path: rebrew diff calls
                     # resolve_source_arg from the project root.
@@ -399,7 +399,7 @@ def collect_active_functions(
             score = calculate_roi(size, v_match, calc_delta)
 
             if blocker:
-                desc += f" — Blocked: {blocker[:50]}"
+                desc += f" — Blocked: {truncate_text(blocker, 50)}"
                 # rebrew diagnose near --fix-blocker writes the suggested GA operators
                 # after "— try: "; expose them as structured data (and a
                 # short terminal hint) so todo consumers can act without

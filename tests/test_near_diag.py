@@ -686,6 +686,21 @@ class TestFixBlocker:
         assert "Register allocation" in text
         assert len(text) <= 200
 
+    def testblocker_text_truncation_keeps_grapheme_whole(self) -> None:
+        from rebrew.compare.near_analysis import blocker_text
+
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        text = blocker_text(
+            {
+                "verdict": "STRUCTURAL",
+                "suggestion": "",
+                "mutations": ["m" * 160, family + "zzzz"],
+            }
+        )
+        assert len(text) <= 200
+        assert not text.endswith("\u200d")
+        assert not text.endswith("\U0001f468")
+
     def testblocker_text_mutations_outrank_suggestion_tail(self) -> None:
         from rebrew.compare.near_analysis import blocker_text
 
