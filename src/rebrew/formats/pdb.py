@@ -58,7 +58,6 @@ def _find_pdb(binary: Path) -> Path | None:
 def _run_pdbutil(
     args: list[str],
     pdb: Path,
-    timeout: int = 30,
     *,
     runner: Callable[..., Any] | None = None,
 ) -> str:
@@ -73,7 +72,7 @@ def _run_pdbutil(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=timeout,
+            timeout=30,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         log.warning("llvm-pdbutil %s failed on %s: %s", " ".join(args), pdb, exc)

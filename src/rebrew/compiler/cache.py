@@ -1223,7 +1223,7 @@ def _resolve_escaping_include(
 
 
 def _search_dir_mtimes(
-    source_dir: str | None, include_dirs: tuple[str, ...], *, _stable: bool = False
+    source_dir: str | None, include_dirs: tuple[str, ...]
 ) -> tuple[int, ...]:
     """Directory mtimes for include-resolution cache identity.
 
@@ -1237,8 +1237,7 @@ def _search_dir_mtimes(
     include dir) keeps both key slots and is stat'd once. A fresh
     directory mtime is replaced by a per-call random marker (the racily-
     clean rule): a membership change in the same coarse tick would
-    otherwise reuse the memo key and serve the old closure. ``_stable``
-    returns the raw mtimes, for looking up an entry stored under them.
+    otherwise reuse the memo key and serve the old closure.
     """
     dirs: tuple[str, ...] = ((source_dir,) if source_dir else ()) + include_dirs
     mtimes: list[int] = []
@@ -1250,7 +1249,7 @@ def _search_dir_mtimes(
                 hit = os.stat(d).st_mtime_ns  # noqa: PTH116
             except OSError:
                 hit = 0
-            if hit and not _stable and is_racy_stat(hit):
+            if hit and is_racy_stat(hit):
                 # Per-call unique marker (negative, so it cannot alias a
                 # real mtime): this key is never memoized, this call
                 # re-resolves.

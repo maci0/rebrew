@@ -1127,12 +1127,12 @@ def _render_imports(cfg: ProjectConfig) -> list[tuple[str, str]]:
     return pages + stub_pages
 
 
-def _mermaid_preview(mermaid: str, *, max_lines: int = 40, max_chars: int = 4000) -> str:
+def _mermaid_preview(mermaid: str) -> str:
     """Opening lines of *mermaid*, capped so the preview cannot itself be the page."""
     kept: list[str] = []
     size = 0
-    for line in mermaid.splitlines()[:max_lines]:
-        if kept and size + len(line) + 1 > max_chars:
+    for line in mermaid.splitlines()[:40]:
+        if kept and size + len(line) + 1 > 4000:
             break
         kept.append(line)
         size += len(line) + 1
