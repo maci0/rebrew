@@ -20,6 +20,7 @@ from rebrew.errors import (
     ConfigError,
 )
 lazy from rebrew.utils import (
+    RESERVED_WINDOWS_STEMS,
     load_tomllib,
     parse_int_literal,
     preset_module_key,
@@ -522,21 +523,47 @@ def as_str(value: Any, default: str, field_name: str) -> str:
     return default
 
 
+#: Longest derived file name a target spells: ``coverage-<target>.toml.lock``
+#: in ``.rebrew/`` — the longest ``<target>``-bearing name the writers build.
+_TARGET_FILENAME_OVERHEAD = len("coverage-.toml.lock")
+#: Windows and POSIX ``NAME_MAX`` (255 bytes) minus that overhead, in bytes.
+_MAX_TARGET_BYTES = 255 - _TARGET_FILENAME_OVERHEAD
+
+
 def validate_target_name(name: str, label: str = "target name") -> str:
     """Validate a target name as one path component and normalize it to NFC.
 
     Reject empty names, leading or trailing whitespace, "." and "..", path
-    separators and control characters.
+    separators and control characters.  Also reject Win32-invalid names the
+    host cannot judge: a target becomes ``src/<target>/``, ``bin/<target>/``
+    and ``coverage-<target>.toml``, so ``< > " | ? * :``, a trailing dot
+    (stripped by Win32), a DOS device stem (``CON``, ``nul.best.c``) or a name
+    whose longest derived file name exceeds ``NAME_MAX`` would load on Linux
+    and then fail — or silently address a device or an NTFS alternate data
+    stream — on the claimed Windows/macOS hosts.  The rules apply on every
+    host so one project file means the same thing everywhere.
     """
     if not name or not name.strip():
         raise ConfigError(f"{label} must not be empty")
+    name = unicodedata.normalize("NFC", name)
     if name != name.strip() or name in (".", ".."):
         raise ConfigError(f"{label} {name!r} is not a plain file name")
     if "/" in name or "\\" in name or "\x00" in name:
         raise ConfigError(f"{label} {name!r} must not contain a path separator")
     if any(ord(ch) < 0x20 or 0x7F <= ord(ch) <= 0x9F for ch in name):
         raise ConfigError(f"{label} {name!r} must not contain control characters")
-    return unicodedata.normalize("NFC", name)
+    if name.endswith("."):
+        raise ConfigError(f"{label} {name!r} must not end with a dot")
+    if any(ch in name for ch in '<>"|?*:'):
+        raise ConfigError(f"{label} {name!r} contains a character Windows forbids in file names")
+    if name.partition(".")[0].upper() in RESERVED_WINDOWS_STEMS:
+        raise ConfigError(f"{label} {name!r} is a reserved Windows device name")
+    if len(name.encode("utf-8")) > _MAX_TARGET_BYTES:
+        raise ConfigError(
+            f"{label} {name!r} is too long: coverage-<target>.toml.lock would "
+            f"exceed the 255-byte file name limit"
+        )
+    return name
 
 
 def normalized_targets(targets: Mapping[str, Any]) -> dict[str, Any]:
@@ -550,10 +577,15 @@ def normalized_targets(targets: Mapping[str, Any]) -> dict[str, Any]:
     function under it would drop out of verify/todo.  Normalizing the keys
     instead makes both sides agree.  Two keys that differ only in normalization
     are two names for one target: that is a real ambiguity, not a spelling to
-    pick a winner for, so it fails loud.
+    pick a winner for, so it fails loud.  Keys that differ only in case fail
+    loud too: ``coverage-<target>.toml`` and the default ``src/<target>/``
+    collide on the case-insensitive filesystems Windows and macOS use by
+    default, so ``Server`` and ``server`` are two names for one file there
+    even though a case-sensitive Linux filesystem keeps them apart.
     """
     out: dict[str, Any] = {}
     seen: dict[str, str] = {}
+    folded: dict[str, str] = {}
     for name, data in targets.items():
         if not isinstance(name, str):
             continue
@@ -563,6 +595,14 @@ def normalized_targets(targets: Mapping[str, Any]) -> dict[str, Any]:
                 f"rebrew-project.toml [targets] has two keys that are the same name "
                 f"under Unicode normalization: {seen[key]!r} and {name!r}"
             )
+        fold = key.casefold()
+        if fold in folded:
+            raise ConfigError(
+                f"rebrew-project.toml [targets] has two keys that are the same name "
+                f"ignoring case: {folded[fold]!r} and {name!r} (they collide on "
+                f"case-insensitive filesystems)"
+            )
+        folded[fold] = name
         out[key] = data
         seen[key] = name
     return out

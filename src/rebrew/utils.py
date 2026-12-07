@@ -2332,11 +2332,79 @@ def file_lock(lock_path: Path, *, shared: bool = False) -> Generator[None]:
         yield
 
 
+def _has_windows_path(command: str) -> bool:
+    """Whether *command* carries a Windows-style path (plain checks).
+
+    A drive-letter path, a UNC prefix, or a dot segment after a separator,
+    quote, equals sign or colon.  POSIX paths match none of these, so only
+    Windows-authored commands take the MSVC split on a POSIX host.
+    """
+    backslash = chr(92)
+    if backslash * 2 in command:
+        return True
+    for index, ch in enumerate(command):
+        if ch != backslash:
+            continue
+        if index >= 2 and command[index - 1] == ":" and command[index - 2].isalpha():
+            return True
+        if (
+            index >= 1
+            and command[index - 1] == "."
+            and (index < 2 or command[index - 2] in " \t\"'=:. ")
+        ):
+            return True
+    return False
+
+
+def _windows_command_split(command: str) -> list[str] | None:
+    """Split a Windows/MSVC command line, keeping backslashes literal.
+
+    POSIX :func:`shlex.split` (``posix=True``) treats ``\\`` as an escape, so
+    an MSVC flag carrying a Windows path — ``/I C:\\sdk\\include``,
+    ``-I..\\include``, ``C:\\tools\\cl.exe`` — silently loses every
+    backslash (``C:sdkinclude``).  The command lines rebrew splits are
+    compiler commands written for the MSVC rule set (the join side already
+    uses :func:`subprocess.list2cmdline`), where ``"`` groups a spaced path,
+    may follow a flag prefix (``/I"C:\\Program Files\\sdk"``), and backslash
+    never escapes.  Returns ``None`` on unbalanced quotes so the caller keeps
+    the legacy ``str.split()`` fallback, quotes and all.
+    """
+    out: list[str] = []
+    current: list[str] = []
+    started = False
+    in_quotes = False
+    for ch in command:
+        if ch == '"':
+            in_quotes = not in_quotes
+            started = True
+        elif ch in " \t" and not in_quotes:
+            if started:
+                out.append("".join(current))
+                current = []
+                started = False
+        else:
+            current.append(ch)
+            started = True
+    if in_quotes:
+        return None
+    if started:
+        out.append("".join(current))
+    return out
+
+
 def safe_shlex_split(command: str) -> list[str]:
     """Split a shell command string, falling back to str.split() on parse errors.
 
-    Handles unbalanced quotes in compiler commands gracefully.
+    Handles unbalanced quotes in compiler commands gracefully.  Windows
+    hosts, and Windows-style paths (a drive-letter ``C:\\`` or a leading
+    ``..\\``) on any host, split with the MSVC backslash-literal rules above
+    instead of POSIX ``shlex`` rules that delete the separators.
     """
+    if os.name == "nt" or _has_windows_path(command):
+        windows = _windows_command_split(command)
+        if windows is not None:
+            return windows
+        return command.split()
     try:
         return shlex.split(command)
     except ValueError:

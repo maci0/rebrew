@@ -622,6 +622,22 @@ class TestSafeShlexSplit:
 
         assert safe_shlex_split('/O2 "unbalanced /Gd') == ["/O2", '"unbalanced', "/Gd"]
 
+    def test_windows_paths_keep_backslashes(self) -> None:
+        """POSIX shlex deletes backslashes; MSVC paths must survive on any host."""
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"/I C:\sdk\include /O2") == ["/I", r"C:\sdk\include", "/O2"]
+        assert safe_shlex_split(r"-I..\include /O2") == [r"-I..\include", "/O2"]
+        assert safe_shlex_split(r"C:\tools\cl.exe /c ..\src\a.c") == [
+            r"C:\tools\cl.exe",
+            "/c",
+            r"..\src\a.c",
+        ]
+        assert safe_shlex_split(r'/I"C:\Program Files\sdk" /O2') == [
+            r"/IC:\Program Files\sdk",
+            "/O2",
+        ]
+
 
 class TestWatchFiles:
     def test_failed_run_reported_then_continues(

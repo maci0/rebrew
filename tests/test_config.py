@@ -2645,6 +2645,29 @@ class TestTargetNameValidation:
         with pytest.raises(ConfigError):
             validate_target_name(bad)
 
+    @pytest.mark.parametrize(
+        "bad", ["a:b", "a<b", "a>b", 'a"b', "a|b", "a?b", "a*b", "name.", "CON", "nul.txt", "COM1"]
+    )
+    def test_windows_invalid_names_rejected(self, bad: str) -> None:
+        """A target becomes ``src/<target>/`` and ``coverage-<target>.toml``:
+        Win32-invalid chars, a trailing dot, and DOS device stems load on
+        Linux but address a device/ADS or fail outright on Windows."""
+        with pytest.raises(ConfigError):
+            validate_target_name(bad)
+
+    def test_overlong_target_rejected(self) -> None:
+        """``coverage-<target>.toml.lock`` must fit the 255-byte name limit."""
+        assert validate_target_name("x" * 236) == "x" * 236
+        with pytest.raises(ConfigError, match="255-byte"):
+            validate_target_name("x" * 237)
+
+    def test_case_only_keys_rejected(self) -> None:
+        """``Server``/``server`` collide on case-insensitive filesystems."""
+        from rebrew.config.schema import normalized_targets
+
+        with pytest.raises(ConfigError, match="ignoring case"):
+            normalized_targets({"Server": {}, "server": {}})
+
     def test_load_config_rejects_traversing_target_key(self, tmp_path: Path) -> None:
         toml = """\
 [project]
