@@ -129,7 +129,8 @@ class ImageHeaders:
                     stream = archive.extractfile(entry)
                     if stream is None:
                         raise ValueError("unreadable image header entry")
-                    data = stream.read()
+                    with stream:
+                        data = stream.read()
                     manifest[key] = hashlib.sha256(data).hexdigest()
                     destination = root.joinpath(*path.parts)
                     destination.parent.mkdir(parents=True, exist_ok=True)
