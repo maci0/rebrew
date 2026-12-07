@@ -661,7 +661,9 @@ class OpsHandler(BaseHTTPRequestHandler):
         # POST outright means a malicious page cannot probe the token with a
         # cross-origin form even if the token were somehow ambient.
         if self._cross_origin_browser_post():
-            logger.warning("%s rejected cross-origin browser POST", self.request_id)
+            logger.warning(
+                "%s rejected cross-origin browser POST trace_id=%s", self.request_id, trace_id()
+            )
             self._refuse(CROSS_ORIGIN, "cross-origin browser POST is not allowed", 403)
             return
         # /health and /metrics are GET/HEAD on this server: a POST is a
@@ -832,7 +834,28 @@ class OpsHandler(BaseHTTPRequestHandler):
             return True
 
     def _not_post(self) -> None:
+        # GET/HEAD (health, metrics, 404/405 refusals) reached here with no
+        # span while POST carried one, so trace_id=- on those access lines
+        # and health probes minted no span at all.  Mirror do_POST.
         server = typing.cast("OpsServer", self.server)
+        name = urlsplit(self.path).path.removeprefix("/")
+        route = (
+            f"/{name}"
+            if name in server.ops or urlsplit(self.path).path in ("/health", "/metrics")
+            else "/unknown"
+        )
+        method = self.command or "GET"
+        with telemetry.span(
+            f"{method} {route}",
+            kind=telemetry.KIND_SERVER,
+            traceparent=self.headers.get("traceparent"),
+        ) as opened:
+            opened.set("http.request.method", method)
+            opened.set("http.route", route)
+            opened.set("rebrew.request_id", self.request_id)
+            self._not_post_inner(server)
+
+    def _not_post_inner(self, server: OpsServer) -> None:
         if not self._check_host(server):
             return
         path = urlsplit(self.path).path

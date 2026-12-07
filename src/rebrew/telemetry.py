@@ -313,7 +313,20 @@ class _Exporter:
             # fill the queue on every later span.
             with self._lock:
                 self._export_failed += len(batch)
-            logger.warning("trace export failed (%d spans): %s", len(batch), type(exc).__name__)
+                first_failure = self._export_failed == len(batch)
+                total_failed = self._export_failed
+            # Once per exporter like the queue-full drop above: a dead
+            # collector would otherwise warn per batch (every flush) for the
+            # life of the process, burying the request lines the lost traces
+            # were supposed to explain.  The counter on /health + /metrics
+            # still moves per batch.
+            if first_failure:
+                logger.warning(
+                    "trace export failed (%d spans, %d lost so far): %s",
+                    len(batch),
+                    total_failed,
+                    type(exc).__name__,
+                )
 
 
 _exporter: _Exporter | None = None

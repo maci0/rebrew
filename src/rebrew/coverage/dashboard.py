@@ -1978,7 +1978,10 @@ class _Handler(BaseHTTPRequestHandler):
         drop the stdlib HTML page and close the connection.
         """
         if code == HTTPStatus.NOT_IMPLEMENTED and self.command:
-            self._respond(self.command)
+            # A method with no do_* handler arrives here, not in do_GET/do_HEAD,
+            # so without this the 405 runs outside any span and its access line
+            # carries trace_id=- while every GET/HEAD twin carries one.
+            self._traced_respond(self.command)
             return
         _stamp_request(self._request_id, getattr(self, "requestline", ""))
         status = HTTPStatus(code)

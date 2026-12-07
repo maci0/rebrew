@@ -368,3 +368,24 @@ def test_child_environment_is_empty_outside_a_span() -> None:
     assert telemetry.child_environment() == {}
     with telemetry.span("x", traceparent=INBOUND) as opened:
         assert telemetry.child_environment() == {"TRACEPARENT": opened.traceparent}
+
+
+def test_ops_health_request_is_a_span_in_the_callers_trace(
+    tmp_path: Path, collector: _Collector
+) -> None:
+    # GET /health took the _not_post path, which opened no span: its access
+    # line carried trace_id=- and a caller handing it a traceparent lost the
+    # link entirely, unlike POST.
+    with _serving(tmp_path, collector.url) as port:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_SECONDS)
+        connection.request(
+            "GET",
+            "/health",
+            headers={"Authorization": f"Bearer {TOKEN}", "traceparent": INBOUND},
+        )
+        assert connection.getresponse().status == 200
+        connection.close()
+    wire = collector.named("GET /health")
+    assert (wire["traceId"], wire["parentSpanId"], wire["kind"]) == (TRACE_ID, PARENT_ID, 2)
+    assert _attributes(wire)["http.route"] == "/health"
+    assert _attributes(wire)["http.response.status_code"] == "200"

@@ -602,7 +602,12 @@ def ghidra_outage(exc: Exception) -> OpsError:
     """A Ghidra endpoint that stopped answering mid-call; its text goes to the log, bounded."""
     from rebrew.decompiler import STATE_WINDOW_SECONDS
 
-    logger.warning("Ghidra MCP endpoint failed: %s", escape_log_text(str(exc))[:200])
+    logger.warning(
+        "%s ghidra endpoint failed trace_id=%s: %s",
+        request_id(),
+        trace_id(),
+        escape_log_text(str(exc))[:200],
+    )
     return OpsError(
         "decompiler 'ghidra' is unavailable: the configured Ghidra endpoint did not answer",
         code=DECOMPILER_UNREACHABLE,
@@ -1615,7 +1620,13 @@ def refusing_disagreeing_records() -> Generator[None]:
     except CommandExit as exc:
         if exc.kind != BINDING_CONFLICT_KIND:
             raise
-        logger.warning("%s %s refused a function record: %s", request_id(), operation, exc.message)
+        logger.warning(
+            "%s %s refused a function record: %s trace_id=%s",
+            request_id(),
+            operation,
+            exc.message,
+            trace_id(),
+        )
         raise binding_conflict() from None
 
 
