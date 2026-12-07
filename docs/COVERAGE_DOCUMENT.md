@@ -442,7 +442,8 @@ The trace counters also appear in direct API calls. See the
 
 `q` searches function names and symbols, global names, or history function
 names. Text is normalized
-to NFC with ASCII case folding. A term of 4–16 hex digits, optionally
+to NFC with Unicode case folding (`casefold`), so `CAFÉ` matches `café`.
+A term of 4–16 hex digits, optionally
 prefixed with `0x`, also matches an exact VA within `VA_MAX`.
 A present empty `module=` matches a blank module. Omitting `module`
 does not filter. `module` is compared in the spelling the rows are stored in

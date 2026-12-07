@@ -7611,6 +7611,8 @@ with missing fields, unknown fields, or incorrect JSON types. Refusal replies ca
 | `method-not-allowed` | 405 | `serve` only: an authenticated request with the wrong method for the path (`Allow` names the method to use). |
 | `coverage-input-unverified` | 409 | A retained coverage input whose files or verification records do not match what it names. |
 | `analysis-capture-failed` | 500 | `rebrew.analyse` generated a report site it will not retain (over the file/byte caps, empty, or holding a symlink). |
+| `idempotency-key-reused` | 409 | `serve` only: an `Idempotency-Key` reused with a different request body. |
+| `idempotency-key-in-progress` | 409 | `serve` only: an `Idempotency-Key` whose first call is still running. |
 
 For `compiler-not-offered`, the detail gives the local registry's withdrawal
 reason or a fixed message for a remote registry refusal. Nothing is compiled
@@ -8170,7 +8172,10 @@ command exits 143.
 
 `rebrew ops serve [OPTIONS]`
 
-Serves `POST /<op>` until interrupted. Every request needs
+Serves `POST /<op>` until interrupted. `GET` and `HEAD` on `/health` (JSON
+running totals, `"status"` `up` or `draining`) and `/metrics` (Prometheus
+`rebrew_ops_*` text) also answer, bearer-gated like every other route; other
+methods on those paths answer 405 `Allow: GET, HEAD`. Every request needs
 `Authorization: Bearer $REBREW_OPS_TOKEN`; the command exits 2 when the
 variable is unset or no workspace is given. A request needs a
 `Content-Length` of at most 16 MiB. Calls run on one thread each, at most
