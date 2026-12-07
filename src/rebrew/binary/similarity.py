@@ -32,6 +32,7 @@ Usage::
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 lazy from pathlib import Path
 
@@ -235,12 +236,17 @@ def aggregate_similarity(
     for lo, hi, label in bucket_defs:
         mask = (best_scores >= lo) & (best_scores < hi)
         bsum = float(weights[mask].sum()) if mask.any() else 0.0
+        # Floor like every other percent in rebrew (floor_pct): rounding
+        # to nearest read 99995/100000 bytes as 100.0% while the diverged
+        # bucket still held the remaining 5 bytes.
+        from rebrew.utils import floor_pct
+
         buckets.append(
             {
                 "label": label,
                 "count": int(mask.sum()),
                 "bytes": int(bsum),
-                "percent": round(100.0 * bsum / wsum, 1) if wsum > 0 else 0.0,
+                "percent": floor_pct(bsum, float(wsum), 1) if wsum > 0 else 0.0,
             }
         )
 
@@ -260,12 +266,16 @@ def aggregate_similarity(
             }
         )
 
+    from rebrew.utils import floor_pct
+
     return {
         "functions_a": n_a,
         "functions_b": n_b,
-        "overall": round(overall, 1),
-        "mean": round(mean, 1),
-        "median": round(median, 1),
+        # Floored, not rounded: round(99.96, 1) reads 100.0 while a
+        # function still diverged (and the bucket above shows it).
+        "overall": floor_pct(overall, 100.0, 1) if math.isfinite(overall) else 0.0,
+        "mean": floor_pct(mean, 100.0, 1) if math.isfinite(mean) else 0.0,
+        "median": floor_pct(median, 100.0, 1) if math.isfinite(median) else 0.0,
         "buckets": buckets,
         "low": low,
     }

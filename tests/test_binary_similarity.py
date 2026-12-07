@@ -81,6 +81,21 @@ class TestAggregateSimilarity:
         assert near["count"] == 1
         assert diverged["count"] == 1
 
+    def test_bucket_percents_floor_not_round_to_100(self) -> None:
+        # 99999/100000 bytes near-identical floored 99.9%; rounding to
+        # nearest read 100.0% while the diverged bucket held 1 byte, and
+        # the byte-weighted overall read 100.0 while mean was 70.0.
+        a = [
+            _fn(0x1000, 99999, "big", MOV_RET),
+            _fn(0x2000, 1, "small", _SYSENTER),
+        ]
+        b = [_fn(0x3000, 100, "g1", MOV_RET)]
+        r = aggregate_similarity(a, b)
+        buckets = {bk["label"]: bk for bk in r["buckets"]}
+        assert buckets[">= 95 (near-identical)"]["percent"] == 99.9
+        assert r["overall"] == 99.9
+        assert r["overall"] < 100.0
+
     def test_low_list_reports_matches(self) -> None:
         a = [_fn(0x1000, 10, "f1", MOV_RET), _fn(0x1100, 10, "f2", XOR_RET)]
         b = [_fn(0x2000, 10, "g1", MOV_RET), _fn(0x2100, 10, "g2", _SYSENTER)]

@@ -375,6 +375,14 @@ class TestClassifyMatchStatus:
         # Relocs never promote a non-matching result to RELOC.
         assert classify_match_status(False, 0, 0, [4]) == "STUB"
 
+    def test_float_round_up_below_threshold_is_stub(self) -> None:
+        # 59999999999999997/10**17 is exactly 0.6 as a float but just
+        # below 3/5 exactly: the float compare promoted it to
+        # NEAR_MATCHING. The exact integer compare must not.
+        total = 100_000_000_000_000_000
+        assert classify_match_status(False, total * 3 // 5 - 3, total) == "STUB"
+        assert classify_match_status(False, total * 3 // 5, total) == "NEAR_MATCHING"
+
 
 class TestIsMatched:
     def test_matched_statuses(self) -> None:

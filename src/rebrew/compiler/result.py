@@ -260,6 +260,12 @@ _BYTE_MATCH_STATUSES: frozenset[CompareStatus] = frozenset(
 
 #: Match-quality threshold for NEAR_MATCHING vs STUB classification.
 NEAR_MATCH_THRESHOLD = 0.60
+#: Exact threshold as a fraction: 0.60 in binary floating point is not
+#: 3/5, and ``match_count / total`` can round up to it from just below
+#: (59999999999999997/10**17 is exactly 0.6 as a float), promoting a
+#: STUB to NEAR_MATCHING. Classify by cross-multiplied integers.
+NEAR_MATCH_NUM = 3
+NEAR_MATCH_DEN = 5
 
 #: Message prefix a compare step writes before classification knows NEAR_MATCHING from STUB.
 UNCLASSIFIED_DIFF = "NEAR_MATCHING/STUB"
@@ -357,7 +363,7 @@ def classify_match_status(
     """Determine the canonical status string from match results."""
     if matched:
         return "RELOC" if relocs else "EXACT"
-    if total > 0 and (match_count / total) >= NEAR_MATCH_THRESHOLD:
+    if total > 0 and match_count * NEAR_MATCH_DEN >= total * NEAR_MATCH_NUM:
         return "NEAR_MATCHING"
     return "STUB"
 
@@ -506,7 +512,13 @@ def classify_compare_result(
             )
         else:
             status = "SIZE_MISMATCH"
-    elif match_percent >= NEAR_MATCH_THRESHOLD * 100:
+    elif (
+        target_bytes is not None
+        and target_bytes
+        and matching_bytes * NEAR_MATCH_DEN >= len(target_bytes) * NEAR_MATCH_NUM
+    ):
+        # Exact integer compare: (matching/target)*100 as a float can
+        # round up to 60.0 from just below the threshold.
         status = "NEAR_MATCHING"
         if msg and not msg.startswith("NEAR_MATCHING"):
             msg = f"{msg} - run 'rebrew match flags <file>' to try flag variants"
