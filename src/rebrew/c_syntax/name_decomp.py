@@ -853,9 +853,7 @@ def main(
         console.print("[dim]no known struct matched this function's pointer accesses[/dim]")
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(
-            output, code if code.endswith("\n") else code + "\n", encoding="utf-8"
-        )
+        atomic_write_text(output, code if code.endswith("\n") else code + "\n", encoding="utf-8")
         console.print(f"  wrote {output}")
     else:
         print(code)

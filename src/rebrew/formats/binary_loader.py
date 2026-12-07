@@ -174,9 +174,7 @@ def decode_binary_name(raw: str | bytes) -> str:
     """
     if not isinstance(raw, bytes):
         return "".join(
-            char
-            if not 0xDC80 <= (code := ord(char)) <= 0xDCFF
-            else chr(code - 0xDC00)
+            char if not 0xDC80 <= (code := ord(char)) <= 0xDCFF else chr(code - 0xDC00)
             for char in str(raw)
         )
     return raw.decode(detect_source_encoding(raw))

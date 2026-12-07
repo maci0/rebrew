@@ -353,9 +353,7 @@ def carry_metadata(capture: Path, target: Path, into: Path) -> None:
         raise MetadataSetError(f"carried metadata holds no {_REGISTRY}")
     config = tomlkit.parse((target / "rebrew-project.toml").read_text(encoding="utf-8"))
     config.pop("metadata", None)
-    atomic_write_text(
-        into / "rebrew-project.toml", tomlkit.dumps(config), encoding="utf-8"
-    )
+    atomic_write_text(into / "rebrew-project.toml", tomlkit.dumps(config), encoding="utf-8")
     written = []
     for relative, text in documents.items():
         destination = into / relative

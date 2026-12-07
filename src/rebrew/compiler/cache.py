@@ -1321,7 +1321,7 @@ def _include_closure_valid(closure: _Closure) -> bool:
             and unresolved_still_missing(misses)
             and shadow_unchanged(shadows)
         )
-    except (OSError, ValueError):
+    except OSError, ValueError:
         # A probe walks a tree that changed under it (a renamed symlink
         # parent, a raced delete): the recorded proof no longer describes
         # the tree, so the closure is stale and the caller re-resolves.

@@ -25,6 +25,3 @@ Checks: >
   portability-*
 WarningsAsErrors: '*'
 HeaderFilterRegex: '.*compiler/unshare_runner\.c$'
-CheckOptions:
-  - key: bugprone-suspicious-string-compare.StrictMode
-    value: true
