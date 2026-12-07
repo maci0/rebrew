@@ -29,7 +29,7 @@ local Unix-socket control listener for the opt-in warm-sessions build path
 reach that socket can request runs in pooled warm sandboxes — socket
 reachability is the only gate, with no token or peer check (see the
 [warm-sessions boundary](docs/THREAT_MODEL.md#2-trust-boundaries-and-data-flow)).
-`rebrew ops serve` gates operations, health, and metrics with a bearer token.
+`rebrew ops serve` gates operations, health, and metrics with a bearer token (≥32 bytes and ≥8 distinct characters — a repeated low-variety value is refused at startup; per-peer throttling answers 429 `auth-throttled` after 5 failures inside 60 s from one peer ([`ops/http.py`](src/rebrew/ops/http.py) `_auth_throttled`, [`ops/__init__.py`](src/rebrew/ops/__init__.py) `serve`).
 The coverage dashboard defaults to loopback and serves coverage to reachable
 clients that pass the Host check. The separate experimental `rebrew-jobs`
 service binds only to loopback. Its job routes require a bearer token and
@@ -61,7 +61,9 @@ Operators control these trust boundaries.
   `KUNA_SPECS` selects the language definitions parsed by native `kuna`.
 - **Imports.** `rebrew binsync pull` may fetch and import state. `validate_remote`
   in `binsync/git.py` rejects spaces, control characters, `..`, a leading `-` or
-  `+`, and command transports such as `ext::` and `fd::`.
+  `+`, and command transports such as `ext::` and `fd::`. `peer_refs` in
+  `binsync/repo.py` validates its `remote` the same way before building
+  `refs/remotes/<remote>/…` patterns.
   `rebrew source import-splat` previews the foreign config and symbols by default.
   `--apply` writes metadata, source markers, and library headers.
   Commits rebrew makes in a BinSync state repo are pinned to
@@ -107,8 +109,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
 - `rebrew coverage serve` defaults to loopback. The read-only HTTP routes
   accept any client that reaches them and passes the Host allow-list.
   The 64-connection cap applies before the server reads `Host`. The
-  dashboard has no rate limit. `GET /api/health` counts readable targets
-  and reports `degraded` with `failures` when some live targets fail.
+  dashboard has no rate limit. `GET /api/health` counts readable targets,
+  reports `degraded` with `failures` when some live targets fail, and
+  includes a per-route `per_route` latency/error block.
   The response includes the absolute `coverage_source` path for the
   literal `--host` values `127.0.0.1`, `localhost` and `::1`. This is a
   string check in `expose_paths`, so `localhost` still exposes the path
@@ -186,7 +189,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `rebrew build warm-sessions` (`serve_sessions` in
   `src/rebrew/compiler/unshare.py`) binds an `AF_UNIX` socket under a
   per-run temp directory and exports its path to the wrapped command as
-  `REBREW_UNSHARE_SESSIONS`. Any local process that can reach the socket
+  `REBREW_UNSHARE_SESSIONS`, scrubbing every `REBREW_OPS_*` name from the
+  wrapped command's environment first so a warm-sessions server started
+  inside the ops worker does not hand the operator bearer token to a
+  command that compiles untrusted source. Any local process that can reach the socket
   can submit runs (admitted image, mounts, env, argv, timeout) that the
   server executes in namespace-confined warm sandboxes as its own user;
   `_decode_request` bounds the request shape and `_accept` caps answer
@@ -297,7 +303,9 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   but a hand-run retry still does, and the existing orphan is not discoverable
   from the CLI. `validate_http_url` admits plain `http` to any host, so a
   non-TLS `--api` sends the function source, its object, and the returned
-  `claim_token` in cleartext.
+  `claim_token` in cleartext. The client refuses any 3xx on both the
+  create and status/poll paths (`decomp.me redirected the scratch (HTTP …)`
+  in `src/rebrew/decompme.py`) instead of following a redirect off-host.
 - No claim that a decomp.me or other outbound URL is pinned in transport.
   The wibo asset and metadata fetches, the toolchain media download, and the
   `GH_TOKEN`-bearing GitHub commit lookup pass `trust_env=False`, so their
@@ -312,7 +320,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `REBREW_OTLP_ENDPOINT` is operator environment configuration and accepts
   plain `http`. A non-loopback HTTP collector receives spans in cleartext,
   including trace and span IDs, operation names and status codes. Spans
-  exclude source and credentials.
+  exclude source and credentials. `telemetry.configure` logs a WARNING for
+  an `http://` endpoint whose hostname is not `localhost`/`127.0.0.1`/`::1`
+  (`spans will travel unencrypted — prefer https://`); it does not refuse
+  the plaintext endpoint.
 
   The wibo asset is limited to 64 MiB (`_MAX_WIBO_DOWNLOAD_BYTES`).
   The release digest must contain 64 hexadecimal digits and is lowercased
@@ -326,9 +337,14 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   `MAX_PINNED_DOWNLOAD_BYTES` limit.
 - The ops worker's `download_file` requires HTTPS and a host and rejects
   nonempty userinfo. By default, `check_download_host` checks every
-  resolved address with `is_global` and, via `_embedded_ipv4_is_global`
+  resolved address is public unicast (`_is_public_unicast`: `is_global`
+  and not multicast/unspecified) and, via `_embedded_ipv4_is_global`
   (`src/rebrew/ops/staging.py`), the IPv4 embedded in IPv4-mapped,
-  NAT64 (`64:ff9b::/96`) and IPv4-compatible (`::/96`) addresses. It refuses resolution errors and pins the validated
+  NAT64 (`64:ff9b::/96`) and IPv4-compatible (`::/96`) addresses, and the
+  IPv4 embedded in 6to4 (`2002::/16`) and Teredo (`2001:0000::/32`)
+  literals. Redirects are followed only hop-by-hop with each `Location`
+  host re-resolved and re-checked the same way before the next fetch.
+  It refuses resolution errors and pins the validated
   IP for the fetch while retaining the original `Host` header and TLS
   server name. The request waits up to 10 seconds (`DNS_TIMEOUT_SECONDS`).
   A timed-out resolver can continue in the background, with at most
@@ -368,7 +384,20 @@ These are checked behaviors, not guarantees beyond their stated scope.
   child's deadline), and `REBREW_JOB_COMPILE_SOCKET`), and
   `src/rebrew/telemetry.py`
   `ENDPOINT_ENV` aliases that single source. The endpoint still admits
-  plain `http` (above).
+  plain `http` (above); `configure()` warns on a non-loopback `http://`
+  host but does not refuse it.
+- **Ops bearer throttling and supervised parsers.** `rebrew ops serve`
+  refuses a token under 32 bytes or under 8 distinct characters, and the
+  HTTP layer (`src/rebrew/ops/http.py` `_auth_throttled`) answers 429
+  `auth-throttled` with `Retry-After: 60` after 5 consecutive bearer
+  failures from one peer inside 60 s (1 s delay, no compare run; table
+  capped at 4096 peers). Tenant-parsing ops run in supervised forkserver
+  children with per-op CPU/address-space ceilings and an allow-listed
+  environment (no `REBREW_OPS_TOKEN`/API/job keys); a host that cannot
+  supervise answers 501 instead of running the op in-process
+  (`src/rebrew/ops/supervise.py`, ADR-036). The dispatch schema digest is
+  `DISPATCH_SCHEMA_SHA256` in `src/rebrew/ops/core.py` (refreshed with the
+  schema in commit a781e0ad5).
 - **Splat path containment.** `_rel` in `buildsys/splat_config.py` resolves paths against the
   operator's base and refuses input paths outside it, including paths
   that escape through a symlink. `--apply` enables writes to the project.
