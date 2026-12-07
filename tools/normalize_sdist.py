@@ -259,9 +259,15 @@ def main() -> None:
     )
     args = parser.parse_args()
     epoch_text = os.environ.get("SOURCE_DATE_EPOCH")
-    if not epoch_text or not epoch_text.isdigit():
+    # ASCII digits in datetime range only (see check_env_source_date_epoch):
+    # ``isdigit`` alone admits non-ASCII digits ``int()`` rejects, and an
+    # unbounded digit string makes tar PAX mtime / ``time.gmtime`` overflow.
+    _significant = epoch_text.lstrip("0") if epoch_text and epoch_text.isascii() else ""
+    if not epoch_text or not (
+        epoch_text.isascii() and epoch_text.isdecimal() and len(_significant) <= 19
+    ):
         raise SystemExit("SOURCE_DATE_EPOCH must be set to a non-negative integer")
-    epoch = int(epoch_text)
+    epoch = int(_significant or "0")
     for artifact in args.artifacts:
         if artifact.name.endswith(".whl"):
             normalize_wheel(artifact, epoch)

@@ -493,7 +493,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: lockfile not found: {args.lock}", file=sys.stderr)
         return 1
     epoch_raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
-    if not epoch_raw.isdigit():
+    # ASCII digits in datetime range only (see check_env_source_date_epoch):
+    # ``isdigit`` alone admits non-ASCII digits ``int()`` rejects and digit
+    # strings past year 9999 that ``fromtimestamp`` rejects.
+    _significant = epoch_raw.lstrip("0") if epoch_raw.isascii() else ""
+    if not (epoch_raw.isascii() and epoch_raw.isdecimal() and len(_significant) <= 12):
         print(
             f"error: SOURCE_DATE_EPOCH must be set to decimal UTC seconds, got {epoch_raw!r}",
             file=sys.stderr,
@@ -503,7 +507,7 @@ def main(argv: list[str] | None = None) -> int:
         bom = build_bom(
             args.lock.read_text(encoding="utf-8"),
             _project_version(),
-            int(epoch_raw),
+            int(_significant or "0"),
         )
         validate_bom(bom)
     except ValueError as exc:

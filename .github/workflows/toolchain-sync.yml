@@ -2,7 +2,8 @@ name: toolchain-sync
 
 on:
   schedule:
-    - cron: '0 4 * * *'   # nightly upstream-drift check
+    # GitHub cron is UTC-only (no DST), so 04:00 UTC fires once per day year-round.
+    - cron: '0 4 * * *'
   workflow_dispatch: {}
 
 # The Actions cache (setup-uv enable-cache) authenticates with the runner's

@@ -724,7 +724,11 @@ def _retry_after(value: str | None) -> float | None:
         return None
     text = value.strip()
     if text.isascii() and text.isdecimal():
-        seconds = float(text)
+        # Bound the digit string before float(): an unbounded one makes
+        # ``float`` return ``inf`` (capped below, but only by accident of
+        # ``min``) and a short one past the cap is the same wait.
+        significant = text.lstrip("0") or "0"
+        seconds = float(significant) if len(significant) <= 20 else float(MAX_RETRY_AFTER_SECONDS)
     else:
         try:
             when = parsedate_to_datetime(text)

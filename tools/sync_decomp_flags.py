@@ -158,8 +158,13 @@ def sync_date() -> str:
     produce the same timestamp on every run.
     """
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
-    if epoch.isdigit():
-        return datetime.fromtimestamp(int(epoch), UTC).strftime("%Y-%m-%d")
+    # ASCII digits and datetime-representable range only, matching
+    # rebrew.config.env.check_env_source_date_epoch: ``"²".isdigit()`` passes
+    # ``isdigit`` but ``int()`` raises, and an unbounded digit string lands
+    # past year 9999 where ``fromtimestamp``/``strftime`` break.
+    significant = epoch.lstrip("0") if epoch.isascii() else ""
+    if epoch.isascii() and epoch.isdecimal() and len(significant) <= 12:
+        return datetime.fromtimestamp(int(significant or "0"), UTC).strftime("%Y-%m-%d")
     raise ValueError(
         "SOURCE_DATE_EPOCH must be set (decimal UTC seconds) for a reproducible sync; "
         "the wall clock is not a reproducible timestamp"
