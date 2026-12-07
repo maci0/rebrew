@@ -619,24 +619,11 @@ jobs:
           set -euo pipefail
           make sbom
           test -s dist/rebrew.cdx.json
-      - name: Upload package artifacts
-        # Retain the verified wheel/sdist/SBOM/buildinfo for the commit (short
-        # retention so Actions storage does not accumulate stale builds).
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rebrew-dist-${{ github.sha }}
-          path: |
-            dist/*.whl
-            dist/*.tar.gz
-            dist/rebrew.buildinfo
-            dist/rebrew.cdx.json
-          if-no-files-found: error
-          # Same fixed-name collision as the coverage-timings upload:
-          # re-running this failed job rebuilds dist/ and re-uploads
-          # under rebrew-dist-<sha> in the same run, which v7 rejects
-          # without overwrite; the attest steps below never re-run.
-          overwrite: true
-          retention-days: 14
+      # Attest before upload: an upload-first order published the dist/
+      # bytes under rebrew-dist-<sha> even when the Sigstore attestation
+      # then failed, so the release steps could fetch an unsigned artifact
+      # from a red run. Attesting first keeps the uploaded artifact the
+      # attested one; a re-run re-attests and overwrites (see below).
       # Record SLSA build provenance and Sigstore transparency-log evidence
       # for the wheel and sdist.
       - name: Attest build provenance
@@ -656,6 +643,24 @@ jobs:
           subject-path: |
             dist/rebrew.cdx.json
             dist/rebrew.buildinfo
+      - name: Upload package artifacts
+        # Retain the verified wheel/sdist/SBOM/buildinfo for the commit (short
+        # retention so Actions storage does not accumulate stale builds).
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rebrew-dist-${{ github.sha }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/rebrew.buildinfo
+            dist/rebrew.cdx.json
+          if-no-files-found: error
+          # Same fixed-name collision as the coverage-timings upload:
+          # re-running this failed job rebuilds dist/ and re-uploads
+          # under rebrew-dist-<sha> in the same run, which v7 rejects
+          # without overwrite; the attest steps above re-run first.
+          overwrite: true
+          retention-days: 14
 
   # Contract smoke: CLI surfaces for the high-value gates documented in docs/CI.md.
   # These do not require a target binary: only that the options exist and help text

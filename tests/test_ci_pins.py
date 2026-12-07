@@ -539,6 +539,30 @@ class TestCiPins:
         assert needs == ["lint", "test", "platforms", "pre-commit", "cli-contract"], needs
         assert set(needs) == set(ci["jobs"]) - {"package"}
 
+    def test_package_job_attests_before_upload(self) -> None:
+        """Attestation must precede the artifact upload.
+
+        Upload-first published dist/ under rebrew-dist-<sha> even when
+        the Sigstore attestation then failed, so a red run still left a
+        fetchable unsigned artifact. Attesting first keeps the uploaded
+        artifact the attested one.
+        """
+        import yaml
+
+        ci = yaml.safe_load(CI_YML.read_text(encoding="utf-8"))
+        steps = ci["jobs"]["package"]["steps"]
+        attest = [
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/attest-build-provenance@")
+        ]
+        upload = next(
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        )
+        assert attest and max(attest) < upload, steps
+
     def test_sbom_outlives_every_later_build(self) -> None:
         """``make build`` clears dist/*.cdx.json and ``sdist-check`` rebuilds.
 
