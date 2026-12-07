@@ -386,6 +386,9 @@ class TestEnsureXvfb:
         assert ensure_xvfb() is None
         assert terminated
         assert reaped == [2]
+        # The failed generation must leave the owned set, not linger in it
+        # until the next ensure call reaps it as a dead server.
+        assert headless._owned_xvfb == []
 
     def test_shutdown_escalates_to_kill_on_terminate_timeout(self, tmp_path: Path) -> None:
         """An Xvfb that ignores SIGTERM is SIGKILLed and reaped instead of

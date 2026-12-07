@@ -568,6 +568,7 @@ def _ensure_xvfb_locked() -> str | None:
             # as a zombie for the rest of this process's lifetime.
             exit_code = proc.poll()
             _shutdown_xvfb(proc)
+            _owned_xvfb.remove((proc, cookie))
             _drop_cookie(cookie)
             # The fallback is silent from here on, so without this the only trace
             # of a headless setup that never worked is a run whose wine compiles

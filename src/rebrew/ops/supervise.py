@@ -682,11 +682,12 @@ def _stop_call_processes(call_dir: Path) -> None:
 
 def _call_processes(marker: bytes) -> list[int]:
     """The pids whose environment holds *marker*."""
-    return [
-        int(entry.name)
-        for entry in os.scandir("/proc")
-        if entry.name.isdigit() and _holds(int(entry.name), marker)
-    ]
+    with os.scandir("/proc") as entries:
+        return [
+            int(entry.name)
+            for entry in entries
+            if entry.name.isdigit() and _holds(int(entry.name), marker)
+        ]
 
 
 def _holds(pid: int, marker: bytes) -> bool:
