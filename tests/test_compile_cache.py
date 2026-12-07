@@ -2545,6 +2545,21 @@ class TestNoPickleDisk:
         assert cache.get("ok") == b"\x90\x90"
         cache.close()
 
+    def test_put_refuses_nonprimitive_keys(self, tmp_path: Path) -> None:
+        # Disk.put would pickle-dump a dict key into a raw=False row whose
+        # read-back needs pickle.load; NoPickleDisk.put must refuse it, so
+        # the store never holds a pickled key (defense in depth beside get()).
+        from rebrew.compiler.cache import NoPickleDisk
+
+        disk = NoPickleDisk(str(tmp_path))
+        with pytest.raises(TypeError, match="non-primitive keys"):
+            disk.put({"not": "primitive"})
+        with pytest.raises(TypeError, match="non-primitive keys"):
+            disk.put(True)  # bool: type() is not int, upstream would pickle it
+        assert disk.put("k") == ("k", True)
+        assert disk.put(7) == (7, True)
+        assert disk.put(b"k")[1] is True
+
 
 class TestAtexitClose:
     def test_hook_armed_once_and_closes_caches(

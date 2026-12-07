@@ -157,6 +157,21 @@ class NoPickleDisk(diskcache.Disk):  # type: ignore[misc]
             raise ValueError("refusing pickled cache key")
         return super().get(key, raw)
 
+    def put(self, key: object) -> tuple[object, bool]:
+        # Upstream Disk.put pickle-dumps any non-primitive key (raw=False row);
+        # reading such a row back would need pickle.load. Refuse at write time
+        # so this store never holds a pickled key, mirroring store() below.
+        # bool is an int subclass but type() identity excludes it, matching
+        # Disk.put's own branches (str/int-in-range/float/bytes only).
+        if type(key) is bytes or type(key) is str or type(key) is float:
+            return super().put(key)  # type: ignore[no-any-return]
+        if type(key) is int and -9223372036854775808 <= key <= 9223372036854775807:
+            return super().put(key)  # type: ignore[no-any-return]
+        raise TypeError(
+            f"NoPickleDisk refuses non-primitive keys ({type(key).__name__}); "
+            "encode to str or bytes before caching"
+        )
+
     def store(
         self, value: object, read: bool, key: object = diskcache.UNKNOWN
     ) -> tuple[int, int, str | None, object]:
