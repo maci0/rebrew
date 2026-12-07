@@ -282,6 +282,10 @@ class TestPgsqlConfig:
         assert store.documents(recursive=True) == (store.path,)
         assert "project = %s" in seen[0][0] and "LIKE" in seen[0][0]
         assert seen[0][1] == ("proj", r"my\_dir/%", "my_dir")
+        # The flat listing looks for a further '/' after ``<prefix>/``: PostgreSQL's substr is
+        # 1-based, so that rest starts at length(prefix) + 2; + 1 starts at the slash and drops
+        # every child (D-engines12-002; the fake cannot run the SQL, no server here).
+        assert "position('/' in substr(path, length(%s) + 2)) = 0" in seen[0][0]
         assert seen[1][1] == ("proj", "my_dir", r"my\_dir/%")
 
     @pytest.mark.parametrize("command", ["backup", "restore"])

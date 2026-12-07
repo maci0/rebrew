@@ -361,7 +361,7 @@ class PgsqlStore:
                 rows = connection.execute(
                     "SELECT path FROM public.rebrew_metadata_documents WHERE project = %s "
                     "AND path LIKE %s ESCAPE '\\' "
-                    "AND position('/' in substr(path, length(%s) + 1)) = 0 ORDER BY path",
+                    "AND position('/' in substr(path, length(%s) + 2)) = 0 ORDER BY path",
                     (self.project, escaped + "/%", prefix),
                 ).fetchall()
         result = []
