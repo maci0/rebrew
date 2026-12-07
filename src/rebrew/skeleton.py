@@ -51,7 +51,7 @@ lazy from rebrew.config import (
     target_module,
     validate_http_url,
 )
-lazy from rebrew.ghidra import DEFAULT_MCP_ENDPOINT
+lazy from rebrew.ghidra.client import DEFAULT_MCP_ENDPOINT
 lazy from rebrew.metadata.bindings import (
     kind_for_module,
     read_source_bindings,

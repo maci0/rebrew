@@ -44,20 +44,41 @@
   `rebrew build postlink` had no option for it; only a test reached it by
   assigning the global. The postlink data fixer always writes `.reloc` at the
   built file's own raw pointer and never trims the file. (D-engines10-1610)
-- **Breaking:** `rebrew.metadata.model.MetadataEntry` and `FIELD_TO_ATTR` are
-  removed: nothing in rebrew called them. Read entries with
-  `rebrew.metadata.functions.get_entry`, write STATUS with
+- **Breaking:** `rebrew.metadata.model.MetadataEntry` (with its `cflags` and
+  `validate` members) and `FIELD_TO_ATTR` are removed, and the module
+  `rebrew.metadata.model` itself is gone: nothing in rebrew called them. Read
+  entries with `rebrew.metadata.functions.get_entry`, write STATUS with
   `update_source_status` / `update_statuses_batch` and other fields with
-  `set_fields` / `update_field` / `remove_field`. `rebrew.metadata.model` keeps
-  only `MetadataValidationError` (also `rebrew.errors.MetadataValidationError`):
-  the names it imported are no longer reachable through it. Import
+  `set_fields` / `update_field` / `remove_field`. Import
   `get_entry`, `METADATA_FIELDS`, `METADATA_FIELD_TYPES`, `as_metadata_int` and
   `validate_metadata_field` from `rebrew.metadata.functions`, and
   `canonical_status`, `KNOWN_STATUSES` and `MATCHED_STATUSES` from
   `rebrew.workspace.status`. (D-engines10-1810)
+- **Breaking:** three commands' CLI presentation moves out of their library
+  modules, which no longer expose its names. `rebrew.c_syntax.readability`
+  drops `main`, `main_entry`, `EXIT_MISMATCH`, `console`, `error_exit`,
+  `json_print`, `require_config` and `load_config`; import the command from
+  `rebrew.source.readability_cli` (its `findings` report stays in
+  `rebrew.c_syntax.readability`). `rebrew.c_syntax.symbolize` drops `main`,
+  `main_entry`, `TargetOption`, `console`, `error_exit`, `json_print` and
+  `require_config`; import the command from `rebrew.c_syntax.symbolize_cli`.
+  `rebrew.cu_map` drops `main`, `run_cu_map`, `TargetOption`, `console`,
+  `error_exit`,
+  `json_print`, `require_config`, `TerminalTable` and its `inventory_path_for`
+  re-export; import the command from `rebrew.cu_map_cli` (`main` /
+  `main_entry` / `report_cu_map`), `TerminalTable` from `rebrew.utils`, and
+  cluster with the new `rebrew.cu_map.cluster_target` /
+  `rebrew.cu_map.cluster_to_dict`. The `rebrew source check-readability`,
+  `rebrew source symbolize` and `rebrew source graph --cu-map` commands are
+  unchanged. (D-engines12 splits in 1e6efdfcf)
+- **Breaking:** `rebrew.ops.http.REQUEST_IDS` is removed; mint request ids
+  through `rebrew.ops.core.REQUEST_IDS` (also `rebrew.ops.REQUEST_IDS`), the
+  counter `rebrew.ops.core.next_request_id` guards with `REQUEST_IDS_LOCK`.
+  A caller that advanced `rebrew.ops.http.REQUEST_IDS` no longer shares the
+  worker's sequence. (4f2a07b83)
 - **Breaking:** `rebrew.binary.sections` no longer re-exports `iter_sources`;
   import it from `rebrew.source.discovery`. (D-engines10-1411)
-- A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)
+- **Breaking:** A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)
 - **Breaking:** the dispatch schema declares the `rebrew.splat_parse` reply and states the bound its parser enforces: `minimum` 0 and `maximum` 2^63-1 (`rebrew.limits.SPLAT_MAX_INT`, moved there from `rebrew.buildsys.splat_config`) on `rom_end` and on every segment's `rom_start`, `rom_end`, `vram` and `bss_size` and subsegment's `rom_start`. The worker checks its replies against the bound too. (D-engines10-1601)
 - **Breaking:** `rebrew.c_syntax.fixup.fixup_source` takes one argument,
   `source`: the `compile_errors` parameter and the GCC-worded diagnostic

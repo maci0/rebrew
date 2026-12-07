@@ -140,6 +140,7 @@ class TestPackageExternals:
         self._write(pkg, "errors.py", "class RebrewError(Exception):\n    pass\n")
         self._write(pkg, "utils.py", "console = None\n")
         self._write(pkg, "cli.py", "console = None\n")
+        self._write(pkg, "config.py", "def load_config() -> None:\n    pass\n")
         self._write(pkg, "workspace/__init__.py", "from .config import find_root\n")
         return pkg
 
