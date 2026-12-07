@@ -45,7 +45,7 @@ from typing import Literal, get_args  # module statement: definition-time use
 lazy import json
 lazy import logging
 lazy import math
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Callable, Iterable, Sequence
 lazy from pathlib import Path
 lazy from typing import Any
 
@@ -217,6 +217,17 @@ _TABLE_ONLY_CSS_PREFIXES: tuple[str, ...] = (
     ".visually-hidden",
 )
 
+#: Selector fragments only ``graph.html`` can match: every other report page
+#: renders no ``pre.mermaid`` block or ``.mermaid-scroll`` region, yet the
+#: stylesheet is inlined in every page head, so those rules were paid on
+#: every paged table page for selectors that can never match there
+#: (364 B raw, 42 B gzip / 41 B zstd at last measurement).  Dropped by
+#: :func:`_reduce_css` on the non-graph path.  The one shared selector,
+#: ``.table-scroll,.mermaid-scroll`` in the print block, keeps its
+#: table-scroll half: :func:`_reduce_rules` drops only the graph-only
+#: alternatives of a comma list and drops the rule when none remain.
+_GRAPH_ONLY_CSS_MARKERS: tuple[str, ...] = (".mermaid-scroll", "pre.mermaid")
+
 
 # The report shares theme tokens and status colors with the dashboard.
 @cache
@@ -241,7 +252,7 @@ def _stylesheet(*, graph_only: bool = False) -> str:
     css = _CSS_COMMENT_RE.sub("", css)
     squeezed = squeeze_css(" ".join(line.strip() for line in css.splitlines() if line.strip()))
     if not graph_only:
-        return squeezed
+        return _reduce_css(squeezed)
     # graph.html renders no table, card, legend, or pager: drop the rules
     # only those elements can match.  Rules are ``selector{...}`` at the top
     # level plus the three media blocks; a media block keeps only its
@@ -257,9 +268,43 @@ def _drop_table_only_rules(css: str) -> str:
     with no nested braces except inside ``@media`` blocks.
     """
 
-    def _keep(selector: str) -> bool:
-        return not selector.startswith(_TABLE_ONLY_CSS_PREFIXES)
+    def _keep(selector: str) -> str | None:
+        return None if selector.startswith(_TABLE_ONLY_CSS_PREFIXES) else selector
 
+    return _reduce_rules(css, _keep)
+
+
+def _reduce_css(css: str) -> str:
+    """Drop the graph-only mermaid rules from a non-graph page stylesheet.
+
+    Every other report page renders no ``pre.mermaid`` block or
+    ``.mermaid-scroll`` region, so those rules can never match there yet
+    were paid in every paged table page head.  The one shared selector,
+    the print block's ``.table-scroll,.mermaid-scroll``, keeps its
+    table-scroll half: only the graph-only alternatives of a comma list
+    are dropped, and a rule with no alternative left drops whole.
+    """
+
+    def _keep(selector: str) -> str | None:
+        kept = [
+            part
+            for part in selector.split(",")
+            if not any(marker in part for marker in _GRAPH_ONLY_CSS_MARKERS)
+        ]
+        return ",".join(kept) if kept else None
+
+    return _reduce_rules(css, _keep)
+
+
+def _reduce_rules(css: str, keep: Callable[[str], str | None]) -> str:
+    """Keep the rules of *css* whose selector *keep* accepts, as rewritten.
+
+    ``keep`` maps a selector to the selector to serve, or ``None`` to drop
+    the rule.  Works on the squeezed stylesheet, where rules are
+    ``selector{body}`` with no nested braces except inside ``@media``
+    blocks; a media block keeps only its surviving inner rules and drops
+    entirely when none do.
+    """
     out: list[str] = []
     i = 0
     while i < len(css):
@@ -278,7 +323,7 @@ def _drop_table_only_rules(css: str) -> str:
                     depth -= 1
                 j += 1
             inner = css[brace + 1 : j - 1]
-            kept_inner = _drop_table_only_rules(inner)
+            kept_inner = _reduce_rules(inner, keep)
             if kept_inner:
                 out.append(f"{selector}{{{kept_inner}}}")
             i = j
@@ -286,8 +331,13 @@ def _drop_table_only_rules(css: str) -> str:
             close = css.find("}", brace)
             if close < 0:
                 break
-            if _keep(selector):
-                out.append(css[i : close + 1])
+            kept_selector = keep(selector)
+            if kept_selector is not None:
+                out.append(
+                    css[i : close + 1]
+                    if kept_selector == selector
+                    else f"{kept_selector}{css[brace : close + 1]}"
+                )
             i = close + 1
     return "".join(out)
 

@@ -1249,6 +1249,26 @@ class TestChromeTokens:
 
         assert "/*" not in _stylesheet()
 
+    def test_non_graph_stylesheet_carries_no_graph_only_rules(self) -> None:
+        """The mermaid rules ship only on ``graph.html``.
+
+        Every other page inlines the same stylesheet in its head but renders
+        no ``pre.mermaid`` block or ``.mermaid-scroll`` region, so those
+        rules could never match there (364 B raw, 42 B gzip of every paged
+        table page).  The graph page keeps them, and the print block's
+        shared ``.table-scroll,.mermaid-scroll`` rule keeps its
+        table-scroll half on table pages.
+        """
+        from rebrew.coverage.report import _stylesheet
+
+        plain = _stylesheet()
+        assert "mermaid" not in plain
+        assert ".table-scroll{overflow:visible}" in plain.split("@media print")[-1]
+        graph = _stylesheet(graph_only=True)
+        assert "pre.mermaid{" in graph
+        assert ".mermaid-scroll{" in graph
+        assert ".table-scroll" not in graph
+
     def test_legend_stacks_on_narrow_viewports_on_both_surfaces(self) -> None:
         """At phone width the status reference is one column on both shells.
 
