@@ -1,0 +1,9 @@
+ 0002:000001a0 00002468H .rdata                  DATA
+ 0003:00000030 0000d5dcH .data                   DATA
+ 0001:00000000 _init 10001000 f C:\SDK\CRT.lib:heap.obj
+ 0002:00000200 ___argc 117663d4 LIBCMT:crt0dat.obj
+ 0003:00000030 _g 117663d8 <common>
+ 0003:00000008 _source 117663dc C:\game\source.obj
+ 0001:00000004 __imp__GetVersion@0 10024000 KERNEL32:KERNEL32.dll
+ 0001:00000008 _import 10001004 f i KERNEL32:KERNEL32.dll
+ 0003:00000010 _fn 10001000 f C:\game\main.obj
