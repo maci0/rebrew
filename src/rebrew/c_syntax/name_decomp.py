@@ -202,13 +202,6 @@ def _unwrap_parens(node: Any) -> Any:
     return node
 
 
-def _node_op(node: Any, data: bytes) -> str:
-    from rebrew.c_syntax.parser import node_text
-
-    op = node.child_by_field_name("operator")
-    return node_text(op, data).strip() if op is not None else ""
-
-
 def _specifier_type(node: Any, data: bytes) -> str:
     from rebrew.c_syntax.parser import node_text
 
@@ -274,7 +267,7 @@ def _pointer_vars(text: str) -> set[str]:
     ``var + N`` arithmetic has no such evidence and a bare ``var + N`` on it
     is integer math, not a member access.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
 
     tree, data = parse_c_source(mask_msvc_syntax(text))
     out: set[str] = set()
@@ -301,7 +294,7 @@ def _pointer_vars(text: str) -> set[str]:
                 if val is not None:
                     if val.type == "identifier":
                         out.add(node_text(val, data))
-                    elif val.type == "pointer_expression" and _node_op(val, data) == "&":
+                    elif val.type == "pointer_expression" and node_operator(val, data) == "&":
                         inner = _unwrap_parens(val.child_by_field_name("argument"))
                         if inner is not None and inner.type == "identifier":
                             out.add(node_text(inner, data))
@@ -309,13 +302,13 @@ def _pointer_vars(text: str) -> set[str]:
                             sub_arg = _unwrap_parens(inner.child_by_field_name("argument"))
                             if sub_arg is not None and sub_arg.type == "identifier":
                                 out.add(node_text(sub_arg, data))
-                    elif val.type == "binary_expression" and _node_op(val, data) == "+":
+                    elif val.type == "binary_expression" and node_operator(val, data) == "+":
                         left = _unwrap_parens(val.child_by_field_name("left"))
                         right = _unwrap_parens(val.child_by_field_name("right"))
                         if (
                             left is not None
                             and left.type == "pointer_expression"
-                            and _node_op(left, data) == "&"
+                            and node_operator(left, data) == "&"
                         ):
                             left = _unwrap_parens(left.child_by_field_name("argument"))
                         if (
@@ -339,7 +332,7 @@ def _pointer_vars(text: str) -> set[str]:
                 and sub_idx.type == "number_literal"
             ):
                 out.add(node_text(sub_arg, data))
-        elif kind == "field_expression" and _node_op(node, data) == "->":
+        elif kind == "field_expression" and node_operator(node, data) == "->":
             arg = _unwrap_parens(node.child_by_field_name("argument"))
             if arg is not None and arg.type == "identifier":
                 out.add(node_text(arg, data))
@@ -427,7 +420,13 @@ def apply_known_names(
     (``a0 + 0x10`` where ``a0`` is never dereferenced as a pointer) is left
     alone, since a bare ``var + N`` is address arithmetic on an unknown base.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source, walk_tree
+    from rebrew.c_syntax.parser import (
+        mask_msvc_syntax,
+        node_operator,
+        node_text,
+        parse_c_source,
+        walk_tree,
+    )
     from rebrew.c_syntax.types import rewrite_param_type
 
     layouts = struct_definitions_to_layouts(definitions, pointer_width=pointer_width)
@@ -494,7 +493,7 @@ def apply_known_names(
         node = stack.pop()
         if node.type in ("comment", "string_literal", "char_literal"):
             continue
-        if node.type == "assignment_expression" and _node_op(node, raw_bytes) == "=":
+        if node.type == "assignment_expression" and node_operator(node, raw_bytes) == "=":
             left = _unwrap_parens(node.child_by_field_name("left"))
             right = _unwrap_parens(node.child_by_field_name("right"))
             if (
@@ -609,12 +608,12 @@ def _rewrite_expr_node(
     pointer_width: int,
 ) -> str | None:
     """Return the rewritten C expression for *node*, or None to leave unchanged."""
-    from rebrew.c_syntax.parser import node_text
+    from rebrew.c_syntax.parser import node_operator, node_text
 
     kind = node.type
 
     # 1. ``&((T *)var)[idx]`` or ``&var[idx]``
-    if kind == "pointer_expression" and _node_op(node, data) == "&":
+    if kind == "pointer_expression" and node_operator(node, data) == "&":
         inner = _unwrap_parens(node.child_by_field_name("argument"))
         if inner is not None and inner.type == "subscript_expression":
             ci = _parse_cast_index_subscript(inner, data)
@@ -635,7 +634,7 @@ def _rewrite_expr_node(
         return None
 
     # 2. ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
-    if kind == "pointer_expression" and _node_op(node, data) == "*":
+    if kind == "pointer_expression" and node_operator(node, data) == "*":
         cast_node = _unwrap_parens(node.child_by_field_name("argument"))
         if cast_node is None or cast_node.type != "cast_expression":
             return None
@@ -654,7 +653,7 @@ def _rewrite_expr_node(
             return None
 
         # ``*(T *)(var + N)``
-        if val.type == "binary_expression" and _node_op(val, data) == "+":
+        if val.type == "binary_expression" and node_operator(val, data) == "+":
             left = _unwrap_parens(val.child_by_field_name("left"))
             right = _unwrap_parens(val.child_by_field_name("right"))
             if (
@@ -677,7 +676,7 @@ def _rewrite_expr_node(
 
         # ``*(T *)&var[i]`` / ``*(T *)var[i]``
         sub = val
-        if sub.type == "pointer_expression" and _node_op(sub, data) == "&":
+        if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
             sub = _unwrap_parens(sub.child_by_field_name("argument"))
         if sub is not None and sub.type == "subscript_expression":
             sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
@@ -707,7 +706,7 @@ def _rewrite_expr_node(
         return None
 
     # 4. Bare ``var + N`` (address arithmetic on a known pointer var)
-    if kind == "binary_expression" and _node_op(node, data) == "+":
+    if kind == "binary_expression" and node_operator(node, data) == "+":
         left = _unwrap_parens(node.child_by_field_name("left"))
         right = _unwrap_parens(node.child_by_field_name("right"))
         if (

@@ -98,6 +98,7 @@ lazy from urllib.parse import urlparse
 lazy import tenacity
 
 from rebrew.config import (
+    KEY_CONTROL_RE,
     LLM_PROJECT_ENDPOINT_TRUST_ENV,
     insecure_endpoint_message,
     is_key_safe_endpoint,
@@ -253,7 +254,7 @@ _usage_tls = threading.local()
 # Control characters (including newlines) in provider JSON fields let a
 # malicious or compromised endpoint forge log entries.  Replace them before
 # any ``logging.*`` call that interpolates untrusted response values.
-_CTRL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_CTRL_CHAR_RE = KEY_CONTROL_RE
 #: Stand-in written over a secret in any text bound for a log or console.
 #: No bracket or asterisk characters: the same string can reach a Rich console
 #: that would read them as markup.

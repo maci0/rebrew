@@ -390,16 +390,15 @@ def _array_size_text(brackets: str) -> str:
 #: ``{``, ``}`` or ``#`` would end the declaration and start top-level code
 #: inside a translation unit the build compiles.  ``.`` is admitted for the
 #: varargs ellipsis, which cannot stand on its own.
-_SAFE_TYPE_RE = re.compile(r"\A[A-Za-z0-9_ \t*(),\[\].]*\Z")
-_SAFE_PARAMS_RE = re.compile(r"\A[A-Za-z0-9_ \t*(),\[\].]*\Z")
+_SAFE_DECLARATOR_RE = re.compile(r"\A[A-Za-z0-9_ \t*(),\[\].]*\Z")
 _EXTERN_PREFIX_RE = re.compile(r"^extern\b")
 
 
 def _is_pasteable_declaration(type_text: str, params: str | None) -> bool:
     """True when *type_text* and *params* carry no code past the declarator."""
-    if not _SAFE_TYPE_RE.match(type_text):
+    if not _SAFE_DECLARATOR_RE.match(type_text):
         return False
-    return params is None or bool(_SAFE_PARAMS_RE.match(params))
+    return params is None or bool(_SAFE_DECLARATOR_RE.match(params))
 
 
 def _is_pointer_to_array_declarator(declarator: typing.Any) -> bool:

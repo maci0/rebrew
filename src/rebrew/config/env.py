@@ -286,6 +286,15 @@ def warn_env_dir(name: str, raw: str) -> None:
         config_warn(str(exc))
 
 
+def _check_env_absolute_path(raw: str, *, name: str) -> None:
+    """Raise when present empty-able *raw* is not an absolute path after ``~`` expansion."""
+    value = raw.strip()
+    if not value:
+        return
+    if not Path(value).expanduser().is_absolute():
+        raise ConfigError(f"{name}={value!r} must be an absolute path")
+
+
 def check_env_file_path(raw: str, *, name: str) -> None:
     """Raise when the named env value is present but not an absolute file path.
 
@@ -294,11 +303,7 @@ def check_env_file_path(raw: str, *, name: str) -> None:
     cwd the child happens to run in, which is never the cwd the parent
     meant, so it is refused here instead of failing the write at exit.
     """
-    value = raw.strip()
-    if not value:
-        return
-    if not Path(value).expanduser().is_absolute():
-        raise ConfigError(f"{name}={value!r} must be an absolute path")
+    _check_env_absolute_path(raw, name=name)
 
 
 def check_env_display(raw: str) -> None:
@@ -489,11 +494,7 @@ def check_env_absolute_executable(raw: str, *, name: str) -> None:
     Blank input is valid. The Go owner's executable settings are checked here
     so ``rebrew cfg effective`` can flag a relative path before a job spawns.
     """
-    value = raw.strip()
-    if not value:
-        return
-    if not Path(value).expanduser().is_absolute():
-        raise ConfigError(f"{name}={value!r} must be an absolute path")
+    _check_env_absolute_path(raw, name=name)
 
 
 def check_env_job_docker_image(raw: str) -> None:

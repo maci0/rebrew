@@ -333,6 +333,12 @@ def node_text(node: Any, source_bytes: bytes) -> str:
     return source_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="surrogateescape")
 
 
+def node_operator(node: Any, source_bytes: bytes) -> str:
+    """Return the stripped ``operator`` field text of *node*, or ``""`` when absent."""
+    op = node.child_by_field_name("operator")
+    return node_text(op, source_bytes).strip() if op is not None else ""
+
+
 def walk_tree[R](root: Any, step: Callable[[Any], Generator[Any, Any, R]]) -> R:
     """Run the depth-first walk *step* from *root* without one Python frame per tree level.
 

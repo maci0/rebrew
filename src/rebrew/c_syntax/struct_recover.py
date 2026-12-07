@@ -362,22 +362,6 @@ def _parse_offset_literal(text: str) -> int | None:
     return value if value >= 0 else None
 
 
-def _pointer_op(node: Any, data: bytes) -> str:
-    """Return the unary operator (``*`` or ``&``) of a ``pointer_expression``."""
-    from rebrew.c_syntax.parser import node_text
-
-    op = node.child_by_field_name("operator")
-    return node_text(op, data).strip() if op is not None else ""
-
-
-def _binary_op(node: Any, data: bytes) -> str:
-    """Return the operator text of a ``binary_expression``."""
-    from rebrew.c_syntax.parser import node_text
-
-    op = node.child_by_field_name("operator")
-    return node_text(op, data).strip() if op is not None else ""
-
-
 def pointer_element_widths(text: str) -> dict[str, int]:
     """Map pointer variables to their element width when the declared base
     type is a primitive (``short *a0`` → 2, ``char *s`` → 1).
@@ -489,7 +473,7 @@ def parse_decomp_for_structs(
     *cast_index* reads ``((T *)p)[N]`` accesses; :func:`rebrew.c_syntax.name_decomp.apply_known_names`
     turns it off because it applies its own pointer-width gate to that form.
     """
-    from rebrew.c_syntax.parser import mask_msvc_syntax, node_text, parse_c_source
+    from rebrew.c_syntax.parser import mask_msvc_syntax, node_operator, node_text, parse_c_source
 
     tree, data = parse_c_source(mask_msvc_syntax(text))
     named: dict[str, StructEvidence] = {}
@@ -576,7 +560,7 @@ def parse_decomp_for_structs(
             )
             _record(field_var, off, 4)
 
-        elif kind == "pointer_expression" and _pointer_op(node, data) == "*":
+        elif kind == "pointer_expression" and node_operator(node, data) == "*":
             cast_node = _unwrap_parens(node.child_by_field_name("argument"))
             if cast_node is None or cast_node.type != "cast_expression":
                 continue
@@ -594,13 +578,13 @@ def parse_decomp_for_structs(
                 continue
 
             # ``*(T *)(var + N)`` / ``*(T *)(&var + N)``
-            if val.type == "binary_expression" and _binary_op(val, data) == "+":
+            if val.type == "binary_expression" and node_operator(val, data) == "+":
                 left = _unwrap_parens(val.child_by_field_name("left"))
                 right = _unwrap_parens(val.child_by_field_name("right"))
                 addressed = (
                     left is not None
                     and left.type == "pointer_expression"
-                    and _pointer_op(left, data) == "&"
+                    and node_operator(left, data) == "&"
                 )
                 if addressed and left is not None:
                     left = _unwrap_parens(left.child_by_field_name("argument"))
@@ -620,7 +604,7 @@ def parse_decomp_for_structs(
 
             # ``*(T *)&var[idx]`` / ``*(T *)var[idx]``
             sub = val
-            if sub.type == "pointer_expression" and _pointer_op(sub, data) == "&":
+            if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
                 sub = _unwrap_parens(sub.child_by_field_name("argument"))
             if sub is not None and sub.type == "subscript_expression":
                 sub_arg = _unwrap_parens(sub.child_by_field_name("argument"))
@@ -638,14 +622,14 @@ def parse_decomp_for_structs(
                     if elem is not None and index is not None:
                         _record(var, index * elem, width)
 
-        elif kind == "binary_expression" and _binary_op(node, data) == "+":
+        elif kind == "binary_expression" and node_operator(node, data) == "+":
             # ``*(T *)&p + 0x8`` — in C precedence, ``+`` binds outside ``*``.
             left = _unwrap_parens(node.child_by_field_name("left"))
             right = _unwrap_parens(node.child_by_field_name("right"))
             if (
                 left is not None
                 and left.type == "pointer_expression"
-                and _pointer_op(left, data) == "*"
+                and node_operator(left, data) == "*"
                 and right is not None
                 and right.type == "number_literal"
             ):
@@ -657,7 +641,7 @@ def parse_decomp_for_structs(
                         type_desc is not None
                         and val is not None
                         and val.type == "pointer_expression"
-                        and _pointer_op(val, data) == "&"
+                        and node_operator(val, data) == "&"
                     ):
                         inner_var = _unwrap_parens(val.child_by_field_name("argument"))
                         cast_info = _pointer_cast_pointee(type_desc, data)
