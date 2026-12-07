@@ -12,7 +12,7 @@ Makefile text eol=lf
 *.svg text eol=lf
 
 # Binary fixtures and assets — never line-ending converted, regardless of
-# git's content heuristic.
+# git's content heuristic. Compressed payloads are pinned the same way.
 *.exe binary
 *.dll binary
 *.obj binary
@@ -23,3 +23,6 @@ Makefile text eol=lf
 *.png binary
 *.jpg binary
 *.jpeg binary
+*.gz binary
+*.zst binary
+*.tar binary

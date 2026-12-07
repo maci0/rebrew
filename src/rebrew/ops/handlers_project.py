@@ -1071,11 +1071,17 @@ def security_scan_snapshot(config: WorkerConfig, req: SecuritySnapshotRequest) -
             raise invalid_request("retained security source is unreadable") from None
         verify_files()
         for finding in findings:
-            path = project_file(
-                root,
-                finding["file"].removeprefix(str(root) + os.sep).removeprefix(str(root) + "/"),
-                "source",
-            )
+            # ``scan_paths`` names files with ``str(path)``: on Windows that
+            # spells the root with backslashes and possibly different casing
+            # than *root* (``C:\Proj`` vs a resolved ``c:\proj`` spelling), so
+            # a string prefix cut silently no-ops and ``project_file`` then
+            # rejects the still-absolute name. Cut with Path instead, which
+            # applies the host's separator and case rules.
+            try:
+                relative = Path(finding["file"]).relative_to(root)
+            except ValueError:
+                relative = Path(finding["file"])
+            path = project_file(root, relative.as_posix(), "source")
             if path not in expected:
                 raise invalid_request("security finding escapes the retained snapshot")
             finding["file"] = path.relative_to(root).as_posix()

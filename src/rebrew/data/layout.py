@@ -837,7 +837,11 @@ def audit_layout(
     violations = 0
     extra = (".bss",) if section == ".data" else ()
     for obj in link_objects(root, build_target):
-        name = str(obj).split(".dir/")[-1]
+        # Normalize separators before cutting at the CMake `.dir` segment:
+        # on Windows ``str(obj)`` spells the tail with backslashes, so a
+        # literal ".dir/" split never matches and the row keeps the whole
+        # absolute path (drive included) instead of the source-relative name.
+        name = str(obj).replace("\\", "/").split(".dir/")[-1]
         try:
             sizes, buckets = obj_section_symbols(obj, section, *extra)
         except RuntimeError as exc:
