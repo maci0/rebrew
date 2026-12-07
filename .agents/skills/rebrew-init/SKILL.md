@@ -4,10 +4,10 @@ description: >-
   Set up a new Rebrew project with rebrew init (scaffold, first setup, new
   project): choose target names and compiler profiles, and check or refresh
   scaffold drift. Trigger: "scaffold a new project", "new rebrew project",
-  "rebrew init", "rebrew doctor", "rebrew init --check", "rebrew init --refresh-agents",
+  "rebrew init", "rebrew init --check", "rebrew init --refresh-agents",
   "refresh AGENTS.md/skills", "scaffold drift". Use rebrew-intake for
-  one-shot binary onboarding (including doctor checks aimed at a new
-  binary/profile before intake), rebrew-workflow for an existing target.
+  one-shot binary onboarding and its doctor step, rebrew-workflow for an
+  existing target (including doctor on a configured project).
 license: MIT
 ---
 

@@ -6,9 +6,10 @@ description: >-
   catalog/coverage triage). Trigger: "onboard this binary", "intake this
   binary", "rebrew intake", "rebrew cfg target add", "analyze this binary for the first time", "identify the compiler",
   "what compiler built this", "first-time binary triage", "unpack this DOS
-  binary before intake", "LZEXE/PKLITE packed DOS binary".
-  Use rebrew-init for scaffolding alone, rebrew-workflow for later
-  reversing or recon on an already-onboarded target, and rebrew-matching
+  binary before intake", "LZEXE/PKLITE packed DOS binary", "doctor fails on
+  a new binary/profile before intake". Use rebrew-init for scaffolding
+  alone, rebrew-workflow for later reversing or recon on an
+  already-onboarded target (including doctor there), and rebrew-matching
   when an onboarded target's byte match stalls.
 license: MIT
 ---
@@ -141,59 +142,14 @@ rebrew data dispatch --json # detect dispatch tables / vtables
 - `rebrew data dispatch --json` → JSON array of dispatch tables `[{va, section, entries: [{target_va, name, status}]}]`
   (requires the target binary).
 
-### 5. Infer Compilation Units
+### 5-8. Compilation units, scope, first skeletons
 
-Identify which functions were likely compiled from the same source file:
-
-```bash
-rebrew source graph --cu-map --json            # cluster functions into inferred translation units
-```
-
-This uses inter-function gap analysis and call-graph signals to group contiguous functions.
-`--json` → `{total_functions, clustered_functions, total_clusters, clusters, unclustered}`.
-High-confidence clusters suggest functions that should be merged into the same `.c` file.
-
-### 6. Assess Scope
-
-From the triage output, evaluate:
-
-- **Total functions** and size distribution
-- **Library vs game code ratio** (from FLIRT matches)
-- **Quick wins**: small functions, leaf functions, known library matches
-- **Blockers**: large functions, functions with many dependencies
-
-### 7. Extract Disassembly (Optional)
-
-```bash
-rebrew binary extract list                     # list un-reversed candidates
-rebrew binary extract batch 20                 # extract first 20 smallest
-```
-
-### 8. Generate First Skeletons
-
-Open the file named by the queue if it already exists. Generate skeletons
-for uncovered functions:
-
-```bash
-rebrew todo --json                      # get recommended functions to start
-rebrew skeleton --batch 10              # generate 10 skeletons (smallest first)
-rebrew skeleton 0x<VA>                  # generate one skeleton by VA
-rebrew skeleton 0x<VA> --decomp         # include decompilation in skeleton
-rebrew skeleton 0x<VA> --decomp --decompiler ghidra  # Ghidra via MCP
-rebrew skeleton 0x<VA> --xrefs          # with caller context from Ghidra
-```
-
-`--batch N` picks the N smallest eligible functions. See `rebrew-workflow`
-§2 for skeleton flags, batch exclusions, `--decomp-body` validation, and the
-decompiled-body caution. Here: `--decomp` needs a reachable decompiler
-(`--decompiler`: `auto`, `r2ghidra`, `r2dec`, `ghidra`, `kuna`, `m2c`,
-`angr`; `skeleton` defaults to `auto`, standalone `rebrew decompile` to
-`kuna`). Select `angr` explicitly with `rebrew[prove]` installed.
-
-For library functions identified by FLIRT, check if vendored reference source is
-available under the project's `toolchain/` tree (e.g. MSVCRT at
-`toolchain/msvc/…/CRT/SRC/` after `cfg detect-crt apply`) or a project
-`zlib-1.1.3/` tree.
+`--decompiler` values here: `auto`, `r2ghidra`, `r2dec`, `ghidra`, `kuna`,
+`m2c`, `angr` (`skeleton` defaults to `auto`; standalone `rebrew decompile`
+to `kuna`; select `angr` only with `rebrew[prove]` installed). Read
+`references/triage-and-skeletons.md` for `--cu-map` clustering, scope
+assessment, optional extraction, and first-skeleton generation. Skeleton
+flags and cautions: `rebrew-workflow` SS2.
 
 ### 9. Sync to Ghidra (Optional)
 
