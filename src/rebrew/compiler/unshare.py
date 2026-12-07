@@ -739,6 +739,11 @@ _STATUS_BYTES = 4
 _SIGNALLED_STATUS = 128
 #: Seconds past the run's own timeout a client waits for the server to answer.
 _SESSION_ANSWER_GRACE_S = 30
+#: Seconds an accepted control connection may stay silent before its request
+#: is read. A peer that connects and never sends (its compile child died
+#: between connect and send) would otherwise pin this thread and its socket
+#: until the serve process exits, one per such connection.
+_SESSION_REQUEST_WAIT_S = 30
 #: Seconds a stopped sandbox gets to exit after its channel closes.
 _SESSION_STOP_TIMEOUT_S = 10
 #: Characters of a stopped sandbox's log kept in an error message.
@@ -1061,14 +1066,108 @@ class _SessionPool:
             )
 
 
+class _ConnectionQueue:
+    """Bounded answer threads plus a slot gate on :func:`_accept`.
+
+    One thread per accepted connection grows threads and descriptors
+    without bound for the serve process lifetime: a command whose
+    compile children connect in a burst (or die between connect and
+    send, each holding its thread for ``_SESSION_REQUEST_WAIT_S``)
+    accumulates them all. Here the thread count is fixed at
+    construction, and :meth:`acquire_slot` gates the accept loop: past
+    the slot count, connections stay in the kernel listen backlog (no
+    descriptor or thread in this process) until a worker finishes a
+    request and frees its slot. The client's own timeout (run timeout
+    plus answer grace) bounds that wait; a client that gives up and
+    closes leaves an accepted socket whose read fails at once. Workers
+    release their slot only after answering, and :meth:`close` releases
+    every still-queued connection descriptor.
+    """
+
+    def __init__(self, pool: _SessionPool, workers: int) -> None:
+        self._pool = pool
+        slots = max(1, workers)
+        self._slots = threading.BoundedSemaphore(slots)
+        self._ready = threading.Condition()
+        self._pending: list[socket.socket] = []
+        self._closed = False
+        self._threads = [
+            threading.Thread(target=self._work, name=f"rebrew-session-{i}", daemon=True)
+            for i in range(slots)
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def acquire_slot(self) -> bool:
+        """Block until a worker slot is free; False once closed."""
+        while not self._slots.acquire(timeout=0.5):
+            with self._ready:
+                if self._closed:
+                    return False
+        with self._ready:
+            if self._closed:
+                self._slots.release()
+                return False
+        return True
+
+    def release_slot(self) -> None:
+        """Return one slot (called by :func:`_accept` when accept fails)."""
+        self._slots.release()
+
+    def submit(self, connection: socket.socket) -> None:
+        """Queue *connection* for one worker, or close it if shut down."""
+        with self._ready:
+            if self._closed:
+                connection.close()
+                self._slots.release()
+                return
+            self._pending.append(connection)
+            self._ready.notify()
+
+    def _work(self) -> None:
+        """Answer queued connections until :meth:`close`."""
+        while True:
+            with self._ready:
+                while not self._pending and not self._closed:
+                    self._ready.wait()
+                if self._closed:
+                    return
+                connection = self._pending.pop(0)
+            try:
+                _answer(connection, self._pool)
+            finally:
+                self._slots.release()
+
+    def close(self) -> None:
+        """Release queued connections and stop the workers between requests."""
+        with self._ready:
+            self._closed = True
+            pending, self._pending = self._pending, []
+            self._ready.notify_all()
+        for connection in pending:
+            connection.close()
+            self._slots.release()
+
+
 def _answer(connection: socket.socket, pool: _SessionPool) -> None:
     """Run one client's request in a warm sandbox and send its exit status or error."""
     fds: list[int] = []
     with connection:
+        # Bound the wait for the request itself: the socket timeout is only
+        # ever set from the request's own deadline once it arrives, so a
+        # peer that never sends would block recv_fds (and pin this thread
+        # and the connection fd) for the serve process's whole lifetime.
+        # A timeout or reset while reading becomes the same error answer a
+        # malformed request gets; the finally closes the received fds and
+        # the connection.
+        connection.settimeout(_SESSION_REQUEST_WAIT_S)
         try:
-            message, fds, flags, _ = socket.recv_fds(
-                connection, _SESSION_REQUEST_MAX, 2, socket.MSG_CMSG_CLOEXEC
-            )
+            try:
+                message, fds, flags, _ = socket.recv_fds(
+                    connection, _SESSION_REQUEST_MAX, 2, socket.MSG_CMSG_CLOEXEC
+                )
+            except OSError as exc:
+                raise UnshareError(f"warm session request was not received: {exc}") from exc
             if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC) or len(fds) != 2:
                 raise UnshareError("malformed warm session request")
             request = _decode_request(message)
@@ -1090,14 +1189,26 @@ def _answer(connection: socket.socket, pool: _SessionPool) -> None:
             connection.send(msgspec.json.encode(answer))
 
 
-def _accept(listener: socket.socket, pool: _SessionPool) -> None:
-    """Answer each connection on its own thread until *listener* shuts down."""
+def _accept(
+    listener: socket.socket, queue: _ConnectionQueue, *, _pool: _SessionPool | None = None
+) -> None:
+    """Hand each accepted connection to *queue* until *listener* shuts down.
+
+    A slot is taken before ``accept`` so excess connections wait in the
+    kernel backlog, holding no thread or descriptor here; the queue
+    releases the slot once the request is answered (or the queued
+    connection is closed at shutdown). *_pool* is accepted only for
+    callers that still pass the pool positionally.
+    """
     while True:
+        if not queue.acquire_slot():
+            return
         try:
             connection, _ = listener.accept()
         except OSError:
+            queue.release_slot()
             return  # shut down: the build command has finished
-        threading.Thread(target=_answer, args=(connection, pool), daemon=True).start()
+        queue.submit(connection)
 
 
 def serve_sessions(command: list[str], *, workers: int) -> int:
@@ -1112,12 +1223,15 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
     directory = writable_temp_dir("rebrew_sessions_")
     address = str(directory / "control")
     pool = _SessionPool(workers)
+    queue = _ConnectionQueue(pool, workers)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     try:
         with _short_path(address) as path:
             listener.bind(path)
         listener.listen()
-        threading.Thread(target=_accept, args=(listener, pool), daemon=True).start()
+        threading.Thread(
+            target=_accept, args=(listener, queue), daemon=True, name="rebrew-session-accept"
+        ).start()
         child = subprocess.Popen(command, env={**os.environ, SESSIONS_ENV: address})
         try:
             return child.wait()
@@ -1138,5 +1252,6 @@ def serve_sessions(command: list[str], *, workers: int) -> int:
         with contextlib.suppress(OSError):  # never bound, or already shut down
             listener.shutdown(socket.SHUT_RDWR)
         listener.close()
+        queue.close()
         pool.close()
         remove_temp_dir(directory)

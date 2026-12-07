@@ -235,10 +235,7 @@ class _Exporter:
     def close(self) -> None:
         if self._closed.is_set():
             self._thread.join(SHUTDOWN_SECONDS)
-            client = getattr(self, "_client", None)
-            if client is not None:
-                client.close()
-                self._client = None
+            self._close_client()
             return
         self._closed.set()
         # Blocking put: a full queue at shutdown would silently drop the
@@ -246,11 +243,26 @@ class _Exporter:
         # so join() below would time out while the thread was still alive.
         self._queue.put(None)
         self._thread.join(SHUTDOWN_SECONDS)
-        client = getattr(self, "_client", None)
+        self._close_client()
+
+    def _close_client(self) -> None:
+        """Close the pooled client, and any raced replacement, exactly once.
+
+        The swap under ``_lock`` makes concurrent closes safe (two
+        closers cannot both close one client) and makes the sweep
+        complete: a ``_post`` that created a fresh client after a
+        timed-out join stores it under the same lock, so the next
+        ``close`` reaps it instead of leaking its pool. The worker
+        itself never swaps the client out, so while it runs a second
+        close's sweep can close the client mid-post; the in-flight post
+        then fails and counts the batch lost, which the first close's
+        timed-out join already accepted.
+        """
+        with self._lock:
+            client, self._client = getattr(self, "_client", None), None
         if client is not None:
             with suppress(Exception):
                 client.close()
-            self._client = None
 
     def _run(self) -> None:
         done = False
@@ -290,10 +302,15 @@ class _Exporter:
             # `*_proxy` / `SSL_CERT_FILE` must not reroute the span POST.
             # Lazily created so instances built without __init__ (tests)
             # still export through a client closed on the next _post.
-            client = getattr(self, "_client", None)
-            if client is None:
-                client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
-                self._client = client
+            with self._lock:
+                client = self._client
+                if client is None:
+                    # A batch drained after close() (the join timed out)
+                    # still posts once on a fresh client; _close_client
+                    # under this lock is what reaps it, so it cannot leak
+                    # past the next close().
+                    client = httpx.Client(timeout=EXPORT_TIMEOUT_SECONDS, trust_env=False)
+                    self._client = client
             resp = client.post(self._url, json=payload)
             try:
                 raise_for_status = getattr(resp, "raise_for_status", None)
