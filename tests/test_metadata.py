@@ -1472,9 +1472,10 @@ class TestProvenance:
             == "2026-01-01T00:00:00+00:00"
         )
         assert validate_metadata_field("updated_at", "") == ""
-        for bad in ("2026-01-01T00:00:00", "not-a-date"):
-            with pytest.raises(ValueError, match="updated_at requires a timezone"):
-                validate_metadata_field("updated_at", bad)
+        with pytest.raises(ValueError, match="updated_at requires a timezone"):
+            validate_metadata_field("updated_at", "2026-01-01T00:00:00")
+        with pytest.raises(ValueError, match="updated_at is not an ISO 8601 timestamp"):
+            validate_metadata_field("updated_at", "not-a-date")
 
     def test_verification_measured_at_requires_an_aware_stamp(self) -> None:
         from rebrew.metadata.functions import validate_provenance_table

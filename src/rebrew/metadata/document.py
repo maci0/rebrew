@@ -96,7 +96,10 @@ def parse_stamp(value: str, *, field: str) -> datetime:
     try:
         stamp = datetime.fromisoformat(raw)
     except ValueError:
-        raise ValueError(f"{field} requires a timezone") from None
+        # An unparseable stamp is not a zone-less one: naming the timezone
+        # here sent hand-edited metadata repair after an offset the row
+        # already had (or never could parse), hiding the real defect.
+        raise ValueError(f"{field} is not an ISO 8601 timestamp: {value.strip()!r}") from None
     if stamp.tzinfo is None or stamp.utcoffset() is None:
         raise ValueError(f"{field} requires a timezone")
     return stamp

@@ -217,8 +217,15 @@ class TestParseStamp:
     def test_unparseable_or_zoneless_raises_field_error(self, bad: str) -> None:
         from rebrew.metadata.document import parse_stamp
 
-        with pytest.raises(ValueError, match="changed_at requires a timezone"):
+        with pytest.raises(ValueError, match="changed_at requires a timezone|ISO 8601"):
             parse_stamp(bad, field="changed_at")
+
+    def test_unparseable_stamp_names_the_parse_failure_not_the_zone(self) -> None:
+        from rebrew.metadata.document import parse_stamp
+
+        for bad in ("garbage", "2026-13-02T03:04:05+00:00", "2026-01-02T03:04:05+00:00junk"):
+            with pytest.raises(ValueError, match="changed_at is not an ISO 8601 timestamp"):
+                parse_stamp(bad, field="changed_at")
 
     def test_history_event_accepts_lowercase_z(self) -> None:
         from rebrew.metadata.functions import _history_event
@@ -227,5 +234,5 @@ class TestParseStamp:
         assert _history_event({**row, "changed_at": "2026-01-02T03:04:05z"})["changed_at"] == (
             "2026-01-02T03:04:05+00:00"
         )
-        with pytest.raises(ValueError, match="status history changed_at requires a timezone"):
+        with pytest.raises(ValueError, match="status history changed_at is not an ISO 8601"):
             _history_event({**row, "changed_at": "garbage"})
