@@ -710,13 +710,16 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             name="Runner", status=OK, message="No runner configured (native compiler)"
         )
 
-    if Path(runner).name == "wibo":
+    from rebrew.config.env import pe_runner_name
+
+    if pe_runner_name(runner) == "wibo":
         # `init --install-wibo` writes a relative runner like tools/wibo —
         # resolve it against the project root (and fall back to the shared
         # wibo cache / PATH).
         if shutil.which(runner):
             return CheckResult(name="Runner", status=OK, message=f"{runner} found in PATH")
-        local = Path(runner) if Path(runner).is_absolute() else cfg.root / Path(runner)
+        runner_path = Path(runner.replace("\\", "/"))
+        local = runner_path if runner_path.is_absolute() else cfg.root / runner_path
         if local.exists():
             return CheckResult(name="Runner", status=OK, message=f"wibo found at {local}")
         from rebrew.wibo import find_wibo
@@ -734,7 +737,7 @@ def check_runner(cfg: ProjectConfig) -> CheckResult:
             ),
         )
 
-    if runner == "wine":
+    if pe_runner_name(runner) == "wine":
         # Wine is the compatible default: the docker images run wine
         # (REBREW_RUNNER defaults to wine) and wibo — while faster and
         # headless — FAILS on some tools, so rebrew deliberately does not

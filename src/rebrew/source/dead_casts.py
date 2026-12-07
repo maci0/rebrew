@@ -905,7 +905,15 @@ def _constant_sites(raw: bytes, specs: list[str]) -> dict[int, bytes]:
         ):
             raise ValueError(f"expected LINE:COLUMN=NAME, got {spec!r}")
         line, column = int(line_text), int(column_text)
-        if not (1 <= line <= len(lines) and 1 <= column <= len(lines[line - 1])):
+        # A CRLF line's trailing ``\r`` is part of the terminator, not a
+        # column a user can name: bound by the line without it, so the same
+        # LINE:COLUMN spec means the same position on LF and CRLF checkouts.
+        line_len = (
+            len(lines[line - 1]) - (1 if lines[line - 1].endswith(b"\r") else 0)
+            if 1 <= line <= len(lines)
+            else 0
+        )
+        if not (1 <= line <= len(lines) and 1 <= column <= line_len):
             raise ValueError(f"constant position outside the source: {position}")
         offset = starts[line - 1] + column - 1
         if offset in sites:

@@ -93,6 +93,16 @@ class TestSplitCompilerRunner:
         assert runner == ""
         assert command == "cl"
 
+    def test_exe_suffixed_and_windows_spelled_runners_detected(self) -> None:
+        """``wine.exe`` and a backslash-spelled ``tools\\wibo`` name the same
+        runners; a Windows checkout must not lose runner detection."""
+        runner, _ = split_compiler_runner({"command": r"wine.exe C:\tools\CL.EXE"})
+        assert runner == "wine.exe"
+        runner, _ = split_compiler_runner({"command": r"tools\wibo.exe toolchain\CL.EXE"})
+        assert runner == r"tools\wibo.exe"
+        runner, _ = split_compiler_runner({"command": "WINE.EXE /vc/CL.EXE"})
+        assert runner == "WINE.EXE"
+
     def test_default_command(self) -> None:
         runner, command = split_compiler_runner({})
         assert runner == "wine"

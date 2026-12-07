@@ -654,6 +654,17 @@ class TestSafeShlexSplit:
         assert safe_shlex_split(r"a\\b") == [r"a\b"]
         assert safe_shlex_split(r'"C:\\a"') == [r"C:\a"]
 
+    def test_windows_backslash_paths_survive(self) -> None:
+        """POSIX shlex treats ``\\`` as an escape and eats every separator in a
+        Windows-spelled compiler path or include; those tokens stay literal."""
+        from rebrew.utils import safe_shlex_split
+
+        assert safe_shlex_split(r"wine C:\tools\CL.EXE /O2") == ["wine", r"C:\tools\CL.EXE", "/O2"]
+        assert safe_shlex_split(r"wine tools\msvc\CL.EXE") == ["wine", r"tools\msvc\CL.EXE"]
+        assert safe_shlex_split(r"/IC:\VC98\include") == [r"/IC:\VC98\include"]
+        assert safe_shlex_split(r'/I"C:\Program Files\include"') == [r"/IC:\Program Files\include"]
+        assert safe_shlex_split(r'wine "tools/MS VC/CL.EXE"') == ["wine", "tools/MS VC/CL.EXE"]
+
 
 class TestWatchFiles:
     def test_failed_run_reported_then_continues(

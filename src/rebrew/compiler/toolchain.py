@@ -1747,8 +1747,10 @@ def image_uses_wine(spec: ToolchainSpec) -> bool:
 
 def select_host_pe_runner(runner: str) -> str:
     """Apply a loader override while retaining a configured path for that loader."""
-    name = Path(runner).name.lower()
-    if name not in PE_RUNNERS:
+    from rebrew.config.env import pe_runner_name
+
+    name = pe_runner_name(runner)
+    if not name:
         return runner
     selected = pe_runner_override()
     return selected if selected and selected != name else runner

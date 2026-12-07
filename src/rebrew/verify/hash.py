@@ -24,6 +24,7 @@ from rebrew.utils import (
     is_racy_stat,
     path_is_relative_to,
     resolved_path,
+    safe_shlex_split,
     sha256_file,
 )
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
@@ -334,14 +335,12 @@ def cflags_equivalent(stored: str, current: str) -> bool:
     tokenize at all: an unbalanced quote makes a stored CFLAGS string
     unreadable rather than wrong, and the entry is re-verified once.
     """
-    import shlex
-
     if not (stored and current):
         return False
     if stored == current:
         return True
     try:
-        return shlex.split(stored) == shlex.split(current)
+        return safe_shlex_split(stored) == safe_shlex_split(current)
     except ValueError:
         return False
 
@@ -535,15 +534,13 @@ def _external_includes_hash(cfg: ProjectConfig) -> str:
     ``include_fingerprint`` memoizes their header path lists and reads the
     header contents each time to detect edits.
     """
-    import shlex
-
     from rebrew.compiler.cache import include_fingerprint
 
     inc_dirs: list[str] = []
     inc = compiler_dir(getattr(cfg, "compiler_includes", None))
     if inc:
         inc_dirs.append(inc)
-    for flag in shlex.split(getattr(cfg, "base_cflags", "") or ""):
+    for flag in safe_shlex_split(getattr(cfg, "base_cflags", "") or ""):
         if flag.startswith("-I"):
             inc_dirs.append(flag[2:])
     h = hashlib.sha256()
@@ -830,14 +827,12 @@ def source_hash(filepath: Path) -> str:
 
 @lru_cache(maxsize=_FLAG_SPLIT_CACHE_MAX)
 def _split_flags(flags: str) -> tuple[str, ...]:
-    """``shlex.split`` memoized on the raw string.
+    """``safe_shlex_split`` memoized on the raw string.
 
     Base and per-function CFLAGS are the same handful of strings across a
     whole batch, so the tokenization is pure repeated work.
     """
-    import shlex
-
-    return tuple(shlex.split(flags))
+    return tuple(safe_shlex_split(flags))
 
 
 def entry_headers_fp(

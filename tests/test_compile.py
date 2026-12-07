@@ -111,6 +111,19 @@ class TestResolveClCommand:
         result = resolve_cl_command(cfg)
         assert result == ["wine", str(tmp_path / "tools/CL.EXE"), "--wrapper-arg"]
 
+    def test_windows_spelled_runner_and_compiler(self, tmp_path: Path) -> None:
+        """A config written with backslashes resolves the same on POSIX:
+        the runner is still stripped as a runner and the CL path is rooted."""
+        fake = tmp_path / "tools" / "msvc" / "CL.EXE"
+        fake.parent.mkdir(parents=True)
+        fake.write_bytes(b"MZ")
+        cfg = ProjectConfig(
+            root=tmp_path,
+            compiler_command=r"wine tools\msvc\CL.EXE",
+        )
+        result = resolve_cl_command(cfg)
+        assert result == ["wine", str(fake)]
+
 
 # ---------------------------------------------------------------------------
 # compile_and_compare — unit-level logic tests (no real compiler)

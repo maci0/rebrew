@@ -39,7 +39,7 @@ def resolve_runner_path(runner: str, root: Path) -> str:
     compile workdir is a temp dir, so they must be anchored to the project
     root (this is the config shape ``rebrew init --install-wibo`` writes).
     """
-    rp = Path(runner)
+    rp = Path(runner.replace("\\", "/"))
     if rp.is_absolute() or ("/" not in runner and "\\" not in runner):
         return runner
     return str(root / rp)
@@ -54,7 +54,7 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     Approximates ``VCVARS32.BAT`` for invoking CL.EXE under Wine.
     """
     from rebrew.compiler.toolchain import select_host_pe_runner
-    from rebrew.config import PE_RUNNERS
+    from rebrew.config.env import pe_runner_name
 
     env = {**os.environ}
     # The runner must come from the project config.  An ambient value (a
@@ -64,18 +64,18 @@ def msvc_env_from_config(cfg: ProjectConfig) -> dict[str, str]:
     env.pop("REBREW_COMPILER_RUNNER", None)
     parts = safe_shlex_split(cfg.compiler_command)
     runner = cfg.compiler_runner
-    if not runner and parts and Path(parts[0]).name.lower() in PE_RUNNERS:
+    if not runner and parts and pe_runner_name(parts[0]):
         runner = parts[0]
     runner = select_host_pe_runner(runner)
     # Basename match ("tools/wibo" is still wibo) so WINEDEBUG applies to
     # the --install-wibo config shape.
-    if runner and Path(runner).name.lower() in PE_RUNNERS:
+    if runner and pe_runner_name(runner):
         env["WINEDEBUG"] = "-all"
     if runner:
         env["REBREW_COMPILER_RUNNER"] = resolve_runner_path(runner, cfg.root)
     # Skip the runner prefix (wine/wibo/zine) to find the CL.EXE path
     # (match basenames so "tools/wibo /vc/CL.EXE" is handled correctly)
-    cl_parts = [p for p in parts if Path(p).name.lower() not in PE_RUNNERS]
+    cl_parts = [p for p in parts if not pe_runner_name(p)]
     if cl_parts:
         cl_path = Path(cl_parts[0])
         if not cl_path.is_absolute():

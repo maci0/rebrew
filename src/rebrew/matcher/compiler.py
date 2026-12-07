@@ -14,7 +14,6 @@ lazy import copy
 lazy import itertools
 lazy import math
 lazy import os
-lazy import shlex
 lazy import shutil
 lazy import subprocess
 lazy import tempfile
@@ -317,13 +316,15 @@ def _ensure_wine_env(env: dict[str, str] | None, cmd: list[str]) -> dict[str, st
     when the first command token is ``wine`` or ``wibo``. ``zine`` is not
     listed here: its host-compile path does not go through this helper.
     """
+    from rebrew.config.env import pe_runner_name
+
     if env is not None:
-        cmd_head = Path(cmd[0]).name.lower() if cmd else ""
+        cmd_head = pe_runner_name(cmd[0]) if cmd else ""
         if cmd_head in {"wine", "wibo"} and "WINEDEBUG" not in env:
             env = {**env, "WINEDEBUG": "-all"}
         return env
     env = {**os.environ}
-    cmd_head = Path(cmd[0]).name.lower() if cmd else ""
+    cmd_head = pe_runner_name(cmd[0]) if cmd else ""
     if cmd_head in {"wine", "wibo"}:
         env["WINEDEBUG"] = "-all"
     return env
@@ -408,12 +409,17 @@ except Exception as exc:  # import cycle or a plugin that raises: resolve on fir
 
 def _compiler_cmd_parts(cl_cmd: str, env: dict[str, str] | None) -> list[str]:
     from rebrew.compiler.toolchain import select_host_pe_runner
+    from rebrew.config.env import pe_runner_name
 
     parts = safe_shlex_split(cl_cmd)
     if parts:
         parts[0] = select_host_pe_runner(parts[0])
     runner = select_host_pe_runner(env.get("REBREW_COMPILER_RUNNER", "").strip()) if env else ""
-    if runner and (not parts or Path(parts[0]).name.lower() != Path(runner).name.lower()):
+    if runner and (
+        not parts
+        or not pe_runner_name(parts[0])
+        or pe_runner_name(parts[0]) != pe_runner_name(runner)
+    ):
         parts = [runner, *parts]
     return parts
 
@@ -648,7 +654,7 @@ def build_candidate_obj_only(
             obj_file, err = compile_to_obj(
                 cfg,
                 src_path,
-                shlex.split(cflags),
+                safe_shlex_split(cflags),
                 workdir,
                 # The key hashes this run's temp source dir, so a stored
                 # entry could never be read back; it would only evict others.
@@ -673,7 +679,7 @@ def build_candidate_obj_only(
                 remove_temp_dir(base)
 
     src_name = f"cand{source_ext}"
-    all_flags = shlex.split(cflags)
+    all_flags = safe_shlex_split(cflags)
     # Per-target version defines (targets.<name>.defines) — the raw
     # subprocess path must compile with the same flags compile_to_obj
     # applies, or GA/diff results diverge from verify for shared
@@ -842,16 +848,18 @@ def build_candidate(
             source_code, encoding="utf-8", errors="surrogateescape", newline=""
         )
 
-        cmd = _compiler_cmd_parts(cl_cmd, env) + shlex.split(cflags) + [f"/I{inc_dir}", src_name]
+        cmd = (
+            _compiler_cmd_parts(cl_cmd, env) + safe_shlex_split(cflags) + [f"/I{inc_dir}", src_name]
+        )
         if extra_sources:
             for es in extra_sources:
                 shutil.copy2(es, workdir)
                 cmd.append(Path(es).name)
 
-        link_head = shlex.split(link_cmd) if link_cmd else ["/link"]
+        link_head = safe_shlex_split(link_cmd) if link_cmd else ["/link"]
         cmd += (
             link_head
-            + shlex.split(ldflags)
+            + safe_shlex_split(ldflags)
             + [f"/LIBPATH:{lib_dir}", f"/OUT:{exe_name}", f"/MAP:{map_name}"]
         )
 

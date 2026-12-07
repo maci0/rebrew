@@ -41,7 +41,6 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 lazy import os
-lazy import shlex
 lazy import subprocess
 lazy import sys
 lazy import typing
@@ -59,6 +58,7 @@ lazy from rebrew.utils import (
     parse_c_integer_literal,
     read_source_text,
     run_process_group,
+    safe_shlex_split,
     split_source_lines,  # noqa: F401
     strip_comment_blocks,
 )
@@ -1513,7 +1513,7 @@ def _run_build(
     shell metacharacters in ``--build-cmd``.
     """
     try:
-        argv = shlex.split(build_cmd)
+        argv = safe_shlex_split(build_cmd)
     except ValueError as exc:
         error_exit(f"invalid --build-cmd: {exc}", json_mode=json_mode)
     if not argv:

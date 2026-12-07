@@ -347,6 +347,9 @@ from rebrew.config.env import (
     parse_env_log_level as parse_env_log_level,
 )
 from rebrew.config.env import (
+    pe_runner_name as pe_runner_name,
+)
+from rebrew.config.env import (
     pe_runner_override as pe_runner_override,
 )
 from rebrew.config.env import (
@@ -575,6 +578,7 @@ __all__ = [
     "parse_bool",
     "parse_env_bool",
     "parse_env_log_level",
+    "pe_runner_name",
     "pe_runner_override",
     "profile_flags_style",
     "project_default_target",

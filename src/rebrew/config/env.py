@@ -748,6 +748,20 @@ def check_env_wineprefix(raw: str) -> None:
 PE_RUNNERS = ("wine", "wibo", "zine")
 
 
+def pe_runner_name(value: str) -> str:
+    """Normalized runner basename of *value*: both separators, lowercased, no ``.exe``.
+
+    ``wine.exe``, ``WINE.EXE``, ``tools/wibo`` and a backslash-spelled
+    ``tools\\wibo`` all name the runner ``wine``/``wibo`` — a Windows-spelled
+    executable or a vendored tree must not silently stop being recognized as
+    a PE loader just because the host separator differs or the ``.exe``
+    suffix is present. ``Path(...).name`` only recognizes the host
+    separator. Empty when *value* names no runner.
+    """
+    name = value.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+    return name if name in PE_RUNNERS else ""
+
+
 def _check_pe_runner(raw: str) -> None:
     if raw.strip() and raw.strip() not in PE_RUNNERS:
         raise ConfigError("REBREW_RUNNER must be wine, wibo, or zine")

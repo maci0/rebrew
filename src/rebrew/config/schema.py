@@ -695,18 +695,21 @@ def split_compiler_runner(compiler: dict[str, Any]) -> tuple[str, str]:
     if "runner" in compiler:
         return as_str(compiler.get("runner"), "", "compiler.runner"), command_raw
 
+    from rebrew.utils import safe_shlex_split
+
+    parts = safe_shlex_split(command_raw)
     try:
-        parts = shlex.split(command_raw)
+        shlex.split(command_raw)
     except ValueError as exc:
-        # An unbalanced quote is a config typo, and the naive split below
-        # cannot tell where the runner ends: the whole string lands in the
-        # command either way, so the compile fails on argv rather than here.
-        config_warn(f"compiler.command is not shell-parseable ({exc}); splitting on whitespace")
-        parts = command_raw.split()
+        if "\\" not in command_raw:
+            # An unbalanced quote is a config typo, and the naive split below
+            # cannot tell where the runner ends: the whole string lands in the
+            # command either way, so the compile fails on argv rather than here.
+            config_warn(f"compiler.command is not shell-parseable ({exc}); splitting on whitespace")
 
-    from rebrew.config.env import PE_RUNNERS
+    from rebrew.config.env import pe_runner_name
 
-    if parts and Path(parts[0]).name.lower() in PE_RUNNERS:
+    if parts and pe_runner_name(parts[0]):
         runner = parts[0]
         return runner, command_raw
 

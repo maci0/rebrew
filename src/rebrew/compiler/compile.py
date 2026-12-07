@@ -179,12 +179,12 @@ lazy from rebrew.config import (
     DEFAULT_COMPILE_TIMEOUT,
     DEFAULT_RECOMPILE_CONCURRENCY,
     DEFAULT_RECOMPILE_RETRIES,
-    PE_RUNNERS,
     ConfigError,
     ProjectConfig,
     check_env_job_compile_socket,
     compiler_dir,
     parse_env_bool,
+    pe_runner_name,
     pe_runner_override,
     project_endpoint_allowed,
     validate_http_url,
@@ -364,16 +364,12 @@ def resolve_cl_command(cfg: ProjectConfig) -> list[str]:
     if (
         runner
         and cmd_parts
-        and Path(cmd_parts[0]).name.lower() == Path(runner).name.lower()
+        and pe_runner_name(cmd_parts[0])
+        and pe_runner_name(cmd_parts[0]) == pe_runner_name(runner)
         and len(cmd_parts) > 1
     ):
         cmd_parts = cmd_parts[1:]
-    if (
-        not runner
-        and cmd_parts
-        and Path(cmd_parts[0]).name.lower() in PE_RUNNERS
-        and len(cmd_parts) > 1
-    ):
+    if not runner and cmd_parts and pe_runner_name(cmd_parts[0]) and len(cmd_parts) > 1:
         runner = cmd_parts[0]
         cmd_parts = cmd_parts[1:]
 
