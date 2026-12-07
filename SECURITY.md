@@ -97,11 +97,15 @@ the composite action's `github-token` input, the test job's
 previous-run lookup (`GH_TOKEN` env on that step only) and its
 first-party `actions/download-artifact` restore (`github-token`
 input, with a per-job `actions: read` grant in `test:`); pytest,
-ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`). `run:` bodies never interpolate context values — branch, run id and
-matrix Python reach the shell through `env:` (`HEAD_BRANCH`/
-`CURRENT_RUN_ID`/`MATRIX_PYTHON_VERSION`, commit d956f86fb), and the
-timings lookup's `jq` is pinned via `tools/ci_apt_install.sh` rather
-than taken from the runner image. In `toolchain-sync.yml`, it also reaches the nightly
+ruff and mypy never see it (commit 155c17890, `.github/workflows/ci.yml`).
+No workflow interpolates an attacker-controlled `${{ }}` value (such as a
+fork branch name) inside a `run:` script: the timings lookup passes
+branch/run-id/repo/workflow via `env:` (`HEAD_BRANCH`/`CURRENT_RUN_ID`/
+`GH_REPO`/`WORKFLOW_NAME`) and binds the run id with `gh api --argjson`,
+the coverage-skip echo passes matrix Python the same way
+(`MATRIX_PYTHON_VERSION`), and the lookup installs its `jq` explicitly
+(`tools/ci_apt_install.sh jq`; commit d956f86fb) rather than taken from
+the runner image. In `toolchain-sync.yml`, it also reaches the nightly
 `check-updates` step, which reports pin drift without applying changes;
 a versionless (digit-free) release tag is classified as a moving source
 to re-download and re-hash, not static (`is_moving_release_url` in
@@ -257,10 +261,10 @@ uses GitHub Releases. See the [release procedure](CONTRIBUTING.md#cut-a-release)
   where one was refused, and a traceback, but no peer address. Neither
   server retains the request query or an unknown path either: the
   dashboard reduces its stored line to `METHOD` + a known route (else
-  `/unknown`) at `_stamp_request`, and ops logs only `_route()` (known
-  op/`health`/`metrics`, else `/unknown`, commits f03416986/7071f636b) —
-  so a `?q=` search name or a caller-supplied path segment is not kept
-  in either log.
+  `/unknown`) at `_stamp_request`, and ops logs the bounded `_route()`
+  label (known op/`health`/`metrics`, else `/unknown`, commits
+  f03416986/7071f636b) — so a `?q=` search name, a caller-supplied or
+  unknown path segment, or a query value is not kept in either log.
   The dashboard's more specific Host-refusal, over-capacity, and
   unhandled-error lines follow the same rule.
 - BinSync overlay checks source, signature, and comment targets. Prototype
