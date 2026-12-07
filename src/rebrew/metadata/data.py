@@ -39,6 +39,7 @@ lazy from rebrew.metadata.document import (
     MetadataDocCache,
     build_metadata_key_index,
     clear_metadata_doc_cache,
+    copy_file_index,
     load_metadata_doc,
     load_metadata_for_write,
     parse_stamp,
@@ -83,16 +84,6 @@ def clear_data_cache() -> None:
         _DATA_FILE_INDEX_OWNER.clear()
 
 
-def _index_copy(
-    index: dict[str, list[tuple[str, int, dict[str, Any]]]],
-) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
-    """A per-call copy of a built index: new dict, new lists, new row dicts."""
-    return {
-        path: [(module, va, dict(entry)) for module, va, entry in rows]
-        for path, rows in index.items()
-    }
-
-
 def _invalidate_data_cache(path: Path) -> None:
     """Drop the cached parse for *path* (resolved) after a write."""
     pop_metadata_doc_cache(_data_metadata_cache, path.resolve())
@@ -131,7 +122,7 @@ def data_file_index(
         if _DATA_FILE_INDEX_OWNER.get(key) is cached:
             found = _DATA_FILE_INDEX.get(key)
             if found is not None:
-                return _index_copy(found)
+                return copy_file_index(found)
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in cached.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
@@ -144,14 +135,14 @@ def data_file_index(
     with _DATA_FILE_INDEX_LOCK:
         existing_index = _DATA_FILE_INDEX.get(key)
         if existing_index is not None and _DATA_FILE_INDEX_OWNER.get(key) is cached:
-            return _index_copy(existing_index)
+            return copy_file_index(existing_index)
         _DATA_FILE_INDEX[key] = index
         _DATA_FILE_INDEX_OWNER[key] = cached
         while len(_DATA_FILE_INDEX) > _DATA_FILE_INDEX_MAX:
             oldest = next(iter(_DATA_FILE_INDEX))
             del _DATA_FILE_INDEX[oldest]
             _DATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return _index_copy(index)
+    return copy_file_index(index)
 
 
 def _data_index_rows(

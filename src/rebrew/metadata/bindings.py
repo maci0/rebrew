@@ -19,6 +19,7 @@ lazy from pathlib import Path
 from rebrew.errors import RebrewError
 lazy from rebrew.c_syntax.parser import extract_function_name_from_line, strip_declspecs
 lazy from rebrew.metadata.anchors import metadata_comments, parse_address_anchors
+lazy from rebrew.metadata.document import copy_file_index
 lazy from rebrew.utils import (
     fold_ident,
     preset_module_key,
@@ -871,16 +872,6 @@ def _metadata_module_index(
     return _module_index_copy(index)
 
 
-def _file_index_copy(
-    index: dict[str, list[tuple[str, int, dict[str, Any]]]],
-) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
-    """A per-call copy of a built file index: new dict, new lists, new row dicts."""
-    return {
-        path: [(module, va, dict(entry)) for module, va, entry in rows]
-        for path, rows in index.items()
-    }
-
-
 def _file_index_rows(
     entries_by_key: dict[tuple[str, int], dict[str, Any]], rel: str
 ) -> list[tuple[str, int, dict[str, Any]]]:
@@ -920,7 +911,7 @@ def _metadata_file_index(
         if _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
             cached = _METADATA_FILE_INDEX.get(key)
             if cached is not None:
-                return _file_index_copy(cached)
+                return copy_file_index(cached)
     index: dict[str, list[tuple[str, int, dict[str, Any]]]] = {}
     for (module, va), entry in entries_by_key.items():
         stored = str(entry.get("file", "")).replace("\\", "/")
@@ -931,14 +922,14 @@ def _metadata_file_index(
     with _METADATA_FILE_INDEX_LOCK:
         existing_index = _METADATA_FILE_INDEX.get(key)
         if existing_index is not None and _METADATA_FILE_INDEX_OWNER.get(key) is entries_by_key:
-            return _file_index_copy(existing_index)
+            return copy_file_index(existing_index)
         _METADATA_FILE_INDEX[key] = index
         _METADATA_FILE_INDEX_OWNER[key] = entries_by_key
         while len(_METADATA_FILE_INDEX) > _METADATA_FILE_INDEX_MAX:
             oldest = next(iter(_METADATA_FILE_INDEX))
             del _METADATA_FILE_INDEX[oldest]
             _METADATA_FILE_INDEX_OWNER.pop(oldest, None)
-    return _file_index_copy(index)
+    return copy_file_index(index)
 
 
 def _relative_posix(path: Path, base: Path) -> str:

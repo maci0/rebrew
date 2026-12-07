@@ -341,6 +341,16 @@ def node_operator(node: Any, source_bytes: bytes) -> str:
     return node_text(op, source_bytes).strip() if op is not None else ""
 
 
+def unwrap_parens(node: Any) -> Any:
+    """Strip surrounding ``parenthesized_expression`` nodes (comments ignored)."""
+    while node is not None and node.type == "parenthesized_expression":
+        inner = [c for c in node.named_children if c.type != "comment"]
+        if len(inner) != 1:
+            return node
+        node = inner[0]
+    return node
+
+
 def walk_tree[R](root: Any, step: Callable[[Any], Generator[Any, Any, R]]) -> R:
     """Run the depth-first walk *step* from *root* without one Python frame per tree level.
 

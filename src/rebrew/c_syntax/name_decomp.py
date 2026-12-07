@@ -49,6 +49,7 @@ from rebrew.cli import (
     require_config,
 )
 from rebrew.decompiler import BACKEND_HELP_CHOICES, complete_backends
+lazy from rebrew.c_syntax.parser import unwrap_parens
 lazy from rebrew.c_syntax.struct_recover import (
     PSEUDO_TYPES,
     TYPE_WIDTHS,
@@ -193,15 +194,6 @@ _CAST_INDEX_WIDTHS = {
 }
 
 
-def _unwrap_parens(node: Any) -> Any:
-    while node is not None and node.type == "parenthesized_expression":
-        inner = [c for c in node.named_children if c.type != "comment"]
-        if len(inner) != 1:
-            return node
-        node = inner[0]
-    return node
-
-
 def _specifier_type(node: Any, data: bytes) -> str:
     from rebrew.c_syntax.parser import node_text
 
@@ -236,8 +228,8 @@ def _parse_cast_index_subscript(sub_node: Any, data: bytes) -> tuple[str, str, i
 
     if sub_node.type != "subscript_expression":
         return None
-    arg = _unwrap_parens(sub_node.child_by_field_name("argument"))
-    idx_node = _unwrap_parens(sub_node.child_by_field_name("index"))
+    arg = unwrap_parens(sub_node.child_by_field_name("argument"))
+    idx_node = unwrap_parens(sub_node.child_by_field_name("index"))
     if (
         arg is None
         or arg.type != "cast_expression"
@@ -246,7 +238,7 @@ def _parse_cast_index_subscript(sub_node: Any, data: bytes) -> tuple[str, str, i
     ):
         return None
     type_desc = arg.child_by_field_name("type")
-    val = _unwrap_parens(arg.child_by_field_name("value"))
+    val = unwrap_parens(arg.child_by_field_name("value"))
     if type_desc is None or val is None or val.type != "identifier":
         return None
     cast_info = _cast_pointee(type_desc, data)
@@ -290,27 +282,27 @@ def _pointer_vars(text: str) -> set[str]:
         elif kind == "cast_expression":
             type_desc = node.child_by_field_name("type")
             if type_desc is not None and _cast_pointee(type_desc, data) is not None:
-                val = _unwrap_parens(node.child_by_field_name("value"))
+                val = unwrap_parens(node.child_by_field_name("value"))
                 if val is not None:
                     if val.type == "identifier":
                         out.add(node_text(val, data))
                     elif val.type == "pointer_expression" and node_operator(val, data) == "&":
-                        inner = _unwrap_parens(val.child_by_field_name("argument"))
+                        inner = unwrap_parens(val.child_by_field_name("argument"))
                         if inner is not None and inner.type == "identifier":
                             out.add(node_text(inner, data))
                         elif inner is not None and inner.type == "subscript_expression":
-                            sub_arg = _unwrap_parens(inner.child_by_field_name("argument"))
+                            sub_arg = unwrap_parens(inner.child_by_field_name("argument"))
                             if sub_arg is not None and sub_arg.type == "identifier":
                                 out.add(node_text(sub_arg, data))
                     elif val.type == "binary_expression" and node_operator(val, data) == "+":
-                        left = _unwrap_parens(val.child_by_field_name("left"))
-                        right = _unwrap_parens(val.child_by_field_name("right"))
+                        left = unwrap_parens(val.child_by_field_name("left"))
+                        right = unwrap_parens(val.child_by_field_name("right"))
                         if (
                             left is not None
                             and left.type == "pointer_expression"
                             and node_operator(left, data) == "&"
                         ):
-                            left = _unwrap_parens(left.child_by_field_name("argument"))
+                            left = unwrap_parens(left.child_by_field_name("argument"))
                         if (
                             left is not None
                             and left.type == "identifier"
@@ -319,12 +311,12 @@ def _pointer_vars(text: str) -> set[str]:
                         ):
                             out.add(node_text(left, data))
                     elif val.type == "subscript_expression":
-                        sub_arg = _unwrap_parens(val.child_by_field_name("argument"))
+                        sub_arg = unwrap_parens(val.child_by_field_name("argument"))
                         if sub_arg is not None and sub_arg.type == "identifier":
                             out.add(node_text(sub_arg, data))
         elif kind == "subscript_expression":
-            sub_arg = _unwrap_parens(node.child_by_field_name("argument"))
-            sub_idx = _unwrap_parens(node.child_by_field_name("index"))
+            sub_arg = unwrap_parens(node.child_by_field_name("argument"))
+            sub_idx = unwrap_parens(node.child_by_field_name("index"))
             if (
                 sub_arg is not None
                 and sub_arg.type == "identifier"
@@ -333,7 +325,7 @@ def _pointer_vars(text: str) -> set[str]:
             ):
                 out.add(node_text(sub_arg, data))
         elif kind == "field_expression" and node_operator(node, data) == "->":
-            arg = _unwrap_parens(node.child_by_field_name("argument"))
+            arg = unwrap_parens(node.child_by_field_name("argument"))
             if arg is not None and arg.type == "identifier":
                 out.add(node_text(arg, data))
         stack.extend(reversed(node.named_children))
@@ -494,8 +486,8 @@ def apply_known_names(
         if node.type in ("comment", "string_literal", "char_literal"):
             continue
         if node.type == "assignment_expression" and node_operator(node, raw_bytes) == "=":
-            left = _unwrap_parens(node.child_by_field_name("left"))
-            right = _unwrap_parens(node.child_by_field_name("right"))
+            left = unwrap_parens(node.child_by_field_name("left"))
+            right = unwrap_parens(node.child_by_field_name("right"))
             if (
                 left is not None
                 and left.type == "identifier"
@@ -573,8 +565,8 @@ def _subscript_field(
 ) -> tuple[str, str, int, int] | None:
     from rebrew.c_syntax.parser import node_text
 
-    sub_arg = _unwrap_parens(sub.child_by_field_name("argument"))
-    sub_idx = _unwrap_parens(sub.child_by_field_name("index"))
+    sub_arg = unwrap_parens(sub.child_by_field_name("argument"))
+    sub_idx = unwrap_parens(sub.child_by_field_name("index"))
     if (
         sub_arg is None
         or sub_arg.type != "identifier"
@@ -614,7 +606,7 @@ def _rewrite_expr_node(
 
     # 1. ``&((T *)var)[idx]`` or ``&var[idx]``
     if kind == "pointer_expression" and node_operator(node, data) == "&":
-        inner = _unwrap_parens(node.child_by_field_name("argument"))
+        inner = unwrap_parens(node.child_by_field_name("argument"))
         if inner is not None and inner.type == "subscript_expression":
             ci = _parse_cast_index_subscript(inner, data)
             if ci is not None:
@@ -635,7 +627,7 @@ def _rewrite_expr_node(
 
     # 2. ``*(T *)(var + N)`` or ``*(T *)&var[i]`` / ``*(T *)var[i]``
     if kind == "pointer_expression" and node_operator(node, data) == "*":
-        cast_node = _unwrap_parens(node.child_by_field_name("argument"))
+        cast_node = unwrap_parens(node.child_by_field_name("argument"))
         if cast_node is None or cast_node.type != "cast_expression":
             return None
         type_desc = cast_node.child_by_field_name("type")
@@ -648,14 +640,14 @@ def _rewrite_expr_node(
         cast_w = type_width(cast_type)
         if cast_w is None:
             return None
-        val = _unwrap_parens(cast_node.child_by_field_name("value"))
+        val = unwrap_parens(cast_node.child_by_field_name("value"))
         if val is None:
             return None
 
         # ``*(T *)(var + N)``
         if val.type == "binary_expression" and node_operator(val, data) == "+":
-            left = _unwrap_parens(val.child_by_field_name("left"))
-            right = _unwrap_parens(val.child_by_field_name("right"))
+            left = unwrap_parens(val.child_by_field_name("left"))
+            right = unwrap_parens(val.child_by_field_name("right"))
             if (
                 left is not None
                 and left.type == "identifier"
@@ -677,7 +669,7 @@ def _rewrite_expr_node(
         # ``*(T *)&var[i]`` / ``*(T *)var[i]``
         sub = val
         if sub.type == "pointer_expression" and node_operator(sub, data) == "&":
-            sub = _unwrap_parens(sub.child_by_field_name("argument"))
+            sub = unwrap_parens(sub.child_by_field_name("argument"))
         if sub is not None and sub.type == "subscript_expression":
             sf = _subscript_field(sub, data, var_structs, layouts, elem_widths)
             if sf is not None:
@@ -707,8 +699,8 @@ def _rewrite_expr_node(
 
     # 4. Bare ``var + N`` (address arithmetic on a known pointer var)
     if kind == "binary_expression" and node_operator(node, data) == "+":
-        left = _unwrap_parens(node.child_by_field_name("left"))
-        right = _unwrap_parens(node.child_by_field_name("right"))
+        left = unwrap_parens(node.child_by_field_name("left"))
+        right = unwrap_parens(node.child_by_field_name("right"))
         if (
             left is not None
             and left.type == "identifier"

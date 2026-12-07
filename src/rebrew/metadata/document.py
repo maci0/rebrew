@@ -168,6 +168,16 @@ def clear_metadata_doc_cache(
         cache.clear()
 
 
+def copy_file_index(
+    index: dict[str, list[tuple[str, int, dict[str, Any]]]],
+) -> dict[str, list[tuple[str, int, dict[str, Any]]]]:
+    """A per-call copy of a built file index: new dict, new lists, new row dicts."""
+    return {
+        path: [(module, va, dict(entry)) for module, va, entry in rows]
+        for path, rows in index.items()
+    }
+
+
 def _doc_cache_file(path: Path) -> Path:
     """Parsed-document cache beside the project, not beside the locked store."""
     return path.parent / ".rebrew" / "metadata-doc" / f"{path.name}.json"

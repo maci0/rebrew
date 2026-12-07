@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-lazy import hashlib
 lazy import shutil
 lazy import subprocess
 lazy import tomllib
@@ -15,7 +14,7 @@ import typer
 
 from rebrew.cli import EXIT_MISMATCH, RootOption, console, error_exit, json_print, require_root
 from rebrew.errors import RebrewError
-lazy from rebrew.utils import atomic_write_bytes, read_toml_text, run_process_group
+lazy from rebrew.utils import atomic_write_bytes, read_toml_text, run_process_group, sha256_file
 
 #: Bounded wait for the ``patch`` subprocess: without it a hung ``patch`` (e.g.
 #: waiting on stdin despite ``--batch``, or a wedged filesystem) hangs the
@@ -100,13 +99,6 @@ def _inside(root: Path, path: Path) -> Path:
     return candidate
 
 
-def sha256(path: Path) -> str:
-    """Lowercase SHA-256 hex digest of *path*'s bytes, streamed to avoid
-    holding a whole file in memory for large archives."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def verify_pristine(root: Path, manifest: Manifest) -> None:
     """Every listed file matches its hash and the pristine tree holds no other file."""
     listed: dict[Path, str] = {}
@@ -127,7 +119,7 @@ def verify_pristine(root: Path, manifest: Manifest) -> None:
     errors = [
         f"{path.relative_to(root)}: sha256 differs from {manifest.checksums.relative_to(root)}"
         for path, digest in listed.items()
-        if path.is_relative_to(manifest.pristine) and (not path.is_file() or sha256(path) != digest)
+        if path.is_relative_to(manifest.pristine) and (not path.is_file() or sha256_file(path) != digest)
     ]
     errors += [
         f"{path.relative_to(root)}: not in {manifest.checksums.relative_to(root)}"
