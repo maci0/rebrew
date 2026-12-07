@@ -137,7 +137,7 @@ function setFunctionsEmptyMessage() {
     }
     bindEmptyClear("empty-clear-fn", "q");
   } else {
-    el.innerHTML = "No functions recorded for this target yet. Register their source bindings, then <button id='empty-r-fn' class='link-button'>Reload</button>.";
+    el.innerHTML = "No functions recorded for this target yet. Register their source bindings, then <button type='button' id='empty-r-fn' class='link-button'>Reload</button>.";
   }
 }
 function bindEmptyClear(btnId, inputId) {
@@ -150,7 +150,7 @@ function setGlobalsEmptyMessage() {
     el.innerHTML = "No globals match this search. <button type='button' id='empty-clear-gq' class='link-button'>Clear search</button> or try another name.";
     bindEmptyClear("empty-clear-gq", "gq");
   } else {
-    el.innerHTML = "No globals recorded for this target yet. Register globals in data metadata, then <button id='empty-r-gq' class='link-button'>Reload</button>.";
+    el.innerHTML = "No globals recorded for this target yet. Register globals in data metadata, then <button type='button' id='empty-r-gq' class='link-button'>Reload</button>.";
   }
 }
 function syncError() {
@@ -486,9 +486,9 @@ function renderSummary(s) {
   // Same order as the Status select.
   for (const k of Object.keys(byStatus).sort()) cards.push([k, byStatus[k], k, "Filter Functions by " + k]);
   // A div cannot be named, so title rides in a visually-hidden span after the
-  // visible text (WCAG 2.5.3); a button exposes its hint as an accessible
-  // description, so a screen-reader user hears "Filter Functions by EXACT"
-  // without it leaking into the accessible name.
+  // visible text (WCAG 2.5.3); a button names itself with its visible text
+  // (aria-label) and takes the hint as its accessible description, since
+  // name-from-content would fold the hidden hint into the name and repeat it.
   $("cards").innerHTML = cards.map(([k, v, status, title], i) => {
     const mark = status ? statusMark(status) : "";
     const label = mark ? "<span class='label " + mark + "'>" : "<span class=label>";
@@ -498,7 +498,8 @@ function renderSummary(s) {
       const pressed = currentView === "functions" && $("status").value === status;
       const active = pressed ? " active" : "";
       return "<button type=button class='card" + active + "' data-status='" + esc(status)
-        + "' aria-describedby='" + hintId + "' aria-pressed='" + (pressed ? "true" : "false") + "'>"
+        + "' aria-label='" + esc(v + " " + k) + "' aria-describedby='" + hintId
+        + "' aria-pressed='" + (pressed ? "true" : "false") + "'>"
         + inner + "<span class=visually-hidden id='" + hintId + "'>" + esc(title) + "</span></button>";
     }
     return "<div class=card>" + inner
@@ -1202,6 +1203,7 @@ INDEX_HTML = """<!doctype html>
   select, input { min-height: 2.75rem; padding: .3rem .5rem; min-width: 10rem;
     font: inherit; border: 1px solid var(--rb-line); border-radius: var(--rb-radius);
     background: var(--rb-surface); color: inherit; }
+  input::placeholder { color: var(--rb-faint); opacity: 1; }
   :focus-visible { outline: 3px solid var(--rb-accent); outline-offset: 2px; }
   h1 { font-size: var(--rb-size-title); letter-spacing: var(--rb-track-display);
     margin: -1.5rem -1.5rem 1rem; padding: .75rem 1.5rem;
@@ -1299,7 +1301,7 @@ __STATUS_FORCED__
 <p id="boot-status" role="status">Loading coverage…</p>
 <noscript><p id="no-script">The dashboard needs JavaScript to load coverage data.
   Enable it for this page, then reload.</p></noscript>
-<p id="no-targets" hidden>No readable targets. Check project inputs or the selected snapshots, then <button id="empty-r-targets" class="link-button">Reload</button>.</p>
+<p id="no-targets" hidden>No readable targets. Check project inputs or the selected snapshots, then <button type="button" id="empty-r-targets" class="link-button">Reload</button>.</p>
 <div id="views" class="views" hidden role="tablist" aria-label="Coverage views">
 <button type="button" role="tab" id="tab-functions" data-view="functions"
   aria-controls="view-functions" class="btn active" aria-selected="true" tabindex="0">Functions</button>
@@ -1367,7 +1369,7 @@ __STATUS_FORCED__
 <div id="view-sections" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-sections" hidden>
 <h2 class="visually-hidden">Sections</h2>
 <p id="sections-hint" hidden></p>
-<p id="sections-empty" hidden>No section stats for this target yet. Check the target binary, then <button id="empty-r-sections" class="link-button">Reload</button>.</p>
+<p id="sections-empty" hidden>No section stats for this target yet. Check the target binary, then <button type="button" id="empty-r-sections" class="link-button">Reload</button>.</p>
 <div id="sections-results" class="table-scroll" tabindex="0" role="region"
   aria-label="Section results" aria-busy="false" hidden>
 <table id="sections-rows"><caption class="visually-hidden">Per-section cell stats</caption><thead><tr>
@@ -1397,7 +1399,7 @@ __STATUS_FORCED__
 <div id="view-history" class="view-panel" role="tabpanel" tabindex="-1" aria-labelledby="tab-history" hidden>
 <h2 class="visually-hidden">Status history</h2>
 <p id="history-hint" hidden></p>
-<p id="history-empty" hidden>No status changes recorded for this target yet. Comparisons record history, then <button id="empty-r-history" class="link-button">Reload</button>.</p>
+<p id="history-empty" hidden>No status changes recorded for this target yet. Comparisons record history, then <button type="button" id="empty-r-history" class="link-button">Reload</button>.</p>
 <div id="history-results" class="table-scroll" tabindex="0" role="region"
   aria-label="History results" aria-busy="false" hidden>
 <table id="history-rows"><caption class="visually-hidden">Recent status changes</caption><thead><tr>

@@ -43,6 +43,12 @@ def test_progress_separates_assembly_and_semantic_verdicts() -> None:
     assert "comparison scaffold" not in text
     target["file"]["matched_bytes"] = 100
     assert "Raw file equals reference" in render(report, "2026-10-18")
+    # role="img" hides the <text> bars from assistive tech, so <desc> must
+    # carry the same values (WCAG 1.1.1).
+    desc = root.find(".//{http://www.w3.org/2000/svg}desc")
+    assert desc is not None
+    assert "test<&>.exe:" in desc.text
+    assert "Code accounting: 90 / 100 bytes (90.0%)." in desc.text
     target["functions"]["total"] = 8
     assert "1 function still to match" in render(report, "2026-10-18")
     target["naked_matched"] = 8
@@ -110,6 +116,11 @@ def test_function_map_uses_address_order_and_distinct_verdicts() -> None:
     text = " ".join(root.itertext())
     assert "game<&>.exe" in text
     assert "5 blocks, including libraries" in text
+    desc = root.find(".//{http://www.w3.org/2000/svg}desc")
+    assert desc is not None
+    assert "5 blocks including libraries, 1 library" in desc.text
+    assert "1 exact c" in desc.text
+    assert "1 pending." in desc.text
 
 
 def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
@@ -132,6 +143,10 @@ def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
     assert "EXACT records at reference VA · 2 / 10 records" in text
     assert "Placement: map/COFF symbols, bounded aliases and section-relative layout spans." in text
     assert "3 displaced · 1 other drift · 2 unchecked records" in text
+    desc = root.find(".//{http://www.w3.org/2000/svg}desc")
+    assert desc is not None
+    assert "Initialized data bytes verified: 10 / 100 bytes (10.0%)." in desc.text
+    assert "3 displaced, 1 other drift, 2 unchecked records." in desc.text
     assert "Bytes: 60 drift · 20 unchecked · 10 untracked" in text
     rects = root.findall(".//{http://www.w3.org/2000/svg}rect")
     assert [r.attrib["width"] for r in rects if r.attrib.get("height") == "10"] == [
@@ -152,7 +167,7 @@ def test_data_chart_separates_bytes_symbols_and_exact_placement() -> None:
 
 def test_data_chart_without_data_reports_unavailable_percentages() -> None:
     chart = render({"targets": {"game": {}}}, "today", data=True)
-    assert chart.count("N/A") == 3
+    assert chart.count("(N/A)") == 3  # once per bar in <desc>, plus the printed percent
     assert "100.0%" not in chart
 
 

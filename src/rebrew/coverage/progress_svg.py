@@ -21,7 +21,9 @@ MAP_COLORS = {
     "PROVEN": ("#ffc68b", "Proven only"),
     "NEAR_MATCHING": ("#e9a047", "Near match"),
     "SIZE_MISMATCH": ("#c16f45", "Size differs"),
-    "PENDING": ("#394a59", "Pending"),
+    # Pending and the bar track share #5a6b7a: #394a59 sat at ~2:1 on the
+    # #101820 ground, below the 3:1 non-text floor for a mark that carries data.
+    "PENDING": ("#5a6b7a", "Pending"),
     "COMPILE_ERROR": ("#f16c85", "Compile error"),
 }
 
@@ -71,14 +73,29 @@ def render_map(rows: dict[str, list[tuple[int, str]]], date: str) -> str:
     """
     heights = {name: 56 + 5 * ((len(items) + 132) // 133) for name, items in rows.items()}
     height = 150 + sum(heights.values())
+    # role="img" makes every <text> child presentational, so the counts a
+    # sighted reader gets from the labels must also live in <desc> (WCAG 1.1.1).
+    detail = " ".join(
+        f"{name}: {len(items):,} blocks including libraries"
+        + "".join(
+            f", {n:,} {MAP_COLORS[state][1].lower()}"
+            for state, n in Counter(state for _, state in items).most_common()
+        )
+        + "."
+        for name, items in rows.items()
+    )
+    map_description = (
+        "One block per catalogued function, ordered by address. "
+        f"{detail} "
+        "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
+        "Block area is a function count, not byte coverage."
+    )
     parts = [
         '<svg xmlns="http://www.w3.org/2000/svg" width="715" '
         f'height="{height}" viewBox="0 0 715 {height}" role="img" '
         'aria-labelledby="title description">',
         '<title id="title">Address-ordered function map</title>',
-        '<desc id="description">One block per catalogued function, ordered by address. '
-        "Exact C, reloc C, assembly, library and unfinished verdicts have separate colors. "
-        "Block area is a function count, not byte coverage.</desc>",
+        f'<desc id="description">{escape(map_description)}</desc>',
         f'<rect width="715" height="{height}" rx="16" fill="#101820"/>',
         '<g font-family="DejaVu Sans, sans-serif">',
         '<text x="24" y="32" font-size="18" fill="#f1f6fa">FUNCTION MAP</text>',
@@ -160,13 +177,22 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f'text-anchor="{anchor}">{escape(value)}</text>'
         )
 
+    # role="img" hides every <text> child from assistive tech, so each printed
+    # value is mirrored here and folded into <desc> before returning (WCAG 1.1.1).
+    alt: list[str] = []
+
     def bar(y: int, label: str, detail: str, count: int, total: int, color: str) -> None:
         if not 0 <= count <= total:
             raise ValueError(f"Inconsistent metric counts for {label}")
         percent = (1000 * count // total) / 10 if total else None
+        alt.append(
+            f"{label}: {detail} ({percent:.1f}%)."
+            if percent is not None
+            else f"{label}: {detail} (N/A)."
+        )
         text(40, y, f"{label} · {detail}", 12)
         text(675, y, f"{percent:.1f}%" if percent is not None else "N/A", 17, color, "end")
-        parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="#394a59"/>')
+        parts.append(f'<rect x="40" y="{y + 9}" width="635" height="10" fill="#5a6b7a"/>')
         if total and count:
             parts.append(
                 f'<rect x="40" y="{y + 9}" width="{635 * count / total:.2f}" '
@@ -188,6 +214,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             f'<rect x="24" y="{y}" width="667" height="204" '
             'rx="10" fill="#18242f" stroke="#2a3b49"/>'
         )
+        alt.append(f"{name}:")
         text(40, y + 27, name, 16, "#f1f6fa")
         if data:
             metrics = target.get("data", {})
@@ -237,6 +264,10 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 total,
                 "#c3a7ff",
             )
+            alt.append(
+                f"{displaced:,} displaced, {drift - displaced:,} other drift, {unchecked:,} unchecked records. "
+                f"Bytes: {buckets.get('drift', 0):,} drift, {buckets.get('unchecked', 0):,} unchecked, {buckets.get('untracked', 0):,} untracked."
+            )
             text(
                 40,
                 y + 176,
@@ -280,6 +311,10 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
         file_matched = image.get("matched_bytes", 0)
         detail = f"{file_matched:,} / {file_total:,} bytes" if file_total else "no image compared"
         bar(y + 137, "Raw file, original offsets", detail, file_matched, file_total, "#ffc68b")
+        alt.append(
+            f"{assembly:,} assembly matches, {total - matched:,} "
+            f"function{'s' if total - matched != 1 else ''} still to match."
+        )
         text(
             40,
             y + 176,
@@ -299,6 +334,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
                 else "No built image compared"
             )
         )
+        alt.append(f"{label}.")
         text(40, y + 192, label, 11, "#55dbac" if equal else "#ffc68b")
 
     y = 80 + 216 * len(targets)
@@ -325,6 +361,7 @@ def render(report: dict[str, Any], date: str, *, data: bool = False) -> str:
             "Placement: map/COFF symbols, bounded aliases and section-relative layout spans.",
             11,
         )
+    parts[2] = f'<desc id="description">{escape(description + " " + " ".join(alt))}</desc>'
     parts.extend(["</g>", "</svg>"])
     return "\n".join(parts) + "\n"
 

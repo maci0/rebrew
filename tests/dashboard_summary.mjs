@@ -126,11 +126,11 @@ for (const staleFailure of [false, true]) {
 		element("status-reference-list").innerHTML,
 		/<dt class='st status-EXACT'>EXACT<\/dt><dd>Compiled bytes match the target exactly\.<\/dd>/,
 	);
-	// Button cards: hint in a visually-hidden description span, never repeated
-	// in the accessible name.
+	// Button cards: aria-label carries the visible text so name-from-content
+	// cannot fold the hidden hint into the name; the hint stays the description.
 	assert.match(
 		element("cards").innerHTML,
-		/<button[^>]*aria-describedby='card-desc-\d+'[^>]*><span class=value>1<\/span> <span class='label st status-EXACT'>EXACT<\/span><span class=visually-hidden id='card-desc-\d+'>Filter Functions by EXACT<\/span><\/button>/,
+		/<button[^>]*aria-label='1 EXACT'[^>]*aria-describedby='card-desc-\d+'[^>]*><span class=value>1<\/span> <span class='label st status-EXACT'>EXACT<\/span><span class=visually-hidden id='card-desc-\d+'>Filter Functions by EXACT<\/span><\/button>/,
 	);
 	assert.match(
 		element("cards").innerHTML,
