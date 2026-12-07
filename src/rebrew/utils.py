@@ -1260,9 +1260,14 @@ def read_compile_source(filepath: Path) -> str:
     need a real Unicode decode (and must pass the detected encoding on
     write-back); feeding its output into a UTF-8-only compile staging
     rewrite turns ``Caf\\xe9`` into UTF-8 ``Caf\\xc3\\xa9`` and breaks
-    byte-identical string literals under MSVC.
+    byte-identical string literals under MSVC.  ``newline=""`` disables
+    universal-newline translation, so a CRLF source keeps its CR bytes on
+    Windows (where the default would collapse them to LF and a later
+    write-back would silently change line endings).
     """
-    return filepath.read_text(encoding="utf-8", errors="surrogateescape")
+    return filepath.read_text(
+        encoding="utf-8", errors="surrogateescape", newline=""
+    )
 
 
 def source_newline(text: str) -> str:

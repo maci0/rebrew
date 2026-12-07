@@ -38,7 +38,9 @@ def diec_env(diec: Path) -> dict[str, str]:
     libdir = diec.parent / "lib"
     if libdir.is_dir():
         existing = env.get("LD_LIBRARY_PATH", "")
-        env["LD_LIBRARY_PATH"] = f"{libdir}:{existing}" if existing else str(libdir)
+        env["LD_LIBRARY_PATH"] = (
+            os.pathsep.join((str(libdir), existing)) if existing else str(libdir)
+        )
     return env
 
 

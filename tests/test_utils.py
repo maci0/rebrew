@@ -889,6 +889,18 @@ class TestSourceEncoding:
         atomic_write_text(out, text, encoding="utf-8", errors="surrogateescape")
         assert out.read_bytes() == original
 
+    def test_read_compile_source_preserves_crlf(self, tmp_path: Path) -> None:
+        """CRLF must survive the compile read on every platform.
+
+        Text mode without ``newline=""`` translates CRLF to LF (universal
+        newlines), so on Windows a CRLF source silently became LF and a
+        write-back changed its line endings.
+        """
+        f = tmp_path / "crlf.c"
+        original = b"int f(void) { return 1; }\r\nint g;\r\n"
+        f.write_bytes(original)
+        assert read_compile_source(f) == original.decode("utf-8")
+
     def test_atomic_write_text_surrogateescape_roundtrip(self, tmp_path: Path) -> None:
         """GA best.c writes must accept surrogateescaped compile seeds."""
         f = tmp_path / "best.c"
