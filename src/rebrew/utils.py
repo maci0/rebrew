@@ -1226,7 +1226,7 @@ def binary_fingerprint(binary: str | Path) -> str:
     fingerprint = f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_ctime_ns}"
     if is_racy_stat(st.st_mtime_ns):
         with contextlib.suppress(OSError):
-            fingerprint += f":{hashlib.sha256(path.read_bytes()).hexdigest()}"
+            fingerprint += f":{sha256_file(path)}"
     return fingerprint
 
 
@@ -2523,7 +2523,7 @@ def watch_files(
             content = ""
             if is_racy_stat(st.st_mtime_ns):
                 try:
-                    content = hashlib.sha256(p.read_bytes()).hexdigest()
+                    content = sha256_file(p)
                 except OSError:
                     content = ""
             out[p] = (st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content)

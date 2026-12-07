@@ -19,7 +19,13 @@ lazy from collections.abc import Iterable
 lazy from pathlib import Path
 lazy from typing import Any
 
-from rebrew.utils import BYTES_PER_MIB, is_racy_stat, path_is_relative_to, resolved_path
+from rebrew.utils import (
+    BYTES_PER_MIB,
+    is_racy_stat,
+    path_is_relative_to,
+    resolved_path,
+    sha256_file,
+)
 lazy from rebrew.config import ProjectConfig, compiler_dir, source_date_epoch
 
 #: mtime within this window of now may sit on a coarse stat tick: an
@@ -253,7 +259,7 @@ def fresh_entry_fingerprint(
         ):
             if _is_racy(mtime_ns):
                 try:
-                    now = hashlib.sha256(Path(path_str).read_bytes()).hexdigest()
+                    now = sha256_file(Path(path_str))
                 except OSError:
                     now = None
                 if now is not None and fingerprint.source_hash == now:
@@ -272,7 +278,7 @@ def fresh_entry_fingerprint(
     fresh_fingerprint = entry_fingerprint(cfg, entry)
     if fresh_fingerprint is not None and _is_racy(fresh_fingerprint.mtime_ns):
         try:
-            now = hashlib.sha256(Path(fresh_fingerprint.path).read_bytes()).hexdigest()
+            now = sha256_file(Path(fresh_fingerprint.path))
         except OSError:
             now = None
         if now is not None and now != fresh_fingerprint.source_hash:
@@ -353,7 +359,7 @@ def _package_source_fingerprint() -> tuple[tuple[str, int, int, int, int, str], 
         content = ""
         if _is_racy(st.st_mtime_ns):
             try:
-                content = hashlib.sha256(path.read_bytes()).hexdigest()
+                content = sha256_file(path)
             except OSError:
                 content = "unreadable"
         entries.append((str(path), st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns, content))
@@ -404,7 +410,9 @@ def _compare_logic_hash() -> str:
             h.update(b"\x00")
             continue
         try:
-            h.update(Path(path_str).read_bytes())
+            with Path(path_str).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1 << 20), b""):
+                    h.update(chunk)
         except OSError:
             # The stat succeeded but the read did not: fold the same
             # unreadable marker in rather than skipping the module.

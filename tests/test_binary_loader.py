@@ -528,15 +528,19 @@ class TestDetectFormat:
 
 class TestLoadBinaryCache:
     def setup_method(self) -> None:
+        from rebrew.formats import binary_loader
         from rebrew.formats.binary_loader import _iat_slot_cache, _load_binary_cache
 
         _load_binary_cache.clear()
+        binary_loader._load_binary_cache_bytes = 0
         _iat_slot_cache.clear()
 
     def teardown_method(self) -> None:
+        from rebrew.formats import binary_loader
         from rebrew.formats.binary_loader import _iat_slot_cache, _load_binary_cache
 
         _load_binary_cache.clear()
+        binary_loader._load_binary_cache_bytes = 0
         _iat_slot_cache.clear()
 
     def test_cache_hit(self, tmp_path: Path) -> None:

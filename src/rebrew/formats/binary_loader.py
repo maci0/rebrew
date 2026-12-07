@@ -26,6 +26,7 @@ import logging
 import os
 import threading
 import types
+from collections import OrderedDict
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -517,7 +518,8 @@ def _load_macho(fat_or_binary: lief.MachO.FatBinary | lief.MachO.Binary, path: P
 # ---------------------------------------------------------------------------
 
 
-_load_binary_cache: dict[tuple[str, str], BinaryInfo] = {}
+_load_binary_cache: OrderedDict[tuple[str, str], BinaryInfo] = OrderedDict()
+_load_binary_cache_bytes = 0
 _LOAD_BINARY_CACHE_MAX = 16
 #: Most file bytes the cached entries may hold together, counting each by its file size (what
 #: ``BinaryInfo.data`` keeps once read). A larger file is loaded and not kept. An entry keeps no
@@ -537,8 +539,10 @@ def cache_pe_layouts() -> Token[bool]:
 
 def clear_binary_cache() -> None:
     """Drop memoized parsed binaries, so the next load re-parses from disk."""
+    global _load_binary_cache_bytes
     with _load_binary_lock:
         _load_binary_cache.clear()
+        _load_binary_cache_bytes = 0
 
 
 # Bounded memo for :func:`iat_slot_vas` (IAT slot VAs).  Keyed on
@@ -604,6 +608,7 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
         rather than combining one image's sections with another image's bytes.
 
     """
+    global _load_binary_cache_bytes
     path = Path(path)
 
     # The documented contract (and round_trip's error handling) expects a
@@ -644,9 +649,11 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
                 and cached_ino == ino
                 and cached._cache_ctime_ns == ctime_ns
             ):
-                _load_binary_cache[cache_key] = _load_binary_cache.pop(cache_key)
+                _load_binary_cache.move_to_end(cache_key)
                 return cached
-            _load_binary_cache.pop(cache_key, None)
+            stale = _load_binary_cache.pop(cache_key, None)
+            if stale is not None:
+                _load_binary_cache_bytes -= getattr(stale, "_cache_fsize", 0) or 0
 
     # 16-bit Windows NE executables are parsed natively (Borland Delphi /
     # Turbo Pascal Windows targets) — segments become sections with synthetic
@@ -732,17 +739,20 @@ def load_binary(path: Path, fmt: str = "auto") -> BinaryInfo:
             and getattr(existing, "_cache_ino", None) == ino
         ):
             return existing
-        _load_binary_cache.pop(cache_key, None)
+        stale = _load_binary_cache.pop(cache_key, None)
+        if stale is not None:
+            _load_binary_cache_bytes -= getattr(stale, "_cache_fsize", 0) or 0
         if fsize > _LOAD_BINARY_CACHE_MAX_BYTES:
             return result
         # Evict the least recently used entries until this one fits both bounds.
         while _load_binary_cache and (
             len(_load_binary_cache) >= _LOAD_BINARY_CACHE_MAX
-            or sum(entry._cache_fsize for entry in _load_binary_cache.values()) + fsize
-            > _LOAD_BINARY_CACHE_MAX_BYTES
+            or _load_binary_cache_bytes + fsize > _LOAD_BINARY_CACHE_MAX_BYTES
         ):
-            del _load_binary_cache[next(iter(_load_binary_cache))]
+            _oldest_key, evicted = _load_binary_cache.popitem(last=False)
+            _load_binary_cache_bytes -= getattr(evicted, "_cache_fsize", 0) or 0
         _load_binary_cache[cache_key] = result
+        _load_binary_cache_bytes += fsize
     return result
 
 
