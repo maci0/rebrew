@@ -2930,12 +2930,15 @@ class TestDockerBuildProcessGroup:
 
         monkeypatch.setattr(cli, "run_process_group", _run)
         monkeypatch.setattr(cli, "container_runtime", lambda: "docker")
+        monkeypatch.setenv("SOURCE_DATE_EPOCH", "1767225600")
         rc, log = cli._docker_build("rebrew/msvc-6.0:6.0", tmp_path, stream=False)
         assert rc == 0
         assert log == "log lineerr line"
         assert calls[0]["argv"] == [
             "docker",
             "build",
+            "--build-arg",
+            "SOURCE_DATE_EPOCH=1767225600",
             "-t",
             "rebrew/msvc-6.0:6.0",
             str(tmp_path),
@@ -2955,9 +2958,12 @@ class TestDockerBuildProcessGroup:
 
         monkeypatch.setattr(cli, "run_process_group", _run)
         monkeypatch.setattr(cli, "container_runtime", lambda: "docker")
+        monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
         rc, log = cli._docker_build("rebrew/base:latest", tmp_path, stream=True)
         assert (rc, log) == (1, "")
         assert "capture_output" not in calls[0]["kwargs"]
+        # No caller epoch: pin 0 instead of stamping the build wall clock.
+        assert "SOURCE_DATE_EPOCH=0" in calls[0]["argv"]
 
 
 class TestGeneratedBaseDependency:

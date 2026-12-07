@@ -2,6 +2,9 @@
 
 ### Performance
 
+- **Fixed:** CI now installs the pinned Rust toolchain (`tools/ci_install_rust.sh`, `RUST_VERSION` 1.99.1) before `uv sync` builds the python-flirt sdist, instead of taking whatever rustup the runner image carried; `make rust` installs the same pin locally, and `tests/test_ci_pins.py` holds the Makefile, helper, and `rust-toolchain.toml` in step.
+- **Fixed:** `rebrew toolchain build` passes `SOURCE_DATE_EPOCH` (validated, or 0 when unset) as a Docker build arg, so toolchain image layers that honor it no longer stamp the build wall clock.
+
 - Source-provenance validation no longer builds a `PurePosixPath` per definition on every metadata load, and the include walk folds each component once instead of twice on stale-index retries. The `source_purposes` bench (200 definitions, cold read) dropped from 214 ms to 84 ms CPU.
 
 - **Fixed:** the ops server sent `X-Content-Type-Options: nosniff` twice on every routed response (once explicitly, once from `_SECURITY_HEADERS`); the progress stream sent it once. It is now sent once everywhere.

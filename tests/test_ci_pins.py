@@ -2131,6 +2131,36 @@ class TestCiPins:
             f"Makefile BUN_VERSION={m.group(1)} != CI bun-version={ci_bun.group(1)}"
         )
 
+    def test_rust_pin_aligned_across_makefile_ci_and_toolchain_file(self) -> None:
+        """Rust version must match in Makefile, CI helper, and rust-toolchain.toml.
+
+        CI installs via the pinned helper (tools/ci_install_rust.sh); without
+        it the jobs that `uv sync` the python-flirt sdist took whatever
+        rustup the runner image carried, and the file/Makefile pins were
+        advice CI never enforced. Drift builds the sdist with a different
+        compiler than a contributor's `make setup`.
+        """
+        text = MAKEFILE.read_text(encoding="utf-8")
+        m = re.search(r"(?m)^RUST_VERSION\s*\?=\s*(\S+)\s*$", text)
+        assert m is not None, "RUST_VERSION missing from Makefile"
+        helper = (ROOT / "tools" / "ci_install_rust.sh").read_text(encoding="utf-8")
+        ci_rust = re.search(r'(?m)^RUST_VERSION="(\S+)"$', helper)
+        assert ci_rust is not None, "rust install missing from CI helper"
+        assert m.group(1) == ci_rust.group(1), (
+            f"Makefile RUST_VERSION={m.group(1)} != CI rust={ci_rust.group(1)}"
+        )
+        toolchain = (ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
+        channel = re.search(r'(?m)^channel = "(\S+)"$', toolchain)
+        assert channel is not None, "rust-toolchain.toml channel missing"
+        assert m.group(1) == channel.group(1), (
+            f"Makefile RUST_VERSION={m.group(1)} != rust-toolchain.toml={channel.group(1)}"
+        )
+        # Both jobs that sync the sdist install the pin before syncing.
+        ci = CI_YML.read_text(encoding="utf-8")
+        assert ci.count("bash tools/ci_install_rust.sh") == 2, (
+            "lint and test jobs must both install the pinned Rust before uv sync"
+        )
+
     def test_biome_pin_aligned_across_makefile_ci_and_schema(self) -> None:
         """Biome version must match in Makefile, CI helper, and biome.json.
 

@@ -8,6 +8,7 @@ lazy import subprocess
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 
+lazy from rebrew.config import source_date_epoch
 lazy from rebrew.utils import container_runtime, run_process_group
 
 __all__ = [
@@ -2428,10 +2429,26 @@ def docker_build(
     ``subprocess.run`` timeout or a Ctrl+C SIGKILLs only the docker CLI and
     leaves the build it started holding a build slot under the daemon, so the
     next ``rebrew toolchain build`` of the same image races it.
+
+    ``SOURCE_DATE_EPOCH`` is passed as a build arg so Dockerfiles that honor
+    it (clamping file mtimes, ``__DATE__``/``__TIME__``) produce the same
+    layers for the same inputs instead of stamping the build wall clock;
+    an unset epoch pins 0, the reproducible-builds.org default, rather
+    than leaking real time. ``source_date_epoch()`` validates the value
+    first, so a malformed epoch fails here instead of inside the build.
     """
     run_proc = run_fn if run_fn is not None else run_process_group
     get_runtime = runtime_fn if runtime_fn is not None else container_runtime
-    argv = [get_runtime(), "build", "-t", tag, str(context)]
+    epoch = source_date_epoch() or "0"
+    argv = [
+        get_runtime(),
+        "build",
+        "--build-arg",
+        f"SOURCE_DATE_EPOCH={epoch}",
+        "-t",
+        tag,
+        str(context),
+    ]
     if stream:
         r = run_proc(argv, timeout=DOCKER_BUILD_TIMEOUT_S)
         return r.returncode, ""

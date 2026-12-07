@@ -33,7 +33,7 @@ build/coverage`); the full gates run in CI.
 | **bun** | `BUN_VERSION` (`1.4.5`, CI's `bun-version` in `.github/workflows/ci.yml`) | `tests/dashboard_*.mjs` interaction tests | fails `make test` / `make coverage`; `make test-one` and `make setup` warn; a different version warns |
 | **cc**, **pkg-config**, **json-c** development files | | native runner tests (`build-essential pkg-config libjson-c-dev` on Debian/Ubuntu) | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **JDK** (`java`) | | `make vnu` and the W3C HTML gate (`tests/html_validate.py`) | `make vnu` fails naming java; the HTML tests skip locally (CI installs a JDK) |
-| **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns |
+| **Rust** (cargo + rustc) | `RUST_VERSION` (`1.99.1`, `rust-toolchain.toml`, `tools/ci_install_rust.sh`), maturin `1.15.0` | `python-flirt` sdist build in `make setup` (sdist-only in `uv.lock`) | `make setup` fails naming it; another rustc or maturin version warns; `make rust` installs the pin |
 | **GNU patch** | | vendor tests, `rebrew library vendor` | fails `make test` / `make coverage`; `make test-one` and `make setup` warn |
 | **shellcheck**, **yamllint** | | pre-commit shell and YAML hooks | warns: the hooks exit 0 locally, so `make check` can pass where CI's pre-commit job fails |
 | **biome** | `tools/ci_install_biome.sh` | pre-commit dashboard-JS hook | warns, same shape; `make biome` installs the pin |

@@ -180,6 +180,7 @@ help:
 		'  make clone-resembl      # clone sibling resembl pin into ../resembl (required for uv sync)' \
 		'  make vnu                # install the pinned W3C validator and print the PATH line for it' \
 		'  make biome              # install the pinned Biome CLI and print the PATH line for it' \
+		'  make rust               # install the pinned Rust toolchain (python-flirt sdist build)' \
 		'  make clean              # remove build/dist artifacts and caches' \
 		'  make test               # full suite (uv, test extras, nasm, bun, GNU patch, cc/pkg-config/json-c; vnu optional)' \
 		'  make test-one T=<node>  # one file/nodeid, e.g. T=tests/test_annotation_roundtrip.py::test_roundtrip_multi_target (nasm/bun/extras optional)' \
@@ -475,6 +476,13 @@ warn-biome:
 	  echo "CI installs it, so a clean 'make check' here can still fail after push:"; \
 	  echo "  make biome    # then eval the line it prints"; \
 	fi
+
+# Install the pinned Rust toolchain as CI and verify rustc reports it.
+# `make setup` only warns on drift (the pin is advice locally); this
+# target makes the pin enforceable on a clean host, mirroring `make biome`.
+rust: ensure-bash
+	@set -eu; \
+	bash tools/ci_install_rust.sh
 
 # Install the same verified Biome binary as CI and print its PATH setup.
 biome: ensure-bash warn-curl

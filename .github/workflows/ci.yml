@@ -52,10 +52,13 @@ jobs:
           cache-suffix: all-extras
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install native build prerequisites
-        # python-flirt builds from its sdist; cargo links with cc.
+        # python-flirt builds from its sdist; cargo links with cc. The Rust
+        # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
+        # rust-toolchain.toml) rather than taken from the runner image.
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh build-essential
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         # --all-extras matters for mypy: prove.py's angr/SimProcedure stubs
         # only type-check correctly with angr installed (otherwise mypy
@@ -126,10 +129,13 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install native build prerequisites
         # python-flirt builds from its sdist (cargo links with cc); the vnu
-        # step below runs the W3C validator jar on this JDK.
+        # step below runs the W3C validator jar on this JDK. The Rust
+        # toolchain is pinned (RUST_VERSION in tools/ci_install_rust.sh,
+        # rust-toolchain.toml) rather than taken from the runner image.
         run: |
           set -euo pipefail
           bash tools/ci_apt_install.sh default-jdk build-essential
+          bash tools/ci_install_rust.sh
       - name: Install dependencies
         run: bash tools/ci_uv_sync.sh --locked --all-extras --group similarity
       - name: Install native test prerequisites
