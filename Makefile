@@ -165,9 +165,8 @@ help:
 		'  make lint               # ruff check .' \
 		'  make format             # ruff format (writes)' \
 		'  make format-check       # ruff format --check' \
-		'  make clang-format-check # clang-format the shipped C source (warns and skips without clang-format)' \
+		'  make clang-format-check # clang-format on shipped C source (CI lint job; warns and skips without it)' \
 		'  make mypy               # mypy (matches CI lint job)' \
-		'  make clang-format-check # clang-format on shipped C source (CI lint job)' \
 		'  make audit              # uv audit --locked --ignore-until-fixed PYSEC-2026-2447 (CI lint job)' \
 		'  make check              # pre-commit run --all-files (CI pre-commit job)' \
 		'  make cli-contract       # help and schema checks (CI cli-contract job)' \

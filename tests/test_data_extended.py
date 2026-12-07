@@ -1369,9 +1369,7 @@ class TestDataMoreBranches:
             metadata_fields={"SERVER.0x1000": {"kind": "GLOBAL"}},
         )
         scan = scan_globals(cfg.reversed_dir, cfg)
-        assert scan.type_conflicts == [
-            {"name": "g_x", "types": {"int": ["a.c"], "float": ["b.c"]}}
-        ]
+        assert scan.type_conflicts == [{"name": "g_x", "types": {"int": ["a.c"], "float": ["b.c"]}}]
         from io import StringIO
 
         buf = StringIO()
