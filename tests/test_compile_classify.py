@@ -110,7 +110,10 @@ class TestClassifyCompareResult:
             False, "bytes differ", b"\x55\x89", b"\x55", None, size_mismatch=True
         )
         assert r.status == "SIZE_MISMATCH"
-        assert r.match_percent > 0.0  # still reports over the common prefix
+        # 1 of 2 target bytes matches over the common prefix → exactly 50%.
+        assert r.match_percent == 50.0
+        assert r.delta == 1
+        assert r.matched is False
 
     def test_size_mismatch_in_message(self) -> None:
         r = classify_compare_result(False, "SIZE_MISMATCH", b"\x55", b"\x55", None)

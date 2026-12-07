@@ -1628,7 +1628,11 @@ class TestInjectDummyArray:
             matched = [s for s in (4, 8, 12, 16) if f"[{s}]" in result]
             assert matched, f"seed {seed}: expected pad size in {{4,8,12,16}}, got {result!r}"
             sizes_seen.update(matched)
-        assert sizes_seen, "inject_dummy_array must emit a pad size"
+        # Deterministic seeds 0..19 cover every allowed pad size; pinning
+        # the full set catches a mutation that collapses to one size (or
+        # emits an out-of-set size the per-seed check above would miss only
+        # if the companion size list changed with it).
+        assert sizes_seen == {4, 8, 12, 16}
 
     def test_no_function(self) -> None:
         assert mut_inject_dummy_array("// no function", _rng()) is None

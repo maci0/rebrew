@@ -515,7 +515,11 @@ class TestMergeCli:
                     "--json",
                 ],
             )
-        assert result.exit_code != 0
+        # A ':' separator must be refused as a usage error (exit 2) naming
+        # the expected form, before any inventory write. `!= 0` also passed
+        # for exit 1 (mismatch outcome) or a crash with a different message.
+        assert result.exit_code == 2
+        assert "merges require 0xHEAD=0xTAIL" in result.stderr
         assert (inventory.read_bytes(), inventory.stat()) == before
 
 

@@ -1369,8 +1369,18 @@ class TestDataMoreBranches:
             metadata_fields={"SERVER.0x1000": {"kind": "GLOBAL"}},
         )
         scan = scan_globals(cfg.reversed_dir, cfg)
-        assert scan.type_conflicts  # ensure the conflicts subtitle path runs
-        render_summary(_console(), scan, {".data": {"va": 0x1000, "size": 0x100}})  # type: ignore[arg-type]
+        assert scan.type_conflicts == [
+            {"name": "g_x", "types": {"int": ["a.c"], "float": ["b.c"]}}
+        ]
+        from io import StringIO
+
+        buf = StringIO()
+        render_summary(_console(buf), scan, {".data": {"va": 0x1000, "size": 0x100}})  # type: ignore[arg-type]
+        out = buf.getvalue()
+        # The conflicts subtitle is the only reason this case exists: a
+        # render that drops it (or miscounts) must fail here, not pass.
+        assert "1 type conflicts" in out
+        assert "1 globals (1 annotated, 0 extern-only)" in out
 
     def test_scan_globals_unreadable_skipped(self, tmp_path: Path) -> None:
         cfg = _cfg(tmp_path)

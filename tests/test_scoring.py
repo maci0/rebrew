@@ -980,7 +980,18 @@ class TestDiffRegisterAwareWithRelocs:
         cand = bytes.fromhex("8b 44 24 04 8b 4c 24 08 03 c8 c3")  # ... add eax,ecx vs add ecx,eax
         result = diff_functions(target, cand, reloc_offsets=[1], register_aware=True, as_dict=True)
         assert result is not None
-        assert result["summary"]["reg"] > 0  # register-aware masking classified it
+        # Exactly the one register-only diff is masked as 'reg'; the other
+        # three instructions match exactly and nothing is structural. Looser
+        # (>0 / is-not-None) accepted a mask that also swallowed real diffs.
+        assert result["summary"] == {
+            "exact": 3,
+            "reloc": 0,
+            "reg": 1,
+            "structural": 0,
+            "invalid": 0,
+            "total": 4,
+        }
+        assert [insn["match"] for insn in result["instructions"]] == ["==", "==", "RR", "=="]
 
     def test_summary_reuse_matches_fresh(self) -> None:
         """Passing a display summary via _summary must equal the fresh run."""

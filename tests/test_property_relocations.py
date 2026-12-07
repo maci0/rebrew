@@ -119,6 +119,9 @@ class TestRelocationSpansFuzz:
         binary.write(path)
         info = load_binary(path)
         spans = relocation_spans(info)
-        assert spans
+        # The injected HIGHLOW fixup at RVA 0x1004 (width 4) is the only span.
+        assert spans == [(info.image_base + 0x1004, 4)]
         for address, width in spans:
-            assert extract_bytes_at_va(info, address, width, trim_padding=False) is not None
+            data = extract_bytes_at_va(info, address, width, trim_padding=False)
+            assert data is not None
+            assert len(data) >= width

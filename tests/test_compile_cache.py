@@ -216,11 +216,18 @@ class TestCompileCache:
 
     def test_get_compile_cache_reopens_after_close(self, tmp_path: Path) -> None:
         c1 = get_compile_cache(tmp_path)
+        c1.put("k", b"v")
+        assert get_compile_cache(tmp_path) is c1  # live instance is shared
         c1.close()
         c2 = get_compile_cache(tmp_path)
         assert c2 is not c1
-        assert c2._cache is not None
+        # Reopened store must see the bytes written before close and accept
+        # new ones; a dead handle that only looks non-None would lose both.
+        assert c2.get("k") == b"v"
+        c2.put("k2", b"w")
+        assert c2.get("k2") == b"w"
         c2.close()
+        close_all_caches()
 
     def test_close_waits_for_inflight_lookup(self, tmp_path: Path) -> None:
         """close() must not tear the SQLite handle down under a live get().
@@ -2060,6 +2067,15 @@ class TestGetCompileCache:
         c1 = get_compile_cache(r1)
         c2 = get_compile_cache(r2)
         assert c1 is not c2
+        assert c1 is get_compile_cache(r1)
+        assert c2 is get_compile_cache(r2)
+        # Distinct instances must not share a namespace: a key written via
+        # one root is a miss via the other, and vice versa.
+        c1.put("k", b"one")
+        assert c2.get("k") is None
+        c2.put("k", b"two")
+        assert c1.get("k") == b"one"
+        assert c2.get("k") == b"two"
         close_all_caches()
 
     def test_cache_dir_location(self, tmp_path: Path) -> None:

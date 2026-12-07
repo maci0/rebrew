@@ -64,4 +64,10 @@ def test_compile_and_compare_resolves_relative_include(cfg: Any) -> None:
     """The batch verification entry point must also produce bytes for the same source."""
     src = _source(cfg.root, "src/server_c", "../..")
     res = compile_and_compare(cfg, src, "_exit_code", b"", [], use_cache=False)
+    # Bytes alone prove only that *something* compiled; the include must
+    # have resolved to the real declaration, so the object carries the
+    # unresolved `error_code` reference and a classified (not error) status.
+    assert res.status != "COMPILE_ERROR", res.message
     assert res.full_obj_bytes, res.message
+    # The call relocates against `_error_code`: the header really resolved.
+    assert "_error_code" in res.reloc_symbols.values()
