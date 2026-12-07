@@ -284,6 +284,52 @@ class TestPackagingMetadata:
         missing = [t for t in tags if f"## [{t.lstrip('v')}]" not in text]
         assert missing == [], f"CHANGELOG.md missing sections for tags: {missing}"
 
+    def test_every_changelog_section_has_a_git_tag(self) -> None:
+        """Dated sections must name a released tag, not a cut that never shipped.
+
+        ``## [6.115.0]`` once carried full ``**Breaking:**`` notes and a
+        release commit (``cb38fd878``) but no ``v6.115.0`` tag, so a consumer
+        could not tell whether 6.115.0 existed, which wheel held those
+        breaks, or whether the 6.116.0 notes re-described them.  A section
+        for a version with no tag is either a tag that was never pushed
+        (push it) or notes for a release that never happened (drop the
+        section, or fold its entries into the next tagged release).
+        """
+        import subprocess
+
+        proc = subprocess.run(
+            ["git", "tag", "--merged", "HEAD", "-l", "v*"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if proc.returncode != 0:
+            if os.environ.get("GITHUB_ACTIONS"):
+                pytest.fail("git tag failed in CI: {proc.stderr.strip()}")
+            pytest.skip("not a git checkout (source archive)")
+        tags = {line.strip().lstrip("v") for line in proc.stdout.splitlines() if line.strip()}
+        if not tags:
+            if os.environ.get("GITHUB_ACTIONS"):
+                pytest.fail("expected v* tags in CI (test job checkout must set fetch-tags: true)")
+            pytest.skip("no v* tags in this checkout (shallow/CI clone fetches none)")
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        sections = set(re.findall(r"^## \[(\d+\.\d+\.\d+)\]", text, flags=re.M))
+        # Historical cuts whose tags were never pushed stay readable (and
+        # honest) only while their section says so up front; a bare dated
+        # heading with no tag reads as a release that exists.
+        orphaned = sorted(
+            v
+            for v in sections - tags
+            if not re.search(rf"^## \[{re.escape(v)}\][^\n]*\n\n> Never tagged", text, flags=re.M)
+        )
+        assert orphaned == [], (
+            f"CHANGELOG.md dated section(s) with no git tag: {orphaned} "
+            "(tag the release commit, or drop the section)"
+        )
+
     def test_each_version_has_exactly_one_changelog_section(self) -> None:
         """Two ``## [x.y.z]`` headings split one release's notes in half.
 
@@ -407,7 +453,27 @@ class TestPackagingMetadata:
         unreleased_lines = {
             _norm_changelog_line(line) for line in unreleased.splitlines() if line.strip()
         }
-        headings = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show.stdout, flags=re.M)
+        # A "Never tagged" correction blockquote added after the tag (it
+        # annotates, never describes code the tag lacks) is not a grown
+        # release note; every other added line in a tagged section fails.
+        tagged_versions = {
+            line.strip().lstrip("v")
+            for line in subprocess.run(
+                ["git", "tag", "--merged", "HEAD", "-l", "v*"],
+                cwd=ROOT,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            ).stdout.splitlines()
+            if line.strip()
+        }
+        headings = [
+            v
+            for v in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", show.stdout, flags=re.M)
+            if v in tagged_versions
+        ]
         tagged_sections = _changelog_sections(show.stdout)
         current_sections = _changelog_sections(text)
         for version in headings:

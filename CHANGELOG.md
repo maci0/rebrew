@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Added
+
+- `--no-color` (and `NO_COLOR`, per no-color.org) now disables color in help and text output (`rebrew.cli.disable_color` / `honor_no_color_env`, `rebrew.app.main`); `FORCE_COLOR=0` is honored the same way. No command or flag is removed or renamed.
+
 ### Performance
 
 - The dashboard shell and report stylesheets now squeeze dead CSS whitespace at build time (`theme.squeeze_css`: space around `;,{}>` and after colons, quoted strings and descendant combinators kept). Entry flight drops from 12033 to 12006 bytes zstd (12575 to 12519 gzip); each report page head drops 66 gzip bytes. No rule changes.
@@ -17,6 +21,12 @@
 
 ### Changed
 
+- Ops and dashboard latency is now measured per operation/route instead of only in aggregate: `rebrew ops serve` `/health` and `/metrics` carry per-route latency/error counts, and the coverage dashboard (`docs/dashboard-api.yaml`) carries the same per-route block. Additive only; existing aggregate fields are unchanged.
+- Oversized `REBREW_PROGRESS_FD`-style progress-fd env values are refused as config errors at startup (`6d121b77a`) instead of failing later in the worker.
+- `rebrew.ops.handlers_analysis.APPLY_METADATA_FILE` is removed; the apply digest reads `rebrew.ops.core.APPLY_METADATA_FILE` (`"rebrew-functions.toml"`), the one definition both the digest and `rebrew.ops` already used. No reply field changes.
+- **Breaking:** `rebrew.theme.TOKENS` (re-exported as `rebrew.depgraph.TOKENS`, `rebrew.status_style.TOKENS`) spells `sans` as a real sans stack (`system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`) again, where 6.116.0 spelled it as the mono stack; `mono` is unchanged. Body text renders in the sans stack; a consumer that read `TOKENS["sans"]` expecting mono must read `TOKENS["mono"]`. The terminal `STATUS_COLORS` maps (`rebrew.data.render.STATUS_COLORS`, `rebrew.matching.round_trip.STATUS_COLORS`, `rebrew.status.render.STATUS_COLORS`, `rebrew.todo.render.STATUS_COLORS`, `rebrew.verify.cli.STATUS_COLORS`, `rebrew.verify.test.STATUS_COLORS`) now spell every status with a `bold ` prefix (`bold <colour>`), where `LIBRARY`/`RELOC`/`NEAR_MATCHING`/`SIZE_MISMATCH`/`STUB`/`COMPILE_ERROR` were unbolded; read `TerminalTable`/the status label, not the raw style string, if you compared literals. (Cosmetic values only; no status, exit code, or JSON field changes.)
+- **Breaking:** `rebrew.ops.PROBLEMS` and `rebrew.ops.core.PROBLEMS` drop `414` from `invalid-request` and add `auth-throttled -> (429,)`; a throttled auth failure answers 429 `auth-throttled` instead of the generic mapping. (Dispatch-schema-visible; `DISPATCH_SCHEMA_SHA256` in the entries above already covers it.)
+- **Breaking:** `rebrew.coverage.project.coverage_inputs` returns `rebrew.metadata.storage.Fingerprint` (`rebrew.coverage.project.Fingerprint` is the same alias), and `TomlStore.fingerprint` (`rebrew.metadata.files.TomlStore.fingerprint`, `rebrew.metadata.replication.TomlStore.fingerprint`, `rebrew.metadata.storage.TomlStore.fingerprint`) returns `Fingerprint`: entries are the five stat fields `(path, mtime_ns, ctime_ns, size, ino)`, plus the sixth SHA-256 digest element on fresh-bump reads (see the `metadata_fingerprint` entry). Iterate/index as before; a caller that unpacked exactly five fields must accept the longer tuple, as for `metadata_fingerprint`.
 - **Breaking:** `rebrew.source.merge_sweep.search_partitions` returns a fifth value, `exhausted`: `(partition, score, moves, compile_count, exhausted)`, where 6.116.0 returned four. A caller unpacking `final, best, moves, compiles` now raises `ValueError`; unpack five values, or index `[0]` to `[3]` when the flag is not needed. (D-engines12-004)
 - **Breaking:** the coverage dashboard's `rebrew.coverage.dashboard.INDEX_HTML` and `rebrew.coverage.dashboard_assets.INDEX_HTML` and `rebrew.coverage.dashboard_assets.APP_JS` are the rendered page and script (dashboard card names, accessible names, `type="button"` on generated buttons), `rebrew.coverage.progress_svg.MAP_COLORS` and the progress SVG paint from the shared chrome/status tokens (`PENDING` is the `SKIP` grey `#616873`, where it was `#394a59`; the ground, panels, track and type are the warm `sunken`/`surface`/`pressed` tokens in the mono stack at the shared 2px radius, and the map opens with the `0x` mug chip; the progress SVG also carries counts in `<desc>`), `rebrew.app.builtins.DOMAIN_COMPONENTS` moves the `symbolize` and `check-readability` components to their split CLI modules (see the split entry below), and `rebrew.metadata.files.metadata_fingerprint` entries for a file modified within the last two seconds carry a sixth element, the SHA-256 hex digest of its bytes (`"unreadable"` when it cannot be read), where they were always `(path, mtime_ns, ctime_ns, size, ino)`; older files keep the five-element form. Callers that unpack exactly five fields must accept the longer tuple, and a caller comparing entries element by element across the change must compare the five stat fields. This serves fresh bytes after a same-stat rewrite. Refresh any snapshot holding the old literals; no import moves.
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
@@ -31,12 +41,14 @@
   failure was swallowed and `imports` answered empty. IAT callees then carry
   no name. `rebrew.binary.describe` no longer exposes `parse_import_table`;
   import it from `rebrew.formats.import_table`. (D-engines10-1407)
-- **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`:
-  nothing raised it once `MetadataEntry` was removed, and the module
-  `rebrew.metadata.model` that defined it is gone with it (see the
-  `MetadataEntry` entry below). Catch `ValueError` instead: the metadata
-  writers in `rebrew.metadata.functions` raise it for a rejected field, as
-  they did before. (D-engines10-1810)
+- **Breaking:** `MetadataValidationError` is removed from `rebrew.errors`
+  (and `rebrew.metadata.model`): in 6.116.0 it was defined in
+  `rebrew.metadata.model` as `class MetadataValidationError(RebrewError,
+  ValueError)` and re-exported from `rebrew.errors`; that module is gone
+  with `MetadataEntry` (see the entry below). Catch `ValueError` instead:
+  the metadata writers in `rebrew.metadata.functions` raise it for a
+  rejected field, as they did before, and nothing in 6.116.0 raised
+  `MetadataValidationError` from those writers. (D-engines10-1810)
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a
   target binary whose sections cannot be read (truncated, malformed, or not
   an executable) with `sections: null` and the new required `unread` list
@@ -94,7 +106,7 @@
 - **Breaking:** `rebrew.binary.sections` no longer re-exports `iter_sources`;
   import it from `rebrew.source.discovery`. (D-engines10-1411)
 - **Breaking:** A signature directory's `index.json` key that is not a portable relative path inside that directory is refused, where a FLIRT scan logged a warning and reported no FLIRT candidates, a partial answer that looked whole. Each key is checked before anything is opened, walks through no symlink under its directory, and the joined path is never resolved. Op `rebrew.identify_library` answers 400 `invalid-request` with the detail `flirt_sigs/index.json: key '<key as written>' is not a path inside its directory`, the same whether the named file exists, and `rebrew library identify` raises the new `rebrew.errors.SignatureIndexKeyError` (a `ConfigError`). (D-engines10-2002)
-- **Breaking:** the dispatch schema declares the `rebrew.splat_parse` reply and states the bound its parser enforces: `minimum` 0 and `maximum` 2^63-1 (`rebrew.limits.SPLAT_MAX_INT`, moved there from `rebrew.buildsys.splat_config`) on `rom_end` and on every segment's `rom_start`, `rom_end`, `vram` and `bss_size` and subsegment's `rom_start`. The worker checks its replies against the bound too. (D-engines10-1601)
+- **Breaking:** the dispatch schema declares the `rebrew.splat_parse` reply and states the bound its parser enforces: `minimum` 0 and `maximum` 2^63-1 (`rebrew.limits.SPLAT_MAX_INT`, now defined there; `rebrew.buildsys.splat_config.SPLAT_MAX_INT` remains as a re-export) on `rom_end` and on every segment's `rom_start`, `rom_end`, `vram` and `bss_size` and subsegment's `rom_start`. The worker checks its replies against the bound too. (D-engines10-1601)
 - **Breaking:** `rebrew.c_syntax.fixup.fixup_source` takes one argument,
   `source`: the `compile_errors` parameter and the GCC-worded diagnostic
   injection behind it are removed, since nothing but tests passed it.
@@ -131,7 +143,7 @@
   `rebrew.analyze` reply no longer has it, and `functions` is `null` without
   a scan. `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-203)
 - **Breaking:** `rebrew.ops.DISPATCH_SCHEMA_SHA256`, `rebrew.ops.core.DISPATCH_SCHEMA_SHA256` and `rebrew.ops.handlers_analysis.DISPATCH_SCHEMA_SHA256` are `7644b79f689eac9f67171705b6a172c55799b641b07fbd08785d47c001cb7517`, the digest of the dispatch schema with the `rebrew.splat_parse` reply bounds, `invalid-project-config` on `apply_candidate` and `flag_search`, `import-table-unreadable` on `rebrew.imports`, the `rebrew.analyze`, `rebrew.describe` and `rebrew.data_list` `unread` lists above, the `missing` unread reason for a target binary that does not exist, the `cost` member (`billed`/`free`/`unknown`) on NOT_RUN refusals, 501 removed from the `invalid-request` statuses, and the hardened ops auth, staging SSRF pins and redirect handling (`unauthorized` / `host-not-allowed`). Refresh dispatch clients against it. (D-engines10-1601, D-engines10-217, D-engines10-202, D-engines10-203, D-engines10-1407, D-engines10-1809)
-- 6.116.0 changed the text form of `rebrew --version` from `rebrew <version>` to `rebrew <version> [<build mode>]` (`standard`, or `optimized` under `python -O`), without an entry. The text form is for people; a program reads `rebrew -o json --version`, whose `version` field holds the release (`{"name", "version", "build_mode"}`). (D-engines12-303)
+- 6.115.0 changed the text form of `rebrew --version` from `rebrew <version>` to `rebrew <version> [<build mode>]` (`standard`, or `optimized` under `python -O`), without an entry (the change landed 1bf101747 before the 6.115.0 cut, so 6.115.0 and 6.116.0 both print it). The text form is for people; a program reads `rebrew -o json --version`, whose `version` field holds the release (`{"name", "version", "build_mode"}`). (D-engines12-303)
 - `rebrew.status.collect` and `rebrew.status.render` call their own functions and console instead of looking each one up on `rebrew.status` at every call, so a module that assigns one of those attributes on the package no longer changes what every concurrent `rebrew.coverage_report` or `rebrew.report` computes in the ops worker. The private aliases `rebrew.status._load_verify_info`, `_load_cache_raw`, `_compute_text_size`, `_attach_file_similarity`, `_target_binary`, `_initialized_data_ranges` and `_render_terminal`, kept only for tests, are removed; tests patch `rebrew.status.collect` and `rebrew.status.render`. (D-engines10-1008)
 - **Breaking:** the function registry reads one source, the target's inventory. Every caller passed `build_function_registry` the same `function_structure.json` that its `funcs` rows came from, so the "ghidra" pass merged that file with itself. The old `list: N, ghidra: N, both: N` lines of `rebrew coverage catalog` and `rebrew verify` and the catalog summary's `Both tools` counted one file twice, and the size arbitration between the two always compared a size with itself. `build_function_registry(funcs, cfg, bin_path=None)` no longer takes `ghidra_path`; `count_detection_sources` is replaced by `count_inventory` (inventory functions, IAT thunks); `RegistryEntry` loses `ghidra_name`; `build_catalog_data`'s `counts` is `{"inventory", "thunks"}`. Modules that imported `inventory_path_for` only to pass it no longer re-export it (import it from `rebrew.config`), and `rebrew.catalog.registry` no longer re-exports `has_back_jumps` or `trim_trailing_padding` (import them from `rebrew.binary.sections`). Both commands print `inventory: N functions (thunks: M)`, and `catalog --summary` prints `Inventory functions: N, IAT thunks: M` in place of the tool-detection block and `Size disagree`. In the coverage document, `functions[].detected_by` lists only `list` (and `exports`), `size_by_tool` only the `list` size, `ghidra_name` is `""`, and `size_reason` is `list` or `none`; a VA in `r2_bogus_vas` now has no size instead of the same bogus size read back from the file. `rebrew sync create-functions` requests every sized inventory function, where the self-merge left it nothing to request; Ghidra answers "already exists" for those it has, which counts as applied. (D-engines10-1007)
 - **Breaking:** `rebrew init --refresh-agents` takes a target's annotation module from `rebrew.config.target_module_value`, the rule every loader-based command applies: `module = " GAME "` renders `GAME` in the generated AGENTS.md (it wrote ` GAME `), and a module with whitespace inside or `.0x`, or a removed `marker` key, is refused with a config error (it was rendered). `rebrew.workspace.target_module` (`rebrew.workspace.config.target_module`), whose only caller was `rebrew.init`, is removed, and `rebrew.init` no longer imports `target_module`; use `rebrew.config.target_module_value` or, with a loaded config, `rebrew.config.target_module`. A fresh `rebrew init` whose target name gives no module is refused before anything is written, where it wrote a config every command refused. (D-engines10-1012)
@@ -337,6 +349,14 @@
 
 ## [6.115.0] - 2026-12-07
 
+> Never tagged (`v6.115.0` does not exist; the release commit `cb38fd878`
+> was titled "release 6.115.0" but no tag was pushed). Its entries ship in
+> the tagged `6.116.0` release instead: see the **Breaking** entries under
+> `[Unreleased]` for the import moves, the `CACHE_SCHEMA_VERSION` 19 bump,
+> and read-only inventory rows, and the `--version` text-form note. This
+> section is kept only as the record of what was cut at `cb38fd878`; do
+> not pin `6.115.0`.
+
 ### Added
 
 - Select Wine, Wibo, or Zine with `REBREW_RUNNER` for PE compiles and CMake
@@ -362,6 +382,12 @@
 - **Breaking:** Import `data_raw_from_binary`, `data_raw_size`, and
   `data_section_base` from `rebrew.data.layout`. Its `data_section_info`
   returns all three values and byte order from one load.
+- 6.115.0 changed the text form of `rebrew --version` from `rebrew <version>`
+  to `rebrew <version> [<build mode>]` (`standard`, or `optimized` under
+  `python -O`), without an entry (1bf101747). The text form is for people; a
+  program reads `rebrew -o json --version`, whose `version` field holds the
+  release (`{"name", "version", "build_mode"}`). (D-engines12-303, recorded
+  late; see the `[Unreleased]` correction.)
 
 ### Fixed
 
@@ -2871,6 +2897,12 @@ Not in this release: the backend halves of D-engines8-005, 006, 014, 028 and 041
 
 ## [6.25.1] - 2026-11-09
 
+> Never tagged (`v6.25.1` does not exist): this section is the record of the
+> fix cut that followed `6.25.0` (below), whose own text records that
+> `6.25.0` was never released (its lock failed `uv sync --locked`); the
+> next tagged release is `6.26.0`. Do not pin `6.25.1` (and do not treat
+> `6.25.0` as released).
+
 ### Fixed
 
 - `uv.lock` is regenerated against the pinned resembl `v4.0.0` (uv 0.13.6); the 6.25.0 lock failed `uv sync --locked` in CI, so 6.25.0 was never released.
@@ -5360,6 +5392,9 @@ Not in this release: the backend halves of D-engines8-005, 006, 014, 028 and 041
   symbol disagreed and `source rename` refused to fix it.
 
 ## [2.24.0] - 2026-10-07
+
+> Never tagged (`v2.24.0` does not exist): kept as the record of that cut;
+> the next tagged release is `2.25.0`. Do not pin `2.24.0`.
 
 ### Added
 - `rebrew source rehome 0xVA=PATH` points a function row at the file that now
