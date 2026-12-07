@@ -382,6 +382,12 @@ class OpsServer(ThreadingHTTPServer):
     def metrics_snapshot(
         self,
     ) -> tuple[dict[str, float | int], list[int], dict[str, dict[str, float]]]:
+        # ``_active`` is written under ``_idle`` by the admission/release
+        # paths, not under ``_metrics_lock``; read it under its own lock
+        # first (sequentially, never nested) so the gauge is not a torn
+        # read against a concurrent admission or release.
+        with self._idle:
+            active = self._active
         with self._metrics_lock:
             return (
                 {
@@ -394,7 +400,7 @@ class OpsServer(ThreadingHTTPServer):
                     "latency_ms_avg": (self._latency_ms_total / self._request_count)
                     if self._request_count
                     else 0.0,
-                    "in_flight": self._active,
+                    "in_flight": active,
                     "busy_refusals": self._busy_refusals,
                     "unhandled_errors": self._unhandled_errors,
                     "uptime_seconds": ops_binding("time", time).monotonic() - self._started_at,

@@ -346,7 +346,10 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
     with _function_list_cache_lock:
         cached = _function_by_va_cache.get(path)
         if cached is not None and cached[0] == fp:
-            return cached[1]
+            # Copy: the cached map is shared process-wide, so a caller that
+            # adds or removes a VA must not corrupt every other reader
+            # (including verify workers iterating it concurrently).
+            return dict(cached[1])
         listed = _function_list_cache.get(path)
     funcs = listed[1] if listed is not None and listed[0] == fp else cached_function_list(cfg)
     by_va: dict[int, dict[str, Any]] = {}
@@ -358,6 +361,7 @@ def cached_function_by_va(cfg: ProjectConfig) -> dict[int, dict[str, Any]]:
         current = _function_list_cache.get(path)
         if current is not None and current[0] == fp:
             _function_by_va_cache[path] = (fp, by_va)
+            return dict(by_va)
     return by_va
 
 

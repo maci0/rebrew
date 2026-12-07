@@ -547,6 +547,31 @@ class TestCachedFunctionList:
         own["name"] = "local"
         assert loaders_mod.cached_function_list(cfg)[0]["name"] == "orig"
 
+    def test_by_va_caller_mutation_does_not_poison_cache(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The VA map is handed out by copy: one caller adding or dropping a
+        VA must not corrupt the shared cache other threads read."""
+        from types import SimpleNamespace
+
+        from rebrew.catalog import loaders as loaders_mod
+        from rebrew.config import FUNCTION_STRUCTURE_JSON
+
+        monkeypatch.setattr(loaders_mod, "_function_list_cache", {})
+        monkeypatch.setattr(loaders_mod, "_function_by_va_cache", {})
+        inv = tmp_path / FUNCTION_STRUCTURE_JSON
+        inv.write_text(
+            json.dumps([{"va": "0x1000", "size": 8, "name": "a"}]),
+            encoding="utf-8",
+        )
+        cfg = SimpleNamespace(reversed_dir=str(tmp_path))
+        first = loaders_mod.cached_function_by_va(cfg)
+        first[0xDEAD] = {"va": 0xDEAD}
+        first.pop(0x1000)
+        second = loaders_mod.cached_function_by_va(cfg)
+        assert 0x1000 in second
+        assert 0xDEAD not in second
+
     def test_same_mtime_size_change_invalidates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
