@@ -352,7 +352,7 @@ ensure-unshare-build:
 	  if ! unshare --user --map-root-user true >/dev/null 2>&1; then \
 	    echo "SKIPPED-unshare: unshare --user --map-root-user failed (native namespace tests will skip)."; \
 	    echo "On Ubuntu 24.04+, check: sysctl kernel.apparmor_restrict_unprivileged_userns"; \
-	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable runner only; see docs/TOOLCHAIN.md)."; \
+	    echo "CI relaxes it with: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (disposable hosted runner only; see docs/TOOLCHAIN.md)."; \
 	  fi; \
 	fi
 
