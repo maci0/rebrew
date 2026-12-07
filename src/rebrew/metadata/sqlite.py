@@ -1204,20 +1204,28 @@ def _validate_extra(source: Path) -> None:
         source.suffix == ".orig"
         or source.name == "best.c"
         or source.name.endswith(".best.c")
+        or ".corrupt" in source.name
         or source.name.startswith(DATABASE_FILENAME + ".before-transfer")
         or source.name.startswith(DATABASE_FILENAME + ".before-prune")
     ):
-        # A kept source pre-image and a GA champion source are opaque bytes
-        # (any encoding the source used).  A transfer/prune snapshot is a SQLite
-        # database; check its schema and integrity like a database backup
-        # so a corrupt snapshot cannot be installed as the preserved
-        # destination copy.  Nothing else to parse for the opaque forms; an
-        # unreadable copy is still corrupt.
+        # A kept source pre-image, a GA champion source and a ``.corrupt``
+        # salvage copy are opaque bytes (any encoding the source used; a
+        # salvage copy is by definition unparseable, so parsing it here
+        # would refuse the very file it exists to save).  A transfer/prune
+        # snapshot is a SQLite database; check its schema and integrity
+        # like a database backup so a corrupt snapshot cannot be installed
+        # as the preserved destination copy.  Nothing else to parse for
+        # the opaque forms; an unreadable copy is still corrupt.
         try:
             raw = source.read_bytes()
         except OSError as exc:
             raise MetadataStorageError(f"{source}: corrupt backup: {exc}") from exc
-        if source.suffix == ".orig" or source.name == "best.c" or source.name.endswith(".best.c"):
+        if (
+            source.suffix == ".orig"
+            or source.name == "best.c"
+            or source.name.endswith(".best.c")
+            or ".corrupt" in source.name
+        ):
             return
         check = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
@@ -1485,6 +1493,10 @@ def extra_durable_sources(root: Path) -> list[Path]:
       ``orphans prune``/``drop`` deleted; the only copy of those bytes.
     - Retained coverage snapshots can supply original status transitions to
       ``rebrew coverage import-history``.
+    - ``.corrupt`` salvage copies beside a managed store (``preserve_corrupt``
+      moved an unparseable store aside before a write rebuilt it) are the
+      only copy of the bytes that write discarded; they ride as opaque
+      bytes, never parsed.
     - Kept source backups preserve pre-edit bytes missing from the live tree.
     - The FLIRT install record (``flirt_sigs/.rebrew-installed.json``)
       preserves which signature copies are stock, so withdrawal handling
@@ -1576,6 +1588,20 @@ def extra_durable_sources(root: Path) -> list[Path]:
                 if p.is_file() and _kept(p)
             )
         )
+        # ``preserve_corrupt`` salvage of the metadata database itself
+        # (``<db>.corrupt`` / ``<db>.<ns>.corrupt`` under ``.rebrew/``):
+        # opaque bytes like the TOML-store salvage beside each store.
+        sources.extend(
+            sorted(
+                p
+                for pattern in (
+                    DATABASE_FILENAME + ".corrupt",
+                    DATABASE_FILENAME + ".*.corrupt",
+                )
+                for p in rebrew_dir.glob(pattern)
+                if p.is_file() and _kept(p) and p not in sources
+            )
+        )
     source_backups = root / _SOURCE_BACKUP_DIR_REL
     if source_backups.is_dir():
         # Kept pre-images of hand-edited sources a destructive command
@@ -1631,6 +1657,16 @@ def extra_durable_sources(root: Path) -> list[Path]:
             for sibling in sorted(store_file.parent.glob(store_file.name + ".before-transfer*")):
                 if sibling.is_file() and _kept(sibling) and sibling not in sources:
                     sources.append(sibling)
+            # ``preserve_corrupt`` salvage beside a store: ``<store>.corrupt``
+            # plus the timestamped ``<store>.<ns>.corrupt`` siblings a repeat
+            # corruption mints.  A glob over the store name keeps an unrelated
+            # ``<other>.corrupt`` out.
+            for sibling in sorted(store_file.parent.glob(store_file.name + ".*.corrupt")):
+                if sibling.is_file() and _kept(sibling) and sibling not in sources:
+                    sources.append(sibling)
+            corrupt = store_file.parent / (store_file.name + ".corrupt")
+            if _kept(corrupt) and corrupt not in sources:
+                sources.append(corrupt)
     verify_json = root / _VERIFY_JSON_REL
     if _kept(verify_json):
         sources.append(verify_json)

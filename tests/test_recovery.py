@@ -1698,6 +1698,28 @@ class TestRestoreDrill:
         assert snap.read_text(encoding="utf-8") == "version=1\ntarget='game'\n"
         assert (tmp_path / ".rebrew" / "ga_runs.jsonl").read_text(encoding="utf-8") == '{"a":1}\n'
 
+    def test_corrupt_salvage_rides_along_unparsed(self, tmp_path: Path) -> None:
+        # ``preserve_corrupt`` moves an unparseable store aside before a
+        # write rebuilds it; that ``.corrupt`` copy is the only copy of
+        # the discarded bytes.  It must ride the bundle as opaque bytes:
+        # parsing it (the TOML branch of ``_validate_extra``) would refuse
+        # the very file it exists to save.
+        (tmp_path / "rebrew-functions.toml").write_text("format=3\n", encoding="utf-8")
+        (tmp_path / "rebrew-project.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+        salvage = tmp_path / "rebrew-functions.toml.corrupt"
+        salvage.write_text("not toml [[[\n", encoding="utf-8")
+        stamped = tmp_path / "rebrew-functions.toml.12345.corrupt"
+        stamped.write_text("also not toml [[[\n", encoding="utf-8")
+        bundle = backup_metadata_toml(tmp_path, _off_tree(tmp_path, "off-tree"))
+        manifest = verify_backup_manifest(bundle)
+        assert "rebrew-functions.toml.corrupt" in manifest
+        assert "rebrew-functions.toml.12345.corrupt" in manifest
+        salvage.unlink()
+        stamped.unlink()
+        restore_metadata_toml(bundle, tmp_path)
+        assert salvage.read_text(encoding="utf-8") == "not toml [[[\n"
+        assert stamped.read_text(encoding="utf-8") == "also not toml [[[\n"
+
     def test_store_less_backup_refused(self, tmp_path: Path) -> None:
         (tmp_path / "rebrew-project.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
         (tmp_path / ".rebrew").mkdir(exist_ok=True)
@@ -1744,3 +1766,21 @@ class TestRestoreDrill:
         restore_metadata_toml(bundle, tmp_path)
         assert (state / "0x1000.toml").read_text(encoding="utf-8") == "name='foo'\n"
         assert (git_dir / "HEAD").read_text(encoding="utf-8") == "ref: refs/heads/binsync/rebrew\n"
+
+    def test_corrupt_database_salvage_rides_along(self, tmp_path: Path) -> None:
+        # SQLite-backend twin of the TOML-store salvage: ``preserve_corrupt``
+        # on the database leaves ``<db>.corrupt`` under ``.rebrew/``.
+        _project(tmp_path, backend="sqlite")
+        metadata_store(tmp_path / "rebrew-functions.toml", backend="sqlite", root=tmp_path).write(
+            {"format": 3, "GAME.0x1000": {"size": 4}}, "test"
+        )
+        salvage = tmp_path / ".rebrew" / (DATABASE_FILENAME + ".corrupt")
+        salvage.parent.mkdir(exist_ok=True)
+        salvage.write_bytes(b"not a database")
+        backup = backup_metadata_database(tmp_path, _off_tree(tmp_path, "off-tree"))
+        assert f".rebrew/{DATABASE_FILENAME}.corrupt" in verify_backup_manifest(backup.parent)
+        restored = tmp_path / "restored"
+        restore_metadata_database(backup, restored)
+        assert (restored / ".rebrew" / (DATABASE_FILENAME + ".corrupt")).read_bytes() == (
+            b"not a database"
+        )

@@ -304,6 +304,10 @@ save managed state and `rebrew-project.toml` in a verified bundle. Preserve:
 - SQLite `.before-transfer` and `.before-prune` snapshots beside the live
   database (and their numbered siblings): the only copies of the rows a
   transfer displaced or an `orphans prune`/`drop` deleted.
+- `.corrupt` salvage copies beside a managed store (and the database
+  under `.rebrew/`): `preserve_corrupt` moved an unparseable store aside
+  before a write rebuilt it, so the copy is the only record of the bytes
+  that write discarded. They ride as opaque bytes, never parsed.
 - The `verify_baseline.toml` used by `verify --compare`, at the root of
   `.rebrew/` or under `.rebrew/targets/<sha256-of-exact-target-name>/`.
 - Retained source pre-images in `.rebrew/source-backups/*.orig`. Backup and
