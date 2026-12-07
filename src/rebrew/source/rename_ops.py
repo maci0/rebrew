@@ -1000,14 +1000,19 @@ def plan_symbol_rename(
             {definition_file} if definition_file is not None and definition_file in hits else set()
         )
         owner_files: dict[Path, Path] = {}
+        # Hoisted out of the per-reference loops: the set builds and the
+        # resolved-owner scan were redone for every reference.
+        hit_set = set(hits)
+        definition_files = external | statics
+        preserved_owner_refs = {p.resolve() for p in reference_owners or {}}
         for reference in preserved_references or set():
             reference = reference.resolve()
-            if reference not in hits or reference in external | statics:
+            if reference not in hit_set or reference in definition_files:
                 raise RenameError(
                     "preserved reference must select a reference file, not a definition",
                     files=[reference],
                 )
-            if reference in {p.resolve() for p in reference_owners or {}}:
+            if reference in preserved_owner_refs:
                 raise RenameError(
                     "reference cannot be both preserved and assigned an owner", files=[reference]
                 )
@@ -1018,7 +1023,7 @@ def plan_symbol_rename(
             reference = reference.resolve()
             if reference in plan.reference_owners:
                 raise ValueError(f"duplicate reference-owner selection: {reference}")
-            if reference not in hits or reference in external | statics:
+            if reference not in hit_set or reference in definition_files:
                 raise RenameError(
                     "reference owner must select a reference file, not a definition",
                     files=[reference],

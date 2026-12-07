@@ -648,25 +648,34 @@ def check_W020_asm_dump(
         except OSError, ValueError, ImportError:
             # The batch artifact check reports unusable records; they never exempt assembly.
             pass
+    # Index rows by both name spellings once: the per-definition scan below
+    # re-derived ``c_name_from_symbol`` for every row of every definition.
+    rows_by_name: dict[str, list[dict[str, Any]]] = {}
+    for _, _, row in rows:
+        spellings = {row.get("name"), c_name_from_symbol(str(row.get("symbol") or ""))}
+        for spelling in spellings:
+            if spelling:
+                rows_by_name.setdefault(spelling, []).append(row)
+    selected_ids = {id(row) for row in selected_rows}
+    definition_starts = [definition[0] for definition in definitions]
     seen: set[int] = set()
     for i, code in enumerate(code_lines, start=1):
         if "_emit" not in code and "__asm" not in code:
             continue
-        start, end, name = next(
-            (definition for definition in definitions if definition[0] <= i <= definition[1]),
-            (0, len(code_lines), ""),
+        # Definitions are sorted and non-overlapping spans of one file.
+        at = bisect.bisect_right(definition_starts, i) - 1
+        start, end, name = (
+            definitions[at]
+            if at >= 0 and definitions[at][0] <= i <= definitions[at][1]
+            else (0, len(code_lines), "")
         )
         if start in seen:
             continue
         seen.add(start)
         if start and any("__declspec(naked)" in line for line in code_lines[start - 1 : end]):
             continue
-        definition_rows = [
-            row
-            for _, _, row in rows
-            if name and name in (row.get("name"), c_name_from_symbol(str(row.get("symbol") or "")))
-        ]
-        own_rows = [row for row in definition_rows if row in selected_rows]
+        definition_rows = rows_by_name.get(name, []) if name else []
+        own_rows = [row for row in definition_rows if id(row) in selected_ids]
         previous_end = max((hi for _, hi, _ in definitions if hi < start), default=0)
         definition_headers = [
             keys

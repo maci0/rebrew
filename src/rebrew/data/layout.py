@@ -729,22 +729,15 @@ def _find_matching_decl_span(
     return None
 
 
-def _declared_base_types(text: str, name: str) -> set[str]:
-    """Base C types used for *name* in declarations this TU already holds.
-
-    The caller skips a symbol whose existing declarations disagree instead of
-    emitting a second type for it: two definitions of one name with different
-    types collide (C2371) in the rebuilt TU.
-    """
+def _declared_base_types_map(text: str) -> dict[str, set[str]]:
+    """Every file-scope name in *text* mapped to its declared base C types."""
     from rebrew.c_syntax.parser import node_text
 
-    if name not in text:
-        return set()
-    found: set[str] = set()
+    found: dict[str, set[str]] = {}
     for decl_node, raw in _iter_file_scope_decls(text):
         for child in decl_node.children_by_field_name("declarator"):
             analyzed = _analyze_var_declarator(child, raw)
-            if analyzed is None or analyzed[0] != name:
+            if analyzed is None:
                 continue
             type_parts = [
                 node_text(c, raw)
@@ -762,8 +755,20 @@ def _declared_base_types(text: str, name: str) -> set[str]:
             ]
             base = _WS_RE.sub(" ", " ".join(type_parts)).strip()
             if base:
-                found.add(base)
+                found.setdefault(analyzed[0], set()).add(base)
     return found
+
+
+def _declared_base_types(text: str, name: str) -> set[str]:
+    """Base C types used for *name* in declarations this TU already holds.
+
+    The caller skips a symbol whose existing declarations disagree instead of
+    emitting a second type for it: two definitions of one name with different
+    types collide (C2371) in the rebuilt TU.
+    """
+    if name not in text:
+        return set()
+    return _declared_base_types_map(text).get(name, set())
 
 
 def insert_definition(
@@ -1448,6 +1453,10 @@ def own_data_globals(
     stubs = _parse_stub_globals(stub_file)
     owned = 0
     skipped: list[str] = []
+    # One parse per owner file instead of one per stub it holds. Inserting
+    # one stub's definition cannot change another name's declared types, so
+    # the cached map stays valid for the rest of the loop.
+    declared_by_owner: dict[Path, dict[str, set[str]]] = {}
     for name, (ctype, decl_n, array_suffix) in sorted(stubs.items()):
         if name not in toml:
             skipped.append(name)
@@ -1506,8 +1515,12 @@ def own_data_globals(
         if owner is None:
             skipped.append(name)
             continue
-        owner_text, _owner_encoding = read_source_text(owner)
-        declared = _declared_base_types(owner_text, name)
+        declared_map = declared_by_owner.get(owner)
+        if declared_map is None:
+            owner_text, _owner_encoding = read_source_text(owner)
+            declared_map = _declared_base_types_map(owner_text)
+            declared_by_owner[owner] = declared_map
+        declared = declared_map.get(name, set())
         if any(_ARRAY_SUFFIX_RE.sub("", base).strip() != base_ctype for base in declared):
             # The owner already names a different type; a placeholder definition
             # in this TU would redeclare the symbol with conflicting types.
