@@ -66,7 +66,7 @@ class ProgressReporter:
         if done < total and self._last is not None and now - self._last < WRITE_INTERVAL_SECONDS:
             return
         try:
-            os.write(self.fd, json.dumps({"done": done, "total": total}).encode() + b"\n")
+            os.write(self.fd, json.dumps({"done": done, "total": total}).encode("utf-8") + b"\n")
         except BlockingIOError:
             return
         except OSError:

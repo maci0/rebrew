@@ -562,6 +562,33 @@ class TestFoldHost:
         assert fold_host("[::1]:8080") == "[::1]:8080"
         assert fold_host("stra\u00dfe.de") == fold_host("STRASSE.de")
 
+    def test_unicode_digit_port_is_not_an_ascii_port(self) -> None:
+        """Arabic-Indic digits pass ``isdigit()`` but are not a port: IDNA must
+        not mangle ``example.com:١٢٣`` into a punycode label."""
+        from rebrew.utils import fold_host
+
+        assert fold_host("example.com:\u0661\u0662\u0663") != "example.xn--com:-efggh"
+        assert fold_host("example.com:123") == "example.com:123"
+
+
+class TestDeclaredLengthOverLimit:
+    def test_ascii_digits_compared_without_overflow(self) -> None:
+        from rebrew.utils import declared_length_over_limit
+
+        assert declared_length_over_limit("3", 10) is False
+        assert declared_length_over_limit("11", 10) is True
+        assert declared_length_over_limit("9" * 5000, 10) is True
+        assert declared_length_over_limit("00011", 10) is True
+        assert declared_length_over_limit("0" * 5000, 10) is False
+
+    def test_non_ascii_or_nonnumeric_is_not_over(self) -> None:
+        from rebrew.utils import declared_length_over_limit
+
+        assert declared_length_over_limit("\u00b2", 10) is False
+        assert declared_length_over_limit("\u0661\u0662\u0663", 10) is False
+        assert declared_length_over_limit("n/a", 10) is False
+        assert declared_length_over_limit("", 10) is False
+
 
 class TestAsciiSlug:
     def test_accents_keep_their_base_letter(self) -> None:

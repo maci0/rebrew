@@ -377,7 +377,7 @@ def review_organization(
     }
     return {
         "input_digest": hashlib.sha256(
-            json.dumps(input_hashes, sort_keys=True).encode()
+            json.dumps(input_hashes, sort_keys=True).encode("utf-8")
         ).hexdigest(),
         "input_hashes": input_hashes,
         "destination": str(destination) if destination else None,

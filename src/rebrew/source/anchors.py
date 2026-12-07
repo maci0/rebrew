@@ -122,7 +122,7 @@ def materialize_anchors(
         "outputs": {str(c.path): c.new_text for c in changes},
         "bindings": bindings,
     }
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("anchor inputs changed; review a new preview")
     report = {

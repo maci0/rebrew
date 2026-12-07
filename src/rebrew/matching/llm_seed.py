@@ -111,6 +111,7 @@ from rebrew.config import (
 )
 lazy from rebrew.c_syntax.parser import normalize_function_prototype
 lazy from rebrew.utils import (
+    declared_length_over_limit,
     read_capped_body,
     retry_backoff_delay,
     strip_bidi_format,
@@ -1302,7 +1303,7 @@ def _load_response_json(resp: Any, *, deadline_s: float | None = None) -> Any:
     content = read_capped_body(adapter, _MAX_HTTP_BODY_BYTES)  # type: ignore[arg-type]
     if content is None:
         cl_raw = adapter.headers.get("content-length", "")
-        if cl_raw.isdigit() and int(cl_raw) > _MAX_HTTP_BODY_BYTES:
+        if declared_length_over_limit(cl_raw, _MAX_HTTP_BODY_BYTES):
             raise ValueError(
                 f"LLM response Content-Length {cl_raw} exceeds {_MAX_HTTP_BODY_BYTES} bytes"
             )

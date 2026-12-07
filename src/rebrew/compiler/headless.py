@@ -333,7 +333,7 @@ def _running_xvfb_displays() -> dict[str, int]:
         if not proc_dir.is_dir():
             return out
         for entry in proc_dir.iterdir():
-            if not entry.name.isdigit():
+            if not (entry.name.isascii() and entry.name.isdigit()):
                 continue
             try:
                 cmdline = (

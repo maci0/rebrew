@@ -546,9 +546,9 @@ class BinaryMatchingGA:
         )
         if self._mips_bindings is not None:
             self.args_hash = hashlib.sha256(
-                self.args_hash.encode()
+                self.args_hash.encode("utf-8")
                 + b"\0mips-jump-bindings\0"
-                + json.dumps(self._mips_bindings, sort_keys=True).encode()
+                + json.dumps(self._mips_bindings, sort_keys=True).encode("utf-8")
             ).hexdigest()
         self._start_generation = 0
         # Generations actually executed by the last run() (resume-aware), read

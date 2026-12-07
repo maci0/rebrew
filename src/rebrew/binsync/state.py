@@ -743,7 +743,7 @@ def records_hash(records: dict[str, dict[str, Any]]) -> str:
         for key, fields in records.items()
     }
     return hashlib.sha256(
-        json.dumps(normalized, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode()
+        json.dumps(normalized, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
 
@@ -773,7 +773,7 @@ def sync_baseline_path(cfg: ProjectConfig, state_dir: Path) -> Path:
     from rebrew.config import target_module
 
     identity = f"{state_dir.resolve()}\0{target_module(cfg)}"
-    key = hashlib.sha256(identity.encode()).hexdigest()[:24]
+    key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
     root = Path(getattr(cfg, "root", None) or Path(cfg.reversed_dir).parent)
     return root / ".rebrew" / "sync" / f"{key}.toml"
 
@@ -1878,5 +1878,5 @@ def sync_value_hash(field: str, value: Any, *, kind: str = "function") -> str:
 
     normalized = normalize_sync_value(field, value, kind=kind)
     return hashlib.sha256(
-        json.dumps(normalized, sort_keys=True, ensure_ascii=True).encode()
+        json.dumps(normalized, sort_keys=True, ensure_ascii=True).encode("utf-8")
     ).hexdigest()

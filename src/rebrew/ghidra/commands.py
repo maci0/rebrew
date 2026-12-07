@@ -262,7 +262,7 @@ def pull_data(
         # two such symbols would both declare ``_``.
         if not candidate or not _KEPT_IDENT_RE.search(candidate):
             candidate = fallback
-        if candidate[0].isdigit():
+        if candidate[0] in "0123456789":
             candidate = f"g_{candidate}"
         return candidate
 

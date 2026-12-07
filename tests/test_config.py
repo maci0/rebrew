@@ -2954,6 +2954,7 @@ class TestEnvKnobValidators:
         assert not env_knob_errors({"REBREW_OPS_STRICT_REPLIES": "false"})
         assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "0"})
         assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "abc"})
+        assert env_knob_errors({"REBREW_WORKER_MAX_JOBS": "9" * 5000})
         assert not env_knob_errors({"REBREW_WORKER_MAX_JOBS": "2"})
         assert env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "maybe"})
         assert not env_knob_errors({"REBREW_WORKER_ADDRESS_COMMENTS": "1"})

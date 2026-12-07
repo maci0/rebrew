@@ -2149,7 +2149,12 @@ class _Handler(BaseHTTPRequestHandler):
         """Request line, status, handler time, and the served-request totals."""
         started = getattr(self, "_request_started", None)
         elapsed_ms = 0.0 if started is None else (time.perf_counter() - started) * 1000.0
-        status = int(code) if str(code).lstrip("-").isdigit() else 0
+        status_text = str(code).lstrip("-")
+        status = (
+            int(status_text)
+            if status_text.isascii() and status_text.isdigit() and len(status_text.lstrip("0")) <= 6
+            else 0
+        )
         with self._stats_lock:
             type(self)._requests += 1
             if status >= 500:

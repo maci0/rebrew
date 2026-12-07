@@ -614,7 +614,7 @@ def _change(
         digest_inputs["file_changes"] = json.dumps(file_changes, sort_keys=True)
     if retarget_plan is not None:
         digest_inputs["retarget"] = retarget_plan.input_digest
-    digest = hashlib.sha256(json.dumps(digest_inputs, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(digest_inputs, sort_keys=True).encode("utf-8")).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("binding review inputs changed; review a new preview")
     if dry_run:
@@ -868,7 +868,7 @@ def rebind_batch(
                         [preview["input_digest"] for preview in previews],
                     ],
                     sort_keys=True,
-                ).encode()
+                ).encode("utf-8")
             ).hexdigest()
             if apply and expected_digest != digest:
                 raise ValueError("binding review inputs changed; review a new preview")

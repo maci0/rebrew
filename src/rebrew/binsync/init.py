@@ -66,7 +66,7 @@ def _foreign_content(directory: Path, digest: str) -> str:
             )
     for name, content in own.items():
         path = directory / name
-        if path.exists() and (not path.is_file() or path.read_bytes() != content.encode()):
+        if path.exists() and (not path.is_file() or path.read_bytes() != content.encode("utf-8")):
             return (
                 f"refusing to initialize {directory}: its {name} would be replaced by the "
                 "BinSync root commit's; move it or name a new directory"

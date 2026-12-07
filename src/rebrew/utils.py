@@ -1924,11 +1924,22 @@ def fold_host(value: str) -> str:
         suffix = sep + tail if sep else ""
         return head.rstrip(".") + suffix if sep else folded
     host, sep, port = folded.rpartition(":")
-    folded = host.rstrip(".") + sep + port if sep and port.isdigit() else folded.rstrip(".")
+    # ASCII digits only: ``"١٢٣".isdigit()`` is true, and IDNA-encoding the
+    # whole ``host:port`` string would mangle a Unicode-digit port into a
+    # punycode label instead of leaving the bad host unmatched.  The port
+    # is split off before encoding, so only the host part is IDNA-encoded.
+    if sep and port.isascii() and port.isdigit():
+        host_part, suffix = host.rstrip("."), sep + port
+    elif sep:
+        # Not an ASCII port: keep the port verbatim (it will not match an
+        # allowed ``host:port``) and IDNA-encode only the host part.
+        host_part, suffix = host.rstrip("."), sep + port
+    else:
+        host_part, suffix = folded.rstrip("."), ""
     try:
-        return folded.encode("idna").decode("ascii")
+        return host_part.encode("idna").decode("ascii") + suffix
     except UnicodeError:
-        return folded
+        return host_part + suffix
 
 
 def ascii_slug(value: str) -> str:
@@ -2325,7 +2336,7 @@ def _descendant_pids(pid: int) -> set[int]:
     except OSError:
         return set()
     for entry in entries:
-        if not entry.name.isdigit():
+        if not (entry.name.isascii() and entry.name.isdigit()):
             continue
         try:
             # ``pid (comm) state ppid`` — comm may contain spaces and parens,
@@ -2637,6 +2648,23 @@ def close_response(resp: Any) -> None:
             close()
 
 
+def declared_length_over_limit(declared: str, limit: int) -> bool:
+    """Whether an ASCII digit string *declared* names a length over *limit*.
+
+    ``int()`` is never called on the raw header: a superscript digit
+    (``"²".isdigit()``) makes ``int()`` raise, and a digit string past
+    Python's conversion limit raises too.  Only a plain ASCII digit
+    string counts, compared by stripped length before value, so an
+    over-long-but-valid number is over the limit without building a
+    giant integer.  A non-numeric declaration is not over the limit:
+    the capped read that follows is the bound.
+    """
+    if not declared.isascii() or not declared.isdigit():
+        return False
+    digits = declared.lstrip("0")
+    return bool(digits) and (len(digits) > len(str(limit)) or int(digits) > limit)
+
+
 def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     """The body of *resp*, or ``None`` once its declared or received length passes *limit*.
 
@@ -2644,13 +2672,8 @@ def read_capped_body(resp: httpx.Response, limit: int) -> bytes | None:
     (``httpx.stream``, ``Client.stream``): a plain ``get`` has read the whole
     body before it returns.
     """
-    declared = resp.headers.get("content-length", "")
-    if declared.isascii() and declared.isdigit():
-        digits = declared.lstrip("0")
-        # A digit string past int's conversion limit (or simply longer than
-        # the cap's own) is over the cap without building the integer.
-        if digits and (len(digits) > len(str(limit)) or int(digits) > limit):
-            return None
+    if declared_length_over_limit(resp.headers.get("content-length", ""), limit):
+        return None
     body = bytearray()
     for chunk in resp.iter_bytes():
         body += chunk

@@ -43,7 +43,7 @@ from rebrew.ops.core import (
 lazy from rebrew.ops.requests import (
     RetainedFile,
 )
-lazy from rebrew.utils import path_is_relative_to, sha256_file
+lazy from rebrew.utils import declared_length_over_limit, path_is_relative_to, sha256_file
 
 # ---------------------------------------------------------------------------
 # Binary and project references
@@ -286,7 +286,7 @@ def download_file(config: WorkerConfig, url: str, wanted: str, into: Path) -> No
                     raise OpsError(f"url answered HTTP {response.status_code}")
                 raise invalid_request(f"url answered HTTP {response.status_code}")
             declared = response.headers.get("Content-Length", "")
-            if declared.isdigit() and int(declared) > limit:
+            if declared_length_over_limit(declared, limit):
                 raise invalid_request(f"url names more than {limit} bytes")
             for chunk in response.iter_bytes(DOWNLOAD_CHUNK_BYTES):
                 check_cancelled()

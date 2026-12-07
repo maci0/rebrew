@@ -764,7 +764,7 @@ def _call_processes(marker: bytes) -> list[int]:
         return [
             int(entry.name)
             for entry in entries
-            if entry.name.isdigit() and _holds(int(entry.name), marker)
+            if entry.name.isascii() and entry.name.isdigit() and _holds(int(entry.name), marker)
         ]
 
 

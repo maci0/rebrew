@@ -64,7 +64,7 @@ _RECORD_JSON: LRUCache[str, str] = LRUCache(maxsize=_RECORD_JSON_MAX_CHARS, gets
 
 def _content_sha256(content: str) -> str:
     """Raw SHA-256 of a replicated document's text (no parse)."""
-    return hashlib.sha256(content.encode()).hexdigest()
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 def _normalized(value: Any) -> Any:
@@ -112,13 +112,13 @@ def _normalized_json(content: str) -> str:
 
 def _digest(content: str, deleted: bool = False) -> str:
     """Hash semantic TOML values, independent of comments and fragment placement."""
-    key = (hashlib.sha256(content.encode()).hexdigest(), deleted)
+    key = (hashlib.sha256(content.encode("utf-8")).hexdigest(), deleted)
     with _DIGEST_LOCK:
         cached = _DIGESTS.get(key)
         if cached is not None:
             return cached
     values = json.dumps(["deleted"], ensure_ascii=True) if deleted else _normalized_json(content)
-    digest = hashlib.sha256(values.encode()).hexdigest()
+    digest = hashlib.sha256(values.encode("utf-8")).hexdigest()
     with _DIGEST_LOCK:
         _DIGESTS[key] = digest
     return digest
@@ -735,7 +735,7 @@ class RoutedStore:
 
     def snapshot(self) -> bytes | None:
         record = self._view()
-        return record.content.encode() if record is not None and not record.deleted else None
+        return record.content.encode("utf-8") if record is not None and not record.deleted else None
 
     def digest(self) -> str | None:
         content = self.snapshot()

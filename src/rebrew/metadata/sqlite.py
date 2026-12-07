@@ -840,7 +840,7 @@ class SqliteStore:
     def snapshot(self) -> bytes | None:
         """Return a stable logical snapshot, independent of database page layout."""
         row = self._row()
-        return row[0].encode() if row else None
+        return row[0].encode("utf-8") if row else None
 
     def digest(self) -> str | None:
         """Hash the logical document used by reviewed edits."""

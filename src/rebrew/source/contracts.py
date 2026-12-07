@@ -981,7 +981,7 @@ def _reconcile_contract(
             "targets": [cfg.target_name for cfg in cfgs],
             "link_check": [str(linked[0]), linked[1]] if linked else None,
         }
-    digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode("utf-8")).hexdigest()
     if expected_digest is not None and digest != expected_digest:
         raise ValueError("contract inputs changed; review a new preview")
     edits: dict[Path, list[tuple[int, int, bytes]]] = {}

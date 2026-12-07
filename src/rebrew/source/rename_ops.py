@@ -274,7 +274,7 @@ class RenamePlan:
             },
             "rows": [[r.store, r.module, r.va, r.old, r.new] for r in self.rows],
         }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
     def as_dict(self, root: Path | None) -> dict[str, Any]:
         """JSON-ready change list; paths relative to *root* when given."""

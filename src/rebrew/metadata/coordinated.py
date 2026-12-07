@@ -80,7 +80,7 @@ def coordinated_inputs(
             for p in root.rglob("*")
             if p.is_file() and p.suffix.lower() in {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp"}
         )
-        result["discovery:" + str(root)] = hashlib.sha256(json.dumps(names).encode()).hexdigest()
+        result["discovery:" + str(root)] = hashlib.sha256(json.dumps(names).encode("utf-8")).hexdigest()
     for name in sorted(managed_metadata_filenames()):
         store = metadata_store(directory / name)
         result[str(directory / name)] = store.digest()

@@ -594,7 +594,7 @@ def _sanitize_identifier(text: str) -> str:
     """
     folded = ascii_fold_preserve_case(text)
     sanitized = "".join(char if char in _LABEL_SAFE else "_" for char in folded)
-    if sanitized and sanitized[0].isdigit():
+    if sanitized and sanitized[0] in "0123456789":
         sanitized = "_" + sanitized
     return sanitized or "sym"
 

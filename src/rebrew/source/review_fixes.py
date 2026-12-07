@@ -86,7 +86,7 @@ def _tidy(root: Path, raw: bytes) -> dict[Path, tuple[bytes, bytes]]:
                     raise ValueError("replacement text must be a string")
             except (KeyError, TypeError) as exc:
                 raise ValueError("invalid Clang-Tidy replacement") from exc
-            edits.setdefault(path, set()).add((offset, length, replacement.encode()))
+            edits.setdefault(path, set()).add((offset, length, replacement.encode("utf-8", errors="surrogateescape")))
     changes = {}
     for path, file_edits in sorted(edits.items()):
         original = path.read_bytes()
@@ -291,7 +291,7 @@ def main(
             "scope": scope,
             "link_check": [str(linked[0]), linked[1]] if linked else None,
         }
-        digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+        digest = hashlib.sha256(json.dumps(plan, sort_keys=True).encode("utf-8")).hexdigest()
         apply = expected_digest is not None and not dry_run
         if apply:
             if digest != expected_digest:

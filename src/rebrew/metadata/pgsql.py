@@ -361,7 +361,7 @@ class PgsqlStore:
     def snapshot(self) -> bytes | None:
         """Return the complete logical document for review guards."""
         row = self._row()
-        return row[0].encode() if row else None
+        return row[0].encode("utf-8") if row else None
 
     def digest(self) -> str | None:
         """Hash a complete logical snapshot."""
@@ -379,7 +379,7 @@ class PgsqlStore:
         if row is None:
             return ()
         revision, digest = row
-        scope = hashlib.sha256(repr(self.identity).encode()).hexdigest()
+        scope = hashlib.sha256(repr(self.identity).encode("utf-8")).hexdigest()
         return ((scope + ":" + self.key + ":" + digest, revision, 0, 0, 1),)
 
     def inputs(self) -> tuple[Path, ...]:
@@ -418,7 +418,7 @@ class PgsqlStore:
                     except AttributeError, TypeError:
                         pass
                 lock = int.from_bytes(
-                    hashlib.sha256(self.project.encode()).digest()[:8], "big", signed=True
+                    hashlib.sha256(self.project.encode("utf-8")).digest()[:8], "big", signed=True
                 )
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (lock,))
                 _connections()[self.identity] = connection

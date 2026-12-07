@@ -137,7 +137,7 @@ def _input_digest(
     inputs = {f"source:{store.path}": store.digest() for store in stores}
     inputs.update({f"destination:{store.path}": store.digest() for store in destinations})
     inputs[str(config)] = sha256_file(config)
-    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def migration_input_digest(cfg: ProjectConfig, backend: str) -> str:

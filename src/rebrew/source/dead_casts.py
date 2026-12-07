@@ -1030,7 +1030,7 @@ def _review(
                 copies=copies,
             )
             raw, candidate, edits = plan.original, plan.candidate, plan.edits
-            ids = json.dumps(headers.image_ids(), sort_keys=True).encode() if headers else b""
+            ids = json.dumps(headers.image_ids(), sort_keys=True).encode("utf-8") if headers else b""
             policy = b"\0verify" if verify else b""
             if simplify:
                 inputs = {
@@ -1040,9 +1040,9 @@ def _review(
                 }
                 if headers is not None:
                     inputs = headers.normalize(inputs)
-                policy += b"\0simplify" + json.dumps(inputs, sort_keys=True).encode()
+                policy += b"\0simplify" + json.dumps(inputs, sort_keys=True).encode("utf-8")
             if linked:
-                policy += json.dumps((str(linked[0]), linked[1])).encode()
+                policy += json.dumps((str(linked[0]), linked[1])).encode("utf-8")
             digest = hashlib.sha256(raw + b"\0" + candidate + b"\0" + ids + policy).hexdigest()
             if expected_digest is not None and not (dry_run or check):
                 if expected_digest != digest or source.read_bytes() != raw:

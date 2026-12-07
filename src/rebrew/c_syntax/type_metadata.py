@@ -229,7 +229,7 @@ def _context_digest(cfg: ProjectConfig, cflags: str, *, portable: bool) -> str:
 
     context = {key: spell(getattr(cfg, key, "")) for key in _CONTEXT_KEYS}
     context["cflags"] = cflags
-    return hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(context, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def _inputs(

@@ -162,7 +162,7 @@ def normalize_name(name: str) -> str:
     if normalized.startswith("_") and not normalized.startswith("__"):
         normalized = normalized[1:]
     at_pos = normalized.rfind("@")
-    if at_pos > 0 and normalized[at_pos + 1 :].isdigit():
+    if at_pos > 0 and normalized[at_pos + 1 :].isascii() and normalized[at_pos + 1 :].isdigit():
         normalized = normalized[:at_pos]
         # ``name@@N`` leaves a trailing ``@``. ``@name@N`` leaves a leading one.
         if normalized.endswith("@"):
@@ -648,7 +648,7 @@ def sanitize_name(ghidra_name: str) -> str:
     name = _SANITIZE_NON_ALNUM_RE.sub("_", ghidra_name)
     name = _SANITIZE_MULTI_UNDERSCORE_RE.sub("_", name)
     name = name.strip("_")
-    if name and name[0].isdigit():
+    if name and name[0] in "0123456789":
         name = "_" + name
     if len(name) > 64:
         name = name[:64]

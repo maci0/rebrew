@@ -1477,7 +1477,10 @@ def worker_jobs_limit() -> int | None:
     text = os.environ.get(WORKER_MAX_JOBS_ENV)
     if text is None:
         return None
-    if not text.isdigit() or int(text) < 1:
+    # ASCII digits only, and bounded length: ``"²".isdigit()`` passes but
+    # ``int()`` raises, and a digit string past the conversion limit raises
+    # as well.  Any job count past ten digits is a typo, not a limit.
+    if not (text.isascii() and text.isdigit()) or len(text) > 10 or int(text) < 1:
         raise ConfigError(f"{WORKER_MAX_JOBS_ENV} must be a positive integer, got {text!r}")
     return int(text)
 

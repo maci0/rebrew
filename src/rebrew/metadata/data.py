@@ -1148,7 +1148,7 @@ def data_definition_hash(
         "arch": arch,
         **{field: fields.get(field, "") for field in _DEFINITION_HASH_FIELDS},
     }
-    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(definition, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def save_data_metadata(
