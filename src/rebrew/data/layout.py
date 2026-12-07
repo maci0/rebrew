@@ -759,18 +759,6 @@ def _declared_base_types_map(text: str) -> dict[str, set[str]]:
     return found
 
 
-def _declared_base_types(text: str, name: str) -> set[str]:
-    """Base C types used for *name* in declarations this TU already holds.
-
-    The caller skips a symbol whose existing declarations disagree instead of
-    emitting a second type for it: two definitions of one name with different
-    types collide (C2371) in the rebuilt TU.
-    """
-    if name not in text:
-        return set()
-    return _declared_base_types_map(text).get(name, set())
-
-
 def insert_definition(
     f: Path,
     name: str,

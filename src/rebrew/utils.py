@@ -1429,12 +1429,6 @@ def _toml_fingerprint(path: Path) -> tuple[int, int, int, int] | None:
     return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
-def clear_toml_cache() -> None:
-    """Drop every cached TOML parse (writers that edit in place call this)."""
-    with _TOML_CACHE_LOCK:
-        _TOML_CACHE.clear()
-
-
 def _load_tomllib_cached(path: Path) -> dict[str, Any]:
     fingerprint = _toml_fingerprint(path)
     if fingerprint is not None:

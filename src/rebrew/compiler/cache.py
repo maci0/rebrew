@@ -926,9 +926,6 @@ def fold_name(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-_fold_name = fold_name
-
-
 def _drop_dir_index(directory: str) -> None:
     """Forget the folded-children listing for *directory*.
 
