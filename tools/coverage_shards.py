@@ -190,6 +190,45 @@ def recorded_weights(root: Path, out_dir: Path) -> dict[Path, float]:
     return weights
 
 
+def junit_problems(root: Path, out_dir: Path, expected: list[Path]) -> list[str]:
+    """Proof each discovered file ran once: uncovered files and duplicates.
+
+    A shard that exits 0 can still leave a file with no testcase in any
+    ``junit-*.xml`` (a truncated record, a file pytest collected nothing
+    from): the merge would pass on the surviving shards and the missing
+    file's tests would go green having never run. Naming the uncovered
+    files and any testcase repeated across shard records makes the gate
+    fail instead. An unreadable record is a problem, not a pass.
+    """
+    problems: list[str] = []
+    seen: dict[tuple[str, str], str] = {}
+    covered: set[Path] = set()
+    for record in sorted(out_dir.glob("junit-*.xml")):
+        try:
+            tree = ET.parse(record)
+        except (OSError, ET.ParseError) as error:
+            problems.append(f"unreadable {record.name}: {error}")
+            continue
+        for case in tree.iter("testcase"):
+            classname = case.get("classname") or ""
+            name = case.get("name") or ""
+            key = (classname, name)
+            first = seen.get(key)
+            if first is not None and first != record.name:
+                problems.append(
+                    f"duplicate testcase {classname}::{name} in {first} and {record.name}"
+                )
+            else:
+                seen[key] = record.name
+            path = _resolve_classname(root, classname)
+            if path is not None:
+                covered.add(path)
+    for path in expected:
+        if path not in covered:
+            problems.append(f"no testcase ran from {path.relative_to(root)}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--fail-under", type=float, required=True, help="line coverage floor")
@@ -236,6 +275,11 @@ def main() -> int:
         sys.stdout.write((out_dir / f"shard-{index}.log").read_text(errors="replace"))
     if failed:
         print(f"coverage_shards.py: shards {failed} failed", file=sys.stderr)
+        return 1
+    problems = junit_problems(root, out_dir, files)
+    if problems:
+        for problem in problems:
+            print(f"coverage_shards.py: {problem}", file=sys.stderr)
         return 1
     merge = [
         sys.executable, "-m", "slipcover", "--merge",

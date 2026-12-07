@@ -6,7 +6,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from tools.coverage_shards import discover_test_files, partition, recorded_weights
+from tools.coverage_shards import discover_test_files, junit_problems, partition, recorded_weights
 
 
 def _files(tmp_path: Path, sizes: list[int]) -> list[Path]:
@@ -163,3 +163,39 @@ def test_recorded_weights_ignore_unreadable_record(tmp_path: Path) -> None:
     )
     weights = recorded_weights(tmp_path, tmp_path)
     assert weights == {tmp_path / "tests" / "test_alpha.py": 3.0}
+
+
+def test_junit_problems_name_uncovered_file(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    for name in ("test_alpha.py", "test_beta.py"):
+        (tmp_path / "tests" / name).write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    files = [tmp_path / "tests" / "test_alpha.py", tmp_path / "tests" / "test_beta.py"]
+    assert junit_problems(tmp_path, tmp_path, files) == ["no testcase ran from tests/test_beta.py"]
+
+
+def test_junit_problems_name_duplicate_across_shards(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    case = '<testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+    for index in range(2):
+        (tmp_path / f"junit-{index}.xml").write_text(
+            f"<testsuites><testsuite>{case}</testsuite></testsuites>", encoding="utf-8"
+        )
+    problems = junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"])
+    assert any("duplicate testcase tests.test_alpha::test_a" in p for p in problems)
+
+
+def test_junit_problems_pass_when_every_file_ran_once(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_alpha.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "junit-0.xml").write_text(
+        '<testsuites><testsuite><testcase classname="tests.test_alpha" name="test_a" time="1"/>'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    assert junit_problems(tmp_path, tmp_path, [tmp_path / "tests" / "test_alpha.py"]) == []
