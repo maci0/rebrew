@@ -4,11 +4,13 @@ Edit by hand; never overwrite from `src/rebrew/AGENTS.md.template`. On doc/comme
 
 Rebrew's Python CLI (`src/rebrew/`) compares compiled C against native game functions for byte matches. Run `make doctor` before `make setup` ([bootstrap](CONTRIBUTING.md#bootstrap-clean-clone): prerequisites, pinned sibling Resembl checkout). `make help` lists targets.
 
+**Never:** weaken ruff/mypy gates or lower `COV_FLOOR` to pass; hand-edit managed metadata (`rebrew-functions.toml`/`rebrew-data.toml`, mode 0444 — write only via `rebrew.metadata.functions`/`data`); write `STATUS` in C (verdicts are earned in metadata); import another module's `_name`; add a `rebrew-<command>` console script (only `rebrew` ships).
+
 ## Compiler Profiles
 
 New names are `"<image-family>-<version>"` (lowercase, version dots kept; a few packaged imports such as `agbcc` and `saturn-cygnus-2.7-96Q3` predate the rule), e.g. `msvc-6.0`, `gcc-14.2.0`, `mingw-16.2.0`. Append a target suffix only when one family+version spans more than one target (`watcom-2.0-win32` / `watcom-2.0-win16` / `msvc-6.0-win9x`). Service-pack and variant markers keep their words (`msvc-6.0-sp1`, `msvc-7.0-rtm`, `msvc-6.0-sp5-pp`). ADR 017 removed old names without aliases. The default profile is `msvc-6.0`.
 
-List packaged images with `rebrew toolchain list`. Prepare them with `rebrew toolchain pull <name>` or `rebrew toolchain build <name>`. Default to local Docker. `[compiler] recompile_url` or `REBREW_RECOMPILE_URL` selects remote execution. Cache identity includes the backend. Image-less plugins and overlays may use bundled host binaries. See [compile backends](docs/TOOLCHAIN.md#compile-backends) for Docker, Podman, experimental unshare, and remote execution.
+List packaged images with `rebrew toolchain list`. Prepare them with `rebrew toolchain pull <name>` or `rebrew toolchain build <name>`. Default to local Docker. `[compiler] recompile_url` or `REBREW_RECOMPILE_URL` selects remote execution. Cache identity includes the backend. Image-less plugins and overlays may use bundled host binaries. See [compile backends](docs/TOOLCHAIN.md#compile-backends) for Docker, Podman, experimental unshare/`edera`/`sbx`, and remote execution.
 
 Resolve the sibling **recompile-toolchains** checkout (Dockerfiles, wrappers, 16-bit media) with `rebrew.compiler.toolchain_paths.toolchains_repo()` (`REBREW_TOOLCHAINS_DIR` override). Commands requiring it call `rebrew.compiler.toolchain.require_toolchains_repo()`.
 
@@ -92,12 +94,15 @@ Put shared helpers in `tests/` beside their callers. `bin_util.py` builds binari
 - **Metadata writers**: Identity uses `file`, `symbol`, `name`, `kind`; reconstruction source, STRUCT/CALLERS and support purposes are metadata-only. `rebrew source register` validates current addresses and preserves stored fields. STATUS via `update_source_status` / `update_statuses_batch`; BLOCKER via `update_field` / `remove_field`. Writers lock through storage. TOML files and SQLite databases use **mode 0444** at rest; PostgreSQL uses database permissions. BinSync files remain 0644 because its client rewrites them.
 - **STATUS is earned**: Never write `STATUS` in C. `rebrew test` and `rebrew verify` record byte-comparison verdicts in metadata. `rebrew prove` records semantic equivalence as `PROVEN`, which the next byte verdict replaces. `intake` and `source document-unmatched` can seed `STUB`. Normal writes preserve earned `EXACT`, `RELOC`, and `PROVEN` against tooling failures, keep `SKIP` parked, and keep a `STUB` against `SIZE_MISMATCH` or `MISSING_SIZE`. `force=True` bypasses these guards.
 - **Evidence and integrations**: `METADATA_FIELD_TYPES` owns function field shapes; data validation derives its shared shapes. `origins` records accepted external fields, `verification` records comparison inputs/time, and `updated_by` / `updated_at` describe ordinary edits. Keep those independent. BinSync push/pull/diff share `SYNC_FIELD_RULES` and a binary-scoped baseline; previews/failures never advance it. See [metadata ownership](docs/METADATA.md) and [BinSync reconciliation](docs/BINSYNC_INTEGRATION.md).
-- **Live coverage**: dashboards use `coverage.project.load_project_coverage`; no
-  generated snapshot is required. `coverage export --output`
-  creates optional portable documents. Comparison writers own `status_history`;
+- **Live coverage**: dashboards use `coverage.project.load_project_coverage`;
+  no generated snapshot is required. `coverage export --output` creates
+  optional portable documents. Comparison writers own `status_history`;
   preserve older exports with `coverage import-history` before retiring them.
-- **Accounting**: status/todo share one frame. File agreement, accounted `.text`, and stored initialized-data verdict bytes have separate denominators; library/padding contributions are visible, data overlaps count once, and BSS is not file bytes. See [status accounting](docs/CLI.md#rebrew-status).
-- Read `CompareResult` via `.matched`, `.status`, `.delta`, and `.match_percent`. Never unpack it.
+  Accounting (status/todo): file agreement, accounted `.text`, and stored
+  initialized-data verdict bytes have separate denominators; library/padding
+  contributions are visible, data overlaps count once, BSS is not file bytes.
+  See [status accounting](docs/CLI.md#rebrew-status). Read `CompareResult`
+  via `.matched`/`.status`/`.delta`/`.match_percent`; never unpack it.
 - **Source contract audits** reuse `source.selection.collect_target_sources`
   and public `compiler.cache.scan_include_closure`. Keep per-TU typedef meanings,
   static scope, ABI/value contradictions, and uncertain evidence distinct.
