@@ -727,6 +727,40 @@ class TestPackagingMetadata:
             f"naming them: {', '.join(undeclared)}"
         )
 
+    def test_config_warn_to_raise_since_last_tag_is_breaking_in_unreleased(self) -> None:
+        """A config value that warned-and-fell-back now fails load: Breaking.
+
+        ``as_bool`` (stringy boolean), ``lint_enum`` (typo'd lint enum),
+        the link-version string check, and ``link.tsaware`` each warned and
+        substituted a default at the last tag; they raise ``ConfigError``
+        now, so a project relying on the fallback fails every command on
+        upgrade.  The gate fires only while the tagged bodies still carry
+        the fallback phrases: once a release carries the raise, the next
+        delta has nothing to pin.
+        """
+        last_tag = _last_tag()
+        schema_tagged = _at_ref(last_tag, "src/rebrew/config/schema.py")
+        project_tagged = _at_ref(last_tag, "src/rebrew/config/project.py")
+        fell_back = (
+            "using default False" in schema_tagged
+            or "using 'none'" in project_tagged
+            or "; ignoring" in project_tagged
+        )
+        if not fell_back:
+            pytest.skip(f"config warn-and-fallback already gone at {last_tag}")
+        target_block = _notes_block(last_tag, "config load failing on warned values")
+        breaking = [
+            line for line in target_block.splitlines() if line.startswith("- **Breaking:**")
+        ]
+        assert any("as_bool" in line and "lint_enum" in line for line in breaking), (
+            f"config warn-to-raise since {last_tag} has no **Breaking:** entry "
+            "naming as_bool and lint_enum under [Unreleased] or its version"
+        )
+        assert any("link.tsaware" in line for line in breaking), (
+            f"config warn-to-raise since {last_tag} has no **Breaking:** entry "
+            "naming link.tsaware under [Unreleased] or its version"
+        )
+
     def test_requires_python_matches_ci_floor(self) -> None:
         assert _project()["requires-python"] == ">=3.15"
         python_version = (ROOT / ".python-version").read_text(encoding="utf-8").strip()

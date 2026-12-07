@@ -48,7 +48,7 @@
 - `rebrew metadata verify-backup --file <backup>` proves a backup bundle restorable without installing it (manifest plus every pre-write restore check), so a scheduled restore drill can alert on a bundle that would fail restore; `.sig`/`.pat` bytes under `flirt_sigs/` now ride the metadata backup (gitignored in scaffolded projects, so the bundle was their only off-tree copy — previously only the install ledger rode).
 
 - **Fixed:** `rebrew ops serve` no longer clears a peer's bearer-failure count on a successful bearer, so a shared loopback/proxy peer cannot refund an unauthenticated guest's guessing budget; failures expire by window alone. A bare `Dashboard` now defaults `expose_paths=False`, so embedding it without the loopback serve path no longer leaks the absolute coverage directory or failure reasons by default.
-- `rebrew ops serve` accepts an optional `Idempotency-Key` header: a retry with the same key and byte-identical body replays the first reply instead of re-running the op, so a lost response cannot re-bill remote compiles or re-apply writes. A key reused with a different body (`idempotency-key-reused`) or still in flight (`idempotency-key-in-progress`) is refused 409. Completed replies are retained one hour, at most 1024.
+- `rebrew ops serve` accepts an optional `Idempotency-Key` header: a retry with the same key and byte-identical body replays the first reply instead of re-running the op, so a lost response cannot re-bill remote compiles or re-apply writes. A duplicate arriving while the first call is still running waits for that reply (bounded by its `X-Rebrew-Timeout` budget, if set) and then replays it, drawing 409 `idempotency-key-in-progress` only when the budget expires first; a key reused with a different body is refused 409 (`idempotency-key-reused`). Completed replies are retained one hour, at most 1024.
 
 - `--no-color` (and `NO_COLOR`, per no-color.org) now disables color in help and text output (`rebrew.cli.disable_color` / `honor_no_color_env`, `rebrew.app.main`); `FORCE_COLOR=0` is honored the same way. No command or flag is removed or renamed.
 
@@ -95,7 +95,7 @@
 - **Breaking:** `rebrew data list --json` and `rebrew.data_list` answer a target
   binary that does not exist with `sections: null` and `unread`
   `[{"section": "sections", "reason": "missing"}]`
-  (`rebrew.binary.analyze.MISSING`), where they answered `sections: {}`, the
+  (`rebrew.binary.analysis.MISSING`), where they answered `sections: {}`, the
   same reply as a binary without data sections. The dispatch schema adds the
   reason `missing`; `DISPATCH_SCHEMA_SHA256` changes. (D-engines10-1809)
 - **Breaking:** `rebrew binary function --json` and `rebrew.describe` name
@@ -230,6 +230,11 @@
 - **Breaking:** `rebrew.toolchain_cli.updates.MOVING_RELEASE_URL_MARKERS` gains `/releases/download/release/`, `/releases/download/cp/`, `/releases/download/initial/` and `/releases/download/n64/` beside the existing entries, and `is_moving_release_url` also reads a GitHub release tag with no digit (for example `download/stable/`) as moving. A source pinned under one of the new markers, or under a digitless tag, now re-downloads and re-hashes in `rebrew toolchain check-updates` instead of reporting static.
 - The coverage dashboard shell also gives input placeholders a readable
   colour (`input::placeholder` with `--rb-faint` at full opacity).
+
+- **Breaking:** config load now fails on values it previously warned about and fell back from: a non-boolean value for a boolean key (`rebrew.config.schema.as_bool`, e.g. `recompile_emit_assembly = "true"`) raises `ConfigError` instead of warning and running with the flag off; a typo'd lint enum (`project.lint.naming_convention` / `brace_style` / `indent_style`, via `rebrew.config.project.lint_enum`) raises instead of warning and resolving to `"none"` (which silently disabled the style rule); a non-string link version (`linker_version = 6.0` unquoted) or a non-boolean `link.tsaware` raises instead of warning and dropping the value. Migration: write the value the key expects — a TOML boolean (`true`/`false`), one of the lint enum's listed values, or a quoted version string.
+- **Breaking:** a zero (or negative) sweep count is now refused instead of silently running no search: `rebrew climb --passes` and `rebrew qualifiers --rounds` require at least 1 (`min=1`, `usage` error), and `rebrew data layout converge --rounds` likewise (`rebrew.data.layout.converge_layout` raises `ValueError` for `rounds < 1`). A caller passing 0 to mean "no search" now gets an error naming the bound; pass 1 for the minimum search.
+- **Breaking:** the ops/worker env caps are now enforced at config load and at the CLI: `REBREW_OPS_MAX_DOWNLOAD` at most 17179869184 (16 GiB), `REBREW_OPS_CONCURRENCY` / `REBREW_OPS_MAX_JOBS` / `REBREW_WORKER_MAX_JOBS` at most 1024, and `REBREW_CALL_REMAINING` / `REBREW_CALL_DEADLINE` within one year (31536000 s / now+1yr) — each raises `ConfigError` past the cap, and `rebrew ops call` / `serve` `--max-download` / `--max-jobs` carry the same maxima. A value past the cap (an extra-digit typo) previously reached a semaphore, thread pool, or `float()` downstream; lower it into range.
+- **Breaking:** `rebrew.coverage.project.ProjectCoverageView` (frozen dataclass, in its `__all__`) drops the `input_stats` field (dead: no production reader; only a test constructed it). A caller reading `.input_stats` or constructing the view with `input_stats=...` must drop the field; `load_project_coverage` returns the four remaining fields unchanged.
 
 ### Fixed
 
