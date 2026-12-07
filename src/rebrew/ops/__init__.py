@@ -956,9 +956,9 @@ lazy from rebrew.formats.binary_loader import UnsupportedBinaryFormat
 
 logger = logging.getLogger(__name__)
 
-# Read by name through ``ops_binding`` (and ``_invalid`` by ``named_snapshot``).
+# Read by name through ``ops_binding`` (``invalid_request`` is public on
+# this module; ``named_snapshot`` imports it from here under that name).
 _DNS_SLOTS = DNS_SLOTS
-_invalid = invalid_request
 _communicate = communicate
 _run_rebrew_child = run_rebrew_child
 _stage_retained_snapshot = stage_retained_snapshot

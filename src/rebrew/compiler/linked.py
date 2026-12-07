@@ -261,7 +261,7 @@ def compile_and_compare_linked(
         if obj_path is None:
             return classify_compare_result(
                 False,
-                f"COMPILE_ERROR: {_compile_mod._compiler_error_excerpt(err)}",
+                f"COMPILE_ERROR: {_compile_mod.compiler_error_excerpt(err)}",
                 target_bytes,
                 None,
                 None,
@@ -278,7 +278,7 @@ def compile_and_compare_linked(
                 (
                     "COMPILE_ERROR: link failed - the source references externals "
                     "the shell cannot resolve, or LINK.EXE failed: "
-                    f"{_compile_mod._compiler_error_excerpt(link_err)}"
+                    f"{_compile_mod.compiler_error_excerpt(link_err)}"
                 ),
                 target_bytes,
                 None,
@@ -329,4 +329,4 @@ def compile_and_compare_linked(
         return classify_compare_result(False, f"COMPILE_ERROR: {exc}", target_bytes, None, None)
     finally:
         if workdir is not None:
-            _compile_mod._discard_temp_dir(workdir)
+            _compile_mod.discard_temp_dir(workdir)

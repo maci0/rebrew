@@ -115,7 +115,7 @@ def _validate_manifest(req: Any) -> None:
         ):
             raise ValueError("invalid manifest bounds or missing project config")
     except KeyError, TypeError, ValueError, UnicodeError, RecursionError:
-        raise ops._invalid("invalid retained source manifest") from None
+        raise ops.invalid_request("invalid retained source manifest") from None
 
 
 def _capture_metadata(value: Any, version: int) -> dict[str, Any]:
@@ -351,7 +351,7 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                 continue
             if entry.path in documents:
                 # Nothing reads a TOML copy beside the SQLite store, attested or not.
-                raise ops._invalid(
+                raise ops.invalid_request(
                     f"source {entry.path} cannot replace the analysis capture's SQLite metadata"
                 )
             # A source may carry only the registry an applied proposal attested: the TOML
@@ -402,9 +402,9 @@ def _capture_files(config: Any, req: Any) -> tuple[list[Any], str, int]:
                     raise _CaptureRefusal("attested metadata store has no function registry")
         return [selected[p] for p in sorted(selected)], binary_path, binary_size
     except _CaptureRefusal as exc:
-        raise ops._invalid(f"invalid retained analysis capture: {exc}") from None
+        raise ops.invalid_request(f"invalid retained analysis capture: {exc}") from None
     except KeyError, TypeError, ValueError, UnicodeError, RecursionError, StopIteration:
-        raise ops._invalid("invalid retained analysis capture") from None
+        raise ops.invalid_request("invalid retained analysis capture") from None
 
 
 @contextlib.contextmanager
@@ -425,17 +425,17 @@ def retained_snapshot(
     try:
         revision_size = len(req.source_revision.encode("utf-8"))
     except UnicodeError:
-        raise ops._invalid("invalid retained snapshot request") from None
+        raise ops.invalid_request("invalid retained snapshot request") from None
     if (
         not req.source_revision
         or revision_size > 256
         or any(ord(c) < 32 or ord(c) == 127 for c in req.source_revision)
         or bool(req.binary_key) == bool(req.binary_url)
     ):
-        raise ops._invalid("invalid retained snapshot request")
+        raise ops.invalid_request("invalid retained snapshot request")
     scratch = config.scratch_dir()
     if scratch.is_symlink() or (scratch.exists() and not scratch.is_dir()):
-        raise ops._invalid("invalid worker scratch directory")
+        raise ops.invalid_request("invalid worker scratch directory")
     merged, binary_path, binary_size = _capture_files(config, req)
     with ops.retained_target_snapshot(
         config, merged, req.rebrew_target, req.sha256, req.binary_key, req.binary_url
@@ -446,7 +446,7 @@ def retained_snapshot(
             cfg.target_binary.resolve() != root / binary_path
             or cfg.target_binary.stat().st_size != binary_size
         ):
-            raise ops._invalid("retained binary differs from analysis capture")
+            raise ops.invalid_request("retained binary differs from analysis capture")
         retained = {root / entry.path for entry in merged}
 
         def verify_files() -> None:
@@ -462,7 +462,7 @@ def retained_snapshot(
                     or path.stat().st_size != entry.size
                     or sha256_file(path) != entry.digest
                 ):
-                    raise ops._invalid("retained source changed during operation")
+                    raise ops.invalid_request("retained source changed during operation")
 
         verify_files()
         yield root, cfg, retained, verify_files

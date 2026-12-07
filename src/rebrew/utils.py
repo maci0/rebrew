@@ -377,6 +377,15 @@ class _TargetSafeConsole(Console):
     to keep surrounding trusted markup styled.
     """
 
+    def disable_color(self) -> None:
+        """Turn color off, clearing Rich's cached color-system verdict."""
+        self.no_color = True
+        self._color_system = None  # rich internal, cleared via this owner
+
+    def redetect_color_system(self) -> None:
+        """Re-run Rich color detection (after ``FORCE_COLOR`` is un-forced)."""
+        self._color_system = self._detect_color_system()  # rich internal
+
     @override
     def print(self, *objects: Any, **kwargs: Any) -> None:  # (rich API)
         scrubbed = tuple(untrusted_literal(obj) if isinstance(obj, str) else obj for obj in objects)
@@ -397,6 +406,11 @@ class _TargetSafeConsole(Console):
 #: :func:`untrusted_text`.  Import it instead of constructing a bare
 #: ``Console(stderr=True)``.
 console = _TargetSafeConsole(stderr=True, highlight=False)
+
+
+def make_stdout_console() -> _TargetSafeConsole:
+    """A piped-data stdout console with the same color-reset surface as ``console``."""
+    return _TargetSafeConsole(highlight=False)
 
 
 #: Bytes per mebibyte.  Every byte figure rebrew sizes, caps, or displays is

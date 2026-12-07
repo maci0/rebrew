@@ -2799,7 +2799,7 @@ class TestPrecompileBatchCleanup:
             raise OSError("Device or resource busy")
 
         monkeypatch.setattr("rebrew.compiler.temp_dirs.remove_temp_dir", _remove)
-        compile_mod._discard_temp_dir(busy)
+        compile_mod.discard_temp_dir(busy)
         assert [busy] == compile_mod._BATCH_OBJ_DIRS
         assert registered and registered[0][0] is compile_mod._cleanup_at_exit
 
@@ -2812,7 +2812,7 @@ class TestPrecompileBatchCleanup:
         sandbox = tmp_path / "rebrew_cmp_ok"
         sandbox.mkdir()
         monkeypatch.setattr(compile_mod, "_BATCH_OBJ_DIRS", [])
-        compile_mod._discard_temp_dir(sandbox)
+        compile_mod.discard_temp_dir(sandbox)
         assert not sandbox.exists()
         assert compile_mod._BATCH_OBJ_DIRS == []
 
@@ -2865,7 +2865,7 @@ class TestPrecompileBatchCleanup:
             raise OSError("Device or resource busy")
 
         monkeypatch.setattr("rebrew.compiler.temp_dirs.remove_temp_dir", _remove)
-        compile_mod._discard_temp_dir(fresh)
+        compile_mod.discard_temp_dir(fresh)
         assert stale in calls, "overflow must retry the older queued dirs"
         assert fresh in calls, "the new entry is retried by the drain too"
         assert stale not in compile_mod._BATCH_OBJ_DIRS
@@ -2915,7 +2915,7 @@ class TestPrecompileBatchCleanup:
 
         ``precompile_batch`` workers publish ``.obj`` files under the lasting
         root and the owning run extracts them after the pool joins.  A
-        concurrent ``_discard_temp_dir`` overflow called the full sweep,
+        concurrent ``discard_temp_dir`` overflow called the full sweep,
         which claimed every tracked dir including that root, deleting the
         published objects before extraction.
         """

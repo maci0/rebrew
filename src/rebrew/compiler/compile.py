@@ -248,7 +248,7 @@ def _is_compiler_error_line(line: str) -> bool:
     return "error:" in low or "error c" in low or "fatal error" in low
 
 
-def _compiler_error_excerpt(err: str, limit: int = 200) -> str:
+def compiler_error_excerpt(err: str, limit: int = 200) -> str:
     """Wine-stripped compiler diagnostic, capped at *limit* characters.
 
     Prefer the last complete compiler error lines that fit, including MSVC
@@ -1789,7 +1789,7 @@ def _compile_via_recompile(
         outcome = "billed"
         if not res.ok:
             outcome = "verdict"
-            err = _compiler_error_excerpt(res.log or "", limit=400)
+            err = compiler_error_excerpt(res.log or "", limit=400)
             return None, err or "recompile service reported failure with no log"
         if res.obj_bytes is None:
             return None, "recompile service reported an object it did not deliver"
@@ -2461,7 +2461,7 @@ def compile_to_obj(
                     retryable=True,
                 )
         if tr.returncode != 0 or not obj_file.exists():
-            err = _compiler_error_excerpt(printed, limit=4000)
+            err = compiler_error_excerpt(printed, limit=4000)
             if not err:
                 err = f"compiler produced no object ({obj_name}) and no diagnostic"
             return None, err
@@ -2698,7 +2698,7 @@ def compile_batch_objs(
         # of a broken file still emit objects — keep them, and report the
         # error so the caller falls back per file for the REST (ADR-021).
         err = (
-            _compiler_error_excerpt(tr.stdout + "\n" + tr.stderr, limit=4000)
+            compiler_error_excerpt(tr.stdout + "\n" + tr.stderr, limit=4000)
             or "batch compile failed with no output"
         )
         return out, err
@@ -2707,7 +2707,7 @@ def compile_batch_objs(
 
 #: Lasting temp dirs this process still owes a removal: the batch-published
 #: ``.obj`` dirs (see :func:`precompile_batch`) plus any per-compile sandbox
-#: whose removal kept failing (see :func:`_discard_temp_dir`).  Cleared by
+#: whose removal kept failing (see :func:`discard_temp_dir`).  Cleared by
 #: :func:`cleanup_batch_obj_dirs`.
 #: Guarded: append (precompile, per-compile release) and pop (cleanup/atexit)
 #: share the list; two overlapping runs must not lose a dir handle.
@@ -2716,7 +2716,7 @@ _BATCH_OBJ_DIRS: list[Path] = []
 #: Separate from the busy queue above: a busy dir is one whose remove failed,
 #: so any sweep may retry it, but a lasting root holds ``.obj`` files its run
 #: has not extracted yet.  An overflow drain triggered from a worker thread
-#: (``_discard_temp_dir``) must never claim one — deleting it under the
+#: (``discard_temp_dir``) must never claim one — deleting it under the
 #: extracting caller loses verified objects.  Only the owning run's scoped
 #: cleanup (``only=``) or the atexit sweep, when no worker can be running,
 #: claims a lasting root.  Guarded by ``_BATCH_OBJ_DIRS_LOCK``.
@@ -2727,12 +2727,12 @@ _BATCH_OBJ_DIRS_LOCK = threading.Lock()
 #: long ``rebrew match batch`` or GA run against a runtime that keeps a bind
 #: mount busy past :func:`~rebrew.compiler.temp_dirs.remove_temp_dir`'s retry window
 #: re-queued one dir per compile and never retried any of them before exit.
-#: Overflow drains the queue (see :func:`_discard_temp_dir`) and then drops
+#: Overflow drains the queue (see :func:`discard_temp_dir`) and then drops
 #: the oldest entries, which the 24 h stale sweep still reclaims on disk.
 _BATCH_OBJ_DIRS_MAX = 64
 
 
-def _discard_temp_dir(path: Path) -> None:
+def discard_temp_dir(path: Path) -> None:
     """Remove a per-compile sandbox, keeping a retry handle if it stays busy.
 
     ``remove_temp_dir`` retries to absorb a container that has not released
@@ -2767,7 +2767,7 @@ def cleanup_batch_obj_dirs(only: list[Path] | None = None) -> None:
     """Remove the lasting temp dirs this process still holds.
 
     That is the batch-published ``.obj`` dirs left by
-    :func:`precompile_batch` and any sandbox :func:`_discard_temp_dir`
+    :func:`precompile_batch` and any sandbox :func:`discard_temp_dir`
     could not remove.  Safe to call when none exist.  Verify invokes this
     after extracting symbol bytes so long-lived processes do not accumulate
     one dir per ``--no-cache`` run; an atexit registration is the crash
@@ -3267,7 +3267,7 @@ def precompile_batch(
             return group_out
         finally:
             if workdir is not None:
-                _discard_temp_dir(workdir)
+                discard_temp_dir(workdir)
 
     # Groups are independent workdirs — compile them in parallel (each is a
     # ~1s container spawn; serial was the whole --no-cache budget on real
@@ -3621,7 +3621,7 @@ def compile_and_compare(
             return _pin(
                 classify_compare_result(
                     False,
-                    f"COMPILE_ERROR: {_compiler_error_excerpt(err)}",
+                    f"COMPILE_ERROR: {compiler_error_excerpt(err)}",
                     target_bytes,
                     None,
                     None,
@@ -3668,7 +3668,7 @@ def compile_and_compare(
             # Retry-removes absorb the docker mount-unmount race (a busy
             # mountpoint leaves an empty dir behind); a dir that stays busy
             # is re-queued rather than dropped.
-            _discard_temp_dir(workdir)
+            discard_temp_dir(workdir)
 
 
 __all__ = [
@@ -3697,10 +3697,12 @@ __all__ = [
     "compile_and_compare_linked",
     "compile_batch_objs",
     "compile_to_obj",
+    "compiler_error_excerpt",
     "compiler_not_offered",
     "contextualized_source",
     "counting_remote_compiles",
     "current_remote_compiles",
+    "discard_temp_dir",
     "effective_compile_flags",
     "extract_include_dirs",
     "extract_linked_slice",

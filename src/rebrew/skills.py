@@ -26,16 +26,15 @@ lazy import unicodedata
 lazy from typing import Any
 
 import typer
-from rich.console import Console
 
 lazy from rebrew.cli import console, error_exit, json_print, require_non_negative
 lazy from rebrew.config import REBREW_SKILLS_DIR_ENV, ConfigError, env_dir_path
-lazy from rebrew.utils import TerminalTable, truncate_text
+lazy from rebrew.utils import TerminalTable, make_stdout_console, truncate_text
 
 logger = logging.getLogger(__name__)
 
 
-_stdout_console = Console()
+_stdout_console = make_stdout_console()
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -1020,12 +1020,11 @@ def disable_color() -> None:
     """
     rich_utils.FORCE_TERMINAL = False
     rich_utils.COLOR_SYSTEM = None
-    console.no_color = True
-    console._color_system = None
+    console.disable_color()
     import rich
 
     rich.get_console().no_color = True
-    rich.get_console()._color_system = None
+    rich.get_console()._color_system = None  # rich global console, not owned here
 
 
 def _apply_no_color(ctx: TyperContext, param: TyperParameter, value: bool) -> None:
@@ -1420,7 +1419,7 @@ def honor_force_color_off() -> None:
     rich_utils.FORCE_TERMINAL = False
     # Rich detects the color system at construction; redetect the shared
     # console (owners of other prebuilt consoles redetect their own).
-    console._color_system = console._detect_color_system()
+    console.redetect_color_system()
 
 
 def honor_no_color_env() -> None:

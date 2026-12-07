@@ -24,7 +24,6 @@ lazy import threading
 lazy from collections.abc import Generator
 
 import typer
-from rich.console import Console
 lazy from typer._click.core import Context as TyperContext
 lazy from typer._click.exceptions import UsageError
 
@@ -57,8 +56,9 @@ lazy from rebrew.app.plugin import (
     activate,
     entry_point_components,
 )
+lazy from rebrew.utils import make_stdout_console
 
-_stdout_console = Console()
+_stdout_console = make_stdout_console()
 _OUTPUT_FORMATS = frozenset({"auto", "text", "json"})
 
 
@@ -503,7 +503,7 @@ def _traced_command() -> Generator[None]:
 def main() -> None:
     """Run the selected command or compose the full CLI when needed."""
     honor_force_color_off()
-    _stdout_console._color_system = _stdout_console._detect_color_system()
+    _stdout_console.redetect_color_system()
     component = _invoked_builtin(sys.argv[1:])
     domain_sub = _invoked_domain_subcommand(sys.argv[1:], component) if component else None
     # _fiber holds the single command's scope until the command returns. The
