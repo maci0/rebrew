@@ -127,8 +127,10 @@ _METADATA_DOC_CACHE_MAX = 64
 #: Version of the on-disk parsed-row sidecar.  The file fingerprint only says
 #: the input did not change; it says nothing about the parser that produced the
 #: rows, so a deploy must not read sidecars written by older row semantics.
-#: Bump whenever :func:`parse_metadata_doc` changes what it emits.
-_DOC_CACHE_VERSION = 1
+#: Bump whenever :func:`parse_metadata_doc` changes what it emits, or the
+#: sidecar token gains a component (the v2 token adds the store digest, so a
+#: sidecar written under the stat-only token never matches).
+_DOC_CACHE_VERSION = 2
 
 #: Path and ``(mtime_ns, ctime_ns, size, ino)`` for every metadata input.  mtime alone misses
 #: another process's rewrite inside one timestamp tick (coarse filesystems,
@@ -142,9 +144,20 @@ def pop_metadata_doc_cache(
     cache: MetadataDocCache,
     path: Path,
 ) -> None:
-    """Drop one entry from a metadata-doc cache under the shared lock."""
+    """Drop one entry from a metadata-doc cache under the shared lock.
+
+    Also retire the on-disk sidecar for *path*: writers pop after replacing
+    the store, and the next read must re-parse the new bytes rather than
+    serve the sidecar written for the pre-write document when the new file
+    lands in the same stat slot (a same-size in-place rewrite with a
+    restored mtime on a filesystem whose ctime does not move).  The digest
+    half of the token catches that case too; unlinking keeps the stale
+    sidecar from being parsed on every read until something rewrites it.
+    """
     with _METADATA_DOC_CACHE_LOCK:
         cache.pop(path, None)
+        _WRITTEN_DOC_CACHES.pop(_doc_cache_file(path), None)
+    _doc_cache_file(path).unlink(missing_ok=True)
 
 
 def clear_metadata_doc_cache(
@@ -163,10 +176,14 @@ def _doc_cache_file(path: Path) -> Path:
 def _fingerprint_token(
     fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
+    digest: str | None = None,
 ) -> list[Any]:
+    # The digest rides beside the stat parts so a same-stat rewrite of an
+    # aged store changes the token even when no fingerprint part moved.
     return [
         [list(part) for part in fingerprint],
         sorted(known_fields) if known_fields is not None else None,
+        digest,
     ]
 
 
@@ -189,14 +206,19 @@ def _read_doc_cache(
     path: Path,
     fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
+    digest: str | None = None,
 ) -> dict[tuple[str, int], dict[str, Any]] | None:
     """Return a previously parsed document, or None when the cache is absent or stale.
 
     The cache is JSON written by this process. A truncated or foreign file
-    misses and the TOML is parsed again.
+    misses and the TOML is parsed again. A missing digest (the store could
+    not be hashed) also misses: without it the stat token cannot tell a
+    same-stat rewrite from the bytes the sidecar holds.
     """
+    if digest is None:
+        return None
     cache_path = _doc_cache_file(path)
-    token = _fingerprint_token(fingerprint, known_fields)
+    token = _fingerprint_token(fingerprint, known_fields, digest)
     with _METADATA_DOC_CACHE_LOCK:
         written = _WRITTEN_DOC_CACHES.get(cache_path)
     if written is not None and written[1] != token and _sidecar_identity(cache_path) == written[0]:
@@ -241,14 +263,19 @@ def _write_doc_cache(
     fingerprint: Fingerprint,
     known_fields: frozenset[str] | None,
     result: dict[tuple[str, int], dict[str, Any]],
+    digest: str | None = None,
 ) -> None:
     """Store *result* for the next process. A failure leaves the TOML path working.
 
     Not fsynced: the sidecar is derived from the TOML, so a crash costs one
     reparse rather than data, and a cold load waited on two fsyncs per store.
+    A missing digest writes nothing: a sidecar keyed without one would be
+    served on the stat token alone after a same-stat rewrite.
     """
+    if digest is None:
+        return
     cache_path = _doc_cache_file(path)
-    token = _fingerprint_token(fingerprint, known_fields)
+    token = _fingerprint_token(fingerprint, known_fields, digest)
     payload = {
         "version": _DOC_CACHE_VERSION,
         "fingerprint": token,
@@ -315,14 +342,30 @@ def load_metadata_doc(
     if not current_fp:
         pop_metadata_doc_cache(cache, path)
         return {}
+    # An aged file's stat cannot tell a same-size rewrite with a restored
+    # mtime from the bytes a cached parse was made from (the fingerprint
+    # only hashes racy files), so both cache layers key on the store digest
+    # beside the fingerprint.  A fingerprint already carrying a content
+    # digest (a racy stat) needs no separate one.  A missing digest (the
+    # store could not be read) leaves both layers cold for this read.
+    try:
+        digest = store.digest()
+    except Exception:  # a digest failure must not break the read
+        digest = None
+    # Cache entries are keyed on the fingerprint plus the digest part (see
+    # the store below), so the hit test builds the same composite key.  The
+    # digest rides as a one-str part; the cast admits it past the element
+    # type (a digest is opaque, like the sixth stat element).
+    cache_key: Fingerprint = Fingerprint(
+        current_fp + (((digest,),) if digest else ())  # type: ignore[operator]
+    )
     with _METADATA_DOC_CACHE_LOCK:
         cached = cache.get(path)
-        if cached is not None and cached[0] == current_fp:
+        if cached is not None and cached[0] == cache_key and digest is not None:
             # Deep copy: callers mutate the entries they get (merge overlays,
             # status promotion), and an aliased dict would corrupt the cache.
             return clone_plain(cached[1]) if deepcopy else cached[1]
-
-    result = _read_doc_cache(path, current_fp, known_fields)
+    result = _read_doc_cache(path, current_fp, known_fields, digest)
     if result is None:
         parsed: list[dict[tuple[str, int], dict[str, Any]]] = []
 
@@ -347,17 +390,18 @@ def load_metadata_doc(
             "detaches_validated_rows", False
         ):
             result = clone_plain(result)
-        _write_doc_cache(path, current_fp, known_fields, result)
+        _write_doc_cache(path, current_fp, known_fields, result, digest)
     with _METADATA_DOC_CACHE_LOCK:
         # Re-check: a writer may have invalidated (or another reader filled)
         # while we parsed — prefer a fresher entry if one landed.
         cached = cache.get(path)
-        if cached is not None and cached[0] == current_fp:
+        if cached is not None and cached[0] == cache_key and digest is not None:
             return clone_plain(cached[1]) if deepcopy else cached[1]
         if len(cache) >= _METADATA_DOC_CACHE_MAX and path not in cache:
             oldest = next(iter(cache))
             cache.pop(oldest, None)
-        cache[path] = (current_fp, result)
+        # Key the entry on the digest so the next same-stat rewrite misses.
+        cache[path] = (cache_key, result)
     # Deep copy for the same reason as the cache-hit path above.
     return clone_plain(result) if deepcopy else result
 

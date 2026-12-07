@@ -343,6 +343,32 @@ class TestSourceHash:
 
         assert hash_a != hash_b
 
+    def test_aged_same_size_rewrite_reloads_cache(self, tmp_path: Path) -> None:
+        """An aged file's stat cannot tell a same-size rewrite apart.
+
+        ``load_verify_cache_raw`` validated by content hash only inside the
+        2s racy window; an aged cache (or one whose mtime was restored)
+        served the pre-rewrite JSON memo and sidecar indefinitely.
+        """
+        import rebrew.verify.cache as vc
+
+        cfg = _make_cfg(tmp_path)
+        path = vc.cache_path_for(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("version = 1\nentries = {}\n", encoding="utf-8")
+        st = path.stat()
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - int(10 * 1e9)))
+        assert load_verify_cache_raw(cfg, isolate=False)["version"] == 1
+        st = path.stat()
+        path.write_text("version = 9\nentries = {}\n", encoding="utf-8")
+        os.utime(path, ns=(path.stat().st_atime_ns, st.st_mtime_ns))
+        assert load_verify_cache_raw(cfg, isolate=False)["version"] == 9
+        # Cold memo, warm sidecar: the sidecar must not serve the stale bytes.
+        with vc._VERIFY_CACHE_MEMO_LOCK:
+            vc._VERIFY_CACHE_MEMO.clear()
+            vc._VERIFY_CACHE_MEMO_HASH.clear()
+        assert load_verify_cache_raw(cfg, isolate=False)["version"] == 9
+
     def test_source_body_busts_on_same_stat_same_tick_rewrite(self, tmp_path: Path) -> None:
         """``_source_body`` must not serve the old bytes inside the racy window.
 

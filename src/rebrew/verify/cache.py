@@ -425,30 +425,20 @@ def load_verify_cache_raw(cfg: Any, *, isolate: bool = True) -> dict[str, Any] |
     path_key = _memo_path_key(cache_path)
     key = (path_key, st.st_mtime_ns, st.st_size, st.st_ino, st.st_ctime_ns)
     # A same-size in-place rewrite inside one stat tick leaves the key
-    # unchanged (mtime/ctime steps of 4ms+ on some filesystems).  Inside a
-    # 2s racy window after mtime, validate by content hash instead of stat;
-    # older files keep the stat-only fast path.
-    racy = is_racy_stat(st.st_mtime_ns)
-    content_hash: str | None = None
-    if racy:
-        content_hash = _content_hash(cache_path)
-        with _VERIFY_CACHE_MEMO_LOCK:
-            if (
-                key in _VERIFY_CACHE_MEMO
-                and content_hash is not None
-                and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash
-            ):
+    # unchanged (mtime/ctime steps of 4ms+ on some filesystems), and an aged
+    # file's stat cannot tell a rewrite with a restored mtime from the bytes
+    # a cached parse was made from.  Validate by content hash on every read;
+    # the hash is what tells the two apart.
+    content_hash = _content_hash(cache_path)
+    with _VERIFY_CACHE_MEMO_LOCK:
+        if key in _VERIFY_CACHE_MEMO:
+            if content_hash is not None and _VERIFY_CACHE_MEMO_HASH.get(key) == content_hash:
                 cached = _VERIFY_CACHE_MEMO[key]
                 return copy.deepcopy(cached) if isolate and cached is not None else cached
-            if key in _VERIFY_CACHE_MEMO:
-                # Same stat, different bytes: drop the stale memo entry.
-                _VERIFY_CACHE_MEMO.pop(key, None)
-                _VERIFY_CACHE_MEMO_HASH.pop(key, None)
-    else:
-        with _VERIFY_CACHE_MEMO_LOCK:
-            if key in _VERIFY_CACHE_MEMO:
-                cached = _VERIFY_CACHE_MEMO[key]
-                return copy.deepcopy(cached) if isolate and cached is not None else cached
+            # Same stat, different (or unreadable) bytes: drop the stale
+            # memo entry; the read below re-parses and re-memoizes.
+            _VERIFY_CACHE_MEMO.pop(key, None)
+            _VERIFY_CACHE_MEMO_HASH.pop(key, None)
     raw = _read_verify_json(cache_path, st, content_hash)
     if raw is None:
         try:

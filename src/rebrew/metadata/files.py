@@ -188,14 +188,14 @@ def _load_member(path: Path) -> dict[str, Any]:
 
 def _parsed_member(path: Path, fingerprint: tuple[int, int, int, int]) -> dict[str, Any]:
     """Reuse parsed input; callers receive copies and still run every validator."""
-    # Same-size rewrite inside one stat tick shares this fingerprint; the
-    # content hash (only inside the racy window) tells the bytes apart.
-    content = ""
-    if is_racy_stat(fingerprint[0]):
-        try:
-            content = hashlib.sha256(path.read_bytes()).hexdigest()
-        except OSError:
-            content = "unreadable"
+    # Same-size rewrite inside one stat tick shares this fingerprint, and an
+    # aged file's stat cannot tell a rewrite with a restored mtime from the
+    # bytes the cached parse was made from.  Hash the content on every read
+    # so the key always names the bytes.
+    try:
+        content = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        content = "unreadable"
     key = (path, fingerprint, content)
     cached = _PARSED_MEMBERS.get(key)
     if cached is not None:

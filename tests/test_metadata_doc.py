@@ -67,14 +67,14 @@ class TestParsedDocumentCache:
         store.write_text('format = 3\n["GAME.0x00001000"]\nname = "f"\n', encoding="utf-8")
         fingerprint = ((str(store), 1, 2, 3, 4),)
         rows = {("GAME", 0x1000): {"name": "f"}}
-        _write_doc_cache(store, fingerprint, None, rows)
-        assert _read_doc_cache(store, fingerprint, None) == rows
+        _write_doc_cache(store, fingerprint, None, rows, "digest-a")
+        assert _read_doc_cache(store, fingerprint, None, "digest-a") == rows
 
         cache_path = _doc_cache_file(store)
         payload = json.loads(cache_path.read_text(encoding="utf-8"))
         del payload["version"]
         cache_path.write_text(json.dumps(payload), encoding="utf-8")
-        assert _read_doc_cache(store, fingerprint, None) is None
+        assert _read_doc_cache(store, fingerprint, None, "digest-a") is None
 
     def test_own_stale_sidecar_is_not_read_but_another_writers_is(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -89,7 +89,7 @@ class TestParsedDocumentCache:
         store = tmp_path / "rebrew-functions.toml"
         store.write_text('format = 3\n["GAME.0x00001000"]\nname = "f"\n', encoding="utf-8")
         old, new = ((str(store), 1, 2, 3, 4),), ((str(store), 5, 6, 7, 8),)
-        _write_doc_cache(store, old, None, {("GAME", 0x1000): {"name": "f"}})
+        _write_doc_cache(store, old, None, {("GAME", 0x1000): {"name": "f"}}, "digest-a")
         real_loads = json.loads
         parsed: list[int] = []
 
@@ -98,20 +98,54 @@ class TestParsedDocumentCache:
             return real_loads(text)
 
         monkeypatch.setattr(json, "loads", loads)
-        assert _read_doc_cache(store, new, None) is None
+        assert _read_doc_cache(store, new, None, "digest-a") is None
         assert parsed == []
 
         # Another process replaced the sidecar with one for the current fingerprint.
         cache_path = _doc_cache_file(store)
         payload = {
             "version": document._DOC_CACHE_VERSION,
-            "fingerprint": document._fingerprint_token(new, None),
+            "fingerprint": document._fingerprint_token(new, None, "digest-a"),
             "rows": [["GAME", 0x1000, {"name": "g"}]],
         }
         replacement = cache_path.with_name("replacement.json")
         replacement.write_text(json.dumps(payload), encoding="utf-8")
         os.replace(replacement, cache_path)
-        assert _read_doc_cache(store, new, None) == {("GAME", 0x1000): {"name": "g"}}
+        assert _read_doc_cache(store, new, None, "digest-a") == {("GAME", 0x1000): {"name": "g"}}
+
+    def test_same_stat_rewrite_of_aged_store_is_not_served_stale(
+        self, tmp_path: Path
+    ) -> None:
+        """A same-size rewrite with a restored mtime must not serve the old parse.
+
+        The fingerprint only hashes racy files; an aged store's stat cannot
+        tell the rewrite from the bytes a cached parse was made from, so
+        both the in-memory cache and the disk sidecar key on the store
+        digest.  Writers additionally retire the sidecar on pop.
+        """
+        import os
+
+        from rebrew.metadata.functions import clear_metadata_cache, load_metadata
+
+        store = tmp_path / "rebrew-functions.toml"
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "STUB"\n', encoding="utf-8")
+        assert load_metadata(tmp_path, deepcopy=False)[("GAME", 0x1000)]["status"] == "STUB"
+        st = store.stat()
+        os.utime(store, ns=(st.st_atime_ns, st.st_mtime_ns - int(10 * 1e9)))
+        # Cold in-memory, warm sidecar: still the stored doc.
+        clear_metadata_cache()
+        assert load_metadata(tmp_path, deepcopy=False)[("GAME", 0x1000)]["status"] == "STUB"
+        st = store.stat()
+        store.write_text('format = 3\n["GAME.0x00001000"]\nstatus = "EXAC"\n', encoding="utf-8")
+        os.utime(store, ns=(store.stat().st_atime_ns, st.st_mtime_ns))
+        assert load_metadata(tmp_path, deepcopy=False)[("GAME", 0x1000)]["status"] == "EXAC"
+        # A writer pop also retires the sidecar written for the pre-write doc.
+        from rebrew.metadata.document import _doc_cache_file, pop_metadata_doc_cache
+        from rebrew.metadata.functions import _metadata_cache
+
+        assert _doc_cache_file(store.resolve()).exists()
+        pop_metadata_doc_cache(_metadata_cache, store.resolve())
+        assert not _doc_cache_file(store.resolve()).exists()
 
 
 class TestQualifiedKey:
