@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 lazy import hashlib
 lazy import json
 lazy import re
@@ -440,31 +440,25 @@ def _write_completion_scripts(project_root: Path) -> list[Path]:
     The live ``rebrew --show-completion`` derives the shell from ``$SHELL``
     and ignores an explicit shell argument, so ``rebrew init
     --write-completions`` generates all three explicitly under
-    ``completions/``.  Each script drives the same click completion protocol
+    ``completions/``.  Each script drives the same completion protocol
     (``_REBREW_COMPLETE`` env var) the installed CLI uses.
+
+    The scripts must use Typer's templates (``complete_bash`` style): the
+    umbrella command is a Typer command, whose completion entry point
+    parses that instruction order and looks the shell up in Typer's
+    registry. Upstream click's scripts (``bash_complete``) parse as
+    instruction ``bash`` and fail with "Shell complete not supported".
     """
-    from click.shell_completion import BashComplete, FishComplete, ZshComplete
-    from typer.main import get_command
+    from typer._completion_shared import get_completion_script
 
-    from rebrew.app.main import app as umbrella_app
-
-    cli_command = get_command(umbrella_app)
-    # typer>=0.25 vendors click (typer._click): the command object is no
-    # longer a click.core.Command, but the completion classes only use its
-    # runtime shape.  Cast instead of pinning either type.
-    cli_command = cast("Any", cli_command)
     prog_name = "rebrew"
     complete_var = f"_{prog_name.replace('-', '_').replace('.', '_')}_COMPLETE".upper()
 
     out_dir = project_root / "completions"
     out_dir.mkdir(exist_ok=True)
     written: list[Path] = []
-    for shell, cls in (
-        ("bash", BashComplete),
-        ("zsh", ZshComplete),
-        ("fish", FishComplete),
-    ):
-        script = cls(cli_command, {}, prog_name, complete_var).source()
+    for shell in ("bash", "zsh", "fish"):
+        script = get_completion_script(prog_name=prog_name, complete_var=complete_var, shell=shell)
         dest = out_dir / f"rebrew.{shell}"
         atomic_write_text(dest, script, encoding="utf-8")
         written.append(dest)

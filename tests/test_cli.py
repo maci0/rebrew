@@ -1637,3 +1637,30 @@ class TestResolveStoredSymbol:
             reversed_dir=tmp_path, metadata_dir=tmp_path, module="SERVER", source_ext=".c"
         )
         assert resolve_source_arg(cfg, "chosen") == named
+
+
+class TestShellCompletionProtocol:
+    """The generated completion scripts drive the live binary's protocol."""
+
+    def test_bash_completion_instruction_returns_matches(self, tmp_path: Path) -> None:
+        import subprocess
+
+        # Click derives the completion env var from argv[0]'s basename, so
+        # the launcher must literally be named ``rebrew``.
+        launcher = tmp_path / "rebrew"
+        launcher.write_text(
+            f"#!{sys.executable}\nfrom rebrew.app.main import main\nmain()\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o755)
+        env = {
+            **dict(__import__("os").environ),
+            "_REBREW_COMPLETE": "complete_bash",
+            "COMP_WORDS": "rebrew st",
+            "COMP_CWORD": "1",
+        }
+        result = subprocess.run(
+            [str(launcher)], capture_output=True, text=True, timeout=60, env=env, check=False
+        )
+        assert result.returncode == 0, result.stderr
+        assert "status" in result.stdout.splitlines()

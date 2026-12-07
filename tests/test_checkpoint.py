@@ -97,3 +97,19 @@ class TestCheckpoint:
         result = CliRunner().invoke(app, ["checkpoint", "--json"])
         assert result.exit_code == 2
         assert "target inventory differs" in result.stderr
+
+
+class TestChildFailureDetail:
+    """The verify child's JSON envelope message surfaces without its stderr noise."""
+
+    def test_extracts_envelope_message(self) -> None:
+        stderr = (
+            "warning: target binary not found\n"
+            "Scanning src\n"
+            '{"error":{"kind":"failure","message":"dummy.bin not found","hint":""}}\n'
+        )
+        assert checkpoint._child_failure_detail(stderr) == "dummy.bin not found"
+
+    def test_falls_back_to_last_line_without_envelope(self) -> None:
+        assert checkpoint._child_failure_detail("warn\nValueError: boom\n") == "ValueError: boom"
+        assert checkpoint._child_failure_detail("") == "no diagnostics"

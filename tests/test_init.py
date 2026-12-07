@@ -1114,7 +1114,13 @@ class TestInitCompletions:
         bash_text = bash.read_text(encoding="utf-8")
         assert "_rebrew_completion" in bash_text
         assert "_REBREW_COMPLETE" in bash_text
-        assert "complete_bash" in bash_text or "bash_complete" in bash_text
+        # Typer's completion entry point parses the instruction shell-last
+        # ("complete_bash"); upstream click's "bash_complete" fails there
+        # with "Shell complete not supported".
+        assert "complete_bash" in bash_text
+        assert "bash_complete" not in bash_text
+        assert "complete_zsh" in zsh.read_text(encoding="utf-8")
+        assert "complete_fish" in fish.read_text(encoding="utf-8")
         assert "#compdef rebrew" in zsh.read_text(encoding="utf-8")
         assert "--command rebrew" in fish.read_text(encoding="utf-8")
 

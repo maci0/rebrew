@@ -1530,6 +1530,14 @@ def run_cli(app: Callable[[], Any]) -> None:
     :func:`add_global_options`.
     """
     global _error_written, _invocation_args_json, _invocation_json_mode, _invocation_root_choice, _invocation_root_ctx, _invocation_root_seen, _invocation_value_options
+    # Typer registers its shell-completion classes only on the
+    # --show-completion path (add_completion=False here skips it), so the
+    # completion entry point would find an empty registry and exit 1 with
+    # "Shell bash not supported". Register them when a shell actually asks.
+    if os.environ.get("_REBREW_COMPLETE"):
+        from typer._completion_classes import completion_init
+
+        completion_init()
     honor_force_color_off()
     honor_no_color_env()
     if _argv_no_color(sys.argv[1:]):

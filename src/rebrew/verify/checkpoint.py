@@ -32,6 +32,27 @@ type Rows = dict[Key, dict[str, Any]]
 _git = git_text
 
 
+def _child_failure_detail(stderr: str) -> str:
+    """The child's own failure message, without its stderr noise.
+
+    The child runs with ``--json``, so its failure is the last stderr line: a
+    ``{"error": {...}}`` envelope whose message names the cause. Embedding the
+    whole stderr tail instead would bury that message under warnings and a
+    nested JSON document. Non-JSON tails (a crash before the envelope) fall
+    back to the last non-empty line.
+    """
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    for line in reversed(lines):
+        try:
+            error = json.loads(line).get("error")  # type: ignore[union-attr]
+        except ValueError, AttributeError:
+            continue
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return error["message"]
+        break
+    return lines[-1] if lines else "no diagnostics"
+
+
 def _base_rows(root: Path, directory: Path, revision: str) -> Rows:
     main = directory.relative_to(root) / METADATA_FILENAME
     dropins = main.with_suffix(".d")
@@ -89,7 +110,7 @@ def _measure(cfg: ProjectConfig, jobs: int | None) -> Rows:
         command, cwd=cfg.root, stdin=subprocess.DEVNULL, capture_output=True, timeout=3600
     )
     if proc.returncode not in (0, 1):
-        detail = proc.stderr.decode("utf-8", errors="replace")[-1500:].strip()
+        detail = _child_failure_detail(proc.stderr.decode("utf-8", errors="replace"))
         raise ValueError(f"verification failed (exit {proc.returncode}): {detail}")
     measured: Rows = {}
     try:
