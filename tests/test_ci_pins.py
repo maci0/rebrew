@@ -803,7 +803,7 @@ class TestCiPins:
     def test_other_matrix_legs_name_the_coverage_gate_they_skip(self) -> None:
         """A leg other than the pinned 3.15.2 must say what it skipped.
 
-        Seven test-job steps carry a ``3.15.2`` leg gate (six plain, plus
+        Eight test-job steps carry a ``3.15.2`` leg gate (seven plain, plus
         the timings upload combined with ``always()``);
         the runner applies that filter before the job starts and prints
         nothing for it, so widening the matrix would let a leg read green
@@ -824,10 +824,10 @@ class TestCiPins:
         gated = [
             step for step in steps if "matrix.python-version == '3.15.2'" in str(step.get("if", ""))
         ]
-        # Six plain gates plus the timings upload (`always() &&`): the
+        # Seven plain gates plus the timings upload (`always() &&`): the
         # upload writes the same fixed-name artifact the gated coverage
         # step produces, so it carries the leg gate too.
-        assert len(gated) == 7, [step["name"] for step in gated]
+        assert len(gated) == 8, [step["name"] for step in gated]
         assert steps.index(notice) < steps.index(gated[0])
 
     def test_html_surfaces_are_validated_in_ci(self) -> None:

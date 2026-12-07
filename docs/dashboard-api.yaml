@@ -578,8 +578,9 @@ components:
       required: false
       description: |
         A literal substring of the row's name and, for functions, its symbol.
-        Search uses NFC normalization and Unicode case folding (`casefold`), so `CAFÉ` matches `café` and `STRASSE` matches `straße`. A number
-        of 4–16 hex digits within the address ceiling, with or without a `0x`
+        Search uses NFC normalization and Unicode case folding (`casefold`), so
+        `CAFÉ` matches `café` and `STRASSE` matches `straße`. A number of 4–16
+        hex digits within the address ceiling, with or without a `0x`
         prefix, also matches that virtual address exactly. Surrounding
         whitespace is trimmed. A blank value applies no filter. A repeated
         parameter takes its first value.

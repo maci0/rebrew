@@ -777,7 +777,7 @@ clang-format-check:
 	  [ "$$#" -gt 0 ]; \
 	  clang-format --dry-run --Werror "$$@"; \
 	else \
-	  echo "WARNING: clang-format not on PATH; skipping C format check (see warn-clang-format)."; \
+	  echo "SKIPPED-clang-format: clang-format not on PATH; C format check skipped (see warn-clang-format; CI installs it)"; \
 	fi
 
 # Static analysis for every shipped C source (see .clang-tidy), from the
@@ -793,7 +793,7 @@ clang-tidy-check:
 	    clang-tidy "$$c_src" -- -std=c11; \
 	  done; \
 	else \
-	  echo "WARNING: clang-tidy not on PATH; skipping C analysis check (see warn-clang-tidy)."; \
+	  echo "SKIPPED-clang-tidy: clang-tidy not on PATH; C analysis check skipped (see warn-clang-tidy; CI installs it)"; \
 	fi
 
 # Compile every shipped C source unoptimized (-O0), from the shipped set
@@ -819,7 +819,7 @@ c-unoptimized-check:
 	      "$$c_src" $$(pkg-config --cflags json-c); \
 	  done; \
 	else \
-	  echo "WARNING: cc/pkg-config/json-c not available; skipping unoptimized C check (see warn-unshare-build)."; \
+	  echo "SKIPPED-c-unoptimized: cc/pkg-config/json-c not available; unoptimized C check skipped (see warn-unshare-build; CI installs them)"; \
 	fi
 
 # Run pre-commit checks on all files.  Match CI workflow env so Rich/typer
